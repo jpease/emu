@@ -7,7 +7,7 @@
 # image after it publishes; replace that image's line here and commit it on main. A line naming other assets than the
 # binary's is ignored, so editing image/ or a helper's sources falls back to the local build of that image until the
 # next release publishes and pins it.
-21bb94c500f35ec8 ghcr.io/jpease/emu@sha256:049ea58f2056bd68ac86158bdb124ccf1680686784dbf254166359a80907673e
-e53ef7e8761561eb ghcr.io/jpease/emu-keyproxy@sha256:d60b18badb69551db2a936bdc18653c03796d2f994906c478adf2a5f48ba5c67
-2e79ee86da91e771 ghcr.io/jpease/emu-mcpgw@sha256:70034882be3ea64f7dd7823787d5c5738315350af3072225ccf3d5eaf956fb88
-f76fef504301d7b1 ghcr.io/jpease/emu-goproxy@sha256:a70f17f18989f0c2058860fd21982aee39ab0d524c377e1917d87f0540f8c76a
+4554d2d1dd04dc03 ghcr.io/jpease/emu@sha256:f431a37ae46983d84cea419566fe917d4e736711a09a5e2441ca64840ec63e9c
+a5c385d564afe691 ghcr.io/jpease/emu-keyproxy@sha256:18f180c4337c66f1e95a007179eb75dfd46a1dcf2855d724bd7cbc46e3123e98
+24ff492e46000d1d ghcr.io/jpease/emu-mcpgw@sha256:1f633d8986bf77dd6ef1d53ebc837d270b134198a549f5f895bee8173448c9d8
+eeeb33353f51a874 ghcr.io/jpease/emu-goproxy@sha256:f223f28049f8a244e18627acab6cf1d9d92c65ab4fa3141d832b0364d55ffdaf
