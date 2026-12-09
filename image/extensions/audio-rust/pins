@@ -1,0 +1,3 @@
+# Pins of the audio-rust image extension. It downloads nothing outside apt: its packages are the base image's Debian
+# release's, unpinned like the base image's own apt line, so it has no build arguments. The base image's pins (image
+# digests, the shared Rust tools) apply.

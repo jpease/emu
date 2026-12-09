@@ -1,0 +1,1176 @@
+package vm
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+func (r *rig) idle() workspace.Idle { return workspace.Idle{Slug: r.slug} }
+
+func (r *rig) runSession(o *driver.RunOptions) (int, error) {
+	return r.d.Run(context.Background(), r.idle(), driver.Session{Opts: o, Slug: r.slug})
+}
+
+// slotHolder is what the slot file says while the test's session holds it.
+func (r *rig) slotHolder(n int) string {
+	b, _ := os.ReadFile(slotPath(r.c.StateDir, n))
+	return string(b)
+}
+
+// exportEvents are the export's guest commands, in order.
+var exportEvents = []string{"ssh kill agent", "ssh status", "ssh export", "ssh cat bundle", "ssh clean", "ssh tar repo", "ssh tar home"}
+
+// stopEvents are the stop sequence after a session: SIGTERM twice, the pf rules down with no other VM.
+var stopEvents = []string{"signal emu-vm TERM", "signal emu-vm TERM", "vm-pf down"}
+
+func TestSessionOrder(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.onClone = func() {
+		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, pid") {
+			t.Errorf("slot 0 holds %q at the clone; the slot comes first", h)
+		}
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	want := slices.Concat([]string{
+		"emu-vm clone --mac 02:65:6d:75:00:01",
+		"start emu-vm run",
+		"vm-pf up",
+		"ssh ssh ready",
+		"ssh session id",
+		"start ssh tunnel",
+		"ssh self-check dev",
+		"ssh seeded?",
+		"ssh receive seed",
+		"ssh seed",
+		"ssh receive env",
+		"start ssh tool",
+		"signal tunnel TERM",
+	}, exportEvents, stopEvents, []string{"remove " + filepath.Base(r.clonePath(4242))})
+	// The xcrun warm-up runs beside the steps after ssh is ready (warmXcrun), so where it falls among them is not pinned.
+	all := r.log()
+	if n := len(all) - len(slices.DeleteFunc(slices.Clone(all), isXcrunWarm)); n != 1 {
+		t.Errorf("the xcrun warm-up ran %d times, want once", n)
+	}
+	got := slices.DeleteFunc(all, isXcrunWarm)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("session events:\n got %q\nwant %q", got, want)
+	}
+	if exists(r.clonePath(4242)) {
+		t.Error("the clone was not deleted")
+	}
+	if f, ok, err := tryLock(slotPath(r.c.StateDir, 0)); err != nil || !ok {
+		t.Errorf("slot 0 still held after the session: %v", err)
+	} else {
+		_ = f.Close()
+	}
+	w := r.d.ws(r.slug)
+	for _, f := range []string{repoTar, homeTar, exportBundle, statusFile} {
+		if !exists(w.path(f)) {
+			t.Errorf("store lacks %s", f)
+		}
+	}
+	if b, _ := os.ReadFile(w.path(exportBundle)); string(b) != "BUNDLE" {
+		t.Errorf("export.bundle %q", b)
+	}
+	if exists(w.pending(seedBundle)) {
+		t.Error("the applied seed is still pending")
+	}
+	m, _ := w.readMeta()
+	if m.Exported != filepath.Base(r.clonePath(4242)) || m.Repo != r.root {
+		t.Errorf("meta %+v", m)
+	}
+	runs, err := r.d.Status(context.Background(), []driver.StatusJob{{Slug: r.slug}})
+	if err != nil || !reflect.DeepEqual(runs, []workspace.ProbeRun{{Out: "-\n", RC: 0}}) {
+		t.Errorf("status after the session: %+v, %v", runs, err)
+	}
+
+	vm := r.starts[0]
+	if !vm.setpgid || len(vm.extra) != 1 || !slices.Contains(vm.args, "--slot-fd") {
+		t.Errorf("emu-vm run: setpgid %v, extra %v, args %q; want its own group and the slot as fd 3", vm.setpgid, vm.extra, vm.args)
+	}
+	for flag, want := range map[string]string{"--cpus": "4", "--mem-gb": "16", "--min-free": strconv.FormatInt(int64(10*sys.GiB), 10),
+		"--deadline": strconv.FormatInt(newAutoClock().t.Add(8*time.Hour+exportGrace).Unix(), 10)} {
+		if i := slices.Index(vm.args, flag); i < 0 || vm.args[i+1] != want {
+			t.Errorf("emu-vm run %q: %s want %s", vm.args, flag, want)
+		}
+	}
+	if tun := r.starts[1]; !slices.Contains(tun.args, "127.0.0.1:3128:127.0.0.1:3141") {
+		t.Errorf("dev tunnel %q; want the vm-dev-claude listener (3141)", tun.args)
+	}
+	if !slices.Contains(r.toolArg, "-T") || slices.Contains(r.toolArg, "-tt") || !strings.Contains(r.toolArg[len(r.toolArg)-1], "claude") {
+		t.Errorf("tool without a terminal: %q", r.toolArg)
+	}
+}
+
+// The export at a session's end gets the host's haves on stdin, the same the status probe gets, so the bundle in the
+// store leaves out the commits the host holds.
+func TestExportGetsHostHaves(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	out, err := exec.Command("git", "-C", r.root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.stdins["export"]; got != r.stdins["status"] || !strings.Contains(got, string(out)) {
+		t.Errorf("export stdin %q, status stdin %q; want both the host's haves, HEAD %s among them", got, r.stdins["status"], out)
+	}
+}
+
+// vm-pf up waits for vmnet's bridge, which appears some time after emu-vm's start line (it can be absent at it, and up
+// then refuses).
+func TestPFUpWaitsForTheBridge(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.bridgeAfter = 3
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	if i := slices.Index(got, "bridge up"); i < 1 || i+1 >= len(got) || got[i-1] != "start emu-vm run" || got[i+1] != "vm-pf up" {
+		t.Errorf("events %q; want start emu-vm run, bridge up, vm-pf up", got)
+	}
+}
+
+func TestNoBridgeEndsTheStartWithoutPF(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.bridgeAfter = 1 << 30
+	if _, err := r.runSession(r.opts()); err == nil || !strings.Contains(err.Error(), "no bridge carries 192.168.64.1/24") {
+		t.Fatalf("err %v; want the missing bridge named", err)
+	}
+	if got := r.log(); slices.Contains(got, "vm-pf up") || slices.Contains(got, "vm-pf down") {
+		t.Errorf("events %q; vm-pf must not run without the bridge", got)
+	}
+}
+
+// A second session starts from the store: repo.tar and home.tar go in instead of a seed, then the queued sync.
+// emu-vm clones with the umask's modes (the fake does too): the session's clone must be owner-only by the time the VM
+// starts, files and directory alike.
+func TestSessionCloneIsOwnerOnly(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	checked := false
+	r.onPF = func(verb string) {
+		if verb != "up" {
+			return
+		}
+		checked = true
+		for _, p := range []string{r.clonePath(4242), filepath.Join(r.clonePath(4242), "MACAddress.txt")} {
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Errorf("%v", err)
+			} else if fi.Mode().Perm()&0o077 != 0 {
+				t.Errorf("%s is %04o: group or other can reach it", p, fi.Mode().Perm())
+			}
+		}
+	}
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	if !checked {
+		t.Fatal("vm-pf up never ran")
+	}
+}
+
+func TestSessionFromStoreAppliesQueuedSync(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	src, err := repo.ResolveSeedSource(context.Background(), r.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src); err != nil {
+		t.Fatal(err)
+	}
+	w := r.d.ws(r.slug)
+	if ss, _ := w.syncs(); len(ss) != 1 || ss[0].refspec != src.Refspec() {
+		t.Fatalf("queued syncs %+v", ss)
+	}
+	r.events, r.guestSeeded = nil, false
+	r.d.pid = 4343
+	o := r.opts()
+	o.Tool = "shell"
+	r.d.fx.tty = func() bool { return true }
+	if _, err := r.runSession(o); err != nil {
+		t.Fatal(err)
+	}
+	got := slices.DeleteFunc(r.log(), isXcrunWarm)
+	want := []string{"ssh extract repo.tar", "ssh extract home.tar", "ssh seeded?", "ssh receive sync", "ssh sync", "ssh receive env"}
+	if i := slices.Index(got, want[0]); i < 0 || !reflect.DeepEqual(got[i:i+len(want)], want) {
+		t.Errorf("workspace in:\n got %q\nwant %q", got, want)
+	}
+	if ss, _ := w.syncs(); len(ss) != 0 {
+		t.Errorf("syncs still queued after the export: %+v", ss)
+	}
+	if !slices.Contains(r.toolArg, "-tt") || !strings.HasSuffix(r.toolArg[len(r.toolArg)-1], " bash") {
+		t.Errorf("shell with a terminal: %q", r.toolArg)
+	}
+}
+
+func TestExitStatusPropagates(t *testing.T) {
+	for _, rc := range []int{0, 1, 42, 127} {
+		r := newRig(t)
+		r.seed()
+		r.toolRC = rc
+		got, err := r.runSession(r.opts())
+		if err != nil || got != rc {
+			t.Errorf("tool exited %d: Run %d, %v", rc, got, err)
+		}
+	}
+}
+
+// ^C belongs to the tool (its terminal, or its own process group's signal); SIGTERM to emu ends the tool, and the
+// session still exports.
+func TestSignalsDuringTheTool(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) {
+		go func() {
+			// onTool runs while the tool starts, before the session is in its tool phase, where a signal cancels the
+			// start instead of ending the tool: let the start return first.
+			time.Sleep(100 * time.Millisecond)
+			r.sigs <- syscall.SIGINT
+			time.Sleep(20 * time.Millisecond)
+			r.sigs <- syscall.SIGTERM
+		}()
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 143 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	if slices.Contains(got, "signal tool INT") || !slices.Contains(got, "signal tool TERM") {
+		t.Errorf("tool signals %q", got)
+	}
+	if !slices.Contains(got, "ssh tar home") {
+		t.Error("no export after SIGTERM")
+	}
+}
+
+func TestDeadlineEndsTheToolThenExports(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	o := r.opts()
+	o.Timeout = sys.Timeout(30 * time.Second)
+	rc, err := r.runSession(o)
+	if err != nil || rc != 143 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	i := slices.Index(got, "signal tool TERM")
+	if i < 0 || slices.Index(got, "ssh status") < i {
+		t.Errorf("want the tool ended at the deadline, then the export: %q", got)
+	}
+	if exists(r.clonePath(4242)) {
+		t.Error("clone kept after a successful export")
+	}
+	vm := r.starts[0]
+	want := strconv.FormatInt(newAutoClock().t.Add(30*time.Second+exportGrace).Unix(), 10)
+	if i := slices.Index(vm.args, "--deadline"); vm.args[i+1] != want {
+		t.Errorf("emu-vm --deadline %s, want the deadline plus the export grace %s", vm.args[i+1], want)
+	}
+}
+
+func TestDiskFloorStopsWithoutExportAndKeepsTheClone(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) {
+		r.mu.Lock()
+		r.vmFree = sys.GiB
+		r.mu.Unlock()
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 143 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	if slices.Contains(got, "ssh status") || slices.Contains(got, "ssh kill agent") {
+		t.Errorf("exported below the floor: %q", got)
+	}
+	if !slices.Contains(got, "signal tool TERM") || !slices.Contains(got, "vm-pf down") {
+		t.Errorf("events %q", got)
+	}
+	if !exists(r.clonePath(4242)) {
+		t.Fatal("the clone was deleted; it holds the session's work")
+	}
+	runs, err := r.d.Status(context.Background(), []driver.StatusJob{{Slug: r.slug}})
+	if err != nil || runs[0].RC != workspace.ProbeUnexported {
+		t.Errorf("status %+v, %v; want the unexported clone reported", runs, err)
+	}
+}
+
+// A free-space probe that keeps failing stops the VM like a low reading, once the bound has passed.
+func TestDiskFloorStopsWhenUnmeasured(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) {
+		r.mu.Lock()
+		r.vmFreeErr = errors.New("statfs failed")
+		r.mu.Unlock()
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 143 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	if got := r.log(); slices.Contains(got, "ssh status") || !slices.Contains(got, "signal tool TERM") {
+		t.Errorf("events %q; want the tool ended without an export", got)
+	}
+}
+
+// The vm-pf rules are checked while the tool runs; one answer but 0 ends the session without an export, and a
+// failing sudo is such an answer.
+func TestSessionStopsWhenPFCheckFails(t *testing.T) {
+	for _, rc := range []int{4, 1} { // 4: vm-pf's "rules not in force"; 1: sudo itself failed
+		r := newRig(t)
+		r.seed()
+		r.toolHangs = true
+		r.d.pfPoll = time.Second
+		r.onTool = func(*fakeProc) {
+			r.mu.Lock()
+			r.pfRC["check"] = rc
+			r.mu.Unlock()
+		}
+		got, err := r.runSession(r.opts())
+		if err != nil || got != exitEgressLost {
+			t.Fatalf("check rc %d: status %d, err %v; want %d", rc, got, err, exitEgressLost)
+		}
+		log := r.log()
+		if !slices.Contains(log, "signal tool TERM") || slices.Contains(log, "ssh status") || !exists(r.clonePath(4242)) {
+			t.Errorf("check rc %d: events %q; want the tool ended, no export, the clone kept", rc, log)
+		}
+	}
+}
+
+// --max-home warns once, at the end of the session, when the home.tar the export stored is larger than the limit; at or
+// under it, and with 0, it is silent. The export succeeds the same in every case.
+func TestMaxHomeWarnsAboveTheLimitOnly(t *testing.T) {
+	const size = 2 << 20 // the stored file may be a byte or so longer; the limits sit well clear of that
+	for _, c := range []struct {
+		name  string
+		limit sys.Size
+		warn  bool
+	}{
+		{"over", sys.MiB, true},
+		{"at", 2 * sys.MiB, false},
+		{"under", 3 * sys.MiB, false},
+		{"off", 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			r.homeTar = strings.Repeat("h", size)
+			o := r.opts()
+			o.MaxHome = c.limit
+			var rc int
+			var err error
+			got := stderrOf(t, func() { rc, err = r.runSession(o) })
+			if err != nil || rc != 0 {
+				t.Fatalf("rc %d, err %v", rc, err)
+			}
+			if n := strings.Count(got, "above --max-home"); (n == 1) != c.warn || n > 1 {
+				t.Errorf("stderr %q, want warning=%v once", got, c.warn)
+			}
+			b, err := os.ReadFile(r.d.ws(r.slug).path(homeTar))
+			if err != nil || len(b) < size {
+				t.Fatalf("stored home.tar: %d bytes, %v", len(b), err)
+			}
+			if want := "is " + sys.Size(len(b)).String() + ", above --max-home " + c.limit.String(); c.warn && !strings.Contains(got, want) {
+				t.Errorf("stderr %q does not contain %q", got, want)
+			}
+		})
+	}
+}
+
+func TestSessionStopsWhenTheTunnelExits(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) { go r.tunnelProc.exit(255) }
+	got, err := r.runSession(r.opts())
+	if err != nil || got != exitEgressLost {
+		t.Fatalf("status %d, err %v; want %d", got, err, exitEgressLost)
+	}
+	log := r.log()
+	if !slices.Contains(log, "signal tool TERM") || slices.Contains(log, "ssh status") {
+		t.Errorf("events %q; want the tool ended without an export", log)
+	}
+}
+
+func TestFloorBreachWithASuccessfulToolExits137(t *testing.T) {
+	if got := floorStatus(0, true, &strings.Builder{}); got != exitDiskFloor {
+		t.Errorf("floorStatus(0, breached) = %d", got)
+	}
+	if got := floorStatus(3, true, &strings.Builder{}); got != 3 {
+		t.Errorf("floorStatus(3, breached) = %d", got)
+	}
+}
+
+func TestThirdSessionRefusedNamingHolders(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	a, err := takeSlot(r.c.StateDir, "app-1a2b3c session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.release()
+	b, err := takeSlot(r.c.StateDir, "emu-4d5e6f session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.runSession(r.opts())
+	if err == nil || !strings.Contains(err.Error(), "app-1a2b3c session, pid") || !strings.Contains(err.Error(), "emu-4d5e6f session, pid") ||
+		!strings.Contains(err.Error(), "--wait") {
+		t.Fatalf("err %v; want a refusal naming both holders and --wait", err)
+	}
+	if len(r.log()) != 0 {
+		t.Errorf("a refused session did something: %q", r.log())
+	}
+
+	queued := r.opts()
+	queued.Wait = true
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.runSession(queued)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("--wait returned while both slots were held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	b.release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("--wait did not take the freed slot")
+	}
+	if got := r.log(); len(got) == 0 || got[0] != "emu-vm clone --mac 02:65:6d:75:00:02" {
+		t.Errorf("queued session events %q; want it on the freed slot 1", got)
+	}
+}
+
+// A clone a killed session left behind is exported into the store and deleted first, as emu import does, and the
+// session then runs in a fresh clone of the golden that gets the recovered store (#202): no tool starts in a guest an
+// earlier session ran in.
+func TestNextRunRecoversALeftoverClone(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	writeFile(t, r.d.ws(r.slug).path(repoTar), "OLDTAR")
+	r.guestSeeded = true
+	if live, err := r.d.Live(context.Background(), r.slug); err != nil || len(live) != 0 {
+		t.Fatalf("live %q, %v", live, err)
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	recovery := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready"}, exportEvents[1:], stopEvents,
+		[]string{"remove " + filepath.Base(old)})
+	if len(got) < len(recovery) || !reflect.DeepEqual(got[:len(recovery)], recovery) || r.starts[0].args[1] != old {
+		t.Fatalf("events %q, first emu-vm %q; want the leftover exported and deleted first", got, r.starts[0].args)
+	}
+	if exists(old) {
+		t.Error("the leftover is still there")
+	}
+	if !inOrder(got[len(recovery):], []string{"emu-vm clone --mac 02:65:6d:75:00:01", "start emu-vm run", "ssh self-check dev",
+		"ssh extract repo.tar", "start ssh tool", "remove " + filepath.Base(r.clonePath(4242))}) {
+		t.Errorf("session events %q; want a fresh clone", got[len(recovery):])
+	}
+	if vm := r.starts[1]; vm.name != r.d.exe() || vm.args[1] != r.clonePath(4242) {
+		t.Errorf("session's emu-vm %q; want the fresh clone", vm.args)
+	}
+	if got := r.stdins["extract repo.tar"]; got != "REPOTAR" {
+		t.Errorf("the fresh clone got repo.tar %q; want the recovered one", got)
+	}
+}
+
+// A leftover whose export fails refuses the session, names emu import, and keeps the clone; nothing else boots.
+func TestNextRunRefusesWhenTheLeftoverDoesNotExport(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	r.guestSeeded = true
+	ok := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if name == sshPath && args[len(args)-1] == catCommand {
+			r.event("ssh cat bundle")
+			return exitCode(1)
+		}
+		return ok.run(ctx, name, args, c)
+	})
+	_, err := r.runSession(r.opts())
+	if err == nil || !strings.Contains(err.Error(), "emu import") || !strings.Contains(err.Error(), "emu run --fresh --force") ||
+		!strings.Contains(err.Error(), "home.tar") {
+		t.Fatalf("err %v; want a refusal naming emu import and what emu run --fresh --force discards and keeps", err)
+	}
+	if !exists(old) {
+		t.Error("the leftover was deleted after a failed export")
+	}
+	for _, bad := range []string{"emu-vm clone --mac 02:65:6d:75:00:01", "start ssh tool", "ssh self-check dev"} {
+		if slices.Contains(r.log(), bad) {
+			t.Errorf("ran %q after a failed recovery: %q", bad, r.log())
+		}
+	}
+}
+
+// The command whose exit status says the guest is confined runs over the guest admin's login, never the agent's.
+func TestSelfCheckUsesTheAdminLogin(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, %v", rc, err)
+	}
+	if !slices.Contains(r.log(), "ssh self-check dev") {
+		t.Fatalf("no self-check: %q", r.log())
+	}
+	if u := r.users["self-check dev"]; u != "admin" {
+		t.Errorf("the self-check ran as %q; want the guest admin", u)
+	}
+}
+
+// The refresh steps run as the agent through the admin's sudo, in an empty environment and without startup files, so
+// the agent's files restored from home.tar cannot skip or fake them.
+func TestRefreshScriptsRunWithoutAgentStartupFiles(t *testing.T) {
+	prefix := "cd / && " + remoteCommand("/usr/bin/sudo", "-n", "-u", agentUser, "/usr/bin/env", "-i", "HOME="+guestHome, "PATH="+refreshPath,
+		"/bin/bash", "--noprofile", "--norc", "-c") + " "
+	for name, c := range map[string]string{
+		"context":         contextCommand([]string{"AGENTS.md"}, nil),
+		"home_seed":       homeSeedCommand,
+		"include extract": refreshExtract(guestRepo),
+		"receive":         refreshReceive(guestIn + "/ctx.tar"),
+	} {
+		if !strings.HasPrefix(c, prefix) {
+			t.Errorf("%s: %s\nwant the prefix %s", name, c, prefix)
+		}
+	}
+
+	r := newRig(t)
+	r.seed()
+	writeFile(t, r.d.ws(r.slug).pending(includeTar), "INCLUDE")
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, %v", rc, err)
+	}
+	if !inOrder(r.log(), []string{"ssh seed", "ssh extract include", "start ssh tool"}) {
+		t.Fatalf("events %q", r.log())
+	}
+	if u := r.users["extract include"]; u != "admin" {
+		t.Errorf("the include step ran over %q's login; want the guest admin's", u)
+	}
+}
+
+// emu import of a leftover that does not export fails naming the way out, and keeps the clone.
+func TestImportNamesTheDiscardWhenTheLeftoverDoesNotExport(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	r.guestSeeded = true
+	ok := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if name == sshPath && args[len(args)-1] == catCommand {
+			return exitCode(1)
+		}
+		return ok.run(ctx, name, args, c)
+	})
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+	err := r.d.Export(context.Background(), r.idle(), job)
+	if err == nil || !strings.Contains(err.Error(), "emu run --fresh --force") || !strings.Contains(err.Error(), "home.tar") {
+		t.Errorf("err %v; want the discard named", err)
+	}
+	if !exists(old) {
+		t.Error("the leftover was deleted after a failed export")
+	}
+}
+
+func TestImportRecoversALeftoverClone(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	r.guestSeeded = true
+	runs, err := r.d.Status(context.Background(), []driver.StatusJob{{Slug: r.slug}})
+	if err != nil || runs[0].RC != workspace.ProbeUnexported {
+		t.Fatalf("status of a leftover clone %+v, %v", runs, err)
+	}
+	out := t.TempDir()
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: out, Limit: sys.GiB}
+	if err := r.d.Export(context.Background(), r.idle(), job); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(job.Bundle()); string(b) != "BUNDLE" {
+		t.Errorf("imported bundle %q", b)
+	}
+	got := r.log()
+	if exists(old) {
+		t.Errorf("leftover still there: %q", got)
+	}
+	for _, bad := range []string{"start ssh tunnel", "start ssh tool", "ssh self-check dev"} {
+		if slices.Contains(got, bad) {
+			t.Errorf("recovery ran %q", bad)
+		}
+	}
+	want := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready"}, exportEvents[1:], stopEvents, []string{"remove " + filepath.Base(old)})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("recovery:\n got %q\nwant %q", got, want)
+	}
+
+	job.Limit = 3
+	if err := r.d.Export(context.Background(), r.idle(), job); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Errorf("over the cap: %v", err)
+	}
+}
+
+func TestExportWithoutAWorkspaceIsNoClone(t *testing.T) {
+	r := newRig(t)
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+	if err := r.d.Export(context.Background(), r.idle(), job); !errors.Is(err, driver.ErrNoClone) {
+		t.Errorf("err %v, want ErrNoClone", err)
+	}
+}
+
+// A failed self-check refuses the session: the fresh clone is deleted, the pf rules unloaded, the slot released.
+func TestSelfCheckFailureRefuses(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	check := selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, false))
+	fail := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if name == sshPath && args[len(args)-1] == check {
+			r.event("ssh self-check dev")
+			return exitCode(1)
+		}
+		return fail.run(ctx, name, args, c)
+	})
+	_, err := r.runSession(r.opts())
+	if err == nil || !strings.Contains(err.Error(), "self-check failed") {
+		t.Fatalf("err %v", err)
+	}
+	got := slices.DeleteFunc(r.log(), isXcrunWarm)
+	tail := []string{"signal tunnel TERM", "signal emu-vm TERM", "signal emu-vm TERM", "vm-pf down", "remove " + filepath.Base(r.clonePath(4242))}
+	if len(got) < len(tail) || !reflect.DeepEqual(got[len(got)-len(tail):], tail) || slices.Contains(got, "start ssh tool") {
+		t.Errorf("events %q", got)
+	}
+}
+
+// isXcrunWarm is the event of the xcrun warm-up (warmXcrun), a background call whose place among the others varies.
+func isXcrunWarm(e string) bool { return strings.HasSuffix(e, "/usr/bin/xcrun -f git") }
+
+type runnerFunc func(ctx context.Context, name string, args []string, c cmdIO) error
+
+func (f runnerFunc) run(ctx context.Context, name string, args []string, c cmdIO) error {
+	return f(ctx, name, args, c)
+}
+
+// While another emu VM holds the other slot, the session's end checks the pf rules instead of unloading them.
+func TestPFCheckWhileAnotherVMRuns(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	other, err := takeSlot(r.c.StateDir, "other session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.release()
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.log()
+	if slices.Contains(got, "vm-pf down") || !slices.Contains(got, "vm-pf check") {
+		t.Errorf("events %q", got)
+	}
+}
+
+func TestHostVMLimitOutsideEmuIsSaid(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.d.fx.start = starterFunc(func(s procSpec) (proc, error) {
+		_, _ = s.io.stderr.Write([]byte("Error Domain=VZErrorDomain Code=6 \"The maximum supported number of active virtual machines has been reached.\"\n"))
+		p := &fakeProc{r: r, name: "emu-vm", ch: make(chan struct{})}
+		p.exit(1)
+		return p, nil
+	})
+	_, err := r.runSession(r.opts())
+	if err == nil || !strings.Contains(err.Error(), "does not manage") {
+		t.Errorf("err %v", err)
+	}
+	if exists(r.clonePath(4242)) {
+		t.Error("fresh clone kept after a failed start")
+	}
+}
+
+type starterFunc func(procSpec) (proc, error)
+
+func (f starterFunc) start(s procSpec) (proc, error) { return f(s) }
+
+func TestNoBuiltInVMSize(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "vm_dir = \""+r.vmDir+"\"\n")
+	o := r.opts()
+	if _, err := vmSizeFor(r.c, *o, r.root); err == nil {
+		t.Error("a VM size without --mem, --cpus or policy")
+	}
+	m := sys.Mem(12 * sys.GiB)
+	o.Mem, o.CPUs, o.Given = &m, "2.5", map[string]bool{"--mem": true, "--cpus": true}
+	if got, err := vmSizeFor(r.c, *o, r.root); err != nil || got != (vmSize{cpus: 3, memGB: 12}) {
+		t.Errorf("flags: %+v, %v", got, err)
+	}
+}
+
+// Each profile and class has its own published VM listener; EMU_PORT_BASE moves them all; the keys listener sits at
+// base+2.
+func TestTunnelPort(t *testing.T) {
+	env := map[string]string{}
+	get := func(k string) string { return env[k] }
+	cases := []struct {
+		net  proxy.NetProfile
+		c    proxy.Class
+		want int
+	}{
+		{proxy.NetLLM, proxy.ClassOf(tool.ToolClaude, false), 3132},
+		{proxy.NetLLM, proxy.ClassOf(tool.ToolClaude, true), 3133},
+		{proxy.NetLLM, proxy.ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.ChatGPT}), 3138},
+		{proxy.NetLLM, proxy.ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT}), 3139},
+		{proxy.NetLLM, proxy.ClassOf(tool.ToolShell, false), 3140},
+		{proxy.NetDev, proxy.ClassOf(tool.ToolCodex, true), 3144},
+		{proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), 3149},
+	}
+	for _, base := range []int{0, 1000} {
+		if base > 0 {
+			env["EMU_PORT_BASE"] = strconv.Itoa(3128 + base)
+		}
+		for _, tc := range cases {
+			if got, err := tunnelPort(tc.net, tc.c, get); err != nil || got != tc.want+base {
+				t.Errorf("base +%d %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+base)
+			}
+		}
+		if got, err := keysPort(get); err != nil || got != 3130+base {
+			t.Errorf("base +%d keys: %d, %v", base, got, err)
+		}
+	}
+	env["EMU_PORT_BASE"] = "x"
+	if _, err := tunnelPort(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), get); err == nil {
+		t.Error("bad port base accepted")
+	}
+}
+
+// The guest's self-check gets the Go module proxy's probe, then one HOST=STATUS argument per proxy.SelfChecks entry of
+// its profile and class.
+func TestSelfCheckCommand(t *testing.T) {
+	held := selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolCodex, true))
+	for _, want := range []string{"auth.openai.com=200", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
+		"generativelanguage.googleapis.com=403", "http://127.0.0.1:3131/sumdb/sum.golang.org/supported=000"} {
+		if !strings.Contains(held, want) {
+			t.Errorf("held codex llm check lacks %s: %s", want, held)
+		}
+	}
+	if shell := selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolShell, false)); strings.Contains(shell, "=200") {
+		t.Errorf("a shell llm session must reach no host the check tries: %s", shell)
+	}
+	if dev := selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
+		t.Errorf("a dev session must reach the Go module proxy, its probe first: %s", dev)
+	}
+	if strings.Count(selfCheckScript, `ok "`) != 5 {
+		t.Error("the script's ok lines changed: the guest filter, direct, the host's ports (a loop), one per check, the Go module proxy")
+	}
+}
+
+// The self-check's filter step passes only with the root-owned record of this boot and a root-owned, unwritable rules
+// file: a session never starts in a guest whose pf filter is not loaded.
+func TestSelfCheckGuestPF(t *testing.T) {
+	for _, tc := range []struct {
+		name, record, owner, want string
+	}{
+		{"loaded", "loaded\n", "0", "ok: "},
+		{"no record", "", "0", "FAIL: "},
+		{"record not loaded", "failed\n", "0", "FAIL: "},
+		{"record written by a user", "loaded\n", "601", "FAIL: "},
+	} {
+		dir := t.TempDir()
+		record, conf := filepath.Join(dir, "loaded"), filepath.Join(dir, "guest-pf.conf")
+		if tc.record != "" {
+			writeFile(t, record, tc.record)
+		}
+		if err := os.WriteFile(conf, []byte("block drop in quick all\n"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		frag := strings.NewReplacer("/var/run/emu-guest-pf", record, "/etc/emu/guest-pf.conf", conf).Replace(selfCheckPF)
+		script := "ok() { echo \"ok: $*\"; }\nno() { echo \"FAIL: $*\"; }\nstat() { echo \"$OWNER\"; }\n" + frag
+		cmd := exec.Command("/bin/bash", "-c", script)
+		cmd.Env = append(os.Environ(), "OWNER="+tc.owner)
+		out, err := cmd.Output()
+		if err != nil || !strings.HasPrefix(string(out), tc.want) {
+			t.Errorf("%s: %q, %v; want prefix %q", tc.name, out, err, tc.want)
+		}
+	}
+	if !strings.Contains(selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), "emu-guest-pf") {
+		t.Error("the self-check does not run the filter step")
+	}
+}
+
+func TestDoctorFloor(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, r.d.keys().agent(), "KEY")
+	writeFile(t, r.d.keys().known(), "PIN")
+	r.pfRC["check"] = 3
+	if fi, _ := statfsInfo(r.vmDir); fi.typ != "apfs" {
+		t.Skipf("temp dir on %s; vm_dir must be APFS", fi.typ)
+	}
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err != nil {
+		t.Fatalf("doctor: %v", err)
+	}
+	r.vmFree = sys.GiB
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir's volume") {
+		t.Errorf("doctor below the floor: %v", err)
+	}
+	r.vmFree = 500 * sys.GiB
+	r.pfRC["check"] = 4
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "check exited 4") {
+		t.Errorf("doctor with broken pf rules: %v", err)
+	}
+}
+
+// The check a session start makes (Doctor) refuses a vm-pf that differs from the copy this binary ships, or is not
+// installed, naming emu vm install.
+func TestHelperDriftRefusesTheSession(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, r.d.keys().agent(), "KEY")
+	writeFile(t, r.d.keys().known(), "PIN")
+	r.pfRC["check"] = 3
+	if fi, _ := statfsInfo(r.vmDir); fi.typ != "apfs" {
+		t.Skipf("temp dir on %s; vm_dir must be APFS", fi.typ)
+	}
+	doctor := func() error { return r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB) }
+	if err := doctor(); err != nil {
+		t.Fatalf("matching helper: %v", err)
+	}
+	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
+	if err := doctor(); err == nil || !strings.Contains(err.Error(), "differs from this emu binary's") || !strings.Contains(err.Error(), "emu vm install") {
+		t.Errorf("drifted helper: %v; want it refused, naming emu vm install", err)
+	}
+	if err := os.Remove(r.helper); err != nil {
+		t.Fatal(err)
+	}
+	if err := doctor(); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Errorf("missing helper: %v", err)
+	}
+}
+
+// With no golden in vm_dir the check refuses before the proxy starts, and names --force-linux beside emu vm doctor.
+func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Doctor refuses a non-macOS host first (TestDoctorRefusesFirstOnLinux); the checks after it need a macOS host")
+	}
+	r := newRig(t)
+	proxied := false
+	r.d.ensureProxy = func(context.Context, *config.Config) error { proxied = true; return nil }
+	if err := os.RemoveAll(filepath.Join(r.vmDir, testGolden)); err != nil {
+		t.Fatal(err)
+	}
+	err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
+	if err == nil || !strings.Contains(err.Error(), "--force-linux") || !strings.Contains(err.Error(), "emu vm doctor") {
+		t.Errorf("no golden: %v; want a refusal naming --force-linux and emu vm doctor", err)
+	}
+	if proxied {
+		t.Error("the proxy started before the refusal")
+	}
+	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "mem = \"16g\"\ncpus = 4\n")
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") || !strings.Contains(err.Error(), "--force-linux") || proxied {
+		t.Errorf("vm_dir unset: %v (proxied %v)", err, proxied)
+	}
+}
+
+// connect prints the status the proxy gives a CONNECT, and nothing when it closes the connection, never answers or is
+// not listening (the tunnel is not up yet): the checks compare it with the status each profile must get.
+func TestSelfCheckConnectReportsTheProxysStatus(t *testing.T) {
+	serve := func(reply string, hold bool) string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer func() { _ = c.Close() }()
+					// The client may send the request in several writes: read through the blank line.
+					br := bufio.NewReader(c)
+					var req strings.Builder
+					for !strings.HasSuffix(req.String(), "\r\n\r\n") {
+						line, err := br.ReadString('\n')
+						req.WriteString(line)
+						if err != nil {
+							break
+						}
+					}
+					if !strings.HasPrefix(req.String(), "CONNECT api.example:443 HTTP/1.1\r\n") {
+						return
+					}
+					if reply != "" {
+						_, _ = c.Write([]byte(reply))
+					}
+					if hold {
+						_, _ = io.Copy(io.Discard, c) // a tunnel stays open until the client leaves
+					}
+				}()
+			}
+		}()
+		return "http://" + l.Addr().String()
+	}
+	gone, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadURL := "http://" + gone.Addr().String()
+	_ = gone.Close()
+	for _, tc := range []struct{ name, url, want string }{
+		{"allowed, tunnel open", serve("HTTP/1.1 200 Connection established\r\n\r\n", true), "200"},
+		{"refused", serve("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", false), "403"},
+		{"closed without an answer", serve("", false), ""},
+		{"nothing listening", deadURL, ""},
+	} {
+		// /bin/bash is the guest's 3.2 on a Mac, which is what the script runs under.
+		out, err := exec.Command("/bin/bash", "-c", "p="+tc.url+"\n"+selfCheckConnect+"\nconnect api.example").Output()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := strings.TrimSpace(string(out)); got != tc.want {
+			t.Errorf("%s: connect = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A clone kept after a failed export is flushed over ssh before the first SIGTERM; a clone about to be deleted is not
+// (TestSessionOrder pins its events).
+func TestKeptCloneIsFlushedBeforeTheStop(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	ok := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if name == sshPath && args[len(args)-1] == catCommand {
+			r.event("ssh cat bundle")
+			return exitCode(1)
+		}
+		return ok.run(ctx, name, args, c)
+	})
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.log()
+	flush, term := slices.Index(got, "ssh flush guest"), slices.Index(got, "signal emu-vm TERM")
+	if flush < 0 || term < 0 || flush > term {
+		t.Errorf("events %q; want the guest flushed before the first SIGTERM", got)
+	}
+	if !exists(r.clonePath(4242)) {
+		t.Error("the clone of a failed export was deleted")
+	}
+}
+
+// stderrOf returns what f writes to os.Stderr.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = pw
+	f()
+	os.Stderr = old
+	_ = pw.Close()
+	b, _ := io.ReadAll(pr)
+	return string(b)
+}
+
+// --max-build is measured once, in the booted guest at the export before the build output is removed, and warns when
+// the output is above the limit. A limit of 0 measures nothing, and a failed measurement neither fails the export nor
+// stays silent.
+func TestMaxBuildWarnsAtTheEndOfAVMSession(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		limit    sys.Size
+		kib      string
+		measured bool
+		warn     string
+	}{
+		{"over", 5 * sys.GiB, "6291456\n", true, "above --max-build"},
+		{"within", 8 * sys.GiB, "4194304\n", true, ""},
+		{"unset", 0, "6291456\n", false, ""},
+		{"unreadable", sys.GiB, "oops\n", true, "cannot measure build output"},
+		{"failed", sys.GiB, "FAIL", true, "cannot measure build output"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			r.buildKiB = c.kib
+			o := r.opts()
+			o.MaxBuild, o.BuildOutput = c.limit, []string{"/out/"}
+			var rc int
+			var err error
+			got := stderrOf(t, func() { rc, err = r.runSession(o) })
+			if err != nil || rc != 0 {
+				t.Fatalf("rc %d, err %v", rc, err)
+			}
+			log := strings.Join(r.log(), "\n")
+			if n := strings.Count(log, "ssh size"); (n == 1) != c.measured {
+				t.Errorf("size script ran %d times, want measured=%v:\n%s", n, c.measured, log)
+			}
+			if has := strings.Contains(got, "warning:"); has != (c.warn != "") || !strings.Contains(got, c.warn) {
+				t.Errorf("stderr %q, want %q", got, c.warn)
+			}
+		})
+	}
+}
+
+// movedOn adds n empty commits on top of the host repo's main with one git fast-import.
+func movedOn(t *testing.T, host string, n int) {
+	t.Helper()
+	var b strings.Builder
+	now := time.Now().Unix() // later than the seed: git's walk gives up early on a chain older than its parent
+	for i := range n {
+		from := "from refs/heads/main^0\n"
+		if i > 0 {
+			from = "from :" + strconv.Itoa(i) + "\n"
+		}
+		fmt.Fprintf(&b, "commit refs/heads/main\nmark :%d\ncommitter t <t@t> %d +0000\ndata 1\nx\n%s\n", i+1, now+int64(i), from)
+	}
+	cmd := exec.Command("git", "-C", host, "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(b.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fast-import: %v\n%s", err, out)
+	}
+}
+
+// A host that moved on by more commits than the haves sample still sends the commit the session was seeded at, which
+// the workspace's record names, so the probe lists only what the session could lack and not the seed history.
+func TestExportHavesNameTheRecordedHostHead(t *testing.T) {
+	r := newRig(t)
+	out, err := exec.Command("git", "-C", r.root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := strings.TrimSpace(string(out))
+	if err := workspace.Admit(context.Background(), r.c, r.slug, repo.Path{Root: r.root}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.SetHostHead(r.c, r.slug, seed); err != nil {
+		t.Fatal(err)
+	}
+	movedOn(t, r.root, 20_000)
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); !slices.Contains(hv, seed) || len(hv) > 40 {
+		t.Errorf("%d haves, the recorded host head %s among them: %v", len(hv), seed, slices.Contains(hv, seed))
+	}
+	if err := workspace.SetHostHead(r.c, r.slug, ""); err != nil {
+		t.Fatal(err)
+	}
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); slices.Contains(hv, seed) {
+		t.Errorf("haves hold the seed %s without a record", seed)
+	}
+}
+
+// A status probe whose report is over the cap ends the export with the way to recover the clone, not with a partial
+// report the host would take for the workspace's state.
+func TestStatusOverTheCapFailsTheExport(t *testing.T) {
+	r := newRig(t)
+	chunk := []byte(strings.Repeat("x", 64<<10))
+	g := guest{r: runnerFunc(func(ctx context.Context, _ string, _ []string, c cmdIO) error {
+		for ctx.Err() == nil {
+			_, _ = c.stdout.Write(chunk)
+		}
+		return ctx.Err()
+	})}
+	dir := t.TempDir()
+	e := &exporter{s: &session{d: r.d}, g: g, dir: dir, limit: sys.GiB, left: sys.GiB}
+	if err := e.status(context.Background(), "\n"); err == nil || !strings.Contains(err.Error(), "run emu import to recover the clone") {
+		t.Fatalf("err %v; want the recovery advice", err)
+	}
+	if exists(filepath.Join(dir, statusFile)) {
+		t.Error("a status report was stored")
+	}
+}
+
+// A leftover that cannot boot right now (both slots held, the host's VM limit) is not a clone that will not recover:
+// neither emu import nor emu run suggests discarding it, and the clone is kept. A boot that failed on the clone does.
+func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
+	const discard = "emu run --fresh --force"
+	for name, setup := range map[string]func(*rig){
+		"slots busy": func(r *rig) {
+			for _, who := range []string{"a", "b"} {
+				s, err := takeSlot(r.c.StateDir, who)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(s.release)
+			}
+		},
+		"host VM limit": func(r *rig) {
+			r.d.fx.start = starterFunc(func(s procSpec) (proc, error) {
+				_, _ = s.io.stderr.Write([]byte("Error Domain=VZErrorDomain Code=6 \"The maximum supported number of active virtual machines has been reached.\"\n"))
+				p := &fakeProc{r: r, name: "emu-vm", ch: make(chan struct{})}
+				p.exit(1)
+				return p, nil
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			old := r.leftoverClone(999)
+			r.guestSeeded = true
+			setup(r)
+			job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+			err := r.d.Export(context.Background(), r.idle(), job)
+			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "emu import") {
+				t.Errorf("Export err %v; want emu import and no discard advice", err)
+			}
+			_, err = r.runSession(r.opts())
+			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "right now") {
+				t.Errorf("run err %v; want a refusal that says it cannot boot now and no discard advice", err)
+			}
+			if !exists(old) {
+				t.Error("the leftover was deleted")
+			}
+		})
+	}
+}

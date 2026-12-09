@@ -1,0 +1,61 @@
+package docker
+
+import (
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/proxy"
+)
+
+// After the proxy and the Go module proxy are recreated, each live session network gets them back as createNet and
+// createSessionNet gave them: the proxy everywhere (aliased on the key forwarder and MCP gateway networks), the Go
+// module proxy on dev session networks alone. Nothing is joined twice, and a network the sweep removes is left.
+func TestReconnectPlan(t *testing.T) {
+	pools, err := proxy.ParsePools("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1700000100, 0)
+	live, old := Deadline(1700000200), Deadline(1700000000)
+	devNet := netip.MustParsePrefix("172.30.128.16/28")
+	llmNet := netip.MustParsePrefix("172.30.64.16/28")
+	ns := []sessionNetwork{
+		{Name: "d-net", Deadline: live, Attached: []string{"d"}, Subnets: []netip.Prefix{devNet}},
+		{Name: "d-keysnet", Deadline: live, Attached: []string{"d-keys"}},
+		{Name: "d-mcpnet", Deadline: live, Attached: []string{"d-mcp"}},
+		{Name: "l-net", Deadline: live, Attached: []string{"l"}, Subnets: []netip.Prefix{llmNet}},
+		{Name: "joined-net", Deadline: live, Attached: []string{"j", proxy.ProxyContainer, proxy.GoProxyContainer}, Subnets: []netip.Prefix{devNet}},
+		{Name: "halfjoined-net", Deadline: live, Attached: []string{"h", proxy.ProxyContainer}, Subnets: []netip.Prefix{devNet}},
+		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer}, Subnets: []netip.Prefix{devNet}},
+		{Name: "other", Deadline: live},
+	}
+	var got []string
+	for _, a := range reconnectPlan(ns, pools.Dev, now) {
+		if len(a) < 2 || a[0] != "network" || a[1] != "connect" {
+			t.Fatalf("not a network connect: %v", a)
+		}
+		got = append(got, strings.Join(a[2:], " "))
+	}
+	want := []string{
+		"d-net emu-proxy",
+		"d-net emu-goproxy",
+		"--alias emu-proxy-keys d-keysnet emu-proxy",
+		"--alias emu-proxy-mcp d-mcpnet emu-proxy",
+		"l-net emu-proxy",
+		"halfjoined-net emu-goproxy",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("plan = %q\nwant   %q", got, want)
+	}
+}
+
+// No live session network: nothing to join, so emu reload and emu up with no session run no docker connect.
+func TestReconnectPlanWithoutSessions(t *testing.T) {
+	pools, _ := proxy.ParsePools("", "", "")
+	if got := reconnectPlan(nil, pools.Dev, time.Now()); len(got) != 0 {
+		t.Errorf("plan = %v, want none", got)
+	}
+}

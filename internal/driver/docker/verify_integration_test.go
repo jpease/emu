@@ -1,0 +1,142 @@
+//go:build integration
+
+package docker
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/importer"
+)
+
+// The policy's verify command runs against the imported branch's checkout in a container with no network: a direct
+// connection and a DNS lookup both fail, its non-zero exit flags the branch in the import summary and in emu review
+// (text and --json), and the import still writes the ref.
+func TestContainerVerifyFlagsWithoutNetwork(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo agent > from-agent.txt && git add -A && git commit -qm "from agent"`)
+	if r.rc != 0 {
+		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
+	}
+	check := `test -f from-agent.txt && echo tree=ok; echo "branch=$(git rev-parse --abbrev-ref HEAD) uid=$(id -u)"; ` +
+		`if curl -sS -m 5 -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
+		`if getent hosts example.com >/dev/null 2>&1; then echo dns=open; else echo dns=none; fi; exit 3`
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\n", repo, check)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg) // the import and review only; newRepo's cleanup runs after it is restored
+
+	imp := run(t, repo, "import")
+	if imp.rc != 0 {
+		t.Fatalf("a failing verify command blocked the import (%d)\n%s", imp.rc, imp.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := gitIn(t, repo, "rev-parse", "refs/agent/"+slug+"/main")
+	for _, want := range []string{"VERIFY FAILED", "exit 3", "| tree=ok", "| branch=main uid=1000", "| net=none", "| dns=none"} {
+		if !strings.Contains(imp.out, want) {
+			t.Errorf("import summary lacks %q\n%s", want, imp.out)
+		}
+	}
+	if strings.Contains(imp.out, "| net=open") || strings.Contains(imp.out, "| dns=open") { // the summary also quotes the command, which holds both words
+		t.Errorf("the verify command reached the network\n%s", imp.out)
+	}
+
+	rev := run(t, repo, "review")
+	if rev.rc != 0 || !strings.Contains(rev.out, "VERIFY FAILED") || !strings.Contains(rev.out, "| net=none") {
+		t.Errorf("emu review does not flag the branch (%d)\n%s", rev.rc, rev.out)
+	}
+	js := run(t, repo, "review", "--json")
+	var doc importer.ReviewDoc
+	if err := json.Unmarshal([]byte(js.out), &doc); err != nil || len(doc.Branches) != 1 {
+		t.Fatalf("review --json: %v\n%s", err, js.out)
+	}
+	v := doc.Branches[0].Verify
+	if v.State != "failed" || v.Exit == nil || *v.Exit != 3 || v.Commit != sha || !strings.Contains(v.Output, "net=none") {
+		t.Errorf("review --json verify = %+v", v)
+	}
+}
+
+// verify_report: the verify command writes a JUnit file in the container, the file reaches the host, and its comparison
+// with the base's report (the same command run on the branch's base) decides the flag. The command copies a tracked
+// results file to the report path and always exits 1, so the exit status alone would flag every branch.
+func TestContainerVerifyReportDecidesFlag(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	junit := func(failing ...string) string {
+		var b strings.Builder
+		b.WriteString(`<testsuite name="s"><testcase classname="c" name="ok"/>`)
+		for _, n := range failing {
+			fmt.Fprintf(&b, `<testcase classname="c" name=%q><failure message="boom"/></testcase>`, n)
+		}
+		b.WriteString(`</testsuite>`)
+		return b.String()
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("results.xml", junit("A")) // the base fails test A
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-qm", "base results")
+
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nverify = 'mkdir -p build && cp results.xml build/junit.xml; exit 1'\nverify_report = 'junit:build/junit.xml'\n", repo)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+
+	review := func() importer.VerifyDoc {
+		t.Helper()
+		js := run(t, repo, "review", "--json")
+		var doc importer.ReviewDoc
+		if err := json.Unmarshal([]byte(js.out), &doc); err != nil || len(doc.Branches) != 1 {
+			t.Fatalf("review --json: %v\n%s", err, js.out)
+		}
+		return doc.Branches[0].Verify
+	}
+	session := func(results string) {
+		t.Helper()
+		script := fmt.Sprintf("printf %%s '%s' > results.xml && echo n >> note.txt && git add -A && git commit -qm change", results)
+		if r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c", script); r.rc != 0 {
+			t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
+		}
+		if imp := run(t, repo, "import"); imp.rc != 0 {
+			t.Fatalf("import failed (%d)\n%s", imp.rc, imp.out)
+		}
+	}
+
+	// The branch still fails A only: the report comparison removes the failing exit's flag.
+	session(junit("A"))
+	imp := review()
+	b := imp.Baseline
+	if b == nil || !b.Compared || b.Regressed || len(b.New) != 0 || len(b.Unchanged) != 1 || !strings.Contains(b.Unchanged[0], "A") || b.BranchTests != 2 || b.BaseTests != 2 {
+		t.Errorf("same failure as the base: baseline = %+v", b)
+	}
+	if out := run(t, repo, "review").out; strings.Contains(out, "VERIFY FAILED") {
+		t.Errorf("a branch failing only the base's test is flagged\n%s", out)
+	}
+
+	// The branch adds failing B: flagged.
+	session(junit("A", "B"))
+	imp = review()
+	b = imp.Baseline
+	if b == nil || !b.Compared || !b.Regressed || len(b.New) != 1 || !strings.Contains(b.New[0], "B") {
+		t.Errorf("new failure B: baseline = %+v", b)
+	}
+	if out := run(t, repo, "review").out; !strings.Contains(out, "VERIFY FAILED") {
+		t.Errorf("a branch with a new failing test is not flagged\n%s", out)
+	}
+}

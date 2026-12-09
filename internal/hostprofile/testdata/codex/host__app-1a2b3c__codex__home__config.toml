@@ -1,0 +1,26 @@
+# emu lock-down profile for this repo (docs/design-host-tasks.md section 6.2). Edits are overwritten at the next launch.
+sandbox_mode = "danger-full-access"
+approval_policy = "never"
+web_search = "disabled"
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+browser_use = false
+browser_use_external = false
+computer_use = false
+plugins = false
+hooks = false
+memories = false
+view_image = false
+image_generation = false
+daemon_auto_start = false
+
+[projects."/home/u/src/app"]
+trust_level = "untrusted"
+
+[mcp_servers.emu-tasks]
+command = "/home/u/.local/bin/emu-taskctl"
+args = ["/home/u/.local/state/emu/host/app-1a2b3c.sock"]
+default_tools_approval_mode = "approve"

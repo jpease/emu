@@ -1,0 +1,19 @@
+{
+  "web": true,
+  "domains": [
+    "*.example.com",
+    "api.openai.com"
+  ],
+  "mcp": {
+    "notes": {
+      "command": "/opt/notes/bin/notes-mcp",
+      "args": [
+        "--db",
+        "/opt/notes/db"
+      ],
+      "env": {
+        "A": "b"
+      }
+    }
+  }
+}

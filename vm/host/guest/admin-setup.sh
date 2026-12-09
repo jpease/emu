@@ -1,0 +1,97 @@
+#!/bin/bash
+# The one step of `emu vm golden create` that runs by hand: in the new guest's Terminal, logged in as the admin account
+# Setup Assistant made, the owner mounts the share emu passes to that boot and runs this file from it with sudo (emu
+# prints the exact command). It reads admin.pub from beside itself and:
+#   1. adds that key to the admin account's ~/.ssh/authorized_keys (0700/0600);
+#   2. gives the admin account passwordless sudo in /etc/sudoers.d/emu-admin (root:wheel 440, after visudo -c), so
+#      `emu vm golden provision` can run as root over ssh with BatchMode;
+#   3. replaces the admin's password, typed in Setup Assistant, with 128 random bits nobody keeps (#348): the owner
+#      types the old one once, because the Setup Assistant's account holds the SecureToken and root cannot reset its
+#      password without it. /etc/emu/admin-password-replaced then names the admin, so `emu vm golden provision`
+#      knows; that sudo rule and key are how emu logs in from then on;
+#   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet, writes
+#      the guest's ed25519 host key to host_ed25519.pub beside itself, then writes the admin's short name to
+#      admin-user, which tells emu the step is done. emu pins that key: it never trusts a key it first saw over the
+#      network.
+# Remote Login stays the owner's switch in System Settings; this script only says when it looks off. Rerunning it
+# changes nothing more and asks for no password. Bash 3.2 compatible.
+set -euo pipefail
+
+REPLACED=/etc/emu/admin-password-replaced
+
+fail() { echo "admin-setup: $*" >&2; exit 1; }
+
+# replace_password ADMIN: ADMIN's password replaced by 128 random bits, with the old one read from stdin; three failed
+# tries fail. A change given the old password keeps ADMIN's SecureToken. dscl takes both passwords as arguments; at
+# this step the guest has no login account but ADMIN to read them. REPLACED, written last, names ADMIN: a rerun asks
+# nothing.
+replace_password() {
+  local old new i
+  if [ "$(cat "$REPLACED" 2>/dev/null)" = "$1" ]; then return 0; fi
+  new=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [ ${#new} -eq 32 ] || fail "no random password from /dev/urandom"
+  for i in 1 2 3; do
+    printf "admin-setup: %s's password, as set in Setup Assistant (replaced now by one nobody keeps): " "$1" >&2
+    IFS= read -r -s old || fail "no password read"
+    echo >&2
+    if dscl . -passwd "/Users/$1" "$old" "$new"; then
+      install -d -o root -g wheel -m 755 "$(dirname "$REPLACED")"
+      printf '%s\n' "$1" >"$REPLACED.new"
+      chmod 644 "$REPLACED.new"
+      mv -f "$REPLACED.new" "$REPLACED"
+      return 0
+    fi
+    echo "admin-setup: $1's password was not changed (try $i of 3)" >&2
+  done
+  fail "$1's password was not replaced; run the command again"
+}
+
+# ensure_host_key: sshd makes the host keys when it first runs, so on a guest where Remote Login was just switched on
+# and nothing has connected they may not exist yet. `ssh-keygen -A` creates every missing default host key in /etc/ssh
+# (root-owned, 0600/0644), which are the files sshd then uses. The key is the base's; provision.sh replaces each
+# clone's per boot.
+ensure_host_key() {
+  local pub=/etc/ssh/ssh_host_ed25519_key.pub
+  [ -s "$pub" ] || ssh-keygen -A >&2 || fail "could not create the SSH host keys (ssh-keygen -A failed)"
+  [ -s "$pub" ] || fail "$pub is missing and ssh-keygen -A did not create it"
+}
+
+[ "$(id -u)" -eq 0 ] || fail "run it with sudo from the admin account"
+admin=${SUDO_USER:-}
+[ -n "$admin" ] && [ "$admin" != root ] || fail "run it with sudo from the admin account, not as root"
+dir=$(cd "$(dirname "$0")" && pwd)
+key=$(head -n 1 "$dir/admin.pub")
+case "$key" in "ssh-ed25519 "*) ;; *) fail "$dir/admin.pub is not an ed25519 public key" ;; esac
+home=$(dscl . -read "/Users/$admin" NFSHomeDirectory | awk '{print $2}')
+[ -d "$home" ] || fail "no home directory for $admin"
+
+group=$(id -gn "$admin")
+install -d -o "$admin" -g "$group" -m 700 "$home/.ssh"
+auth="$home/.ssh/authorized_keys"
+touch "$auth"
+grep -qxF "$key" "$auth" || printf '%s\n' "$key" >>"$auth"
+chown "$admin:$group" "$auth"
+chmod 600 "$auth"
+
+rule="/etc/sudoers.d/emu-admin"
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$admin" >"/etc/sudoers.d/.emu-admin.new"
+chown root:wheel /etc/sudoers.d/.emu-admin.new
+chmod 440 /etc/sudoers.d/.emu-admin.new
+visudo -cqf /etc/sudoers.d/.emu-admin.new || { rm -f /etc/sudoers.d/.emu-admin.new; fail "the sudoers rule does not parse"; }
+mv -f /etc/sudoers.d/.emu-admin.new "$rule"
+
+if ! launchctl print system/com.openssh.sshd >/dev/null 2>&1; then
+  echo "admin-setup: Remote Login looks off; turn it on in System Settings > General > Sharing" >&2
+fi
+
+# Everything that can fail for the guest's sake comes before the password is replaced.
+ensure_host_key
+cp /etc/ssh/ssh_host_ed25519_key.pub "$dir/.host_ed25519.pub.new"
+mv -f "$dir/.host_ed25519.pub.new" "$dir/host_ed25519.pub"
+
+replace_password "$admin" </dev/tty
+
+printf '%s\n' "$admin" >"$dir/.admin-user.new"
+mv -f "$dir/.admin-user.new" "$dir/admin-user"
+echo "admin-setup: done. Host key emu pins:"
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub

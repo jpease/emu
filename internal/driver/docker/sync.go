@@ -1,0 +1,54 @@
+package docker
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+	"github.com/jpease/emu/internal/wsscript"
+)
+
+func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.SeedSource, idle workspace.Idle) error {
+	ws := workspaceVolume(idle.Slug)
+	if !dockercli.VolumeExists(context.Background(), ws) {
+		return sys.Refuse(fmt.Sprintf("no workspace for %s", repo), "emu run")
+	}
+	if err := ensureImage(ctx, c); err != nil {
+		return err
+	}
+	seeded, err := workspaceSeeded(c, ctx, ws)
+	if err != nil {
+		return err
+	}
+	if !seeded {
+		return sys.Refuse(fmt.Sprintf("workspace %s is not seeded", ws), "emu run")
+	}
+	dir, err := c.MkTemp(config.TempSync, 0o755)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	bundle := filepath.Join(dir, "sync.bundle")
+	if err := repopkg.MakeBundle(ctx, repo, src, bundle); err != nil {
+		return err
+	}
+	if err := os.Chmod(bundle, 0o644); err != nil {
+		return err
+	}
+	dargs := helperArgs()
+	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", "-e", "REFSPEC="+src.Refspec(),
+		"-e", "BASE_REFSPEC="+src.BaseRefspec(),
+		c.Image, "bash", "-c", wsscript.SyncScript)
+	if err := runHelper(ctx, "sync", dargs); err != nil {
+		return err
+	}
+	sys.Info("%s", driver.SyncedMessage(src))
+	return nil
+}

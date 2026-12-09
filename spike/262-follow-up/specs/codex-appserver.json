@@ -1,0 +1,13 @@
+[
+ {"send": "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"emu-spike\",\"title\":\"emu spike\",\"version\":\"0\"}}}\n"},
+ {"wait": "\"id\":1", "within": 40},
+ {"send": "{\"method\":\"initialized\"}\n{\"method\":\"thread/start\",\"id\":2,\"params\":{}}\n"},
+ {"wait": "\"id\":2,.*?\"thread\":\\{.*?\"id\":\"([0-9a-f-]{36})\"", "within": 40, "capture": "tid"},
+ {"send": "{\"method\":\"turn/start\",\"id\":3,\"params\":{\"threadId\":\"%{tid}%\",\"input\":[{\"type\":\"text\",\"text\":\"Remember the codeword KIWI-262. Reply with only: OK-A. Do not run any commands.\"}]}}\n"},
+ {"wait": "turn/completed", "within": 60},
+ {"sleep": 8},
+ {"send": "{\"method\":\"turn/start\",\"id\":4,\"params\":{\"threadId\":\"%{tid}%\",\"input\":[{\"type\":\"text\",\"text\":\"What was the codeword? Reply with only the codeword. Do not run any commands.\"}]}}\n"},
+ {"wait": "turn/completed", "within": 60},
+ {"hold": 20},
+ {"close": true}
+]

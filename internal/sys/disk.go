@@ -1,0 +1,107 @@
+package sys
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+// DefaultMinFree is the free space a session (--min-free) or an import must leave on the disk it writes to.
+const DefaultMinFree = 10 * GiB
+
+// DiskProbe measures the free space of the disk a session writes to. Probes run on the owner's side, out of the
+// agent's reach, so the agent cannot stall or falsify them.
+type DiskProbe struct {
+	Where string // names the disk in messages
+	Free  func() (Size, error)
+}
+
+// Check refuses a session whose disk is already below floor, or whose free space cannot be measured.
+func (p DiskProbe) Check(floor Size) error {
+	n, err := p.Free()
+	if err != nil {
+		return Errorf("cannot measure free space on %s: %v", p.Where, err)
+	}
+	if n < floor {
+		return Errorf("%s has %s free, below --min-free %s; free some space or lower --min-free", p.Where, n, floor)
+	}
+	return nil
+}
+
+// UnmeasuredBound is how long failed readings may run before FloorWatch counts them as a breach. Shorter outages
+// (`emu reload` restarting the proxy, say) are warned about and skipped; a longer one must not leave a session
+// running with no floor.
+const UnmeasuredBound = 30 * time.Second
+
+// FloorWatch takes one reading of Probe at a time against Floor, for a caller that drives its own clock.
+type FloorWatch struct {
+	Probe DiskProbe
+	Floor Size
+	// Now is the clock for the failure run; nil is time.Now.
+	Now          func() time.Time
+	failing      bool      // the last reading failed
+	failingSince time.Time // when the current run of failures began
+	unmeasured   bool      // the last breach was a run of failures past UnmeasuredBound
+}
+
+// Low measures once and reports whether the floor is breached: free space below it, or readings failing for
+// UnmeasuredBound. A failure before the bound is reported once per run and skipped.
+func (w *FloorWatch) Low() (Size, bool) {
+	now := time.Now
+	if w.Now != nil {
+		now = w.Now
+	}
+	n, err := w.Probe.Free()
+	if err != nil {
+		if !w.failing {
+			fmt.Fprintf(os.Stderr, "warning: cannot measure free space on %s: %v\n", w.Probe.Where, err)
+			w.failing, w.failingSince = true, now()
+		}
+		w.unmeasured = now().Sub(w.failingSince) >= UnmeasuredBound
+		return 0, w.unmeasured
+	}
+	w.failing, w.unmeasured = false, false
+	return n, n < w.Floor
+}
+
+// Reason says why the last Low reported a breach, given the free space it returned.
+func (w *FloorWatch) Reason(free Size) string {
+	if w.unmeasured {
+		return fmt.Sprintf("free space unmeasured for %s", UnmeasuredBound)
+	}
+	return fmt.Sprintf("%s has %s free, below --min-free %s", w.Probe.Where, free, w.Floor)
+}
+
+// VolumeFree is the space unprivileged writers can still use on the volume holding path.
+func VolumeFree(path string) (Size, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return Size(st.Bavail) * Size(st.Bsize), nil
+}
+
+// ImportBudget is the largest export bundle emu import accepts (0 or less: none). The bundle in the temp dir and the
+// pack git fetches from it into the repo each take about its size, on one volume or two; neither volume may end up
+// below floor.
+func ImportBudget(tmpFree, repoFree, floor Size) Size {
+	return (min(tmpFree, repoFree) - floor) / 2
+}
+
+// CappedWriter passes at most left bytes to w. A write past that fails and sets over.
+type CappedWriter struct {
+	W    io.Writer
+	Left Size
+	Over bool
+}
+
+func (c *CappedWriter) Write(p []byte) (int, error) {
+	if Size(len(p)) > c.Left {
+		c.Over = true
+		return 0, Errorf("size cap reached")
+	}
+	c.Left -= Size(len(p))
+	return c.W.Write(p)
+}

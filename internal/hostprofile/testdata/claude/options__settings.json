@@ -1,0 +1,21 @@
+{
+  "disableAllHooks": true,
+  "enableAllProjectMcpServers": false,
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "WebSearch",
+      "mcp__emu-tasks",
+      "mcp__notes"
+    ],
+    "deny": [
+      "Bash",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "WebFetch"
+    ]
+  }
+}

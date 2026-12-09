@@ -1,0 +1,100 @@
+// Command emu-goproxy is emu's Go module proxy (internal/goproxy, #237): the one shared container emu-goproxy in the
+// proxy's compose project, which dev sessions reach as GOPROXY. It serves the module proxy protocol and the checksum
+// database on --port, caches under --cache, and fetches only through the egress proxy HTTPS_PROXY names (Squid's
+// goproxy listener).
+//
+// usage: emu-goproxy [--port N] [--cache DIR] | --check [--port N]
+//
+// --check asks the proxy on 127.0.0.1:N whether it serves the checksum database and exits 0 when it answers 200: the
+// container's health check, which needs no shell in the image.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/jpease/emu/internal/goproxy"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "emu-goproxy:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	fl := flag.NewFlagSet("emu-goproxy", flag.ContinueOnError)
+	port := fl.Int("port", goproxy.Port, "TCP port to listen on")
+	dir := fl.String("cache", "/cache", "the cache directory")
+	check := fl.Bool("check", false, "probe the proxy on 127.0.0.1 and exit")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	if fl.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
+	}
+	if *check {
+		return probe(*port)
+	}
+	egress, err := egressProxy(os.Getenv("HTTPS_PROXY"))
+	if err != nil {
+		return err
+	}
+	if err := checkWritable(*dir); err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Addr:              ":" + strconv.Itoa(*port),
+		Handler:           goproxy.New(goproxy.Default(*dir, egress)),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return srv.ListenAndServe()
+}
+
+// egressProxy is the HTTP proxy every upstream request leaves through, required: the proxy reaches its upstreams no
+// other way.
+func egressProxy(v string) (*url.URL, error) {
+	if v == "" {
+		return nil, errors.New("HTTPS_PROXY is not set; the Go module proxy egresses only through the egress proxy")
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return nil, fmt.Errorf("HTTPS_PROXY %q is not an http:// proxy URL", v)
+	}
+	return u, nil
+}
+
+// checkWritable fails at start, not at the first download, when the cache directory cannot take a file.
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".tmp-probe-*")
+	if err != nil {
+		return fmt.Errorf("cache directory %s is not writable: %w", filepath.Clean(dir), err)
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Remove(name)
+}
+
+// probe is the health check: the proxy on port answers its checksum database support with 200.
+func probe(port int) error {
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/sumdb/sum.golang.org/supported")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("probe: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

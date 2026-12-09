@@ -1,0 +1,277 @@
+package proxy
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// Class is what a session's tool adds to its profile's egress (#186): its own vendor's hosts
+// (proxy/allow-llm-<tool>.txt) and no other vendor's, less the provider's API host when the key forwarder holds the
+// session's key, so that the forwarder is the one route to it. A tool without a vendor list (shell) adds nothing. An
+// omp session gets the vendor lists of the providers emu configures it with (#180): claude's for a held Anthropic key,
+// codex's for the held ChatGPT login, each less the host the forwarder sends that provider's requests to.
+// Squid tells classes apart by the session network's source address on the container route (each class has its own
+// slice of the profile's pool) and by the listener on the macOS VM route (each class has its own published port).
+type Class struct {
+	Tool tool.Tool
+	Held bool
+	// Lists are the vendor tools whose lists an omp class has, one bit per vendorTools entry; 0 for every other class.
+	Lists uint8
+}
+
+// vendorTools are the tools with a vendor list, in the order their classes take pool slices and listener ports.
+var vendorTools = []tool.Tool{tool.ToolClaude, tool.ToolCodex, tool.ToolGemini}
+
+// ompProviders are the providers an omp session's forwarder can hold, by the vendor list each brings (#180).
+var ompProviders = map[tool.Tool]keyproxy.Provider{tool.ToolClaude: keyproxy.Anthropic, tool.ToolCodex: keyproxy.ChatGPT}
+
+// ompClass is omp's class with the vendor lists of ts.
+func ompClass(ts ...tool.Tool) Class {
+	c := Class{Tool: tool.ToolOmp, Held: true}
+	for i, v := range vendorTools {
+		if slices.Contains(ts, v) {
+			c.Lists |= 1 << i
+		}
+	}
+	return c
+}
+
+// classes are every class, in slice and port order: each vendor tool without and with a held key, omp's with the
+// ChatGPT login alone and with both providers, then shell. omp with an Anthropic key alone is claude's held class: the
+// same hosts.
+var classes = func() []Class {
+	var cs []Class
+	for _, t := range vendorTools {
+		cs = append(cs, Class{Tool: t}, Class{Tool: t, Held: true})
+	}
+	cs = append(cs, ompClass(tool.ToolCodex), ompClass(tool.ToolClaude, tool.ToolCodex))
+	return append(cs, Class{Tool: tool.ToolShell})
+}()
+
+// ClassOf is the class of a session of a vendor tool t whose key the forwarder holds (held) or not. Any other tool is
+// the shell class, never held; omp's class depends on its providers (ClassFor).
+func ClassOf(t tool.Tool, held bool) Class {
+	if slices.Contains(vendorTools, t) {
+		return Class{Tool: t, Held: held}
+	}
+	return Class{Tool: tool.ToolShell}
+}
+
+// ClassFor is the class of a session of t whose forwarder holds keys for held, the providers in tool.HeldKeys order.
+// An omp session without a held provider configures none and is the shell class.
+func ClassFor(t tool.Tool, held []keyproxy.Provider) Class {
+	if t != tool.ToolOmp {
+		return ClassOf(t, len(held) > 0)
+	}
+	var ts []tool.Tool
+	for _, v := range vendorTools {
+		if p, ok := ompProviders[v]; ok && slices.Contains(held, p) {
+			ts = append(ts, v)
+		}
+	}
+	switch {
+	case len(ts) == 0:
+		return Class{Tool: tool.ToolShell}
+	case len(ts) == 1 && ts[0] == tool.ToolClaude:
+		return ClassOf(tool.ToolClaude, true)
+	}
+	return ompClass(ts...)
+}
+
+// ToolClasses are the classes a session of t can have, for emu policy check: without and with a held key for a vendor
+// tool, omp's widest (both providers), and shell's.
+func ToolClasses(t tool.Tool) []Class {
+	switch {
+	case slices.Contains(vendorTools, t):
+		return []Class{ClassOf(t, false), ClassOf(t, true)}
+	case t == tool.ToolOmp:
+		return []Class{ClassFor(t, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT})}
+	}
+	return []Class{ClassOf(t, false)}
+}
+
+// String names the class as squid.conf and the listener names do: the tool, with -held when the key is held; omp's
+// with the vendor lists it has.
+func (c Class) String() string {
+	if c.Tool == tool.ToolOmp {
+		var n []string
+		for _, v := range c.lists() {
+			n = append(n, string(v))
+		}
+		return "omp-" + strings.Join(n, "-")
+	}
+	if c.Held {
+		return string(c.Tool) + "-held"
+	}
+	return string(c.Tool)
+}
+
+// index is c's place in classes: its pool slice and its offset among a profile's VM listeners.
+func (c Class) index() int {
+	for i, x := range classes {
+		if x == c {
+			return i
+		}
+	}
+	return len(classes) - 1 // shell
+}
+
+// lists are the vendor tools whose lists c has.
+func (c Class) lists() []tool.Tool {
+	if c.Tool == tool.ToolOmp {
+		var ts []tool.Tool
+		for i, v := range vendorTools {
+			if c.Lists&(1<<i) != 0 {
+				ts = append(ts, v)
+			}
+		}
+		return ts
+	}
+	if slices.Contains(vendorTools, c.Tool) {
+		return []tool.Tool{c.Tool}
+	}
+	return nil
+}
+
+// vendorListFile is the shipped vendor list of vendor tool t.
+func vendorListFile(t tool.Tool) string { return "allow-llm-" + string(t) + ".txt" }
+
+// ListFile is the shipped vendor list of a vendor tool's class, "" for shell and omp (whose lists are its providers').
+func (c Class) ListFile() string {
+	if c.Tool == tool.ToolOmp || !slices.Contains(vendorTools, c.Tool) {
+		return ""
+	}
+	return vendorListFile(c.Tool)
+}
+
+// APIHost is the host the key forwarder of a vendor tool's class sends to, which its held class may not reach itself;
+// "" for shell and omp.
+func (c Class) APIHost() Host {
+	if c.ListFile() == "" {
+		return ""
+	}
+	return apiHost(c.Tool)
+}
+
+// apiHost is the upstream host of vendor tool t's forwarder.
+func apiHost(t tool.Tool) Host {
+	p, ok := tool.ForwardedProvider(t)
+	if !ok {
+		return ""
+	}
+	return Host(keyproxy.UpstreamHost(p))
+}
+
+// HeldProviders are the providers whose upstream host c may not reach itself: only its forwarder does.
+func (c Class) HeldProviders() []keyproxy.Provider {
+	if !c.Held {
+		return nil
+	}
+	if c.Tool == tool.ToolOmp {
+		var ps []keyproxy.Provider
+		for _, v := range c.lists() {
+			ps = append(ps, ompProviders[v])
+		}
+		return ps
+	}
+	if p, ok := tool.ForwardedProvider(c.Tool); ok && slices.Contains(vendorTools, c.Tool) {
+		return []keyproxy.Provider{p}
+	}
+	return nil
+}
+
+// HeldHosts are the upstream hosts of c's HeldProviders.
+func (c Class) HeldHosts() []Host {
+	var hs []Host
+	for _, p := range c.HeldProviders() {
+		hs = append(hs, Host(keyproxy.UpstreamHost(p)))
+	}
+	return hs
+}
+
+// Listener is one of the proxy's listeners: its name (Squid's myportname) and its port in the proxy container.
+type Listener struct {
+	Name string
+	Port int
+}
+
+func (l Listener) String() string { return l.Name + " (" + strconv.Itoa(l.Port) + ")" }
+
+// The container-only listeners, the key forwarders' listener, the MCP gateways' listener (docs/design-mcp-gateway.md,
+// 5.4): the gateway sidecars reach it from their own egress network, the host's gateways and emu mcp at its published
+// port; and the Go module proxy's listener, which it alone reaches, from its own network, never published.
+var (
+	listenerLLM     = Listener{"llm", SquidPortLLM}
+	listenerDev     = Listener{"dev", SquidPortDev}
+	ListenerKeys    = Listener{"keys", SquidPortKeys}
+	ListenerMCP     = Listener{"mcp", SquidPortMCP}
+	listenerGoProxy = Listener{"goproxy", SquidPortGoProxy}
+)
+
+// vmFirstPort is the container port of the first macOS VM route listener; each profile has one per class after it.
+const vmFirstPort = 3132
+
+// vmProfiles are the profiles with VM listeners, in port order.
+var vmProfiles = []NetProfile{NetLLM, NetDev}
+
+// VMListener is the listener a macOS VM session's tunnel reaches for profile p and class c. The dev ones also serve the
+// Swift list (proxy/allow-swift.txt).
+func VMListener(p NetProfile, c Class) Listener {
+	i := c.index()
+	if p == NetDev {
+		i += len(classes)
+	}
+	return Listener{"vm-" + string(p) + "-" + c.String(), vmFirstPort + i}
+}
+
+// vmLastPort is the container port of the last VM listener.
+var vmLastPort = vmFirstPort + len(vmProfiles)*len(classes) - 1
+
+// Check is one CONNECT a start self-check makes through the session's own listener, and the status it must get.
+type Check struct {
+	Host Host
+	Want int // 200 (Squid tunnelled it) or 403 (Squid refused it)
+}
+
+// Arg is c as a self-check script argument, HOST=STATUS.
+func (c Check) Arg() string { return string(c.Host) + "=" + strconv.Itoa(c.Want) }
+
+// SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more: its
+// vendor's API host passes without a held key; with held keys a host of its first list passes and each held
+// provider's upstream is refused; every API host of a vendor whose list it lacks is refused, and github.com passes on
+// dev and is refused on llm. The first check that wants 200, if any, comes first.
+func SelfChecks(p NetProfile, c Class) []Check {
+	var out []Check
+	if held := c.HeldHosts(); len(held) > 0 {
+		out = append(out, Check{heldProbe[c.lists()[0]], 200})
+		for _, h := range held {
+			out = append(out, Check{h, 403})
+		}
+	} else if api := c.APIHost(); api != "" {
+		out = append(out, Check{api, 200})
+	}
+	github := Check{"github.com", 403}
+	if p == NetDev {
+		github.Want = 200
+		out = append([]Check{github}, out...)
+	} else {
+		out = append(out, github)
+	}
+	for _, t := range vendorTools {
+		if !slices.Contains(c.lists(), t) {
+			out = append(out, Check{apiHost(t), 403})
+		}
+	}
+	return out
+}
+
+// heldProbe is a host of each vendor list other than its API host: the positive control of a held session's check.
+var heldProbe = map[tool.Tool]Host{
+	tool.ToolClaude: "platform.claude.com",
+	tool.ToolCodex:  "auth.openai.com",
+	tool.ToolGemini: "oauth2.googleapis.com",
+}

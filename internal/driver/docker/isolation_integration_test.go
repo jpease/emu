@@ -1,0 +1,85 @@
+//go:build integration
+
+package docker
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/config"
+	repopkg "github.com/jpease/emu/internal/repo"
+)
+
+func slugString(repo string) (string, error) {
+	s, err := repopkg.SlugOf(repopkg.Path{Root: repo})
+	return s.String(), err
+}
+
+// A session on one repo must not change what a session on another repo works on or runs. Containers: each repo has
+// its own workspace and HOME volume, and the agent CLIs on the read-only root come before anything HOME puts on PATH.
+func TestContainerStateIsolatedPerRepo(t *testing.T) {
+	needDocker(t)
+	a, b := newRepo(t, "go.mod"), newRepo(t, "go.mod")
+	plant := `
+echo planted > ~/planted
+mkdir -p ~/.npm-global/bin && printf '#!/bin/sh\necho HIJACKED\n' > ~/.npm-global/bin/claude && chmod +x ~/.npm-global/bin/claude
+if touch "$(readlink -f /usr/local/bin/claude)" 2>/dev/null; then echo cli=writable; else echo cli=readonly; fi`
+	r := run(t, a, "run", "--timeout", "5m", "shell", "--", "bash", "-c", plant)
+	if got := line(r.out, "cli="); r.rc != 0 || got != "readonly" {
+		t.Fatalf("rc=%d cli=%s\n%s", r.rc, got, r.out)
+	}
+	r = run(t, a, "run", "--timeout", "5m", "shell", "--", "bash", "-c", `echo "claude=$(command -v claude)"`)
+	if got := line(r.out, "claude="); got != "/usr/local/bin/claude" {
+		t.Errorf("a claude planted in HOME shadows the image's: %q (rebuild the image: emu build refresh)\n%s", got, r.out)
+	}
+	r = run(t, b, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`if [ -e ~/planted ] || [ -e ~/.npm-global/bin/claude ]; then echo home=shared; else echo home=own; fi`)
+	if got := line(r.out, "home="); got != "own" {
+		t.Errorf("repo B's session sees repo A's HOME: %q\n%s", got, r.out)
+	}
+}
+
+// The status probe runs the workspace's git filters (D-007). A clean filter planted in repo A's workspace that lists
+// /ws must find only A's workspace there, though repo B has a workspace too and emu ls probes both.
+func TestContainerStatusProbeSeesOnlyItsWorkspace(t *testing.T) {
+	needDocker(t)
+	a, b := newRepo(t, "go.mod"), newRepo(t, "go.mod")
+	for _, r := range []string{a, b} {
+		if res := run(t, r, "run", "--timeout", "5m", "shell", "--", "true"); res.rc != 0 {
+			t.Fatalf("session failed (%d)\n%s", res.rc, res.out)
+		}
+	}
+	slug, err := repopkg.SlugOf(repopkg.Path{Root: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plant := `cd /work/repo && git config filter.spy.clean 'ls -A /ws | sed "s/^/spy=/" >&2; cat' &&
+echo '* filter=spy' > .git/info/attributes && echo x > spy.txt`
+	args := append(helperArgs("-v", workspaceVolume(slug)+":/work", "-e", "HOME=/tmp"), c.Image, "bash", "-c", plant)
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("planting the filter: %v\n%s", err, out)
+	}
+	job := ProbeJob{volume: workspaceVolume(slug)}
+	probe := exec.Command("docker", probeDockerArgs(c.Image, job)...)
+	probe.Stdin = strings.NewReader(ProbeStdin([]ProbeJob{job}))
+	out, _ := probe.CombinedOutput()
+	var seen []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(l, "spy="); ok {
+			seen = append(seen, v)
+		}
+	}
+	if len(seen) == 0 {
+		t.Fatalf("the planted filter did not run in the probe\n%s", out)
+	}
+	for _, v := range seen {
+		if v != "0" {
+			t.Errorf("the probe of A's workspace has /ws/%s beside its own /ws/0\n%s", v, out)
+		}
+	}
+}

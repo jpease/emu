@@ -1,0 +1,56 @@
+package importer
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/sys"
+)
+
+// When stdout is read by a program, emu review --branch puts the commit list and the diff, the session's text,
+// between BEGIN and END lines carrying the run's marker; the report's own lines stay outside.
+func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
+	host, _ := importedBranch(t)
+	useScanner(t, &fakeScanner{missing: true})
+	heads, err := importedHeads(host, "refs/agent/s")
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("importedHeads = %+v, %v", heads, err)
+	}
+	sys.SetOutputFence(sys.Fence{Nonce: "n0nce"})
+	defer sys.SetOutputFence(sys.Fence{})
+	text, err := reviewText(host, heads[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range []string{"COMMITS", "DIFF"} {
+		begin := "-----BEGIN SESSION-AUTHORED " + block + " n0nce-----\n"
+		end := "-----END SESSION-AUTHORED " + block + " n0nce-----\n"
+		i, j := strings.Index(text, begin), strings.Index(text, end)
+		if i < 0 || j < i {
+			t.Errorf("%s is not fenced:\n%s", block, text)
+		}
+	}
+	commits := text[strings.Index(text, "BEGIN SESSION-AUTHORED COMMITS"):strings.Index(text, "END SESSION-AUTHORED COMMITS")]
+	if !strings.Contains(commits, "agent work") {
+		t.Errorf("the commit subject is outside the fence:\n%s", text)
+	}
+	if h := strings.Index(text, "== feat:"); h < 0 || h > strings.Index(text, "-----BEGIN") {
+		t.Errorf("the report header is inside the fence:\n%s", text)
+	}
+
+	sys.SetOutputFence(sys.Fence{})
+	plain, err := reviewText(host, heads[0])
+	if err != nil || strings.Contains(plain, "SESSION-AUTHORED") {
+		t.Errorf("at a terminal nothing is fenced: %v\n%s", err, plain)
+	}
+}
+
+// A blocked import names the review of the blocked branch, never --accept-risky.
+func TestBlockedRefusalNamesTheReview(t *testing.T) {
+	err := blockedRefusal("/r", []head{{branch: "f", sha: "abc"}, {branch: "g", sha: "def"}}, blockCause{risky: true}, "")
+	var r sys.Refusal
+	if !errors.As(err, &r) || r.Try != "git -C /r log -p --text --no-ext-diff --no-textconv HEAD..abc" {
+		t.Errorf("refusal = %#v", err)
+	}
+}

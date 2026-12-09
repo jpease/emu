@@ -1,0 +1,338 @@
+package cli
+
+import (
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/task"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+const (
+	taskUsage = `usage: emu task <start|status|result|send|cancel>
+
+Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
+without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
+`
+	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]
+
+Start task NAME of the repo and return at once with its name and state; the session runs on without the caller,
+detached, its output in ~/Library/Logs/emu-task-<workspace>.log. A task has a workspace of its own (an empty HOME,
+no checkout on the host), seeded from BRANCH, and nothing else is chosen by the caller but a tool and a model from
+the owner's list: it runs the tool policy.toml names for the repo (or --tool), non-interactively on TEXT, in the tool's no-prompt mode (--yolo) unless the repo's policy sets
+task_yolo = false, with the repo's policy caps and on --net llm unless the repo's policy sets task_net = "dev". When
+its session exits 0 the work is imported as 'emu import --task NAME'
+would, with no override, to refs/agent/<task workspace>/*; a refused import leaves the task refused, paused until the
+owner's 'emu import --task NAME' succeeds.
+
+  NAME           1 to 32 lowercase letters, digits and single hyphens; a name the repo already has returns that
+                 task as it stands and starts nothing
+  --prompt TEXT  what the agent is asked to do: at most 64 KiB, not starting with "-"; refused when gitleaks finds a
+                 secret in it, since an untrusted session reads it
+  --base BRANCH  the host branch the workspace is seeded from (default: the branch HEAD is on)
+  --tool TOOL    run TOOL (claude, codex, gemini or omp) instead of the policy tool; it must be listed in the repo's
+                 policy.toml task_tools, which only the owner writes
+  --model MODEL  run the tool on MODEL, passed through the tool's own --model flag; a short identifier (letters,
+                 digits and . _ - / :) that task_tools lists for the tool. With no task_tools, --tool and --model
+                 are refused and the task runs the policy tool on its default model. The choice is recorded
+  repo           the git repository (default: the one containing the current directory)
+
+One machine cap counts task sessions, schedule ticks and macOS VMs in use (policy.toml machine_cap, default 2); a
+start beyond it is refused at once, never queued. 'start' notes uncommitted changes in the host tree, which the
+session does not see. The global disk floor (min_free) still ends every session when free space drops below it, so
+one task that fills the disk ends the others.
+`
+	taskStatusUsage = `usage: emu task status [--json] NAME [repo]
+
+Say where task NAME stands: its state (running, waiting, ended, imported or refused), the exit status of its
+session once it ran, where each branch imported from its workspace stands (imported, reviewed at the tip, landed,
+pushed; verify passed, flagged or not run) and the next steps emu offers (allowed_actions: cancel while it runs,
+'emu import --task NAME' once it ended or its import was refused, 'emu review --task NAME --branch B' for an
+imported branch; never an override).
+
+  --json    print one JSON object: name, repo, state, detail, exit_status (null until the session ran), branches
+            [{branch, commit, state, verify, verify_state, allowed_actions, untrusted}], allowed_actions
+            [{action, command}], untrusted and notes. detail and the branch names are the session's text (an import
+            refusal can quote paths it wrote); the object is marked "untrusted": true. Without --json, that text is
+            printed between BEGIN and END lines when stdout is not a terminal.
+  repo      the git repository (default: the one containing the current directory)
+
+Nothing a session wrote decides which actions are listed.
+`
+	taskResultUsage = `usage: emu task result [--json] NAME [repo]
+
+Return what task NAME produced, as a subagent returns a message: its state and exit status, each branch imported
+from its workspace with its commits, the import report's flag lists (blocking, accepted, review before building,
+hidden characters, large files, secret scan) and verify state, how many issue drafts its agent left in the outbox
+(emu outbox shows them), and the handoff note.
+
+The handoff note is the one file ~/emu-handoff.md in the task's HOME, which the agent is told to write at the end of
+its session: what it finished and where, which step needs the host and why. emu reads it through a helper
+container (the macOS VM route: from the stored HOME), keeps at most 16 KiB of it (a longer note is cut and says
+so), shows control characters dropped and invisible ones as <U+XXXX>, and only displays it: nothing in it reaches
+allowed_actions or a command.
+
+  --json    print one JSON object: name, repo, state, detail, exit_status, branches (the objects emu review --json
+            prints, with allowed_actions), outbox_drafts (null when unreadable), handoff {text, truncated,
+            untrusted} (null when there is none), allowed_actions, untrusted and notes. Session text carries
+            "untrusted": true; without --json it is printed between BEGIN and END lines when stdout is not a
+            terminal.
+  repo      the git repository (default: the one containing the current directory)
+`
+	taskSendUsage = `usage: emu task send NAME --text TEXT [repo]
+
+Send TEXT to task NAME: an answer to a task that is waiting, or a follow-up to one whose work was imported. emu
+resumes the tool's conversation, by the id its first session printed, in a new session on the task's own workspace
+(the same tool, caps, network profile and no-prompt mode as 'emu task start'), and returns at once with the task's
+state, as start does; the new session runs on detached. When it exits 0 its work is imported again, as after the
+first session, or the task waits again if it asked more.
+
+A session asks by ending its turn after writing ~/emu-handoff.md with a section headed "## Questions" (emu-guide.md
+tells it to; it is told to stop and ask instead of guessing). A session that ended 0 with such a section leaves the
+task 'waiting' (and not imported yet): 'emu task result NAME' shows the questions, fenced and marked as the agent's
+words. A waiting task holds no session, key or machine slot; it reads as ended once it has waited for 1h without an
+answer, its workspace kept ('emu import --task NAME' takes the work as it is). 'emu task cancel' ends it at once.
+
+  NAME         the task; its first session must have ended and printed a conversation id (claude, codex and omp
+               do; a gemini task is refused, as its resume was never verified, and shell has no conversation)
+  --text TEXT  what to say: at most 64 KiB, not starting with "-"; refused when gitleaks finds a secret in it,
+               since an untrusted session reads it (the scan does not stop source or other host data: what the
+               sender may read decides that). The session record keeps the text's byte length and SHA-256,
+               never the text
+  repo         the git repository (default: the one containing the current directory)
+
+Refused, sending nothing: a task whose session still runs, one that ended (cancelled, failed, past the waiting cap)
+or whose import was refused (only the owner's 'emu import --task NAME' ends that pause), and a full machine cap.
+The handoff note an earlier session wrote is not carried over: a note the resumed session leaves unchanged is
+treated as no note, so a resumed task never shows or waits on stale questions.
+`
+	taskCancelUsage = `usage: emu task cancel NAME [repo]
+
+Stop task NAME's session and keep its workspace: nothing is imported, and 'emu import --task NAME' brings the work
+back later. A waiting task has no session; it is ended. A task that is not running or waiting is left as it is.
+`
+	taskRunnerUsage = `usage: emu task runner [--slot-fd N] [--tool TOOL] [--model MODEL] [--resume] NAME REPO PROMPT
+
+The detached process emu task start leaves running. It is not meant to be run by hand.
+`
+)
+
+// parseTaskStart parses `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]`,
+// options in any position. It knows no other option, so no caller can ask for a wider profile, --yolo or a flag of emu
+// run's; the tool and model are only checked against the owner's task_tools when the task starts.
+func parseTaskStart(args []string) (Command, error) {
+	var o task.StartOptions
+	prompted := false
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case a == "--prompt" || a == "--base" || a == "--tool" || a == "--model":
+			if i+1 >= len(args) {
+				return nil, sys.UsageError{Msg: a + " needs a value"}
+			}
+			i++
+			if err := parseTaskStartValue(&o, &prompted, a, args[i]); err != nil {
+				return nil, err
+			}
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	name, err := taskOperands(pos)
+	if err != nil {
+		return nil, err
+	}
+	if !prompted {
+		return nil, sys.UsageError{Msg: "missing --prompt"}
+	}
+	o.Name, o.RepoArg, o.Surface = name, repoOperand(pos), workspace.SurfaceTerminal
+	return taskStartCommand(o), nil
+}
+
+// parseTaskStartValue sets the option a of emu task start to its value v.
+func parseTaskStartValue(o *task.StartOptions, prompted *bool, a, v string) error {
+	var err error
+	switch a {
+	case "--prompt":
+		o.Prompt, *prompted = v, true
+	case "--tool":
+		o.Tool, err = tool.ParseTool(v)
+	case "--model":
+		o.Model, err = tool.ParseModel(v)
+	default:
+		var b repo.BranchName
+		if b, err = repo.ParseBranchName(v); err == nil {
+			o.Base = &b
+		}
+	}
+	if err != nil {
+		return sys.UsageError{Msg: err.Error()}
+	}
+	return nil
+}
+
+// parseTaskSend parses `emu task send NAME --text TEXT [repo]`, options in any position.
+func parseTaskSend(args []string) (Command, error) {
+	var o task.SendOptions
+	texted := false
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case a == "--text":
+			if i+1 >= len(args) {
+				return nil, sys.UsageError{Msg: "--text needs a value"}
+			}
+			i++
+			o.Text, texted = args[i], true
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	name, err := taskOperands(pos)
+	if err != nil {
+		return nil, err
+	}
+	if !texted {
+		return nil, sys.UsageError{Msg: "missing --text"}
+	}
+	o.Name, o.RepoArg, o.Surface = name, repoOperand(pos), workspace.SurfaceTerminal
+	return taskSendCommand(o), nil
+}
+
+// parseTaskShow parses `emu task status|result [--json] NAME [repo]`.
+func parseTaskShow(args []string) (task.ShowOptions, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	pos, err := operands(rest, 2)
+	if err != nil {
+		return task.ShowOptions{}, err
+	}
+	name, err := taskOperands(pos)
+	if err != nil {
+		return task.ShowOptions{}, err
+	}
+	return task.ShowOptions{Name: name, RepoArg: repoOperand(pos), JSON: asJSON}, nil
+}
+
+func parseTaskStatus(args []string) (Command, error) {
+	o, err := parseTaskShow(args)
+	return taskStatusCommand(o), err
+}
+
+func parseTaskResult(args []string) (Command, error) {
+	o, err := parseTaskShow(args)
+	return taskResultCommand(o), err
+}
+
+// parseTaskCancel parses `emu task cancel NAME [repo]`.
+func parseTaskCancel(args []string) (Command, error) {
+	pos, err := operands(args, 2)
+	if err != nil {
+		return nil, err
+	}
+	name, err := taskOperands(pos)
+	if err != nil {
+		return nil, err
+	}
+	return taskCancelCommand{Name: name, RepoArg: repoOperand(pos), Surface: workspace.SurfaceTerminal}, nil
+}
+
+// parseTaskRunner parses the hidden `emu task runner`.
+func parseTaskRunner(args []string) (Command, error) {
+	o, err := task.ParseRunner(args)
+	return taskRunnerCommand(o), err
+}
+
+// taskOperands checks NAME [repo] and returns the name.
+func taskOperands(pos []string) (repo.TaskName, error) {
+	switch {
+	case len(pos) == 0:
+		return repo.TaskName{}, sys.UsageError{Msg: "missing the task name"}
+	case len(pos) > 2:
+		return repo.TaskName{}, sys.UsageError{Msg: "unexpected argument: " + pos[2]}
+	}
+	name, err := repo.ParseTaskName(pos[0])
+	if err != nil {
+		return repo.TaskName{}, sys.UsageError{Msg: err.Error()}
+	}
+	return name, nil
+}
+
+func repoOperand(pos []string) string {
+	if len(pos) == 2 {
+		return pos[1]
+	}
+	return "."
+}
+
+type taskStartCommand task.StartOptions
+
+type taskStatusCommand task.ShowOptions
+
+type taskResultCommand task.ShowOptions
+
+type taskSendCommand task.SendOptions
+
+type taskCancelCommand task.CancelOptions
+
+type taskRunnerCommand task.RunnerOptions
+
+func (o taskStartCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Start(h, task.StartOptions(o))
+}
+
+func (o taskStatusCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Status(h, task.ShowOptions(o))
+}
+
+func (o taskResultCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Result(h, task.ShowOptions(o))
+}
+
+func (o taskSendCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Send(h, task.SendOptions(o))
+}
+
+func (o taskCancelCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Cancel(h, task.CancelOptions(o))
+}
+
+func (o taskRunnerCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Runner(h, task.RunnerOptions(o))
+}

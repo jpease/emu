@@ -1,0 +1,529 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/login"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// hintKind says what a flag value or operand completes to.
+type hintKind int
+
+const (
+	hintNone   hintKind = iota // a flag that takes no value
+	hintText                   // free text; nothing to offer
+	hintFile                   // a file or directory
+	hintDir                    // a directory
+	hintChoice                 // one of choices
+)
+
+// valueHint describes a flag value or an operand for completion.
+type valueHint struct {
+	kind    hintKind
+	meta    string // placeholder shown with the candidates, e.g. SIZE
+	choices []string
+}
+
+func text(meta string) valueHint { return valueHint{kind: hintText, meta: meta} }
+func file(meta string) valueHint { return valueHint{kind: hintFile, meta: meta} }
+func dir(meta string) valueHint  { return valueHint{kind: hintDir, meta: meta} }
+func choice(meta string, choices ...string) valueHint {
+	return valueHint{kind: hintChoice, meta: meta, choices: choices}
+}
+
+// flagSpec is one option of a command. A flag whose value has kind hintNone takes no value.
+type flagSpec struct {
+	name  string // with the leading "--"
+	value valueHint
+	desc  string
+}
+
+// commandSpec is one row of the command table, the single description of the command-line surface: ParseCommand
+// walks it, and the completion scripts are generated from it. A command with sub is a group that only dispatches.
+// hidden holds commands ParseCommand accepts that no listing or completion shows: emu starts them itself.
+type commandSpec struct {
+	name     string
+	summary  string
+	usage    string
+	flags    []flagSpec  // besides -h/--help, which every command takes
+	operands []valueHint // in order
+	parse    func([]string) (Command, error)
+	sub      []commandSpec
+	hidden   []commandSpec
+}
+
+// noInputFlag is the global flag every command takes: no prompt anywhere; a command that would ask fails instead and
+// prints the command to run. ParseCommand strips it before the table is consulted.
+const noInputFlag = "--no-input"
+
+// commandRoot is `emu`; its flags are the ones every command takes besides -h/--help, which the completion scripts
+// add to each command instead of each row repeating them. Never written after initialisation.
+var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
+	{noInputFlag, valueHint{}, "never prompt: a command that would ask fails and prints the command to run"},
+}, sub: []commandSpec{
+	{
+		name: "run", summary: "run an agent on a clone of the repo", usage: emu.RunUsage, parse: parseRunCommand,
+		operands: []valueHint{choice("tool", tool.ToolNames()...), dir("repo")},
+		flags: []flagSpec{
+			{"--net", choice("profile", string(proxy.NetLLM), string(proxy.NetDev)), "egress profile; llm allows model APIs only"},
+			{"--mem", text("SIZE"), "memory and swap cap"},
+			{"--shm", text("SIZE"), "/dev/shm size (container route)"},
+			{"--cpus", text("N"), "CPU cap"},
+			{"--timeout", text("DUR"), "stop the session after DUR"},
+			{"--idle-timeout", text("DUR"), "stop the session when the tool writes no output for DUR (off at a terminal; \"off\" disables)"},
+			{"--min-free", text("SIZE"), "stop the session when free disk space drops below SIZE"},
+			{"--max-build", text("SIZE"), "warn when build output and caches exceed SIZE"},
+			{"--max-home", text("SIZE"), "macOS VM route: warn at session end when the stored HOME exceeds SIZE (0 is off)"},
+			{"--branch", text("NAME"), "seed the workspace from this branch"},
+			{"--include", file("PATH"), "copy an untracked or ignored path into the workspace"},
+			{"--yolo", valueHint{}, "skip the tool's permission prompts"},
+			{"--fresh", valueHint{}, "discard the workspace and re-clone"},
+			{"--force", valueHint{}, "with --fresh, discard unimported work too, and do not ask (required without a terminal)"},
+			{"--force-linux", valueHint{}, "run Apple-platform repos in the Linux container instead of a macOS VM"},
+			{"--wait", valueHint{}, "queue for a macOS VM slot while both are in use instead of refusing"},
+			{"--golden", text("NAME"), "macOS VM route: clone the trial golden NAME instead of the newest golden"},
+			{"--issue", text("N"), "stage this GitHub issue of the repo's issues_repo, read-only"},
+			{"--pr", text("N"), "stage this pull request of the repo's issues_repo, read-only"},
+			{"--issues", valueHint{}, "stage the open issues of the repo's issues_repo, read-only"},
+			{"--publish", text("PORT"), "publish the session's PORT at its own address 127.0.0.N (container and macOS VM routes)"},
+		},
+	},
+	{
+		name: "import", summary: "bring the agent's work back", usage: importer.ImportUsage, parse: parseImportCommand,
+		operands: []valueHint{dir("repo")},
+		flags: []flagSpec{
+			{"--accept-risky", valueHint{}, "import despite changes to hooks or agent config (needs a terminal unless policy allows it)"},
+			{"--task", text("NAME"), "import the workspace of the repo's task NAME instead of the repo's own"},
+			{"--json", valueHint{}, "print the imported branches as one JSON object instead of the text report"},
+		},
+	},
+	{
+		name: "review", summary: "show imported branches and their diffs without running repo code", usage: reviewUsage, parse: parseReviewCommand,
+		operands: []valueHint{dir("repo")},
+		flags: []flagSpec{
+			{"--branch", text("NAME"), "show this imported branch's commits and diff"},
+			{"--task", text("NAME"), "review the branches imported from the repo's task NAME instead of the repo's own"},
+			{"--json", valueHint{}, "print the branches, files and commits as JSON (no patch)"},
+		},
+	},
+	{
+		name: "land", summary: "bring reviewed commits into the checked-out branch after the owner's confirmation", usage: importer.LandUsage,
+		parse: parseLandCommand, operands: []valueHint{dir("repo")},
+		flags: []flagSpec{
+			{"--branch", text("NAME"), "an imported branch whose reviewed tip lands; repeat it to land a series behind one confirmation"},
+			{"--task", text("NAME"), "the --branch after it is one of the repo's task NAME instead of the repo's own"},
+			{"--apply", valueHint{}, "stage the commit's changes for you to commit instead of merging it"},
+			{"--abort", valueHint{}, "undo a landing that was interrupted"},
+			{"--json", valueHint{}, "print what landed as one JSON object instead of text"},
+		},
+	},
+	{
+		name: "outbox", summary: "list, show or file the session's issue drafts", usage: outboxUsage, parse: parseOutboxCommand,
+		operands: []valueHint{dir("repo")},
+		flags: []flagSpec{
+			{"--json", valueHint{}, "list the drafts as a JSON array"},
+			{"--show", text("NAME"), "print one draft"},
+			{"--file", valueHint{}, "file the drafts with the host's gh, confirming each"},
+			{"--yes", valueHint{}, "with --file, do not ask (needs a terminal unless policy allows it)"},
+			{"--sum", text("NAME=SHA256"), "with --file --yes, send this draft if its checksum matches (repeatable)"},
+			{"--reviewed", text("DIGEST"), "with --file --yes, send the ready drafts if their digest matches the list's last line"},
+			{"--accept-secret", text("NAME"), "with --file, send draft NAME although the secret scan flagged it (terminal only; repeatable)"},
+		},
+	},
+	{
+		name: "sync", summary: "fetch the host's branch into the workspace", usage: syncUsage, parse: parseSyncCommand,
+		operands: []valueHint{dir("repo")},
+		flags:    []flagSpec{{"--branch", text("NAME"), "fetch NAME instead of the checked-out branch"}},
+	},
+	{
+		name: "verify", summary: "run the policy verify command without an import", usage: verifyUsage, parse: parseVerifyCommand,
+		operands: []valueHint{dir("repo")},
+		flags: []flagSpec{{"--branch", text("NAME"), "verify this imported branch instead of HEAD"}, {"--task", text("NAME"), "with --branch: the branch imported from this task"},
+			{"--json", valueHint{}, "print the result as one JSON object; exit 1 when it flags the commit"}},
+	},
+	{
+		name: "build", summary: "build or refresh the agent image and its image extensions", usage: buildUsage, parse: parseBuildCommand,
+		operands: []valueHint{choice("target", imageext.TargetRefresh, imageext.TargetAll, imageext.TargetBase)},
+		flags:    []flagSpec{{"--local", valueHint{}, "build the base image here instead of pulling the published one"}},
+	},
+	{name: "up", summary: "start the egress proxy", usage: upUsage, parse: bare(upCommand{})},
+	{name: "down", summary: "stop the egress proxy", usage: downUsage, parse: bare(downCommand{})},
+	{name: "reload", summary: "restart the proxy after editing the allowlists", usage: reloadUsage, parse: bare(reloadCommand{})},
+	{
+		name: "denied", summary: "show the last denied proxy requests", usage: deniedUsage, parse: parseDenied,
+		operands: []valueHint{text("N")},
+		flags: []flagSpec{
+			{"--allow", text("HOST"), "add HOST to allow_dev (allow_llm with --net llm) in policy.toml after confirmation"},
+			{"--session", text("NAME"), "only the requests of session NAME"},
+			{"--repo", dir("PATH"), "only the requests of the sessions of the repo at PATH"},
+			{"--all", valueHint{}, "include the macOS VM's background traffic (vm-background), hidden by default"},
+			{"--net", choice("profile", string(proxy.NetLLM), string(proxy.NetDev)), "with --allow: the profile whose list gets HOST (default dev)"},
+			{"--yes", valueHint{}, "with --allow: add without asking (needs a terminal unless policy allows it)"},
+			{"--json", valueHint{}, "print the entries as a JSON array (not with --allow)"},
+		},
+	},
+	{
+		name: "allowed", summary: "show the last allowed proxy requests", usage: allowedUsage, parse: parseProxyLog("TCP_TUNNEL"),
+		operands: []valueHint{text("N")},
+		flags:    []flagSpec{{"--json", valueHint{}, "print the entries as a JSON array"}},
+	},
+	{
+		name: "ls", summary: "list workspaces on both routes", usage: lsUsage, parse: parseLs,
+		flags: []flagSpec{{"--json", valueHint{}, "print the workspaces as JSON"}},
+	},
+	{
+		name: "rm", summary: "delete a repo's workspaces and HOMEs", usage: rmUsage, parse: parseRmCommand,
+		operands: []valueHint{dir("repo|workspace")},
+		flags:    []flagSpec{{"--force", valueHint{}, "delete even if unimported work is lost, and do not ask (required without a terminal)"}},
+	},
+	{
+		name: "gc", summary: "list or delete idle workspaces", usage: gcUsage, parse: parseGCCommand,
+		flags: []flagSpec{
+			{"--older-than", text("AGE"), "idle for at least AGE, e.g. 30d"},
+			{"--larger-than", text("SIZE"), "at least SIZE, e.g. 2g"},
+			{"--delete", valueHint{}, "delete what matches, after asking"},
+			{"--force", valueHint{}, "with --delete, do not ask (required without a terminal)"},
+			{"--json", valueHint{}, "print the workspaces and what became of them as one JSON object"},
+		},
+	},
+	{
+		name: "clean", summary: "delete a repo's build output", usage: cleanUsage, parse: parseCleanCommand,
+		operands: []valueHint{dir("repo|workspace")},
+		flags: []flagSpec{
+			{"--home", valueHint{}, "delete the repo's HOME instead; the clone stays"},
+			{"--caches", valueHint{}, "also delete dependency caches"},
+			{"--lang", text("NAME[,NAME]..."), "languages to clean"},
+			{"--force", valueHint{}, "do not ask before deleting (required without a terminal)"},
+		},
+	},
+	{
+		name: "log", summary: "print a repo's session record: sessions, imports, filed drafts", usage: logUsage, parse: parseLogCommand,
+		operands: []valueHint{dir("repo")},
+		flags:    []flagSpec{{"--json", valueHint{}, "print the events as a JSON array"}},
+	},
+	{
+		name: "quarantine", summary: "stop a repo's sessions and freeze its workspaces for inspection", usage: quarantineUsage,
+		parse: parseQuarantineCommand, operands: []valueHint{dir("repo")},
+		flags: []flagSpec{{"--lift", valueHint{}, "remove the quarantine, after asking (needs a terminal)"}},
+	},
+	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
+	{name: "doctor", summary: "check what each route needs on this host (Docker, buildx, compose, Xcode, srt, vm-pf, the image) and print the fix for each missing one", usage: doctorUsage, parse: parseDoctor,
+		flags: []flagSpec{{"--json", valueHint{}, "print the checks as JSON"}}},
+	{name: "version", summary: "print the version, commit and asset digest", usage: versionUsage, parse: bare(versionCommand{})},
+	{name: "policy", summary: "the run defaults in ~/.config/emu/policy.toml", usage: policyUsage, sub: []commandSpec{
+		{name: "init", summary: "write a starter policy.toml with every default commented out", usage: policyInitUsage, parse: bare(policyInitCommand{})},
+		{
+			name: "show", summary: "print the settings emu run applies to a repo", usage: policyShowUsage, parse: parsePolicyShow,
+			operands: []valueHint{dir("repo")},
+			flags:    []flagSpec{{"--json", valueHint{}, "print the settings and their sources as JSON"}},
+		},
+		{
+			name: "check", summary: "whether the proxy allows a host, and which entry decides it", usage: policyCheckUsage, parse: parsePolicyCheck,
+			operands: []valueHint{text("HOST")},
+			flags: []flagSpec{
+				{"--net", choice("profile", string(proxy.NetLLM), string(proxy.NetDev)), "check only this profile (default: both)"},
+				{"--tool", choice("tool", tool.ToolNames()...), "check only this tool's sessions (default: every tool)"},
+				{"--json", valueHint{}, "print the results as JSON"},
+			},
+		},
+	}},
+	{name: "login", summary: "the shared logins every session of a tool gets an access token from", usage: loginUsage, sub: []commandSpec{
+		{
+			name: "add", summary: "log in from the host and store the login", usage: loginAddUsage, parse: parseLoginAdd,
+			operands: []valueHint{choice("tool", login.Tools()...)},
+			flags:    []flagSpec{{"--force", valueHint{}, "replace a stored login without asking (required without a terminal)"}},
+		},
+		{
+			name: "ls", summary: "list the stored logins", usage: loginLsUsage, parse: parseLoginLs,
+			flags: []flagSpec{{"--json", valueHint{}, "print the logins as a JSON array"}},
+		},
+		{
+			name: "rm", summary: "revoke and delete a stored login", usage: loginRmUsage, parse: parseLoginRm,
+			operands: []valueHint{choice("tool", login.Tools()...)},
+			flags:    []flagSpec{{"--force", valueHint{}, "do not ask (required without a terminal)"}},
+		},
+	}},
+	{name: "secrets", summary: "encrypt the env file at rest with dotenvx, key in the login Keychain", usage: secretsUsage, sub: []commandSpec{
+		{name: "encrypt", summary: "encrypt ~/.config/emu/env once", usage: secretsEncryptUsage, parse: parseSecretsEncrypt},
+		{
+			name: "set", summary: "set one secret in the encrypted env file from standard input", usage: secretsSetUsage,
+			parse: parseSecretsSet, operands: []valueHint{text("NAME")},
+		},
+	}},
+	{name: "mcp", summary: "remote MCP servers through emu's gateway: login, tools, queued writes", usage: mcpUsage, sub: []commandSpec{
+		{
+			name: "login", summary: "log in to a policy MCP server with OAuth in the host's browser", usage: mcpLoginUsage,
+			parse: parseMCPLogin, operands: []valueHint{text("NAME")},
+			flags: []flagSpec{{"--new-issuer", valueHint{}, "accept an authorization server other than the stored login's"}},
+		},
+		{
+			name: "logout", summary: "revoke and delete a server's login", usage: mcpLogoutUsage,
+			parse: parseMCPLogout, operands: []valueHint{text("NAME")},
+		},
+		{name: "status", summary: "list the policy's MCP servers and their logins", usage: mcpStatusUsage, parse: bare(mcpStatusCommand{})},
+		{
+			name: "tools", summary: "list a server's tools with their policy class, and approve their definitions", usage: mcpToolsUsage,
+			parse: parseMCPTools, operands: []valueHint{text("NAME")},
+			flags: []flagSpec{{"--approve", valueHint{}, "approve the current definitions (needs a terminal)"}},
+		},
+		{
+			name: "log", summary: "print the gateway's audit log of a repo", usage: mcpLogUsage,
+			parse: parseMCPLog, operands: []valueHint{dir("repo")},
+			flags: []flagSpec{{"--json", valueHint{}, "print the entries as a JSON array"}},
+		},
+		{
+			name: "queue", summary: "list the write calls sessions queued for you to confirm", usage: mcpQueueUsage,
+			parse: parseMCPQueue, operands: []valueHint{dir("repo")},
+			flags: []flagSpec{{"--json", valueHint{}, "print the calls as a JSON array"}},
+		},
+		{
+			name: "show", summary: "print one queued call with its arguments as stored", usage: mcpShowUsage,
+			parse: parseMCPShow, operands: []valueHint{text("ID"), dir("repo")},
+		},
+		{
+			name: "file", summary: "run queued calls on the host after confirming each", usage: mcpFileUsage,
+			parse: parseMCPFile, operands: []valueHint{dir("repo")}, // then queued call IDs, which completion cannot offer
+			flags: []flagSpec{{"--yes", valueHint{}, "answer yes for queued calls whose tool and definition are unchanged"}},
+		},
+		{
+			name: "drop", summary: "delete one queued call without running it", usage: mcpDropUsage,
+			parse: parseMCPDrop, operands: []valueHint{text("ID"), dir("repo")},
+		},
+	}},
+	{name: "schedule", summary: "unattended emu runs on a timer (macOS launchd)", usage: scheduleUsage, sub: []commandSpec{
+		{
+			name: "add", summary: "install a LaunchAgent that runs emu run, then emu import", usage: scheduleAddUsage,
+			parse: parseScheduleAdd, operands: []valueHint{text("NAME")},
+			flags: []flagSpec{
+				{"--every", text("DUR"), "run every DUR, at least 15m"},
+				{"--at", text("HH:MM"), "run daily at HH:MM, local time"},
+				{"--repo", dir("DIR"), "the repo to run on (default: the current one)"},
+				{"--yes", valueHint{}, "add without asking (required without a terminal)"},
+				{"--notify", valueHint{}, "show a macOS notification for every result: imported branches, a failure, a skip"},
+				{"--max-load", text("N"), "skip a tick when the 1-minute load average is above N (default: the core count)"},
+				{"--quiet", text("HH:MM-HH:MM"), "skip ticks inside this daily window, which may wrap past midnight; wins over policy's quiet"},
+			},
+		},
+		{
+			name: "ls", summary: "list schedules and their last results", usage: scheduleLsUsage, parse: parseScheduleLs,
+			flags: []flagSpec{{"--json", valueHint{}, "print the schedules as a JSON array"}},
+		},
+		{
+			name: "rm", summary: "unload and delete a schedule", usage: scheduleRmUsage, parse: parseScheduleRm,
+			operands: []valueHint{text("NAME")},
+			flags:    []flagSpec{{"--force", valueHint{}, "stop a running session without asking (required without a terminal)"}},
+		},
+		{
+			name: "resume", summary: "run a schedule again after a refused import paused it", usage: scheduleResumeUsage, parse: parseScheduleResume,
+			operands: []valueHint{text("NAME")},
+		},
+	}, hidden: []commandSpec{
+		{name: "tick", summary: "one timer firing of a schedule (the LaunchAgent runs it)", usage: scheduleTickUsage, parse: parseScheduleTick, operands: []valueHint{text("NAME")}},
+	}},
+	{name: "task", summary: "delegated tasks: a session that runs without its caller and imports its own work", usage: taskUsage, sub: []commandSpec{
+		{
+			name: "start", summary: "start a task detached on the repo's policy tool, caps and --net llm", usage: taskStartUsage,
+			parse: parseTaskStart, operands: []valueHint{text("NAME"), dir("repo")},
+			flags: []flagSpec{
+				{"--prompt", text("TEXT"), "what the agent is asked to do (required)"},
+				{"--base", text("BRANCH"), "seed the task's workspace from this branch (default: the checked-out one)"},
+				{"--tool", choice("tool", string(tool.ToolClaude), string(tool.ToolCodex), string(tool.ToolGemini), string(tool.ToolOmp)),
+					"run this tool, if the repo's task_tools lists it (default: the policy tool)"},
+				{"--model", text("MODEL"), "run the tool on this model, if the repo's task_tools lists it (default: the tool's own)"},
+			},
+		},
+		{
+			name: "status", summary: "where a task stands: its state, its branches' states and the next steps", usage: taskStatusUsage,
+			parse: parseTaskStatus, operands: []valueHint{text("NAME"), dir("repo")},
+			flags: []flagSpec{{"--json", valueHint{}, "print the status as one JSON object"}},
+		},
+		{
+			name: "result", summary: "what a task produced: branches, import report, verify state and the agent's handoff note", usage: taskResultUsage,
+			parse: parseTaskResult, operands: []valueHint{text("NAME"), dir("repo")},
+			flags: []flagSpec{{"--json", valueHint{}, "print the result as one JSON object"}},
+		},
+		{
+			name: "send", summary: "answer a waiting task, or follow up on an imported one, by resuming its conversation", usage: taskSendUsage,
+			parse: parseTaskSend, operands: []valueHint{text("NAME"), dir("repo")},
+			flags: []flagSpec{{"--text", text("TEXT"), "what to send to the task's agent (required)"}},
+		},
+		{
+			name: "cancel", summary: "stop a task's session and keep its workspace", usage: taskCancelUsage,
+			parse: parseTaskCancel, operands: []valueHint{text("NAME"), dir("repo")},
+		},
+	}, hidden: []commandSpec{
+		{name: "runner", summary: "the detached process emu task start leaves running", usage: taskRunnerUsage, parse: parseTaskRunner},
+	}},
+	{name: "host", summary: "what a host agent reaches emu through: the task control surface", usage: hostUsage, sub: []commandSpec{
+		{
+			name: "serve", summary: "serve the repo's task tools to a host agent on an owner-only socket", usage: hostServeUsage,
+			parse: parseHostServe, operands: []valueHint{dir("repo")},
+		},
+		{
+			name: "setup", summary: "write a host tool's lock-down profile: its configuration and the srt settings that confine it", usage: hostSetupUsage,
+			parse: parseHostSetup, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
+			flags: []flagSpec{
+				{"--print", valueHint{}, "write nothing; print each file and where it would go"},
+				{"--web", valueHint{}, "leave the tool's server-side web search on"},
+				{"--domain", text("HOST"), "let the sandbox reach HOST too (repeatable)"},
+				{"--mcp-config", file("FILE"), "keep the local MCP servers FILE lists"},
+				{"--refresh", valueHint{}, "write the profile again from the saved options"},
+			},
+		},
+		{
+			name: "check", summary: "check each host tool's profile, whether it runs under srt, and what the profile cannot restrict", usage: hostCheckUsage,
+			parse: parseHostCheck, operands: []valueHint{dir("repo")},
+		},
+		{
+			name: "run", summary: "start a host tool under srt with its profile and the control surface running outside the sandbox", usage: hostRunUsage,
+			parse: parseHostRun, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
+		},
+	}},
+	{
+		name: "completion", summary: "print a shell completion script", usage: completionUsage, parse: parseCompletionCommand,
+		operands: []valueHint{choice("shell", shellNames()...)},
+	},
+	{name: "vm", summary: "the macOS VM route's host setup and golden image", usage: vmUsage, sub: []commandSpec{
+		{name: "install", summary: "install the pf helper vm-pf and its sudoers rule", usage: vmInstallUsage, parse: bare(vm.InstallCommand{})},
+		{name: "uninstall", summary: "remove vm-pf and its sudoers rule", usage: vmUninstallUsage, parse: bare(vm.UninstallCommand{})},
+		{name: "doctor", summary: "verify vm-pf, its sudoers rule, the pf state, emu-vm and the golden image", usage: vmDoctorUsage, parse: bare(vm.DoctorCommand{})},
+		{name: "golden", summary: "the golden image sessions clone", usage: vmGoldenUsage, sub: []commandSpec{
+			{
+				name: "create", summary: "install macOS into the base image and boot it for Setup Assistant", usage: vmGoldenCreateUsage,
+				parse: parseGoldenCreate, operands: []valueHint{file("IPSW")},
+			},
+			{
+				name: "provision", summary: "provision a clone of the base and publish it as the newest golden (--trial NAME: build a trial golden instead)",
+				usage: vmGoldenProvisionUsage, parse: parseGoldenProvision,
+				flags: []flagSpec{{"--trial", text("NAME"), "build the trial golden NAME: not the newest, nothing pruned; use it with emu run --golden NAME"}},
+			},
+			{name: "rm", summary: "delete a trial golden, or an older golden", usage: vmGoldenRmUsage, parse: parseGoldenRm, operands: []valueHint{text("name")}},
+			{name: "ls", summary: "list the golden images and mark the one sessions clone", usage: vmGoldenLsUsage, parse: bare(vm.GoldenLsCommand{})},
+		}},
+	}},
+}, hidden: []commandSpec{
+	{name: "watch", summary: "enforce a container session's deadline and disk floor after emu run dies", usage: watchUsage, parse: parseWatchCommand},
+}}
+
+// parseGoldenProvision parses `emu vm golden provision [--trial NAME]`.
+func parseGoldenProvision(args []string) (Command, error) {
+	var trial string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--trial" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, sys.UsageError{Msg: "--trial needs a value"}
+		}
+		i++
+		trial = args[i]
+		if err := driver.CheckTrialName("--trial", trial); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return vm.GoldenProvisionCommand{Trial: trial}, nil
+}
+
+// parseGoldenRm parses `emu vm golden rm NAME`.
+func parseGoldenRm(args []string) (Command, error) {
+	pos, err := operands(args, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) != 1 {
+		return nil, sys.UsageError{Msg: "emu vm golden rm needs the name of a trial golden or golden"}
+	}
+	return vm.GoldenRmCommand{Name: pos[0]}, nil
+}
+
+func parseGoldenCreate(args []string) (Command, error) {
+	pos, err := operands(args, 1)
+	if err != nil {
+		return nil, err
+	}
+	return vm.GoldenCreateCommand{IPSW: first(pos)}, nil
+}
+
+// find is the entry of g's sub commands, shown or hidden, called name, if any.
+func (g commandSpec) find(name string) (commandSpec, bool) {
+	for _, c := range slices.Concat(g.sub, g.hidden) {
+		if c.name == name {
+			return c, true
+		}
+	}
+	return commandSpec{}, false
+}
+
+// suggest is the entry of g's shown sub commands nearest to name, or "" when none is close (see sys.Nearest).
+func (g commandSpec) suggest(name string) string {
+	names := make([]string, len(g.sub))
+	for i, c := range g.sub {
+		names[i] = c.name
+	}
+	return sys.Nearest(name, names)
+}
+
+// parseGroup parses args as one of g's sub commands. path names the groups above g (none for the root); it only
+// words the error for an unknown name. At the root, `help` names a command (`emu help run` is `emu run --help`) or
+// `all`, and --version is `emu version`.
+func parseGroup(path []string, g commandSpec, args []string) (Command, error) {
+	root := len(path) == 0
+	if len(args) == 0 {
+		return nil, sys.UsageError{Usage: g.usage}
+	}
+	name, rest := args[0], args[1:]
+	switch {
+	case root && name == "--version" && len(rest) == 0:
+		return versionCommand{}, nil
+	case isHelpTopic(root, name, rest):
+		if rest[0] == "all" && len(rest) == 1 {
+			return nil, sys.UsageError{Help: true, Usage: adminUsage}
+		}
+		return parseGroup(path, g, append(slices.Clone(rest), "--help"))
+	case sys.IsHelp(name) || (root && name == "help"):
+		return nil, sys.UsageError{Help: true, Usage: g.usage}
+	}
+	c, ok := g.find(name)
+	switch {
+	case !ok:
+		return nil, unknownCommand(path, g, name)
+	case len(c.sub) > 0:
+		return parseGroup(append(append([]string{}, path...), c.name), c, rest)
+	}
+	words := append(append([]string{}, path...), c.name)
+	sys.SetInvocation(words, rest)
+	return parseUsing(words, c.usage, rest, c.parse)
+}
+
+// unknownCommand is the usage error for a name that matches no command of group g.
+func unknownCommand(path []string, g commandSpec, name string) error {
+	what := strings.Join(append(append([]string{}, path...), "command"), " ")
+	msg := "unknown " + what + ": " + name
+	usage := g.usage
+	if len(path) == 0 {
+		msg, usage = msg+"\n"+unknownUsage, ""
+	}
+	if s := g.suggest(name); s != "" {
+		msg += "\ndid you mean: " + s + "?"
+	}
+	return sys.UsageError{Msg: msg, Usage: usage}
+}
+
+// isHelpTopic is whether args name a topic after `emu help`, as in `emu help run`.
+func isHelpTopic(root bool, name string, rest []string) bool {
+	return root && name == "help" && len(rest) > 0 && !sys.IsHelp(rest[0])
+}

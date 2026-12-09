@@ -1,0 +1,19 @@
+# Pins of the shell-prompt image extension: each line is a build argument of its Dockerfile, recorded on the built
+# image as a label emu.pin.NAME. Sums are the sha256 of the release asset for linux amd64 / arm64 (the GitHub
+# release's asset digest, which matches the project's own checksum file where it publishes one).
+
+# 4.2 or newer: the transient prompt needs it.
+FISH_VERSION=4.9.3
+FISH_SHA256_AMD64=8f643d10ad1abb0ef7072764c01ceb5cf61b2d373fda400cf60f0bad69b7e095
+FISH_SHA256_ARM64=57349f0111728c64b703a84e611aa97ff4d1fa8466385d64e67bd5bc3ffa49fc
+
+ACTIONLINT_VERSION=1.7.12
+ACTIONLINT_SHA256_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+
+PREK_VERSION=0.5.11
+PREK_SHA256_AMD64=e9e283683dae28716652a4c172bc4fb053eecd28b8938132d576af266f8dfecb
+PREK_SHA256_ARM64=bb8aa2339f983f7aba8d2d298ce8ef53719388dc58f7868f4c755b9f48abb319
+STARSHIP_VERSION=1.27.0
+STARSHIP_SHA256_AMD64=10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89
+STARSHIP_SHA256_ARM64=341f5cbf24699fa0b27ec88965ad25f862ea09e15d35a543fd6ffdff1d2aa00d

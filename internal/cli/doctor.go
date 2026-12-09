@@ -1,0 +1,461 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/docker"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/hostprofile"
+	"github.com/jpease/emu/internal/schedule"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// doctorCommand is `emu doctor`: what each route and platform feature needs on this host, found or missing, and the
+// command that fixes each. It changes nothing, and runs no session, VM or build. With json it prints a doctorDoc.
+type doctorCommand struct{ json bool }
+
+func parseDoctor(args []string) (Command, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return doctorCommand{json: asJSON}, nil
+}
+
+// The routes and features a check belongs to, in report order.
+const (
+	doctorContainer = "container route"
+	doctorVM        = "macOS VM route"
+	doctorHost      = "host tools (emu host)"
+	doctorReaper    = "reaper"
+	doctorCreds     = "credentials"
+)
+
+// checkState is what a check found.
+type checkState int
+
+const (
+	checkOK checkState = iota
+	checkMissing
+	checkSkipped // not checked: something it needs is missing, or it does not apply here
+)
+
+// doctorCheck is one line of the report. Fix is the command or step that makes a missing check pass. Required checks
+// make `emu doctor` exit non-zero; the others only matter to the route or feature they belong to.
+type doctorCheck struct {
+	Route    string
+	Name     string
+	State    checkState
+	Detail   string
+	Fix      string
+	Required bool
+}
+
+// doctorEnv is everything doctor asks of the host, so a test can make each requirement absent in turn. Every field
+// is set.
+type doctorEnv struct {
+	GOOS string
+	// ReapLoaded reports whether the reap agent (com.emu.reap) is loaded in the host's scheduler.
+	ReapLoaded func() bool
+	// ReapScheduled reports whether a cron entry or systemd user timer runs `emu reap` (Linux).
+	ReapScheduled func(context.Context) bool
+	// DockerCLI is nil when a docker CLI was found; Docker runs it.
+	DockerCLI func() error
+	Docker    func(ctx context.Context, args ...string) (string, error)
+	// Image is nil when the local store holds the image built from this binary's assets.
+	Image func(ctx context.Context) error
+	// Run runs a host command, output combined; Look finds one on PATH.
+	Run  func(ctx context.Context, name string, args ...string) (string, error)
+	Look func(name string) (string, error)
+	// PFHelper and EmuVM are the macOS VM route's own checks (vm doctor's): the problems found, and the pf state.
+	PFHelper func(ctx context.Context) (problems []string, state string, err error)
+	EmuVM    func(ctx context.Context) []string
+	// EnvFile is the env file's path and the error of looking at it: nil when it exists.
+	EnvFile func() (path string, err error)
+	// ReapBinary is the program the reap agent's plist runs; ReapVersion runs `<program> version`, output trimmed.
+	ReapBinary  func() (string, error)
+	ReapVersion func(ctx context.Context, program string) (string, error)
+	// OwnVersion is the version line of the binary that asks (what `emu version` prints).
+	OwnVersion func() (string, error)
+}
+
+// swiftMajor is the lowest Swift major version vm/Package.swift (tools version 6.0) builds with.
+const swiftMajor = 6
+
+var swiftVersion = regexp.MustCompile(`Swift version (\d+)`)
+
+// firstLine is the first line of out, trimmed.
+func firstLine(out string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return line
+}
+
+// runDoctor makes every check that applies on env.GOOS. A check whose prerequisite is missing is skipped, not
+// repeated as a second failure.
+func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
+	var out []doctorCheck
+	add := func(c doctorCheck) { out = append(out, c) }
+	// Every container route check is required.
+	missing := func(name, detail, fix string) doctorCheck {
+		return doctorCheck{Route: doctorContainer, Name: name, State: checkMissing, Detail: detail, Fix: fix, Required: true}
+	}
+	skipped := func(name, why string) doctorCheck {
+		return doctorCheck{Route: doctorContainer, Name: name, State: checkSkipped, Detail: why}
+	}
+	found := func(name, detail string) doctorCheck {
+		return doctorCheck{Route: doctorContainer, Name: name, Detail: detail}
+	}
+
+	// The container route, on every platform.
+	cliErr := env.DockerCLI()
+	if cliErr != nil {
+		add(missing("docker CLI", "not found", docker.InstallHint(env.GOOS)))
+		for _, n := range []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"} {
+			add(skipped(n, "needs the docker CLI"))
+		}
+	} else {
+		add(found("docker CLI", ""))
+		daemonUp := false
+		if v, err := env.Docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
+			add(missing("docker daemon", "does not answer", docker.DaemonHint(env.GOOS)))
+		} else {
+			daemonUp = true
+			add(found("docker daemon", "Docker Engine "+firstLine(v)))
+		}
+		for _, p := range []struct{ name, sub, hint string }{
+			{"docker buildx (BuildKit)", "buildx", docker.BuildxHint(env.GOOS)},
+			{"docker compose", "compose", docker.ComposeHint(env.GOOS)},
+		} {
+			if v, err := env.Docker(ctx, p.sub, "version"); err != nil {
+				add(missing(p.name, "`docker "+p.sub+" version` fails", p.hint))
+			} else {
+				add(found(p.name, firstLine(v)))
+			}
+		}
+		switch {
+		case !daemonUp:
+			add(skipped("image", "needs the docker daemon"))
+		default:
+			if err := env.Image(ctx); err != nil {
+				add(missing("image", firstLine(err.Error()), "emu build refresh"))
+			} else {
+				add(found("image", "built from this emu binary's assets"))
+			}
+		}
+	}
+
+	if env.GOOS == "darwin" {
+		out = append(out, macosChecks(ctx, env)...)
+	}
+	if env.GOOS == "linux" {
+		out = append(out, linuxReaperCheck(env.ReapScheduled(ctx)))
+	}
+	return append(out, envFileCheck(env.EnvFile))
+}
+
+// envFileCheck reports whether the env file, where provider keys and tokens live, exists. It is not required: a
+// session can log in at the tool's own prompt, or use a shared login (emu login add). It never reads the file.
+func envFileCheck(look func() (string, error)) doctorCheck {
+	path, err := look()
+	if err == nil {
+		return doctorCheck{Route: doctorCreds, Name: "env file", Detail: path}
+	}
+	return doctorCheck{Route: doctorCreds, Name: "env file", State: checkMissing, Detail: path + " does not exist",
+		Fix: "create it at mode 600 with one NAME=value line per key, e.g. ANTHROPIC_API_KEY=..., or CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`; " +
+			"without one a session of a tool with no shared login opens at the tool's login prompt (README: Credentials)"}
+}
+
+// linuxReaperCheck reports whether something schedules `emu reap` on Linux. emu installs no scheduler there (`just
+// install` loads the macOS LaunchAgent), so when none is found the check says what to set up. Like the macOS reaper
+// check it is not required: it never changes the exit status.
+func linuxReaperCheck(scheduled bool) doctorCheck {
+	if scheduled {
+		return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", Detail: "a cron entry or systemd user timer runs it"}
+	}
+	return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", State: checkMissing,
+		Detail: "no cron entry or systemd user timer runs it, so nothing stops a session whose emu run was killed",
+		Fix: "run `emu reap` every 10 s as your user: a systemd user timer with `OnUnitActiveSec=10s` (and `OnBootSec=10s`) " +
+			"whose service has `ExecStart=%h/.local/bin/emu reap` (then `systemctl --user enable --now emu-reap.timer`), " +
+			"or, at one-minute granularity, the crontab line `* * * * * $HOME/.local/bin/emu reap`; " +
+			"give the job the same DOCKER_HOST, DOCKER_CONTEXT and EMU_* environment as your shell"}
+}
+
+// macosChecks are the checks that exist only on macOS: the VM route's tools and helper, srt, and the reaper's
+// LaunchAgent. None is required to run emu: Xcode and Swift are needed only to build emu from source (`just install`
+// always builds emu-vm and emu-confirm, container-only or not), so an installed emu runs without them.
+func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
+	var out []doctorCheck
+	add := func(c doctorCheck) { out = append(out, c) }
+	problems := func(name string, p []string, fix string) {
+		if len(p) == 0 {
+			add(doctorCheck{Route: doctorVM, Name: name})
+			return
+		}
+		add(doctorCheck{Route: doctorVM, Name: name, State: checkMissing, Detail: strings.Join(p, "; "), Fix: fix})
+	}
+
+	// Xcode and Swift build emu-vm and emu-confirm (`just build`); an installed emu does not run them.
+	xcode, xerr := env.Run(ctx, "xcode-select", "-p")
+	if xerr != nil {
+		add(doctorCheck{Route: doctorVM, Name: "Xcode", State: checkMissing, Detail: "no developer directory selected",
+			Fix: "install Xcode from the App Store or developer.apple.com, then: sudo xcode-select -s /Applications/Xcode.app"})
+	} else {
+		add(doctorCheck{Route: doctorVM, Name: "Xcode", Detail: firstLine(xcode)})
+	}
+	ver, serr := env.Run(ctx, "swift", "--version")
+	switch m := swiftVersion.FindStringSubmatch(ver); {
+	case serr != nil:
+		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkMissing, Detail: "swift not found",
+			Fix: "install Xcode (it ships Swift), which `just build` needs to build emu-vm and emu-confirm, even for container-only use"})
+	case m == nil || atoi(m[1]) < swiftMajor:
+		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkMissing, Detail: firstLine(ver),
+			Fix: "update Xcode to one with Swift " + strconv.Itoa(swiftMajor) + " or newer (vm/Package.swift needs it)"})
+	default:
+		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), Detail: firstLine(ver)})
+	}
+
+	problems("emu-vm", env.EmuVM(ctx), "just install (builds, signs and links emu-vm beside emu)")
+	pf, state, err := env.PFHelper(ctx)
+	if err != nil {
+		pf = append(pf, err.Error())
+	}
+	pfCheck := doctorCheck{Route: doctorVM, Name: "pf helper vm-pf and its sudoers rule", Detail: state}
+	if len(pf) > 0 {
+		pfCheck.State, pfCheck.Detail, pfCheck.Fix = checkMissing, strings.Join(pf, "; "), "emu vm install (needs sudo; again after every emu update that changes it)"
+	}
+	add(pfCheck)
+	add(doctorCheck{Route: doctorVM, Name: "golden image", State: checkSkipped, Detail: "booting one is slow; run: emu vm doctor"})
+
+	add(srtCheck(ctx, env))
+
+	if label := reapAgent; !env.ReapLoaded() {
+		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, State: checkMissing, Detail: "not loaded",
+			Fix: "just install, in emu's checkout"})
+	} else {
+		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, Detail: "loaded"})
+		add(reapVersionCheck(ctx, env))
+	}
+	return out
+}
+
+// srtCheck reports whether srt is on PATH and at least hostprofile.MinSRT.
+func srtCheck(ctx context.Context, env doctorEnv) doctorCheck {
+	const name = "srt (sandbox-runtime)"
+	p, err := env.Look("srt")
+	if err != nil {
+		return doctorCheck{Route: doctorHost, Name: name, State: checkMissing, Detail: "not on PATH",
+			Fix: "npm install -g @anthropic-ai/sandbox-runtime"}
+	}
+	out, err := env.Run(ctx, p, "--version")
+	if problem := hostprofile.SRTVersionProblem(out, err); problem != "" {
+		return doctorCheck{Route: doctorHost, Name: name, State: checkMissing, Detail: problem,
+			Fix: "npm install -g @anthropic-ai/sandbox-runtime@latest (at least " + hostprofile.MinSRT + ")"}
+	}
+	return doctorCheck{Route: doctorHost, Name: name, Detail: p + " " + firstLine(out)}
+}
+
+// reapVersionCheck compares the binary the reap agent runs with this one: the agent does the enforcement, and `just
+// install` is what replaces it. A binary it cannot read or run is reported as missing too.
+func reapVersionCheck(ctx context.Context, env doctorEnv) doctorCheck {
+	name := "binary of " + reapAgent
+	const fix = "just install, in emu's checkout"
+	prog, err := env.ReapBinary()
+	if err != nil {
+		return doctorCheck{Route: doctorReaper, Name: name, State: checkMissing, Detail: "cannot read its plist: " + firstLine(err.Error()), Fix: fix}
+	}
+	theirs, err := env.ReapVersion(ctx, prog)
+	if err != nil {
+		return doctorCheck{Route: doctorReaper, Name: name, State: checkMissing, Detail: prog + " does not run: " + firstLine(err.Error()), Fix: fix}
+	}
+	ours, err := env.OwnVersion()
+	if err != nil {
+		return doctorCheck{Route: doctorReaper, Name: name, State: checkSkipped, Detail: "this binary's version is unknown: " + firstLine(err.Error())}
+	}
+	if theirs != ours {
+		return doctorCheck{Route: doctorReaper, Name: name, State: checkMissing,
+			Detail: prog + " is " + theirs + ", not this binary's " + ours, Fix: fix}
+	}
+	return doctorCheck{Route: doctorReaper, Name: name, Detail: prog + " is this version"}
+}
+
+func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
+
+// printDoctor writes the report, grouped by route, each missing check followed by its fix, and returns how many
+// required checks are missing.
+func printDoctor(w io.Writer, checks []doctorCheck) (failed int) {
+	route := ""
+	for _, c := range checks {
+		if c.Route != route {
+			route = c.Route
+			_, _ = fmt.Fprintf(w, "%s:\n", route)
+		}
+		tag := checkStateNames[c.State]
+		if c.State == checkMissing {
+			tag = strings.ToUpper(tag)
+		}
+		line := fmt.Sprintf("  %-8s %s", tag, c.Name)
+		if c.Detail != "" {
+			line += ": " + c.Detail
+		}
+		_, _ = fmt.Fprintln(w, line)
+		if c.State == checkMissing {
+			_, _ = fmt.Fprintf(w, "           fix: %s\n", c.Fix)
+			if c.Required {
+				failed++
+			}
+		}
+	}
+	return failed
+}
+
+// doctorDoc is `emu doctor --json`: every check in report order. OK is false when a required check is missing, which
+// is also when emu doctor exits 1 (Failed counts them). Checks are the report's lines: Route groups them, State is ok,
+// missing or skipped, Fix is the command or step that makes a missing check pass ("" otherwise), Required says whether
+// a missing check fails the command; the others only matter to the route or feature they belong to. Detail is what the
+// host's tools said, one line.
+type doctorDoc struct {
+	OK     bool             `json:"ok"`
+	Failed int              `json:"failed"`
+	Checks []doctorCheckDoc `json:"checks"`
+}
+
+type doctorCheckDoc struct {
+	Route    string `json:"route"`
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Detail   string `json:"detail"`
+	Fix      string `json:"fix"`
+	Required bool   `json:"required"`
+}
+
+// checkStateNames are the states of a check in the text report (upper-cased there for a missing one) and in --json.
+var checkStateNames = map[checkState]string{checkOK: "ok", checkMissing: "missing", checkSkipped: "skipped"}
+
+// docOf is checks as the document, and how many required ones are missing.
+func docOf(checks []doctorCheck) doctorDoc {
+	d := doctorDoc{Checks: make([]doctorCheckDoc, len(checks))}
+	for i, c := range checks {
+		d.Checks[i] = doctorCheckDoc{c.Route, c.Name, checkStateNames[c.State], sys.SanitizeLine(c.Detail), c.Fix, c.Required}
+		if c.State == checkMissing && c.Required {
+			d.Failed++
+		}
+	}
+	d.OK = d.Failed == 0
+	return d
+}
+
+// reportDoctor writes checks to w as text or as the document, and fails when a required check is missing.
+func reportDoctor(w io.Writer, checks []doctorCheck, asJSON bool) error {
+	failed := 0
+	if asJSON {
+		d := docOf(checks)
+		if err := sys.WriteJSON(w, d); err != nil {
+			return err
+		}
+		failed = d.Failed
+	} else {
+		failed = printDoctor(w, checks)
+	}
+	switch {
+	case failed > 0 && asJSON:
+		return sys.Errorf("%d required check(s) failed; the fixes are the \"fix\" fields of the document", failed)
+	case failed > 0:
+		return sys.Errorf("%d required check(s) failed; the fixes are listed above", failed)
+	}
+	return nil
+}
+
+func (o doctorCommand) Exec(c *config.Config) error {
+	return reportDoctor(os.Stdout, runDoctor(context.Background(), hostDoctorEnv(c)), o.json)
+}
+
+// hostProbeLimit bounds each probe of the host: a hung daemon must not hang the report.
+const hostProbeLimit = 20 * time.Second
+
+// reapScheduled reports whether cron or a systemd timer schedules emu reap.
+func reapScheduled(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, hostProbeLimit)
+	defer cancel()
+	for _, c := range [][]string{{"crontab", "-l"}, {"systemctl", "--user", "list-timers", "--all", "--no-legend"}} {
+		out, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
+		if err == nil && (strings.Contains(string(out), "emu reap") || strings.Contains(string(out), "emu-reap")) {
+			return true
+		}
+	}
+	return false
+}
+
+// reapBinary is the program the reap LaunchAgent runs.
+func reapBinary() (string, error) {
+	a, err := schedule.StdAgents()
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(a.Definition(reapAgent))
+	if err != nil {
+		return "", err
+	}
+	return schedule.PlistProgram(data)
+}
+
+// hostDoctorEnv is the real host.
+func hostDoctorEnv(c *config.Config) doctorEnv {
+	const limit = hostProbeLimit
+	return doctorEnv{
+		GOOS: runtime.GOOS,
+		ReapLoaded: func() bool {
+			a, err := schedule.StdAgents()
+			return err == nil && a.Loaded(reapAgent)
+		},
+		ReapScheduled: reapScheduled,
+		DockerCLI:     func() error { return docker.ResolvedDocker().Err },
+		Docker: func(ctx context.Context, args ...string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			out, err := docker.DockerContext(ctx, args...).CombinedOutput()
+			return string(out), err
+		},
+		Image: func(ctx context.Context) error { return dockerdriver.CheckImage(ctx, c) },
+		Run: func(ctx context.Context, name string, args ...string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+			return string(out), err
+		},
+		Look:       exec.LookPath,
+		PFHelper:   func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
+		EmuVM:      func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
+		ReapBinary: reapBinary,
+		ReapVersion: func(ctx context.Context, program string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, program, "version").Output()
+			return strings.TrimSpace(string(out)), err
+		},
+		OwnVersion: func() (string, error) {
+			sum, err := config.AssetDigest(shipped.Assets)
+			if err != nil {
+				return "", err
+			}
+			return versionLine(buildInfo(), sum), nil
+		},
+		EnvFile: func() (string, error) {
+			path := filepath.Join(c.ConfigDir, "env")
+			_, err := os.Stat(path)
+			return path, err
+		},
+	}
+}

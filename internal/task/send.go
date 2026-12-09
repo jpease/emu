@@ -1,0 +1,157 @@
+package task
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/machinecap"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// SendOptions is a parsed emu task send.
+type SendOptions struct {
+	Name    repo.TaskName
+	RepoArg string
+	Text    string
+	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
+}
+
+// Send delivers o.Text to task o.Name by resuming the tool's conversation in a new session on the task's own
+// workspace (docs/design-host-tasks.md sections 5.4 and 13, D-151): an answer to a waiting task, or a follow-up to one
+// whose work was imported. It returns once the new session's runner is started, as start does, printing the task's
+// state; the runner imports the work when the session ends cleanly, as the first run's did, and the task waits again
+// when the session asks more.
+//
+// It refuses, sending nothing: a task whose session runs, ended (cancelled, failed, past the waiting cap) or is paused
+// on a refused import; a task on gemini or shell, or one that printed no conversation id; text that is empty, over 64
+// KiB, a flag or in which gitleaks finds a secret (rule R10); and a full machine cap. The record keeps the text's byte
+// length and SHA-256, never the text (workspace.NoteTaskSend).
+func Send(h Host, o SendOptions) error {
+	root, t, p, err := h.checkSend(o)
+	if err != nil {
+		return err
+	}
+	slot, err := h.takeSlot(t.Slug.String()+" task "+t.Name.String(), p, "emu task send "+t.Name.String()+" --text '<text>' "+sys.ShellQuote(root.String()))
+	if err != nil {
+		return err
+	}
+	defer slot.Release()
+	if err := slot.Label(t.Slug.String() + " task " + t.Name.String()); err != nil {
+		return err
+	}
+	// The note in HOME now is an earlier session's. Versioning it (its digest, in the task's record) lets emu tell, when
+	// the resumed session ends, whether that session wrote one: nothing is written into HOME, on either route.
+	raw, err := h.Handoff(t)
+	if err != nil {
+		return sys.RefuseNoTry("cannot read the task's handoff note to version it before the resume (" + sys.SanitizeLine(err.Error()) + "); nothing sent")
+	}
+	t, prev, err := beginResume(h, t, root, ghctx.NoteDigest(raw))
+	if err != nil {
+		return err
+	}
+	return h.resume(t, prev, root, o, slot)
+}
+
+// checkSend resolves the task and refuses what send must not begin: a task that cannot be resumed and text that cannot
+// be sent. It returns the repo's root, the task and the policy.
+func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Policy, error) {
+	root, t, err := h.findTask(o.RepoArg, o.Name)
+	if err != nil {
+		return repo.Path{}, t, nil, err
+	}
+	p, err := h.Policy()
+	if err != nil {
+		return root, t, nil, err
+	}
+	if err := checkSendable(t, root, time.Now()); err != nil {
+		return root, t, nil, err
+	}
+	if _, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text); err != nil {
+		return root, t, nil, err
+	}
+	return root, t, p, h.scanText("text", "sent", o.Text)
+}
+
+// beginResume moves task t from waiting or imported to running, atomically under the repo's tasks lock, with digest as
+// the version of the note in HOME. It returns the task as written and its status before, and refuses when the task
+// changed since it was checked (another send won).
+func beginResume(h Host, t workspace.Task, root repo.Path, digest string) (workspace.Task, workspace.TaskStatus, error) {
+	prev, moved := t.Status, false
+	now := time.Now().UTC().Truncate(time.Second)
+	t, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+		if checkSendable(*cur, root, now) != nil || cur.Status.Live() {
+			return
+		}
+		prev = cur.Status
+		cur.Status = workspace.TaskStatus{State: workspace.TaskRunning, Detail: "resuming the conversation on text from emu task send", Updated: now}
+		cur.StaleNote = digest
+		moved = true
+	})
+	if err == nil && !moved {
+		err = sys.RefuseNoTry(fmt.Sprintf("task %s changed while the text was being sent; nothing sent: emu task status", t.Name))
+	}
+	return t, prev, err
+}
+
+// resume starts the runner of task t, which beginResume moved to running (prev: where it stood), handing it slot, and
+// records the send. A runner that cannot start leaves the task as it was, with the time it had.
+func (h Host) resume(t workspace.Task, prev workspace.TaskStatus, root repo.Path, o SendOptions, slot machinecap.Slot) error {
+	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Text, Resume: true}), Log: h.logPath(t), LogStdout: true,
+		Extra: []*os.File{slot.File()}})
+	if err != nil {
+		// Nothing was sent, so a failed send does not extend the waiting cap.
+		_, _ = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+			if cur.Status.State == workspace.TaskRunning && cur.Status.PID == 0 {
+				cur.Status = prev
+			}
+		})
+		return fmt.Errorf("cannot start the runner that resumes task %s: %w", t.Name, err)
+	}
+	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		// The runner may have recorded itself, or even its end, already.
+		if start, ok, err := sys.StartOf(pid); s.State == workspace.TaskRunning && s.PID == 0 && err == nil && ok {
+			s.PID, s.PIDStart = pid, start
+		}
+	}); err != nil {
+		return err
+	}
+	workspace.NoteTaskSend(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, o.Text)
+	h.report(t)
+	return nil
+}
+
+// checkSendable refuses a task that send cannot resume at now.
+func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
+	state := t.Status.CurrentAt(now)
+	status := "emu task status " + t.Name.String() + " " + sys.ShellQuote(root.String())
+	switch state.State {
+	case workspace.TaskWaiting, workspace.TaskImported:
+	case workspace.TaskRunning:
+		return sys.Refuse(fmt.Sprintf("task %s is running: its session has not ended, so there is nothing to resume yet", t.Name), status)
+	case workspace.TaskRefused:
+		return sys.Refuse(fmt.Sprintf("task %s is paused on a refused import: only the owner's import ends the pause, not a send", t.Name),
+			"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+	default:
+		return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task or follows up an imported one",
+			t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+	}
+	switch tl := tool.Tool(t.Tool); {
+	case t.Tool == "":
+		return sys.Refuse(fmt.Sprintf("task %s never ran a session, so it has no conversation to resume", t.Name), status)
+	case !tool.CanResume(tl):
+		return sys.Refuse(tool.NoResume(tl).Error(), "emu task result "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+	case t.Session == "":
+		return sys.Refuse(fmt.Sprintf("task %s's %s session printed no conversation id, so there is no conversation to resume (it ended before it printed one)", t.Name, tl), status)
+	}
+	if _, err := tool.ParseSessionID(t.Session); err != nil {
+		return sys.Refuse(fmt.Sprintf("task %s's recorded conversation id is not one: %v", t.Name, err), status)
+	}
+	return nil
+}

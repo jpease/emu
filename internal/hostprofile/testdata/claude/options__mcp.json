@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "emu-tasks": {
+      "command": "/home/u/.local/bin/emu-taskctl",
+      "args": [
+        "/home/u/.local/state/emu/host/app-1a2b3c.sock"
+      ]
+    },
+    "notes": {
+      "command": "/opt/notes/bin/notes-mcp",
+      "args": [
+        "--db",
+        "/opt/notes/db"
+      ],
+      "env": {
+        "A": "b"
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Runs on a GitHub-hosted
+# arm64 runner. Tests that need Docker Desktop or Virtualization.framework are tagged `integration` and stay local.
+name: macos
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - name: Swift tests
+        run: swift test --package-path vm

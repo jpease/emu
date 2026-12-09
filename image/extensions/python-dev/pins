@@ -1,0 +1,14 @@
+# Pins of the python-dev image extension: each line is a build argument of its Dockerfile, recorded on the built
+# image as a label emu.pin.NAME. The Python tools are installed from requirements.txt, which holds every wheel's sha256
+# (`uv pip compile --universal --generate-hashes` over the Python tool versions, python 3.13); change a version here and
+# regenerate it. The Dockerfile refuses a requirements.txt that does not match the pins.
+
+# Poetry, ruff and basedpyright: the versions one Poetry repo pins in .gitlab-ci.yml and pyproject.toml.
+POETRY_VERSION=2.4.1
+BASEDPYRIGHT_VERSION=1.39.10
+RUFF_VERSION=0.17.0
+# ty and pytest: the versions another repo pins in its pyproject.toml.
+TY_VERSION=0.0.75
+PYTEST_VERSION=9.1.1
+# Plain pyright from npm (checked by the registry's integrity hash, like web-test's npm packages).
+PYRIGHT_VERSION=1.1.414

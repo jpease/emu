@@ -1,0 +1,28 @@
+// Package wsscript holds the Bash that runs inside an untrusted workspace: seed, sync, context, export, status,
+// clean and size.
+package wsscript
+
+// The clone is built at /work/.seed and renamed to /work/repo as the last step, so /work/repo/.git exists
+// only in a fully seeded workspace. An interrupted run leaves at most /work/.seed, which the next run discards.
+// With $BASE (the policy's base key) the bundle also holds refs/heads/$BASE, written as refs/remotes/origin/$BASE
+// once the remote is gone. A detached seed stays detached: clone checks out the base as a local branch when it
+// points at the bundle's HEAD, so that branch is dropped again.
+const SeedScript = `
+set -e
+rm -rf /work/.seed /work/repo
+git clone -q ${BRANCH:+-b "$BRANCH"} /in/seed.bundle /work/.seed
+cd /work/.seed
+if [ -n "$BASE" ] && [ -z "$BRANCH" ] && guessed=$(git symbolic-ref -q --short HEAD); then
+  git checkout -q --detach
+  git branch -q -D "$guessed"
+fi
+git remote remove origin
+if [ -n "$BASE" ]; then
+  git fetch -q --no-tags --no-write-fetch-head /in/seed.bundle "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+fi
+git config user.name "$GIT_NAME"; git config user.email "$GIT_EMAIL"
+git config commit.gpgsign false
+mv /work/.seed /work/repo
+`
+
+const SeededProbe = "test -d /work/repo/.git"

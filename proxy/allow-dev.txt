@@ -1,0 +1,27 @@
+# Added on top of the session's own vendor list (allow-llm-<tool>.txt) for the "dev" profile (the
+# default). GitHub and the hosts the read-only registry proxy does not cover. The allowlist limits
+# destinations, not accounts: an agent holding any token (e.g. one planted by injected content) can push
+# or publish to these hosts. See docs/concepts.md "Limits and notes".
+# Add exact hosts as `emu denied` shows legitimate misses; avoid wildcards.
+
+# GitHub (clone/fetch/release assets)
+github.com
+codeload.github.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+raw.githubusercontent.com
+
+# Rust: toolchains only. Crates come through emu's registry proxy (cargo source replacement, #243).
+static.rust-lang.org
+
+# Go: no host here. Dev sessions fetch modules and checksums through emu's Go module proxy (GOPROXY, #237).
+
+# TypeScript / Node: packages come through emu's registry proxy (npm_config_registry, #243).
+cdn.playwright.dev
+
+# Elixir (Hex)
+hex.pm
+repo.hex.pm
+builds.hex.pm
+
+# Python: no host here. Packages come through emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX, #243).

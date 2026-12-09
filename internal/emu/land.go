@@ -1,0 +1,166 @@
+package emu
+
+import (
+	"context"
+	"io"
+	"os"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// landConfirmer is the confirmation every landing goes through (docs/design-host-tasks.md section 5.6): emu-confirm
+// beside the running emu binary. Tests replace it with a fake; nothing a run is given (a flag, a terminal, an
+// environment variable) chooses another one or skips it.
+var landConfirmer = platformConfirmer
+
+// Land is emu land: one reviewed commit of the repo's own workspace or of one of its tasks, or an ordered series of
+// them, into the checked-out branch after one confirmation by the owner, or with --abort the undoing of a landing
+// that was killed. An interrupted landing is dealt with first (importer.ResumeLand). The git directory's import lock
+// is held while anything is checked or written, not while the confirmation waits for the owner; everything the
+// confirmation showed is checked again under it, for each commit as it lands.
+func Land(c *config.Config, o importer.LandOptions) (err error) {
+	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
+	if err != nil {
+		return err
+	}
+	parent, err := repopkg.SlugOf(root)
+	if err != nil {
+		return err
+	}
+	var out io.Writer = os.Stdout
+	doc := importer.NewLandDoc(root.String())
+	if o.JSON {
+		out = io.Discard
+		// With --json the document is the result: written when something landed or a journal was dealt with, however
+		// the command then ended. A refusal before that leaves stdout empty (D-109).
+		defer func() {
+			if doc.Recovery == nil && len(doc.Landed) == 0 {
+				return
+			}
+			if werr := sys.WriteJSON(os.Stdout, doc); err == nil {
+				err = werr
+			}
+		}()
+	}
+	journal := importer.LandJournalPath(c.StateDir, root.String())
+	done, recovery, err := resumeLand(out, c, root, journal, o.Abort)
+	doc.Recovery = recovery
+	if err != nil || done {
+		return err
+	}
+	plan, err := planLand(c, root, parent, o)
+	if err != nil {
+		return err
+	}
+	ok, err := landConfirmer(c).ConfirmLanding(plan.Confirmation)
+	if err != nil {
+		return err
+	}
+	lock, err := workspace.TryLockGitDir(c, root)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	landed, err := importer.LandTo(out, plan, ok, journal, func(t importer.LandTarget) error { return refuseQuarantinedLand(c, t) },
+		func(j importer.LandJournal) { noteLand(c, j) })
+	landed.Recovery = doc.Recovery
+	doc = landed
+	return err
+}
+
+// planLand works out the landing o asks for into the work tree at root: its targets, each checked against the
+// quarantine, and the plan the owner confirms.
+func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions) (importer.LandPlan, error) {
+	ts, err := landTargets(c, root, parent, o)
+	if err != nil {
+		return importer.LandPlan{}, err
+	}
+	if err := refuseQuarantinedLands(c, ts); err != nil {
+		return importer.LandPlan{}, err
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return importer.LandPlan{}, err
+	}
+	return prepareLand(c, root, ts, p)
+}
+
+// refuseQuarantinedLands refuses a landing of any of ts that a quarantined workspace holds.
+func refuseQuarantinedLands(c *config.Config, ts []importer.LandTarget) error {
+	for _, t := range ts {
+		if err := refuseQuarantinedLand(c, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prepareLand works out the landing of ts into the work tree at root under the git directory's lock, so no import
+// moves the refs it reads.
+func prepareLand(c *config.Config, root repopkg.Path, ts []importer.LandTarget, p *policy.Policy) (importer.LandPlan, error) {
+	lock, err := workspace.TryLockGitDir(c, root)
+	if err != nil {
+		return importer.LandPlan{}, err
+	}
+	defer lock.Release()
+	return importer.PrepareLand(ts, acceptanceOf(p, root.String(), false), func(s repopkg.Slug) importer.Verification {
+		return verificationOf(c, p, root.String(), s)
+	})
+}
+
+// resumeLand finishes or undoes the landing a killed emu land left in journal, under the git directory's lock, and
+// reports whether that was all there was to do.
+func resumeLand(out io.Writer, c *config.Config, root repopkg.Path, journal string, abort bool) (bool, *importer.RecoveryDoc, error) {
+	lock, err := workspace.TryLockGitDir(c, root)
+	if err != nil {
+		return true, nil, err
+	}
+	defer lock.Release()
+	return importer.ResumeLandTo(out, journal, root.String(), abort, func(j importer.LandJournal) { noteLand(c, j) })
+}
+
+// landTargets is the branches o names, in order: each the repo's own import, or with its --task the task's, once the
+// task is known to belong to the repo at root.
+func landTargets(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions) ([]importer.LandTarget, error) {
+	ts := make([]importer.LandTarget, 0, len(o.Branches))
+	for _, b := range o.Branches {
+		t := importer.LandTarget{Root: root.String(), Parent: parent, Slug: parent, Branch: b.Branch.String(), RepoArg: o.RepoArg, Apply: o.Apply}
+		if b.Task != nil {
+			task, ok := workspace.FindTask(c, parent, *b.Task)
+			if !ok {
+				return nil, sys.Errorf("%s has no task %s", root, *b.Task)
+			}
+			if _, err := taskRoot(c, task); err != nil {
+				return nil, err
+			}
+			t.Slug, t.Task = task.Slug, task.Name.String()
+		}
+		ts = append(ts, t)
+	}
+	return ts, nil
+}
+
+// refuseQuarantinedLand refuses a landing into a quarantined repo, or from a quarantined task workspace.
+func refuseQuarantinedLand(c *config.Config, t importer.LandTarget) error {
+	for _, s := range []repopkg.Slug{t.Parent, t.Slug} {
+		if q, ok := workspace.Quarantined(c, s); ok {
+			return sys.Refuse(workspace.QuarantineReason(s, q)+"; nothing lands from it", "emu log "+sys.ShellQuote(t.Root))
+		}
+	}
+	return nil
+}
+
+// noteLand records j's landing as a task action (docs/design-host-tasks.md section 7): the task's, or for the repo's
+// own workspace one with no task name, which emu log shows by its branch.
+func noteLand(c *config.Config, j importer.LandJournal) {
+	t := workspace.Task{Repo: j.Root, Parent: repopkg.Slug{S: j.Parent}, Slug: repopkg.Slug{S: j.Slug}}
+	if n, err := repopkg.ParseTaskName(j.Task); err == nil {
+		t.Name = n
+	}
+	workspace.NoteTaskLand(c, workspace.TaskAction{Root: repopkg.Path{Root: j.Root}, Task: t}, j.ID, j.Branch, j.Commit, j.Mode, j.Method, j.Series)
+}

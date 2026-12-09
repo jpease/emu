@@ -1,0 +1,323 @@
+package importer
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// Where a branch stands between the session and the push (docs/design-host-tasks.md section 4.5). Each is computed on
+// the host from refs and emu's own records; nothing the session wrote decides one.
+const (
+	StateUnimported = "unimported" // the work is still in the workspace: no imported ref for the branch
+	StateImported   = "imported"   // refs/agent/<slug>/<branch> exists; its tip has not been shown by emu review --branch
+	StateReviewed   = "reviewed"   // emu review --branch showed this exact tip
+	StateLanded     = "landed"     // the host's checked-out branch holds the tip, or every change it brings (inBranch)
+	StatePushed     = "pushed"     // that branch's upstream does
+)
+
+// The verify result of a branch tip, the three classes of section 4.5. VerifyNotRun is never reported as passed.
+const (
+	VerifyPassed  = "passed"
+	VerifyFlagged = "flagged" // failed, timed_out or could_not_start (VerifyResult.Flags)
+	VerifyNotRun  = "not_run"
+)
+
+// BranchStatus is where one branch stands. State is one of the State* constants; Verify one of the Verify* constants
+// for the branch's tip (VerifyNotRun for an unimported branch); VerifyState is the finer class of `emu review --json`
+// (not_run, could_not_start, timed_out, failed, passed). A tip that moved after it was reviewed is imported again, and
+// a verify result for another tree is never used.
+type BranchStatus struct {
+	Branch      string `json:"branch"` // sanitized (sys.SanitizeLine); Ref is the name git knows
+	Ref         string `json:"-"`      // the raw branch name, for matching a name the caller gave; never shown
+	Commit      string `json:"commit"` // the imported tip; "" when unimported
+	State       string `json:"state"`
+	Verify      string `json:"verify"`
+	VerifyState string `json:"verify_state"`
+	// AllowedActions is the next valid step for State and never an override. imported and reviewed list land (emu land
+	// --branch, whose confirmation is the owner's review) unless the verify result flags the tip; landed and pushed
+	// list none.
+	AllowedActions []sys.Action `json:"allowed_actions"`
+	Untrusted      bool         `json:"untrusted"` // Branch is the session's name
+}
+
+// scope says which emu command lines the AllowedActions of a branch status carry: the repo's own (commands without
+// --task), a task's (the same with --task NAME), or none, for a workspace emu has no command for.
+type scope struct {
+	commands bool
+	task     string
+	landed   *landedCache // answers of inBranch kept across runs; nil keeps none
+}
+
+var ownScope = scope{commands: true} // the repo's own workspace
+
+// taskScope is the workspace of task name, or the repo's own for nil.
+func taskScope(name *repopkg.TaskName) scope {
+	if name == nil {
+		return ownScope
+	}
+	return scope{commands: true, task: name.String()}
+}
+
+// taskArgs is the --task option of a command on scope s's workspace, none for the repo's own.
+func (s scope) taskArgs() []string {
+	if s.task == "" {
+		return nil
+	}
+	return []string{"--task", s.task}
+}
+
+// importAction is the next step for work no imported ref holds yet: emu import, of the task's workspace for a task.
+func (s scope) importAction(repo string) sys.Action {
+	return sys.NewOwnerAction("import", append(append([]string{"emu", "import"}, s.taskArgs()...), repo)...)
+}
+
+// reviewAction is emu review of one branch of scope s's workspace.
+func (s scope) reviewAction(branch, repo string) sys.Action {
+	return sys.NewAction("review", append(append([]string{"emu", "review"}, s.taskArgs()...), "--branch", branch, repo)...)
+}
+
+// verifyAction is emu verify of one branch of scope s's workspace.
+func (s scope) verifyAction(branch, repo string) sys.Action {
+	return sys.NewOwnerAction("verify", append(append([]string{"emu", "verify"}, s.taskArgs()...), "--branch", branch, repo)...)
+}
+
+// landAction is emu land of one branch of scope s's workspace; it still asks the owner's confirmation.
+func (s scope) landAction(branch, repo string) sys.Action {
+	return sys.NewOwnerAction("land", append(append([]string{"emu", "land"}, s.taskArgs()...), "--branch", branch, repo)...)
+}
+
+// BranchStates is the status of every branch imported under refs/agent/<slug>/ in the host repo, from the refs, v's
+// verify results and its reviewed record. slug is the repo's own slug, or a task workspace's (a task's branches are
+// imported under the task's slug); task names that task, whose AllowedActions then address it with --task (nil for
+// the repo's own, or for a workspace emu has no command for: it lists none). It is the call `emu ls`, `emu review` and
+// `emu task status` share. A branch that has no ref is not listed: BranchStateOf says unimported for it.
+func BranchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Verification) ([]BranchStatus, error) {
+	heads, err := importedHeads(repo, "refs/agent/"+slug.String())
+	if err != nil {
+		return nil, err
+	}
+	sc := taskScope(task)
+	if task == nil {
+		s, err := repopkg.SlugOf(repopkg.Path{Root: repo})
+		sc.commands = err == nil && s == slug
+	}
+	sc.landed = loadLanded(v.Landed)
+	return statuses(repo, withVerify(heads, v), loadReviewed(v.Reviewed), sc), nil
+}
+
+// BranchStateOf is the status of branch: unimported when slug has no imported ref for it.
+func BranchStateOf(repo string, slug repopkg.Slug, task *repopkg.TaskName, branch string, v Verification) (BranchStatus, error) {
+	all, err := BranchStates(repo, slug, task, v)
+	if err != nil {
+		return BranchStatus{}, err
+	}
+	for _, s := range all {
+		if s.Ref == branch {
+			return s, nil
+		}
+	}
+	return BranchStatus{Branch: sys.SanitizeLine(branch), Ref: branch, State: StateUnimported, Verify: VerifyNotRun, VerifyState: VerifyNotRun,
+		AllowedActions: []sys.Action{taskScope(task).importAction(repo)}, Untrusted: true}, nil
+}
+
+// statuses computes the status of each head, whose verify results are already set (withVerify). sc says which
+// workspace's refs they are, and so which commands AllowedActions carries.
+func statuses(repo string, heads []head, rec *reviewedRecord, sc scope) []BranchStatus {
+	cur, up := resolve(repo, "HEAD"), resolve(repo, "@{upstream}")
+	out := make([]BranchStatus, len(heads))
+	for i, h := range heads {
+		out[i] = statusOf(repo, h, rec, cur, up, sc)
+	}
+	sc.landed.save()
+	return out
+}
+
+// resolve is the commit rev names in repo; "" when it names none (no upstream, an unborn HEAD).
+func resolve(repo, rev string) string {
+	out, err := reviewOutput(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// isAncestor reports whether sha is reachable from tip; false when tip is "".
+func isAncestor(repo, sha, tip string) bool {
+	if tip == "" {
+		return false
+	}
+	_, err := reviewOutput(repo, "merge-base", "--is-ancestor", sha, tip)
+	return err == nil
+}
+
+// inBranch reports whether tip holds sha: sha is an ancestor of tip, or merging sha into tip with drivers off
+// (hostDrivers) would change nothing (git merge-tree leaves tip's own tree), as after an `emu land --apply` the owner
+// committed, a cherry-pick or a squash. False when tip is "" or the merge conflicts.
+func inBranch(repo, sha, tip string, c *landedCache) bool {
+	if tip == "" {
+		return false
+	}
+	if held, ok := c.get(sha, tip); ok {
+		return held
+	}
+	held := inBranchNow(repo, sha, tip)
+	c.put(sha, tip, held)
+	return held
+}
+
+// inBranchNow is inBranch computed: git merge-tree costs a process and a merge per branch, seconds in all on a
+// large repo with many imported branches (docs/design-host-tasks.md section 4.5).
+func inBranchNow(repo, sha, tip string) bool {
+	if isAncestor(repo, sha, tip) {
+		return true
+	}
+	drivers, err := hostDrivers(repo)
+	if err != nil {
+		return false
+	}
+	out, err := landOutput(repo, drivers, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", tip, sha)
+	merged, _, _ := strings.Cut(string(out), "\x00")
+	return err == nil && merged != "" && merged == treeOf(repo, tip)
+}
+
+// landedCache is the answers inBranch gave for (branch tip, checked tip) pairs, kept in a file under $EMU_STATE. An
+// answer is a function of the two commits alone (commits are immutable and their trees come with them), so a hit is
+// never stale; a run keeps the pairs it asked about and drops the rest, which bounds the file by the branches
+// and the tips in use. A missing or unreadable file is an empty cache; a file that cannot be written costs only time.
+// The answers also depend on the rule inBranchNow applies (merge drivers off), which a commit pair cannot
+// show, so the file carries landedVersion: a file of another version is an empty cache, and a change to the rule
+// bumps it.
+type landedCache struct {
+	path  string
+	known map[string]bool // the file's answers, then this run's
+	used  map[string]bool // the pairs this run asked about
+	dirty bool            // used differs from the file
+}
+
+// landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
+// answers, kept before drivers were turned off.
+const landedVersion = 2
+
+// landedFile is the cache's file.
+type landedFile struct {
+	Version int             `json:"version"`
+	Answers map[string]bool `json:"answers"`
+}
+
+func landedKey(sha, tip string) string { return sha + " " + tip }
+
+// loadLanded reads the cache at path; "" keeps none (nil).
+func loadLanded(path string) *landedCache {
+	if path == "" {
+		return nil
+	}
+	c := &landedCache{path: path, known: map[string]bool{}, used: map[string]bool{}}
+	if b, err := os.ReadFile(path); err == nil {
+		var f landedFile
+		if json.Unmarshal(b, &f) == nil && f.Version == landedVersion && f.Answers != nil {
+			c.known = f.Answers
+		}
+	}
+	return c
+}
+
+func (c *landedCache) get(sha, tip string) (held, ok bool) {
+	if c == nil {
+		return false, false
+	}
+	k := landedKey(sha, tip)
+	held, ok = c.known[k]
+	if ok {
+		c.used[k] = held
+	}
+	return held, ok
+}
+
+func (c *landedCache) put(sha, tip string, held bool) {
+	if c != nil {
+		k := landedKey(sha, tip)
+		c.known[k], c.used[k], c.dirty = held, held, true
+	}
+}
+
+// save writes the pairs this run asked about when they differ from the file's.
+func (c *landedCache) save() {
+	if c == nil || (!c.dirty && len(c.used) == len(c.known)) {
+		return
+	}
+	b, err := json.Marshal(landedFile{landedVersion, c.used})
+	if err == nil {
+		if err = os.MkdirAll(filepath.Dir(c.path), 0o700); err == nil {
+			err = config.WriteAtomic(c.path, b, 0o600)
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "warning: cannot keep the landed check: %v\n", err)
+	}
+}
+
+// verifyClass maps a stored result to the Verify* constant; nil is not run.
+func verifyClass(r *VerifyResult) string {
+	switch {
+	case r == nil || !r.Ran:
+		return VerifyNotRun
+	case r.Flags():
+		return VerifyFlagged
+	}
+	return VerifyPassed
+}
+
+func statusOf(repo string, h head, rec *reviewedRecord, cur, up string, sc scope) BranchStatus {
+	s := BranchStatus{Branch: sys.SanitizeLine(h.branch), Ref: h.branch, Commit: h.sha, State: StateImported, Verify: verifyClass(h.verify),
+		VerifyState: verifyDoc(h.verify).State, AllowedActions: []sys.Action{}, Untrusted: true}
+	switch {
+	case inBranch(repo, h.sha, up, sc.landed):
+		s.State = StatePushed
+	case inBranch(repo, h.sha, cur, sc.landed):
+		s.State = StateLanded
+	case rec.reviewedSHA(h.branch) == h.sha:
+		s.State = StateReviewed
+	}
+	// A name Sanitize would change cannot be shown in a command line that still names the branch, so it gets none.
+	if !sc.commands || s.Branch != h.branch {
+		return s
+	}
+	if s.State == StateImported {
+		s.AllowedActions = append(s.AllowedActions, sc.reviewAction(h.branch, repo))
+	}
+	// Run (or run again) the verify command when it is configured and the tip has no result of its own. Never
+	// for a branch that already landed: its verify result no longer decides anything.
+	if (s.State == StateImported || s.State == StateReviewed) && h.verify != nil && h.verify.Command != "" && !h.verify.Executed() {
+		s.AllowedActions = append(s.AllowedActions, sc.verifyAction(h.branch, repo))
+	}
+	// A flagged branch is not offered for landing: its next step is the owner's look at the failure. emu land itself
+	// still lands it after the confirmation, which shows the flag (a verify result flags, never blocks: D-056).
+	if (s.State == StateImported || s.State == StateReviewed) && s.Verify != VerifyFlagged {
+		s.AllowedActions = append(s.AllowedActions, sc.landAction(h.branch, repo))
+	}
+	return s
+}
+
+// withStatus is heads with the status of each set, for the reports of emu review of the workspace of scope sc.
+func withStatus(repo string, heads []head, rec *reviewedRecord, sc scope) []head {
+	out := make([]head, len(heads))
+	for i, st := range statuses(repo, heads, rec, sc) {
+		out[i] = heads[i]
+		out[i].status = &st
+	}
+	return out
+}
+
+// stateLine is the report line that shows h's status.
+func (s BranchStatus) stateLine() string {
+	return "   state: " + s.State + "; verify " + strings.ReplaceAll(s.Verify, "_", " ") + "\n"
+}

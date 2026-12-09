@@ -1,0 +1,122 @@
+package proxy
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestParsePortBase(t *testing.T) {
+	for in, ok := range map[string]bool{
+		"1024": true, "3128": true, strconv.Itoa(maxPortBase): true,
+		"1023": false, strconv.Itoa(maxPortBase + 1): false, "03128": false, "+3128": false, "": false, "3e3": false,
+	} {
+		if _, err := parsePortBase(in); (err == nil) != ok {
+			t.Errorf("parsePortBase(%q): err %v, want ok %v", in, err, ok)
+		}
+	}
+}
+
+// Each published port sits at the base plus its container port's distance from 3128, so the default base publishes
+// each on its own number; the Go module proxy's, the highest, stays below 65536 at the highest base.
+func TestHostPortsFor(t *testing.T) {
+	vmDevShell := VMListener(NetDev, ClassOf("shell", false))
+	for _, tc := range []struct {
+		env                       string
+		keys, vm, vmLast, goproxy int
+		ok                        bool
+	}{
+		{"", 3130, 3132, 3149, 3150, true},
+		{"4000", 4002, 4004, 4021, 4022, true},
+		{strconv.Itoa(maxPortBase), maxPortBase + 2, maxPortBase + 4, 65534, 65535, true},
+		{"80", 0, 0, 0, 0, false},
+	} {
+		h, err := HostPortsFromEnv(func(k string) string {
+			if k != portBaseEnv {
+				t.Errorf("read %s", k)
+			}
+			return tc.env
+		})
+		if (err == nil) != tc.ok {
+			t.Errorf("HostPortsFromEnv(%q): %v", tc.env, err)
+			continue
+		}
+		if !tc.ok {
+			continue
+		}
+		got := []int{h.Of(ListenerKeys), h.Of(VMListener(NetLLM, ClassOf("claude", false))), h.Of(vmDevShell), h.GoProxy()}
+		if want := []int{tc.keys, tc.vm, tc.vmLast, tc.goproxy}; !slices.Equal(got, want) {
+			t.Errorf("base %q: keys, first VM, last VM, Go module proxy = %v; want %v", tc.env, got, want)
+		}
+	}
+}
+
+func TestFilesDigest(t *testing.T) {
+	a := FilesDigest(map[string]string{"allow-dev.txt": "a.example\n", "squid.conf": "x"})
+	if b := FilesDigest(map[string]string{"squid.conf": "x", "allow-dev.txt": "a.example\n"}); a != b {
+		t.Errorf("digest depends on map order: %s vs %s", a, b)
+	}
+	if b := FilesDigest(map[string]string{"allow-dev.txt": "", "squid.conf": "x"}); a == b {
+		t.Error("removing a host from the allowlist left the digest unchanged")
+	}
+}
+
+// A proxy started from older files is recreated when no session network exists and refuses the new session while
+// any does; a current or absent proxy is left alone.
+func TestPlanUp(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		running    bool
+		have, want string
+		live       int
+		plan       upPlan
+		err        string
+	}{
+		{"not running", false, "", "d2", 0, upKeep, ""},
+		{"current", true, "d1", "d1", 3, upKeep, ""},
+		{"older, no sessions", true, "d1", "d2", 0, upRecreate, ""},
+		{"started before the label existed", true, "", "d2", 0, upRecreate, ""},
+		{"older, sessions live", true, "d1", "d2", 2, upKeep,
+			"the proxy is running an older allowlist; emu reload restarts it (live sessions: 2)"},
+	} {
+		plan, err := planUp(tc.running, tc.have, tc.want, tc.live)
+		if plan != tc.plan || (tc.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+			t.Errorf("%s: planUp = %v, %v; want %v, %q", tc.name, plan, err, tc.plan, tc.err)
+		}
+	}
+}
+
+// A session start that finds the proxy up and healthy (the quick path) runs nothing more, and so does not look at the
+// log; a start that had to do work rotates once, after it succeeded.
+func TestComposeUpRotatesOnlyAfterRealWork(t *testing.T) {
+	runs := [][]string{{"up", "--wait", "proxy"}, {"up", "--wait", "goproxy"}}
+	for _, tc := range []struct {
+		name            string
+		quick           func([]string) bool
+		runErr          error // always nil: a failing run asks docker for the reason
+		wantRuns, wantR int
+		wantWorked      bool
+	}{
+		{"all quick", func([]string) bool { return true }, nil, 0, 0, false},
+		{"one needs work", func(up []string) bool { return up[2] == "goproxy" }, nil, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ran, rotated := 0, 0
+			worked, err := composeUp(context.Background(), runs,
+				func(_ context.Context, up []string) bool { return tc.quick(up) },
+				func(context.Context, []string) error { ran++; return tc.runErr },
+				func() { rotated++ })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if worked != tc.wantWorked {
+				t.Errorf("worked = %v, want %v: a proxy compose replaced must be rejoined to live sessions", worked, tc.wantWorked)
+			}
+			if ran != tc.wantRuns || rotated != tc.wantR {
+				t.Errorf("runs %d rotations %d, want %d and %d", ran, rotated, tc.wantRuns, tc.wantR)
+			}
+		})
+	}
+}

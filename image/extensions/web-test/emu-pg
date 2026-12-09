@@ -1,0 +1,39 @@
+#!/bin/bash
+# emu-pg: a PostgreSQL server inside an emu session, run by the agent user as an ordinary process (no Docker socket).
+#
+#   emu-pg start [PORT]   create the cluster on first use, then start it on localhost:PORT (default $PGPORT or 5432)
+#   emu-pg stop           stop it (the session's end also kills it; the next start recovers)
+#   emu-pg status
+#
+# The cluster lives in HOME ($EMU_PG_DATA, default ~/.local/share/emu-pg/<major>): it persists across sessions, counts
+# in emu ls's size and goes with emu rm. The socket is in /tmp. The superuser is postgres and authentication is trust:
+# any password is accepted, and the server listens on localhost only, inside the session's own network namespace.
+# Create the databases the repo expects with createdb, e.g. `createdb -h localhost -p 5433 -U postgres app_test`.
+set -euo pipefail
+
+data=${EMU_PG_DATA:-$HOME/.local/share/emu-pg/${PG_MAJOR:?PG_MAJOR is unset: run emu-pg in the image it ships in}}
+
+start() {
+  local port=${1:-${PGPORT:-5432}} pid
+  if [ ! -s "$data/PG_VERSION" ]; then
+    mkdir -p "$data"
+    initdb -D "$data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
+  fi
+  # A session that ended without stopping the server leaves postmaster.pid behind, and in a new container its PID
+  # may belong to another process. Remove it unless that PID really is a postgres.
+  if [ -f "$data/postmaster.pid" ]; then
+    pid=$(head -n 1 "$data/postmaster.pid")
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = postgres ] || rm -f "$data/postmaster.pid"
+  fi
+  pg_ctl -D "$data" -l "$data/server.log" -w -o "-p $port -k /tmp -c listen_addresses=localhost" start
+}
+
+case "${1:-}" in
+start) start "${2:-}" ;;
+stop) pg_ctl -D "$data" -m fast -w stop ;;
+status) pg_ctl -D "$data" status ;;
+*)
+  echo "usage: emu-pg start [PORT] | stop | status" >&2
+  exit 2
+  ;;
+esac

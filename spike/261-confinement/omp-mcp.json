@@ -1,0 +1,1 @@
+{"mcpServers": {"emu261": {"command": "/usr/bin/python3", "args": ["-I", "$TMPDIR/emu261/mcp-front.py", "$TMPDIR/emu261/ctl/emu.sock", "$TMPDIR/emu261/hookout/mcp-omp.jsonl"]}}}

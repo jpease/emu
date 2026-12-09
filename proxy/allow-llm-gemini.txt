@@ -1,0 +1,10 @@
+# Google hosts for gemini sessions only (#186): the Gemini API, Code Assist, Google sign-in and token refresh. One
+# dstdomain per line ("." prefix = domain and subdomains). www.googleapis.com fronts many Google APIs, not only the
+# model's, so a gemini session can reach those too. With a held key the session does not reach
+# generativelanguage.googleapis.com itself: only its key forwarder does, through the keys listener. Verify on first
+# login with `emu denied`.
+generativelanguage.googleapis.com
+cloudcode-pa.googleapis.com
+accounts.google.com
+oauth2.googleapis.com
+www.googleapis.com

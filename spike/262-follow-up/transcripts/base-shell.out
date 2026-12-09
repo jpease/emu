@@ -1,0 +1,15 @@
+hi
+total 44
+drwx------ 8 agent agent 4096 Dec  2 19:39 .
+drwxr-xr-x 1 root  root  4096 Dec  1 21:33 ..
+-rw-r--r-- 1 agent agent  220 Jul 12 16:58 .bash_logout
+-rw-r--r-- 1 agent agent 3526 Jul 12 16:58 .bashrc
+drwxr-xr-x 2 agent agent 4096 Dec  2 19:39 .claude
+drwxr-xr-x 2 agent agent 4096 Dec  2 19:39 .codex
+drwxr-xr-x 3 agent agent 4096 Dec  2 19:39 .config
+drwxr-xr-x 2 agent agent 4096 Dec  2 19:39 .gemini
+drwxr-xr-x 3 agent agent 4096 Dec  2 19:39 .omp
+-rw-r--r-- 1 agent agent  807 Jul 12 16:58 .profile
+drwxr-xr-x 3 agent agent 4096 Dec  2 19:39 .rustup
+/home/agent
+/work/repo

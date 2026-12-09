@@ -1,0 +1,16 @@
+==> the shared codex login of <email> is staged read-only in the session: an access token valid until 2026-12-11 16:29 MST, no refresh token
+==> seeding HOME from home_seed: ~/.config/git/ignore
+==> checking the session network's egress (llm profile, codex)
+self-check ok: direct 1.1.1.1:443 blocked
+self-check ok: external DNS fails
+self-check ok: the network's 172.30.75.225 does not answer
+self-check ok: the other profile's listener refuses the session
+self-check ok: the key forwarders' listener refuses the session
+self-check ok: the Go module proxy http://emu-goproxy:3150/sumdb/sum.golang.org/supported got 000
+self-check ok: CONNECT api.openai.com got 200
+self-check ok: CONNECT github.com got 403
+self-check ok: CONNECT api.anthropic.com got 403
+self-check ok: CONNECT generativelanguage.googleapis.com got 403
+==> codex in emu-codex-emu262-scratch-0d04c9-86654 (net=llm mem=2g cpus=2 timeout=2m min-free=10g)
+[2m2026-12-02T19:44:07.483334Z[0m [31mERROR[0m [2mcodex_app_server[0m[2m:[0m Codex's Linux sandbox uses bubblewrap and needs access to create user namespaces.
+==> session ended. Bring work back with: emu import $SCRATCH

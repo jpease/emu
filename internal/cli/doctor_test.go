@@ -1,0 +1,211 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// healthy is a host with everything doctor looks for; a test breaks one thing at a time.
+func healthy(goos string) doctorEnv {
+	return doctorEnv{
+		GOOS:          goos,
+		ReapLoaded:    func() bool { return true },
+		ReapScheduled: func(context.Context) bool { return true },
+		DockerCLI:     func() error { return nil },
+		Docker: func(_ context.Context, args ...string) (string, error) {
+			return "1.2.3\n", nil
+		},
+		Image: func(context.Context) error { return nil },
+		Run: func(_ context.Context, name string, args ...string) (string, error) {
+			if name == "swift" {
+				return "Swift version 6.0.3 (swift-6.0.3-RELEASE)\n", nil
+			}
+			if strings.HasSuffix(name, "srt") {
+				return "0.0.83\n", nil
+			}
+			return "/Applications/Xcode.app/Contents/Developer\n", nil
+		},
+		Look: func(string) (string, error) { return "/usr/local/bin/srt", nil },
+		PFHelper: func(context.Context) ([]string, string, error) {
+			return nil, "pf: ok", nil
+		},
+		EmuVM:       func(context.Context) []string { return nil },
+		EnvFile:     func() (string, error) { return "/home/u/.config/emu/env", nil },
+		ReapBinary:  func() (string, error) { return "/home/u/.local/bin/emu", nil },
+		ReapVersion: func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
+		OwnVersion:  func() (string, error) { return "emu v1 abc assets d1", nil },
+	}
+}
+
+var errGone = errors.New("gone")
+
+// Each requirement, missing in turn, is reported by name with its fix, and nothing else is reported missing.
+func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
+	dockerFails := func(sub string) func(*doctorEnv) {
+		return func(e *doctorEnv) {
+			ok := e.Docker
+			e.Docker = func(ctx context.Context, args ...string) (string, error) {
+				if args[0] == sub {
+					return "", errGone
+				}
+				return ok(ctx, args...)
+			}
+		}
+	}
+	runFails := func(cmd string) func(*doctorEnv) {
+		return func(e *doctorEnv) {
+			ok := e.Run
+			e.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+				if name == cmd {
+					return "", errGone
+				}
+				return ok(ctx, name, args...)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		goos     string
+		break_   func(*doctorEnv)
+		missing  string   // the check's name
+		fix      string   // a piece of the fix command
+		skipped  []string // checks that cannot run without it
+		required bool
+	}{
+		{"docker CLI on macOS", "darwin", func(e *doctorEnv) { e.DockerCLI = func() error { return errGone } },
+			"docker CLI", "Docker Desktop", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"}, true},
+		{"docker CLI on Linux", "linux", func(e *doctorEnv) { e.DockerCLI = func() error { return errGone } },
+			"docker CLI", "Docker Engine", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"}, true},
+		{"daemon on macOS", "darwin", dockerFails("version"), "docker daemon", "start Docker Desktop", []string{"image"}, true},
+		{"daemon on Linux", "linux", dockerFails("version"), "docker daemon", "systemctl start docker", []string{"image"}, true},
+		{"buildx on macOS", "darwin", dockerFails("buildx"), "docker buildx (BuildKit)", "brew install docker-buildx", nil, true},
+		{"buildx on Linux", "linux", dockerFails("buildx"), "docker buildx (BuildKit)", "docker-buildx-plugin", nil, true},
+		{"compose on macOS", "darwin", dockerFails("compose"), "docker compose", "brew install docker-compose", nil, true},
+		{"compose on Linux", "linux", dockerFails("compose"), "docker compose", "docker-compose-plugin", nil, true},
+		{"image", "linux", func(e *doctorEnv) {
+			e.Image = func(context.Context) error { return errors.New("image emu:latest not found") }
+		},
+			"image", "emu build refresh", nil, true},
+		{"Xcode", "darwin", runFails("xcode-select"), "Xcode", "xcode-select -s", nil, false},
+		{"Swift", "darwin", runFails("swift"), "Swift 6", "install Xcode", nil, false},
+		{"old Swift", "darwin", func(e *doctorEnv) {
+			e.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+				if strings.HasSuffix(name, "srt") {
+					return "0.0.83\n", nil
+				}
+				return "Swift version 5.9 (swift-5.9-RELEASE)\n", nil
+			}
+		}, "Swift 6", "update Xcode", nil, false},
+		{"emu-vm", "darwin", func(e *doctorEnv) {
+			e.EmuVM = func(context.Context) []string { return []string{"emu-vm beside emu: no such file"} }
+		}, "emu-vm", "just install", nil, false},
+		{"pf helper", "darwin", func(e *doctorEnv) {
+			e.PFHelper = func(context.Context) ([]string, string, error) {
+				return []string{"/usr/local/libexec/emu/vm-pf: not installed"}, "", nil
+			}
+		}, "pf helper vm-pf and its sudoers rule", "emu vm install", nil, false},
+		{"srt", "darwin", func(e *doctorEnv) { e.Look = func(string) (string, error) { return "", errGone } },
+			"srt (sandbox-runtime)", "npm install -g @anthropic-ai/sandbox-runtime", nil, false},
+		{"srt too old", "darwin", func(e *doctorEnv) {
+			e.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+				if strings.HasSuffix(name, "srt") {
+					return "0.0.78\n", nil
+				}
+				return "Swift version 6.0.3\n", nil
+			}
+		}, "srt (sandbox-runtime)", "sandbox-runtime@latest", nil, false},
+		{"LaunchAgent", "darwin", func(e *doctorEnv) { e.ReapLoaded = func() bool { return false } },
+			"LaunchAgent com.emu.reap", "just install", nil, false},
+		{"reaper runs another version", "darwin", func(e *doctorEnv) {
+			e.ReapVersion = func(context.Context, string) (string, error) { return "emu v0 old assets d0", nil }
+		}, "binary of com.emu.reap", "just install", nil, false},
+		{"reaper binary does not run", "darwin", func(e *doctorEnv) {
+			e.ReapVersion = func(context.Context, string) (string, error) { return "", errGone }
+		}, "binary of com.emu.reap", "just install", nil, false},
+		{"reaper on Linux", "linux", func(e *doctorEnv) { e.ReapScheduled = func(context.Context) bool { return false } },
+			"scheduled `emu reap`", "crontab line `* * * * * $HOME/.local/bin/emu reap`", nil, false},
+		{"env file", "linux", func(e *doctorEnv) {
+			e.EnvFile = func() (string, error) { return "/home/u/.config/emu/env", errGone }
+		}, "env file", "mode 600", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := healthy(tc.goos)
+			tc.break_(&env)
+			checks := runDoctor(context.Background(), env)
+			var report strings.Builder
+			failed := printDoctor(&report, checks)
+			for _, c := range checks {
+				switch {
+				case c.Name == tc.missing:
+					if c.State != checkMissing || !strings.Contains(c.Fix, tc.fix) {
+						t.Errorf("%s = state %d, fix %q; want missing with a fix naming %q", c.Name, c.State, c.Fix, tc.fix)
+					}
+					if c.Required != tc.required {
+						t.Errorf("%s required = %v, want %v", c.Name, c.Required, tc.required)
+					}
+				case slices.Contains(tc.skipped, c.Name):
+					if c.State != checkSkipped {
+						t.Errorf("%s = state %d, want skipped behind %s", c.Name, c.State, tc.missing)
+					}
+				case c.State == checkMissing:
+					t.Errorf("%s reported missing though only %s is", c.Name, tc.missing)
+				}
+			}
+			if !strings.Contains(report.String(), tc.missing) || !strings.Contains(report.String(), "fix: ") ||
+				!strings.Contains(report.String(), tc.fix) {
+				t.Errorf("report does not name %q and its fix %q:\n%s", tc.missing, tc.fix, report.String())
+			}
+			if want := map[bool]int{true: 1, false: 0}[tc.required]; failed != want {
+				t.Errorf("failed = %d, want %d", failed, want)
+			}
+		})
+	}
+}
+
+// A host with everything reports nothing missing, and Linux never asks for the macOS-only tools.
+func TestDoctorHealthyAndPlatformGating(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		env := healthy(goos)
+		env.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+			if goos == "linux" {
+				t.Errorf("linux ran %s", name)
+			}
+			if strings.HasSuffix(name, "srt") {
+				return "0.0.83\n", nil
+			}
+			return "Swift version 6.1\n", nil
+		}
+		env.Look = func(n string) (string, error) {
+			if goos == "linux" {
+				t.Errorf("linux looked up %s", n)
+			}
+			return "/x/" + n, nil
+		}
+		env.EmuVM = func(context.Context) []string { t.Errorf("%s asked about emu-vm", goos); return nil }
+		if goos == "darwin" {
+			env.EmuVM = func(context.Context) []string { return nil }
+		}
+		env.PFHelper = func(context.Context) ([]string, string, error) {
+			if goos == "linux" {
+				t.Errorf("linux asked about vm-pf")
+			}
+			return nil, "", nil
+		}
+		var report strings.Builder
+		checks := runDoctor(context.Background(), env)
+		if failed := printDoctor(&report, checks); failed != 0 {
+			t.Errorf("%s: %d failed on a healthy host:\n%s", goos, failed, report.String())
+		}
+		for _, c := range checks {
+			if c.State == checkMissing {
+				t.Errorf("%s: %s missing on a healthy host", goos, c.Name)
+			}
+		}
+		if goos == "linux" && (strings.Contains(report.String(), "macOS") || strings.Contains(report.String(), "Desktop")) {
+			t.Errorf("linux report names macOS or Docker Desktop:\n%s", report.String())
+		}
+	}
+}

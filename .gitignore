@@ -1,0 +1,31 @@
+.DS_Store
+*.log
+/bin/
+/vm/.build/
+
+# Raven: your local Claude Code settings overlay (see .claude/settings.json)
+.claude/settings.local.json
+
+# Raven's hooks and helper scripts are Python; CPython writes bytecode beside them
+__pycache__/
+
+# Raven guided-merge scratch artifacts
+.raven/merge/
+
+# Machine-local just recipes, pulled in by `import? 'private.just'`
+private.just
+scripts/list_open_issues.py
+
+# Agent tooling (kept locally, not distributed)
+.agents/
+.claude/
+.codex/
+.gemini/
+.raven/
+.remember/
+docs/superpowers/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.mcp.json
+.ignore

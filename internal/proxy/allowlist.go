@@ -1,0 +1,135 @@
+package proxy
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Host is an exact DNS name for the egress allowlist. It is only constructed by parseHost, so holding one
+// means it has no wildcard, scheme, port or path, and is not an IP literal.
+type Host string
+
+// ParseHost validates one host the way an allowlist line is: exact hostname, lower-cased.
+func ParseHost(s string) (Host, error) { return parseHost(s) }
+
+// parseHost applies the rules in the header of proxy/allow-*.txt: exact hostnames only. The proxy matches by
+// name (dstdomain -n), so IP literals could never match and are refused here instead of silently ignored.
+func parseHost(s string) (Host, error) {
+	switch {
+	case strings.ContainsAny(s, " \t"):
+		return "", errors.New("whitespace in host")
+	case strings.Contains(s, "*"):
+		return "", errors.New("wildcards are not allowed; list exact hosts")
+	case strings.Contains(s, "://"):
+		return "", errors.New("scheme not allowed; give the bare hostname")
+	case strings.ContainsAny(s, "/?@"):
+		return "", errors.New("path, query or user info not allowed; give the bare hostname")
+	case strings.Contains(s, ":"):
+		return "", errors.New("ports and IPv6 literals are not allowed (CONNECT is port 443 only)")
+	case strings.HasPrefix(s, "."):
+		return "", errors.New("leading dot (subdomain match) not allowed; list exact hosts")
+	}
+	h := strings.ToLower(s)
+	labels := strings.Split(h, ".")
+	if len(labels) < 2 {
+		return "", errors.New("need a fully qualified name")
+	}
+	for _, l := range labels {
+		if !validLabel(l) {
+			return "", fmt.Errorf("invalid DNS label %q", l)
+		}
+	}
+	if last := labels[len(labels)-1]; last[0] < 'a' || last[0] > 'z' {
+		return "", errors.New("IP literals and numeric names are not allowed")
+	}
+	if len(h) > 253 {
+		return "", errors.New("name longer than 253 characters")
+	}
+	return Host(h), nil
+}
+
+func validLabel(l string) bool {
+	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	for _, r := range l {
+		letter, digit := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z', r >= '0' && r <= '9'
+		if !letter && !digit && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseHosts reads a user allowlist: one host per line, `#` starts a comment, blank lines are ignored. Every
+// bad line is reported as "name:line: reason".
+func ParseHosts(name, text string) ([]Host, error) {
+	var hosts []Host
+	var errs []error
+	for i, line := range strings.Split(text, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		h, err := parseHost(line)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s:%d: %q: %w", name, i+1, line, err))
+			continue
+		}
+		hosts = append(hosts, h)
+	}
+	return hosts, errors.Join(errs...)
+}
+
+// baseEntries is the set of dstdomain entries of an allowlist file.
+func baseEntries(base string) map[string]bool {
+	set := map[string]bool{}
+	for _, line := range strings.Split(base, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		if line = strings.TrimSpace(line); line != "" {
+			set[strings.ToLower(line)] = true
+		}
+	}
+	return set
+}
+
+// covered reports whether set already allows h: exactly, or through a ".parent" entry. Squid warns about and
+// drops entries that a broader one covers.
+func covered(set map[string]bool, h Host) bool { return coveringEntry(set, h) != "" }
+
+// coveringEntry is the entry of set that allows h (h itself, or the ".parent" entry), or "".
+func coveringEntry(set map[string]bool, h Host) string {
+	if set[string(h)] {
+		return string(h)
+	}
+	for i := 0; i < len(h); i++ {
+		if h[i] == '.' && set[string(h[i:])] {
+			return string(h[i:])
+		}
+	}
+	return ""
+}
+
+// mergeAllowlist is the base allowlist file followed by the extra hosts it does not already allow, each once.
+func mergeAllowlist(base string, extras []Host) string {
+	set := baseEntries(base)
+	var add []string
+	for _, h := range extras {
+		if !covered(set, h) {
+			set[string(h)] = true
+			add = append(add, string(h))
+		}
+	}
+	if len(add) == 0 {
+		return base
+	}
+	if !strings.HasSuffix(base, "\n") {
+		base += "\n"
+	}
+	return base + "\n" + extrasHeader + strings.Join(add, "\n") + "\n"
+}
+
+// extrasHeader introduces the policy's extra hosts in a rendered allowlist.
+const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.toml.\n"

@@ -1,0 +1,223 @@
+#!/bin/bash
+# vm-pf: loads and removes the host pf rules that confine emu's macOS VM guests (docs/design-vm-driver.md, section 5).
+# Root-owned at /usr/local/libexec/emu-vm/vm-pf, installed by `emu vm install` (vm/host/install.sh). The sudoers rule
+# /etc/sudoers.d/emu-vm lets the owner run exactly `vm-pf up`, `vm-pf down`, `vm-pf check` and `vm-pf neighbours` as
+# root, and nothing else. It takes no other argument and reads nothing from its caller: PATH is reset, every path it
+# uses is fixed, and what it loads depends only on the host's own vmnet bridge. Bash 3.2 compatible.
+#
+#   vm-pf up      run once a VM is running (vmnet creates the bridge with the first NAT VM) and before emu first
+#                 connects to that guest; again for each further VM (idempotent)
+#   vm-pf down    run when the last emu VM has stopped (emu serialises up and down and counts its VMs itself)
+#   vm-pf check   print the state; exit 0 when the rules are loaded as `up` loads them, 3 when nothing of vm-pf's is
+#                 loaded, 4 for anything else (partly loaded, changed, pf disabled under the rules)
+#   vm-pf neighbours  print the host's ARP entries for guest addresses on vmnet's bridge; changes nothing
+#
+# What `up` changes on the host, and nothing else:
+#   1. Loads these filter rules into the pf anchor "com.apple/100.EmuVM", replacing that anchor's rules atomically.
+#      IF is the one bridgeN interface whose IPv4 address is 192.168.64.1/24 (vmnet's default shared subnet); `up`
+#      refuses when there is none or more than one.
+#        pass out quick on IF inet proto tcp from 192.168.64.1 to 192.168.64.0/24 port 22 keep state
+#        pass in quick on IF inet proto udp from any port 68 to { 192.168.64.1, 192.168.64.255, 255.255.255.255 } port 67 keep state
+#        block drop in quick on IF inet all
+#        block drop in quick on IF inet6 all
+#      The host's SSH to a guest's port 22 is the only IPv4 connection a guest takes part in (its replies pass by
+#      state; the session's `ssh -R` proxy tunnel rides inside it), and DHCP to the host's bootpd keeps the lease.
+#      Everything else a guest sends is dropped: internet, LAN, DNS (192.168.64.1:53 too), ICMP, every host port,
+#      and all IPv6. The rules name no guest address, so a guest that changes its address gains nothing. They apply
+#      to every vmnet NAT guest on the host, not only emu's, which is why they are loaded only while an emu VM runs.
+#      The stock /etc/pf.conf evaluates every com.apple/* child anchor; `up` refuses when the main ruleset lacks
+#      that anchor point. It never loads, flushes or edits the main ruleset, /etc/pf.conf or any other anchor. The
+#      rules are parsed first (`pfctl -n`) and nothing is loaded when they do not parse; after loading, `up` fails
+#      unless the anchor holds exactly them.
+#   2. Holds one pf enable reference (`pfctl -E`), its token in /var/run/emu-vm-pf.token. A rerun keeps it while pf
+#      is enabled; a token held while something disabled pf under it (`pfctl -d`) is released and replaced.
+#   3. Kills the pf states opened from guest addresses (192.168.64.2-255), so no connection a guest made before `up`
+#      survives it. States the host opened, such as its SSH to a guest, are kept.
+#
+# What `down` changes: flushes the anchor's filter rules, releases the token in the file (`pfctl -X`; never
+# `pfctl -d`, so pf stays on while anything else holds a reference) and deletes the file. Guests then reach whatever
+# vmnet NAT allows, which is why emu runs it only once its last VM has stopped.
+#
+# Nothing survives a reboot: anchors and /var/run are cleared, and nothing reloads them (no LaunchDaemon). Each run
+# holds a lock on this file, so two never interleave. A failed `up` rolls nothing back, because removing rules a
+# running guest depends on would open its egress; `down` returns the host to its prior state.
+#
+# Not covered: guests on the same bridge reach each other at layer 2, where pf may not see the traffic (design 5.7). Each
+# guest's own inbound filter (guest provision.sh guest-pf) covers that; this script neither loads nor checks it.
+# IPv6 states a guest opened before `up` are not killed; a guest's IPv6 reaches only the host.
+set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+umask 077
+
+ANCHOR=com.apple/100.EmuVM
+TOKEN=/var/run/emu-vm-pf.token
+HOST=192.168.64.1
+NET=192.168.64.0/24
+# Every guest address, 192.168.64.2-255, without the host's 192.168.64.1.
+GUEST_NETS="192.168.64.2/31 192.168.64.4/30 192.168.64.8/29 192.168.64.16/28 192.168.64.32/27 192.168.64.64/26 192.168.64.128/25"
+PFCTL=/sbin/pfctl
+IFCONFIG=/sbin/ifconfig
+NL='
+'
+
+die() { echo "vm-pf: $*" >&2; exit 1; }
+usage() { echo "usage: vm-pf up|down|check|neighbours" >&2; exit 2; }
+
+[ $# -eq 1 ] || usage
+case "$1" in up|down|check|neighbours) ;; *) usage ;; esac
+[ "$(/usr/bin/id -u)" = 0 ] || die "run as root: sudo $0 $1"
+exec 9<"$0"
+/usr/bin/lockf -s -t 30 9 || die "another vm-pf is still running"
+
+# bridge: prints the one bridgeN interface carrying $HOST/24, or nothing; fails when more than one does.
+bridge() {
+  local i out found=""
+  for i in $($IFCONFIG -l); do
+    case "$i" in bridge*) ;; *) continue ;; esac
+    case "${i#bridge}" in ''|*[!0-9]*) continue ;; esac
+    out="$($IFCONFIG "$i" inet 2>/dev/null || true)"
+    case "$out" in *"inet $HOST netmask 0xffffff00 "*) ;; *) continue ;; esac
+    [ -z "$found" ] || { echo "vm-pf: both $found and $i carry $HOST" >&2; return 1; }
+    found="$i"
+  done
+  printf '%s\n' "$found"
+}
+
+# rules IF: the anchor's rules for bridge IF (the header lists them).
+rules() {
+  printf '%s\n' \
+    "pass out quick on $1 inet proto tcp from $HOST to $NET port 22 keep state" \
+    "pass in quick on $1 inet proto udp from any port 68 to { $HOST, 192.168.64.255, 255.255.255.255 } port 67 keep state" \
+    "block drop in quick on $1 inet all" \
+    "block drop in quick on $1 inet6 all"
+}
+
+# normal: pfctl's rule listing without trailing blanks or empty lines, so two listings compare as text.
+normal() { /usr/bin/sed -e 's/[[:space:]]*$//' -e '/^$/d'; }
+
+# loaded: the anchor's rules as pf holds them.
+loaded() { { $PFCTL -a "$ANCHOR" -sr 2>/dev/null || true; } | normal; }
+
+# expected IF: the rules for IF as pfctl prints them, parsed (-n) but not loaded. Fails when they do not parse.
+expected() { rules "$1" | $PFCTL -nv -a "$ANCHOR" -f - | normal; }
+
+pf_enabled() {
+  case "$($PFCTL -s info 2>/dev/null || true)" in *'Status: Enabled'*) return 0 ;; esac
+  return 1
+}
+
+# anchor_point: the main ruleset evaluates the com.apple/* child anchors. Captured first: `pfctl | grep -q` under
+# pipefail fails with SIGPIPE when grep exits early.
+anchor_point() {
+  case "$NL$($PFCTL -sr 2>/dev/null || true)" in *"${NL}anchor \"com.apple/*\""*) return 0 ;; esac
+  return 1
+}
+
+# token: prints the stored enable reference; fails when there is none or it is malformed.
+token() {
+  local t=""
+  if [ -s "$TOKEN" ]; then t="$(/bin/cat "$TOKEN")"; fi
+  case "$t" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$t"
+}
+
+# assess: sets STATE to up, down or bad, and WHY to the reason it is bad.
+assess() {
+  local have iface want cur
+  STATE=bad WHY=""
+  have="$(loaded)"
+  if [ -z "$have" ]; then
+    if [ -e "$TOKEN" ]; then WHY="the anchor is empty but $TOKEN exists (run: vm-pf down)"; else STATE=down; fi
+    return 0
+  fi
+  iface="$(printf '%s\n' "$have" | /usr/bin/sed -n 's/^block drop in quick on \(bridge[0-9][0-9]*\) inet6 all$/\1/p')"
+  case "$iface" in bridge*) ;; *) WHY="the anchor holds rules vm-pf does not load (run: vm-pf down)"; return 0 ;; esac
+  case "$iface" in *"$NL"*) WHY="the anchor holds rules for more than one bridge (run: vm-pf down)"; return 0 ;; esac
+  want="$(expected "$iface" 2>/dev/null)" || { WHY="pf cannot parse vm-pf's rules for $iface"; return 0; }
+  [ "$have" = "$want" ] || { WHY="the anchor's rules differ from vm-pf's for $iface (run: vm-pf down)"; return 0; }
+  cur="$(bridge 2>/dev/null)" || cur="more than one bridge"
+  if [ -n "$cur" ] && [ "$cur" != "$iface" ]; then WHY="the rules name $iface but $HOST is on $cur (run: vm-pf up)"; return 0; fi
+  token >/dev/null || { WHY="no pf enable reference in $TOKEN (run: vm-pf up)"; return 0; }
+  pf_enabled || { WHY="pf is disabled (run: vm-pf up)"; return 0; }
+  anchor_point || { WHY="the main pf ruleset lacks anchor \"com.apple/*\", so the rules are not evaluated"; return 0; }
+  STATE=up
+}
+
+show() {
+  local b t
+  b="$(bridge 2>/dev/null)" || b="more than one bridge"
+  t="$(token)" || t=none
+  if pf_enabled; then echo "pf: enabled"; else echo "pf: disabled"; fi
+  if anchor_point; then echo "main ruleset: evaluates com.apple/*"; else echo "main ruleset: lacks anchor \"com.apple/*\""; fi
+  echo "vmnet bridge with $HOST: ${b:-none}"
+  echo "enable reference: $t"
+  echo "anchor $ANCHOR:"
+  loaded | /usr/bin/sed 's/^/  /'
+  echo "state: $STATE${WHY:+ ($WHY)}"
+}
+
+# take_ref: makes sure $TOKEN holds an enable reference of ours while pf is enabled.
+take_ref() {
+  local old out tok
+  if old="$(token)"; then
+    if pf_enabled; then return 0; fi
+    $PFCTL -X "$old" >/dev/null 2>&1 || true
+  fi
+  out="$($PFCTL -E 2>&1)" || die "pfctl -E failed: $out"
+  tok="$(printf '%s\n' "$out" | /usr/bin/sed -n 's/^Token *: *//p')"
+  case "$tok" in ''|*[!0-9]*) die "pfctl -E gave no token: $out" ;; esac
+  printf '%s\n' "$tok" > "$TOKEN.new"
+  /bin/mv -f "$TOKEN.new" "$TOKEN"
+  pf_enabled || die "pf is not enabled after pfctl -E"
+}
+
+up() {
+  local iface n
+  anchor_point || die "the main pf ruleset lacks anchor \"com.apple/*\"; not touching it (see /etc/pf.conf)"
+  iface="$(bridge)" || exit 1
+  [ -n "$iface" ] || die "no bridge carries $HOST/24; start the VM first (vmnet creates the bridge with it)"
+  expected "$iface" >/dev/null || die "pf rejected the rules; nothing loaded"
+  take_ref
+  rules "$iface" | $PFCTL -a "$ANCHOR" -f - || die "loading $ANCHOR failed; run: sudo $0 down"
+  for n in $GUEST_NETS; do $PFCTL -k "$n" >/dev/null 2>&1 || true; done
+  assess
+  show
+  [ "$STATE" = up ] || die "$ANCHOR is not as loaded: $WHY"
+}
+
+down() {
+  local tok
+  $PFCTL -a "$ANCHOR" -F rules >/dev/null 2>&1 || true
+  [ -z "$(loaded)" ] || die "flushing $ANCHOR left rules in it"
+  if tok="$(token)"; then
+    $PFCTL -X "$tok" >/dev/null 2>&1 || echo "vm-pf: pfctl -X $tok failed; the reference may already be gone" >&2
+  fi
+  /bin/rm -f "$TOKEN" "$TOKEN.new"
+  assess
+  show
+}
+
+check() {
+  assess
+  show
+  case "$STATE" in up) exit 0 ;; down) exit 3 ;; *) exit 4 ;; esac
+}
+
+# neighbours: the host's ARP entries on vmnet's bridge for guest addresses, as `arp -an` prints them. Read-only. The
+# neighbour table is root-only on macOS 27 (an unprivileged `arp` lists nothing), and emu's lease check (#187)
+# needs it to tie a guest address to the slot's own NIC.
+neighbours() {
+  local iface out
+  iface="$(bridge)" || exit 1
+  [ -n "$iface" ] || die "no bridge carries $HOST/24; start the VM first (vmnet creates the bridge with it)"
+  out="$(/usr/sbin/arp -an -i "$iface")" || die "arp -an -i $iface failed"
+  printf '%s\n' "$out" | /usr/bin/sed -n '/^? (192\.168\.64\.[0-9]*) at /p'
+}
+
+case "$1" in
+  up) up ;;
+  down) down ;;
+  check) check ;;
+  neighbours) neighbours ;;
+esac

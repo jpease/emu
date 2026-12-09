@@ -1,0 +1,103 @@
+name: emu
+
+# Shared egress proxy. Agent containers are started by bin/emu run (not by compose), each on its own internal
+# network that emu run creates and joins this proxy to, so their only route out is this proxy. emu renders the
+# mounted files (pool ACLs, user allowlist extras) into EMU_PROXY_DIR before starting the proxy. Beside it runs emu's
+# Go module proxy, which emu run also joins to each dev session's network.
+services:
+  proxy:
+    image: ubuntu/squid:6.6-24.04_edge@sha256:d9c34c5ab74c6dd41cf1070d9b4221aac072e67e983527ca2d41512958f77506
+    container_name: emu-proxy
+    restart: unless-stopped
+    labels:
+      # The digest of the rendered files: emu run compares it with the running proxy's, since Squid reads its lists
+      # at start.
+      emu.proxy.digest: "${EMU_PROXY_DIGEST:-}"
+    networks:
+      egress: {}
+      goproxy:
+        # The Go module proxy reaches the goproxy listener by this name, which resolves only on its own network, so
+        # Squid sees that network's source address.
+        aliases:
+          - emu-proxy-goproxy
+    ports:
+      # Host-side listeners: keys (the macOS VM route's host key forwarder's egress), mcp (the macOS VM route's host
+      # MCP gateway's egress, and the host's own MCP client for emu mcp tools and emu mcp file) and one per profile and
+      # class for the VM tunnels. emu sets the host ports from EMU_PORT_BASE (default 3128: ports 3130, 3131 and
+      # 3132-3149).
+      - "127.0.0.1:${EMU_PORT_KEYS:-3130}:3130"
+      - "127.0.0.1:${EMU_PORT_MCP:-3131}:3131"
+      - "127.0.0.1:${EMU_PORT_VM_FIRST:-3132}-${EMU_PORT_VM_LAST:-3149}:3132-3149"
+    volumes:
+      - ${EMU_PROXY_DIR:-./proxy}/squid.conf:/etc/squid/squid.conf:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-llm-claude.txt:/etc/squid/allow-llm-claude.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-llm-codex.txt:/etc/squid/allow-llm-codex.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-llm-gemini.txt:/etc/squid/allow-llm-gemini.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-llm-extra.txt:/etc/squid/allow-llm-extra.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-keys.txt:/etc/squid/allow-keys.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-goproxy.txt:/etc/squid/allow-goproxy.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-mcp.txt:/etc/squid/allow-mcp.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-dev.txt:/etc/squid/allow-dev.txt:ro
+      - ${EMU_PROXY_DIR:-./proxy}/allow-swift.txt:/etc/squid/allow-swift.txt:ro
+      - proxy-log:/var/log/squid
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # emu's Go module proxy (cmd/emu-goproxy, #237): dev sessions' GOPROXY, so they never need storage.googleapis.com.
+  # emu builds the image (emu-goproxy:<digest of its sources>) and sets the variables below. Its own internal network
+  # reaches only the proxy, whose goproxy listener (allow-goproxy.txt) is the one way out it uses; egress is there only
+  # so that its port can be published for the macOS VM route's tunnels. The cache is $EMU_STATE/gomod, written as the
+  # host user. mem_limit holds because the proxy streams index rewrites and runs at most 8 fills at once (#351).
+  goproxy:
+    image: ${EMU_GOPROXY_IMAGE:-emu-goproxy}
+    pull_policy: never
+    container_name: emu-goproxy
+    restart: unless-stopped
+    user: "${EMU_GOPROXY_USER:-65532:65532}"
+    environment:
+      HTTPS_PROXY: http://emu-proxy-goproxy:3151
+    networks:
+      - goproxy
+      - egress
+    ports:
+      - "127.0.0.1:${EMU_PORT_GOPROXY:-3150}:3150"
+    volumes:
+      - ${EMU_GOPROXY_CACHE:-./gomod}:/cache
+    read_only: true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/emu-goproxy", "--check"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  egress:
+    name: emu-egress
+  goproxy:
+    name: emu-goproxy-net
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        # The first /28 of the dev pool's second-to-last slice (internal/proxy Pools.GoProxy); emu sets it.
+        - subnet: ${EMU_GOPROXY_SUBNET:-172.30.184.0/28}
+
+volumes:
+  proxy-log:
+    name: emu-proxy-log

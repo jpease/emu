@@ -1,0 +1,663 @@
+package workspace
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// Task is one task workspace of a repo (docs/design-host-tasks.md section 4.3, D-134): an emu workspace of its own,
+// keyed by the repo and the task's name, with its own clone, HOME, records and import refs, and no directory in the
+// host repo. Every backend, lock and record keys it by Slug, as a repo's own workspace is keyed by the repo's slug.
+type Task struct {
+	Name    repo.TaskName
+	Repo    string    // the host repo's root, as git reported it when the task was opened
+	Parent  repo.Slug // the host repo's own slug
+	Slug    repo.Slug // the task workspace: repo.TaskSlug(Parent, Name, a new suffix)
+	Base    string    // the host branch the workspace is seeded from
+	Created time.Time
+	Status  TaskStatus
+	// Tool is the agent tool the task's first session ran, which later sessions resume (emu task send, #271); "" before
+	// that session starts. Session is that tool's conversation id, read from its structured output once it ended and
+	// kept for the next resume; "" until a session printed one. It is the tool's text: check it before use
+	// (tool.ParseSessionID). StaleNote is the SHA-256 (hex) of the handoff note that was in HOME when the latest resumed
+	// session started: a note that still has that digest when the session ends is the earlier session's, not its own.
+	Tool, Session, StaleNote string
+	// Model is the model the task's first session ran on when a caller picked one (emu task start --model, D-154); ""
+	// for the tool's default. Later sessions resume on the same model.
+	Model string
+}
+
+// RefPrefix is where emu import writes the task's branches: refs/agent/<Slug>/. Two tasks, a task and its repo's own
+// workspace, and a task and an earlier one of the same name never share it (docs/design-host-tasks.md section 4.3).
+func (t Task) RefPrefix() string { return "refs/agent/" + t.Slug.String() + "/" }
+
+// The task states of docs/design-host-tasks.md section 4.4.
+const (
+	TaskRunning  = "running"  // the runner emu task start left behind holds the task
+	TaskWaiting  = "waiting"  // the session ended its turn to ask a question and waits for the answer (emu task send, #271)
+	TaskEnded    = "ended"    // the session ended without an import: a failure, cancel, or a runner that died
+	TaskImported = "imported" // the session ended cleanly and its work was imported
+	TaskRefused  = "refused"  // the session ended cleanly and the import refused; paused until the owner imports
+)
+
+// TaskStatus is where a task stands, kept in its record (docs/design-host-tasks.md section 4.6). Only emu writes it;
+// Detail can quote an import refusal, which names paths the session wrote, so it is session text (rule R1).
+type TaskStatus struct {
+	State    string        `json:"state,omitempty"` // one of the Task* states; "" for a task never started
+	Detail   string        `json:"detail,omitempty"`
+	PID      int           `json:"pid,omitempty"` // the runner, while running
+	PIDStart sys.ProcStart `json:"pid_start,omitempty"`
+	Cancel   bool          `json:"cancel,omitempty"` // emu task cancel asked the runner to stop: it imports nothing
+	// Exit is the tool's exit status once its session ran; nil while it runs and for a session that never started.
+	Exit *int `json:"exit,omitempty"`
+	// EndReason is why the backend ended the session (a driver.End* reason: oom, idle-timeout, ...); "" when the tool
+	// exited on its own or the session never ran.
+	EndReason string    `json:"end_reason,omitempty"`
+	Updated   time.Time `json:"updated,omitzero"`
+	// Deadline is when the running session's own deadline (--timeout) ends it; zero until the runner has started the
+	// session, and again once the state moves on.
+	Deadline time.Time `json:"deadline,omitzero"`
+}
+
+// runnerAlive reports whether the process at pid is the one started at start.
+func runnerAlive(pid int, start sys.ProcStart) bool {
+	now, ok, err := sys.StartOf(pid)
+	return err == nil && ok && now == start
+}
+
+// Live reports whether s is running and its runner still runs: the same pid with the same start time.
+func (s TaskStatus) Live() bool {
+	return s.State == TaskRunning && s.PID > 0 && runnerAlive(s.PID, s.PIDStart)
+}
+
+// WaitingCap is how long a task waits for an answer: a waiting task whose last word is older than this reads as ended
+// (docs/design-host-tasks.md sections 4.4 and 5.4). A waiting task holds no session, key or machine slot, since a
+// resume starts a new session for each answer, so the cap bounds how long the question stays answerable, and it is
+// shorter than a session's deadline.
+const WaitingCap = time.Hour
+
+// resumeGrace is how long a task that emu task send moved to running, before its runner recorded itself, still counts
+// as running.
+const resumeGrace = time.Minute
+
+// Current is s as a reader should take it now (CurrentAt).
+func (s TaskStatus) Current() TaskStatus { return s.CurrentAt(time.Now()) }
+
+// CurrentAt is s as a reader should take it at now: a running task whose runner is gone ended without recording why
+// (a task a send just moved to running has no runner yet, which it gets a minute to record), and a waiting task past
+// WaitingCap ended without an answer.
+func (s TaskStatus) CurrentAt(now time.Time) TaskStatus {
+	switch {
+	case s.State == TaskRunning && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
+		// moved by a send; its runner has not recorded itself yet
+	case s.State == TaskRunning && !s.Live():
+		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited without recording an end", 0, 0
+	case s.State == TaskWaiting && now.Sub(s.Updated) > WaitingCap:
+		s.State, s.Detail = TaskEnded, "no answer came within the waiting cap of "+WaitingCap.String()+"; the workspace is kept"
+	}
+	return s
+}
+
+// taskRecord is a Task as $EMU_STATE/tasks/<parent>/<name>.json holds it. Only emu writes it.
+type taskRecord struct {
+	Name    string      `json:"name"`
+	Repo    string      `json:"repo"`
+	Parent  string      `json:"parent"`
+	Slug    string      `json:"slug"`
+	Base    string      `json:"base"`
+	Created time.Time   `json:"created"`
+	Status  *TaskStatus `json:"status,omitempty"`
+	// Tool, Session and StaleNote are Task's fields of the same names.
+	Tool      string `json:"tool,omitempty"`
+	Session   string `json:"session,omitempty"`
+	StaleNote string `json:"stale_note,omitempty"`
+	Model     string `json:"model,omitempty"`
+}
+
+func tasksDir(c *config.Config) string { return filepath.Join(c.StateDir, "tasks") }
+
+func taskPath(c *config.Config, parent repo.Slug, name repo.TaskName) string {
+	return filepath.Join(tasksDir(c), parent.String(), name.String()+".json")
+}
+
+// parseTask reads a task record found at <parent>/<name>.json and refuses one that names another place, a slug that
+// is not this task's, or a base that is not a branch name.
+func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
+	var r taskRecord
+	bad := sys.Errorf("bad task record %s/%s", parent, name)
+	if err := json.Unmarshal(b, &r); err != nil || r.Parent != parent.String() || r.Name != name.String() || !filepath.IsAbs(r.Repo) {
+		return Task{}, bad
+	}
+	slug, err := repo.ParseSlug(r.Slug)
+	if err != nil || !repo.IsTaskSlugOf(slug, parent, name) {
+		return Task{}, bad
+	}
+	if _, err := repo.ParseBranchName(r.Base); err != nil {
+		return Task{}, bad
+	}
+	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created,
+		Tool: r.Tool, Session: r.Session, StaleNote: r.StaleNote, Model: r.Model}
+	if r.Status != nil {
+		switch r.Status.State {
+		case "", TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
+			t.Status = *r.Status
+		default:
+			return Task{}, bad
+		}
+	}
+	return t, nil
+}
+
+func writeTask(c *config.Config, t Task) error {
+	rec := taskRecord{Name: t.Name.String(), Repo: t.Repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Base: t.Base,
+		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model}
+	if t.Status != (TaskStatus{}) {
+		rec.Status = &t.Status
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	p := taskPath(c, t.Parent, t.Name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return config.WriteAtomic(p, b, 0o600)
+}
+
+// UpdateTaskStatus applies f to the status of task t as its record holds it now, under the repo's tasks lock, and
+// writes it back with the time. It refuses when the record is gone or now names another workspace (the task was
+// removed, and perhaps its name reused), so a runner never writes over a later task's status.
+func UpdateTaskStatus(c *config.Config, t Task, f func(*TaskStatus)) (Task, error) {
+	return updateTask(c, t, func(cur *Task) {
+		f(&cur.Status)
+		cur.Status.Updated = time.Now().UTC().Truncate(time.Second)
+	})
+}
+
+// UpdateTask applies f to task t as its record holds it now, status and tool fields alike, under the repo's tasks
+// lock, with the refusals of UpdateTaskStatus. It stamps nothing: f sets Status.Updated itself when it changes the
+// state.
+func UpdateTask(c *config.Config, t Task, f func(*Task)) (Task, error) {
+	return updateTask(c, t, f)
+}
+
+func updateTask(c *config.Config, t Task, f func(*Task)) (Task, error) {
+	l, err := lockTasks(c, t.Parent)
+	if err != nil {
+		return Task{}, err
+	}
+	defer l.release()
+	cur, ok := FindTask(c, t.Parent, t.Name)
+	if !ok || cur.Slug != t.Slug {
+		return Task{}, sys.Errorf("task %s (workspace %s) no longer exists", t.Name, t.Slug)
+	}
+	f(&cur)
+	return cur, writeTask(c, cur)
+}
+
+// TasksOf is every task of the repo whose slug is parent, by name. A malformed record counts as absent.
+func TasksOf(c *config.Config, parent repo.Slug) []Task {
+	entries, err := os.ReadDir(filepath.Join(tasksDir(c), parent.String()))
+	if err != nil {
+		return nil
+	}
+	var out []Task
+	for _, e := range entries {
+		base, ok := strings.CutSuffix(e.Name(), ".json")
+		name, err := repo.ParseTaskName(base)
+		if !ok || err != nil || !e.Type().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(tasksDir(c), parent.String(), e.Name()))
+		if err != nil {
+			continue
+		}
+		if t, err := parseTask(b, parent, name); err == nil {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name.String() < out[j].Name.String() })
+	return out
+}
+
+// LoadTasks is every repo's tasks, keyed by the task workspace's slug.
+func LoadTasks(c *config.Config) map[repo.Slug]Task {
+	out := map[repo.Slug]Task{}
+	entries, err := os.ReadDir(tasksDir(c))
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		parent, err := repo.ParseSlug(e.Name())
+		if err != nil || !e.IsDir() {
+			continue
+		}
+		for _, t := range TasksOf(c, parent) {
+			out[t.Slug] = t
+		}
+	}
+	return out
+}
+
+// TaskOf is the task whose workspace slug is s, if s is one.
+func TaskOf(c *config.Config, s repo.Slug) (Task, bool) {
+	t, ok := LoadTasks(c)[s]
+	return t, ok
+}
+
+// FindTask is the task named name of the repo whose slug is parent, if it has one.
+func FindTask(c *config.Config, parent repo.Slug, name repo.TaskName) (Task, bool) {
+	for _, t := range TasksOf(c, parent) {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
+// tasksLock is held while a repo's set of tasks changes or is marked: opening a task, and quarantining the repo, so
+// no task opens between the quarantine's mark and its list of the tasks to mark.
+type tasksLock struct{ f *os.File }
+
+func (l tasksLock) release() { _ = l.f.Close() }
+
+// lockTasks takes parent's tasks lock, waiting for it: each holder does a few file reads and writes.
+func lockTasks(c *config.Config, parent repo.Slug) (tasksLock, error) {
+	p := filepath.Join(c.TmpDir, "locks", parent.String()+".tasks.lock")
+	f, err := lockFile(p, true)
+	if err != nil {
+		return tasksLock{}, fmt.Errorf("cannot lock the tasks of %s: %w", parent, err)
+	}
+	return tasksLock{f: f}, nil
+}
+
+// lockFile opens path (making its directory) and takes an exclusive flock on it, waiting for it when wait is set, or
+// failing with syscall.EWOULDBLOCK when it is not.
+func lockFile(path string, wait bool) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_EX
+	if !wait {
+		how |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// OpenTask returns the task named name of the repo at root, making it when there is none (docs/design-host-tasks.md
+// sections 4.2 and 4.3). The name is the idempotency key: a task that exists is returned as it is, with made false,
+// and base is not looked at. A new task gets a new workspace slug, so a new clone, a new empty HOME and a new ref
+// namespace, even when an earlier task of that name was removed; it is seeded from base (nil: the branch HEAD is on),
+// which must be a branch of the host repo, by the first session as emu run --branch seeds. OpenTask writes the task's
+// records under $EMU_STATE and nothing in the host repo. A quarantined repo opens no task, and a repo whose record
+// names another repository at root is refused as Admit refuses it.
+func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.BranchName) (t Task, made bool, err error) {
+	parent, err := repo.SlugOf(root)
+	if err != nil {
+		return Task{}, false, err
+	}
+	l, err := lockTasks(c, parent)
+	if err != nil {
+		return Task{}, false, err
+	}
+	defer l.release()
+	if err := RefuseQuarantined(c, parent); err != nil {
+		return Task{}, false, err
+	}
+	if t, ok := FindTask(c, parent, name); ok {
+		return t, false, nil
+	}
+	if err := CheckRecorded(c, parent, root); err != nil {
+		return Task{}, false, err
+	}
+	roots, err := repo.RootCommits(context.Background(), root.String())
+	if err != nil {
+		return Task{}, false, err
+	}
+	src, err := repo.ResolveSeedSource(context.Background(), root.String(), base)
+	if err != nil {
+		return Task{}, false, err
+	}
+	if src.Branch() == "" {
+		return Task{}, false, sys.Errorf("%s has a detached HEAD; name the branch task %s starts from", root, name)
+	}
+	if _, err := repo.ParseBranchName(src.Branch()); err != nil {
+		return Task{}, false, err
+	}
+	slug, err := newTaskSlug(c, root, parent, name)
+	if err != nil {
+		return Task{}, false, err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := writeRecord(c, slug, wsRecord{Repo: root.String(), Roots: roots, LastUsed: now}); err != nil {
+		return Task{}, false, err
+	}
+	t = Task{Name: name, Repo: root.String(), Parent: parent, Slug: slug, Base: src.Branch(), Created: now}
+	if err := writeTask(c, t); err != nil {
+		return Task{}, false, err
+	}
+	return t, true, nil
+}
+
+// newTaskSlug draws a task workspace slug that nothing on the host has used: no record, no outbox, reviewed or HOME
+// manifest file, no other task, and no ref under refs/agent/<slug>/ in the host repo.
+func newTaskSlug(c *config.Config, root repo.Path, parent repo.Slug, name repo.TaskName) (repo.Slug, error) {
+	taken := LoadTasks(c)
+	for range 16 {
+		var b [repo.TaskSuffixLen / 2]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return repo.Slug{}, err
+		}
+		slug, err := repo.TaskSlug(parent, name, hex.EncodeToString(b[:]))
+		if err != nil {
+			return repo.Slug{}, err
+		}
+		if _, used := taken[slug]; used || slugUsed(c, slug) {
+			continue
+		}
+		refs, err := repo.Git(context.Background(), root.String(), "for-each-ref", "--count=1", "--format=%(refname)", "refs/agent/"+slug.String()+"/")
+		if err != nil {
+			return repo.Slug{}, sys.Errorf("cannot list the refs of %s", root)
+		}
+		if strings.TrimSpace(refs) == "" {
+			return slug, nil
+		}
+	}
+	return repo.Slug{}, sys.Errorf("cannot find an unused workspace name for task %s", name)
+}
+
+// slugUsed reports whether the host keeps any record for slug.
+func slugUsed(c *config.Config, slug repo.Slug) bool {
+	for _, p := range []string{recordPath(c, slug), OutboxRecordPath(c, slug), ReviewedRecordPath(c, slug), HomeManifestPath(c, slug)} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// QuarantineRepo is emu quarantine's mark on the repo at root (slug parent) and on every task workspace it has
+// (docs/design-host-tasks.md section 4.3). It holds the repo's tasks lock, so a task OpenTask opens is either marked
+// here or refused by the repo's mark. It returns the repo's mark and the tasks it covered; a task it could not mark
+// is in the error, after the others are marked.
+func QuarantineRepo(c *config.Config, parent repo.Slug, root repo.Path) (Quarantine, []Task, error) {
+	l, err := lockTasks(c, parent)
+	if err != nil {
+		return Quarantine{}, nil, err
+	}
+	defer l.release()
+	q, err := SetQuarantine(c, parent, root)
+	if err != nil {
+		return Quarantine{}, nil, err
+	}
+	tasks := TasksOf(c, parent)
+	var errs []error
+	for _, t := range tasks {
+		if _, err := SetQuarantine(c, t.Slug, root); err != nil {
+			errs = append(errs, sys.Errorf("cannot quarantine task %s (workspace %s): %v", t.Name, t.Slug, err))
+		}
+	}
+	return q, tasks, errors.Join(errs...)
+}
+
+// LiftRepoQuarantine removes the marks QuarantineRepo set: the repo's, refused as LiftQuarantine refuses when there is
+// none, then each task workspace's.
+func LiftRepoQuarantine(c *config.Config, parent repo.Slug) error {
+	l, err := lockTasks(c, parent)
+	if err != nil {
+		return err
+	}
+	defer l.release()
+	if err := LiftQuarantine(c, parent); err != nil {
+		return err
+	}
+	var errs []error
+	for _, t := range TasksOf(c, parent) {
+		if _, ok := Quarantined(c, t.Slug); ok {
+			errs = append(errs, LiftQuarantine(c, t.Slug))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// TaskBackend is what CleanTasks needs from the backends; emu passes its drivers.
+type TaskBackend interface {
+	// Live names what still uses slug's workspaces beyond their lock (running sessions), on every backend.
+	Live(slug repo.Slug) ([]string, error)
+	// Work is what removing t's workspaces would lose, over every backend that holds one.
+	Work(t Task) WorkState
+	// Destroy removes the clone and HOME of idle's workspaces on every backend.
+	Destroy(idle Idle) error
+}
+
+// TaskCleanup is CleanTasks' outcome for one task: removed, kept with the reason, or failed.
+type TaskCleanup struct {
+	Task Task
+	Kept string // why the workspace stays; "" when it was removed or Err is set
+	Err  error
+}
+
+// Removed reports whether the task's workspace and records are gone.
+func (r TaskCleanup) Removed() bool { return r.Kept == "" && r.Err == nil }
+
+// CleanTasks removes each task workspace of the repo whose slug is parent that is idle and holds no work the host
+// lacks, as gc removes a workspace (D-065, D-131): its clone, its HOME and its records, which frees the name. One
+// in use, quarantined, or holding unimported work or work that cannot be measured stays. force removes a workspace
+// holding work: it is the owner's flag, which no task verb passes (docs/design-host-tasks.md rule R8).
+func CleanTasks(c *config.Config, parent repo.Slug, b TaskBackend, force bool) []TaskCleanup {
+	tasks := TasksOf(c, parent)
+	out := make([]TaskCleanup, len(tasks))
+	for i, t := range tasks {
+		out[i] = cleanTask(c, t, b, force)
+	}
+	return out
+}
+
+// TaskRemoval is the removal of every task workspace of one repo, planned: each is proved idle and holding no
+// unimported work, and held (its workspace lock, and the repo's tasks lock) until Remove or Release.
+type TaskRemoval struct {
+	c     *config.Config
+	b     TaskBackend
+	tasks []Task
+	locks []*Lock
+	idles []Idle
+	tl    tasksLock
+}
+
+// PlanTaskRemoval is the first half of emu rm of the repo whose slug is parent (D-156): it removes nothing, and
+// refuses, naming every task in the way, when any task is running or in use, or holds work emu import has not brought
+// back or that cannot be measured. A quarantine mark does not stop it: the mark goes with the workspace. The refusal
+// is the same with --force: --force of the repo does not discard a task's work (D-065, D-131). The caller must
+// Release the plan or Remove it.
+func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend) (*TaskRemoval, error) {
+	tl, err := lockTasks(c, parent)
+	if err != nil {
+		return nil, err
+	}
+	p := &TaskRemoval{c: c, b: b, tl: tl}
+	var what []string
+	try := ""
+	for _, t := range TasksOf(c, parent) {
+		lock, idle, why, cmd, err := planTask(c, t, b)
+		if err != nil {
+			p.Release()
+			return nil, err
+		}
+		if why != "" {
+			what = append(what, fmt.Sprintf("task %s (workspace %s) %s", t.Name, t.Slug, why))
+			if try == "" {
+				try = cmd
+			}
+			continue
+		}
+		p.tasks, p.locks, p.idles = append(p.tasks, t), append(p.locks, lock), append(p.idles, idle)
+	}
+	if len(what) > 0 {
+		p.Release()
+		return nil, sys.Refuse(strings.Join(what, "\n")+"\nnothing was removed; emu rm --force does not discard a task's work", try)
+	}
+	return p, nil
+}
+
+// planTask proves t removable and holds its workspace lock, or says why not (why, with the command that helps).
+func planTask(c *config.Config, t Task, b TaskBackend) (lock *Lock, idle Idle, why, try string, err error) {
+	cancel := "emu task cancel " + t.Name.String() + " " + sys.ShellQuote(t.Repo)
+	if t.Status.Live() {
+		return nil, Idle{}, "is running", cancel, nil
+	}
+	lock, err = LockWorkspace(c, t.Slug)
+	var live LiveError
+	if errors.As(err, &live) {
+		return nil, Idle{}, "is in use", cancel, nil
+	}
+	if err != nil {
+		return nil, Idle{}, "", "", err
+	}
+	running, err := b.Live(t.Slug)
+	if err != nil {
+		lock.Release()
+		return nil, Idle{}, "", "", err
+	}
+	if idle, err = ProveIdle(lock, running); err != nil {
+		lock.Release()
+		return nil, Idle{}, "is in use", cancel, nil
+	}
+	if st := b.Work(t); !st.Clean() {
+		lock.Release()
+		why = "holds unimported work: " + st.String()
+		if st.Unknown != "" {
+			why = "holds work that cannot be measured: " + st.Unknown
+		}
+		return nil, Idle{}, why, "emu import --task " + t.Name.String() + " " + sys.ShellQuote(t.Repo), nil
+	}
+	return lock, idle, "", "", nil
+}
+
+// Tasks is the tasks Remove will remove.
+func (p *TaskRemoval) Tasks() []Task { return p.tasks }
+
+// Release gives up the locks without removing anything.
+func (p *TaskRemoval) Release() {
+	for _, l := range p.locks {
+		l.Release()
+	}
+	p.locks = nil
+	p.tl.release()
+}
+
+// Remove destroys each planned task's workspaces and drops its records, its quarantine mark with them, and releases
+// the locks. A task whose workspaces could not be destroyed keeps its records; the others are removed.
+func (p *TaskRemoval) Remove() []TaskCleanup {
+	defer p.Release()
+	out := make([]TaskCleanup, len(p.tasks))
+	for i, t := range p.tasks {
+		out[i] = TaskCleanup{Task: t}
+		if err := p.b.Destroy(p.idles[i]); err != nil {
+			out[i].Err = err
+			continue
+		}
+		DropRecords(p.c, t.Slug)
+	}
+	return out
+}
+
+func cleanTask(c *config.Config, t Task, b TaskBackend, force bool) TaskCleanup {
+	r := TaskCleanup{Task: t}
+	// A task emu task start just left to its runner holds no workspace lock until its session starts.
+	if t.Status.Live() {
+		r.Kept = "running"
+		return r
+	}
+	lock, err := LockWorkspace(c, t.Slug)
+	var live LiveError
+	switch {
+	case errors.As(err, &live):
+		r.Kept = "in use"
+		return r
+	case err != nil:
+		r.Err = err
+		return r
+	}
+	defer lock.Release()
+	if _, q := Quarantined(c, t.Slug); q {
+		r.Kept = "quarantined"
+		return r
+	}
+	running, err := b.Live(t.Slug)
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	idle, err := ProveIdle(lock, running)
+	if err != nil {
+		r.Kept = "in use"
+		return r
+	}
+	if st := b.Work(t); !force && !st.Clean() {
+		r.Kept = "unimported work: " + st.String()
+		return r
+	}
+	// The tasks lock keeps OpenTask from returning the task while its workspace and records go.
+	l, err := lockTasks(c, t.Parent)
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	defer l.release()
+	if err := b.Destroy(idle); err != nil {
+		r.Err = err
+		return r
+	}
+	DropRecords(c, t.Slug)
+	return r
+}
+
+// reviewedLanded reports whether every commit emu review --branch recorded for t's branches (importer's
+// reviewedRecord) is landed: an ancestor of the host repo's HEAD (docs/design-host-tasks.md section 4.5). No record
+// is true; a record or repo that cannot be read is false, so the record is kept.
+func reviewedLanded(c *config.Config, t Task) bool {
+	b, err := os.ReadFile(ReviewedRecordPath(c, t.Slug))
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	var r struct {
+		Branches map[string]struct {
+			SHA string `json:"sha"`
+		} `json:"branches"`
+	}
+	if err != nil || json.Unmarshal(b, &r) != nil {
+		return false
+	}
+	for _, e := range r.Branches {
+		if !repo.ObjectID.MatchString(e.SHA) {
+			return false
+		}
+		if _, err := repo.Git(context.Background(), t.Repo, "merge-base", "--is-ancestor", e.SHA, "HEAD"); err != nil {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,401 @@
+package workspace
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// ProbeUnseeded is the status script's exit status for a workspace without a finished clone.
+const ProbeUnseeded = 3
+
+// ProbeUnexported is the macOS VM driver's status for a workspace whose clone a session left unexported: what it
+// holds is unknown until emu import or the next emu run recovers it.
+const ProbeUnexported = 4
+
+// ProbeTampered is the status of a container whose probe output carried a report the driver did not print: a file in
+// the workspace wrote to the container's stdout to forge one. It is set in memory only, never stored, and is negative
+// so that no exit status and no forged header can carry it.
+const ProbeTampered = -1
+
+// probe is a status script's report on a seeded workspace.
+type probe struct {
+	tree       string   // tree of the uncommitted work as export would commit it; "" when the work tree matches HEAD
+	worktrees  []string // the same for each linked worktree with uncommitted work
+	candidates []string // commits none of the haves reach; the host may still hold some
+}
+
+var objectOrDash = regexp.MustCompile(`^(-|[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+func parseProbe(out string) (probe, error) {
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if !objectOrDash.MatchString(lines[0]) {
+		return probe{}, sys.Errorf("unexpected status output: %q", lines[0])
+	}
+	var p probe
+	if lines[0] != "-" {
+		p.tree = lines[0]
+	}
+	for _, l := range lines[1:] {
+		tree, isTree := strings.CutPrefix(l, "worktree ")
+		switch {
+		case isTree && repo.ObjectID.MatchString(tree):
+			p.worktrees = append(p.worktrees, tree)
+		case !isTree && repo.ObjectID.MatchString(l):
+			p.candidates = append(p.candidates, l)
+		default:
+			return probe{}, sys.Errorf("unexpected status output: %q", l)
+		}
+	}
+	return p, nil
+}
+
+// dirty reports whether any uncommitted work the probe found is a tree the host does not hold on an imported WIP
+// branch.
+func (p probe) dirty(held map[string]bool) bool {
+	if p.tree != "" && !held[p.tree] {
+		return true
+	}
+	for _, t := range p.worktrees {
+		if !held[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkState is what deleting a workspace would lose: commits the host repo lacks and uncommitted changes, in the main
+// work tree or a linked worktree, it does not hold on an imported WIP branch. unknown, when set, says why that could
+// not be measured.
+type WorkState struct {
+	Commits int
+	Dirty   bool
+	Unknown string
+}
+
+func (s WorkState) Clean() bool { return s.Unknown == "" && s.Commits == 0 && !s.Dirty }
+
+func (s WorkState) String() string {
+	if s.Unknown != "" {
+		return "unknown (" + s.Unknown + ")"
+	}
+	var parts []string
+	switch {
+	case s.Commits == 1:
+		parts = append(parts, "1 commit")
+	case s.Commits > 1:
+		parts = append(parts, fmt.Sprintf("%d commits", s.Commits))
+	}
+	if s.Dirty {
+		parts = append(parts, "uncommitted changes")
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ProbeOutcome decides from a status run's output and exit status.
+func ProbeOutcome(out string, rc int, host HostView) WorkState {
+	switch rc {
+	case 0:
+		p, err := parseProbe(out)
+		if err != nil {
+			return WorkState{Unknown: "unreadable status"}
+		}
+		s := WorkState{Dirty: p.dirty(host.wipTrees)}
+		if len(p.candidates) > 0 {
+			n, err := host.lacking(p.candidates)
+			if err != nil {
+				return WorkState{Unknown: "cannot read the repo's commits"}
+			}
+			s.Commits = n
+		}
+		return s
+	case ProbeTampered:
+		return WorkState{Unknown: "probe output was tampered with"}
+	case ProbeUnseeded:
+		return WorkState{}
+	case ProbeUnexported:
+		return WorkState{Unknown: "a session left its clone unexported; emu import recovers it"}
+	}
+	return WorkState{Unknown: fmt.Sprintf("status failed, exit status %d", rc)}
+}
+
+// Removable refuses to delete a workspace holding work the host lacks, or whose work cannot be measured, unless
+// forced. forceCmd is the running command with --force, which the refusal names when the work cannot be measured;
+// work that exists is first sent to emu import.
+func Removable(w Info, s WorkState, force bool, forceCmd string) error {
+	switch {
+	case force || s.Clean():
+		return nil
+	case s.Unknown != "":
+		return sys.Refuse(fmt.Sprintf("cannot tell whether %s holds work emu import has not brought back (%s); --force deletes it anyway", w, s.Unknown), forceCmd)
+	}
+	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); import it first, or --force deletes it", w, s), importCmd(w))
+}
+
+// importCmd brings w's work back: the repo it was seeded from when known.
+func importCmd(w Info) string {
+	if w.Repo == "" {
+		return "emu import"
+	}
+	return "emu import " + sys.ShellQuote(w.Repo)
+}
+
+// gcPolicy selects workspaces matching every criterion it sets.
+type gcPolicy struct {
+	olderThan  sys.Age  // last used longer ago than this; 0: any
+	largerThan sys.Size // bigger than this; 0: any
+}
+
+// Selects is conservative: a workspace whose date or size is unknown never matches a criterion on it, and a
+// quarantined one never matches: it is kept for inspection.
+func (p gcPolicy) Selects(w Info, now time.Time) bool {
+	if w.Quarantined {
+		return false
+	}
+	if p.olderThan > 0 && (w.LastUsed.IsZero() || now.Sub(w.LastUsed) <= time.Duration(p.olderThan)) {
+		return false
+	}
+	if p.largerThan > 0 && (!w.Sized || w.Size <= p.largerThan) {
+		return false
+	}
+	return true
+}
+
+type GCOptions struct {
+	Policy gcPolicy
+	Delete bool // otherwise only report
+	Force  bool // with --delete, do not ask; gc never deletes unimported work, forced or not
+	JSON   bool // --json: print a GCDoc instead of text
+}
+
+// ParseGC parses [--json] [--older-than AGE] [--larger-than SIZE] [--delete]; at least one criterion is required.
+func ParseGC(args []string) (GCOptions, error) {
+	args, asJSON := sys.TakeFlag(args, "--json")
+	o := GCOptions{JSON: asJSON}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		var err error
+		switch a {
+		case "--delete":
+			o.Delete = true
+			continue
+		case "--force":
+			o.Force = true
+			continue
+		case "-h", "--help":
+			return GCOptions{}, sys.UsageError{Help: true}
+		case "--older-than", "--larger-than":
+			if i+1 >= len(args) {
+				return GCOptions{}, sys.UsageError{Msg: a + " needs a value"}
+			}
+			i++
+			if a == "--older-than" {
+				o.Policy.olderThan, err = sys.ParseAge(args[i])
+			} else {
+				o.Policy.largerThan, err = sys.ParseSize(args[i])
+			}
+		default:
+			return GCOptions{}, sys.UsageError{Msg: "unknown argument: " + a}
+		}
+		if err != nil {
+			return GCOptions{}, err
+		}
+	}
+	if o.Policy == (gcPolicy{}) {
+		return GCOptions{}, sys.UsageError{Msg: "gc needs --older-than or --larger-than"}
+	}
+	return o, nil
+}
+
+type RmOptions struct {
+	Target string // repo path or workspace name
+	Force  bool
+}
+
+// ParseRm parses [--force] [repo|workspace], flags in any position.
+func ParseRm(args []string) (RmOptions, error) {
+	o := RmOptions{Target: "."}
+	var pos []string
+	for _, a := range args {
+		switch {
+		case a == "--force":
+			o.Force = true
+		case sys.IsHelp(a):
+			return RmOptions{}, sys.UsageError{Help: true}
+		case strings.HasPrefix(a, "-"):
+			return RmOptions{}, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) > 1 {
+		return RmOptions{}, sys.UsageError{}
+	}
+	if len(pos) == 1 {
+		o.Target = pos[0]
+	}
+	return o, nil
+}
+
+func ago(now, t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	d := max(now.Sub(t), 0)
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", d/time.Minute)
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", d/time.Hour)
+	}
+	return fmt.Sprintf("%dd ago", d/(24*time.Hour))
+}
+
+type ListRow struct {
+	W  Info
+	St WorkState
+}
+
+// RenderWorkspaces lays out ls's table. Writes into a strings.Builder cannot fail.
+func RenderWorkspaces(rows []ListRow, now time.Time) string {
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ROUTE\tWORKSPACE\tSIZE\tLAST USED\tUNIMPORTED\tREPO\tTASK")
+	for _, r := range rows {
+		repo := r.W.Repo
+		if repo == "" {
+			repo = "-"
+		}
+		task := "-"
+		if r.W.Task != "" {
+			task = sys.SanitizeLine(r.W.Task) + " of " + r.W.Parent.String()
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.W.Kind, r.W.Slug, r.W.SizeText(), ago(now, r.W.LastUsed),
+			r.St, sys.SanitizeLine(repo), task)
+	}
+	_ = tw.Flush()
+	return b.String()
+}
+
+// OtherStorageText lists emu storage that belongs to no workspace, each backend with its own way to remove it; "" when
+// there is none. volumes are the container route's; dirs are the macOS VM route's: stray session clones under vm_dir,
+// provision and doctor scratch bundles (which `emu vm golden ls` lists with their state) and other entries the
+// workspace store holds. No emu command removes those, so the text names them as directories to delete.
+func OtherStorageText(volumes, dirs []string) string {
+	var b strings.Builder
+	list := func(title string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		b.WriteString(title + "\n")
+		for _, n := range names {
+			b.WriteString("  " + sys.SanitizeLine(n) + "\n")
+		}
+	}
+	list("other emu volumes (no repo's workspace; remove with docker volume rm):", volumes)
+	list("other macOS VM entries (stray session clones, scratch bundles or files in vm_dir or the workspace store; no repo's workspace; delete the directory once no emu VM is running):", dirs)
+	return b.String()
+}
+
+// GCLine is gc's report on one selected workspace given collect's result; taken says it counts towards the space
+// reclaimed.
+func GCLine(w Info, kept string, err error, del bool, now time.Time) (line string, taken bool) {
+	switch {
+	case err != nil:
+		return fmt.Sprintf("failed        %s: %v\n", w, err), false
+	case kept != "":
+		return fmt.Sprintf("keep          %s (%s): %s\n", w, w.SizeText(), kept), false
+	case del:
+		return fmt.Sprintf("removed       %s (%s, last used %s)\n", w, w.SizeText(), ago(now, w.LastUsed)), true
+	}
+	return fmt.Sprintf("would remove  %s (%s, last used %s)\n", w, w.SizeText(), ago(now, w.LastUsed)), true
+}
+
+// GCDoc is `emu gc --json`: every workspace the criteria selected and what became of it. Action is would_remove (gc
+// only reports), removed, keep (Reason says why: in use, or holds unimported work) or failed (Reason is the error).
+// ReclaimedBytes adds the sizes of the would_remove or removed workspaces, and is a lower bound when ReclaimedExact is
+// false (a size was not measured). GoModCache is what --delete pruned from the Go module proxy's cache, null when
+// nothing was. gc exits 1 when a workspace failed or the pruning did, whatever it printed.
+type GCDoc struct {
+	Delete         bool         `json:"delete"`
+	Workspaces     []GCRowDoc   `json:"workspaces"`
+	ReclaimedBytes int64        `json:"reclaimed_bytes"`
+	ReclaimedExact bool         `json:"reclaimed_exact"`
+	GoModCache     *GCPrunedDoc `json:"go_mod_cache"`
+}
+
+// GCRowDoc is one selected workspace. SizeBytes is null when it was not measured, LastUsed when unknown; Repo is ""
+// when the source repo is unknown and is the session's text, as ls shows it.
+type GCRowDoc struct {
+	Route     string     `json:"route"`
+	Workspace string     `json:"workspace"`
+	Action    string     `json:"action"`
+	Reason    string     `json:"reason"`
+	SizeBytes *int64     `json:"size_bytes"`
+	LastUsed  *time.Time `json:"last_used"`
+	Repo      string     `json:"repo"`
+	Untrusted bool       `json:"untrusted"` // Repo and Reason may carry text a session influenced
+}
+
+// GCPrunedDoc is what pruning the Go module cache removed.
+type GCPrunedDoc struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
+// NewGCDoc is the document of a gc with nothing selected yet.
+func NewGCDoc(del bool) GCDoc {
+	return GCDoc{Delete: del, Workspaces: []GCRowDoc{}, ReclaimedExact: true}
+}
+
+// Add records w's outcome as GCLine reports it, and adds its size to the reclaimed total when taken.
+func (d *GCDoc) Add(w Info, kept string, err error, taken bool) {
+	r := GCRowDoc{Route: string(w.Kind), Workspace: w.Slug.String(), Repo: sys.SanitizeLine(w.Repo), Untrusted: true}
+	switch {
+	case err != nil:
+		r.Action, r.Reason = "failed", sys.SanitizeLine(err.Error())
+	case kept != "":
+		r.Action, r.Reason = "keep", sys.SanitizeLine(kept)
+	case d.Delete:
+		r.Action = "removed"
+	default:
+		r.Action = "would_remove"
+	}
+	if w.Sized {
+		n := int64(w.Size)
+		r.SizeBytes = &n
+	}
+	if !w.LastUsed.IsZero() {
+		t := w.LastUsed
+		r.LastUsed = &t
+	}
+	d.Workspaces = append(d.Workspaces, r)
+	if taken {
+		d.ReclaimedBytes += int64(w.Size)
+		d.ReclaimedExact = d.ReclaimedExact && w.Sized
+	}
+}
+
+func GCSummary(taken []Info, del bool) string {
+	switch {
+	case len(taken) == 0:
+		return "nothing to remove\n"
+	case del:
+		return fmt.Sprintf("reclaimed %s\n", Reclaimed(taken))
+	}
+	return fmt.Sprintf("would reclaim %s; rerun with --delete to remove them\n", Reclaimed(taken))
+}
+
+// ProbeRun is what one job's script reported.
+type ProbeRun struct {
+	Out string
+	RC  int
+}

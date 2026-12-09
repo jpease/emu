@@ -1,0 +1,285 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// VerifyTimeout is the wall clock one verify run gets on every backend that runs it. RunVerify stops the run then;
+// the backend's reap removes a run whose emu import is gone.
+const VerifyTimeout = 30 * time.Minute
+
+// verifyOutputCap is how many bytes of the end of a verify run's output are kept; the rest is counted and dropped.
+const verifyOutputCap = 8 << 10
+
+// VerifyScript runs as the agent user in the container a backend runs a verify job in: it
+// makes /work/repo with the history of the job's importer.VerifySeed, mounted read-only at /seed, as an alternate
+// object store, fetches the one-ref thin bundle of the host repo that arrives on stdin (the ref's commits that are not
+// in the seed; empty when there are none), checks out the imported commit in /work/repo under the branch's
+// name, and runs the command there. $5, the ref the policy base branch is given (repo.BaseRefOf), is set to the commit
+// the seed's base file names when set. What the host's
+// policy adds to the checkout crosses beside the bundle: the include paths as /in/inc.tar, extracted over the checkout
+// as a session's include copy is, and the siblings as read-only mounts. A checkout that is not exactly the commit
+// fails before the command starts.
+//
+// Standard output is the status channel and standard error is the output: the script moves fd 1 to fd 2 and keeps
+// the container's stdout as fd 3, so everything emu's steps and the command print arrives as output. Only once every
+// step has succeeded does it write VerifyStarted to fd 3, and it closes fd 3 before the exec, so the command never
+// holds the channel. A host reading the status finds VerifyStarted if and only if the command was about to start;
+// nothing the command prints or returns can add it, because the command only runs after it was written.
+//
+// When the repo's policy names a test report ($6, a path relative to the checkout; $7 is the most bytes to send, one
+// more than importer.ReportMax), the command runs as a child with fd 3 closed instead of being exec'd, and once it
+// has exited the script writes VerifyReportMark and the file's first $7 bytes to fd 3, if the file is a regular file
+// and not a symlink. The report leaves on the status channel, not in the output, so no output can stand in for it; it
+// is still content the command wrote, and the host treats it as that (importer.ReadReport). The script then exits
+// with the command's status.
+const VerifyScript = `set -eu
+exec 3>&1 1>&2
+ref=$1 branch=$2 commit=$3
+cat > /work/emu-verify.bundle
+git init -q /work/repo
+cd /work/repo
+echo /seed/objects > .git/objects/info/alternates
+if [ -s /work/emu-verify.bundle ]; then git fetch -q --no-tags /work/emu-verify.bundle "$ref"; fi
+rm -f /work/emu-verify.bundle
+if [ -n "${5:-}" ]; then git update-ref "$5" "$(cat /seed/base)"; fi
+git checkout -q -B "$branch" "$commit"
+if [ -f /in/inc.tar ]; then tar -xf /in/inc.tar -C /work/repo --no-same-owner; fi
+echo emu-verify-started >&3
+if [ -z "${6:-}" ]; then
+  exec 3>&-
+  exec bash -c "$4"
+fi
+status=0
+bash -c "$4" 3>&- || status=$?
+if [ -f "$6" ] && [ ! -L "$6" ]; then
+  { echo emu-verify-report; head -c "$7" -- "$6"; } >&3 || true
+fi
+exit "$status"
+`
+
+// VerifyStarted is the line VerifyScript writes to the status channel (the container's stdout) when its own steps
+// are done and the command is about to start.
+const VerifyStarted = "emu-verify-started\n"
+
+// VerifyReportMark is the line VerifyScript writes to the status channel before the report file's bytes, after the
+// command has exited.
+const VerifyReportMark = "emu-verify-report\n"
+
+// VerifyIncludeTar is the name of the include copy in the directory a backend mounts at /in.
+const VerifyIncludeTar = "inc.tar"
+
+// VerifyScriptArgs are VerifyScript's arguments for job: the ref, the branch, the commit, the command and the
+// base branch's ref, refs/remotes/origin/<base> ("" for no base), the report path ("" for none) and how many bytes
+// of it to send.
+func VerifyScriptArgs(job importer.VerifyJob) []string {
+	return []string{"emu", job.Ref, job.Branch, job.Commit, job.Command, repo.BaseRefOf(job.Base), job.Report.Path, strconv.Itoa(importer.ReportMax + 1)}
+}
+
+// verifyBundleArgs are the arguments of the git command that makes job's bundle: the job's ref, thin, with the commits
+// of the seed's tips as prerequisites, so it holds the commits of the branch and nothing else.
+func verifyBundleArgs(job importer.VerifyJob) []string {
+	args := []string{"bundle", "create", "-", job.Ref}
+	for _, tip := range job.Seed.Tips {
+		args = append(args, "^"+tip)
+	}
+	return args
+}
+
+// verifyBundleNeeded reports whether job's commit has commits the seed lacks. When it does not (a base commit, a
+// manual run of HEAD), the bundle would be empty, which git refuses to make, and the run is sent none. A commit git
+// cannot answer for gets a bundle, whose creation or the run's checkout then fails with git's own message.
+func verifyBundleNeeded(job importer.VerifyJob) bool {
+	if len(job.Seed.Tips) == 0 {
+		return true
+	}
+	args := []string{"rev-list", "-n1", job.Commit}
+	for _, tip := range job.Seed.Tips {
+		args = append(args, "^"+tip)
+	}
+	out, err := repo.Git(context.Background(), job.Repo, args...)
+	return err != nil || strings.TrimSpace(out) != ""
+}
+
+// RunVerify runs job through run, a client (what: "docker run") that runs VerifyScript inside the
+// backend's boundary with the job's ref, branch, commit and command as its arguments. It streams a thin bundle of
+// job.Ref from the host repo into run's stdin (verifyBundleArgs; none when the seed holds the commit), keeps the last verifyOutputCap bytes of its output, and calls stop until it
+// succeeds once VerifyTimeout has passed. Only git bundle runs on the host; it executes nothing from the repo, and
+// it is killed after repo.GitTimeout like every host-side git command that works on a repo's data.
+func RunVerify(job importer.VerifyJob, image, what string, run *exec.Cmd, stop func() error) importer.VerifyResult {
+	start := time.Now()
+	out, status := &tailBuffer{limit: verifyOutputCap}, &statusBuffer{}
+	run.Stdout, run.Stderr = status, out // VerifyScript: the container's stdout is the status channel, its stderr the output
+	var err error
+	var bundle *exec.Cmd
+	var bundleCtx context.Context
+	var bundleErr bytes.Buffer
+	if verifyBundleNeeded(job) {
+		var cancelBundle context.CancelFunc
+		bundle, bundleCtx, cancelBundle = repo.GitBounded(job.Repo, verifyBundleArgs(job)...)
+		defer cancelBundle()
+		bundle.Stderr = &bundleErr
+		err = pipe(bundle, run, what)
+	} else {
+		if err = run.Start(); err != nil {
+			err = sys.Errorf("%s: %v", what, err)
+		}
+	}
+	if err != nil {
+		r := job.CouldNotStart(err.Error(), -1)
+		r.Image = image
+		return r
+	}
+	var timedOut atomic.Bool
+	done := make(chan struct{})
+	timer := time.AfterFunc(VerifyTimeout, func() {
+		timedOut.Store(true)
+		RetryUntil(done, time.Second, stop)
+	})
+	runErr := run.Wait()
+	took := time.Since(start)
+	timer.Stop()
+	close(done)
+	if bundle != nil {
+		if err := repo.Bounded(bundleCtx, bundle.Wait(), "git bundle"); err != nil && runErr != nil {
+			why := strings.TrimSpace(bundleErr.String())
+			if why == "" {
+				why = err.Error()
+			}
+			_, _ = fmt.Fprintf(out, "\nemu: git bundle of %s on the host failed: %s\n", job.Ref, why)
+		}
+	}
+	r := verifyOutcome(job, image, what, runErr, status.started(), timedOut.Load(), took, out)
+	if r.Executed() && !job.Report.IsZero() {
+		data, found := status.report()
+		r.Report = importer.ReadReport(job.Report, data, found)
+	}
+	return r
+}
+
+// tailBuffer keeps the last limit bytes written to it and counts the bytes it dropped before them.
+type tailBuffer struct {
+	limit   int
+	buf     []byte
+	dropped int64
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) > t.limit {
+		t.dropped += int64(len(p) - t.limit)
+		p = p[len(p)-t.limit:]
+	}
+	if over := len(t.buf) + len(p) - t.limit; over > 0 {
+		t.dropped += int64(over)
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	t.buf = append(t.buf, p...)
+	return n, nil
+}
+
+// text is the kept output, sanitized: when bytes were dropped it starts after the first newline, so it never opens
+// with a partial line or a split character.
+func (t *tailBuffer) text() string {
+	b := t.buf
+	if t.dropped > 0 {
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
+	}
+	return sys.Sanitize(strings.ToValidUTF8(string(b), "?"))
+}
+
+// statusBuffer keeps the first bytes of the status channel (the container's stdout, see VerifyScript).
+type statusBuffer struct{ buf []byte }
+
+// statusCap bounds what is kept: VerifyStarted is the first thing on the channel, and after it comes at most the
+// report mark and one byte more than importer.ReportMax of the report, which is how a larger file shows. Nothing later
+// matters.
+const statusCap = len(VerifyStarted) + len(VerifyReportMark) + importer.ReportMax + 1
+
+func (s *statusBuffer) Write(p []byte) (int, error) {
+	if room := statusCap - len(s.buf); room > 0 {
+		s.buf = append(s.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// started reports whether VerifyScript got to the command.
+func (s *statusBuffer) started() bool { return bytes.HasPrefix(s.buf, []byte(VerifyStarted)) }
+
+// report is the report file's bytes as VerifyScript sent them after the command, and whether it sent a file at all. It
+// is the command's own content: all the status channel promises is that these bytes did not come from its output.
+func (s *statusBuffer) report() ([]byte, bool) {
+	rest, ok := bytes.CutPrefix(s.buf, []byte(VerifyStarted))
+	if !ok {
+		return nil, false
+	}
+	return bytes.CutPrefix(rest, []byte(VerifyReportMark))
+}
+
+// verifyOutcome is the result of a verify run in image that ended with runErr after took, timedOut when emu stopped
+// it, started when the status channel said emu's own steps finished (statusBuffer). The class comes from that status,
+// the timer and the exit status, never from the output: a run whose steps did not finish is "could not start" (a
+// client that never ran, docker's own 125, a failed fetch or checkout) whatever it printed or exited with, and one
+// whose steps did finish is passed, failed or timed out, an exit of 125, 126 or 127 included. The exit status and the
+// output are kept as they were.
+func verifyOutcome(job importer.VerifyJob, image, what string, runErr error, started, timedOut bool, took time.Duration, out *tailBuffer) importer.VerifyResult {
+	var exit *exec.ExitError
+	if runErr != nil && !errors.As(runErr, &exit) && started {
+		return job.NotRun(what + " failed after the command started: " + runErr.Error())
+	}
+	r := importer.VerifyResult{Commit: job.Commit, Command: job.Command, Image: image, Ran: true, Duration: took,
+		TimedOut: timedOut, Output: out.text(), Dropped: out.dropped}
+	switch {
+	case runErr != nil && exit == nil:
+		r.NotStarted, r.Exit, r.Reason = true, -1, what+" failed: "+runErr.Error()
+		return r
+	case exit != nil:
+		r.Exit = exit.ExitCode()
+	}
+	if !started {
+		r.NotStarted = true
+		how := fmt.Sprintf("%s exited with status %d", what, r.Exit)
+		if timedOut {
+			how = "emu stopped " + what + " at the time limit"
+		}
+		r.Reason = how + " before the verify command started: docker did not start the container or a step of emu's own (bundle, fetch, checkout, include copy) failed; the output says which"
+	}
+	return r
+}
+
+// pipe starts src with its stdout connected to dst's stdin, and dst (what). The parent closes its ends of the pipe,
+// so src gets EPIPE rather than blocking when dst exits without reading everything.
+func pipe(src, dst *exec.Cmd, what string) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	src.Stdout, dst.Stdin = w, r
+	if err := src.Start(); err != nil {
+		_, _ = r.Close(), w.Close()
+		return sys.Errorf("git bundle: %v", err)
+	}
+	err = dst.Start()
+	_, _ = r.Close(), w.Close()
+	if err != nil {
+		_ = src.Process.Kill()
+		_ = src.Wait()
+		return sys.Errorf("%s: %v", what, err)
+	}
+	return nil
+}

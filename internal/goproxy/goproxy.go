@@ -1,0 +1,414 @@
+// Package goproxy is emu's Go module proxy (cmd/emu-goproxy, DECISIONS D-111). It serves the module proxy
+// protocol (go help goproxy) and the checksum database through it to dev sessions, fetching from proxy.golang.org and
+// sum.golang.org and following proxy.golang.org's redirects to storage.googleapis.com itself, so that host is never
+// on a session's allowlist: a session could upload there, and Squid sees only the host of a tunnel. It answers GET
+// and HEAD for the protocol's paths only, caches the immutable responses on disk under a size bound, and logs each
+// request's method, path and status.
+//
+// It serves public modules only: the go command fetches GOPRIVATE and GONOPROXY modules directly, never through a
+// proxy, so nothing private reaches it or its cache.
+//
+// The same server is emu's read-only package registry proxy (D-117, registry.go): npm under /npm/, PyPI under
+// /pypi/ and crates.io's sparse index under /crates/, so a dev session installs packages without reaching a registry
+// host it could publish to.
+package goproxy
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Port is the proxy's TCP port in its container, which emu also publishes on the host's loopback (shifted with
+// EMU_PORT_BASE) for the macOS VM route's tunnel.
+const Port = 3150
+
+// The upstream hosts: the module proxy, the checksum database, and where the module proxy redirects .zip downloads.
+// Squid's goproxy listener allows exactly these and the registry hosts, and no session's listener allows any of them.
+const (
+	ModuleHost = "proxy.golang.org"
+	SumDBHost  = "sum.golang.org"
+	ZipHost    = "storage.googleapis.com"
+)
+
+// Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
+func Hosts() []string {
+	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost}
+}
+
+// sumDBName is the one checksum database served at /sumdb/NAME/: the go command's default GOSUMDB.
+const sumDBName = "sum.golang.org"
+
+// Size bounds of a response: the go command refuses module zips over 500 MiB; the rest are small.
+const (
+	maxZip  = 500 << 20
+	maxMeta = 16 << 20
+)
+
+// maxRedirects bounds the redirects one upstream request follows.
+const maxRedirects = 3
+
+// Config is where the proxy fetches from and caches to. A nil registry URL turns that registry off (404).
+type Config struct {
+	Modules      *url.URL          // the module proxy: https://proxy.golang.org
+	SumDB        *url.URL          // the checksum database: https://sum.golang.org
+	Redirects    []string          // the origins (scheme://host) Modules may redirect to besides its own
+	NPM          *url.URL          // https://registry.npmjs.org
+	PyPI         *url.URL          // https://pypi.org
+	PyPIFiles    *url.URL          // https://files.pythonhosted.org
+	CratesIndex  *url.URL          // https://index.crates.io
+	CratesStatic *url.URL          // https://static.crates.io
+	Transport    http.RoundTripper // nil: http.DefaultTransport
+	CacheDir     string
+	CacheCap     int64
+	Log          io.Writer
+}
+
+// Default is the production configuration: the public proxy and checksum database, reached only through the HTTP
+// proxy egress (Squid's goproxy listener), NO_PROXY and the environment ignored, with the cache at dir.
+func Default(dir string, egress *url.URL) Config {
+	return Config{
+		Modules:      &url.URL{Scheme: "https", Host: ModuleHost},
+		SumDB:        &url.URL{Scheme: "https", Host: SumDBHost},
+		Redirects:    []string{"https://" + ZipHost},
+		NPM:          &url.URL{Scheme: "https", Host: NPMHost},
+		PyPI:         &url.URL{Scheme: "https", Host: PyPIHost},
+		PyPIFiles:    &url.URL{Scheme: "https", Host: PyPIFilesHost},
+		CratesIndex:  &url.URL{Scheme: "https", Host: CratesIndexHost},
+		CratesStatic: &url.URL{Scheme: "https", Host: CratesStaticHost},
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyURL(egress),
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: time.Minute,
+			MaxIdleConns:          16,
+			IdleConnTimeout:       90 * time.Second,
+		},
+		CacheDir: dir,
+		CacheCap: DefaultCap,
+		Log:      os.Stderr,
+	}
+}
+
+// Server is the proxy's HTTP handler.
+type Server struct {
+	cfg    Config
+	client *http.Client
+	cache  *cache
+	log    *log.Logger
+
+	// slots bounds the downloads and index rewrites in progress at once (maxFills), so one session cannot exhaust the
+	// container's memory or bandwidth for the others; a request waits up to queueWait for a slot.
+	slots     chan struct{}
+	queueWait time.Duration
+	// flights are the downloads in progress by cache path: requests for one uncached file share one fetch.
+	fmu     sync.Mutex
+	flights map[string]*flight
+}
+
+// maxFills is how many downloads and index rewrites run at once; the rest queue.
+const maxFills = 8
+
+// defaultQueueWait is how long a request waits for a slot before it is refused with 503.
+const defaultQueueWait = 30 * time.Second
+
+// flight is one download in progress; done closes when it ends, with err nil on success.
+type flight struct {
+	done chan struct{}
+	err  *failure
+}
+
+// New is the proxy for cfg.
+func New(cfg Config) *Server {
+	s := &Server{cfg: cfg, cache: newCache(cfg.CacheDir, cfg.CacheCap),
+		log:   log.New(cfg.Log, "", log.LstdFlags|log.LUTC),
+		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{}}
+	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
+	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic} {
+		if u != nil {
+			allowed = append(allowed, origin(u)) // a registry may redirect within itself (PyPI's name normalization)
+		}
+	}
+	s.client = &http.Client{
+		Transport: cfg.Transport,
+		Timeout:   15 * time.Minute, // a 500 MiB zip over a slow link
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > maxRedirects {
+				return fmt.Errorf("more than %d redirects", maxRedirects)
+			}
+			if !slices.Contains(allowed, origin(req.URL)) {
+				return fmt.Errorf("redirect to %s refused", origin(req.URL))
+			}
+			return nil
+		},
+	}
+	return s
+}
+
+func origin(u *url.URL) string { return u.Scheme + "://" + u.Host }
+
+// statusWriter remembers the status a handler sent, for the log.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// ServeHTTP serves one request and logs its method, path (escaped, so it holds no control character) and status.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{ResponseWriter: w}
+	s.serve(sw, r)
+	if sw.status == 0 {
+		sw.status = http.StatusOK
+	}
+	s.log.Printf("%s %s %d", r.Method, r.URL.EscapedPath(), sw.status)
+}
+
+// serve refuses every method but GET and HEAD (405) and every path outside the protocol (404).
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if name, rest, ok := cutSumDB(r.URL.Path); ok {
+		s.sumdb(w, r, name, rest)
+		return
+	}
+	if s.registry(w, r) {
+		return
+	}
+	m, ok := parseModPath(r.URL.Path)
+	switch {
+	case !ok:
+		http.NotFound(w, r)
+	case m.cacheable():
+		limit := int64(maxMeta)
+		if m.kind == kindZip {
+			limit = maxZip
+		}
+		s.cached(w, r, s.cache.path(m), at(s.cfg.Modules, m.urlPath()), contentType(m.kind), limit)
+	default:
+		s.pass(w, r, at(s.cfg.Modules, m.urlPath()), maxMeta)
+	}
+}
+
+// cutSumDB splits /sumdb/NAME/PATH.
+func cutSumDB(p string) (name, rest string, ok bool) {
+	if p, ok = strings.CutPrefix(p, "/sumdb/"); !ok {
+		return "", "", false
+	}
+	name, rest, _ = strings.Cut(p, "/")
+	return name, rest, true
+}
+
+// sumdb proxies the checksum database: /sumdb/sum.golang.org/supported says it does, so the go command sends its
+// lookups and tiles here instead of to sum.golang.org (which no session reaches). Nothing of it is cached.
+func (s *Server) sumdb(w http.ResponseWriter, r *http.Request, name, rest string) {
+	switch {
+	case name != sumDBName || !validSumDBPath(rest):
+		http.NotFound(w, r)
+	case rest == "supported":
+		w.WriteHeader(http.StatusOK)
+	default:
+		s.pass(w, r, at(s.cfg.SumDB, "/"+rest), maxMeta)
+	}
+}
+
+// at is base with path, which holds no escapes.
+func at(base *url.URL, path string) *url.URL {
+	u := *base
+	u.Path = path
+	return &u
+}
+
+// fetch asks u with method, following the allowed redirects; accept, when set, is the request's Accept header.
+func (s *Server) fetch(ctx context.Context, method string, u *url.URL, accept string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "emu-goproxy")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	return s.client.Do(req)
+}
+
+// failure is the answer to a request whose upstream fetch failed.
+type failure struct {
+	status int
+	text   string
+}
+
+func (f *failure) write(w http.ResponseWriter) {
+	if f.status == http.StatusNotFound || f.status == http.StatusGone {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(f.status)
+		_, _ = io.WriteString(w, f.text)
+		return
+	}
+	http.Error(w, f.text, f.status)
+}
+
+// upstreamFailure is the failure for an upstream that did not answer 200: its 404 and 410, which tell the go command
+// the version does not exist, pass through with their text; anything else is 502.
+func upstreamFailure(resp *http.Response, err error) *failure {
+	if err == nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return &failure{resp.StatusCode, string(text)}
+	}
+	return &failure{http.StatusBadGateway, "upstream failed"}
+}
+
+// upstreamError answers an upstream failure (see upstreamFailure).
+func upstreamError(w http.ResponseWriter, resp *http.Response, err error) {
+	upstreamFailure(resp, err).write(w)
+}
+
+// acquire takes one of the maxFills slots, waiting up to queueWait; the caller calls the returned func to free it.
+// nil means the request was refused (503) or its client left, and the failure is the answer.
+func (s *Server) acquire(ctx context.Context) (release func(), refused *failure) {
+	free := func() { <-s.slots }
+	select {
+	case s.slots <- struct{}{}:
+		return free, nil
+	default:
+	}
+	t := time.NewTimer(s.queueWait)
+	defer t.Stop()
+	select {
+	case s.slots <- struct{}{}:
+		return free, nil
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return nil, &failure{http.StatusServiceUnavailable, "proxy busy"}
+}
+
+// pass streams u's answer, at most limit bytes, without caching it.
+func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit int64) {
+	resp, err := s.fetch(r.Context(), r.Method, u, "")
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		upstreamError(w, resp, err)
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength <= limit {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, limit))
+}
+
+// contentType is the type of a cached kind, as proxy.golang.org sends it.
+func contentType(kind string) string {
+	switch kind {
+	case kindInfo:
+		return "application/json"
+	case kindZip:
+		return "application/zip"
+	}
+	return "text/plain; charset=utf-8"
+}
+
+// cached serves the cache file p, fetching it from u first on a miss (at most limit bytes), as ctype.
+func (s *Server) cached(w http.ResponseWriter, r *http.Request, p string, u *url.URL, ctype string, limit int64) {
+	f, ok := s.cache.open(p)
+	if !ok {
+		if fail := s.fillOnce(r.Context(), u, p, limit); fail != nil {
+			fail.write(w)
+			return
+		}
+		if f, ok = s.cache.open(p); !ok {
+			http.Error(w, "cache unreadable", http.StatusInternalServerError)
+			return
+		}
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		http.Error(w, "cache unreadable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	http.ServeContent(w, r, "", info.ModTime(), f)
+}
+
+// fillOnce has the cache file p filled from u, once however many requests ask for it at the same time: the first
+// fetches (in a slot, not tied to its client's connection, so the others do not share its abort) and the rest wait for
+// its answer, success or failure. Nil is success.
+func (s *Server) fillOnce(ctx context.Context, u *url.URL, p string, limit int64) *failure {
+	s.fmu.Lock()
+	if fl, ok := s.flights[p]; ok {
+		s.fmu.Unlock()
+		select {
+		case <-fl.done:
+			return fl.err
+		case <-ctx.Done():
+			return &failure{http.StatusServiceUnavailable, "request canceled"}
+		}
+	}
+	fl := &flight{done: make(chan struct{})}
+	s.flights[p] = fl
+	s.fmu.Unlock()
+	defer func() {
+		s.fmu.Lock()
+		delete(s.flights, p)
+		s.fmu.Unlock()
+		close(fl.done)
+	}()
+	if _, err := os.Stat(p); err == nil {
+		return nil // a download that ended after this request looked
+	}
+	release, refused := s.acquire(ctx)
+	if refused != nil {
+		fl.err = refused
+		return refused
+	}
+	defer release()
+	fl.err = s.fill(context.WithoutCancel(ctx), u, p, limit)
+	return fl.err
+}
+
+// fill fetches u into the cache file p, at most limit bytes; nil is success.
+func (s *Server) fill(ctx context.Context, u *url.URL, p string, limit int64) *failure {
+	resp, err := s.fetch(ctx, http.MethodGet, u, "")
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return upstreamFailure(resp, err)
+	}
+	if err := s.cache.store(p, resp.Body, limit); err != nil {
+		return &failure{http.StatusBadGateway, "upstream failed"}
+	}
+	return nil
+}

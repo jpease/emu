@@ -1,0 +1,839 @@
+// Package emu is the workflow behind the commands: run, import, sync, ls, rm, gc and clean. It keeps policy,
+// the per-repo lock, the workspace records and the session-end notes, and calls a driver.Driver for the rest.
+package emu
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/siblings"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// Drivers is the host's backends: the docker driver runs the container route, the macOS VM driver Apple-platform
+// repos.
+func Drivers(c *config.Config) driver.Registry {
+	vm := vmdriver.New(c)
+	return driver.Registry{Container: dockerdriver.Driver{Config: c, VM: vm}, MacOS: vm, Pinned: pinnedRoute(c)}
+}
+
+// pinnedRoute reads the policy's route key for a repo; a policy that cannot be loaded is the caller's error.
+func pinnedRoute(c *config.Config) func(repopkg.Path) (repopkg.Route, bool, error) {
+	return func(p repopkg.Path) (repopkg.Route, bool, error) {
+		if c.ConfigDir == "" {
+			return repopkg.RouteLinux, false, nil
+		}
+		pol, err := policy.LoadPolicy(c.ConfigDir)
+		if err != nil {
+			return repopkg.RouteLinux, false, err
+		}
+		r, ok := pol.RepoRoute(p.String())
+		return r, ok, nil
+	}
+}
+
+const RunUsage = `usage: emu run [options] [claude|codex|gemini|omp|shell] [repo] [-- tool args...]
+
+  tool             optional when policy.toml sets tool; a lone argument that is not a tool name is the repo
+  repo             the git repository (default: the one containing the current directory)
+  --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub (default dev)
+  --mem SIZE       memory (and swap) cap            (default 6g container; a macOS VM takes the policy's mem, at least 4g)
+  --shm SIZE       /dev/shm size                    (default 1g container; not used on the macOS VM route)
+  --cpus N         CPU cap                          (default 3 container; a macOS VM takes the policy's cpus)
+  --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m)
+  --idle-timeout DUR|off
+                   stop the session when the tool writes nothing to stdout or stderr for DUR (default off; 20m in a
+                   schedule's ticks); never applies at a terminal
+  --min-free SIZE  stop the session when free space on its disk drops below SIZE (default 10g; see docs/concepts.md)
+  --max-build SIZE warn when the repo's build output and caches exceed SIZE (default 5g; deletes nothing)
+  --max-home SIZE  macOS VM route: warn at session end when the stored HOME (home.tar) is larger than SIZE (default 1g; 0 turns it off)
+  --yolo           pass the tool's "skip permission prompts" flag (the sandbox is the permission boundary)
+  --branch NAME    seed the workspace from this branch instead of the checked-out one (first run or --fresh only)
+  --fresh          discard this repo's workspace and re-clone from the host repo, after asking (refused while a session is
+                   live, and while the workspace holds work emu import has not brought back or that cannot be measured);
+                   a workspace made for another repository that sat at this path loses its HOME too
+  --force          with --fresh: discard the workspace even when it holds unimported or unmeasurable work, and do not
+                   ask; without a terminal, or with --no-input, --fresh needs it
+  --include PATH   copy an untracked/ignored path, relative to the repo root, into the workspace (repeatable; never .git)
+  --force-linux    run Apple-platform-looking repos in the Linux container instead of a macOS VM
+  --wait           on the macOS VM route, queue while both VM slots are in use instead of refusing (other routes: no effect)
+  --golden NAME    on the macOS VM route, clone the trial golden NAME (emu vm golden provision --trial NAME) instead of
+                   the newest golden; the container route refuses it
+  --issue N        stage issue N of the repo's policy issues_repo, fetched with the host's gh, read-only in the session
+                   at $EMU_CONTEXT as issue-N.md and issue-N.json (repeatable; container and macOS VM routes; untrusted
+                   input: exposed repos want --net llm)
+  --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)
+  --issues         the open issues of issues_repo as $EMU_CONTEXT/issues.md (an index, then bodies up to 2 MiB) and
+                   $EMU_CONTEXT/issues.json (the same for scripts; see docs/reference.md)
+  --publish PORT   publish the session's PORT at http://127.0.0.N:PORT, the session's own loopback address, and nowhere
+                   else (repeatable; container and macOS VM routes; the pages are the agent's: open them in a separate
+                   browser profile)
+
+Defaults for every option but --branch, --include, --yolo, --fresh, --force, --force-linux, --wait, --golden, --issue, --pr, --issues
+and --publish can be set per user and per repo in ~/.config/emu/policy.toml (see emu policy show --help); a flag
+always wins. --include and --publish add to the repo's policy include and publish lists.
+
+Arguments after -- go to the tool. For claude, codex and gemini they are its arguments; for shell they are the command to
+run instead of bash, so a script is: emu run shell -- bash -c '<script>' (a first argument starting with - is refused).
+
+The agent works on a clone, never on your repo. Bring results back with: emu import [repo]
+`
+
+const defaultTimeout = sys.Timeout(8 * time.Hour)
+
+// ScheduleTickEnv is set in the environment of the emu run a schedule's tick starts; such a run defaults
+// --idle-timeout to ScheduleIdleTimeout. A flag or the policy's idle_timeout still wins.
+const ScheduleTickEnv = "EMU_SCHEDULE_TICK"
+
+// ScheduleIdleTimeout is a schedule tick's --idle-timeout default.
+const ScheduleIdleTimeout = sys.Timeout(20 * time.Minute)
+
+// idleDefault sets a schedule tick's --idle-timeout default when no flag gave one (tick: ScheduleTickEnv is set), and
+// notes that the limit is ignored at a terminal when the flag gave one there. A tool that buffers its output
+// (tool.BuffersOutput: claude -p, gemini -p -o json) gets no default: its silence is its whole run, and --timeout still ends a hung one.
+func idleDefault(o *driver.RunOptions, tick, tty bool) {
+	switch {
+	case o.Given["--idle-timeout"] && tty && o.IdleTimeout > 0:
+		sys.Info("note: --idle-timeout does not apply to a session at a terminal; ignored")
+	case tick && !o.Given["--idle-timeout"] && !tool.BuffersOutput(o.Tool, o.Extra):
+		o.IdleTimeout = ScheduleIdleTimeout
+	}
+}
+
+// runFlag is one emu run option. set returns o with the option applied; v is "" for an option without a value.
+type runFlag struct {
+	Valued bool
+	set    func(o driver.RunOptions, v string) (driver.RunOptions, error)
+}
+
+func valued(set func(o driver.RunOptions, v string) (driver.RunOptions, error)) runFlag {
+	return runFlag{Valued: true, set: set}
+}
+
+func toggle(set func(o driver.RunOptions) driver.RunOptions) runFlag {
+	return runFlag{set: func(o driver.RunOptions, _ string) (driver.RunOptions, error) { return set(o), nil }}
+}
+
+var helpFlag = runFlag{set: func(driver.RunOptions, string) (driver.RunOptions, error) {
+	return driver.RunOptions{}, sys.UsageError{Help: true}
+}}
+
+// RunFlags is every emu run option. Never written after initialisation.
+var RunFlags = map[string]runFlag{
+	// Validated by finishRun, after the positionals, so a bad tool is reported before a bad --net.
+	"--net": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		o.Net = proxy.NetProfile(v)
+		return o, nil
+	}),
+	"--mem": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		m, err := sys.ParseMem(v)
+		if err != nil {
+			return o, err
+		}
+		o.Mem = &m
+		return o, nil
+	}),
+	"--shm": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		m, err := sys.ParseMem(v)
+		if err != nil {
+			return o, err
+		}
+		o.Shm = &m
+		return o, nil
+	}),
+	"--cpus": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		o.CPUs = v
+		return o, nil
+	}),
+	"--timeout": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		t, err := sys.ParseTimeout(v)
+		o.Timeout = t
+		return o, err
+	}),
+	"--idle-timeout": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		t, err := driver.ParseIdleTimeout(v)
+		o.IdleTimeout = t
+		return o, err
+	}),
+	"--min-free": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		s, err := sys.ParseSize(v)
+		o.MinFree = s
+		return o, err
+	}),
+	"--max-build": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		s, err := sys.ParseSize(v)
+		o.MaxBuild = s
+		return o, err
+	}),
+	"--max-home": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		s, err := sys.ParseSizeOrOff(v)
+		o.MaxHome = s
+		return o, err
+	}),
+	"--branch": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		b, err := repopkg.ParseBranchName(v)
+		if err != nil {
+			return o, err
+		}
+		o.Branch = &b
+		return o, nil
+	}),
+	"--include": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		o.Include = append(slices.Clip(o.Include), v)
+		return o, nil
+	}),
+	"--publish": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		n, err := driver.ParsePort("--publish", v)
+		if err != nil {
+			return o, err
+		}
+		if slices.Contains(o.Publish, n) {
+			return o, sys.Errorf("--publish %d is given twice", n)
+		}
+		o.Publish = append(slices.Clip(o.Publish), n)
+		return o, nil
+	}),
+	"--golden": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		o.Golden = v
+		return o, driver.CheckTrialName("--golden", v)
+	}),
+	"--issue":       valued(numberFlag("--issue", func(o *driver.RunOptions) *[]int { return &o.Issues })),
+	"--pr":          valued(numberFlag("--pr", func(o *driver.RunOptions) *[]int { return &o.PRs })),
+	"--issues":      toggle(func(o driver.RunOptions) driver.RunOptions { o.IssueList = true; return o }),
+	"--yolo":        toggle(func(o driver.RunOptions) driver.RunOptions { o.Yolo = true; return o }),
+	"--fresh":       toggle(func(o driver.RunOptions) driver.RunOptions { o.Fresh = true; return o }),
+	"--force":       toggle(func(o driver.RunOptions) driver.RunOptions { o.Force = true; return o }),
+	"--force-linux": toggle(func(o driver.RunOptions) driver.RunOptions { o.ForceLinux = true; return o }),
+	"--wait":        toggle(func(o driver.RunOptions) driver.RunOptions { o.Wait = true; return o }),
+	"-h":            helpFlag,
+	"--help":        helpFlag,
+}
+
+// ParseRun parses flags (accepted before or after the positionals, like the Bash version) and positionals.
+func ParseRun(args []string) (*driver.RunOptions, error) {
+	o, pos, err := ScanRunArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	return finishRun(o, pos)
+}
+
+// ScanRunArgs applies the flags in order and collects the positionals; everything after "--" is for the tool.
+func ScanRunArgs(args []string) (driver.RunOptions, []string, error) {
+	o := driver.RunOptions{Net: proxy.NetDev, CPUs: "3", Timeout: defaultTimeout, MinFree: sys.DefaultMinFree, MaxBuild: defaultMaxBuild, MaxHome: defaultMaxHome,
+		Given: map[string]bool{}}
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a, v := args[i], ""
+		f, isFlag := RunFlags[a]
+		switch {
+		case a == "--":
+			o.Extra = append(o.Extra, args[i+1:]...)
+			return o, pos, nil
+		case !isFlag && strings.HasPrefix(a, "-"):
+			return o, nil, sys.UsageError{Msg: "unknown option: " + a}
+		case !isFlag:
+			pos = append(pos, a)
+			continue
+		case f.Valued:
+			if i+1 >= len(args) {
+				return o, nil, sys.UsageError{Msg: a + " needs a value"}
+			}
+			i++
+			v = args[i]
+		}
+		var err error
+		if o, err = f.set(o, v); err != nil {
+			return o, nil, err
+		}
+		if f.Valued {
+			o.Given[a] = true
+		}
+	}
+	return o, pos, nil
+}
+
+// finishRun checks the flags against each other and reads the positionals: the tool, then an optional repo. A lone
+// positional that is not a tool name is the repo; the policy then has to name the tool (Config.Run).
+func finishRun(o driver.RunOptions, pos []string) (*driver.RunOptions, error) {
+	if o.Force && !o.Fresh {
+		return nil, sys.UsageError{Msg: "--force applies only to --fresh"}
+	}
+	if len(pos) > 2 {
+		return nil, sys.UsageError{Msg: fmt.Sprintf("too many arguments: %s (emu run takes a tool and a repo)", strings.Join(pos, " "))}
+	}
+	o.RepoArg = "."
+	if o.Given == nil {
+		o.Given = map[string]bool{}
+	}
+	if len(pos) > 0 {
+		tool, err := tool.ParseTool(pos[0])
+		switch {
+		case err == nil:
+			o.Tool, o.Given["tool"] = tool, true
+			pos = pos[1:]
+		case len(pos) == 2:
+			return nil, err
+		}
+	}
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+		if err := nearTool(pos[0]); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if o.Net, err = proxy.ParseNetProfile(string(o.Net)); err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+// nearTool is the error for a lone positional arg that is no directory but is a typo of a tool name, which would
+// otherwise surface as "no such directory". Anything else, including a real directory, is nil.
+func nearTool(arg string) error {
+	if st, err := os.Stat(arg); err == nil && st.IsDir() {
+		return nil
+	}
+	var names []string
+	for _, spec := range tool.ToolTable() {
+		names = append(names, string(spec.Tool))
+	}
+	if sys.Nearest(arg, names) == "" {
+		return nil
+	}
+	return sys.UsageError{Msg: fmt.Sprintf("%s is not a tool (%s), and no such directory", arg, strings.Join(names, ", "))}
+}
+
+// Span names of a session run's orchestration. Each is a step of session.start unless it says otherwise.
+const (
+	spanTempSweep     sys.SpanName = "temp.sweep"
+	spanRepoResolve   sys.SpanName = "repo.resolve"
+	spanSlug          sys.SpanName = "slug"
+	spanRoute         sys.SpanName = "route"
+	spanDockerNeed    sys.SpanName = "docker.need"
+	spanResolveRun    sys.SpanName = "resolve.run"
+	spanLock          sys.SpanName = "workspace.lock"
+	spanAdmit         sys.SpanName = "admit"
+	spanPreflight     sys.SpanName = "preflight"
+	spanLive          sys.SpanName = "live"
+	spanProveIdle     sys.SpanName = "prove-idle"
+	spanDoctor        sys.SpanName = "doctor"
+	spanImageCheck    sys.SpanName = "image.check"
+	spanFresh         sys.SpanName = "fresh"
+	spanHomeNote      sys.SpanName = "home.note"
+	spanPublishLease  sys.SpanName = "publish.lease"
+	spanGitHubContext sys.SpanName = "github.context"
+	spanLoginStage    sys.SpanName = "login.stage"
+	spanSeed          sys.SpanName = "seed"
+	spanBuildSize     sys.SpanName = "buildsize.warn"
+	spanMCPSession    sys.SpanName = "mcp.session"
+	spanGuideStage    sys.SpanName = "guide.stage"
+	spanVerifyStage   sys.SpanName = "verify.stage"
+	spanPrecheck      sys.SpanName = "precheck.policy"
+	spanSessionRecord sys.SpanName = "session.record"
+	// Steps of session.end.
+	spanRecordEnd   sys.SpanName = "session.record.end"
+	spanWorkCheck   sys.SpanName = "work.check"
+	spanHandoff     sys.SpanName = "handoff.read"
+	spanOfferImport sys.SpanName = "import.offer"
+)
+
+// Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
+// the trace parent of its steps (the run's session.start, driver.StartPhases).
+func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
+	ctx = docker.WithFacts(ctx) // the engine's version and the session image are asked of the daemon once per start
+	_, span := sys.StartSpan(ctx, spanTempSweep)
+	c.SweepTemp()
+	span.End(nil)
+	idleDefault(o, os.Getenv(ScheduleTickEnv) != "", sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout))
+	sctx, span := sys.StartSpan(ctx, spanRepoResolve)
+	root, err := repopkg.ResolveRepo(sctx, o.RepoArg)
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	_, span = sys.StartSpan(ctx, spanSlug)
+	slug, err := repopkg.SlugOf(root)
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	rc, _, err := runIn(ctx, c, o, root, slug, true)
+	if err != nil {
+		return err
+	}
+	return sys.ExitError{Code: rc}
+}
+
+// RunTask runs task t's session in the task's own workspace (docs/design-host-tasks.md section 4.3), seeded from the
+// task's base on its first run, with o as TaskOptions made it. It returns the tool's exit status and why the backend
+// ended the session (a driver.End* reason, "" when the tool exited on its own); nothing is asked and nothing imported
+// here.
+func RunTask(ctx context.Context, c *config.Config, t workspace.Task, o *driver.RunOptions) (int, string, error) {
+	c.SweepTemp()
+	root, err := taskRoot(c, t)
+	if err != nil {
+		return 0, "", err
+	}
+	base, err := repopkg.ParseBranchName(t.Base)
+	if err != nil {
+		return 0, "", err
+	}
+	o.Branch = &base
+	return runIn(ctx, c, o, root, t.Slug, false)
+}
+
+// runIn runs a session of the repo at root in the workspace slug: the repo's own, or one of its tasks'. attended is
+// an emu run, which at its end names emu import and may offer to run it.
+func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, attended bool) (int, string, error) {
+	d, rp, err := pickRun(ctx, c, o, root, slug)
+	if err != nil {
+		return 0, "", err
+	}
+	_, span := sys.StartSpan(ctx, spanLock)
+	lock, err := workspace.LockWorkspace(c, slug)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer lock.Release()
+	prevHead, existing := workspace.HostHead(c, slug)
+	sctx, span := sys.StartSpan(ctx, spanAdmit)
+	err = workspace.Admit(sctx, c, slug, root, o.Fresh, true)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	w := workspace.Info{Kind: d.Kind(), Slug: slug}
+	sctx, span = sys.StartSpan(ctx, spanPreflight)
+	idle, err := preflight(c, sctx, d, o, root, w, lock)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	_, span = sys.StartSpan(ctx, spanHomeNote)
+	noteHomeUse(c, slug, o)
+	span.End(nil)
+	noteHostHead(ctx, c, o, root, slug, prevHead, existing && !o.Fresh)
+	rc, reason, err := runSession(c, ctx, d, o, root, rp, idle)
+	if err != nil {
+		return 0, "", err
+	}
+	if attended && !driver.SessionStartFailed(rc) {
+		endRun(driver.ToolExited(ctx), c, d, w, root, lock)
+	}
+	return rc, reason, nil
+}
+
+// pickRun picks the backend of a session on root, checks Docker, and applies the policy to o (resolveRun).
+func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug) (driver.Driver, resolvedRun, error) {
+	sctx, span := sys.StartSpan(ctx, spanRoute)
+	d, err := Drivers(c).For(sctx, root, o.ForceLinux)
+	span.End(err)
+	if err != nil {
+		return nil, resolvedRun{}, err
+	}
+	if err := sys.InSpan(ctx, spanDockerNeed, docker.NeedDocker); err != nil {
+		return nil, resolvedRun{}, err
+	}
+	sctx, span = sys.StartSpan(ctx, spanResolveRun)
+	rp, err := resolveRun(sctx, c, o, root, d)
+	span.End(err)
+	rp.slug = slug
+	return d, rp, err
+}
+
+// endRun is an attended session's end: it says how to bring the work back, shows the agent's handoff note and may
+// offer to import. ctx is the trace parent of its steps (the run's session.end).
+func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.Info, root repopkg.Path, lock *workspace.Lock) {
+	wctx, span := sys.StartSpan(ctx, spanWorkCheck)
+	st := sessionEnded(wctx, c, w, root)
+	span.End(nil)
+	con := console()
+	sctx, span := sys.StartSpan(ctx, spanHandoff)
+	showHandoff(con, func() ([]byte, error) { return ReadHandoff(sctx, c, d, w.Slug) })
+	span.End(nil)
+	_, span = sys.StartSpan(ctx, spanOfferImport)
+	offerImport(c, root, lock, st, con)
+	span.End(nil)
+}
+
+// noteHomeUse records how this session opens the repo's HOME and warns, without refusing, when an earlier session
+// on untrusted input (--net llm or staged GitHub text) may have left something there for this wider one to load.
+// A failure to record is a warning: the session is not the record's to stop.
+func noteHomeUse(c *config.Config, slug repopkg.Slug, o *driver.RunOptions) {
+	github := !(ghctx.Request{Issues: o.Issues, PRs: o.PRs, List: o.IssueList}).Empty()
+	prev, err := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot record how the HOME is used: %v\n", err)
+	}
+	if prev.WarnsFor(o.Net) {
+		fmt.Fprintln(os.Stderr, workspace.TaintedHomeWarning)
+	}
+}
+
+// runSession runs the session on its idle workspace: it leases the address of its published ports, stages its GitHub
+// context and its tool's shared login, seeds the workspace, warns about build size, then runs the tool, with the
+// policy of its import pre-check and its emu-verify, and returns its status.
+func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (int, string, error) {
+	_, span := sys.StartSpan(ctx, spanPublishLease)
+	pub, unlease, err := leasePublish(c, o)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer unlease()
+	sctx, span := sys.StartSpan(ctx, spanGitHubContext)
+	ghDir, unstage, err := stageGitHubContext(sctx, c, o, ghctx.HostGH{Dir: os.TempDir(), Host: o.GHHost}, !sys.StdConsole().CanAsk())
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer unstage()
+	sctx, span = sys.StartSpan(ctx, spanLoginStage)
+	staged, unstageLogin, err := stageLogin(c, sctx, o, time.Now())
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer unstageLogin()
+	noteNoCredential(c, o, staged)
+	buildSize, err := seedSession(ctx, d, o, root, rp, idle)
+	if err != nil {
+		return 0, "", err
+	}
+	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
+		LoginKey: staged.key, Publish: pub}, buildSize)
+}
+
+// seedSession seeds the workspace for the session and starts measuring its build size in the background; the returned
+// buildSizeWarn prints the warning.
+func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (*buildSizeWarn, error) {
+	slug := rp.slug
+	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
+		HomeSeed: rp.homeSeed, Siblings: rp.siblings}
+	if err := sys.InSpan(ctx, spanSeed, func(ctx context.Context) error { return d.Seed(ctx, idle, spec) }); err != nil {
+		return nil, err
+	}
+	return startBuildSizeWarn(ctx, slug, rp.build, o.MaxBuild, func(ctx context.Context, b repopkg.Build) (sys.Size, error) { return d.Size(ctx, slug, b) }), nil
+}
+
+// runTool stages the session's MCP gateway, guide and emu-verify and reads its import pre-check's policy into s, then
+// runs the tool and records the session's start and end.
+func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopkg.Path, idle workspace.Idle, s driver.Session, buildSize *buildSizeWarn) (int, string, error) {
+	defer buildSize.finish() // a start that ends before the tool starts drops the measurement
+	o := s.Opts
+	sctx, span := sys.StartSpan(ctx, spanMCPSession)
+	mcp, ghDir, markMCPStaged, unstageMCP, err := sessionMCP(c, sctx, o, root, s.Slug, s.GitHubContext)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer unstageMCP()
+	_, span = sys.StartSpan(ctx, spanGuideStage)
+	ghDir, unstageGuide, err := stageGuide(c, ghDir)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer unstageGuide()
+	_, span = sys.StartSpan(ctx, spanVerifyStage)
+	err = stageVerify(ghDir, o)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	sctx, span = sys.StartSpan(ctx, spanPrecheck)
+	pre, err := precheckPolicy(sctx, c, root)
+	span.End(err)
+	if err != nil {
+		return 0, "", err
+	}
+	rec := newSessionRecord(ctx, c, d.Kind(), o, root, s.Slug)
+	started := rec.notes.OnStart
+	rec.notes.OnStart = func(st driver.SessionStart) {
+		buildSize.atStart() // the warning goes out ahead of the tool when the measurement is in
+		markMCPStaged()
+		started(st)
+	}
+	s.GitHubContext, s.MCP, s.Notes, s.Precheck = ghDir, mcp, rec.notes, pre
+	rc, err := d.Run(ctx, idle, s)
+	o.OOMCap = rec.notes.OOMCap()
+	_, span = sys.StartSpan(driver.ToolExited(ctx), spanRecordEnd)
+	rec.ended(rc, err)
+	span.End(nil)
+	return rc, rec.notes.Reason(), err
+}
+
+// resolvedRun is what resolveRun decides for a session beyond o: the workspace, the checked include and context
+// paths, the repo's build output and the checked home_seed.
+type resolvedRun struct {
+	slug             repopkg.Slug
+	include, context []repopkg.IncludePath
+	build            repopkg.Build
+	homeSeed         homeseed.Seed
+	siblings         siblings.Plan
+}
+
+// refuseShellFlags refuses a shell session whose first argument after -- starts with "-": for the shell tool what
+// follows -- is the command to run, not arguments for bash, so `-- -c '...'` would try to run a program named -c.
+func refuseShellFlags(o *driver.RunOptions) error {
+	if o.Tool != tool.ToolShell || len(o.Extra) == 0 || !strings.HasPrefix(o.Extra[0], "-") {
+		return nil
+	}
+	return sys.Refuse("for the shell tool what follows -- is the command to run, so "+o.Extra[0]+" is not a program",
+		"emu run shell -- bash "+o.Extra[0]+" '<command>'")
+}
+
+// resolveRun applies policy to o and checks the include paths (the policy's, then --include) and context paths
+// against the repo: inside it, not build output, and no path both included and context. It checks the policy's
+// home_seed against the host last, so a refused entry stops the run before anything is seeded or copied.
+func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
+	repo := root.String()
+	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
+		return resolvedRun{}, err
+	}
+	if err := refuseShellFlags(o); err != nil {
+		return resolvedRun{}, err
+	}
+	slug, err := repopkg.SlugOf(root)
+	if err != nil {
+		return resolvedRun{}, err
+	}
+	r := resolvedRun{slug: slug, build: repopkg.BuildOf(ctx, repo, o.BuildOutput)}
+	if r.include, err = checkedIncludes(root, o, r.build); err != nil {
+		return resolvedRun{}, err
+	}
+	if err := warnDeniedIncludes(root, r.include); err != nil {
+		return resolvedRun{}, err
+	}
+	if r.context, err = repopkg.ParseContextPaths(ctx, root, o.Context); err != nil {
+		return resolvedRun{}, err
+	}
+	for _, cp := range r.context {
+		for _, ip := range r.include {
+			if cp.Overlaps(ip) {
+				return resolvedRun{}, sys.Errorf("%s %s overlaps include path %s; a path is either context (one-way, never exported) or included work, not both", repopkg.ContextLabel, cp, ip)
+			}
+		}
+	}
+	if r.homeSeed, err = checkHomeSeed(c, o.HomeSeed); err != nil {
+		return resolvedRun{}, err
+	}
+	r.siblings, err = checkSiblings(c, repo, o.Siblings)
+	return r, err
+}
+
+// checkedIncludes are the include paths of a session of root (the policy's, then --include), checked against the
+// repo and its build output; a path given twice is kept once.
+func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Build) ([]repopkg.IncludePath, error) {
+	fromPolicy, err := repopkg.ParseIncludePaths(root, "policy include", o.RepoInclude)
+	if err != nil {
+		return nil, err
+	}
+	fromFlag, err := repopkg.ParseIncludePaths(root, "--include", o.Include)
+	if err != nil {
+		return nil, err
+	}
+	var out []repopkg.IncludePath
+	for _, p := range append(fromPolicy, fromFlag...) {
+		if !slices.ContainsFunc(out, func(q repopkg.IncludePath) bool { return q.String() == p.String() }) {
+			out = append(out, p)
+		}
+	}
+	return out, build.RefuseIncludes(out)
+}
+
+// warnDeniedIncludes warns about each include path that carries a deny-listed name or a nested .git. It only
+// informs: include is the owner's explicit choice.
+func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
+	for _, p := range paths {
+		w, err := repopkg.DeniedContent(root, p)
+		if err != nil {
+			return err
+		}
+		if w != "" {
+			fmt.Fprintf(os.Stderr, "warning: include %s will be copied into the session with %s\n", p, w)
+		}
+	}
+	return nil
+}
+
+// preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the
+// workspace is another repository's, its HOME).
+func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, lock *workspace.Lock) (workspace.Idle, error) {
+	sctx, span := sys.StartSpan(ctx, spanLive)
+	live, err := d.Live(sctx, w.Slug)
+	span.End(err)
+	if err != nil {
+		return workspace.Idle{}, err
+	}
+	_, span = sys.StartSpan(ctx, spanProveIdle)
+	idle, err := workspace.ProveIdle(lock, live)
+	span.End(err)
+	if err != nil {
+		return workspace.Idle{}, err
+	}
+	sctx, span = sys.StartSpan(ctx, spanDoctor)
+	err = d.Doctor(sctx, root, o.MinFree)
+	span.End(err)
+	if err != nil {
+		return workspace.Idle{}, err
+	}
+	sctx, span = sys.StartSpan(ctx, spanImageCheck)
+	err = checkSessionImage(sctx, c, d.Kind(), root.String(), o.Image)
+	span.End(err)
+	if err != nil {
+		return workspace.Idle{}, err
+	}
+	if o.Fresh {
+		sctx, span = sys.StartSpan(ctx, spanFresh)
+		err = freshDiscard(c, sctx, d, o, root, w, idle)
+		span.End(err)
+		if err != nil {
+			return workspace.Idle{}, err
+		}
+	}
+	return idle, nil
+}
+
+// freshDiscard is --fresh's part of preflight: it checks the workspace's work, asks, and discards it.
+func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle) error {
+	other, err := workspace.OtherRepo(c, w.Slug, root)
+	if err != nil {
+		return err
+	}
+	if err := freshRemovable(w, workOf(ctx, c, w, &root), o.Force, other); err != nil {
+		return err
+	}
+	question, what := freshAsk(w, other)
+	if err := confirmDestroy(o.Force, question, what); err != nil {
+		return err
+	}
+	return discardForFresh(c, ctx, d, idle, root, other)
+}
+
+// freshRemovable is --fresh's work check. Work in a workspace made for another repository cannot be imported into
+// this one, so its refusal names --force instead of emu import.
+func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other string) error {
+	if other == "" || force || s.Clean() || s.Unknown != "" {
+		return workspace.Removable(w, s, force, sys.Rerun("--force"))
+	}
+	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the other repository it was seeded from at %s, which emu import cannot bring into this one; --force deletes it", w, s, other), sys.Rerun("--force"))
+}
+
+// freshAsk is --fresh's question and its refusal's subject. other is the repository the workspace's record names
+// when it is not the one being run (workspace.OtherRepo): its HOME goes too, and the question says so.
+func freshAsk(w workspace.Info, other string) (question, what string) {
+	if other == "" {
+		return "--fresh discards the " + w.String() + " (if there is one) and re-clones the repo. Continue?",
+			"emu run --fresh discards the repo's workspace"
+	}
+	return "--fresh discards the " + w.String() + " and its HOME (logins, tool settings, caches): both were made for another repository, " + other + ". It then re-clones this one. Continue?",
+		"emu run --fresh discards the workspace and HOME made for another repository (" + other + ")"
+}
+
+// discardForFresh is --fresh's deletion. The clone goes, and HOME stays, unless other names another repository
+// (workspace.OtherRepo): its HOME goes with it and the host's record starts over (workspace.Replace). The record is
+// replaced only after the driver deleted what it held, so a failure leaves it naming the old repository and the next
+// --fresh does the same again.
+func discardForFresh(c *config.Config, ctx context.Context, d driver.Driver, idle workspace.Idle, root repopkg.Path, other string) error {
+	if other == "" {
+		return d.Destroy(ctx, idle, driver.ScopeClone)
+	}
+	if err := d.Destroy(ctx, idle, driver.ScopeAll); err != nil {
+		return err
+	}
+	return workspace.Replace(c, idle.Slug, root)
+}
+
+// sessionEnded tells the user how to bring work back, and warns when the workspace holds work the host lacks. It
+// returns what it measured.
+func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root repopkg.Path) workspace.WorkState {
+	fmt.Fprintf(os.Stderr, "==> session ended. Bring work back with: emu import %s\n", sys.ShellQuote(root.String()))
+	st := workOf(ctx, c, w, &root)
+	if n := unimportedNote(w, st); n != "" {
+		fmt.Fprintln(os.Stderr, n)
+	}
+	return st
+}
+
+// offerImport asks, at the end of a session run at a terminal, whether to run emu import now, so the owner need not
+// type the command the end-of-session note names. The answer defaults to no. It runs the ordinary import with no
+// override: a branch the import blocks prints its refusal and try: line as emu import would, and --accept-risky stays
+// a deliberate step. Nothing is asked without work to import, without a terminal on stdin and stdout, or under
+// --no-input. A failed import is printed, and the exit status stays the tool's.
+func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st workspace.WorkState, con sys.Console) {
+	if st.Clean() || st.Unknown != "" || !con.CanAsk() || !con.OutTTY {
+		return
+	}
+	yes, err := con.Ask("Import it now?")
+	if err != nil || !yes {
+		return
+	}
+	lock.Release() // Import takes the workspace lock itself
+	if err := Import(c, importer.ImportOptions{RepoArg: root.String()}); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return
+	}
+	slug, err := repopkg.SlugOf(root)
+	if err != nil {
+		return
+	}
+	branches, err := importer.ImportedBranches(root.String(), slug)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return
+	}
+	offerReviews(con, branches, func(b repopkg.BranchName) error {
+		return Review(c, importer.ReviewOptions{RepoArg: root.String(), Branch: &b})
+	})
+}
+
+// offerReviews asks, for each branch an import just wrote, whether to review it now (default no). A yes runs the
+// ordinary emu review --branch, which shows the commits and diff and runs nothing from the repo. A failed review is
+// printed and the next branch is still offered.
+func offerReviews(con sys.Console, branches []string, review func(repopkg.BranchName) error) {
+	for _, name := range branches {
+		b, err := repopkg.ParseBranchName(name)
+		if err != nil {
+			continue
+		}
+		yes, err := con.Ask("Review " + sys.SanitizeLine(name) + " now?")
+		if err != nil || !yes {
+			continue
+		}
+		if err := review(b); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+	}
+}
+
+// unimportedNote is the session-end warning for s; "" when the workspace holds nothing the host lacks.
+func unimportedNote(w workspace.Info, s workspace.WorkState) string {
+	switch {
+	case s.Clean():
+		return ""
+	case s.Unknown != "":
+		return "warning: cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
+	}
+	return "warning: " + w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
+}

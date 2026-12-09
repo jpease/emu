@@ -1,0 +1,9 @@
+[
+ {"send": "{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"Remember the codeword KIWI-262. Reply with only: OK-A. Use no tools.\"}\n"},
+ {"wait": "\"type\":\"agent_end\"", "within": 60},
+ {"sleep": 8},
+ {"send": "{\"id\":\"2\",\"type\":\"prompt\",\"message\":\"What was the codeword? Reply with only the codeword. Use no tools.\"}\n"},
+ {"wait": "\"type\":\"agent_end\"", "within": 60},
+ {"hold": 20},
+ {"close": true}
+]

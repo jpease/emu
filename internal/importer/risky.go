@@ -1,0 +1,136 @@
+package importer
+
+import (
+	"io"
+	"strings"
+
+	"github.com/jpease/emu/internal/sys"
+)
+
+// Acceptance is what an import lets through of the changes that would block it. Paths and Context come from the
+// host's policy file, never from the repo.
+type Acceptance struct {
+	All     bool     // --accept-risky: every blocking change and secret finding, all or nothing
+	Paths   []string // the repo's accept_risky_paths: relative, slash-separated, no trailing slash
+	Block   []string // the repo's block_paths: relative, slash-separated, no trailing slash; blocked like agent config
+	Context []string // the repo's context paths: a change to one blocks unless All is set
+	// Override, when set, is asked before All lets a blocked branch through, with the command that reviews it; an
+	// error refuses the import. emu import sets it to the terminal check of --accept-risky (sys.Console.Override).
+	Override func(review string) error
+	// MaxNewBytes refuses an import, even with All, whose new files inflate to more than this (0: no ceiling). emu import
+	// sets it to the free-space budget of the export bundle.
+	MaxNewBytes sys.Size
+	// Record, when set, is told each assessed branch once the import ends, and whether the branches were written:
+	// emu import's line in the session record.
+	Record func(branches []BranchRecord, imported bool)
+	// Doc, when set, gets one ImportDoc (emu import --json) once the import is decided, and no text report is written:
+	// an import that blocked writes the document too, then returns its refusal.
+	Doc io.Writer
+
+	// Retry is what a refused bundle's error tells the owner to do next, for a route where importing again cannot
+	// help: the macOS VM's stored bundle was made at session end. Empty: run the import again.
+	Retry string
+
+	analyses *analysisCache // the review analysis kept across runs; set by the commands that use it, nil keeps none
+}
+
+func (a Acceptance) retryAdvice() string {
+	if a.Retry != "" {
+		return a.Retry
+	}
+	return "run the import again"
+}
+
+// executablePaths are the paths that run code with no further step (on commit, merge or agent start), matched as a
+// sequence of path components at any depth. An accept_risky_paths entry covers one only when it is at least as
+// specific (as many components from the root) as the match: naming .raven accepts .raven/notes.md but not
+// .raven/git-hooks/pre-commit, which needs .raven/git-hooks (or the file itself) named too.
+var executablePaths = [][]string{
+	{".githooks"}, {".husky"}, {".raven", "git-hooks"}, {".claude", "hooks"},
+	{".pre-commit-config.yaml"}, {".pre-commit-config.yml"},
+	{"lefthook.yml"}, {"lefthook.yaml"}, {".lefthook.yml"}, {".lefthook.yaml"},
+	{"lefthook-local.yml"}, {"lefthook-local.yaml"}, {".lefthook-local.yml"}, {".lefthook-local.yaml"},
+	{".mcp.json"}, {"mcp.json"}, {".cursor", "mcp.json"},
+	{".claude", "settings.json"}, {".claude", "settings.local.json"}, {".codex", "config.toml"}, {".gemini", "settings.json"},
+	{".vscode", "tasks.json"},
+	{"opencode.json"}, {"opencode.jsonc"}, {".aider.conf.yml"}, {".zed", "tasks.json"}, {".zed", "settings.json"},
+	{".devcontainer", "devcontainer.json"}, {".devcontainer.json"},
+}
+
+// components splits a slash-separated path, dropping empty components (a trailing slash).
+func components(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
+}
+
+// prefixLen is len(prefix) when prefix is p's leading components (case-insensitively: on the default macOS
+// filesystem .Raven is .raven), else 0.
+func prefixLen(p, prefix []string) int {
+	if len(prefix) == 0 || len(prefix) > len(p) {
+		return 0
+	}
+	for i, c := range prefix {
+		if !strings.EqualFold(p[i], c) {
+			return 0
+		}
+	}
+	return len(prefix)
+}
+
+// executableDepth is the number of leading components of p up to the end of its deepest executablePaths match, or 0.
+func executableDepth(p []string) int {
+	depth := 0
+	for start := range p {
+		for _, x := range executablePaths {
+			if n := prefixLen(p[start:], x); n > 0 {
+				depth = max(depth, start+n)
+			}
+		}
+	}
+	return depth
+}
+
+// longestEntry is the entry of entries covering p (p itself or a path below it) with the most components.
+func longestEntry(p []string, entries []string) (string, int) {
+	best, bestLen := "", 0
+	for _, e := range entries {
+		if n := prefixLen(p, components(e)); n > bestLen {
+			best, bestLen = e, n
+		}
+	}
+	return best, bestLen
+}
+
+// accepts reports why a's policy lets a blocking change to path through, or "" when it still blocks. The most
+// specific path wins: the longest accept_risky_paths entry covering path must be
+// at least as long as path's deepest executablePaths match.
+func (a Acceptance) accepts(path string) string {
+	p := components(path)
+	e, n := longestEntry(p, a.Paths)
+	if n == 0 || n < executableDepth(p) {
+		return ""
+	}
+	return "accept_risky_paths " + e
+}
+
+// blockEntry is the block_paths entry covering path (path itself or a path below it), or "".
+func (a Acceptance) blockEntry(path string) string {
+	e, _ := longestEntry(components(path), a.Block)
+	return e
+}
+
+// acceptsBelow is accepts for a path blocked by the block_paths entry block: an accept_risky_paths entry has to
+// be deeper than block (naming the same path or a parent does not undo the owner's own block).
+func (a Acceptance) acceptsBelow(path, block string) string {
+	p := components(path)
+	e, n := longestEntry(p, a.Paths)
+	if n <= len(components(block)) || n < executableDepth(p) {
+		return ""
+	}
+	return "accept_risky_paths " + e
+}
+
+// contextEntry is the context entry covering path (path itself or a path below it), or "".
+func (a Acceptance) contextEntry(path string) string {
+	e, _ := longestEntry(components(path), a.Context)
+	return e
+}

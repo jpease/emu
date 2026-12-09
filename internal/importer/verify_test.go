@@ -1,0 +1,421 @@
+package importer
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// fakeVerifier stands in for a driver: it records each job and returns a canned result.
+type fakeVerifier struct {
+	exit     int
+	timedOut bool
+	notRun   string
+	// notStarted is a run that never reached the command (docker did not start it, or a step of emu's own failed).
+	notStarted bool
+	exits      map[string]int    // exit by commit, overriding exit
+	reports    map[string]string // the JUnit file the command left, by commit; a job with a report spec and no entry left none
+	jobs       []VerifyJob
+}
+
+// branchJobs are the jobs that ran a branch or HEAD, baseJobs those that ran a base commit.
+func (f *fakeVerifier) branchJobs() []VerifyJob {
+	return f.jobsWhere(func(j VerifyJob) bool { return j.Branch != baseBranch })
+}
+func (f *fakeVerifier) baseJobs() []VerifyJob {
+	return f.jobsWhere(func(j VerifyJob) bool { return j.Branch == baseBranch })
+}
+
+func (f *fakeVerifier) jobsWhere(keep func(VerifyJob) bool) []VerifyJob {
+	var out []VerifyJob
+	for _, j := range f.jobs {
+		if keep(j) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+func (f *fakeVerifier) Verify(_ context.Context, j VerifyJob) VerifyResult {
+	f.jobs = append(f.jobs, j)
+	if f.notRun != "" {
+		return j.NotRun(f.notRun)
+	}
+	j.Starting("a fake container")
+	exit, ok := f.exits[j.Commit]
+	if !ok {
+		exit = f.exit
+	}
+	r := VerifyResult{Commit: j.Commit, Command: j.Command, Image: "emu:latest", Ran: true, Exit: exit, TimedOut: f.timedOut,
+		Duration: 3 * time.Second, Output: "checking\nlint: bad \x1b[31mred\n"}
+	if f.notStarted {
+		r.NotStarted, r.Reason = true, "docker run exited with status 125 before the verify command started"
+	}
+	if !j.Report.IsZero() {
+		xml, found := f.reports[j.Commit]
+		r.Report = ReadReport(j.Report, []byte(xml), found)
+	}
+	return r
+}
+
+// agentWork gives a host repo, an agent clone with one commit on main, and a bundle of the clone's branches.
+func agentWork(t *testing.T) (host, agent, bundle, sha string) {
+	t.Helper()
+	host, agent = agentClone(t)
+	useScanner(t, &fakeScanner{out: "[]"})
+	commitFile(t, agent, "src/lib.go", "package lib\n")
+	bundle = filepath.Join(t.TempDir(), "export.bundle")
+	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+	return host, agent, bundle, gitT(t, agent, "rev-parse", "HEAD")
+}
+
+func verification(t *testing.T, f *fakeVerifier) Verification {
+	t.Helper()
+	dir := t.TempDir()
+	return Verification{Command: "just check-repo", Store: filepath.Join(dir, "verify", "s.json"),
+		BaseStore: filepath.Join(dir, "verify", "base", "s.json"), Verifier: f, CPUs: "2", Mem: sys.Mem(4 * sys.GiB)}
+}
+
+func importWith(t *testing.T, host, bundle string, v Verification) string {
+	t.Helper()
+	var err error
+	out := captureStdout(t, func() { err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{}, v) })
+	if err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	return out
+}
+
+// A failing or timed-out verify command flags the branch in the import summary, emu review and --json without
+// blocking the import or changing the refs; a passing one reports passed; a backend that does not run it says so.
+func TestImportBundleVerify(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, state string
+		f                 *fakeVerifier
+	}{
+		{"passing", "verify: passed (`just check-repo` on ", "passed", &fakeVerifier{}},
+		{"failing", "VERIFY FAILED (`just check-repo` on ", "failed", &fakeVerifier{exit: 2}},
+		{"timed out", "VERIFY TIMED OUT after 3s", "timed_out", &fakeVerifier{exit: 137, timedOut: true}},
+		{"command not found", "     hint: exit 127 usually means a program the command calls is missing or not executable; `emu verify` runs it again to check\n", "failed", &fakeVerifier{exit: 127}},
+		{"could not start", "VERIFY COULD NOT START (`just check-repo` on ", "could_not_start", &fakeVerifier{exit: 125, notStarted: true}},
+		{"other route", "verify not run: the macOS VM route does not run it", "not_run", &fakeVerifier{notRun: "the macOS VM route does not run it (container route only)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _, bundle, sha := agentWork(t)
+			v := verification(t, tc.f)
+			out := importWith(t, host, bundle, v)
+			if got := gitT(t, host, "rev-parse", "refs/agent/s/main"); got != sha {
+				t.Errorf("refs/agent/s/main = %s, want %s", got, sha)
+			}
+			if bj := tc.f.branchJobs(); len(bj) != 1 || len(tc.f.baseJobs()) != map[bool]int{true: 1, false: 0}[tc.state != "not_run" && tc.state != "could_not_start"] {
+				t.Fatalf("jobs = %+v", tc.f.jobs)
+			}
+			want := VerifyJob{Repo: host, Slug: repo.Slug{S: "s"}, Ref: "refs/agent/s/main", Branch: "main", Commit: sha,
+				Tree: gitT(t, host, "rev-parse", sha+"^{tree}"), Command: "just check-repo", CPUs: "2", Mem: sys.Mem(4 * sys.GiB)}
+			want.Key, want.Seed = v.Key(), tc.f.jobs[0].Seed
+			if !reflect.DeepEqual(tc.f.jobs[0], want) {
+				t.Errorf("job = %+v, want %+v", tc.f.jobs[0], want)
+			}
+			summary, _, _ := strings.Cut(out, "Imported branches")
+			if !strings.Contains(summary, "== main\n"+"   ") || !strings.Contains(summary, tc.want) {
+				t.Errorf("import summary lacks %q:\n%s", tc.want, out)
+			}
+			if flagged := tc.state != "passed" && tc.state != "not_run"; flagged != strings.Contains(summary, "| lint: bad [31mred") {
+				t.Errorf("output tail shown = %v, want %v (sanitized):\n%s", !flagged, flagged, summary)
+			}
+
+			heads, err := importedHeads(host, "refs/agent/s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Verifier = nil // review runs nothing
+			heads = withVerify(heads, v)
+			r, err := readBranch(host, heads[0], "main", Acceptance{}) // what emu review lists
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.String(); !strings.Contains(got, tc.want) {
+				t.Errorf("review lacks %q:\n%s", tc.want, got)
+			}
+			text, err := reviewText(host, heads[0]) // emu review --branch
+			if report, _, _ := strings.Cut(text, "\n== commits\n"); err != nil || !strings.Contains(report, tc.want) {
+				t.Errorf("review --branch lacks %q (%v):\n%s", tc.want, err, report)
+			}
+			var js bytes.Buffer
+			if err := reviewJSON(&js, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+				t.Fatal(err)
+			}
+			d := decodeReview(t, js.Bytes()).Branches[0].Verify
+			if d.State != tc.state || d.Commit != sha || d.Command != "just check-repo" {
+				t.Errorf("json verify = %+v, want %s on %s", d, tc.state, sha)
+			}
+			if (tc.name == "command not found") != (d.Hint != "") || (tc.name == "command not found" && d.State != "failed") {
+				t.Errorf("json hint = %q for %s", d.Hint, tc.name)
+			}
+			if ran := tc.state != "not_run"; ran != (d.Exit != nil && d.DurationMS != nil && *d.DurationMS == 3000) ||
+				ran != (d.Output == "checking\nlint: bad [31mred\n") || (!ran && d.Reason == "") {
+				t.Errorf("json verify = %+v", d)
+			}
+		})
+	}
+}
+
+// emu import with no verify key says once that nothing was verified, and emu review says it per branch.
+func TestImportBundleVerifyNotConfigured(t *testing.T) {
+	host, _, bundle, _ := agentWork(t)
+	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify command") {
+		t.Errorf("import does not say verify did not run:\n%s", out)
+	}
+	heads, _ := importedHeads(host, "refs/agent/s")
+	heads = withVerify(heads, Verification{Store: filepath.Join(t.TempDir(), "s.json")})
+	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.String(); !strings.Contains(got, "verify not run: no verify command") {
+		t.Errorf("review does not say verify did not run:\n%s", got)
+	}
+}
+
+// Import announces a verify run only when the backend starts one: a route that does not run the command says so in
+// the summary without first claiming it is running it, and the summary's header names no particular boundary.
+func TestImportBundleVerifyAnnouncesOnlyARun(t *testing.T) {
+	for _, tc := range []struct {
+		f   *fakeVerifier
+		ran bool
+	}{{&fakeVerifier{}, true}, {&fakeVerifier{notRun: "the macOS VM route does not run it"}, false}} {
+		host, _, bundle, sha := agentWork(t)
+		var out string
+		log := captureStderr(t, func() { out = importWith(t, host, bundle, verification(t, tc.f)) })
+		running := "verify main: running the policy's verify command against " + sha[:12] + " in a fake container (no network)"
+		if strings.Contains(log, running) != tc.ran || !tc.ran && strings.Contains(log, "running the policy's verify command") {
+			t.Errorf("ran %v, stderr:\n%s", tc.ran, log)
+		}
+		_, header, _ := strings.Cut(out, "Verify (policy verify")
+		if header, _, _ = strings.Cut(header, "\n"); header == "" || strings.Contains(header, "container") {
+			t.Errorf("verify header %q", header)
+		}
+	}
+}
+
+// A result is kept for the commit and command it ran: importing the same commit again reuses it, a changed command
+// or a moved branch runs again, and the store then holds only the branch tips' results.
+func TestImportBundleVerifyRerun(t *testing.T) {
+	host, agent, bundle, first := agentWork(t)
+	f := &fakeVerifier{exit: 1}
+	v := verification(t, f)
+	importWith(t, host, bundle, v)
+	out := importWith(t, host, bundle, v)
+	if len(f.branchJobs()) != 1 || !strings.Contains(out, "VERIFY FAILED") || !strings.Contains(out, "kept from an earlier import") {
+		t.Errorf("an unchanged branch ran again (%d runs) or lost its result:\n%s", len(f.branchJobs()), out)
+	}
+	v.Command = "make check"
+	importWith(t, host, bundle, v)
+	if bj := f.branchJobs(); len(bj) != 2 || bj[1].Command != "make check" {
+		t.Errorf("a changed command did not run again: %+v", f.jobs)
+	}
+
+	commitFile(t, agent, "src/more.go", "package lib\n")
+	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+	moved := gitT(t, agent, "rev-parse", "HEAD")
+	importWith(t, host, bundle, v)
+	if bj := f.branchJobs(); len(bj) != 3 || bj[2].Commit != moved {
+		t.Errorf("a moved branch did not run again: %+v", f.jobs)
+	}
+	stored, err := loadVerifyResults(v.Store)
+	if _, old := stored[first]; err != nil || old || len(stored) != 1 || stored[moved].Commit != moved {
+		t.Errorf("store = %+v, %v; want only %s", stored, err, moved)
+	}
+}
+
+// Review shows a result only for the commit the branch points at and the command the policy names now: a result
+// recorded for another commit (the branch moved after it) or another command is not shown.
+func TestReviewNeverShowsAStaleVerifyResult(t *testing.T) {
+	host, sha := importedBranch(t)
+	useScanner(t, &fakeScanner{missing: true})
+	store := filepath.Join(t.TempDir(), "s.json")
+	other := strings.Repeat("e", 40)
+	if err := saveVerifyResults(store, []VerifyResult{
+		{Commit: other, Command: "just check-repo", Ran: true, Exit: 0, Output: "all good"},
+		{Commit: sha, Command: "make old-check", Ran: true, Exit: 0, Output: "old command"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	heads, err := importedHeads(host, "refs/agent/s")
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("importedHeads = %+v, %v", heads, err)
+	}
+	heads = withVerify(heads, Verification{Command: "just check-repo", Store: store})
+	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.String(); !strings.Contains(got, "verify not run: no result for "+sha[:12]) || strings.Contains(got, "passed") {
+		t.Errorf("review shows a stale result:\n%s", got)
+	}
+	var js bytes.Buffer
+	if err := reviewJSON(&js, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+		t.Fatal(err)
+	}
+	d := decodeReview(t, js.Bytes()).Branches[0].Verify
+	if d.State != "not_run" || d.Exit != nil || d.Commit != sha || d.Output != "" {
+		t.Errorf("json shows a stale result: %+v", d)
+	}
+	if err := os.WriteFile(store, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := withVerify(heads, Verification{Command: "just check-repo", Store: store})[0].verify; got.Ran ||
+		!strings.Contains(got.Reason, "cannot read the verify results") {
+		t.Errorf("an unreadable store = %+v", got)
+	}
+}
+
+// A stored result, branch and base alike, is reused only while every input of the run is unchanged: the command, the
+// image and each policy input (include, env, siblings, base, shm) run it again when changed, and review shows no
+// result for a key it was not run with.
+func TestVerifyKeyCoversEveryInput(t *testing.T) {
+	host, _, bundle, sha := agentWork(t)
+	f := &fakeVerifier{}
+	v := verification(t, f)
+	importWith(t, host, bundle, v)
+	runs := func() (int, int) { return len(f.branchJobs()), len(f.baseJobs()) }
+	if b, base := runs(); b != 1 || base != 1 {
+		t.Fatalf("first import: %d branch, %d base runs", b, base)
+	}
+	importWith(t, host, bundle, v)
+	if b, base := runs(); b != 1 || base != 1 {
+		t.Fatalf("an unchanged import ran again: %d branch, %d base runs", b, base)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Verification)
+	}{
+		{"image", func(v *Verification) { v.Image = "web-test" }},
+		{"include", func(v *Verification) { v.IncludeRels = []string{"vendor"} }},
+		{"env", func(v *Verification) { v.Env = []string{"FLAG=1"} }},
+		{"env value", func(v *Verification) { v.Env = []string{"FLAG=2"} }},
+		{"siblings", func(v *Verification) { v.SiblingRels = []string{"../../shared"} }},
+		{"base", func(v *Verification) { v.Trunk = "trunk" }},
+		{"shm", func(v *Verification) { v.Shm = sys.Mem(2 * sys.GiB) }},
+	} {
+		before, beforeBase := runs()
+		tc.change(&v)
+		heads, err := importedHeads(host, "refs/agent/s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := v
+		w.Verifier = nil
+		if got := withVerify(heads, w)[0].verify; got.Ran || got.Commit != sha || !strings.Contains(got.Reason, "no result for") {
+			t.Errorf("%s: review shows a result run without it: %+v", tc.name, got)
+		}
+		importWith(t, host, bundle, v)
+		if b, base := runs(); b != before+1 || base != beforeBase+1 {
+			t.Errorf("%s: branch runs %d -> %d, base runs %d -> %d; a changed input must run both again", tc.name, before, b, beforeBase, base)
+		}
+		importWith(t, host, bundle, v)
+		if b, base := runs(); b != before+1 || base != beforeBase+1 {
+			t.Errorf("%s: the same inputs ran again", tc.name)
+		}
+	}
+	last := f.branchJobs()[len(f.branchJobs())-1]
+	if last.Key != v.Key() || last.Shm != v.Shm || last.Base != "trunk" || !reflect.DeepEqual(last.Env, v.Env) {
+		t.Errorf("the job lacks the policy inputs: %+v", last)
+	}
+}
+
+// Policy inputs the host refuses (Unready) are a run that did not happen, with the reason, and flag nothing.
+func TestVerifyUnreadyInputsDoNotRun(t *testing.T) {
+	host, _, bundle, _ := agentWork(t)
+	f := &fakeVerifier{}
+	v := verification(t, f)
+	v.Unready = "policy siblings ../x: no such directory"
+	out := importWith(t, host, bundle, v)
+	if len(f.jobs) != 0 || !strings.Contains(out, "verify not run: policy siblings ../x: no such directory") {
+		t.Errorf("jobs %+v\n%s", f.jobs, out)
+	}
+}
+
+// A run that could not start flags the branch like a failure and says so, but it says nothing about the commit: the
+// next import runs it again instead of keeping it, and no base is run beside it.
+func TestImportBundleVerifyCouldNotStartRunsAgain(t *testing.T) {
+	host, _, bundle, _ := agentWork(t)
+	f := &fakeVerifier{exit: 125, notStarted: true}
+	v := verification(t, f)
+	out := importWith(t, host, bundle, v)
+	if !strings.Contains(out, "VERIFY COULD NOT START") || !strings.Contains(out, "this is not a test failure") || strings.Contains(out, "base") {
+		t.Errorf("summary:\n%s", out)
+	}
+	f.notStarted, f.exit = false, 0
+	out = importWith(t, host, bundle, v)
+	if len(f.branchJobs()) != 2 || strings.Contains(out, "kept from an earlier import") || !strings.Contains(out, "verify: passed") {
+		t.Errorf("a could-not-start result was kept (%d runs):\n%s", len(f.branchJobs()), out)
+	}
+}
+
+// Only the classes change what is shown: could not start and failed both flag, a base that could not start is
+// information and never unflags the branch, and 126 and 127 get the hint only on a result that failed.
+func TestVerifyResultClasses(t *testing.T) {
+	cns := VerifyResult{Commit: strings.Repeat("a", 40), Command: "x", Ran: true, NotStarted: true, Exit: 125, Reason: "docker run exited with status 125"}
+	failed := VerifyResult{Commit: cns.Commit, Command: "x", Ran: true, Exit: 127}
+	for _, tc := range []struct {
+		name  string
+		r     VerifyResult
+		state string
+		flags bool
+		hint  bool
+	}{
+		{"could not start", cns, "could_not_start", true, false},
+		{"not started wins over a timeout", VerifyResult{Ran: true, NotStarted: true, TimedOut: true}, "could_not_start", true, false},
+		{"127", failed, "failed", true, true},
+		{"manual 127 is the reproduction", VerifyResult{Ran: true, Exit: 127, Manual: true}, "failed", true, false},
+		{"timed out with 127", VerifyResult{Ran: true, Exit: 127, TimedOut: true}, "timed_out", true, false},
+		{"128", VerifyResult{Ran: true, Exit: 128}, "failed", true, false},
+		{"passed", VerifyResult{Ran: true}, "passed", false, false},
+		{"not run", VerifyResult{}, "not_run", false, false},
+	} {
+		if tc.r.state() != tc.state || tc.r.Flags() != tc.flags || (tc.r.hint() != "") != tc.hint {
+			t.Errorf("%s: state %s flags %v hint %q", tc.name, tc.r.state(), tc.r.Flags(), tc.r.hint())
+		}
+	}
+	for _, base := range []*VerifyResult{&cns, {Commit: cns.Commit, Ran: true}} {
+		r := failed
+		r.Base = base
+		if !r.Flags() {
+			t.Errorf("a base %s unflagged the branch", base.state())
+		}
+	}
+	r := failed
+	r.Base = &cns
+	if got := r.baseLine(); !strings.Contains(got, "could not start (docker run exited with status 125; information only)") {
+		t.Errorf("base line = %q", got)
+	}
+}
+
+// An import keeps the result of a commit with the same tree as the new tip, the same change signed or committed again,
+// and says so; the result is stored for the new tip.
+func TestImportBundleVerifyKeepsTheResultOfTheSameTree(t *testing.T) {
+	host, agent, bundle, first := agentWork(t)
+	f := &fakeVerifier{}
+	v := verification(t, f)
+	importWith(t, host, bundle, v)
+	gitT(t, agent, "commit", "-q", "--amend", "-m", "the same tree, signed again")
+	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+	again := gitT(t, agent, "rev-parse", "HEAD")
+	out := importWith(t, host, bundle, v)
+	if len(f.branchJobs()) != 1 || !strings.Contains(out, "kept from an earlier import of a commit with the same tree") {
+		t.Errorf("a commit with an unchanged tree ran again (%d runs):\n%s", len(f.branchJobs()), out)
+	}
+	stored, err := loadVerifyResults(v.Store)
+	if r := stored[again]; err != nil || r.From != first || r.Tree == "" {
+		t.Errorf("store = %+v, %v", stored, err)
+	}
+}

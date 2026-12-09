@@ -1,0 +1,9 @@
+# Pins of the moon image extension: each line is a build argument of its Dockerfile, recorded on the built
+# image as a label emu.pin.NAME. Sums are the sha256 of the release asset for linux amd64 / arm64 (the GitHub
+# release's asset digest).
+
+# A repo that sets no moon version of its own (no `versionConstraint` in `.moon`, no `.prototools`) gets this one.
+# Match the repo's CI or constraint when it has one.
+MOON_VERSION=2.2.4
+MOON_SHA256_AMD64=e7b374a82a5d210bc5d56e4661d8a21410dfcb2fd6eb0ea4758c3e28ffe6ba4b
+MOON_SHA256_ARM64=16cfec08faada07fa1b3641c6bc316f7f4d489d15de8bb2afb45ea55b8901034

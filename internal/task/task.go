@@ -1,0 +1,694 @@
+// Package task is `emu task start`, `status`, `result`, `send` and `cancel` (docs/design-host-tasks.md sections 4.4,
+// 4.7, 5.1 to 5.5): a task session started for a host agent that returns at once, runs on without its caller, and imports
+// itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap (D-127), opens the task's
+// workspace (workspace.OpenTask) and leaves the rest to a runner: emu itself, started detached as emu watch is
+// (sys.Detached), holding the slot it was handed until it exits. The runner runs the session in-process (emu.RunTask)
+// and then the import (emu.ImportTask), as a tick runs emu run and then emu import (D-137). Every state is written by
+// emu into the task's record under $EMU_STATE/tasks/ (workspace.UpdateTaskStatus); status and result read it back,
+// with the branches imported from the task's workspace and what its agent left in HOME (result.go). A session that
+// ends its turn with questions in its handoff note leaves the task waiting, holding nothing; send answers it by
+// resuming the tool's conversation in a new session, started by a new runner (send.go).
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/machinecap"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// Host is everything start, the runner and cancel reach outside the process. StdHost is the real one; tests replace
+// the session, the import and the scan with fakes.
+type Host struct {
+	C       *config.Config
+	Out     io.Writer
+	Exe     string // the emu binary start leaves running as the runner
+	LogDir  string // where each task's runner log goes
+	Policy  func() (*policy.Policy, error)
+	VMSlots func() ([]string, error) // what the holders of the macOS VM slots in use wrote
+	Scan    func(text string) importer.TextScan
+	Dirty   func(root string) bool // the host tree has uncommitted changes
+	Spawn   func(d sys.Detached) (int, error)
+	Session func(t workspace.Task, o *driver.RunOptions) (int, string, error) // the exit status and the backend's end reason
+	Import  func(t workspace.Task) error
+	Sleep   func(time.Duration)
+	// What status and result read about a task: the state of each branch imported from its workspace, the import
+	// report of each, the outbox's draft count and the raw handoff note (at most ghctx.MaxHandoffBytes+1 bytes).
+	Branches func(t workspace.Task) ([]importer.BranchStatus, error)
+	Report   func(t workspace.Task) (importer.ReviewDoc, error)
+	Drafts   func(t workspace.Task) (int, error)
+	Handoff  func(t workspace.Task) ([]byte, error)
+}
+
+// StdHost is this process's host.
+func StdHost(c *config.Config) (Host, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return Host{}, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Host{}, err
+	}
+	return Host{
+		C: c, Out: os.Stdout, Exe: exe, LogDir: sys.LogDir(home),
+		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
+		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.StateDir) },
+		Scan:    importer.ScanText,
+		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
+		Spawn:   sys.Detached.Start,
+		Session: func(t workspace.Task, o *driver.RunOptions) (int, string, error) {
+			return emu.RunTask(context.Background(), c, t, o)
+		},
+		Import:   func(t workspace.Task) error { return emu.ImportTask(c, t) },
+		Sleep:    time.Sleep,
+		Branches: func(t workspace.Task) ([]importer.BranchStatus, error) { return emu.TaskBranches(c, t) },
+		Report:   func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
+		Drafts:   func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
+		Handoff:  func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
+	}, nil
+}
+
+// StartOptions is a parsed emu task start: the task's name, the host repo, the base branch (nil: the branch HEAD is
+// on), the prompt, and optionally a tool and a model, which must be on the repo's task_tools (D-154). It has no other
+// field, so nothing else can be asked for.
+type StartOptions struct {
+	Name    repo.TaskName
+	RepoArg string
+	Base    *repo.BranchName
+	Prompt  string
+	Tool    tool.Tool         // "": the repo's policy tool
+	Model   string            // "": the tool's default model
+	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
+}
+
+// Start starts task o.Name of the repo and returns once its runner is started, printing the task's name and state.
+// It refuses, starting nothing, a prompt that is not one argument a tool can take or in which gitleaks finds a
+// secret, a repo whose policy names no task tool, a tool or model its task_tools does not list, and a full machine cap. A name the repo already has returns that
+// task as it stands and starts nothing.
+func Start(h Host, o StartOptions) error {
+	root, parent, p, opts, err := h.checkStart(o)
+	if err != nil {
+		return err
+	}
+	if t, ok := workspace.FindTask(h.C, parent, o.Name); ok {
+		h.reportExisting(t)
+		return nil
+	}
+	slot, err := h.startSlot(o, root, p)
+	if err != nil {
+		return err
+	}
+	defer slot.Release()
+	t, made, err := workspace.OpenTask(h.C, root, o.Name, o.Base)
+	if err != nil {
+		return err
+	}
+	if !made {
+		h.reportExisting(t)
+		return nil
+	}
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	return h.launch(t, root, o, slot)
+}
+
+// checkStart resolves the repo and refuses what start must not begin: options the policy cannot give and a prompt
+// the scan flags. It returns the repo's root and slug, the policy and the task's run options.
+func (h Host) checkStart(o StartOptions) (repo.Path, repo.Slug, *policy.Policy, *driver.RunOptions, error) {
+	root, err := repo.ResolveRepo(context.Background(), o.RepoArg)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	parent, err := repo.SlugOf(root)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	p, err := h.Policy()
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	return root, parent, p, opts, h.scanPrompt(o.Prompt)
+}
+
+// startSlot takes the slot of the machine cap the new task's runner will hold, or refuses a full machine.
+func (h Host) startSlot(o StartOptions, root repo.Path, p *policy.Policy) (machinecap.Slot, error) {
+	return h.takeSlot("task "+o.Name.String(), p, startTry(o, root))
+}
+
+// takeSlot takes a slot of the machine cap for holder, or refuses a full machine with try as the command that asks
+// again. A full machine is refused, never queued (D-127).
+func (h Host) takeSlot(holder string, p *policy.Policy, try string) (machinecap.Slot, error) {
+	vms, err := h.VMSlots()
+	if err != nil {
+		return machinecap.Slot{}, fmt.Errorf("cannot count the macOS VM slots in use: %w", err)
+	}
+	slot, err := machinecap.Take(h.C.StateDir, p.MachineCap(), holder, vms)
+	if full := (machinecap.Full{}); errors.As(err, &full) {
+		return machinecap.Slot{}, sys.Refuse(full.Error()+"; a task start or send is refused, never queued", try)
+	}
+	return slot, err
+}
+
+// launch starts new task t's runner on start options o, handing it slot, notes changes the session will not see, and
+// reports the task.
+func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot machinecap.Slot) error {
+	if err := slot.Label(t.Slug.String() + " task " + t.Name.String()); err != nil {
+		return err
+	}
+	if h.Dirty(root.String()) {
+		_, _ = fmt.Fprintf(h.Out, "note: %s has uncommitted changes; task %s starts from branch %s as committed and does not see them\n",
+			root, t.Name, t.Base)
+	}
+	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, Model: o.Model}), Log: h.logPath(t), LogStdout: true,
+		Extra: []*os.File{slot.File()}})
+	if err != nil {
+		h.settle(t, "cannot start the task's runner: "+err.Error())
+		return fmt.Errorf("cannot start the runner of task %s: %w", t.Name, err)
+	}
+	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		// The runner may have recorded itself, or even its end, already.
+		if start, ok, err := sys.StartOf(pid); s.State == "" && err == nil && ok {
+			*s = workspace.TaskStatus{State: workspace.TaskRunning, PID: pid, PIDStart: start}
+		}
+	}); err != nil {
+		return err
+	}
+	h.report(t)
+	return nil
+}
+
+// startTry is the command that starts the task again.
+func startTry(o StartOptions, root repo.Path) string {
+	words := []string{"emu", "task", "start", o.Name.String()}
+	if o.Base != nil {
+		words = append(words, "--base", o.Base.String())
+	}
+	if o.Tool != "" {
+		words = append(words, "--tool", string(o.Tool))
+	}
+	if o.Model != "" {
+		words = append(words, "--model", o.Model)
+	}
+	words = append(words, "--prompt", "'<prompt>'", sys.ShellQuote(root.String()))
+	return strings.Join(words, " ")
+}
+
+// scanPrompt refuses a prompt in which gitleaks finds a secret, or that it could not scan: the prompt is read by an
+// untrusted session (rule R10, D-135), as text sent later with emu task send is. Without gitleaks the start goes on,
+// saying so, as emu outbox does.
+func (h Host) scanPrompt(prompt string) error { return h.scanText("prompt", "started", prompt) }
+
+// scanText is the scan of text the session will read (what: "prompt" or "text"; nothing: what did not happen when it
+// refuses, "started" or "sent").
+func (h Host) scanText(what, nothing, text string) error {
+	res := h.Scan(text)
+	switch {
+	case res.Skipped:
+		_, _ = fmt.Fprintf(h.Out, "note: the %s's secret scan was skipped: gitleaks is not installed\n", what)
+		return nil
+	case res.Failure != "":
+		return sys.RefuseNoTry("cannot scan the " + what + " for secrets (" + sys.SanitizeLine(res.Failure) + "); nothing " + nothing)
+	case len(res.Findings) > 0:
+		where := make([]string, len(res.Findings))
+		for i, f := range res.Findings {
+			where[i] = fmt.Sprintf("%s at line %d", sys.SanitizeLine(f.Rule), f.Line)
+		}
+		return sys.RefuseNoTry("gitleaks found a secret in the " + what + " (" + strings.Join(where, ", ") +
+			"), which the task's untrusted session would read; nothing " + nothing)
+	}
+	return nil
+}
+
+// report prints the task's name and state as a reader should take it.
+func (h Host) report(t workspace.Task) {
+	_, _ = fmt.Fprintf(h.Out, "task %s: %s\n", t.Name, stateWord(t.Status.Current()))
+}
+
+// reportExisting is what start prints for a name the repo already has: the task as it stands, and that no session was
+// started, with what to do instead. A start never retries a task: a new attempt takes a new name.
+func (h Host) reportExisting(t workspace.Task) {
+	h.report(t)
+	state := stateWord(t.Status.Current())
+	var next string
+	switch t.Status.Current().State {
+	case workspace.TaskRunning, "":
+		next = "it is still running; wait for it instead"
+	case workspace.TaskWaiting:
+		next = "it waits for an answer: send it text instead"
+	case workspace.TaskImported:
+		next = "its work is imported; send it a follow-up, or start a task of another name for new work"
+	default:
+		next = "to try again, start a task of another name"
+	}
+	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, state, next)
+}
+
+func stateWord(s workspace.TaskStatus) string {
+	if s.State == "" {
+		return "not started"
+	}
+	return s.State
+}
+
+// settle records that task t ended with detail, unless its record already says it did.
+func (h Host) settle(t workspace.Task, detail string) {
+	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		if s.State == "" || s.State == workspace.TaskRunning {
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail}
+		}
+	}); err != nil {
+		_, _ = fmt.Fprintf(h.Out, "warning: cannot record the end of task %s: %v\n", t.Name, err)
+	}
+}
+
+// logPath is the runner's log: its own lines and the session's output, by the task's workspace slug, beside the
+// schedule and watch logs.
+func (h Host) logPath(t workspace.Task) string {
+	return filepath.Join(h.LogDir, "emu-task-"+t.Slug.String()+".log")
+}
+
+// slotFD is the descriptor the runner finds its machine slot on: the first of exec.Cmd.ExtraFiles.
+const slotFD = 3
+
+// RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--tool T] [--model M] NAME REPO
+// PROMPT`, or with o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 --resume NAME REPO
+// TEXT`. Only o.Prompt (the start prompt or the text), o.Resume, o.Tool and o.Model are read; a resumed session takes
+// its tool and model from the task's record.
+func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
+	a := []string{"--no-input", "task", "runner", "--slot-fd", strconv.Itoa(slotFD)}
+	if o.Tool != "" {
+		a = append(a, "--tool", string(o.Tool))
+	}
+	if o.Model != "" {
+		a = append(a, "--model", o.Model)
+	}
+	if o.Resume {
+		a = append(a, "--resume")
+	}
+	return append(a, t.Name.String(), t.Repo, o.Prompt)
+}
+
+// RunnerOptions is a parsed emu task runner.
+type RunnerOptions struct {
+	SlotFD  int // 0: take a slot
+	Resume  bool
+	Name    repo.TaskName
+	RepoArg string
+	Prompt  string    // the start prompt, or with Resume the text sent
+	Tool    tool.Tool // a start's choice from the owner's task_tools ("": the policy tool); never with Resume
+	Model   string    // likewise ("": the tool's default model)
+}
+
+// ParseRunner parses `emu task runner [--slot-fd N] [--tool T] [--model M] [--resume] NAME REPO PROMPT`.
+func ParseRunner(args []string) (RunnerOptions, error) {
+	o, args, err := parseRunnerOptions(args)
+	if err != nil {
+		return o, err
+	}
+	if len(args) != 3 {
+		return o, sys.UsageError{}
+	}
+	name, err := repo.ParseTaskName(args[0])
+	if err != nil {
+		return o, sys.UsageError{Msg: err.Error()}
+	}
+	o.Name, o.RepoArg, o.Prompt = name, args[1], args[2]
+	return o, nil
+}
+
+// parseRunnerOptions reads the runner's leading options, in the order RunnerArgs writes them, and returns the rest.
+func parseRunnerOptions(args []string) (o RunnerOptions, rest []string, err error) {
+	if len(args) >= 2 && args[0] == "--slot-fd" {
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < slotFD {
+			return o, nil, sys.UsageError{Msg: "--slot-fd needs a descriptor number of at least 3"}
+		}
+		o.SlotFD, args = n, args[2:]
+	}
+	if len(args) >= 2 && args[0] == "--tool" {
+		if o.Tool, err = tool.ParseTool(args[1]); err != nil {
+			return o, nil, err
+		}
+		args = args[2:]
+	}
+	if len(args) >= 2 && args[0] == "--model" {
+		if o.Model, err = tool.ParseModel(args[1]); err != nil {
+			return o, nil, err
+		}
+		args = args[2:]
+	}
+	if len(args) > 0 && args[0] == "--resume" {
+		if o.Tool != "" || o.Model != "" {
+			return o, nil, sys.UsageError{Msg: "--resume takes its tool and model from the task's record"}
+		}
+		o.Resume, args = true, args[1:]
+	}
+	return o, args, nil
+}
+
+// Runner is the task's runner: it holds a machine slot (the one start handed down, else one it takes), records
+// itself as the task's runner, runs the session, and then, as a schedule tick does, imports a clean run's work with no
+// override (rule R8). A refused import leaves the task refused, paused until the owner's emu import --task succeeds;
+// a session that failed, or that emu task cancel stopped, leaves it ended and imports nothing. The workspace stays
+// in every case.
+func Runner(h Host, o RunnerOptions) error {
+	root, err := repo.ResolveRepo(context.Background(), o.RepoArg)
+	if err != nil {
+		return err
+	}
+	parent, err := repo.SlugOf(root)
+	if err != nil {
+		return err
+	}
+	t, ok := workspace.FindTask(h.C, parent, o.Name)
+	if !ok {
+		return sys.Errorf("%s has no task %s", root, o.Name)
+	}
+	p, err := h.Policy()
+	if err != nil {
+		return err
+	}
+	slot, err := h.runnerSlot(o, p, t)
+	if err != nil {
+		return err
+	}
+	defer slot.Release()
+	if t, err = h.claim(t); err != nil {
+		return err
+	}
+	if t.Status.Cancel {
+		h.finish(t, workspace.TaskEnded, "cancelled (emu task cancel) before its session started", nil)
+		return nil
+	}
+	h.log(t, "running the session")
+	opts, err := h.sessionOptions(p, root, t, o)
+	if err != nil {
+		h.finish(t, workspace.TaskEnded, "the session did not start: "+err.Error(), nil)
+		return err
+	}
+	capture := tool.NewIDCapture(opts.Tool, h.Out)
+	opts.Stdout = capture
+	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		s.Deadline = time.Now().UTC().Add(time.Duration(opts.Timeout)).Truncate(time.Second)
+	}); err != nil {
+		h.log(t, "could not record the session's deadline: "+err.Error())
+	}
+	rc, reason, err := h.Session(t, opts)
+	// The session is over: a cancel from here on must not kill the runner half way through its import.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
+	h.keepConversation(t, opts.Tool, capture.ID())
+	return h.afterSession(t, root, opts, rc, reason, err)
+}
+
+// sessionOptions are the options of the session the runner runs: the start prompt on the policy's tool, or with
+// o.Resume the sent text on the tool the task's first session ran, resuming the conversation id its record holds. A
+// first session records its tool in the task's record, which a resume reads.
+func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
+	if o.Resume {
+		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt)
+	}
+	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Tool, cur.Model = string(opts.Tool), o.Model }); err != nil {
+		return nil, err
+	}
+	return opts, nil
+}
+
+// keepConversation records the conversation id the session's output carried (id, "" for none, as tool.IDCapture
+// reads it) in the task's record, with the tool, for the next resume. A failure to record is logged: the session
+// already ran, and a task without an id only cannot be sent text.
+func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) {
+	if id == "" || !tool.CanResume(tl) {
+		return
+	}
+	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Tool, cur.Session = string(tl), id }); err != nil {
+		h.log(t, "cannot record the session's conversation id: "+err.Error())
+	}
+}
+
+// runnerSlot is the machine slot the runner holds: the one at o.SlotFD, which start handed down, or a new one.
+func (h Host) runnerSlot(o RunnerOptions, p *policy.Policy, t workspace.Task) (machinecap.Slot, error) {
+	if o.SlotFD > 0 {
+		f := os.NewFile(uintptr(o.SlotFD), "machine-slot")
+		if f == nil {
+			return machinecap.Slot{}, sys.Errorf("no descriptor %d to take the machine slot from", o.SlotFD)
+		}
+		syscall.CloseOnExec(o.SlotFD) // the session's processes must not hold the slot past the runner
+		return machinecap.Adopt(h.C.StateDir, f)
+	}
+	vms, err := h.VMSlots()
+	if err != nil {
+		return machinecap.Slot{}, err
+	}
+	slot, err := machinecap.Take(h.C.StateDir, p.MachineCap(), t.Slug.String()+" task "+t.Name.String(), vms)
+	if full := (machinecap.Full{}); errors.As(err, &full) {
+		return machinecap.Slot{}, sys.RefuseNoTry(full.Error())
+	}
+	return slot, err
+}
+
+// claim records this process as the task's runner. A task that ended, or that another live runner holds, is not
+// started again.
+func (h Host) claim(t workspace.Task) (workspace.Task, error) {
+	self := os.Getpid()
+	start, ok, err := sys.StartOf(self)
+	if err != nil || !ok {
+		return t, fmt.Errorf("cannot read the runner's start time: %v", err)
+	}
+	claimed := false
+	t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		if s.State == "" || (s.State == workspace.TaskRunning && (s.PID == self || !s.Live())) {
+			*s = workspace.TaskStatus{State: workspace.TaskRunning, PID: self, PIDStart: start, Cancel: s.Cancel}
+			claimed = true
+		}
+	})
+	if err == nil && !claimed {
+		err = sys.Errorf("task %s is %s; a runner does not start it again", t.Name, stateWord(t.Status.Current()))
+	}
+	return t, err
+}
+
+// afterSession settles the task once its session, run on opts, returned rc and the backend's end reason (err: it
+// never ran).
+func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, err error) error {
+	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
+	switch {
+	case !ok || cur.Slug != t.Slug:
+		return sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
+	case cur.Status.Cancel:
+		h.finish(t, workspace.TaskEnded, "cancelled (emu task cancel)", exitOf(rc, err))
+		return nil
+	case err != nil:
+		h.finish(t, workspace.TaskEnded, "the session did not start: "+err.Error(), nil)
+		return err
+	case driver.SessionStartFailed(rc):
+		h.finish(t, workspace.TaskEnded, fmt.Sprintf("the session did not start (exit status %d)", rc), &rc)
+		return sys.ExitError{Code: rc}
+	case rc != 0:
+		h.finishEnd(t, workspace.TaskEnded, exitedDetail(rc, reason, opts), &rc, reason)
+		return sys.ExitError{Code: rc}
+	}
+	if h.waits(cur) {
+		h.wait(cur, rc)
+		return nil
+	}
+	h.log(t, "the session exited 0; importing")
+	if err := h.Import(t); err != nil {
+		h.finish(t, workspace.TaskRefused, err.Error(), &rc)
+		h.log(t, "the task is paused until the owner imports it: emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+		return err
+	}
+	h.finish(t, workspace.TaskImported, "", &rc)
+	return nil
+}
+
+// waits reports whether the session that just exited 0 ended its turn to ask: its handoff note, the session's own and
+// not an earlier one's (the digest recorded when a resume began, D-152), has a questions section, and the task's
+// conversation can be resumed to take the answer. The note is the session's text and so is not trusted to hold the
+// task for long: a waiting task reads as ended at workspace.WaitingCap (D-151). A task that cannot be answered is not held; it
+// is imported as before, and the log says why.
+func (h Host) waits(t workspace.Task) bool {
+	raw, err := h.Handoff(t)
+	switch {
+	case err != nil:
+		h.log(t, "cannot read the handoff note, so the task is not held for questions: "+err.Error())
+		return false
+	case t.StaleNote != "" && ghctx.NoteDigest(raw) == t.StaleNote, !ghctx.HasQuestions(raw):
+		return false
+	case !tool.CanResume(tool.Tool(t.Tool)) || t.Session == "":
+		h.log(t, "the handoff note asks questions, but the task's conversation cannot be resumed (tool "+t.Tool+
+			", conversation id recorded: "+strconv.FormatBool(t.Session != "")+"); importing instead")
+		return false
+	}
+	return true
+}
+
+// wait records that task t's session ended its turn with questions: it holds no runner, no session and no machine
+// slot, and the work is not imported until the session's end settles it, by emu task send, the waiting cap or the
+// owner's emu import --task.
+func (h Host) wait(t workspace.Task, rc int) {
+	h.finish(t, workspace.TaskWaiting, "the agent's handoff note asks questions: emu task result shows them, emu task send answers", &rc)
+}
+
+// exitedDetail is the detail of a task whose session exited rc, naming the reason the backend ended it (a driver.End*
+// string) and the limit that applied, so the caller can tell a kill from a failure of the tool. Every reason is one of
+// emu's own, never the session's text.
+func exitedDetail(rc int, reason string, o *driver.RunOptions) string {
+	why := ""
+	switch reason {
+	case "":
+	case driver.EndDeadline:
+		why = "the session reached its time limit of " + o.Timeout.String() + " (timeout)"
+	case driver.EndIdle:
+		why = "the tool wrote nothing for " + o.IdleTimeout.String() + " (idle_timeout)"
+	case driver.EndDiskFloor:
+		why = "free disk space fell below " + o.MinFree.String() + " (min_free)"
+	case driver.EndOOM:
+		switch {
+		case o.OOMCap != nil && o.OOMCap.Default:
+			why = "the default memory cap of " + o.OOMCap.Size.String() + " (mem)"
+		case o.OOMCap != nil:
+			why = "the memory cap of " + o.OOMCap.Size.String() + " (mem)"
+		case o.Mem != nil: // a backend that did not name its cap
+			why = "the memory cap of " + o.Mem.String() + " (mem)"
+		default:
+			why = "the memory cap (mem)"
+		}
+	case driver.EndSignal:
+		why = "emu was told to stop (SIGTERM or SIGHUP)"
+	case driver.EndEgressLost:
+		why = "the macOS VM's network route went away"
+	case driver.EndVMExited:
+		why = "the macOS VM ended during the session"
+	default:
+		why = "ended by emu"
+	}
+	if why == "" {
+		return fmt.Sprintf("the session exited %d; nothing imported", rc)
+	}
+	return fmt.Sprintf("the session exited %d (%s: %s); nothing imported", rc, reason, why)
+}
+
+// exitOf is the exit status of a session that ran, nil for one that never did (err).
+func exitOf(rc int, err error) *int {
+	if err != nil {
+		return nil
+	}
+	return &rc
+}
+
+// finish records the task's end state with detail and the session's exit status (nil: it never ran), and logs it.
+func (h Host) finish(t workspace.Task, state, detail string, exit *int) {
+	h.finishEnd(t, state, detail, exit, "")
+}
+
+// finishEnd is finish for a session the backend ended: reason (a driver.End* reason, "" for none) is kept in the
+// task's status.
+func (h Host) finishEnd(t workspace.Task, state, detail string, exit *int, reason string) {
+	h.log(t, strings.TrimSpace(state+": "+detail))
+	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		*s = workspace.TaskStatus{State: state, Detail: detail, Exit: exit, EndReason: reason}
+	}); err != nil {
+		h.log(t, "cannot record the end: "+err.Error())
+	}
+}
+
+// log prints one timestamped runner line on the runner's log.
+func (h Host) log(t workspace.Task, msg string) {
+	_, _ = fmt.Fprintf(h.Out, "%s emu task %s: %s\n", time.Now().UTC().Format(time.RFC3339), t.Name, sys.SanitizeLine(msg))
+}
+
+// cancelWait is how long cancel waits for the runner to stop its session: docker stop's grace, the session record and
+// the workspace's release.
+const cancelWait = 90 * time.Second
+
+// CancelOptions is a parsed emu task cancel.
+type CancelOptions struct {
+	Name    repo.TaskName
+	RepoArg string
+	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
+}
+
+// Cancel stops task o.Name's session and keeps its workspace, which stays importable with emu import --task. It asks
+// the runner to stop (SIGTERM, which emu run turns into the session's end) after marking the task cancelled, so the
+// runner imports nothing, and waits for it to exit. A task that is not running is left as it is.
+func Cancel(h Host, o CancelOptions) error {
+	root, t, err := h.findTask(o.RepoArg, o.Name)
+	if err != nil {
+		return err
+	}
+	parent := t.Parent
+	importTry := "emu import --task " + t.Name.String() + " " + sys.ShellQuote(root.String())
+	if t.Status.CurrentAt(time.Now()).State == workspace.TaskWaiting {
+		return h.cancelWaiting(t, o, root, importTry)
+	}
+	if !t.Status.Live() {
+		if t.Status.State == workspace.TaskRunning {
+			h.settle(t, t.Status.Current().Detail)
+		}
+		t, _ = workspace.FindTask(h.C, parent, o.Name)
+		_, _ = fmt.Fprintf(h.Out, "task %s: %s; nothing to stop\n", t.Name, stateWord(t.Status.Current()))
+		return nil
+	}
+	run := t.Status
+	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) { s.Cancel = true }); err != nil {
+		return err
+	}
+	workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
+	if err := syscall.Kill(run.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("cannot signal the runner of task %s (pid %d): %w", t.Name, run.PID, err)
+	}
+	for waited := time.Duration(0); run.Live() && waited < cancelWait; waited += 250 * time.Millisecond {
+		h.Sleep(250 * time.Millisecond)
+	}
+	if run.Live() {
+		return sys.Refuse(fmt.Sprintf("the runner of task %s (pid %d) is still stopping its session after %s", t.Name, run.PID, cancelWait),
+			"emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+	}
+	// A runner stopped before its session began dies of the signal without recording why.
+	h.settle(t, "cancelled (emu task cancel)")
+	t, _ = workspace.FindTask(h.C, parent, o.Name)
+	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept: %s\n", t.Name, stateWord(t.Status.Current()), importTry)
+	return nil
+}
+
+// cancelWaiting ends waiting task t, which holds no session to stop, and keeps its workspace.
+func (h Host) cancelWaiting(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
+	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+		if s.State == workspace.TaskWaiting {
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while waiting for an answer", Exit: s.Exit}
+		}
+	}); err != nil {
+		return err
+	}
+	workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
+	_, _ = fmt.Fprintf(h.Out, "task %s: ended; its workspace is kept: %s\n", t.Name, importTry)
+	return nil
+}

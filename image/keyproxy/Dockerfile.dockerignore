@@ -1,0 +1,4 @@
+*
+!cmd/emu-keyproxy/
+!internal/keyproxy/
+**/*_test.go

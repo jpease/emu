@@ -1,0 +1,9 @@
+# emu lock-down profile for this repo (docs/design-host-tasks.md section 6.2). Edits are overwritten at the next launch.
+bash:
+  enabled: false
+web_search:
+  enabled: false
+mcp:
+  shared: false
+  enableProjectConfig: false
+  allowedServers: ["emu-tasks"]

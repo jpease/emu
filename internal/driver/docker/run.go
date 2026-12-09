@@ -1,0 +1,205 @@
+package docker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/wsscript"
+)
+
+const containerMem = sys.Mem(6 * sys.GiB)
+
+// containerShm is /dev/shm: Docker's 64 MB default crashes Chromium tabs, and one headless Chromium with a few
+// pages needs a few hundred MB. It counts against the --mem cap.
+const containerShm = sys.Mem(1 * sys.GiB)
+
+// The tar names the docker route writes into the dir it mounts at /in; wsscript.ContextScript extracts /in/ctx.tar.
+const (
+	includeTar = "inc.tar"
+	contextTar = "ctx.tar"
+)
+
+// includeVolume copies the include paths (policy include, then --include) into the clone, over what is there.
+func includeVolume(c *config.Config, ctx context.Context, root repo.Path, ws string, paths []repo.IncludePath) error {
+	dir, err := driver.TarPaths(c, ctx, root, config.TempInclude, includeTar, paths)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	sys.Info("copying into workspace: %s", strings.Join(repo.IncludeArgs(paths), " "))
+	dargs := helperArgs()
+	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", c.Image, "tar", "-xf", "/in/"+includeTar, "-C", "/work/repo", "--no-same-owner")
+	h := newHelper(ctx, dargs)
+	if h.Run() != nil {
+		return h.Fail("include copy")
+	}
+	return nil
+}
+
+// contextVolume replaces the clone's copies of the policy's context paths with the host's, removes the copies of
+// paths the previous session had and this one does not (prev, from the host's record), and rewrites the clone's
+// exclude block to name exactly paths (wsscript.ContextScript).
+func contextVolume(c *config.Config, ctx context.Context, root repo.Path, ws string, paths []repo.IncludePath, prev []string) error {
+	dir, err := driver.TarPaths(c, ctx, root, config.TempContext, contextTar, paths)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if len(paths) > 0 {
+		sys.Info("refreshing context in workspace: %s", strings.Join(repo.IncludeArgs(paths), " "))
+	}
+	dargs := helperArgs()
+	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", c.Image, "bash", "-c", wsscript.ContextScript, "emu")
+	dargs = append(append(append(dargs, repo.IncludeArgs(paths)...), "--"), prev...)
+	return runHelper(ctx, "context copy", dargs)
+}
+
+// exitDiskFloor is the status of a session that ran Docker's disk below --min-free: docker's 137 for a SIGKILLed
+// container, which is what a kill that lands in time reports.
+const exitDiskFloor = 137
+
+// superviseContainer runs the session's docker client, stopping the container at --timeout and when the tool
+// writes nothing for --idle-timeout, killing it when Docker's disk drops below --min-free, and returns the client's
+// exit status. A session that breached the floor never exits 0: the kill is a round trip through a daemon that
+// stalls while the VM flushes a big write, so a fast writer can finish first. notes gets why the session was ended,
+// when emu ended it. ctx carries the session phases: the client's start ends session.start, its exit session.run.
+func superviseContainer(ctx context.Context, p containerPlan, env []string, disk sys.DiskProbe, o *driver.RunOptions, notes *driver.SessionNotes) int {
+	cname := p.id.String()
+	stop := make(chan struct{})
+	var watchers sync.WaitGroup
+	timer := time.AfterFunc(o.Timeout.Duration(), func() {
+		notes.End(driver.EndDeadline)
+		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+			_, _ = fmt.Fprintf(tty, "emu: timeout reached, stopping %s\n", cname)
+			_ = tty.Close()
+		}
+		// A short timeout can fire before docker has created the container, so keep trying until the session ends.
+		stopAtDeadline(cname, stop, stopContainer)
+	})
+	guard := newFloorGuard(disk, o.MinFree, cname, func() error { return killContainer(cname) })
+	watchers.Go(func() { enforceFloor(guard, time.Second, stop) })
+	idle := driver.NewIdleWatch(o.IdleTimeout, p.tty, time.Now)
+	if idle != nil {
+		is := idleStop{watch: idle, after: time.After, notes: notes, name: cname, stop: stopContainer, out: os.Stderr}
+		watchers.Go(func() { is.run(stop) })
+	}
+	cmd := reapable(dockercli.Docker(p.args...))
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
+	onStop := stopOnSignal(cname, stopContainer)
+	runCtx := ctx
+	rc := sys.Passthrough(cmd, func() { runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
+	endCtx := driver.ToolExited(ctx)
+	// Read the OOM flag before removal; a killed docker client also leaves its container running with nothing attached.
+	// The same inspect gives the daemon's start time, which splits its create and start from the tool's run.
+	out, _ := sys.OutputCmd(endCtx, dockercli.Docker("inspect", "--format", stateInspectFormat, cname))
+	oom, started := parseStateInspect(string(out))
+	sys.Event(runCtx, spanContainerUp, started)
+	_ = dockercli.DockerQuiet(endCtx, "rm", "-f", cname)
+	if memKilled(rc, oom) {
+		notes.EndOOM(driver.MemCap{Size: o.MemOr(containerMem), Default: o.Mem == nil})
+		fmt.Fprintln(os.Stderr, memKilledMessage(o.MemOr(containerMem)))
+	}
+	timer.Stop()
+	close(stop)
+	watchers.Wait()
+	if guard.breached {
+		notes.End(driver.EndDiskFloor)
+	}
+	return floorStatus(rc, guard.breached, os.Stderr)
+}
+
+// idleStop ends a container session whose tool wrote nothing for --idle-timeout the way the deadline does: stop,
+// then remove, retried until the session ends.
+type idleStop struct {
+	watch *driver.IdleWatch
+	after func(time.Duration) <-chan time.Time
+	notes *driver.SessionNotes
+	name  string
+	stop  func(string) error
+	out   io.Writer
+}
+
+// run waits for the watchdog and stops the container, after saying why on out; it returns once done is closed.
+func (s idleStop) run(done <-chan struct{}) {
+	select {
+	case <-s.watch.Expired(s.after, done):
+		s.notes.End(driver.EndIdle)
+		_, _ = fmt.Fprintf(s.out, "emu: the tool %s; stopping %s\n", s.watch.Message(), s.name)
+		stopAtDeadline(s.name, done, s.stop)
+	case <-done:
+	}
+}
+
+// stopOnSignal is Passthrough's onStop for the session's docker client: a SIGTERM or SIGHUP to emu run (a schedule
+// removed, a logout) forwarded to the client does not end the container, so it is stopped here, as the VM route does.
+func stopOnSignal(name string, stop func(string) error) func() {
+	return func() {
+		if err := stop(name); err != nil {
+			fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		}
+	}
+}
+
+// stopAtDeadline stops name at the session's deadline with stopContainer's stop-then-remove fallback, retrying
+// every second until a stop succeeds or the session ends (stop closed).
+func stopAtDeadline(name string, done <-chan struct{}, stopFn func(string) error) {
+	driver.RetryUntil(done, time.Second, func() error { return stopFn(name) })
+}
+
+// enforceFloor ticks g every interval until it is done or stop is closed.
+func enforceFloor(g *floorGuard, every time.Duration, stop <-chan struct{}) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for !g.done() {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			g.tick()
+		}
+	}
+}
+
+// floorStatus is the session's exit status given the client's rc: a session that breached the floor and still exited
+// 0 (it finished before the kill landed) exits exitDiskFloor, after saying so on w.
+func floorStatus(rc int, breached bool, w io.Writer) int {
+	if !breached || rc != 0 {
+		return rc
+	}
+	_, _ = fmt.Fprintf(w, "emu: the session finished before the kill landed, after Docker's disk went below --min-free; exiting %d\n", exitDiskFloor)
+	return exitDiskFloor
+}
+
+// stateInspectFormat makes `docker inspect` print a container's OOMKilled flag and its start time.
+const stateInspectFormat = "{{.State.OOMKilled}} {{.State.StartedAt}}"
+
+// parseStateInspect reads stateInspectFormat's output: the OOMKilled flag as printed, and the start time, zero when
+// the container never started or the output says nothing.
+func parseStateInspect(out string) (oomKilled string, started time.Time) {
+	oomKilled, at, _ := strings.Cut(strings.TrimSpace(out), " ")
+	if t, err := time.Parse(time.RFC3339Nano, at); err == nil && t.Year() > 1 {
+		started = t
+	}
+	return oomKilled, started
+}
+
+// memKilled reports whether a session that exited with rc was killed by the container's memory cap: docker's
+// 137 (SIGKILL) with State.OOMKilled true. A plain 137 from a manual kill -9 leaves OOMKilled false.
+func memKilled(rc int, oomKilled string) bool {
+	return rc == 137 && strings.TrimSpace(oomKilled) == "true"
+}
+
+func memKilledMessage(mem sys.Mem) string {
+	return driver.MemKilledMessage(mem, "e.g. --mem "+sys.Mem(2*sys.Size(mem)).String())
+}

@@ -1,0 +1,553 @@
+{
+  "provider": "openai",
+  "method": "POST",
+  "target": "/v1/responses",
+  "headers": {
+    "version": "0.173.0",
+    "x-codex-beta-features": "remote_compaction_v2",
+    "x-codex-window-id": "00000000-0000-7000-8000-000000000001:0",
+    "x-codex-turn-metadata": "{\"installation_id\":\"00000000-0000-4000-a000-000000000005\",\"session_id\":\"00000000-0000-7000-8000-000000000006\",\"thread_id\":\"00000000-0000-7000-8000-000000000006\",\"agent_name\":\"/root\",\"turn_id\":\"00000000-0000-7000-b000-000000000007\",\"window_id\":\"00000000-0000-7000-8000-000000000006:0\",\"window_number\":0,\"context_window_id\":\"00000000-0000-7000-b000-000000000008\",\"request_kind\":\"turn\",\"history_initialization\":\"new\",\"root_turn_id\":\"00000000-0000-7000-b000-000000000007\",\"thread_source\":\"user\",\"turn_trigger\":\"exec\",\"sandbox\":\"seccomp\",\"sandbox_mode\":\"read-only\",\"auto_review_enabled\":false,\"node_repl_auto_review_required\":true,\"node_repl_disabled\":false,\"workspaces\":{\"/work/repo\":{\"has_changes\":false}},\"turn_started_at_unix_ms\":1796809002235,\"analytics_enabled\":true,\"model\":\"gpt-6.2-sol\",\"reasoning_effort\":\"low\"}",
+    "x-openai-internal-codex-responses-lite": "true",
+    "x-client-request-id": "00000000-0000-7000-8000-000000000001",
+    "session-id": "00000000-0000-7000-8000-000000000001",
+    "thread-id": "00000000-0000-7000-8000-000000000001",
+    "accept": "text/event-stream",
+    "content-type": "application/json",
+    "originator": "codex_exec",
+    "user-agent": "codex_exec/0.173.0 (Debian 13.0.0; aarch64) unknown (codex_exec; 0.173.0)",
+    "accept-encoding": "zstd,gzip"
+  },
+  "body": {
+    "model": "gpt-6.2-sol",
+    "stream": true,
+    "input": [
+      {
+        "type": "additional_tools",
+        "id": "at_00000000-0000-7000-b000-000000000009",
+        "role": "developer",
+        "tools": [
+          {
+            "type": "namespace",
+            "name": "functions",
+            "description": "",
+            "tools": [
+              {
+                "type": "custom",
+                "name": "exec",
+                "description": "Run JavaScript code to orchestrate/compose tool calls\n- Evaluates the provided JavaScript code in a…",
+                "format": {
+                  "type": "grammar",
+                  "syntax": "lark",
+                  "definition": "\nstart: pragma_source | plain_source\npragma_source: PRAGMA_LINE NEWLINE SOURCE\nplain_source: SOURCE…"
+                }
+              },
+              {
+                "type": "function",
+                "name": "wait",
+                "description": "Waits on a yielded `exec` cell and returns new output or completion.\n- Use `wait` only after `exec`…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "cell_id": {
+                      "type": "string",
+                      "description": "Identifier of the running exec cell."
+                    },
+                    "max_tokens": {
+                      "type": "number",
+                      "description": "Output token budget for this wait call. Defaults to 10000 tokens."
+                    },
+                    "terminate": {
+                      "type": "boolean",
+                      "description": "True stops the running exec cell; false or omitted waits for output."
+                    }
+                  },
+                  "required": [
+                    "cell_id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "request_user_input",
+                "description": "Request user input for one to three short questions and wait for the response. This tool is only av…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "questions": {
+                      "type": "array",
+                      "description": "Questions to show the user. Prefer 1 and do not exceed 3",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "header": {
+                            "type": "string",
+                            "description": "Short header label shown in the UI (12 or fewer chars)."
+                          },
+                          "id": {
+                            "type": "string",
+                            "description": "Stable identifier for mapping answers (snake_case)."
+                          },
+                          "options": {
+                            "type": "array",
+                            "description": "Provide 2-3 mutually exclusive choices. Put the recommended option first and suffix its label with…",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "description": {
+                                  "type": "string",
+                                  "description": "One short sentence explaining impact/tradeoff if selected."
+                                },
+                                "label": {
+                                  "type": "string",
+                                  "description": "User-facing label (1-5 words)."
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "description"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "header",
+                          "options"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "questions"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "request_user_input_async",
+                "description": "Ask the user one or more questions during ongoing work. Use this tool only to request missing infor…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "questions": {
+                      "type": "array",
+                      "description": "One or more self-contained questions to present together, in display order.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "options": {
+                            "type": "array",
+                            "description": "Suggested answers, in display order. Put the recommended answer first; the first option is preselec…",
+                            "items": {
+                              "type": "string"
+                            },
+                            "minItems": 1
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "The complete question shown to the user, including any context needed to answer it."
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "questions"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "send_message_to_user_async",
+                "description": "Send a concise message that needs the user's attention during ongoing work. The tool returns immedi…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "description": "The concise question or update to send to the user."
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          },
+          {
+            "type": "namespace",
+            "name": "clock",
+            "description": "Tools for reading and waiting on time.",
+            "tools": [
+              {
+                "type": "function",
+                "name": "sleep",
+                "description": "Pause execution for a specified duration. The sleep ends early when new input arrives for the activ…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "duration_ms": {
+                      "type": "number",
+                      "description": "How long to sleep in milliseconds. Must be between 1 and 43200000."
+                    }
+                  },
+                  "required": [
+                    "duration_ms"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          },
+          {
+            "type": "namespace",
+            "name": "collaboration",
+            "description": "Tools for spawning and managing sub-agents.",
+            "tools": [
+              {
+                "type": "function",
+                "name": "followup_task",
+                "description": "Send a follow-up task to an existing non-root target agent and trigger a turn if it is idle. If the…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "description": "Message text to send to the target agent.",
+                      "encrypted": true
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Agent id or canonical task name to send a follow-up task to (from spawn_agent)."
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "interrupt_agent",
+                "description": "Interrupt an agent's current turn, if any, and return its previous status. The agent remains availa…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "description": "Agent id or canonical task name to interrupt (from spawn_agent)."
+                    }
+                  },
+                  "required": [
+                    "target"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "list_agents",
+                "description": "List live agents in the current root thread tree. Optionally filter by task-path prefix.",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "path_prefix": {
+                      "type": "string",
+                      "description": "Task-path prefix filter without a trailing slash. Omit to list all live agents."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "send_message",
+                "description": "Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "description": "Message text to queue on the target agent.",
+                      "encrypted": true
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Relative or canonical task name to message (from spawn_agent)."
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "spawn_agent",
+                "description": "\n        Available model overrides (optional; inherited parent model is preferred):\n- `gpt-6.2-sol`…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "fork_turns": {
+                      "type": "string",
+                      "description": "Parent history to inherit. Defaults to `all`; use `none` to start without parent history. Only `all…"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Initial plain-text task for the new agent.",
+                      "encrypted": true
+                    },
+                    "model": {
+                      "type": "string",
+                      "description": "Model override for the new agent. Omit unless an explicit override is needed."
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "function",
+                "name": "wait_agent",
+                "description": "Wait for a mailbox update from any live agent, including queued messages and final-status notificat…",
+                "strict": false,
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "timeout_ms": {
+                      "type": "number",
+                      "description": "Timeout in milliseconds. Defaults to 30000, min 10000, max 3600000."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-b000-000000000010",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "You are Codex, an agent based on GPT-6. You and the user share a workspace, and your job is to coll…"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.256851,
+          "content_item_kinds": [
+            "model.base_instructions"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "harness",
+                "hook": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-b000-000000000011",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in…"
+          },
+          {
+            "type": "input_text",
+            "text": "<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandb…"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.2568514,
+          "content_item_kinds": [
+            "host_skills.instructions",
+            "permissions.instructions"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "skills"
+              }
+            },
+            {
+              "provenance": {
+                "type": "harness",
+                "hook": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-b000-000000000012",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill t…"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.256852,
+          "content_item_kinds": [
+            "multi_agent.role_instructions"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "tool",
+                "namespace": "collaboration"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-b000-000000000013",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer appli…"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.2568521,
+          "content_item_kinds": [
+            "multi_agent.mode_instructions"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "tool",
+                "namespace": "collaboration"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-b000-000000000014",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<environment_context>\n  <cwd>/work/repo</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-09</cur…"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.2568526,
+          "content_item_kinds": [
+            "environments.environment_context"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "harness",
+                "hook": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "message",
+        "id": "msg_00000000-0000-7000-9000-000000000015",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hello"
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+          "turn_id": "00000000-0000-7000-b000-000000000003",
+          "create_time": 1796809002.2613394,
+          "content_item_kinds": [
+            "user.text"
+          ],
+          "content_item_metadata": [
+            {
+              "provenance": {
+                "type": "user"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "configuration_update",
+        "reasoning": {
+          "effort": "low"
+        }
+      }
+    ],
+    "tool_choice": "auto",
+    "parallel_tool_calls": false,
+    "reasoning": {
+      "effort": "low",
+      "context": "all_turns"
+    },
+    "store": false,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "prompt_cache_key": "00000000-0000-7000-8000-000000000001",
+    "text": {
+      "verbosity": "low"
+    },
+    "client_metadata": {
+      "turn_id": "00000000-0000-7000-b000-000000000003",
+      "root_turn_id": "00000000-0000-7000-b000-000000000003",
+      "x-codex-turn-metadata": "{\"installation_id\":\"00000000-0000-4000-a000-000000000002\",\"session_id\":\"00000000-0000-7000-8000-000…",
+      "thread_id": "00000000-0000-7000-8000-000000000001",
+      "x-codex-installation-id": "00000000-0000-4000-a000-000000000002",
+      "session_id": "00000000-0000-7000-8000-000000000001",
+      "x-codex-window-id": "00000000-0000-7000-8000-000000000001:0"
+    }
+  }
+}
