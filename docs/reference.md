@@ -1574,6 +1574,35 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent
   confined by the lock-down profile ([above](#the-host-tools-lock-down-profile), D-123, D-147).
 
+## Upgrading
+
+The README has the upgrade commands (`git pull && just install && emu doctor`, then `emu build refresh`). This section
+lists what else an existing install may have to redo, and what to do about a VM session that was killed.
+
+**Before you upgrade, with the old build still installed.** If a macOS VM session was killed before it exported, its
+clone is in `vm_dir/sessions/`. Running `emu import` in that repo boots the clone and exports it into the store. A clone
+made by an older build has no `Started` record, so the new build treats it as one that never started. It deletes the
+clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
+
+**What to redo after some upgrades:**
+
+- **Container image.** A change to what `image/` contains changes the image's digest, so the first session after the
+  upgrade is refused until `emu build refresh` has pulled or built the new image.
+- **macOS VM route, host helper.** `emu vm install` grants four commands (`vm-pf up`, `down`, `check` and
+  `neighbours`). Run `sudo emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
+  installed helper or the sudoers rule no longer matches the binary.
+- **macOS VM route, golden image.** Run `emu vm golden provision` once. `emu run` refuses a golden without a
+  `.session-host-key` marker before booting. Provisioning also loads a pf filter in the guest, which an older golden
+  lacks. `provision` says "already holds these inputs" when the installed `emu` binary is older than your checkout: run
+  `just install` first.
+- **macOS VM route, base image.** A base image that still keeps the admin password typed in Setup Assistant fails `emu
+  vm golden provision` and `emu vm doctor`, which name the marker `/etc/emu/admin-password-kept`. Delete `base.bundle`
+  in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This repeats the manual Setup
+  Assistant step ([apple.md](apple.md)).
+- **Host-agent profiles.** When the profiles' rules get stricter, run `emu host setup claude|codex|omp REPO` again for
+  each repo you set up. `emu host check REPO` reports a profile that differs from the one the new build would write and
+  exits non-zero. `emu host run` also rewrites the profile at its next launch.
+
 ## Updating pins
 
 Every base image (`image/Dockerfile`, the Squid image in `compose.yaml`) is pinned `tag@sha256:digest`, and the agent
