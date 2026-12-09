@@ -1,0 +1,145 @@
+# Builds the macOS arm64 binaries for a version tag and attaches a tarball, its SHA-256 and a build attestation to the
+# GitHub release. The session image is published by release-image.yml for the same tag.
+#
+# Signing: the binaries are signed ad hoc unless the Developer ID secrets below exist. With them the build signs every
+# binary with the hardened runtime (emu-vm keeps its virtualization entitlement) and the tarball's contents are
+# notarized. The certificate and notarization steps have not run yet: they were written without the secrets, so expect
+# to fix them on the first real run. A pull request that touches this file or the justfile builds the tarball without
+# publishing it, so the build and packaging steps are tested before a tag.
+#
+# Installing from the tarball is not finished: it carries the binaries only. `just install` also loads the reaper
+# LaunchAgent (see INSTALL.txt in the tarball).
+name: release-binaries
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release-binaries.yml
+      - justfile
+      - vm/**
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release-binaries-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 }}
+      DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+      NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_BASE64 }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install just
+        run: brew install just
+      - name: Name the build
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"; version="${tag#v}"; publish=true
+          else
+            tag=""; version="0.0.0-${GITHUB_SHA::7}"; publish=false
+          fi
+          {
+            echo "TAG=$tag"
+            echo "VERSION=$version"
+            echo "PUBLISH=$publish"
+            echo "NAME=emu_${version}_darwin_arm64"
+          } >> "$GITHUB_ENV"
+      - name: Import the Developer ID certificate
+        if: env.DEVELOPER_ID_CERT_P12_BASE64 != ''
+        run: |
+          keychain="$RUNNER_TEMP/emu-release.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$pw" "$keychain"
+          echo "$DEVELOPER_ID_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$keychain"
+          # shellcheck disable=SC2046 # the keychain paths have no spaces
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)"
+          [ -n "$identity" ] || { echo "no Developer ID Application identity in the certificate" >&2; exit 1; }
+          echo "EMU_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Note that the build is signed ad hoc
+        if: env.DEVELOPER_ID_CERT_P12_BASE64 == ''
+        run: echo "::notice::No Developer ID secrets, so the binaries are signed ad hoc and not notarized."
+      - name: Build
+        run: just bins
+      - name: Check the build
+        run: |
+          just vm-check
+          bin/emu version
+          for f in bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl bin/emu-precheck-darwin-arm64; do
+            codesign --verify --strict "$f"
+          done
+          if [ -n "${EMU_SIGN_IDENTITY:-}" ]; then
+            codesign -dv --verbose=2 bin/emu 2>&1 | grep -E 'Authority=Developer ID Application|flags=.*runtime'
+          fi
+      - name: Notarize
+        if: env.NOTARY_KEY_BASE64 != '' && env.EMU_SIGN_IDENTITY != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/notarize/$NAME"
+          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl bin/emu-precheck-darwin-arm64 "$RUNNER_TEMP/notarize/$NAME/"
+          ditto -c -k --keepParent "$RUNNER_TEMP/notarize/$NAME" "$RUNNER_TEMP/notarize.zip"
+          echo "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - name: Package
+        run: |
+          mkdir -p "dist/$NAME"
+          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl \
+            bin/emu-precheck-linux-arm64 bin/emu-precheck-linux-amd64 bin/emu-precheck-darwin-arm64 LICENSE README.md "dist/$NAME/"
+          cat > "dist/$NAME/INSTALL.txt" <<'EOF'
+          These binaries must stay together: emu finds emu-vm, emu-confirm, emu-keyproxy, emu-mcpgw and the emu-precheck-*
+          helpers beside itself. Copy them all into one directory on your PATH, for example ~/.local/bin, then run:
+
+              emu doctor
+              emu build refresh
+
+          `just install` in a source checkout also loads the reaper LaunchAgent (com.emu.reap), which ends sessions at their
+          deadline. This tarball does not do that yet; a release that installs the LaunchAgent is still to come. The macOS VM
+          route also needs `sudo emu vm install` once. See the README, "Installing".
+          EOF
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          (cd dist && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+          cat "dist/$NAME.tar.gz.sha256"
+      - name: Check the tarball
+        run: |
+          rm -rf "$RUNNER_TEMP/unpacked" && mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "dist/$NAME.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/unpacked/$NAME/emu" version
+          codesign --verify --strict "$RUNNER_TEMP/unpacked/$NAME/emu-vm"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-path: dist/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH != 'true'
+        with:
+          name: ${{ env.NAME }}
+          path: dist/*
+          retention-days: 7
+      - name: Attach to the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "emu $VERSION" --notes "emu $VERSION. See the README for how to install."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
