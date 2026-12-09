@@ -1513,15 +1513,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     over ssh (the session's agent could change the outbox mid-read, and a second ssh into a live session is a new
     path).
 
-### Imported commits: gitleaks now, `verify` later (#96) {#D-056}
+### Imported commits: gitleaks and `verify` (#96) {#D-056}
 
-- **Decision:** `emu import` runs `gitleaks` (a secret scanner) over the imported range on the host now. The import
-  report and `emu review` show the result, and say so when `gitleaks` is missing. Later, with the image extension, a
-  per-repo `verify` command runs against each imported branch in a container with no network, and `emu review` flags
-  a failure without blocking.
-  - Status: the gitleaks scan is implemented. `verify` is implemented on the docker route as the repo-only `verify`
-    policy key, with unit tests and one integration test (`TestContainerVerifyFlagsWithoutNetwork`). The macOS VM
-    driver reports it as not run.
+- **Decision:** `emu import` runs `gitleaks` (a secret scanner) over the imported range on the host. The import
+  report and `emu review` show the result, and say so when `gitleaks` is missing. A per-repo `verify` command also
+  runs against each imported branch in a container with no network, and `emu review` flags a failure without
+  blocking.
+  - Status: both are implemented. `verify` is the repo-only `verify` policy key on the docker route, with unit tests
+    and one integration test (`TestContainerVerifyFlagsWithoutNetwork`). The macOS VM driver reports it as not run.
 - **Reason:** The scan reads data and runs nothing from the repo. A secret in a pushed public commit is not undone by
   CI failing. The verify command runs untrusted code only inside the session's own boundary.
 - **Consequence:** The verify container uses export's profile (`--network none`, `hardenArgs`) with a session's caps.
@@ -1713,7 +1712,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### Out-of-repo helper scripts: the repo vendors them (#101, option 1) {#D-062}
 
 - **Decision (owner):** The sibling Xcode app repo copies its simulator-setup script into its own `scripts/`. Status:
-  no emu work. Option 2, a policy key that places directories from outside the repo in the session, is not adopted.
+  no emu work. Option 2, a policy key that places directories from outside the repo in the session, was not adopted
+  for this case. The `siblings` key (D-050) later added read-only copies of directories beside the repo, for repos
+  that symlink into a sibling checkout.
 
 ### Host conveniences: `policy check`, `denied --allow`, command-sourced keys (#107) {#D-063}
 
@@ -1886,6 +1887,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** Build output exists only in a live guest. The one cheap moment to see it is a session that is already
   booted.
 - **Rejected:** Booting a VM from `Size` (seconds and a VM slot to print `ls`); a stored size (stale).
+- **Amended (D-170, #403):** the measurement runs at the end of the session, at the start of the export and before the
+  build output is removed, not at session start. At session start the route shows the container route's `--max-build`
+  warning over `Driver.Size`. The script, the limit and the warning wording are unchanged.
 
 ### The Squid pin moves to the `_edge` tag of the 6.6-24.04 series (#115) {#D-070}
 
@@ -1948,8 +1952,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     plan). It does nothing on the container route.
   - `emu ls` (text, and `sessions` in `--json`) lists each live VM session from `Driver.Live`: the clones whose
     `emu-vm` holds the bundle lock.
-  - There is no top-level `emu doctor`. `emu run` runs the VM driver's per-session doctor, and `emu vm doctor` is the
-    standalone check.
+  - `emu doctor` checks what each route needs on the host (Docker, buildx, compose, Xcode, srt, vm-pf, the image).
+    `emu run` runs the VM driver's per-session doctor, and `emu vm doctor` is the standalone VM check.
 - **Reason:** The VM is the Apple-route boundary (#62). The owner verified this on a real VM.
 - **Consequence:** #42, #43, #45 and #58 do not apply on the VM route (design section 7).
 - **Rejected:** Keeping a second macOS backend registered: two backends of kind `macos` make `Registry.Of` ambiguous.
@@ -2321,8 +2325,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     recreate does not reset its connections. The tunnel's `ssh` itself survives a recreate (#413): its `-R` targets
     the proxy's published host port and opens a connection per request, so only traffic during the gap fails.
   - `proxy` cannot see the backends, so `proxy.Up` and `policy.EnsureProxy` take the counter, built by
-    `docker.CountLive`. A network whose deadline label cannot be read counts as live. Not counted: a killed run's
-    network before its deadline, which may still have a running session.
+    `docker.CountLive`. A network whose deadline label cannot be read counts as live. So does a killed run's network,
+    until its deadline plus the grace minute has passed, because a session may still be running.
 - **Rejected:**
   - Restarting the proxy under live sessions: their network drops.
   - Hashing the whole asset tree into the image label: a proxy-only change would force an image rebuild.
