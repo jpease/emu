@@ -26,7 +26,7 @@ import (
 // The harness (`just trace-start`): N traced session starts of a no-op tool on a route's fixture repo, after one
 // warm-up run that is reported apart as the cold start. macOS only.
 
-// reapAgent is the LaunchAgent `just install` loads to run `emu reap` every 10 s.
+// reapAgent is the LaunchAgent `emu install` loads to run `emu reap` every 10 s.
 const reapAgent = "com.emu.reap"
 
 // runTimeout bounds one session start; on expiry emu is sent SIGTERM, which ends its session.

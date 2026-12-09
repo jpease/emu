@@ -243,7 +243,7 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 
 	if label := reapAgent; !env.ReapLoaded() {
 		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, State: checkMissing, Detail: "not loaded",
-			Fix: "just install, in emu's checkout"})
+			Fix: "emu install from the release or build you want, or just install in emu's checkout"})
 	} else {
 		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, Detail: "loaded"})
 		add(reapVersionCheck(ctx, env))
@@ -271,7 +271,7 @@ func srtCheck(ctx context.Context, env doctorEnv) doctorCheck {
 // install` is what replaces it. A binary it cannot read or run is reported as missing too.
 func reapVersionCheck(ctx context.Context, env doctorEnv) doctorCheck {
 	name := "binary of " + reapAgent
-	const fix = "just install, in emu's checkout"
+	const fix = "emu install from the release or build you want, or just install in emu's checkout"
 	prog, err := env.ReapBinary()
 	if err != nil {
 		return doctorCheck{Route: doctorReaper, Name: name, State: checkMissing, Detail: "cannot read its plist: " + firstLine(err.Error()), Fix: fix}

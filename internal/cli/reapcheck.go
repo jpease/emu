@@ -11,7 +11,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// reapAgent is the LaunchAgent `just install` loads to run `emu reap`, the backstop for a session whose emu run died.
+// reapAgent is the LaunchAgent `emu install` loads to run `emu reap`, the backstop for a session whose emu run died.
 const reapAgent = "com.emu.reap"
 
 // reapNotLoadedWarning is the text emu run warns with when the reap agent is not loaded in a; "" when it is.
@@ -19,7 +19,7 @@ func reapNotLoadedWarning(a schedule.Agents) string {
 	if a.Loaded(reapAgent) {
 		return ""
 	}
-	return "warning: " + reapAgent + " is not loaded, so nothing stops this session if emu run is killed; run 'just install' in the emu checkout"
+	return "warning: " + reapAgent + " is not loaded, so nothing stops this session if emu run is killed; run 'emu install' from the release or build you want, or 'just install' in the emu checkout"
 }
 
 // reapStaleWarning is the text emu run warns with when the reap agent's captured environment holds a DOCKER_HOST,
@@ -34,7 +34,7 @@ func reapStaleWarning(captured map[string]string, cur schedule.Effective) string
 	if len(stale) > 1 {
 		verb = "match"
 	}
-	return "warning: " + reapAgent + "'s " + strings.Join(stale, ", ") + " no longer " + verb + " what emu uses now, so it may look at another Docker daemon or state than this session; run 'just install' in the emu checkout"
+	return "warning: " + reapAgent + "'s " + strings.Join(stale, ", ") + " no longer " + verb + " what emu uses now, so it may look at another Docker daemon or state than this session; run 'emu install' from the release or build you want, or 'just install' in the emu checkout"
 }
 
 // reapWarnStamp is the file in the state directory that remembers the warning an unattended run last printed.

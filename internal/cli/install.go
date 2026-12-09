@@ -1,0 +1,186 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/schedule"
+	"github.com/jpease/emu/internal/sys"
+)
+
+const installUsage = `usage: emu install [--dry-run]
+
+Install emu on this Mac: copy emu and the binaries beside it into ~/.local/bin, then load the com.emu.reap LaunchAgent,
+which runs emu reap every 10 seconds and stops any session that outlives its deadline. Run it from the directory that
+holds the binaries: an unpacked release, or bin/ in a build. It copies nothing when emu already runs from ~/.local/bin,
+and loads the LaunchAgent again with the DOCKER_HOST, DOCKER_CONTEXT and EMU_* settings of the shell it runs in.
+
+  --dry-run   print what would be copied and the LaunchAgent, and change nothing
+`
+
+// installFiles are the binaries emu install copies, in the order just uninstall lists them. emu finds the others
+// beside itself, and a host tool's MCP configuration names ~/.local/bin/emu-taskctl.
+var installFiles = []string{
+	"emu", "emu-vm", "emu-confirm", "emu-keyproxy", "emu-mcpgw", "emu-taskctl",
+	"emu-precheck-linux-arm64", "emu-precheck-linux-amd64", "emu-precheck-darwin-arm64",
+}
+
+type installCommand struct{ dryRun bool }
+
+func (installCommand) standalone() {}
+
+func parseInstall(args []string) (Command, error) {
+	rest, dry := sys.TakeFlag(args, "--dry-run")
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return installCommand{dryRun: dry}, nil
+}
+
+func (o installCommand) Exec(*config.Config) error {
+	if runtime.GOOS != "darwin" {
+		return sys.Errorf("emu install needs macOS: it loads a launchd LaunchAgent, and this host runs %s", runtime.GOOS)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	agents, err := schedule.StdAgents()
+	if err != nil {
+		return err
+	}
+	return runInstall(os.Stdout, agents, filepath.Dir(exe), filepath.Join(home, ".local", "bin"),
+		sys.LogDir(home), os.Getenv("PATH"), os.Environ(), o.dryRun)
+}
+
+// runInstall copies the binaries of srcDir into dstDir and loads the reaper's LaunchAgent in a, which runs
+// dstDir/emu. logDir holds its log, path is the PATH it runs with and environ the environment it copies variables
+// from. With dry set it prints the plan and changes nothing.
+func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path string, environ []string, dry bool) error {
+	if missing := missingInstallFiles(srcDir); len(missing) > 0 {
+		return sys.Errorf("%s is missing beside emu in %s: run emu install from an unpacked release or from bin/ in a "+
+			"build (just install does this after building)", strings.Join(missing, ", "), srcDir)
+	}
+	job := schedule.ReapJob(filepath.Join(dstDir, "emu"), path, environ, filepath.Join(logDir, "emu-reap.log"))
+	if s := job.Checked(); s != "" {
+		return sys.Errorf("%q holds a character a launchd property list cannot carry", s)
+	}
+	same := sameDir(srcDir, dstDir)
+	if dry {
+		if same {
+			fmt.Fprintf(w, "Would copy nothing: emu already runs from %s.\n", dstDir)
+		} else {
+			fmt.Fprintf(w, "Would copy %d files from %s into %s.\n", len(installFiles), srcDir, dstDir)
+		}
+		fmt.Fprintf(w, "Would load %s from %s:\n\n%s", schedule.ReapLabel, a.Definition(schedule.ReapLabel), job.Plist())
+		return nil
+	}
+	if !same {
+		if err := copyInstalled(srcDir, dstDir, installFiles); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Copied %d files into %s.\n", len(installFiles), dstDir)
+	}
+	// Unload the old definition first: bootstrap refuses a label that is already loaded.
+	if err := a.Uninstall(schedule.ReapLabel); err != nil {
+		return err
+	}
+	if err := a.Install(job); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Loaded %s (emu reap every 10 s; log %s).\n", schedule.ReapLabel, job.Log)
+	if !onPath(dstDir, path) {
+		fmt.Fprintf(w, "Add %s to PATH first: export PATH=\"%s:$PATH\"  (put that in ~/.zshrc)\n", dstDir, dstDir)
+	}
+	fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the container image).")
+	return nil
+}
+
+// missingInstallFiles are the installFiles that dir does not hold.
+func missingInstallFiles(dir string) []string {
+	var missing []string
+	for _, f := range installFiles {
+		if st, err := os.Stat(filepath.Join(dir, f)); err != nil || !st.Mode().IsRegular() {
+			missing = append(missing, f)
+		}
+	}
+	return missing
+}
+
+// sameDir reports whether a and b are the same directory, symbolic links followed; false when either cannot be read.
+func sameDir(a, b string) bool {
+	ra, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false
+	}
+	rb, err := filepath.EvalSymlinks(b)
+	return err == nil && ra == rb
+}
+
+// copyInstalled copies files from srcDir into dstDir, creating it. Each file is written beside its target and renamed
+// into place, so a running copy keeps its pages and a failed copy leaves the old file whole.
+func copyInstalled(srcDir, dstDir string, files []string) error {
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := copyFileAtomic(filepath.Join(srcDir, f), filepath.Join(dstDir, f)); err != nil {
+			return sys.Errorf("copying %s into %s: %v", f, dstDir, err)
+		}
+	}
+	return nil
+}
+
+func copyFileAtomic(src, dst string) (err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".new")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err = io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	if err = os.Chmod(tmp.Name(), st.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
+// onPath reports whether dir is one of the directories of path, a colon-separated list.
+func onPath(dir, path string) bool {
+	for _, p := range filepath.SplitList(path) {
+		if p == dir {
+			return true
+		}
+	}
+	return false
+}

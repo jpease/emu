@@ -236,7 +236,7 @@ func TestFishScriptParsesAndCompletes(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"emu ", []string{"run\t", "vm\t", "completion\t", "reap\t"}, []string{"install\t"}},
+		{"emu ", []string{"run\t", "vm\t", "completion\t", "reap\t", "install\t"}, []string{"golden\t", "uninstall\t"}},
 		{"emu run --net ", []string{"llm\t", "dev\t"}, []string{"claude"}},
 		{"emu run ", []string{"claude", "codex", "gemini", "shell"}, nil},
 		{"emu run claude ", nil, []string{"claude\n", "codex\n"}},

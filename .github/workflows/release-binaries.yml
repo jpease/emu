@@ -7,7 +7,7 @@
 # to fix them on the first real run. A pull request that touches this file or the justfile builds the tarball without
 # publishing it, so the build and packaging steps are tested before a tag.
 #
-# Installing from the tarball is not finished: it carries the binaries only. `just install` also loads the reaper
+# The tarball carries the binaries only; `emu install` in it copies them into ~/.local/bin and loads the reaper
 # LaunchAgent (see INSTALL.txt in the tarball).
 name: release-binaries
 on:
@@ -106,15 +106,18 @@ jobs:
           cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl \
             bin/emu-precheck-linux-arm64 bin/emu-precheck-linux-amd64 bin/emu-precheck-darwin-arm64 LICENSE README.md "dist/$NAME/"
           cat > "dist/$NAME/INSTALL.txt" <<'EOF'
-          These binaries must stay together: emu finds emu-vm, emu-confirm, emu-keyproxy, emu-mcpgw and the emu-precheck-*
-          helpers beside itself. Copy them all into one directory on your PATH, for example ~/.local/bin, then run:
+          Unpack this directory anywhere, then run from inside it:
 
+              ./emu install
               emu doctor
               emu build refresh
 
-          `just install` in a source checkout also loads the reaper LaunchAgent (com.emu.reap), which ends sessions at their
-          deadline. This tarball does not do that yet; a release that installs the LaunchAgent is still to come. The macOS VM
-          route also needs `sudo emu vm install` once. See the README, "Installing".
+          emu install copies emu and the binaries beside it into ~/.local/bin (they must stay together: emu finds emu-vm,
+          emu-confirm, emu-keyproxy, emu-mcpgw and the emu-precheck-* helpers beside itself) and loads the reaper
+          LaunchAgent (com.emu.reap), which ends sessions at their deadline. Put ~/.local/bin on your PATH. Run
+          ./emu install --dry-run first to see what it would do. If macOS blocks a binary that a browser downloaded, run
+          xattr -dr com.apple.quarantine on this directory. The macOS VM route also needs `sudo emu vm install` once.
+          See the README, "Installing".
           EOF
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
           (cd dist && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256")

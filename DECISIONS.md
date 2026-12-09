@@ -39,7 +39,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
@@ -5239,11 +5239,26 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the session image already has a release workflow; users on macOS also need the host binaries without
   installing Go and Xcode. A hosted runner is free for a public repo.
 - **Consequence:**
-  - The tarball installs by copying the binaries together into one directory on `PATH`. It does not load the reaper
-    LaunchAgent that `just install` loads; that needs an `emu install` command or a formula, and is not built.
+  - The tarball installs with `emu install` (D-180).
   - The certificate and notarization steps are untested until the secrets exist.
   - Not decided: whether Developer ID signing works with the virtualization entitlement without a provisioning
     profile (believed, not verified).
 - **Rejected:**
   - Building from source in a Homebrew formula: it needs Go, Swift and Xcode on every user's machine.
   - A universal or Intel build: Intel is untested.
+
+### `emu install` copies the binaries and loads the reaper LaunchAgent (#10) {#D-180}
+
+- **Decision:** `emu install [--dry-run]` copies `emu` and the eight binaries beside it from its own directory into
+  `~/.local/bin`, then unloads and loads the `com.emu.reap` LaunchAgent, which runs `~/.local/bin/emu reap` every 10
+  seconds and at load. `just install` builds and then runs `bin/emu install`, so there is one implementation. The
+  agent's plist comes from the same `Job` code as a schedule's, with two options a schedule does not use: run at load,
+  and no Background process type, so launchd does not throttle the reaper. Like a schedule it now carries a PATH (the
+  one `emu install` ran with). It copies `DOCKER_HOST`, `DOCKER_CONTEXT` and the `EMU_*` variables of the shell, except
+  `EMU_TRACE` and `EMU_PPROF`. It refuses on Linux and before changing anything when a binary is missing.
+- **Reason:** a release tarball (D-179) has no justfile, and the reaper is what stops a session whose `emu run` died.
+- **Consequence:** the list of installed files exists in Go and in `just uninstall`; a test keeps the two equal. There is
+  no `emu uninstall`: `just uninstall` is the only way to remove an install, and a tarball user removes the files and
+  the agent by hand.
+- **Rejected:** a second plist writer in the justfile and in Go (they would drift); symlinks into the unpacked tarball
+  (the reaper would depend on a directory the user may delete or that is on a volume launchd cannot read).

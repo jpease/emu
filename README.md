@@ -64,6 +64,10 @@ Two things are shared by the whole machine, so two clones of emu share them:
 - `emu build refresh` works on the shared Docker daemon. It can remove an image another install still uses, which that
   install then rebuilds on its next session.
 
+From a release tarball (macOS, Apple silicon), unpack it and run `./emu install` in the unpacked directory. It does what
+`just install` does after building: it copies the binaries into `~/.local/bin` and loads the reaper LaunchAgent.
+`./emu install --dry-run` shows the plan and changes nothing.
+
 The macOS VM route also needs `sudo emu vm install` once.
 
 ## Quickstart
@@ -74,7 +78,7 @@ emu doctor                                # what each route needs on this machin
 emu build refresh                         # get the container image and the helper images
 ```
 
-`just install` builds `emu`, `emu-keyproxy`, `emu-vm` and `emu-confirm`, copies them into `~/.local/bin` and loads the
+`just install` builds the binaries, then runs `emu install`, which copies them into `~/.local/bin` and loads the
 reaper LaunchAgent. On a new machine run `emu doctor` first. For each route it lists what is missing (Docker with buildx
 and compose, Xcode, srt, vm-pf, the image) and the command that fixes it.
 
@@ -265,7 +269,7 @@ emu didn't install Docker Desktop, `srt`, `dotenvx`, Go, `just` or Xcode, so the
   as global keys in `~/.config/emu/policy.toml` (`emu policy init` writes a starter file). `vm_dir` must be an absolute
   path on APFS that you own, with mode 700, on a volume that keeps ownership. `chmod 700 DIR` fixes the mode. `emu vm
   doctor` names each problem ([docs/apple.md](docs/apple.md)).
-- **A warning that `com.emu.reap` is not loaded, or no longer matches.** Run `just install` in the clone. It loads the
+- **A warning that `com.emu.reap` is not loaded, or no longer matches.** Run `emu install` (or `just install` in the clone). It loads the
   reaper with the Docker and `EMU_*` settings of the shell it runs in. The reaper's log is `~/Library/Logs/emu-reap.log`.
 
 ## Documentation
