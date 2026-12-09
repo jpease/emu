@@ -7,20 +7,32 @@ import? 'private.just'
 # Scripts that run as root on the host or in the macOS VM guest; they stay Bash (system bash 3.2 compatible).
 scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh"
 
+# Signing identity for the macOS binaries. "-" (the default) signs ad hoc. The release workflow sets EMU_SIGN_IDENTITY to
+# a Developer ID Application identity, which also gets the hardened runtime and a secure timestamp.
+sign_id := env("EMU_SIGN_IDENTITY", "-")
+sign_opts := if sign_id == "-" { "" } else { "--options runtime --timestamp" }
+
 default:
     @just --list
+
+# Check the tools, then build every binary (see bins).
+build: preflight bins
 
 # Build bin/emu, bin/emu-keyproxy and bin/emu-mcpgw (the key forwarder and the MCP gateway a macOS VM session runs on
 # the host), bin/emu-taskctl (the MCP front a host agent's tool starts for emu host serve), bin/emu-vm, bin/emu-confirm
 # (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts into a session
 # (#281): one static binary per session platform (linux containers on either architecture, the macOS VM guest), each
-# bound to bin/emu by its SHA-256, which emu checks before it mounts one.
-build: preflight emu-vm emu-confirm
+# bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the pre-checks
+# are built: signing it later would change that hash.
+# Build all the binaries without the tool check (the release workflow runs this).
+bins: emu-vm emu-confirm
     go build -o bin/emu ./cmd/emu
+    [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
     go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-keyproxy ./cmd/emu-keyproxy
     go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-mcpgw ./cmd/emu-mcpgw
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
     for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$(shasum -a 256 bin/emu | cut -d' ' -f1)" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done
+    [ "{{sign_id}}" = "-" ] || for f in emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-darwin-arm64; do codesign -f -s "{{sign_id}}" {{sign_opts}} "bin/$f"; done
 
 # Check go, just, Swift/Xcode, docker and ~/.local/bin on PATH, and say what is missing, before anything compiles.
 # `build` (so `install`) runs it first.
@@ -30,22 +42,22 @@ preflight:
 # Same check as preflight, under the name a new user looks for.
 doctor: preflight
 
-# Build bin/emu-vm (the VM tool in vm/), signed ad hoc with the virtualization entitlement. It is signed under a
-# temporary name and renamed into place, so a running emu-vm keeps its binary.
+# Build bin/emu-vm (the VM tool in vm/), signed with the virtualization entitlement (ad hoc unless EMU_SIGN_IDENTITY is
+# set). It is signed under a temporary name and renamed into place, so a running emu-vm keeps its binary.
 emu-vm:
     swift build --package-path vm -c release
     mkdir -p bin
     cp "$(swift build --package-path vm -c release --show-bin-path)/emu-vm" bin/emu-vm.new
-    codesign -f -s - -i emu-vm --entitlements vm/emu-vm.entitlements bin/emu-vm.new
+    codesign -f -s "{{sign_id}}" {{sign_opts}} -i emu-vm --entitlements vm/emu-vm.entitlements bin/emu-vm.new
     mv -f bin/emu-vm.new bin/emu-vm
 
-# Build bin/emu-confirm (emu land's confirmation window, in vm/), signed ad hoc under its own identifier; it needs no
-# entitlement. Signed under a temporary name and renamed into place, as emu-vm is.
+# Build bin/emu-confirm (emu land's confirmation window, in vm/), signed under its own identifier (ad hoc unless
+# EMU_SIGN_IDENTITY is set); it needs no entitlement. Signed under a temporary name and renamed into place, as emu-vm is.
 emu-confirm:
     swift build --package-path vm -c release --product emu-confirm
     mkdir -p bin
     cp "$(swift build --package-path vm -c release --show-bin-path)/emu-confirm" bin/emu-confirm.new
-    codesign -f -s - -i emu-confirm bin/emu-confirm.new
+    codesign -f -s "{{sign_id}}" {{sign_opts}} -i emu-confirm bin/emu-confirm.new
     mv -f bin/emu-confirm.new bin/emu-confirm
 
 # Print bin/emu-vm's signature and entitlements; fails when it lacks com.apple.security.virtualization.

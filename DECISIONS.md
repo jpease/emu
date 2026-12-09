@@ -39,7 +39,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
@@ -1041,10 +1041,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Reason:** Owner decision. The signing identity and the tap repository are not chosen yet (see D-033).
 - **Consequence:** Releases are built from source with `just build` and `just install`. `emu vm doctor` checks the
   installed `vm-pf` against the binary's copy (#25).
-  - Before the repo goes public:
-    - enable GitHub private vulnerability reporting (SECURITY.md already points reporters to it);
-    - close the security issues of epic #183, which describe unfixed weaknesses in detail, or move what remains to
-      private security advisories.
+  - The repo is public. Private vulnerability reporting is on, and no open issue describes an unfixed weakness.
+- **Amended (D-179):** a release also attaches a macOS tarball, ad hoc signed until the Developer ID secrets exist.
+  Developer ID signing and notarization are written but have not run. The Homebrew tap is not started.
 
 ### Backup: push unpushed branches, keep the Time Machine exclusion (#13) {#D-041}
 
@@ -5222,3 +5221,29 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Making the readers skip sparse entries: the guard is there against a tar that expands hugely.
   - Glob patterns for the key: a literal directory means the same thing to the guest's tar and to the validation.
   - A user switch for the built-in list.
+
+### A release attaches a macOS arm64 tarball with a checksum and an attestation (#7) {#D-179}
+
+- **Decision:** pushing a `v*` tag runs `.github/workflows/release-binaries.yml` on a hosted arm64 macOS runner. It
+  runs `just bins`, packs `emu`, `emu-vm`, `emu-confirm`, `emu-keyproxy`, `emu-mcpgw`, `emu-taskctl` and the three
+  `emu-precheck-*` helpers with LICENSE, README and an `INSTALL.txt` into `emu_VERSION_darwin_arm64.tar.gz`, and
+  attaches it with a SHA-256 file and a build provenance attestation to the GitHub release (created if missing).
+  - **Signing:** the justfile signs with `EMU_SIGN_IDENTITY`, ad hoc (`-`) when unset. With a Developer ID identity it
+    adds the hardened runtime and a secure timestamp, and `emu-vm` keeps its virtualization entitlement. The workflow
+    imports the certificate and notarizes the binaries only when its secrets (`DEVELOPER_ID_CERT_P12_BASE64`,
+    `DEVELOPER_ID_CERT_PASSWORD`, `NOTARY_KEY_BASE64`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`) exist.
+  - **Order:** `bin/emu` is signed before the pre-check helpers are built, because each helper embeds the SHA-256 of
+    `bin/emu` and emu checks it before mounting one.
+  - **Testing:** a pull request that touches the workflow, the justfile or `vm/` builds the tarball without publishing
+    it.
+- **Reason:** the session image already has a release workflow; users on macOS also need the host binaries without
+  installing Go and Xcode. A hosted runner is free for a public repo.
+- **Consequence:**
+  - The tarball installs by copying the binaries together into one directory on `PATH`. It does not load the reaper
+    LaunchAgent that `just install` loads; that needs an `emu install` command or a formula, and is not built.
+  - The certificate and notarization steps are untested until the secrets exist.
+  - Not decided: whether Developer ID signing works with the virtualization entitlement without a provisioning
+    profile (believed, not verified).
+- **Rejected:**
+  - Building from source in a Homebrew formula: it needs Go, Swift and Xcode on every user's machine.
+  - A universal or Intel build: Intel is untested.
