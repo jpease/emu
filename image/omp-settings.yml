@@ -1,0 +1,123 @@
+# omp's settings overlay in every omp session (PI_CONFIG_FILES, internal/tool/tool.go): read by omp 19.3.0 on top of
+# the repo's own settings, never written. The session reaches only the hosts of the providers emu configures for it
+# (Anthropic and the ChatGPT login, both through the key forwarder), so the checks and catalog fetches below would only
+# be refused by the proxy (#180: registry.npmjs.org and the model catalogs of unused providers in `emu denied`).
+startup:
+  checkUpdate: false # the npm registry check at startup
+update:
+  auto: false
+marketplace:
+  autoUpdate: "off" # the plugin update check
+# Every provider omp 19.3.0 knows (pi-catalog compat/rules/providers and its models.dev catalog descriptors) except
+# anthropic and openai-codex: a disabled provider runs no model discovery, keyless or catalog. Regenerate on an omp pin
+# bump (docs/reference.md, Updating pins).
+disabledProviders:
+  - abliteration
+  - aiand
+  - aimlapi
+  - alibaba-coding-plan
+  - alibaba-token-plan
+  - amazon-bedrock
+  - antigravity-cli
+  - apple
+  - arkanecloud
+  - azure
+  - baseten
+  - bedrock-mantle
+  - bifrost
+  - cerebras
+  - charm-hyper
+  - chutes
+  - cline-pass
+  - cloudflare-ai-gateway
+  - cloudflare-workers-ai
+  - commandcode
+  - coralbricks
+  - coreweave
+  - cursor
+  - deepinfra
+  - deepseek
+  - devin
+  - factory-droid
+  - firepass
+  - fireworks
+  - github-copilot
+  - gitlab-duo
+  - gitlab-duo-agent
+  - gmi-cloud
+  - google
+  - google-vertex
+  - groq
+  - helmcode
+  - huggingface
+  - inception
+  - kilo
+  - kimi-code
+  - kimi-code-global
+  - kiro
+  - liquid
+  - litellm
+  - llama.cpp
+  - lm-studio
+  - local
+  - meta
+  - minimax
+  - minimax-cn
+  - minimax-cn-coding-plan
+  - minimax-code
+  - minimax-code-cn
+  - minimax-coding-plan
+  - mistral
+  - modal
+  - modular
+  - moonshot
+  - moonshotai
+  - muse-code
+  - nace
+  - nano-gpt
+  - nanogpt
+  - novita
+  - nvidia
+  - ollama
+  - ollama-cloud
+  - openai
+  - opencode
+  - opencode-go
+  - opencode-zen
+  - openrouter
+  - otari
+  - qianfan
+  - qwen-portal
+  - refuseless
+  - sakana
+  - sambanova
+  - scaleway
+  - siliconflow
+  - siliconflow-cn
+  - singularityapi-dev
+  - singularityapi-tech
+  - snowflake
+  - stepfun
+  - synthetic
+  - together
+  - togetherai
+  - typesafe
+  - umans
+  - umans-ai
+  - venice
+  - vercel-ai-gateway
+  - vllm
+  - wafer-serverless
+  - wandb
+  - web
+  - xai
+  - xai-oauth
+  - xiaomi
+  - xiaomi-token-plan-ams
+  - xiaomi-token-plan-cn
+  - xiaomi-token-plan-sgp
+  - yolo-auto
+  - zai
+  - zenmux
+  - zhipu-coding-plan
+  - zhipuai-coding-plan

@@ -1,0 +1,160 @@
+package sys
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]Size{
+		"8g": 8 * GiB, "10G": 10 * GiB, "6144m": 6144 * MiB, "512M": 512 * MiB, "512": 512 * MiB, "2t": 2 * TiB, "1T": TiB,
+	} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "g", "0", "0g", "-1g", "+1g", "1.5g", "8gb", "8k", " 8g", "99999999t"} {
+		if got, err := ParseSize(bad); err == nil {
+			t.Errorf("ParseSize(%q) = %d, want an error", bad, got)
+		}
+	}
+}
+
+func TestSizeString(t *testing.T) {
+	for z, want := range map[Size]string{10 * GiB: "10g", 1536 * MiB: "1536m", 9871*MiB + 5: "9871m", 0: "0g"} {
+		if got := z.String(); got != want {
+			t.Errorf("Size(%d).String() = %q, want %q", z, got, want)
+		}
+	}
+}
+
+func TestSizeShort(t *testing.T) {
+	for z, want := range map[Size]string{
+		0:            "0k",
+		1:            "1k",
+		3368:         "4k",
+		1024:         "1k",
+		1025:         "2k",
+		MiB - 1:      "1024k",
+		MiB:          "1m",
+		9871*MiB + 5: "9871m",
+		10 * GiB:     "10g",
+		1536 * MiB:   "1536m",
+	} {
+		if got := z.Short(); got != want {
+			t.Errorf("Size(%d).Short() = %q, want %q", z, got, want)
+		}
+	}
+}
+
+func fixedFree(z Size, err error) func() (Size, error) {
+	return func() (Size, error) { return z, err }
+}
+
+func TestDiskProbeCheck(t *testing.T) {
+	floor := 10 * GiB
+	cases := []struct {
+		name string
+		free func() (Size, error)
+		ok   bool
+	}{
+		{"above", fixedFree(11*GiB, nil), true},
+		{"at the floor", fixedFree(floor, nil), true},
+		{"below", fixedFree(floor-1, nil), false},
+		{"probe fails", fixedFree(0, errors.New("no proxy")), false},
+	}
+	for _, c := range cases {
+		err := DiskProbe{Where: "disk", Free: c.free}.Check(floor)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: check = %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+// A reading below the floor is low; a failed reading is skipped, not low, until the bound.
+func TestFloorWatchLow(t *testing.T) {
+	type reading struct {
+		z   Size
+		err error
+	}
+	seq := []reading{{20 * GiB, nil}, {0, errors.New("proxy restarting")}, {11 * GiB, nil}, {9 * GiB, nil}}
+	i := 0
+	w := FloorWatch{Probe: DiskProbe{Where: "disk", Free: func() (Size, error) {
+		r := seq[i]
+		i++
+		return r.z, r.err
+	}}, Floor: 10 * GiB}
+	var low []bool
+	for range seq {
+		_, l := w.Low()
+		low = append(low, l)
+	}
+	if want := []bool{false, false, false, true}; !slices.Equal(low, want) {
+		t.Errorf("Low = %v, want %v", low, want)
+	}
+}
+
+// Failed readings are skipped for UnmeasuredBound, then count as a breach until a reading succeeds.
+func TestFloorWatchEscalatesAfterRepeatedFailures(t *testing.T) {
+	now := time.Unix(1000, 0)
+	err := errors.New("proxy down")
+	w := FloorWatch{Probe: DiskProbe{Where: "disk", Free: func() (Size, error) {
+		if err != nil {
+			return 0, err
+		}
+		return 20 * GiB, nil
+	}}, Floor: 10 * GiB, Now: func() time.Time { return now }}
+	if _, low := w.Low(); low {
+		t.Fatal("first failure is a breach")
+	}
+	now = now.Add(UnmeasuredBound - time.Second)
+	if _, low := w.Low(); low {
+		t.Fatal("failure before the bound is a breach")
+	}
+	now = now.Add(time.Second)
+	if _, low := w.Low(); !low {
+		t.Fatal("failures for the bound are not a breach")
+	}
+	if got, want := w.Reason(0), "free space unmeasured for 30s"; got != want {
+		t.Errorf("Reason = %q, want %q", got, want)
+	}
+	err = nil
+	if _, low := w.Low(); low {
+		t.Error("a good reading is still a breach")
+	}
+	err = errors.New("again")
+	if _, low := w.Low(); low {
+		t.Error("the run of failures was not reset by the good reading")
+	}
+}
+
+func TestImportBudget(t *testing.T) {
+	cases := []struct{ tmp, repo, want Size }{
+		{50 * GiB, 50 * GiB, 20 * GiB},
+		{100 * GiB, 30 * GiB, 10 * GiB}, // the fuller volume bounds it
+		{10 * GiB, 100 * GiB, 0},
+		{5 * GiB, 100 * GiB, -5 * GiB / 2},
+	}
+	for _, c := range cases {
+		if got := ImportBudget(c.tmp, c.repo, 10*GiB); got != c.want {
+			t.Errorf("importBudget(%s, %s) = %d, want %d", c.tmp, c.repo, got, c.want)
+		}
+	}
+}
+
+func TestCappedWriter(t *testing.T) {
+	var b bytes.Buffer
+	w := &CappedWriter{W: &b, Left: 5}
+	if n, err := w.Write([]byte("abc")); n != 3 || err != nil || w.Over {
+		t.Fatalf("write within the cap = %d, %v, over=%v", n, err, w.Over)
+	}
+	if n, err := w.Write([]byte("def")); n != 0 || err == nil || !w.Over {
+		t.Errorf("write past the cap = %d, %v, over=%v; want an error", n, err, w.Over)
+	}
+	if b.String() != "abc" {
+		t.Errorf("wrote %q past the cap", b.String())
+	}
+}

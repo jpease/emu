@@ -1,0 +1,4 @@
+# A dev session's git attributes (core.attributesFile, set by driver.RegistryEnv): uv writes the registry proxy's URLs
+# into uv.lock, as it has no mirror setting, and the emu-registry clean filter maps them back to PyPI's on `git add`,
+# so a commit never holds the session's proxy (#243).
+uv.lock filter=emu-registry

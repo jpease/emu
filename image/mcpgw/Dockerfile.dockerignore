@@ -1,0 +1,6 @@
+*
+!cmd/emu-mcpgw/
+!internal/keyproxy/
+!internal/mcpgw/
+!internal/sys/
+**/*_test.go

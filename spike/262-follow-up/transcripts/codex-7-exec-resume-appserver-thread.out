@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a23849-2562-7231-ba13-d53ae578e77a"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"KIWI-262"}}
+{"type":"turn.completed","usage":{"input_tokens":50935,"cached_input_tokens":44160,"cache_write_input_tokens":0,"output_tokens":22,"reasoning_output_tokens":0}}

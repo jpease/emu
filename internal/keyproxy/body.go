@@ -1,0 +1,597 @@
+package keyproxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// maxBody bounds the request body the forwarder reads and checks; a larger one is refused with 413. 32 MiB is
+// Anthropic's documented request limit, the smallest of the three providers'.
+const maxBody = 32 << 20
+
+// maxDepth bounds how deeply a body may nest; the CLIs' requests stay far below it.
+const maxDepth = 256
+
+// maxKept is how much of a string value the checks keep: they compare type names and look at URL prefixes, so a
+// long string (an image's base64, a file's text) is cut, and a checked body holds little more than the bytes read.
+const maxKept = 256
+
+// object is a JSON object with its keys in order, so the checks see every key the client sent. Values are *object,
+// []any, string (cut to maxKept bytes), json.Number, bool or nil.
+type object struct {
+	keys []string
+	vals []any
+}
+
+// parseBody parses a request body that must be one JSON object in UTF-8. An object with the same key twice is
+// refused: providers differ in which copy they read.
+func parseBody(b []byte) (*object, error) {
+	if !utf8.Valid(b) {
+		return nil, errors.New("the body is not UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("the body is not JSON: %w", err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, errors.New("the body is not a JSON object")
+	}
+	o, err := parseObject(dec, 1)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("the body holds more than one JSON value")
+	}
+	return o, nil
+}
+
+func parseValue(dec *json.Decoder, tok json.Token, depth int) (any, error) {
+	switch t := tok.(type) {
+	case json.Delim:
+		if depth >= maxDepth {
+			return nil, fmt.Errorf("the body nests deeper than %d levels", maxDepth)
+		}
+		if t == '{' {
+			return parseObject(dec, depth+1)
+		}
+		if t == '[' {
+			return parseArray(dec, depth+1)
+		}
+		return nil, fmt.Errorf("the body is not JSON: unexpected %v", t)
+	case string:
+		if len(t) > maxKept {
+			return strings.Clone(t[:maxKept]), nil
+		}
+		return t, nil
+	}
+	return tok, nil
+}
+
+func parseObject(dec *json.Decoder, depth int) (*object, error) {
+	o := &object{}
+	seen := map[string]bool{}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("the body is not JSON: %w", err)
+		}
+		if d, ok := tok.(json.Delim); ok && d == '}' {
+			return o, nil
+		}
+		k, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("the body is not JSON: an object key is not a string")
+		}
+		if seen[k] {
+			return nil, fmt.Errorf("the key %s appears twice in one object", quote(k))
+		}
+		seen[k] = true
+		if tok, err = dec.Token(); err != nil {
+			return nil, fmt.Errorf("the body is not JSON: %w", err)
+		}
+		v, err := parseValue(dec, tok, depth)
+		if err != nil {
+			return nil, err
+		}
+		o.keys, o.vals = append(o.keys, k), append(o.vals, v)
+	}
+}
+
+func parseArray(dec *json.Decoder, depth int) ([]any, error) {
+	a := []any{}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("the body is not JSON: %w", err)
+		}
+		if d, ok := tok.(json.Delim); ok && d == ']' {
+			return a, nil
+		}
+		v, err := parseValue(dec, tok, depth)
+		if err != nil {
+			return nil, err
+		}
+		a = append(a, v)
+	}
+}
+
+// quote is s for a refusal message: quoted, and cut to 64 bytes.
+func quote(s string) string {
+	if len(s) > 64 {
+		s = s[:64] + "..."
+	}
+	return strconv.Quote(s)
+}
+
+// sameName reports whether a provider could read key as the field name: Go's encoding/json matches names
+// case-insensitively (with Unicode simple folding, so "ſ" is "s"), and Google's JSON mapping takes a field's
+// snake_case and lowerCamelCase names alike. Ignoring case and underscores covers both.
+func sameName(key, name string) bool {
+	return strings.EqualFold(strings.ReplaceAll(key, "_", ""), strings.ReplaceAll(name, "_", ""))
+}
+
+// checker applies one provider's body policy and keeps the first refusal.
+type checker struct {
+	tools toolSet
+	why   string
+}
+
+func (c *checker) refuse(format string, a ...any) {
+	if c.why == "" {
+		c.why = fmt.Sprintf(format, a...)
+	}
+}
+
+// field is o's value under name, matched as sameName does, and whether o has it. Two keys that both match are
+// refused: which one the provider reads is not known.
+func (c *checker) field(o *object, name string) (any, bool) {
+	if o == nil {
+		return nil, false
+	}
+	var v any
+	found := false
+	for i, k := range o.keys {
+		if !sameName(k, name) {
+			continue
+		}
+		if found {
+			c.refuse("the field %s is sent under more than one spelling", quote(name))
+			return nil, true
+		}
+		v, found = o.vals[i], true
+	}
+	return v, found
+}
+
+// get is o's value under name, nil when absent.
+func (c *checker) get(o *object, name string) any {
+	v, _ := c.field(o, name)
+	return v
+}
+
+// has reports whether o has name with a value other than null.
+func (c *checker) has(o *object, name string) bool {
+	v, ok := c.field(o, name)
+	return ok && v != nil
+}
+
+// set reports whether o has name with a value other than null or false.
+func (c *checker) set(o *object, name string) bool {
+	v, ok := c.field(o, name)
+	return ok && v != nil && v != false
+}
+
+func obj(v any) *object {
+	o, _ := v.(*object)
+	return o
+}
+
+// kind is the JSON type of a parsed value.
+func kind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case *object:
+		return "object"
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	}
+	return "number"
+}
+
+// unexpected refuses a walked field that holds a JSON type the check does not read there. Skipping it would pass
+// whatever it holds unchecked, and a provider may still read it (Google's JSON mapping may take one object where a
+// list is expected), so the body is not forwarded.
+func (c *checker) unexpected(name string, v any) {
+	c.refuse("the field %s is a JSON %s, a shape the forwarder does not check there", quote(name), kind(v))
+}
+
+// shape is what a walked field may hold besides null and an array of objects.
+type shape uint8
+
+const (
+	orText   shape = 1 << iota // a string, which names nothing the check looks for
+	orObject                   // one object, checked as a list of one
+)
+
+// objects yields the objects a walked field holds: each element of its array, or the one object orObject admits.
+// Null and the string orText admits yield none; any other value, or an array element that is not an object, is
+// refused.
+func (c *checker) objects(name string, v any, s shape) iter.Seq[*object] {
+	return func(yield func(*object) bool) {
+		switch v := v.(type) {
+		case nil:
+		case []any:
+			for _, e := range v {
+				o, ok := e.(*object)
+				if !ok {
+					c.refuse("an element of %s is a JSON %s, a shape the forwarder does not check there", quote(name), kind(e))
+					return
+				}
+				if !yield(o) {
+					return
+				}
+			}
+		case string:
+			if s&orText == 0 {
+				c.unexpected(name, v)
+			}
+		case *object:
+			if s&orObject == 0 {
+				c.unexpected(name, v)
+				return
+			}
+			yield(v)
+		default:
+			c.unexpected(name, v)
+		}
+	}
+}
+
+// object is the object a walked field holds; nil for null, and nil and refused for any other value.
+func (c *checker) object(name string, v any) *object {
+	o, ok := v.(*object)
+	if !ok && v != nil {
+		c.unexpected(name, v)
+	}
+	return o
+}
+
+// providerTool refuses a provider-side tool the forwarder's policy does not allow.
+func (c *checker) providerTool(t ProviderTool, typ string) {
+	if !c.tools.has(t) {
+		c.refuse("the provider-side tool %s (%s) is not forwarded", t, quote(typ))
+	}
+}
+
+// toolType is a tool entry's type: "" with ok when it has none, not ok (and refused) when it is not a string.
+func (c *checker) toolType(o *object) (string, bool) {
+	v, has := c.field(o, "type")
+	if !has {
+		return "", true
+	}
+	s, ok := v.(string)
+	if !ok {
+		c.refuse("a tool's type is not a string")
+	}
+	return s, ok
+}
+
+// Anthropic tool types: the client runs the custom tools and the Anthropic-defined client tools; tool search runs at
+// Anthropic over the request's own tool definitions and reaches nothing else.
+var (
+	anthropicClientTools   = []string{"bash_", "text_editor_", "computer_", "memory_", "tool_search_tool_"}
+	anthropicProviderTools = map[string]ProviderTool{"web_search_": WebSearch, "web_fetch_": WebFetch, "code_execution_": CodeExecution}
+)
+
+// checkAnthropic is the Messages API policy (messages and count_tokens).
+func checkAnthropic(c *checker, req *object) {
+	c.anthropicScope(req)
+	for m := range c.objects("messages", c.get(req, "messages"), 0) {
+		c.anthropicScope(m)
+		c.anthropicBlocks("content", c.get(m, "content"), orText|orObject)
+	}
+	c.anthropicBlocks("system", c.get(req, "system"), orText)
+}
+
+// anthropicScope checks the fields that declare tools, remote MCP servers or a container, on the request and, as a
+// message (a mid-conversation system message among them) may carry them too, on each message.
+func (c *checker) anthropicScope(o *object) {
+	if v, ok := c.field(o, "mcp_servers"); ok && v != nil {
+		c.refuse("remote MCP servers (mcp_servers) are not forwarded")
+	}
+	if v, ok := c.field(o, "container"); ok && v != nil {
+		c.refuse("a provider-side container (container) is not forwarded")
+	}
+	for t := range c.objects("tools", c.get(o, "tools"), 0) {
+		c.anthropicTool(t)
+	}
+}
+
+func (c *checker) anthropicTool(o *object) {
+	typ, ok := c.toolType(o)
+	if !ok || typ == "" || typ == "custom" {
+		return
+	}
+	for _, p := range anthropicClientTools {
+		if strings.HasPrefix(typ, p) {
+			return
+		}
+	}
+	for p, t := range anthropicProviderTools {
+		if strings.HasPrefix(typ, p) {
+			c.providerTool(t, typ)
+			return
+		}
+	}
+	c.refuse("the tool type %s is not forwarded", quote(typ))
+}
+
+// anthropicBlocks checks content blocks, and the blocks nested in tool results and documents, for a source the
+// provider would fetch or a stored file. A block's content may be one object: a server tool's result (tool search's,
+// web fetch's) holds one.
+func (c *checker) anthropicBlocks(name string, v any, s shape) {
+	for o := range c.objects(name, v, s) {
+		typ, _ := c.get(o, "type").(string)
+		if typ == "container_upload" || c.set(o, "file_id") {
+			c.refuse("content that names a stored file is not forwarded")
+		}
+		switch src := c.get(o, "source").(type) {
+		case nil, string: // a search result's source is a string naming where its text came from
+		case *object:
+			styp, _ := c.get(src, "type").(string)
+			if styp == "url" || styp == "file" || c.set(src, "url") || c.set(src, "file_id") {
+				c.refuse("content whose source is a URL or a stored file is not forwarded")
+			}
+			c.anthropicBlocks("content", c.get(src, "content"), orText)
+		default:
+			c.unexpected("source", src)
+		}
+		c.anthropicBlocks("content", c.get(o, "content"), orText|orObject)
+	}
+}
+
+// OpenAI tool types the client runs: function and custom tools, codex's shell and patch tools, and namespaces of them.
+// tool_search runs at OpenAI over the request's own tool definitions and reaches nothing else.
+var openAIClientTools = []string{"function", "custom", "local_shell", "apply_patch", "tool_search"}
+
+// checkOpenAI is the Responses API policy on api.openai.com, which stores a response unless the request sets store to
+// false; a request must set it.
+func checkOpenAI(c *checker, req *object) {
+	checkResponses(c, req)
+	if v, _ := c.field(req, "store"); v != false {
+		c.refuse("a response the provider stores is not forwarded: the request must set store to false")
+	}
+}
+
+// checkChatGPT is the Responses API policy on the Codex backend of a ChatGPT login, which refuses to store a
+// response itself; a request may leave store out.
+func checkChatGPT(c *checker, req *object) {
+	checkResponses(c, req)
+	if c.set(req, "store") {
+		c.refuse("a response the provider stores (store) is not forwarded")
+	}
+}
+
+// checkResponses is the policy both Responses routes share.
+func checkResponses(c *checker, req *object) {
+	for _, name := range []string{"previous_response_id", "conversation", "prompt"} {
+		if v, ok := c.field(req, name); ok && v != nil {
+			c.refuse("a stored object (%s) is not forwarded", name)
+		}
+	}
+	if c.set(req, "background") {
+		c.refuse("a background response (background) is not forwarded")
+	}
+	c.openAITools(c.get(req, "tools"))
+	c.openAIInput(c.get(req, "input"))
+}
+
+func (c *checker) openAITools(v any) {
+	for o := range c.objects("tools", v, 0) {
+		typ, ok := c.toolType(o)
+		switch {
+		case !ok:
+		case slices.Contains(openAIClientTools, typ):
+		case typ == "namespace":
+			c.openAITools(c.get(o, "tools"))
+		case typ == "shell":
+			// The shell tool runs on the client unless it names a provider-hosted environment.
+			if env, has := c.field(o, "environment"); has && env != nil {
+				if et, _ := c.get(obj(env), "type").(string); et != "local" {
+					c.refuse("a provider-hosted shell environment is not forwarded")
+				}
+			}
+		case typ == "web_search" || strings.HasPrefix(typ, "web_search_"):
+			c.providerTool(WebSearch, typ)
+		case typ == "code_interpreter":
+			c.providerTool(CodeExecution, typ)
+			c.codeInterpreterContainer(c.get(o, "container"))
+		default:
+			c.refuse("the tool type %s is not forwarded", quote(typ))
+		}
+	}
+}
+
+// codeInterpreterContainer checks a code_interpreter tool's container: only a new one the provider makes for the
+// request ({"type": "auto"}) given no stored files passes. A string names a stored container; any other value is a
+// shape the check does not read.
+func (c *checker) codeInterpreterContainer(v any) {
+	switch v := v.(type) {
+	case nil:
+	case string:
+		c.refuse("a stored container (code_interpreter.container) is not forwarded")
+	case *object:
+		if typ, _ := c.get(v, "type").(string); typ != "auto" {
+			c.refuse("a code_interpreter container other than a new one (type auto) is not forwarded")
+		}
+		if ids, ok := c.field(v, "file_ids"); ok && ids != nil {
+			if a, isList := ids.([]any); !isList || len(a) > 0 {
+				c.refuse("a code_interpreter container given stored files (file_ids) is not forwarded")
+			}
+		}
+	default:
+		c.unexpected("container", v)
+	}
+}
+
+// openAIInput checks the input items, and every object under them whatever its type, for references to stored items,
+// stored files and remote URLs. Walking every object, rather than the fields of the item and part types known today,
+// keeps a new shape (a computer_call_output's one-object output) from hiding them.
+func (c *checker) openAIInput(v any) {
+	for it := range c.objects("input", v, orText) {
+		// An item with an id and nothing that makes it a message or another item may be read as a reference to the
+		// stored item with that id.
+		if c.has(it, "id") && !c.has(it, "type") && !c.has(it, "role") {
+			c.refuse("an input item that names a stored item by its id alone is not forwarded")
+		}
+		c.openAIObject(it, false)
+	}
+}
+
+func (c *checker) openAIValue(v any) {
+	switch v := v.(type) {
+	case *object:
+		c.openAIObject(v, false)
+	case []any:
+		for _, e := range v {
+			c.openAIValue(e)
+		}
+	}
+}
+
+// openAIObject checks one object under the input and walks its values. The tools it declares, whatever the item's
+// type, are checked as the top-level tools are (the Responses Lite request shape, x-openai-internal-codex-responses-lite,
+// carries the request's tools in an additional_tools item) and not walked: a function tool's parameter schema may name
+// any property. shellAction is set when o is a local_shell_call's action, whose env is checked by shellEnv rather than
+// walked.
+func (c *checker) openAIObject(o *object, shellAction bool) {
+	typ, _ := c.get(o, "type").(string)
+	if typ == "item_reference" {
+		c.refuse("a reference to a stored item (item_reference) is not forwarded")
+	}
+	c.openAITools(c.get(o, "tools"))
+	if c.set(o, "file_id") {
+		c.refuse("input that names a stored file (file_id) is not forwarded")
+	}
+	if c.set(o, "file_url") {
+		c.refuse("input that names a remote file (file_url) is not forwarded")
+	}
+	if u, ok := c.field(o, "image_url"); ok && u != nil {
+		if s, _ := u.(string); !strings.HasPrefix(s, "data:") {
+			c.refuse("an image given by URL rather than inline data is not forwarded")
+		}
+	}
+	// A message's content is text or a list of parts; a tool's output is text, a list of parts, or one part. Only their
+	// shape is checked here: the walk below checks the parts.
+	for range c.objects("content", c.get(o, "content"), orText) {
+	}
+	for range c.objects("output", c.get(o, "output"), orText|orObject) {
+	}
+	c.openAIWalk(o, typ == "local_shell_call", shellAction)
+}
+
+// openAIWalk walks o's values other than its tools. A local_shell_call's action is checked as an object under the
+// input with its env left to shellEnv.
+func (c *checker) openAIWalk(o *object, shellCall, shellAction bool) {
+	for i, k := range o.keys {
+		switch {
+		case sameName(k, "tools"):
+		case shellAction && sameName(k, "env"):
+			c.shellEnv(o.vals[i])
+		case shellCall && sameName(k, "action"):
+			if a, ok := o.vals[i].(*object); ok {
+				c.openAIObject(a, true)
+			} else {
+				c.openAIValue(o.vals[i])
+			}
+		default:
+			c.openAIValue(o.vals[i])
+		}
+	}
+}
+
+// shellEnv checks a local_shell_call action's env: a map from the names of the variables the client sets for the
+// command to their values. Its keys are variable names, not fields, so one named FILE_ID or IMAGE_URL names no stored
+// file or remote image; its values must be strings, so no object the walk would check can sit under it.
+func (c *checker) shellEnv(v any) {
+	switch v := v.(type) {
+	case nil:
+	case *object:
+		for i, val := range v.vals {
+			if _, ok := val.(string); !ok {
+				c.refuse("the variable %s of a local_shell_call env is a JSON %s, not a string", quote(v.keys[i]), kind(val))
+				return
+			}
+		}
+	default:
+		c.unexpected("env", v)
+	}
+}
+
+// Gemini tools, by field: function declarations are the client's own; the rest run at Google.
+var geminiProviderTools = map[string]ProviderTool{
+	"googleSearch": WebSearch, "googleSearchRetrieval": WebSearch, "urlContext": WebFetch, "codeExecution": CodeExecution,
+}
+
+// checkGemini is the generateContent policy; a countTokens body may wrap a whole generateContent request.
+func checkGemini(c *checker, req *object) {
+	if v, ok := c.field(req, "cachedContent"); ok && v != nil {
+		c.refuse("stored cached content (cachedContent) is not forwarded")
+	}
+	for t := range c.objects("tools", c.get(req, "tools"), 0) {
+		for _, k := range t.keys {
+			c.geminiTool(k)
+		}
+	}
+	for m := range c.objects("contents", c.get(req, "contents"), 0) {
+		c.geminiParts(c.get(m, "parts"))
+	}
+	if s := c.object("systemInstruction", c.get(req, "systemInstruction")); s != nil {
+		c.geminiParts(c.get(s, "parts"))
+	}
+	if g := c.object("generateContentRequest", c.get(req, "generateContentRequest")); g != nil {
+		checkGemini(c, g)
+	}
+}
+
+func (c *checker) geminiTool(k string) {
+	if sameName(k, "functionDeclarations") {
+		return
+	}
+	for name, t := range geminiProviderTools {
+		if sameName(k, name) {
+			c.providerTool(t, k)
+			return
+		}
+	}
+	c.refuse("the Gemini tool %s is not forwarded", quote(k))
+}
+
+// geminiParts checks the parts of a content, its function responses' among them. The captured CLIs send every list
+// as an array; one object in its place, which Google's JSON mapping may read as a list of one, is refused.
+func (c *checker) geminiParts(v any) {
+	for o := range c.objects("parts", v, 0) {
+		if v, ok := c.field(o, "fileData"); ok && v != nil {
+			c.refuse("a part that names a stored or remote file (fileData) is not forwarded")
+		}
+		if fr := c.object("functionResponse", c.get(o, "functionResponse")); fr != nil {
+			c.geminiParts(c.get(fr, "parts"))
+		}
+	}
+}

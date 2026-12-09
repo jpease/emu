@@ -1,0 +1,21 @@
+title = "emu gitleaks config"
+
+[extend]
+useDefault = true
+
+# Every entry below was read and is a test fixture, a public value or a false positive; none is a credential.
+[allowlist]
+description = "reviewed fixtures and public values"
+regexes = [
+  '''AKIAQWERTYUIOPASDFGH''',                          # keyboard-mash AWS key id, secretscan test input
+  '''AKIAZXCVBNMASDFGHJKL''',                          # likewise
+  '''dGhlIHNhbXBsZSBub25jZQ==''',                      # RFC 6455's sample Sec-WebSocket-Key
+  '''0199f0a2-7c3e-7d41-9b2a-5e8c1d4f6a70''',          # a prompt_cache_key in an early codex.json fixture (history only)
+  '''0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76''',                  # SHA-256 of the public PostgreSQL apt key
+  '''sk-oa=with=equals''',                             # asb parsing test for values containing "="
+  '''sk-held-0123456789abcdef''',                      # keyproxy test key
+  '''tok-(3f2a9c51-secret|SECRET-abc123)''',           # mcprun and mcpgw test tokens
+]
+paths = [
+  '''internal/driver/docker/image\.go''',              # a list of Go package paths, not a key
+]

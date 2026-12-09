@@ -1,0 +1,140 @@
+package driver
+
+import (
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/guide"
+	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// StdoutOr is the writer for the tool's standard output: o.Stdout, or def (emu's own stdout) when it is nil.
+func (o *RunOptions) StdoutOr(def io.Writer) io.Writer {
+	if o.Stdout == nil {
+		return def
+	}
+	return o.Stdout
+}
+
+// MemOr is the --mem cap, or def when the flag was not given.
+func (o *RunOptions) MemOr(def sys.Mem) sys.Mem {
+	if o.Mem == nil {
+		return def
+	}
+	return *o.Mem
+}
+
+// ShmOr is the --shm size, or def when the flag was not given.
+func (o *RunOptions) ShmOr(def sys.Mem) sys.Mem {
+	if o.Shm == nil {
+		return def
+	}
+	return *o.Shm
+}
+
+// reservedEnv are the variables a container session sets itself. The EMU_ prefix is reserved as a whole.
+var reservedEnv = []string{"TERM", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
+	"all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "CARGO_BUILD_JOBS", "DISABLE_AUTOUPDATER",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", tool.TrustWorkspaceEnv, "PI_CONFIG_FILES", "PI_CODEX_WEBSOCKET"}
+
+// ReservedEnv reports whether name is one emu sets in every session, so policy env cannot set it.
+func ReservedEnv(name string) bool {
+	return strings.HasPrefix(name, "EMU_") || slices.Contains(reservedEnv, name)
+}
+
+// RunOptions is the parsed emu run command line.
+type RunOptions struct {
+	Tool    tool.Tool // "" until the positional or the policy names one
+	RepoArg string
+	Net     proxy.NetProfile
+	Mem     *sys.Mem // nil: the route's default
+	// OOMCap is set when a session ended by its memory cap: the cap the backend applied. The caller reads it after the
+	// run to name the cap, as o.Mem alone cannot when it was unset.
+	OOMCap      *MemCap
+	Shm         *sys.Mem          // /dev/shm size; nil: the route's default
+	Env         map[string]string // the repo's policy env: non-secret literals for container sessions
+	CPUs        string
+	Timeout     sys.Timeout
+	IdleTimeout sys.Timeout // --idle-timeout; 0 is off
+	MinFree     sys.Size
+	MaxBuild    sys.Size
+	MaxHome     sys.Size // --max-home: warn when the stored home.tar is larger (macOS VM route); 0 is off
+	// HomeExclude is the policy home_exclude: HOME-relative directories the macOS VM route leaves out of the stored
+	// home.tar, besides BuiltinHomeExclude. The container route ignores it.
+	HomeExclude []string
+	Yolo, Fresh bool
+	Force       bool             // --fresh discards unimported work
+	Branch      *repo.BranchName // nil: the branch the host repo has checked out
+	ForceLinux  bool
+	Wait        bool             // --wait: queue for a macOS VM slot instead of being refused
+	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
+	Include     []string         // --include paths
+	RepoInclude []string         // the repo's policy include, copied before the --include paths
+	Siblings    []string         // the repo's policy siblings: host directories beside it, copied read-only into the session
+	Context     []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
+	HomeSeed    []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
+	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
+	BuildOutput []string         // the repo's policy build_output patterns
+	Image       imageext.Name    // the repo's policy image extension: its container sessions run emu-<name>:latest
+	IssuesRepo  ghctx.Repo       // the repo's policy issues_repo: the GitHub tracker the three below read
+	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
+	AllowPublicTracker bool
+	GHHost             string
+	Issues             []int // --issue numbers, staged read-only with the host's gh (container and VM routes)
+	PRs                []int // --pr numbers
+	IssueList          bool  // --issues: the open issues
+	Publish            []int // --publish ports, added to RepoPublish
+	RepoPublish        []int // the repo's policy publish ports
+	// ProviderTools is the repo's policy provider_tools: the provider-side tools a held key's forwarder lets through.
+	ProviderTools []keyproxy.ProviderTool
+	// AllowBetas is the repo's policy allow_betas: anthropic-beta values the forwarder lets through beyond its built-in list.
+	AllowBetas []string
+	// Credentials are the policy's [credential] tables, narrowed by the repo's table: the host credentials a dev
+	// session's forwarder holds (SessionCredentials).
+	Credentials []Credential
+	// CommitHook and CommitMsgHook are the repo's policy commit_hook and commit_msg_hook: the commands emu's git hooks
+	// run in the session at pre-commit and commit-msg (CommitHooks); "" when unset.
+	CommitHook    string
+	CommitMsgHook string
+	// Verify is the repo's policy verify command, which the session's emu-verify runs on a clean clone of HEAD
+	// (D-145); "" when unset.
+	Verify string
+	Extra  []string
+	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
+	// conversation's id from the tool's structured output (tool.IDCapture), relaying the rest to its log.
+	Stdout io.Writer
+	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
+}
+
+// SessionStartFailed reports whether rc means the tool never ran, so no session ended. Container route: docker run
+// exits 125 when it cannot create the container and 127 when the command cannot be started (passthrough also returns
+// 127 when docker itself fails to start). macOS VM route: the guest's tool script exits 125 when it cannot enter the
+// workspace and 127 when the tool is missing. A tool that exits 125 or 127 itself cannot be told apart and is treated
+// the same way.
+func SessionStartFailed(rc int) bool { return rc == 125 || rc == 127 }
+
+// ToolArgs are the arguments the tool gets on every route. claude and omp get the pointer to the emu guide as an
+// appended system prompt (guide.Prompt), codex as developer_instructions. codex runs in-process (--no-daemon): its background
+// app-server copies a 426 MB binary into every repo's HOME.
+func ToolArgs(o *RunOptions) []string {
+	var a []string
+	switch o.Tool {
+	case tool.ToolCodex:
+		a = append(a, "--no-daemon", "-c", "developer_instructions="+strconv.Quote(guide.Prompt))
+	case tool.ToolClaude, tool.ToolOmp: // both append to the system prompt; gemini has no such flag and finds the guide through HOME
+		a = append(a, "--append-system-prompt", guide.Prompt)
+	}
+	if f := tool.YoloFlag(o.Tool); o.Yolo && f != "" {
+		a = append(a, f)
+	}
+	return append(a, o.Extra...)
+}

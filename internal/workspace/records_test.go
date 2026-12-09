@@ -1,0 +1,196 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// The narrowest profile sticks once seen; GitHub text and --yolo, once used, stay recorded.
+func TestHomeUseWith(t *testing.T) {
+	var u HomeUse
+	u = u.With(proxy.NetDev, false, false)
+	if u != (HomeUse{Narrowest: proxy.NetDev}) {
+		t.Errorf("first dev session: %+v", u)
+	}
+	u = u.With(proxy.NetLLM, true, false).With(proxy.NetDev, false, true)
+	if u != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
+		t.Errorf("after llm with GitHub text, then dev --yolo: %+v", u)
+	}
+}
+
+// Opening with dev warns after an llm session or staged GitHub text; llm never warns; a dev-only HOME never does.
+func TestHomeUseWarnsFor(t *testing.T) {
+	for _, tc := range []struct {
+		use  HomeUse
+		net  proxy.NetProfile
+		want bool
+	}{
+		{HomeUse{}, proxy.NetDev, false},
+		{HomeUse{Narrowest: proxy.NetDev, Yolo: true}, proxy.NetDev, false},
+		{HomeUse{Narrowest: proxy.NetLLM}, proxy.NetDev, true},
+		{HomeUse{Narrowest: proxy.NetDev, GitHub: true}, proxy.NetDev, true},
+		{HomeUse{Narrowest: proxy.NetLLM, GitHub: true}, proxy.NetLLM, false},
+	} {
+		if got := tc.use.WarnsFor(tc.net); got != tc.want {
+			t.Errorf("%+v opened with %s: warns %v, want %v", tc.use, tc.net, got, tc.want)
+		}
+	}
+}
+
+// A session's use is recorded beside the identity, survives Admit (--fresh keeps HOME) and goes with ResetHome,
+// which keeps the identity and drops the outbox record and the manifest.
+func TestHomeUseRecordAndReset(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	a := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if prev, err := NoteHomeUse(c, slug, proxy.NetLLM, false, false); err != nil || prev != (HomeUse{}) {
+		t.Fatalf("no record: %+v, %v", prev, err)
+	}
+	if _, have := LoadRecords(c)[slug]; have {
+		t.Fatal("NoteHomeUse made a record without Admit")
+	}
+	if err := Admit(context.Background(), c, slug, a, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NoteHomeUse(c, slug, proxy.NetLLM, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Admit(context.Background(), c, slug, a, true, true); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := NoteHomeUse(c, slug, proxy.NetDev, false, false)
+	if err != nil || prev != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true}) || !prev.WarnsFor(proxy.NetDev) {
+		t.Fatalf("second session sees %+v, %v", prev, err)
+	}
+	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ResetHome(c, slug); err != nil {
+		t.Fatal(err)
+	}
+	r := LoadRecords(c)[slug]
+	if r.Home != (HomeUse{}) || r.Roots == "" || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
+		t.Errorf("after reset: %+v", r)
+	}
+	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survived the reset: %v", p, err)
+		}
+	}
+}
+
+// emu quarantine's mark refuses emu run (also with --fresh), emu import, emu sync and emu clean, each naming the
+// session record as the review step and never the lift; gc passes the workspace over; other record writes keep the
+// mark; a second quarantine keeps the first date; the lift lets Admit through again.
+func TestQuarantineMarkRefusesEachCommand(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	root := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	q, err := SetQuarantine(c, slug, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NoteHomeUse(c, slug, proxy.NetLLM, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Quarantined(c, slug); !ok || !got.Since.Equal(q.Since) {
+		t.Fatalf("mark after a HOME note = %+v, %v; want %+v kept", got, ok, q)
+	}
+	want := "emu log " + sys.ShellQuote(dir)
+	for name, err := range map[string]error{
+		"run":         Admit(context.Background(), c, slug, root, false, true),
+		"run --fresh": Admit(context.Background(), c, slug, root, true, true),
+		"import":      Admit(context.Background(), c, slug, root, false, true),
+		"sync":        Admit(context.Background(), c, slug, root, false, false),
+		"clean":       RefuseQuarantined(c, slug),
+	} {
+		var r sys.Refusal
+		switch {
+		case !errors.As(err, &r):
+			t.Errorf("%s: %v, want a refusal", name, err)
+		case r.Try != want || !strings.Contains(r.What, "quarantined") || strings.Contains(r.Try, "--lift"):
+			t.Errorf("%s: refusal %q / try %q, want the quarantine and try %q", name, r.What, r.Try, want)
+		}
+	}
+	w := WithRecords([]Info{{Kind: KindContainer, Slug: slug, Sized: true, Size: 1 << 40}}, LoadRecords(c))[0]
+	gc, err := ParseGC([]string{"--larger-than", "1g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.Quarantined || gc.Policy.Selects(w, time.Now().Add(1000*time.Hour)) {
+		t.Errorf("gc selects the quarantined %+v", w)
+	}
+	if again, err := SetQuarantine(c, slug, root); err != nil || !again.Since.Equal(q.Since) {
+		t.Errorf("second quarantine = %+v, %v; want the first date kept", again, err)
+	}
+	if err := LiftQuarantine(c, slug); err != nil {
+		t.Fatal(err)
+	}
+	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
+		t.Errorf("Admit after the lift: %v", err)
+	}
+	var r sys.Refusal
+	if err := LiftQuarantine(c, slug); !errors.As(err, &r) {
+		t.Errorf("lifting an unquarantined workspace: %v, want a refusal", err)
+	}
+}
+
+// A repo with no workspace yet can be quarantined, so its first emu run is refused too; a record of another
+// repository at the path is refused like Admit refuses it.
+func TestQuarantineWithoutRecord(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	root := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if _, err := SetQuarantine(c, slug, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := Admit(context.Background(), c, slug, root, false, true); err == nil {
+		t.Error("the first run of a quarantined repo was admitted")
+	}
+	other := t.TempDir() + "/app"
+	initRepo(t, other, "repo B")
+	if _, err := SetQuarantine(c, slug, repo.Path{Root: other}); err == nil {
+		t.Error("quarantined a record of another repository")
+	}
+}
+
+// LockHolder names the process holding a workspace's lock, and nothing once it is released.
+func TestLockHolder(t *testing.T) {
+	c := &config.Config{TmpDir: t.TempDir()}
+	slug := repo.SlugFor("/r/a")
+	if pid, err := LockHolder(c, slug); err != nil || pid != 0 {
+		t.Fatalf("no lock file: %d, %v", pid, err)
+	}
+	l, err := LockWorkspace(c, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pid, err := LockHolder(c, slug); err != nil || pid != os.Getpid() {
+		t.Errorf("held: %d, %v; want %d", pid, err, os.Getpid())
+	}
+	l.Release()
+	if pid, err := LockHolder(c, slug); err != nil || pid != 0 {
+		t.Errorf("released: %d, %v; want 0", pid, err)
+	}
+}

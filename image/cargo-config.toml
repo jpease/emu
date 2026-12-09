@@ -1,0 +1,9 @@
+# cargo's source replacement for container sessions (#243): crates.io comes through emu's read-only registry proxy,
+# the emu-goproxy container a dev session's network has, so no session reaches a crates.io host it could publish to.
+# Installed as /.cargo/config.toml, which cargo reads in every directory below /; a repo's own .cargo/config.toml, or
+# one in HOME, overrides it. An llm session cannot reach the proxy and gets no crates.
+[source.crates-io]
+replace-with = "emu"
+
+[source.emu]
+registry = "sparse+http://emu-goproxy:3150/crates/"

@@ -1,0 +1,217 @@
+package docker
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/mcprun"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// containerHost is what a container session's plan reads from the host.
+type containerHost struct {
+	env []string // provider credentials as NAME=value
+	// creds are the host credentials the forwarder holds for a dev session, values read (driver.HoldCredentials).
+	creds []driver.Credential
+	// keyImage is the key forwarder image (KeyForwarderImage); a held key with none is an error.
+	keyImage string
+	term     string // TERM inside the container
+	tty      bool   // stdin and stdout are both terminals
+	pid      int    // emu run's pid, which names the session
+	now      time.Time
+
+	siblings  []string // `docker run` options mounting the staged sibling copies (siblingArgs)
+	ghContext string   // host directory staged by --issue, --pr and --issues; "" for none
+	login     string   // host directory emu run staged the shared login's session files into; "" for none
+	hooks     string   // host directory holding the session's commit hooks (stageHooks); "" for none
+	precheck  string   // host directory holding the session's import pre-check (stagePrecheck); "" for none
+	// loginKey is the shared login's access token when the forwarder holds it (omp); nil otherwise.
+	loginKey *tool.HeldKey
+
+	mcp      *mcprun.Plan // the session's MCP gateway as emu run decided it; nil for none
+	mcpImage string       // the gateway's image (gatewayImage); a gateway with none is an error
+	mcpDir   string       // host directory for a gemini or omp session's MCP configuration file
+}
+
+// containerPlan is one container session: its name, deadline, egress class, `docker run` arguments and start banner.
+type containerPlan struct {
+	id       SessionID
+	deadline Deadline
+	class    proxy.Class // the tool's egress, held or not: which pool slice the session's network comes from
+	args     []string    // options, deadline and floor labels, image and command
+	env      []string    // the values of the provider variables args names, for the docker client's environment
+	keys     *keyPlan    // the key forwarder; nil when it holds no key for the session
+	mcp      *mcpPlan    // the MCP gateway; nil when the session gets none
+	banner   string
+	tty      bool // the session has a terminal (docker run -t), so it gets no idle watchdog
+}
+
+// planContainer decides a container session from its options and what it reads from the host.
+func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h containerHost) (containerPlan, error) {
+	id := newSessionID(o.Tool, slug, h.pid)
+	deadline := deadlineAfter(h.now, o.Timeout)
+	held, env := tool.HoldKeys(o.Tool, h.env, h.loginKey)
+	held = held.WithTools(o.ProviderTools).WithBetas(o.AllowBetas)
+	var keys *keyPlan
+	if len(held) > 0 || len(h.creds) > 0 {
+		if h.keyImage == "" {
+			return containerPlan{}, sys.Errorf("no key forwarder image")
+		}
+		var err error
+		if keys, err = planKeys(id, deadline, h.keyImage, held, h.creds); err != nil {
+			return containerPlan{}, err
+		}
+	}
+	var mcp *mcpPlan
+	if h.mcp != nil {
+		if h.mcpImage == "" {
+			return containerPlan{}, sys.Errorf("no MCP gateway image")
+		}
+		mcp = planMCP(id, deadline, h.mcpImage, h.mcp, o.Tool, h.mcpDir, len(held) > 0)
+	}
+	a, err := containerArgs(o, env, h.term, id, slug, h.tty, keys, mcp)
+	if err != nil {
+		return containerPlan{}, err
+	}
+	a = append(a, ghContextArgs(h.ghContext)...)
+	a = append(a, loginArgs(o.Tool, h.login)...)
+	a = append(a, h.siblings...)
+	a = append(a, hooksArgs(h.hooks)...)
+	a = append(a, precheckArgs(h.precheck)...)
+	// emu run's timer and disk poll die with it; `emu reap` enforces the same deadline and floor from these labels.
+	a = append(a, "--label", deadlineLabel+"="+deadline.String())
+	if o.MinFree > 0 {
+		a = append(a, "--label", minFreeLabel+"="+strconv.FormatInt(int64(o.MinFree), 10))
+	}
+	a = append(a, image)
+	a = append(a, loginCommand(o.Tool, containerCommand(o, keys, mcp))...)
+	banner := fmt.Sprintf("%s in %s (net=%s mem=%s cpus=%s timeout=%s min-free=%s)",
+		o.Tool, id, o.Net, o.MemOr(containerMem), o.CPUs, o.Timeout, o.MinFree)
+	if o.Image != "" {
+		banner += " image=" + image
+	}
+	if len(held) > 0 {
+		banner += "; " + held.Names() + " held by " + keys.name + ", " + keyproxy.DescribeProviderTools(o.ProviderTools)
+	}
+	if len(h.creds) > 0 {
+		banner += "; credentials " + driver.CredentialNames(h.creds) + " held by " + keys.name + ", read-only"
+	}
+	if mcp != nil {
+		banner += "; MCP servers " + strings.Join(mcp.plan.Names(), ", ") + " through " + mcp.name
+	}
+	banner += driver.IdleBanner(o.IdleTimeout, h.tty)
+	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: a, env: env,
+		keys: keys, mcp: mcp, banner: banner, tty: h.tty}, nil
+}
+
+// containerCommand is what the container runs: the tool with toolArgs or, for shell, bash unless tool args replace
+// it. A forwarded tool that takes its base URL from a config key gets it ahead of its own arguments (keys not nil),
+// and a session with an MCP gateway (mcp not nil) the gateway's servers.
+func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan) []string {
+	switch {
+	case o.Tool != tool.ToolShell:
+		a := []string{string(o.Tool)}
+		if keys != nil {
+			a = append(a, keys.keys.SessionArgs(keys.url)...)
+		}
+		a = append(a, mcpToolArgs(o.Tool, mcp)...)
+		return append(a, driver.ToolArgs(o)...)
+	case len(o.Extra) == 0:
+		return []string{"bash"}
+	}
+	return o.Extra
+}
+
+// containerArgs builds the `docker run` argument list (without the image and command) for a session. With a key
+// forwarder (keys not nil), the session reaches the provider through it and sees only its URL and placeholders; with
+// an MCP gateway (mcp not nil), it reaches the gateway directly and gemini or omp gets its MCP configuration file.
+func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID, slug repo.Slug, tty bool, keys *keyPlan, mcp *mcpPlan) ([]string, error) {
+	cpus, err := strconv.ParseFloat(o.CPUs, 64)
+	if err != nil || cpus <= 0 {
+		return nil, sys.Errorf("bad --cpus: %s", o.CPUs)
+	}
+	jobs := max(int(cpus), 1)
+	mem := o.MemOr(containerMem).Docker()
+	memBytes := int64(o.MemOr(containerMem))
+	no := noProxy(o.Net, keys, mcp)
+	var keyEnv []string
+	if keys != nil {
+		keyEnv = append(keys.keys.SessionEnv(keys.url), driver.CredentialEnv(keys.creds, keys.url)...)
+	}
+	// gemini's MCP settings file carries the held-key auth selection too, so its variable replaces the forwarder's.
+	if mcpEnv := mcpSessionEnv(mcp); len(mcpEnv) > 0 {
+		keyEnv = slices.DeleteFunc(keyEnv, func(kv string) bool { return setsName(mcpEnv, kv) })
+		keyEnv = append(keyEnv, mcpEnv...)
+	}
+	// No --rm: superviseContainer reads State.OOMKilled before it removes the container.
+	a := []string{"run", "--init", "--name", id.String(), "--hostname", "emu",
+		"--network", id.Network(),
+		"--memory", mem, "--memory-swap", mem, "--cpus", o.CPUs, "--pids-limit", "2048",
+		"--ulimit", "nofile=8192:8192"}
+	a = append(a, shmArgs(o.ShmOr(containerShm))...)
+	a = append(a, hardenArgs()...)
+	a = append(a, "--label", "emu=1", "--label", "emu.tool="+string(o.Tool), "--label", slugLabel(slug), "--label", id.label())
+	a = append(a, instanceLabelArgs()...)
+	a = append(a, "-v", workspaceVolume(slug)+":/work", "-v", homeVolume(slug)+":/home/agent", "-w", "/work/repo",
+		"-e", "TERM="+term, "-e", "LANG=C.UTF-8")
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		a = append(a, "-e", k+"="+ProxyURL(o.Net))
+	}
+	a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1",
+		"-e", "CARGO_BUILD_JOBS="+strconv.Itoa(jobs))
+	// Policy env first, in a fixed order, then emu's own variables, which policy cannot name, then a dev session's
+	// GOPROXY and the session's git settings unless policy sets them. The forwarder's variables replace any policy
+	// value: docker would pass both.
+	for _, kv := range slices.Concat(driver.SessionEnv(o, driver.RouteContainer, o.CPUs, memBytes),
+		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks)) {
+		if !setsName(keyEnv, kv) {
+			a = append(a, "-e", kv)
+		}
+	}
+	for _, kv := range keyEnv {
+		a = append(a, "-e", kv)
+	}
+	a = append(a, mcpSessionArgs(mcp)...)
+	// Names only: the values travel in docker's own environment, not its argument list.
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		a = append(a, "-e", name)
+	}
+	if tty {
+		return append(a, "-it"), nil
+	}
+	return append(a, "-i"), nil
+}
+
+// shmArgs is the /dev/shm size option of a session and of a verify run alike.
+func shmArgs(shm sys.Mem) []string { return []string{"--shm-size", shm.Docker()} }
+
+// noProxy is a session's NO_PROXY: loopback, the proxy (which it reaches directly), on dev the Go module proxy, and
+// the session's own key forwarder and MCP gateway, each when it has one.
+func noProxy(n proxy.NetProfile, keys *keyPlan, mcp *mcpPlan) string {
+	no := "localhost,127.0.0.1,::1," + proxy.ProxyContainer
+	if n == proxy.NetDev {
+		no += "," + proxy.GoProxyContainer
+	}
+	if keys != nil {
+		no += "," + keys.name
+	}
+	if mcp != nil {
+		no += "," + mcp.name
+	}
+	return no
+}
+
+// setsName reports whether env (NAME=value entries) sets the variable kv names.
+func setsName(env []string, kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	return slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
+}

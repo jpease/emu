@@ -1,0 +1,13 @@
+/opt/node/bin/srt
+--settings
+/home/u/.local/state/emu/host/profile/app-1a2b3c/omp/srt.json
+--
+/usr/local/bin/omp
+--config
+/home/u/.local/state/emu/host/profile/app-1a2b3c/omp/config.yml
+--no-lsp
+--no-extensions
+--no-skills
+--offline
+--tools
+read,grep,glob,web_search

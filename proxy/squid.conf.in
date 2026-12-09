@@ -1,0 +1,68 @@
+# Listeners, by container port (internal/proxy/net.go and class.go):
+#   3128 "llm", 3129 "dev": container sessions of each profile, on their own internal networks.
+#   3130 "keys": the key forwarders: on the container route from their own second network, on the macOS VM route from
+#        the host (published). Its allowlist is the providers' API hosts (allow-keys.txt).
+#   3131 "mcp": the MCP gateways (docs/design-mcp-gateway.md, 5.4): on the container route from their own second
+#        network (EMU_NET_POOL_MCP, default 172.30.192.0/18), on the macOS VM route and for the host's own MCP client
+#        from the host (published). Its allowlist is the hosts of the policy's [mcp_server] urls (allow-mcp.txt); no
+#        session and no key forwarder may use it, and a gateway's network may use no other listener.
+#   3132-3149 "vm-<profile>-<class>": the macOS VM route's tunnels, one per profile and class, published only.
+#   3151 "goproxy": emu's Go module proxy (emu-goproxy, #237), from its own network (the first /28 of the dev pool's
+#        second-to-last slice), never published. Its allowlist is proxy.golang.org, sum.golang.org and
+#        storage.googleapis.com (allow-goproxy.txt); no session may use it, and that network may use no other listener.
+#        Dev sessions reach the Go modules through emu-goproxy, so storage.googleapis.com, which takes uploads, is on no
+#        session's list.
+# A session's class is its tool, and whether the key forwarder holds its key (#186): it reaches its own vendor's hosts
+# (allow-llm-<tool>.txt) and no other vendor's; with a held key not the provider's API host, which only its forwarder
+# reaches; shell reaches no vendor host. Every session also gets the owner's allow_llm hosts (allow-llm-extra.txt), and
+# on dev allow-dev.txt (with allow_dev); the VM dev listeners add allow-swift.txt.
+# Container sessions each get their own internal network (emu run creates it and joins this proxy to it), a /28 out of
+# the slice of their profile's pool that their class owns; a held-key session's forwarder gets a second one out of the
+# pool's last slice. Squid tells classes apart by source address there, and on the VM route by listener. Listeners are
+# all reachable on every address, so each is bound to its sources below.
+# This file is a template: emu renders it to $EMU_STATE/proxy/squid.conf, filling each placeholder line (a name between
+# at-signs, alone on its line) from the pools (EMU_NET_POOL_LLM / EMU_NET_POOL_DEV; defaults 172.30.64.0/18 and
+# 172.30.128.0/18) and the classes, and renders the allow-*.txt files beside it.
+# CONNECT to port 443 only. No plain HTTP. No IP literals: the allowlists are by name and use dstdomain -n (no reverse
+# DNS), and ip_literal refuses them outright. Anything resolving to a private/loopback/link-local address is
+# refused (DNS rebinding): every allow rule ends in !private_dst !private_dst6. A dst ACL makes Squid look the name
+# up, so it must not be evaluated before the allowlist has matched: a standalone deny rule for it ahead of the allows
+# would resolve every requested name through the proxy's own resolver, a channel for data out through DNS (#338).
+# No rule before the allows may use a dst ACL.
+
+@LISTENERS@
+
+@SOURCES@
+
+# -n: never reverse-resolve an IP-literal request to a name. Without it, allowlisting e.g. dns.google also allowed
+# CONNECT 8.8.8.8 (its PTR record), and anyone controlling a PTR record could get an arbitrary tunnel.
+acl dev_hosts dstdomain -n "/etc/squid/allow-dev.txt"
+acl swift_hosts dstdomain -n "/etc/squid/allow-swift.txt"
+acl keys_hosts dstdomain -n "/etc/squid/allow-keys.txt"
+acl goproxy_hosts dstdomain -n "/etc/squid/allow-goproxy.txt"
+
+acl SSL_ports port 443
+acl CONNECT method CONNECT
+acl private_dst dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16
+acl private_dst6 dst ::1/128 fc00::/7 fe80::/10
+# CONNECT targets that are IP addresses in any common spelling (dotted quad, [IPv6], one decimal number, 0x hex).
+# The allowlists are by name only; the -n on them already stops IP literals matching via reverse DNS, this makes the
+# refusal explicit and independent of that.
+acl ip_literal url_regex -i ^([0-9]+\.){3}[0-9]+(:[0-9]+)?$ ^\[[0-9a-f:.]+\](:[0-9]+)?$ ^[0-9]+(:[0-9]+)?$ ^0x[0-9a-f.x]+(:[0-9]+)?$
+
+@BIND@
+http_access deny !CONNECT
+http_access deny CONNECT !SSL_ports
+http_access deny ip_literal
+@EGRESS@
+http_access allow on_keys keys_hosts !private_dst !private_dst6
+http_access allow on_goproxy goproxy_hosts !private_dst !private_dst6
+http_access deny all
+
+forwarded_for delete
+cache deny all
+shutdown_lifetime 1 seconds
+access_log stdio:/var/log/squid/access.log
+# One rotated log, access.log.0, so the files stay bounded; emu up and emu reload run `squid -k rotate` when access.log
+# is large (proxy.RotateAccessLog), and emu denied / emu allowed read access.log.0 and then access.log.
+logfile_rotate 1

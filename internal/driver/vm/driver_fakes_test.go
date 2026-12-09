@@ -1,0 +1,710 @@
+package vm
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// exitCode is a program's non-zero exit as the fakes report it.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitCode) ExitCode() int { return int(e) }
+
+// autoClock lets time pass at once for every wait up to auto, and never ends a longer one: polls, grace periods and
+// short timeouts run without real waiting, a session's 8 h deadline never comes.
+type autoClock struct {
+	mu   sync.Mutex
+	t    time.Time
+	auto time.Duration
+	// onAdvance, when set before the session, runs after each wait has let time pass and before the waiter sees it.
+	onAdvance func()
+}
+
+func newAutoClock() *autoClock {
+	return &autoClock{t: time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC), auto: 5 * time.Minute}
+}
+
+func (c *autoClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *autoClock) after(d time.Duration) <-chan time.Time {
+	ch := make(chan time.Time, 1)
+	if d > c.auto {
+		return ch
+	}
+	time.Sleep(time.Millisecond) // lets the goroutines the wait is for run
+	c.mu.Lock()
+	c.t = c.t.Add(max(d, 0))
+	ch <- c.t
+	c.mu.Unlock()
+	if c.onAdvance != nil {
+		c.onAdvance()
+	}
+	return ch
+}
+
+// fakeProc is a started process the test drives.
+type fakeProc struct {
+	name     string
+	r        *rig
+	ch       chan struct{}
+	once     sync.Once
+	rc       int
+	terms    int
+	onSignal func(p *fakeProc, s os.Signal)
+}
+
+func (p *fakeProc) exit(rc int) {
+	p.once.Do(func() {
+		p.rc = rc
+		close(p.ch)
+	})
+}
+
+func (p *fakeProc) signal(s os.Signal) error {
+	p.r.event("signal %s %s", p.name, sigName(s))
+	if p.onSignal != nil {
+		p.onSignal(p, s)
+	}
+	return nil
+}
+
+func (p *fakeProc) done() <-chan struct{} { return p.ch }
+func (p *fakeProc) status() int           { return p.rc }
+
+func sigName(s os.Signal) string {
+	switch s {
+	case syscall.SIGTERM:
+		return "TERM"
+	case syscall.SIGKILL:
+		return "KILL"
+	case syscall.SIGINT:
+		return "INT"
+	}
+	return s.String()
+}
+
+// rig is a VM driver whose every effect is a fake: a state, config and vm_dir in temp directories, a golden image
+// directory, a real git repo to seed from, and an event log of what the driver did in order.
+type rig struct {
+	t       *testing.T
+	d       *Driver
+	c       *config.Config
+	vmDir   string
+	root    string
+	slug    repo.Slug
+	clk     *autoClock
+	helper  string
+	starts  []procSpec
+	sigs    chan<- os.Signal
+	labels  map[string]string
+	toolArg []string
+
+	mu              sync.Mutex
+	events          []string
+	guestSeeded     bool
+	vmFree          sys.Size
+	vmFreeErr       error // the free-space probe of vm_dir fails with it
+	pfRC            map[string]int
+	toolRC          int
+	toolHangs       bool
+	tunnelProc      *fakeProc // the last tunnel the fake started
+	onTool          func(*fakeProc)
+	onClone         func()
+	onPF            func(verb string) // runs while the fake `sudo vm-pf VERB` runs
+	remotes         []string          // every guest command line, in order
+	stdins          map[string]string // what each labelled guest command read on stdin, the last one per label
+	users           map[string]string // the guest account of each labelled guest command, the last one per label
+	sockets         map[string]string // the control socket each labelled guest command rode ("" none), the last one per label
+	muxExits        []string          // "USER SOCKET" of each shared connection the session asked to exit
+	buildKiB        string            // what the guest's size script prints; "FAIL" makes it exit 1
+	keyVersion      string            // what the fake emu-keyproxy --version prints; "" is testAssets
+	homeTar         string            // what the guest's home.tar command writes; "HOMETAR" when empty
+	bridgeAfter     int               // polls of vmnet's bridge that find it absent; above 0 its arrival is an event
+	bridgePolls     int
+	keyLine         chan string       // the first line the fake key forwarder read on its stdin
+	keyEOF          chan struct{}     // closed when the fake key forwarder's stdin reached end of input
+	keyFails        bool              // the fake key forwarder exits 1 before it listens
+	idReply         string            // what the guest's session identity reads as: "" the boot's own, "absent" none (cat exits 1), "nokey" the boot's own without the new host key
+	hostKey         string            // the host key the guest at the address presents ("ssh-ed25519 B64"); "" checks none
+	impostor        bool              // after the identity check another guest, with the golden's key, answers at the address
+	rotated         string            // the host key the guest made at its last identity check
+	knowns          map[string]string // the UserKnownHostsFile each labelled guest connection named, the last one per label
+	muxKnowns       []string          // the UserKnownHostsFile of each request to a shared connection to exit
+	mcpIn           chan string       // everything the fake MCP gateway read on its stdin, sent at its end of input
+	mcpFails        bool              // the fake MCP gateway exits 1 before it listens
+	tunnelPortsDown bool              // the guest's tunnel ports accept no connection
+	tunnelDies      bool              // the fake tunnel's ssh exits 255 as it starts
+	replies         map[string]string // what each labelled guest command prints, for a label a test gives a reply
+	pfStates        []string          // what the guest's filter probe prints, one per probe, the last repeating; none: loaded
+	pfProbes        int               // the filter probes the guest has answered
+}
+
+func (r *rig) event(format string, a ...any) {
+	r.mu.Lock()
+	r.events = append(r.events, fmt.Sprintf(format, a...))
+	r.mu.Unlock()
+}
+
+func (r *rig) log() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.events)
+}
+
+const testGolden = "golden-20261126-000000-0123456789ab.bundle"
+
+// testAssets is the asset digest the rig's driver has and its key forwarder reports unless a test sets keyVersion.
+const testAssets = "assets-1"
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	base := t.TempDir()
+	dir := func(name string) string {
+		p := filepath.Join(base, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	c := &config.Config{Root: dir("assets"), ExeDir: dir("bin"), ConfigDir: dir("config"), TmpDir: dir("tmp"), StateDir: dir("state")}
+	r := &rig{t: t, c: c, vmDir: dir("vm"), clk: newAutoClock(), helper: filepath.Join(dir("libexec"), "vm-pf"),
+		vmFree: 500 * sys.GiB, pfRC: map[string]int{}, keyLine: make(chan string, 1), keyEOF: make(chan struct{}), mcpIn: make(chan string, 1)}
+	dir("vm/" + testGolden)
+	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
+	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", r.vmDir))
+	writeFile(t, r.helper, "#!/bin/sh\n")
+	writeFile(t, filepath.Join(c.Root, shippedDir, helperName), "#!/bin/sh\n") // the shipped copy the installed one matches
+	r.root = gitRepo(t, filepath.Join(base, "app"))
+	slug, err := repo.SlugOf(repo.Path{Root: r.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.slug = slug
+	r.d = &Driver{c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
+		assets: func() (string, error) { return testAssets, nil }, ensureProxy: func(context.Context, *config.Config) error { return nil },
+		vmTool: func(context.Context, string) []string { return nil },
+		fx: effects{r: r, start: r, clk: r.clk, tty: func() bool { return false },
+			leases: func() ([]byte, error) {
+				return []byte("{\n\tip_address=192.168.64.7\n\thw_address=1,2:65:6d:75:0:1\n\tlease=0x6a000000\n}\n" +
+					"{\n\tip_address=192.168.64.8\n\thw_address=1,02:65:6d:75:00:02\n\tlease=0x6a000000\n}\n"), nil
+			},
+			neighbour: func(_ context.Context, ip string) (string, error) {
+				return map[string]string{"192.168.64.7": slotMAC(0), "192.168.64.8": slotMAC(1)}[ip], nil
+			},
+			bridge: func() bool {
+				r.mu.Lock()
+				r.bridgePolls++
+				up, arrived := r.bridgePolls > r.bridgeAfter, r.bridgeAfter > 0 && r.bridgePolls == r.bridgeAfter+1
+				r.mu.Unlock()
+				if arrived {
+					r.event("bridge up")
+				}
+				return up
+			},
+			free: func(p string) (sys.Size, error) {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				if p == r.vmDir {
+					return r.vmFree, r.vmFreeErr
+				}
+				return 500 * sys.GiB, nil
+			},
+			removeAll: func(p string) error {
+				r.event("remove %s", filepath.Base(p))
+				return os.RemoveAll(p)
+			},
+			signals: func(ch chan<- os.Signal) func() { r.sigs = ch; return func() {} },
+		}}
+	writeFile(t, r.d.keys().adminUser(), "admin\n") // emu vm golden create writes it; every session needs the admin's login
+	r.labels = map[string]string{
+		"true":                                   "ssh ready",
+		filterProbe:                              "ssh ready", // the probe that proves ssh and reads the filter's state
+		readSessionID:                            "session id",
+		seededCommand:                            "seeded?",
+		receiveCommand(guestIn + "/seed.bundle"): "receive seed",
+		receiveCommand(guestIn + "/sync.bundle"): "receive sync",
+		extractCommand(guestWork):                "extract repo.tar",
+		extractCommand(guestHome):                "extract home.tar",
+		refreshExtract(guestRepo):                "extract include",
+		envAndCleanCommand:                       "receive env",
+		refreshReceive(guestIn + "/ctx.tar"):     "receive context",
+		ghContextCommand:                         "install github context",
+		endAgentProcesses:                        "kill agent",
+		flushGuest:                               "flush guest",
+		catCommand:                               "cat bundle",
+		repoTarCommand:                           "tar repo",
+		builtinHomeTar:                           "tar home",
+		mcpFileCommand(guestGeminiMCP):           "install gemini mcp",
+		mcpFileCommand(guestOmpMCP):              "install omp mcp",
+	}
+	// Every class's self-check reads as its profile's, so the event lists name the profile alone.
+	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
+		for _, s := range tool.ToolTable() {
+			for _, held := range []bool{false, true} {
+				r.labels[selfCheckCommand(n, proxy.ClassOf(s.Tool, held))] = "self-check " + string(n)
+			}
+		}
+	}
+	return r
+}
+
+func writeFile(t *testing.T, p, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// gitRepo makes an Apple-platform repo with one commit.
+func gitRepo(t *testing.T, dir string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, "Package.swift"), "// swift-tools-version:5.9\n")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.name=t", "-c", "user.email=t@x", "add", "."},
+		{"-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "one"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
+// label names a guest command line for the event log.
+func (r *rig) label(remote string) string {
+	if l, ok := r.labels[remote]; ok {
+		return l
+	}
+	switch {
+	case strings.Contains(remote, "# tunnel-check"):
+		return "tunnel check"
+	case strings.Contains(remote, "du -sk"): // before clean: the size script removes its temp dir with rm -rf
+		return "size"
+	case strings.Contains(remote, "git clone -q"): // the seed script fetches too
+		return "seed"
+	case strings.Contains(remote, "emu context: begin"):
+		return "context"
+	case strings.Contains(remote, "fetch -q --no-tags"):
+		return "sync"
+	case strings.Contains(remote, "EMU_REPO="):
+		return "status"
+	case strings.Contains(remote, "git pack-objects"):
+		return "export"
+	case strings.Contains(remote, "ls-files -o -i") && strings.Contains(remote, "rm -rf"):
+		return "clean"
+	}
+	return "ssh ? " + remote
+}
+
+// run is the fake runner: emu-vm clone makes a bundle directory, sudo vm-pf answers from pfRC, and each guest
+// command answers as a guest with nothing wrong would.
+func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error {
+	var in []byte
+	if c.stdin != nil {
+		in, _ = io.ReadAll(c.stdin)
+	}
+	out := func(s string) error {
+		if c.stdout != nil {
+			_, err := io.WriteString(c.stdout, s)
+			return err
+		}
+		return nil
+	}
+	switch {
+	case name == r.d.exe() && args[0] == "clone":
+		r.event("emu-vm clone %s", args[3]+" "+args[4])
+		if r.onClone != nil {
+			r.onClone()
+		}
+		// emu-vm clones with the umask's modes; the driver must tighten them.
+		if err := os.MkdirAll(args[2], 0o755); err != nil {
+			r.t.Error(err)
+		}
+		_ = os.Chmod(args[2], 0o755)
+		mac := filepath.Join(args[2], "MACAddress.txt")
+		if err := os.WriteFile(mac, []byte(args[4]+"\n"), 0o644); err != nil {
+			r.t.Error(err)
+		}
+		_ = os.Chmod(mac, 0o644)
+		if c.stderr != nil { // 1 ns each, so the stages fit however fast the fake runs
+			_, _ = io.WriteString(c.stderr, "emu-vm: clone stages copy_ns=1 identity_ns=1 restrict_ns=1\n")
+		}
+		return nil
+	case name == "/usr/bin/sudo":
+		r.event("vm-pf %s", args[2])
+		r.mu.Lock()
+		rc, onPF := r.pfRC[args[2]], r.onPF
+		r.mu.Unlock()
+		if onPF != nil {
+			onPF(args[2])
+		}
+		if rc != 0 {
+			return exitCode(rc)
+		}
+		return nil
+	case name == "/usr/bin/env" && slices.Contains(args, "/usr/bin/tar"):
+		dst := args[slices.Index(args, "-cf")+1]
+		r.event("tar %s", strings.TrimSuffix(filepath.Base(dst), ".tar.tmp"))
+		writeFile(r.t, dst, "TAR "+strings.Join(args[slices.Index(args, "--")+1:], " "))
+		return nil
+	case name == r.d.keyproxyExe() && slices.Equal(args, []string{"--version"}):
+		r.mu.Lock()
+		v := r.keyVersion
+		r.mu.Unlock()
+		if v == "" {
+			v = testAssets
+		}
+		return out(v + "\n")
+	case name == r.d.gatewayExe() && slices.Equal(args, []string{"--version"}):
+		return out(testAssets + "\n")
+	case name != sshPath:
+		r.event("run %s %q", name, args)
+		return nil
+	}
+	known := knownFile(args)
+	if slices.Contains(args, "-O") { // asks a shared connection to exit: no command, no event
+		r.mu.Lock()
+		r.muxExits = append(r.muxExits, args[slices.Index(args, "-l")+1]+" "+muxSocket(args))
+		r.muxKnowns = append(r.muxKnowns, known)
+		r.mu.Unlock()
+		return nil
+	}
+	if args[len(args)-2] != "192.168.64.7" && args[len(args)-2] != "192.168.64.8" {
+		r.t.Errorf("ssh to %q", args[len(args)-2])
+	}
+	l := r.label(args[len(args)-1])
+	r.noteKnown(l, known)
+	if !r.hostKeyPinned(known) {
+		r.event("ssh %s: host key rejected", l)
+		return exitCode(255)
+	}
+	r.event("ssh %s", l)
+	r.mu.Lock()
+	r.remotes = append(r.remotes, args[len(args)-1])
+	if r.stdins == nil {
+		r.stdins = map[string]string{}
+	}
+	r.stdins[l] = string(in)
+	if r.users == nil {
+		r.users = map[string]string{}
+	}
+	r.users[l] = args[len(args)-4]
+	if r.sockets == nil {
+		r.sockets = map[string]string{}
+	}
+	r.sockets[l] = muxSocket(args)
+	reply, canned := r.replies[l]
+	var state string
+	probe := args[len(args)-1] == filterProbe
+	if probe {
+		state = filterLoaded
+		if n := len(r.pfStates); n > 0 {
+			state = r.pfStates[min(r.pfProbes, n-1)]
+		}
+		r.pfProbes++
+	}
+	r.mu.Unlock()
+	if probe {
+		return out(state + "\n")
+	}
+	if canned {
+		return out(reply)
+	}
+	switch l {
+	case "seeded?":
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !r.guestSeeded {
+			return exitCode(1)
+		}
+	case "seed", "extract repo.tar":
+		r.mu.Lock()
+		r.guestSeeded = true
+		r.mu.Unlock()
+	case "size":
+		if r.buildKiB == "FAIL" {
+			return exitCode(1)
+		}
+		return out(r.buildKiB)
+	case "status":
+		return out("-\n")
+	case "cat bundle":
+		return out("BUNDLE")
+	case "tar repo":
+		return out("REPOTAR")
+	case "tar home":
+		if r.homeTar != "" {
+			return out(r.homeTar)
+		}
+		return out("HOMETAR")
+	case "session id":
+		r.mu.Lock()
+		reply := r.idReply
+		r.mu.Unlock()
+		switch reply {
+		case "", "nokey":
+			b, err := os.ReadFile(filepath.Join(r.idShare(), sessionIDName))
+			if err != nil {
+				return exitCode(1)
+			}
+			if reply == "nokey" {
+				return out(string(b))
+			}
+			// As provision.sh does: a fresh host key, presented from the next connection on, its public key after the
+			// token. Its base64 is the token's start, so each boot's differs.
+			key := "ssh-ed25519 " + strings.TrimSpace(string(b))[:24]
+			r.mu.Lock()
+			r.rotated = key
+			if r.hostKey != "" && !r.impostor {
+				r.hostKey = key
+			}
+			r.mu.Unlock()
+			return out(string(b) + key + " emu-session\n")
+		case "absent":
+			return exitCode(1)
+		}
+		return out(reply + "\n")
+	case "kill agent":
+		return exitCode(255)
+	case "tunnel check":
+		r.mu.Lock()
+		down := r.tunnelPortsDown
+		r.mu.Unlock()
+		if down {
+			if c.stderr != nil {
+				_, _ = io.WriteString(c.stderr, "the guest's 127.0.0.1:3131 accepts no connection\n")
+			}
+			return exitCode(1)
+		}
+	}
+	return nil
+}
+
+// start is the fake starter: emu-vm prints its start line and exits 5 at the second SIGTERM; the key forwarder
+// listens at once, reads its stdin as the real one does and exits at its end; the tunnel runs until signalled; the
+// tool exits with toolRC unless toolHangs, and ends at SIGTERM.
+func (r *rig) start(s procSpec) (proc, error) {
+	r.mu.Lock()
+	r.starts = append(r.starts, s)
+	r.mu.Unlock()
+	p := &fakeProc{r: r, ch: make(chan struct{})}
+	switch {
+	case s.name == r.d.exe():
+		p.name = "emu-vm"
+		r.event("start emu-vm run")
+		p.onSignal = func(p *fakeProc, sig os.Signal) {
+			if sig == syscall.SIGKILL {
+				p.exit(137)
+				return
+			}
+			if p.terms++; p.terms == 2 {
+				p.exit(vmForced)
+			}
+		}
+		_, _ = io.WriteString(s.io.stdout, `{"bundle":"`+s.args[1]+`","mac":"02:65:6d:75:00:01","pid":1,"proto":"`+startLineProtocol+`","stages":{"call_ns":1,"callback_ns":1,"config_ns":1}}`+"\n")
+	case s.name == r.d.keyproxyExe():
+		p.name = "keyproxy"
+		r.event("start keyproxy")
+		if r.keyFails {
+			_, _ = io.WriteString(s.io.stderr, "emu-keyproxy: listen unix: bind: address already in use\n")
+			p.exit(1)
+			return p, nil
+		}
+		// The caller closes its copy of the pipe's read end once start returns, as it would after a fork.
+		fd, err := syscall.Dup(int(s.io.stdin.(*os.File).Fd()))
+		if err != nil {
+			return nil, err
+		}
+		f := os.NewFile(uintptr(fd), "keyproxy stdin")
+		in := bufio.NewReader(f)
+		go func() {
+			line, _ := in.ReadString('\n')
+			r.keyLine <- line
+			_, _ = io.Copy(io.Discard, in)
+			_ = f.Close()
+			close(r.keyEOF)
+			p.exit(0)
+		}()
+		p.onSignal = func(p *fakeProc, sig os.Signal) {
+			if sig == syscall.SIGKILL {
+				p.exit(137)
+			}
+		}
+		_, _ = io.WriteString(s.io.stdout, `{"listening":"`+s.args[slices.Index(s.args, "--socket")+1]+`"}`+"\n")
+	case s.name == r.d.gatewayExe():
+		return r.startGateway(s, p)
+	case s.name == sshPath && !r.startPinned(s.args): // ssh exits 255 when host-key verification fails
+		p.name = "ssh"
+		p.exit(255)
+	case slices.Contains(s.args, "-N"):
+		p.name = "tunnel"
+		r.tunnelProc = p
+		r.event("start ssh tunnel")
+		if r.tunnelDies {
+			p.exit(255)
+		}
+		p.onSignal = func(p *fakeProc, _ os.Signal) { p.exit(143) }
+	default:
+		p.name = "tool"
+		r.toolArg = s.args
+		r.event("start ssh tool")
+		p.onSignal = func(p *fakeProc, sig os.Signal) {
+			if sig == syscall.SIGTERM || sig == syscall.SIGKILL {
+				p.exit(143)
+			}
+		}
+		if r.onTool != nil {
+			r.onTool(p)
+		}
+		if !r.toolHangs {
+			p.exit(r.toolRC)
+		}
+	}
+	return p, nil
+}
+
+// opts is an emu run of the rig's repo with the tool claude.
+func (r *rig) opts() *driver.RunOptions {
+	return &driver.RunOptions{Tool: tool.ToolClaude, Net: proxy.NetDev, CPUs: "3", Timeout: sys.Timeout(8 * time.Hour),
+		MinFree: 10 * sys.GiB, Given: map[string]bool{}}
+}
+
+// seed is the workflow's Seed before a session.
+func (r *rig) seed() {
+	r.t.Helper()
+	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *rig) clonePath(pid int) string { return newClones(r.vmDir).path(r.slug, pid) }
+
+// leftoverClone makes the clone of a session killed after its workspace went in: stopped, unexported, and recorded
+// as started in the store.
+func (r *rig) leftoverClone(pid int) string {
+	r.t.Helper()
+	c := r.clonePath(pid)
+	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), slotMAC(1)+"\n")
+	if err := r.d.ws(r.slug).setStarted(filepath.Base(c)); err != nil {
+		r.t.Fatal(err)
+	}
+	return c
+}
+
+// unstartedClone makes the clone of a session killed before its workspace was in: stopped, unexported, and not
+// recorded as started.
+func (r *rig) unstartedClone(pid int) string {
+	r.t.Helper()
+	c := r.clonePath(pid)
+	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), slotMAC(1)+"\n")
+	return c
+}
+
+// idShare is the host directory the last emu-vm run got as its emu-id share, "" when none did.
+func (r *rig) idShare() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.starts) - 1; i >= 0; i-- {
+		s := r.starts[i]
+		if s.name != r.d.exe() {
+			continue
+		}
+		if j := slices.Index(s.args, "--share"); j >= 0 && j+1 < len(s.args) {
+			return strings.TrimSuffix(strings.TrimPrefix(s.args[j+1], sessionIDTag+"="), ":ro")
+		}
+		return ""
+	}
+	return ""
+}
+
+// knownFile is the UserKnownHostsFile an ssh argument list names.
+func knownFile(args []string) string {
+	for _, a := range args {
+		if p, ok := strings.CutPrefix(a, "UserKnownHostsFile="); ok {
+			return strings.Trim(p, `"`)
+		}
+	}
+	return ""
+}
+
+func (r *rig) noteKnown(label, known string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.knowns == nil {
+		r.knowns = map[string]string{}
+	}
+	r.knowns[label] = known
+}
+
+// hostKeyPinned is ssh's host-key verification as the fake guest's connections see it: known must pin, under
+// hostKeyAlias, the key the guest at the address presents. Without hostKey set every connection passes.
+func (r *rig) hostKeyPinned(known string) bool {
+	r.mu.Lock()
+	key := r.hostKey
+	r.mu.Unlock()
+	if key == "" {
+		return true
+	}
+	b, err := os.ReadFile(known)
+	return err == nil && slices.Contains(strings.Split(string(b), "\n"), hostKeyAlias+" "+key)
+}
+
+// startPinned records the known_hosts file of a started ssh, the tunnel or the tool, and reports whether its
+// host-key verification passes; a rejected one is an event.
+func (r *rig) startPinned(args []string) bool {
+	l := "tool"
+	if slices.Contains(args, "-N") {
+		l = "tunnel"
+	}
+	known := knownFile(args)
+	r.noteKnown(l, known)
+	if r.hostKeyPinned(known) {
+		return true
+	}
+	r.event("start ssh %s: host key rejected", l)
+	return false
+}
+
+// goldenHostKey is the host key every clone of the rig's golden presents until its identity check replaces it.
+const goldenHostKey = "ssh-ed25519 R09MREVOR09MREVO"
+
+// pinGolden pins goldenHostKey in the driver's known_hosts, as emu vm golden create does, and has the fake guest
+// verify every connection's host key from then on.
+func (r *rig) pinGolden() {
+	writeFile(r.t, r.d.keys().known(), hostKeyAlias+" "+goldenHostKey+"\n")
+	r.hostKey = goldenHostKey
+}
+
+// builtinHomeTar is the home.tar command of a session whose policy lists no home_exclude.
+var builtinHomeTar = homeTarCommand(nil)

@@ -1,0 +1,247 @@
+package proxy
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/tool"
+)
+
+const testTemplate = "@LISTENERS@\n@SOURCES@\n@BIND@\n@EGRESS@\n"
+
+func renderTest(t *testing.T, extra bool) string {
+	t.Helper()
+	ps, err := ParsePools("10.1.0.0/16", "10.2.0.0/16", "10.3.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, err := RenderSquidConf(testTemplate, ps, extra, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conf
+}
+
+// The rendered configuration names each listener and the pool slices it serves: llm and dev only their own
+// profile's session slices, each vendor list only the slices and VM listeners of the classes that have it (omp's
+// among them), the held refusals only the slices and listeners of the classes holding that provider.
+func TestRenderSquidConfSlices(t *testing.T) {
+	conf := renderTest(t, false)
+	llm := func(i int) string { return fmt.Sprintf("10.1.%d.0/20", i*16) }
+	dev := func(i int) string { return fmt.Sprintf("10.2.%d.0/20", i*16) }
+	slices := func(f func(int) string, is ...int) []string {
+		var out []string
+		for _, i := range is {
+			out = append(out, f(i))
+		}
+		return out
+	}
+	both := func(is ...int) string { return strings.Join(append(slices(llm, is...), slices(dev, is...)...), " ") }
+	for _, want := range []string{
+		"http_port 3128 name=llm", "http_port 3129 name=dev", "http_port 3130 name=keys",
+		"http_port 3132 name=vm-llm-claude", "http_port 3133 name=vm-llm-claude-held",
+		"http_port 3138 name=vm-llm-omp-codex", "http_port 3139 name=vm-llm-omp-claude-codex", "http_port 3140 name=vm-llm-shell",
+		"http_port 3141 name=vm-dev-claude", "http_port 3149 name=vm-dev-shell",
+		"acl net_pools src 10.1.0.0/16 10.2.0.0/16",
+		"acl net_llm src " + strings.Join(slices(llm, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
+		"acl net_dev src " + strings.Join(slices(dev, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
+		"acl net_claude src " + both(0, 1, 7),
+		"acl net_codex src " + both(2, 3, 6, 7),
+		"acl net_anthropic_held src " + both(1, 7),
+		"acl net_openai_held src " + both(3),
+		"acl net_gemini_held src " + both(5),
+		"acl net_chatgpt_held src " + both(6, 7),
+		"acl on_vm_codex myportname vm-llm-codex vm-llm-codex-held vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-codex vm-dev-codex-held vm-dev-omp-codex vm-dev-omp-claude-codex",
+		"acl on_vm_gemini_held myportname vm-llm-gemini-held vm-dev-gemini-held",
+		"acl on_vm_chatgpt_held myportname vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-omp-codex vm-dev-omp-claude-codex",
+		`acl claude_hosts dstdomain -n "/etc/squid/allow-llm-claude.txt"`,
+		"acl anthropic_api dstdomain -n api.anthropic.com",
+		"acl openai_api dstdomain -n api.openai.com",
+		"acl gemini_api dstdomain -n generativelanguage.googleapis.com",
+		"acl chatgpt_api dstdomain -n chatgpt.com",
+		"http_access deny on_llm !net_llm", "http_access deny on_dev !net_dev",
+		"http_access deny on_keys net_llm", "http_access deny on_keys net_dev",
+		"http_access deny on_vm_llm net_pools", "http_access deny on_vm_dev net_pools",
+		"http_access deny net_anthropic_held anthropic_api", "http_access deny on_vm_openai_held openai_api",
+		"http_access deny net_chatgpt_held chatgpt_api", "http_access deny on_vm_chatgpt_held chatgpt_api",
+		"http_access allow net_gemini gemini_hosts !private_dst !private_dst6", "http_access allow on_vm_gemini gemini_hosts !private_dst !private_dst6",
+		"http_access allow net_dev dev_hosts !private_dst !private_dst6", "http_access allow on_vm_dev swift_hosts !private_dst !private_dst6",
+	} {
+		if !strings.Contains(conf, want+"\n") {
+			t.Errorf("squid.conf lacks %q", want)
+		}
+	}
+	// The keys slices (the pools' last sixteenths) and the unused ones serve no session listener and no tool's hosts.
+	for i := 9; i < 16; i++ {
+		if strings.Contains(conf, llm(i)) || strings.Contains(conf, dev(i)) {
+			t.Errorf("slice %d appears in a session ACL:\n%s", i, conf)
+		}
+	}
+	// No shell rule: shell reaches no vendor host.
+	if strings.Contains(conf, "net_shell") || strings.Contains(conf, "shell_hosts") {
+		t.Error("shell has a vendor rule")
+	}
+	if strings.Contains(conf, "extra_llm_hosts") {
+		t.Error("an empty allow_llm list must not be served (Squid warns about an empty ACL)")
+	}
+	// Every held refusal comes before the first allow, so no list (allow_llm included) lets the API host through.
+	lastDeny := strings.LastIndex(conf, "_api\n")
+	if firstAllow := strings.Index(conf, "http_access allow"); firstAllow < lastDeny {
+		t.Error("an allow rule precedes a held-key refusal")
+	}
+}
+
+func TestRenderSquidConfExtraLLM(t *testing.T) {
+	conf := renderTest(t, true)
+	for _, want := range []string{`acl extra_llm_hosts dstdomain -n "/etc/squid/allow-llm-extra.txt"`,
+		"http_access allow net_llm extra_llm_hosts !private_dst !private_dst6", "http_access allow net_dev extra_llm_hosts !private_dst !private_dst6",
+		"http_access allow on_vm_llm extra_llm_hosts !private_dst !private_dst6", "http_access allow on_vm_dev extra_llm_hosts !private_dst !private_dst6"} {
+		if !strings.Contains(conf, want+"\n") {
+			t.Errorf("squid.conf lacks %q", want)
+		}
+	}
+}
+
+// The mcp listener serves the MCP gateways' pool and the host only: no session slice and no key forwarder slice may
+// use it, a gateway's network may use no other listener, and the MCP hosts are reachable on it alone. Without MCP
+// servers the list is not served at all.
+func TestRenderSquidConfMCP(t *testing.T) {
+	conf := renderTest(t, true)
+	for _, want := range []string{"http_port 3131 name=mcp", "acl on_mcp myportname mcp", "acl net_mcp src 10.3.0.0/16",
+		`acl mcp_hosts dstdomain -n "/etc/squid/allow-mcp.txt"`, "http_access deny on_mcp net_pools",
+		"http_access deny net_mcp !on_mcp", "http_access allow on_mcp mcp_hosts !private_dst !private_dst6"} {
+		if !strings.Contains(conf, want+"\n") {
+			t.Errorf("squid.conf lacks %q", want)
+		}
+	}
+	if strings.Count(conf, "mcp_hosts") != 2 {
+		t.Errorf("mcp_hosts is allowed beyond the mcp listener:\n%s", conf)
+	}
+	// The refusals come before any allow, so no allowlist reaches past them.
+	if strings.Index(conf, "http_access deny net_mcp !on_mcp") > strings.Index(conf, "http_access allow") {
+		t.Error("an allow rule precedes the mcp refusals")
+	}
+	if strings.Contains(renderTest(t, false), "mcp_hosts") {
+		t.Error("an empty MCP list must not be served (Squid warns about an empty ACL)")
+	}
+}
+
+func TestRenderSquidConfPlaceholders(t *testing.T) {
+	ps, _ := ParsePools("", "", "")
+	for _, ph := range []string{squidListeners, squidSources, squidBind, squidEgress} {
+		if _, err := RenderSquidConf(strings.Replace(testTemplate, ph, "", 1), ps, false, false); err == nil || !strings.Contains(err.Error(), ph) {
+			t.Errorf("a template without %s: %v", ph, err)
+		}
+		// A placeholder named in a comment would be replaced there too, splicing directives into the comment
+		// and Squid would refuse to start.
+		if _, err := RenderSquidConf("# fills "+ph+"\n"+testTemplate, ps, false, false); err == nil || !strings.Contains(err.Error(), ph) {
+			t.Errorf("a template naming %s in a comment: %v", ph, err)
+		}
+	}
+}
+
+// Every class has its own VM listener on each profile, the ports are consecutive from vmFirstPort, and none is one of
+// the fixed listeners or the MCP gateway's 3131.
+func TestVMListeners(t *testing.T) {
+	seen := map[int]string{SquidPortLLM: "llm", SquidPortDev: "dev", SquidPortKeys: "keys", 3131: "mcp"}
+	for _, p := range vmProfiles {
+		for _, c := range classes {
+			l := VMListener(p, c)
+			if other, dup := seen[l.Port]; dup {
+				t.Errorf("%s shares port %d with %s", l.Name, l.Port, other)
+			}
+			seen[l.Port] = l.Name
+			if l.Port < vmFirstPort || l.Port > vmLastPort {
+				t.Errorf("%s at %d is outside %d-%d", l.Name, l.Port, vmFirstPort, vmLastPort)
+			}
+		}
+	}
+	if got := len(seen) - 4; got != vmLastPort-vmFirstPort+1 {
+		t.Errorf("%d VM listeners for %d ports", got, vmLastPort-vmFirstPort+1)
+	}
+	if l := VMListener(NetDev, ClassOf(tool.ToolGemini, true)); l.Name != "vm-dev-gemini-held" {
+		t.Errorf("listener name %q", l.Name)
+	}
+}
+
+// Squid resolves a name to evaluate a dst ACL, so no rule before the allowlists may use one: a name off the list
+// would reach the proxy's resolver, and from there any DNS server, before being refused (#338). Every allow rule
+// ends in the private-address ACLs instead, which only a name already on its list gets to.
+func TestSquidConfDstOnlyAfterAllowlist(t *testing.T) {
+	tmpl, err := os.ReadFile("../../proxy/squid.conf.in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := ParsePools("10.1.0.0/16", "10.2.0.0/16", "10.3.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mcp := range []bool{false, true} {
+		conf, err := RenderSquidConf(string(tmpl), ps, mcp, mcp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allows := 0
+		for _, line := range strings.Split(conf, "\n") {
+			f := strings.Fields(line)
+			if len(f) < 2 || f[0] != "http_access" {
+				continue
+			}
+			dst := slices.ContainsFunc(f[2:], func(a string) bool {
+				return strings.TrimPrefix(a, "!") == "private_dst" || strings.TrimPrefix(a, "!") == "private_dst6"
+			})
+			switch f[1] {
+			case "allow":
+				allows++
+				if n := len(f); n < 5 || f[n-2] != "!private_dst" || f[n-1] != "!private_dst6" {
+					t.Errorf("allow rule does not end in !private_dst !private_dst6: %q", line)
+				}
+				if strings.Count(line, "private_dst") != 2 {
+					t.Errorf("allow rule names a dst ACL more than once: %q", line)
+				}
+			default:
+				if dst {
+					t.Errorf("a %s rule evaluates a dst ACL, so Squid would resolve every requested name first: %q", f[1], line)
+				}
+			}
+		}
+		if allows == 0 {
+			t.Fatal("no allow rule rendered")
+		}
+		if strings.Contains(conf, "http_access deny private_dst") {
+			t.Error("a standalone private_dst refusal is back")
+		}
+	}
+}
+
+// The rendered config keeps one rotated access log: RotateAccessLog's `squid -k rotate` renames access.log to
+// access.log.0, which readLogArgs reads; Squid's default of ten would leave files the readers never look at.
+func TestSquidConfRotatesToOneLog(t *testing.T) {
+	tmpl, err := os.ReadFile("../../proxy/squid.conf.in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := ParsePools("10.1.0.0/16", "10.2.0.0/16", "10.3.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, err := RenderSquidConf(string(tmpl), ps, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotate []string
+	for _, l := range strings.Split(conf, "\n") {
+		if strings.HasPrefix(l, "logfile_rotate") {
+			rotate = append(rotate, l)
+		}
+	}
+	if !slices.Equal(rotate, []string{"logfile_rotate 1"}) {
+		t.Errorf("logfile_rotate lines = %q, want one: logfile_rotate 1", rotate)
+	}
+	if !strings.Contains(conf, "access_log stdio:"+accessLogDir+"/access.log\n") {
+		t.Errorf("access_log is not in %s", accessLogDir)
+	}
+}

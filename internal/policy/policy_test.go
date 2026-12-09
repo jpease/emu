@@ -1,0 +1,313 @@
+package policy
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/sys"
+)
+
+func TestParsePolicyRejects(t *testing.T) {
+	for _, tc := range []struct{ name, text, want string }{
+		{"typo", `tiemout = "2h"`, "unknown key(s) tiemout"},
+		{"allowlist in a repo table", "[repo.\"/r\"]\nallow_dev = [\"x.io\"]", `unknown key(s) repo."/r".allow_dev`},
+		{"relative repo", "[repo.\"app\"]\ntool = \"codex\"", `[repo."app"]: the repo must be an absolute path`},
+		{"bad value names table and key", "[repo.\"/r\"]\nmem = \"lots\"", `[repo."/r"]: mem:`},
+		{"bad global value", `net = "wide"`, "net:"},
+		{"zero cpus", `cpus = 0`, "cpus: must be greater than zero"},
+		{"bad tool", `tool = "vim"`, "tool:"},
+		{"bad host", `allow_llm = ["https://x.io"]`, "allow_llm:1:"},
+		{"not TOML", `net = dev`, "p.toml"},
+		{"relative vm_dir", `vm_dir = "images"`, `vm_dir: must be an absolute path, got "images"`},
+		{"vm_dir in a repo table", "[repo.\"/r\"]\nvm_dir = \"/v\"", `unknown key(s) repo."/r".vm_dir`},
+	} {
+		_, err := ParsePolicy("p.toml", tc.text)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// vm_dir is global only and has no default; policy show prints it with its source.
+func TestPolicyVMDir(t *testing.T) {
+	p, err := ParsePolicy("p.toml", `vm_dir = "/Volumes/Images/emu-vm/"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := p.VMDirSetting(), (Effective{"vm_dir", "/Volumes/Images/emu-vm", FromGlobal}); got != want {
+		t.Errorf("set: %+v, want %+v", got, want)
+	}
+	p, err = ParsePolicy("p.toml", `tool = "claude"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.VMDirSetting(); got.Source != FromDefault || p.VMDir != "" || !strings.Contains(got.Value, "unset") {
+		t.Errorf("unset: %+v, VMDir %q", got, p.VMDir)
+	}
+}
+
+func TestPolicyEnv(t *testing.T) {
+	ok := "[repo.\"/r\".env]\nDATABASE_URL = \"postgresql://postgres:password@localhost:5433/t\"\nTEST_BACKDOOR = \"1\"\nGIT_AUTHOR_NAME = \"x\"\nGIT_TERMINAL_PROMPT = \"0\"\n"
+	p, err := ParsePolicy("p.toml", ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine, other driver.RunOptions
+	shown := p.Apply(&mine, "/r", driver.Defaults{})
+	p.Apply(&other, "/elsewhere", driver.Defaults{})
+	if mine.Env["TEST_BACKDOOR"] != "1" || len(mine.Env) != 4 {
+		t.Errorf("repo env = %v", mine.Env)
+	}
+	if len(other.Env) != 0 {
+		t.Errorf("env leaked to another repo: %v", other.Env)
+	}
+	if out := FormatEffective(shown); !strings.Contains(out, "env.TEST_BACKDOOR") {
+		t.Errorf("policy show omits env:\n%s", out)
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"secret name", "[repo.\"/r\".env]\nSTRIPE_API_KEY = \"x\"", "name contains KEY"},
+		{"secret name lower", "[repo.\"/r\".env]\ndb_password = \"x\"", "name contains PASSWORD"},
+		{"secret value", "[repo.\"/r\".env]\nFOO = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\"", "looks like a token"},
+		{"emu variable", "[repo.\"/r\".env]\nEMU_SESSION = \"0\"", "cannot be overridden"},
+		{"emu proxy variable", "[repo.\"/r\".env]\nHTTPS_PROXY = \"x\"", "cannot be overridden"},
+		{"provider key", "[repo.\"/r\".env]\nNO_BROWSER = \"1\"", "provider key"},
+		{"bad name", "[repo.\"/r\".env]\n\"A-B\" = \"1\"", "not a variable name"},
+		{"policy key net", "[repo.\"/r\".env]\nnet = \"llm\"", "net is a policy key; it must come before the [..env] table"},
+		{"policy key verify", "[repo.\"/r\".env]\nverify = \"just check\"", "verify is a policy key"},
+		{"policy key upper", "[repo.\"/r\".env]\nTIMEOUT = \"1h\"", "TIMEOUT is a policy key"},
+		{"policy key tool", "[repo.\"/r\".env]\ntool = \"codex\"", "tool is a policy key"},
+		{"policy key route", "[repo.\"/r\".env]\nroute = \"macos\"", "route is a policy key"},
+		{"policy key image", "[repo.\"/r\".env]\nimage = \"x\"", "image is a policy key"},
+		{"policy key base", "[repo.\"/r\".env]\nbase = \"main\"", "base is a policy key"},
+		{"policy key mem", "[repo.\"/r\".env]\nmem = \"2g\"", "mem is a policy key"},
+		{"policy key provider_tools", "[repo.\"/r\".env]\nprovider_tools = \"x\"", "provider_tools is a policy key"},
+		{"policy key unattended_overrides", "[repo.\"/r\".env]\nunattended_overrides = \"x\"", "unattended_overrides is a policy key"},
+		{"policy key block_paths", "[repo.\"/r\".env]\nblock_paths = \"x\"", "block_paths is a policy key"},
+		{"git config count", "[repo.\"/r\".env]\nGIT_CONFIG_COUNT = \"1\"", "GIT_CONFIG_COUNT is git's configuration channel"},
+		{"git config key", "[repo.\"/r\".env]\nGIT_CONFIG_KEY_0 = \"core.hooksPath\"", "GIT_CONFIG_KEY_0 is git's"},
+		{"git config value", "[repo.\"/r\".env]\nGIT_CONFIG_VALUE_0 = \"/tmp\"", "GIT_CONFIG_VALUE_0 is git's"},
+		{"git config parameters", "[repo.\"/r\".env]\nGIT_CONFIG_PARAMETERS = \"'a=b'\"", "GIT_CONFIG_PARAMETERS is git's"},
+		{"git config global file", "[repo.\"/r\".env]\nGIT_CONFIG_GLOBAL = \"/x\"", "GIT_CONFIG_GLOBAL is git's"},
+		{"global git config count", "[env]\nGIT_CONFIG_COUNT = \"1\"", "never globally"},
+		{"global env", "[env]\nFOO = \"1\"", "never globally"},
+	} {
+		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestPolicyShm(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "shm = \"2g\"\n[repo.\"/r\"]\nshm = \"512m\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o driver.RunOptions
+	p.Apply(&o, "/r", driver.Defaults{Shm: sys.Mem(sys.GiB)})
+	if o.Shm == nil || *o.Shm != sys.Mem(512*sys.MiB) {
+		t.Errorf("shm = %v", o.Shm)
+	}
+	if _, err := ParsePolicy("p.toml", `shm = "lots"`); err == nil || !strings.Contains(err.Error(), "shm:") {
+		t.Errorf("bad shm: %v", err)
+	}
+}
+
+// include, context, base and build_output are per repo: applied to that repo's run options and listed by policy show
+// with their source, an --include flag listed beside the policy's.
+func TestPolicyRepoPathKeys(t *testing.T) {
+	text := "[repo.\"/r\"]\ninclude = [\"vendor\"]\ncontext = [\"AGENTS.md\", \".claude\"]\nbase = \"main\"\n" +
+		"build_output = [\"/output/\", \"/.moon/cache/\", \"logs/\"]\n"
+	p, err := ParsePolicy("p.toml", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := driver.RunOptions{Include: []string{"data"}}
+	shown := p.Apply(&mine, "/r", driver.Defaults{})
+	if !slices.Equal(mine.RepoInclude, []string{"vendor"}) || !slices.Equal(mine.Include, []string{"data"}) ||
+		!slices.Equal(mine.Context, []string{"AGENTS.md", ".claude"}) || mine.Base == nil || mine.Base.String() != "main" ||
+		!slices.Equal(mine.BuildOutput, []string{"/output/", "/.moon/cache/", "logs/"}) {
+		t.Errorf("applied: %+v", mine)
+	}
+	for _, want := range []Effective{
+		{"include", "vendor", FromRepo}, {"include", "data", FromFlag}, {"context", "AGENTS.md .claude", FromRepo},
+		{"base", "main", FromRepo}, {"build_output", "/output/ /.moon/cache/ logs/", FromRepo},
+	} {
+		if !slices.Contains(shown, want) {
+			t.Errorf("policy show lacks %+v:\n%s", want, FormatEffective(shown))
+		}
+	}
+	if k := p.Repo("/r"); k.Base == nil || len(k.Context) != 2 || len(k.BuildOutput) != 3 {
+		t.Errorf("Repo = %+v", k)
+	}
+	var other driver.RunOptions
+	p.Apply(&other, "/elsewhere", driver.Defaults{})
+	if other.RepoInclude != nil || other.Context != nil || other.Base != nil || other.BuildOutput != nil {
+		t.Errorf("keys leaked to another repo: %+v", other)
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"global include", `include = ["vendor"]`, "include: only allowed inside"},
+		{"global context", `context = ["AGENTS.md"]`, "context: only allowed inside"},
+		{"global base", `base = "main"`, "base: only allowed inside"},
+		{"global build_output", `build_output = ["/output/"]`, "build_output: only allowed inside"},
+		{"include outside the repo", "[repo.\"/r\"]\ninclude = [\"../secrets\"]", "include: include must be a path inside the repo"},
+		{"absolute include", "[repo.\"/r\"]\ninclude = [\"/etc\"]", "include: include must be a path inside the repo"},
+		{"include of .git", "[repo.\"/r\"]\ninclude = [\".git/config\"]", "include must be a path inside the repo"},
+		{"context glob", "[repo.\"/r\"]\ncontext = [\"*.md\"]", "glob characters"},
+		{"context outside", "[repo.\"/r\"]\ncontext = [\"../x\"]", "policy context must be a path inside the repo"},
+		{"bad base", "[repo.\"/r\"]\nbase = \"-main\"", "base: invalid branch name"},
+		{"output without slash", "[repo.\"/r\"]\nbuild_output = [\"/output\"]", "must end with /"},
+		{"output negation", "[repo.\"/r\"]\nbuild_output = [\"!/keep/\"]", "must not start with !"},
+		{"output unanchored path", "[repo.\"/r\"]\nbuild_output = [\"a/b/\"]", `must start with "/"`},
+		{"output escaping", "[repo.\"/r\"]\nbuild_output = [\"/../x/\"]", ".. or .git"},
+		{"output git", "[repo.\"/r\"]\nbuild_output = [\"/.git/\"]", ".. or .git"},
+		{"output everything", "[repo.\"/r\"]\nbuild_output = [\"/\"]", "names no directory"},
+	} {
+		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestLoadPolicyRepoTables(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "repo")
+	file := filepath.Join(root, "file")
+	link := filepath.Join(root, "link")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	load := func(text string) (*Policy, error) {
+		cfg := t.TempDir()
+		if err := os.WriteFile(filepath.Join(cfg, PolicyFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadPolicy(cfg)
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"missing path", "[repo.\"" + filepath.Join(root, "nope") + "\"]\nnet = \"llm\"", "does not exist"},
+		{"file", "[repo.\"" + file + "\"]\nnet = \"llm\"", "not a directory"},
+		{"duplicate through symlink", "[repo.\"" + dir + "\"]\nnet = \"llm\"\n[repo.\"" + link + "\"]\nnet = \"dev\"", "name the same directory"},
+	} {
+		if _, err := load(tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	p, err := load("[repo.\"" + link + "\"]\nnet = \"llm\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	if _, ok := p.RepoTable(real); !p.HasRepoTables() || !ok {
+		t.Errorf("repo table lookup wrong for %s", real)
+	}
+	if _, ok := p.RepoTable(root); ok {
+		t.Errorf("a table matched %s, which no table names", root)
+	}
+}
+
+// Two keys that clean to one path are refused naming both, whatever order the map yields them in (#368).
+func TestParsePolicyRepoTrailingSlashCollides(t *testing.T) {
+	for range 20 {
+		_, err := ParsePolicy("p", "[repo.\"/src/app\"]\nnet = \"llm\"\n[repo.\"/src/app/\"]\nnet = \"dev\"")
+		if err == nil || !strings.Contains(err.Error(), `[repo."/src/app"] and [repo."/src/app/"] name the same directory; merge them into one table`) {
+			t.Fatalf("got %v", err)
+		}
+	}
+}
+
+// LoadGlobalPolicy returns the global keys even when a [repo] table names a path that is gone (#368).
+func TestLoadGlobalPolicyIgnoresRepoTables(t *testing.T) {
+	cfg := t.TempDir()
+	text := "vm_dir = \"/vms\"\n[repo.\"" + filepath.Join(cfg, "gone") + "\"]\nnet = \"llm\"\n"
+	if err := os.WriteFile(filepath.Join(cfg, PolicyFile), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPolicy(cfg); err == nil {
+		t.Fatal("LoadPolicy accepted a missing repo path")
+	}
+	p, err := LoadGlobalPolicy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.VMDir != "/vms" {
+		t.Errorf("VMDir = %q", p.VMDir)
+	}
+	if _, err := LoadGlobalPolicy(t.TempDir()); err != nil {
+		t.Errorf("no policy file: %v", err)
+	}
+}
+
+func TestParsePolicyUnknownKeyIsShortAndSuggests(t *testing.T) {
+	_, err := ParsePolicy("p.toml", `time_out = "2h"`)
+	if err == nil || !strings.Contains(err.Error(), "did you mean timeout?") || !strings.Contains(err.Error(), "emu policy show --help") {
+		t.Fatalf("err = %v; want a timeout suggestion and the help command", err)
+	}
+	if len(err.Error()) > 200 {
+		t.Errorf("error is %d bytes; it must not list every key", len(err.Error()))
+	}
+	_, err = ParsePolicy("p.toml", "[repo.\"/r\"]\nallow_dev = [\"x.io\"]")
+	if err == nil || !strings.Contains(err.Error(), "allow_dev only outside [repo] tables") {
+		t.Errorf("misplaced key: %v", err)
+	}
+}
+
+func TestLoadPolicyForSkipsOtherReposFaults(t *testing.T) {
+	cfg, mine := t.TempDir(), t.TempDir()
+	mine, _ = filepath.EvalSymlinks(mine)
+	gone := filepath.Join(cfg, "gone")
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(cfg, PolicyFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("[repo.\"" + gone + "\"]\nnet = \"llm\"\n[repo.\"" + mine + "\"]\nnet = \"dev\"\n")
+	if _, err := LoadPolicy(cfg); err == nil {
+		t.Fatal("LoadPolicy accepted a missing repo path")
+	}
+	p, err := LoadPolicyFor(cfg, mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.RepoTable(mine); !ok {
+		t.Error("own table dropped")
+	}
+	if _, err := LoadPolicyFor(cfg, gone); err == nil {
+		t.Error("own table's fault was ignored")
+	}
+
+	// Another repo's table with an invalid value, a relative path or a doubled path is skipped too; a bad value in the
+	// repo's own table still fails, and so does one in every table for LoadPolicy.
+	other := t.TempDir()
+	other, _ = filepath.EvalSymlinks(other)
+	write("[repo.\"" + other + "\"]\nnet = \"bogus\"\n[repo.\"rel/path\"]\nnet = \"llm\"\n[repo.\"" + mine + "\"]\nnet = \"dev\"\n")
+	if _, err := LoadPolicy(cfg); err == nil {
+		t.Fatal("LoadPolicy accepted an invalid value")
+	}
+	p, err = LoadPolicyFor(cfg, mine)
+	if err != nil {
+		t.Fatalf("another repo's invalid table broke this repo's load: %v", err)
+	}
+	if _, ok := p.RepoTable(mine); !ok {
+		t.Error("own table dropped")
+	}
+	if _, ok := p.RepoTable(other); ok {
+		t.Error("a table with an invalid value was kept")
+	}
+	if _, err := LoadPolicyFor(cfg, other); err == nil || !strings.Contains(err.Error(), "--net must be") {
+		t.Errorf("own table's invalid value: %v", err)
+	}
+	write("net = \"bogus\"\n[repo.\"" + mine + "\"]\nnet = \"dev\"\n")
+	if _, err := LoadPolicyFor(cfg, mine); err == nil {
+		t.Error("a bad global value was ignored")
+	}
+}

@@ -1,0 +1,349 @@
+# Development tasks. Install just: https://github.com/casey/just
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+
+# Machine-local recipes (git-ignored)
+import? 'private.just'
+
+# Scripts that run as root on the host or in the macOS VM guest; they stay Bash (system bash 3.2 compatible).
+scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh"
+
+default:
+    @just --list
+
+# Build bin/emu, bin/emu-keyproxy and bin/emu-mcpgw (the key forwarder and the MCP gateway a macOS VM session runs on
+# the host), bin/emu-taskctl (the MCP front a host agent's tool starts for emu host serve), bin/emu-vm, bin/emu-confirm
+# (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts into a session
+# (#281): one static binary per session platform (linux containers on either architecture, the macOS VM guest), each
+# bound to bin/emu by its SHA-256, which emu checks before it mounts one.
+build: preflight emu-vm emu-confirm
+    go build -o bin/emu ./cmd/emu
+    go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-keyproxy ./cmd/emu-keyproxy
+    go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-mcpgw ./cmd/emu-mcpgw
+    go build -o bin/emu-taskctl ./cmd/emu-taskctl
+    for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$(shasum -a 256 bin/emu | cut -d' ' -f1)" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done
+
+# Check go, just, Swift/Xcode, docker and ~/.local/bin on PATH, and say what is missing, before anything compiles.
+# `build` (so `install`) runs it first.
+preflight:
+    scripts/preflight.sh
+
+# Same check as preflight, under the name a new user looks for.
+doctor: preflight
+
+# Build bin/emu-vm (the VM tool in vm/), signed ad hoc with the virtualization entitlement. It is signed under a
+# temporary name and renamed into place, so a running emu-vm keeps its binary.
+emu-vm:
+    swift build --package-path vm -c release
+    mkdir -p bin
+    cp "$(swift build --package-path vm -c release --show-bin-path)/emu-vm" bin/emu-vm.new
+    codesign -f -s - -i emu-vm --entitlements vm/emu-vm.entitlements bin/emu-vm.new
+    mv -f bin/emu-vm.new bin/emu-vm
+
+# Build bin/emu-confirm (emu land's confirmation window, in vm/), signed ad hoc under its own identifier; it needs no
+# entitlement. Signed under a temporary name and renamed into place, as emu-vm is.
+emu-confirm:
+    swift build --package-path vm -c release --product emu-confirm
+    mkdir -p bin
+    cp "$(swift build --package-path vm -c release --show-bin-path)/emu-confirm" bin/emu-confirm.new
+    codesign -f -s - -i emu-confirm bin/emu-confirm.new
+    mv -f bin/emu-confirm.new bin/emu-confirm
+
+# Print bin/emu-vm's signature and entitlements; fails when it lacks com.apple.security.virtualization.
+vm-check:
+    codesign -dv bin/emu-vm
+    codesign -d --entitlements - bin/emu-vm
+    codesign -d --entitlements - --xml bin/emu-vm | grep -q com.apple.security.virtualization || { echo "bin/emu-vm lacks com.apple.security.virtualization" >&2; exit 1; }
+
+# Unit tests of emu-vm's argument parsing, stop logic and locks, and of emu-confirm's document checks and wording; they
+# boot no VM and open no window.
+vm-test:
+    swift test --package-path vm
+
+# vm-test when Swift is installed (part of `check`); says so when it is not.
+vm-test-if-swift:
+    #!/usr/bin/env sh
+    if command -v swift >/dev/null 2>&1; then
+        exec swift test --package-path vm
+    fi
+    echo "swift is not installed; skipping vm-test."
+
+# Link emu, emu-vm and emu-confirm into ~/.local/bin; (re)load the LaunchAgent running `emu reap` every 10s.
+install: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Copies, not symlinks: launchd runs the reaper from ~/.local/bin, so it never executes from the repo's volume
+    # (an external volume needs a removable-volume grant the reaper does not have). emu finds emu-vm, emu-confirm,
+    # emu-keyproxy, emu-mcpgw and the emu-precheck-* helpers beside itself; a host tool's MCP configuration names
+    # ~/.local/bin/emu-taskctl. Each file is replaced by rename, so a running copy keeps its pages.
+    mkdir -p "$HOME/.local/bin"
+    for f in emu emu-vm emu-confirm emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64 emu-precheck-darwin-arm64; do
+      cp -p "{{justfile_directory()}}/bin/$f" "$HOME/.local/bin/.$f.new"
+      mv -f "$HOME/.local/bin/.$f.new" "$HOME/.local/bin/$f"
+    done
+    label=com.emu.reap
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+    echo '{}' > "$plist"
+    plutil -convert xml1 "$plist"
+    plutil -insert Label -string "$label" "$plist"
+    plutil -insert ProgramArguments -json '[]' "$plist"
+    plutil -insert ProgramArguments -string "$HOME/.local/bin/emu" -append "$plist"
+    plutil -insert ProgramArguments -string reap -append "$plist"
+    # The owner's daemon and state selection: launchd gives the reaper none of the shell's environment.
+    plutil -insert EnvironmentVariables -dictionary "$plist"
+    for v in DOCKER_HOST DOCKER_CONTEXT $(compgen -v EMU_ | grep -vxE 'EMU_TRACE|EMU_PPROF' || true); do
+      if [ -n "${!v:-}" ]; then plutil -insert "EnvironmentVariables.$v" -string "${!v}" "$plist"; fi
+    done
+    plutil -insert RunAtLoad -bool true "$plist"
+    plutil -insert StartInterval -integer 10 "$plist"
+    plutil -insert StandardErrorPath -string "$HOME/Library/Logs/emu-reap.log" "$plist"
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+    echo
+    echo "Installed into $HOME/.local/bin."
+    case ":$PATH:" in
+      *":$HOME/.local/bin:"*) ;;
+      *) echo "Add it to PATH first: export PATH=\"\$HOME/.local/bin:\$PATH\"  (put that in ~/.zshrc)" ;;
+    esac
+    echo "Next: emu doctor, then emu build refresh (gets the container image)."
+
+# Boots out the com.emu.reap LaunchAgent and deletes it and the nine binaries in ~/.local/bin, after listing them and
+# asking (dry-run: only list; yes: no question). It leaves emu's Docker objects, state, cache, config, Keychain item and
+# the VM route's pf helper (`sudo emu vm uninstall`); README, "Uninstalling", has the order and the commands.
+# Undo `install`: remove the reaper LaunchAgent and the binaries (`just uninstall dry-run` only lists them).
+uninstall mode="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{mode}}" in ""|dry-run|yes) ;; *) echo "usage: just uninstall [dry-run|yes]" >&2; exit 2 ;; esac
+    label=com.emu.reap
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    bin="$HOME/.local/bin"
+    found=()
+    for f in emu emu-vm emu-confirm emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64 emu-precheck-darwin-arm64; do
+      if [ -e "$bin/$f" ] || [ -L "$bin/$f" ]; then found+=("$bin/$f"); fi
+    done
+    echo "This removes:"
+    echo "  LaunchAgent $label (loaded or not) and $plist"
+    for f in ${found[@]+"${found[@]}"}; do echo "  $f"; done
+    if [ -x /usr/local/libexec/emu-vm/vm-pf ]; then
+      echo
+      echo "The VM route's pf helper is installed and stays; remove it with sudo emu vm uninstall, before this recipe deletes emu."
+    fi
+    [ "{{mode}}" != dry-run ] || exit 0
+    if [ "{{mode}}" != yes ]; then
+      if [ ! -t 0 ]; then echo "Not a terminal: run just uninstall yes to remove these." >&2; exit 1; fi
+      read -r -p "Remove them? [y/N] " answer
+      case "$answer" in y|Y|yes) ;; *) echo "Nothing removed."; exit 1 ;; esac
+    fi
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    rm -f "$plist"
+    for f in ${found[@]+"${found[@]}"}; do rm -f "$f"; done
+    echo "Removed. emu's Docker objects, state, cache, config and Keychain item remain: README, Uninstalling."
+
+test:
+    go test ./...
+
+# Opt-in: starts real containers and macOS VM sessions (needs Docker, the image and, for the VM tests, the macOS VM
+# route set up: emu vm install and a golden image)
+integration: build
+    go test -tags integration -count=1 -timeout 15m -v ./internal/driver/docker ./internal/driver/vm ./internal/proxy
+
+# N traced starts (default 20) of a no-op tool, `emu --no-input run shell <repo> -- true`, on the route's fixture
+# repo, after one warm-up run reported apart as the cold start. The fixture is $TRACE_REPO_CONTAINER or
+# $TRACE_REPO_MACOS (export it in private.just). The traces, meta.json (the fixture's path and size), runs.jsonl (load1
+# at each run's start and end, whether `emu reap` ran) and report.txt go to
+# ${TRACE_DIR:-<EMU_STATE's parent>/emu-traces}/<date>-<label>/, 0700 (emu refuses a trace inside EMU_STATE). Refuses
+# while load1 is above the core count or another emu session or VM runs, unless FORCE=1.
+# Measure session start (#294) on a route: container or macos. macOS only.
+trace-start route n="20" label="": build
+    go run ./internal/tracereport start -route {{quote(route)}} -n {{quote(n)}} -label {{quote(label)}} -emu bin/emu
+
+# Report on trace files (EMU_TRACE): per-span distributions, the critical path through session.start, slack, coverage.
+[positional-arguments]
+trace-report +files:
+    go run ./internal/tracereport "$@"
+
+vet:
+    go vet ./...
+
+lint-go:
+    golangci-lint run ./...
+
+# Syntax-check the root-owned scripts and the image's scripts with the system bash
+syntax:
+    for f in {{scripts}}; do /bin/bash -n "$f" || exit 1; done
+
+# shellcheck at error severity for the remaining Bash (tighten when its warnings are cleaned up). The scripts embedded in
+# internal/wsscript are checked by that package's test, which `go test` runs.
+lint-sh:
+    shellcheck -S error -s bash {{scripts}}
+
+# Validate the compose file parses (part of `check`); says so and skips when docker is not installed, as in an emu
+# session (#244).
+config:
+    #!/usr/bin/env sh
+    if command -v docker >/dev/null 2>&1; then
+        exec docker compose config -q
+    fi
+    echo "docker is not installed; skipping config."
+
+# Format the codebase in place
+format:
+    gofmt -w .
+
+# Check formatting without modifying files
+fmt-check:
+    #!/usr/bin/env sh
+    files="$(gofmt -l .)"
+    if [ -n "$files" ]; then
+        printf '%s\n' "$files"
+        exit 1
+    fi
+
+# All linters
+lint: lint-go lint-sh
+
+# In a linked git worktree, link the main checkout's git-ignored .raven/git-hooks (and .raven/config.toml, which the
+# commit-msg hook reads) so the worktree runs the same pre-commit, commit-msg and pre-push hooks. Safe to repeat; touches
+# only this worktree's .raven/; refuses in the main checkout.
+worktree-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    top=$(git rev-parse --show-toplevel)
+    common=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+    if [ "$(cd "$top" && cd "$(git rev-parse --git-dir)" && pwd -P)" = "$common" ]; then
+        echo "worktree-setup: this is the main checkout, which has the hooks already; run it in a linked worktree (git worktree add ...)" >&2
+        exit 1
+    fi
+    main=$(dirname "$common")
+    [ -d "$main/.raven/git-hooks" ] || { echo "worktree-setup: $main/.raven/git-hooks does not exist; nothing to link" >&2; exit 1; }
+    mkdir -p "$top/.raven"
+    for f in git-hooks config.toml; do
+        [ -e "$main/.raven/$f" ] || continue
+        if [ -L "$top/.raven/$f" ] && [ "$(readlink "$top/.raven/$f")" = "$main/.raven/$f" ]; then
+            echo "worktree-setup: .raven/$f already linked"
+        elif [ -e "$top/.raven/$f" ] || [ -L "$top/.raven/$f" ]; then
+            echo "worktree-setup: .raven/$f exists here and is not the link to the main checkout's; left alone" >&2
+        else
+            ln -s "$main/.raven/$f" "$top/.raven/$f"
+            echo "worktree-setup: linked .raven/$f"
+        fi
+    done
+
+# Fast static checks for the pre-commit hook
+check-fast: vet lint-go test syntax lint-sh
+
+# Full local verification (also run by the pre-push hook).
+# A successful run credits the pre-push stamp too, so a manual `just check`
+# right before pushing skips a redundant rerun in the hook.
+check: check-fast fmt-check config vm-test-if-swift
+    [ -f .raven/git-hooks/lib/with-verified-cache.sh ] && sh .raven/git-hooks/lib/with-verified-cache.sh check true || true
+
+# Read-only: compare each pinned image digest and tool version with upstream (registry, npm and GitHub queries; builds
+# nothing). A newer release counts only once it is PINS_COOLDOWN_DAYS old (default 7); a newer one still inside that
+# window is noted and does not make a pin "behind". Exits 1 when a pin is behind the newest release past the window.
+# Bump procedure: docs/reference.md, "Updating pins".
+pins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    days="${PINS_COOLDOWN_DAYS:-7}"
+    cutoff="$(date -u -d "$days days ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-"$days"d +%Y-%m-%dT%H:%M:%SZ)"
+    rc=0
+    digest() { docker buildx imagetools inspect "$1" | awk '/^Digest:/{print $2; exit}'; }
+    # The newest stable version published before the cutoff.
+    npm_eligible() { npm view "$1" time --json | jq -r --arg c "$cutoff" 'to_entries | map(select((.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and .value < $c)) | map(.key) | sort_by(split(".") | map(tonumber)) | last'; }
+    gh_eligible() { gh api "repos/$1/releases?per_page=30" --jq "[.[] | select(.prerelease == false and .draft == false and .published_at < \"$cutoff\")] | first | .tag_name"; }
+    # report NAME PIN ELIGIBLE LATEST: one line; sets rc when a release past the window is newer than the pin.
+    report() {
+      local name="$1" pin="$2" eligible="${3#v}" latest="${4#v}" state=current
+      if [ "$(printf '%s\n%s\n' "$pin" "$eligible" | sort -V | tail -1)" = "$pin" ]; then
+        [ "$latest" = "$pin" ] || state="current (newer $latest is under $days days old)"
+      else
+        state="behind: $eligible"; rc=1
+      fi
+      printf '%-52s %s %s\n' "$name" "$pin" "$state"
+    }
+    # compose.yaml's images built by emu (image: ${...}) are not pulled, so they have no upstream digest.
+    refs="$({ sed -n 's/^ARG [A-Z_]*_IMAGE=//p' image/Dockerfile image/keyproxy/Dockerfile image/mcpgw/Dockerfile image/goproxy/Dockerfile; sed -n '/image: [$]/!s/^ *image: //p' compose.yaml; })"
+    for ref in $refs; do
+      name="${ref%@*}"; pinned="${ref#*@}"
+      case "$name" in
+        ghcr.io/astral-sh/uv:*)
+          # pinned to a version tag, so compare versions
+          report "${name%:*}" "${name##*:}" "$(gh_eligible astral-sh/uv)" "$(gh api repos/astral-sh/uv/releases/latest -q .tag_name)" ;;
+        *)
+          repo="${name%%:*}"; tag="${name##*:}"; ns=library
+          if [[ "$repo" == */* ]]; then ns="${repo%/*}"; repo="${repo##*/}"; fi
+          updated="$(curl -fsS "https://hub.docker.com/v2/repositories/$ns/$repo/tags/$tag" | jq -r .last_updated)"
+          if [ "$(digest "$name")" = "$pinned" ]; then state=current
+          elif [[ "$updated" < "$cutoff" ]]; then state="behind: the tag points at a newer digest"; rc=1
+          else state="current (the tag's newer digest, pushed ${updated%%T*}, is under $days days old)"; fi
+          printf '%-52s %s\n' "$name" "$state" ;;
+      esac
+    done
+    for pkg in @anthropic-ai/claude-code @openai/codex @google/gemini-cli @oh-my-pi/pi-coding-agent @oven/bun-linux-aarch64 @oven/bun-linux-x64 @oven/bun-darwin-aarch64; do
+      pin="$(jq -r --arg p "$pkg" '.dependencies[$p] // .optionalDependencies[$p]' image/clis/package.json)"
+      report "$pkg" "$pin" "$(npm_eligible "$pkg")" "$(npm view "$pkg" version)"
+    done
+    report hex "$(sed -n 's/^ARG HEX_VERSION=//p' image/Dockerfile)" "$(gh_eligible hexpm/hex)" "$(gh api repos/hexpm/hex/releases/latest -q .tag_name)"
+    report rebar3 "$(sed -n 's/^ARG EMU_REBAR3_VERSION=//p' image/Dockerfile)" "$(gh_eligible erlang/rebar3)" "$(gh api repos/erlang/rebar3/releases/latest -q .tag_name)"
+    exit $rc
+
+# Report known advisories in what emu ships, not only in go.mod: the Go module graph and every lockfile under the repo
+# (image/clis' package-lock.json among them), then the built emu image (Debian packages, the npm trees, the Go, Rust and
+# Node toolchains) and the Squid image. An image that is not built or pulled is skipped with a note.
+#
+# Deliberately NOT a dependency of `check`: an audit depends on what advisories
+# were published overnight, so as a gate it would fail an unchanged commit. See
+# the Advisory Triage section of the `raven-dependency-update` skill.
+# Report-only: never fails the shell. osv-scanner reads go.mod and the lockfiles, not the Swift package in vm/.
+audit:
+    #!/usr/bin/env sh
+    if ! command -v osv-scanner >/dev/null 2>&1; then
+        echo "osv-scanner is not installed; skipping the dependency audit."
+        echo "Install: https://google.github.io/osv-scanner/installation/"
+        exit 0
+    fi
+    # Documented exit codes: 0 clean, 1-126 result-related (findings),
+    # 127 general error, 128 nothing scannable, 129-255 other errors.
+    report() {
+        what="$1"; status="$2"
+        if [ "$status" -eq 0 ]; then
+            echo "$what: no known advisories."
+        elif [ "$status" -ge 1 ] && [ "$status" -le 126 ]; then
+            echo "$what: advisories reported above. Classify each one before remediating"
+            echo "(see the raven-dependency-update skill); this is not a gate."
+        elif [ "$status" -eq 128 ]; then
+            echo "$what: nothing scannable."
+        else
+            echo "$what: osv-scanner exited $status without completing the scan." >&2
+        fi
+    }
+    osv-scanner scan source -r .
+    report "source (go.mod, lockfiles)" $?
+    squid="$(sed -n 's/^ *image: *\(ubuntu\/squid[^ ]*\)$/\1/p' compose.yaml)"
+    for img in "${EMU_IMAGE:-emu:latest}" "$squid"; do
+        if [ -z "$img" ] || ! docker image inspect "$img" >/dev/null 2>&1; then
+            echo "image ${img:-squid}: not built or pulled here; skipping (emu build refresh, emu up)."
+            continue
+        fi
+        osv-scanner scan image "$img"
+        report "image $img" $?
+    done
+    exit 0
+
+# Report known vulnerabilities in the Go code emu builds, by call path (govulncheck), against the toolchain pinned in
+# go.mod. Report-only like audit and, like it, not a dependency of `check`.
+vuln:
+    #!/usr/bin/env sh
+    if ! command -v govulncheck >/dev/null 2>&1; then
+        echo "govulncheck is not installed; skipping."
+        echo "Install: go install golang.org/x/vuln/cmd/govulncheck@latest"
+        exit 0
+    fi
+    govulncheck ./...
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "govulncheck exited $status: vulnerabilities reported above, or the run failed. This is not a gate."
+    fi
+    exit 0

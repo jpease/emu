@@ -1,0 +1,475 @@
+// Package docker is the container backend: per-repo Docker volumes for the clone and HOME, one hardened
+// container per session behind the egress proxy.
+package docker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// VMSessions counts the running macOS VM sessions, which share the egress proxy.
+type VMSessions interface {
+	LiveSessions(context.Context) (int, error)
+}
+
+// Driver is the container backend: per-repo Docker volumes for the clone and HOME, one hardened container per
+// session behind the egress proxy. VM is the macOS VM driver, whose sessions the proxy's restart check counts; nil
+// on a host with none. It is an interface, not a func, so a Driver stays comparable.
+type Driver struct {
+	Config *config.Config
+	VM     VMSessions
+}
+
+func (Driver) Kind() workspace.Kind { return workspace.KindContainer }
+func (Driver) Defaults() driver.Defaults {
+	return driver.Defaults{Mem: containerMem, Shm: containerShm}
+}
+
+// Span names of the container route's Doctor, Seed and Run steps.
+const (
+	spanImageEnsure  sys.SpanName = "image.ensure"
+	spanProxyEnsure  sys.SpanName = "proxy.ensure"
+	spanNetSweep     sys.SpanName = "net.sweep"
+	spanEngineCheck  sys.SpanName = "engine.check"
+	spanDiskProbe    sys.SpanName = "disk.probe"
+	spanVolumeEnsure sys.SpanName = "volume.ensure"
+	spanVolumeCreate sys.SpanName = "volume.create"
+	spanInclude      sys.SpanName = "include"
+	spanContext      sys.SpanName = "context"
+	spanHomeSeed     sys.SpanName = "home-seed"
+	spanWatchHome    sys.SpanName = "watch-home"
+	spanSiblings     sys.SpanName = "siblings"
+	spanPlan         sys.SpanName = "plan"
+	// The steps of plan (planRun).
+	spanPlanEnv         sys.SpanName = "plan.env"
+	spanPlanSiblings    sys.SpanName = "plan.siblings"
+	spanPlanCredentials sys.SpanName = "plan.credentials"
+	spanPlanKeyImage    sys.SpanName = "plan.key-image"
+	spanPlanMCP         sys.SpanName = "plan.mcp"
+	spanPlanHooks       sys.SpanName = "plan.hooks"
+	spanPlanPrecheck    sys.SpanName = "plan.precheck"
+	spanPlanContainer   sys.SpanName = "plan.container"
+	spanPublishStart    sys.SpanName = "publish.start"
+	spanNetCreate       sys.SpanName = "net.create"
+	spanKeysNetCreate   sys.SpanName = "keysnet.create"
+	spanKeysStart       sys.SpanName = "keys.start"
+	spanMCPStart        sys.SpanName = "mcp.start"
+	spanNetCheck        sys.SpanName = "net.check"
+	spanImageID         sys.SpanName = "image.id"
+	spanContainerUp     sys.SpanName = "container.started"
+)
+
+// Doctor refuses a session when the image, proxy or Docker's free space is not ready. ctx is the trace parent of its
+// steps.
+func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error {
+	sctx, span := sys.StartSpan(ctx, spanImageEnsure)
+	err := ensureImage(sctx, d.Config)
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	var vmLive func(context.Context) (int, error)
+	if d.VM != nil {
+		vmLive = d.VM.LiveSessions
+	}
+	sctx, span = sys.StartSpan(ctx, spanProxyEnsure)
+	err = EnsureProxy(sctx, d.Config, CountLive(vmLive))
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	sctx, span = sys.StartSpan(ctx, spanNetSweep)
+	_, err = sweepSessionNetworks(sctx, instanceOf(d.Config.StateDir), time.Now())
+	span.End(err)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+	}
+	sctx, span = sys.StartSpan(ctx, spanEngineCheck)
+	noteUnverifiedEngine(sctx, d.Config.StateDir)
+	span.End(nil)
+	sctx, span = sys.StartSpan(ctx, spanDiskProbe)
+	err = tracedDisk(sctx, d.Config.Image).Check(minFree)
+	span.End(err)
+	return err
+}
+
+// Inventory lists the container workspaces; sizes are measured only when needSizes (see containerInventory).
+func (Driver) Inventory(_ context.Context, needSizes bool) ([]workspace.Info, []string, error) {
+	if err := dockercli.NeedDocker(context.Background()); err != nil {
+		return nil, nil, sys.Errorf("container workspaces not listed: %v", err)
+	}
+	ws, other, err := containerInventory(cliOutput, needSizes)
+	if err != nil {
+		return nil, nil, sys.Errorf("container workspaces not listed: %v", err)
+	}
+	return ws, other, nil
+}
+
+// Live lists the running containers labelled with slug.
+func (Driver) Live(ctx context.Context, slug repo.Slug) ([]string, error) {
+	if err := dockercli.NeedDocker(ctx); err != nil {
+		return nil, err
+	}
+	return liveSessions(ctx, slug)
+}
+
+// StopSessions stops slug's running session containers (emu quarantine): stop, then rm -f when the stop fails. The
+// volumes stay. Docker must be running. It returns the names it stopped; an error names the ones it could not.
+func StopSessions(slug repo.Slug) ([]string, error) {
+	live, err := liveSessions(context.Background(), slug)
+	if err != nil {
+		return nil, err
+	}
+	var stopped []string
+	var errs []error
+	for _, name := range live {
+		if err := stopContainer(name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		stopped = append(stopped, name)
+	}
+	return stopped, errors.Join(errs...)
+}
+
+// InspectCommand is a shell for reading slug's workspace and HOME volumes: read-only mounts, no network, the
+// hardening of every emu container, and nothing of the workspace run (bash without startup files, in /).
+func InspectCommand(image string, slug repo.Slug) string {
+	args := append([]string{"docker", "run", "--rm", "-it", "--network", "none"}, hardenArgs()...)
+	args = append(args, "-v", workspaceVolume(slug)+":/inspect/work:ro", "-v", homeVolume(slug)+":/inspect/home:ro",
+		"-w", "/", "--entrypoint", "bash", image, "--norc", "--noprofile")
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = sys.ShellQuote(a)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// Seed seeds the workspace volume, creates HOME, copies the include paths and refreshes the context paths and the
+// home_seed copies in HOME. ctx is the trace parent of its steps.
+func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) error {
+	repo, ws, home := s.Root.String(), workspaceVolume(s.Slug), homeVolume(s.Slug)
+	// Cover only the steps that write temp files and workspace state. The session itself handles signals in passthrough.
+	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer release()
+	if _, err := siblingPaths(s.Siblings.Rels); err != nil {
+		return err
+	}
+	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
+	err := ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base)
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	sctx, span = sys.StartSpan(ctx, spanVolumeCreate)
+	err = ensureHome(sctx, d.Config, home, s)
+	span.End(err)
+	if err != nil {
+		return err
+	}
+	if len(s.Include) > 0 {
+		sctx, span = sys.StartSpan(ctx, spanInclude)
+		err = includeVolume(d.Config, sctx, s.Root, ws, s.Include)
+		span.End(err)
+		if err != nil {
+			return sys.InterruptOr(ctx, err)
+		}
+	}
+	sctx, span = sys.StartSpan(ctx, spanContext)
+	err = refreshContext(d.Config, sctx, s.Root, s.Slug, s.Context)
+	span.End(err)
+	if err != nil {
+		return sys.InterruptOr(ctx, err)
+	}
+	sctx, span = sys.StartSpan(ctx, spanHomeSeed)
+	err = refreshHomeSeed(d.Config, sctx, s.Slug, s.HomeSeed)
+	span.End(err)
+	if err != nil {
+		return sys.InterruptOr(ctx, err)
+	}
+	sctx, span = sys.StartSpan(ctx, spanWatchHome)
+	watchHome(d.Config, sctx, s.Slug)
+	span.End(nil)
+	sctx, span = sys.StartSpan(ctx, spanSiblings)
+	err = refreshSiblings(d.Config, sctx, s.Slug, s.Siblings)
+	span.End(err)
+	return sys.InterruptOr(ctx, err)
+}
+
+// ensureHome creates slug's HOME volume when it is missing, with no home_seed record: a new HOME holds nothing an
+// earlier refresh placed.
+func ensureHome(ctx context.Context, c *config.Config, home string, s driver.SeedSpec) error {
+	if dockercli.VolumeExists(ctx, home) {
+		return nil
+	}
+	if err := sys.RunCmd(ctx, dockercli.Docker(volumeCreateArgs(home, s.Root, s.Slug)...)); err != nil {
+		return err
+	}
+	return homeseed.WriteRecord(homeSeedRecord(c, s.Slug), nil)
+}
+
+func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource) error {
+	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer release()
+	return sys.InterruptOr(ctx, syncVolume(d.Config, ctx, repo.String(), src, idle))
+}
+
+// Run starts the session's container on its own network, stopping it at --timeout and killing it when Docker's
+// disk drops below --min-free. When the env file holds a key the forwarder takes, or the tool's shared login is one
+// the forwarder holds, the forwarder starts first and holds them outside the session; when emu run planned an MCP
+// gateway, the gateway starts first too. ctx is the trace parent of its steps; it marks the session phases
+// (driver.ToolSpawned, driver.ToolExited).
+func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (int, error) {
+	o := s.Opts
+	if o.Golden != "" {
+		return 0, sys.Refuse("--golden picks a macOS VM golden image and this session runs in a container", "emu run --force-linux is the container route; drop --golden")
+	}
+	sctx, span := sys.StartSpan(ctx, spanPlan)
+	p, h, release, err := d.planRun(sctx, s)
+	span.End(err)
+	defer release()
+	if err != nil {
+		return 0, err
+	}
+	// Ended last, after the defers below have removed the network and key forwarder: only a normal return reaches it,
+	// so a SIGKILLed emu run leaves the watcher to take over.
+	defer startWatcher(ctx, p, o, os.Stderr)()
+	_, span = sys.StartSpan(ctx, spanPublishStart)
+	pub, err := startPublish(ctx, s.Publish, execRelay(p.id.String()))
+	span.End(err)
+	if err != nil {
+		return 0, err
+	}
+	defer pub.Close()
+	return d.runOnNetwork(ctx, p, h, s)
+}
+
+// runOnNetwork creates the session's networks, starts its key forwarder and MCP gateway when it has them, checks its
+// egress and runs its container. ctx is Run's.
+func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHost, s driver.Session) (int, error) {
+	o := s.Opts
+	sctx, span := sys.StartSpan(ctx, spanNetCreate)
+	subnet, err := createSessionNet(sctx, o.Net, p.class, p.id, s.Slug, p.deadline, h.pid)
+	span.End(err)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.Network()) }()
+	if p.keys != nil {
+		if err := sys.InSpan(ctx, spanKeysNetCreate, func(ctx context.Context) error {
+			return createKeysNet(ctx, o.Net, p.id, s.Slug, p.deadline, h.pid)
+		}); err != nil {
+			return 0, err
+		}
+		// Runs after keys.stop below (defers run last in, first out), once the forwarder has left the network.
+		defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.KeysNetwork()) }()
+		sctx, span = sys.StartSpan(ctx, spanKeysStart)
+		keys, err := startKeys(sctx, p.keys)
+		span.End(err)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { keys.stop(driver.ToolExited(ctx)) }()
+	}
+	if p.mcp != nil {
+		sctx, span = sys.StartSpan(ctx, spanMCPStart)
+		stop, err := runMCP(sctx, p, s.Slug, h.pid)
+		span.End(err)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { stop(driver.ToolExited(ctx)) }()
+	}
+	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
+		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, p.class)
+	}); err != nil {
+		return 0, err
+	}
+	sys.Info("%s", p.banner)
+	if b := s.Publish.Banner(); b != "" {
+		sys.Info("%s", b)
+	}
+	sctx, span = sys.StartSpan(ctx, spanImageID)
+	id := imageID(sctx, sessionImage(d.Config.Image, o.Image))
+	span.End(nil)
+	// OnStart must return within seconds: the key forwarder and MCP gateway have no session container to belong to until
+	// superviseContainer creates it, and emu reap removes a sidecar in that state after startGrace.
+	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id})
+	return superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes), nil
+}
+
+// planHost reads what the plan needs from the host before anything is staged: the provider environment, the
+// sibling mounts, the host credentials and, when a forwarder will hold keys, its image. ctx is the trace parent of
+// each step.
+func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, error) {
+	o := s.Opts
+	sctx, span := sys.StartSpan(ctx, spanPlanEnv)
+	env, err := tool.ProviderEnv(sctx, d.Config, o.Tool)
+	span.End(err)
+	if err != nil {
+		return containerHost{}, err
+	}
+	h := containerHost{env: env, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid(), now: time.Now()}
+	h.ghContext, h.login, h.loginKey = s.GitHubContext, s.Login, s.LoginKey
+	_, span = sys.StartSpan(ctx, spanPlanSiblings)
+	h.siblings, err = siblingArgsFor(d.Config, s.Slug, o.Siblings)
+	span.End(err)
+	if err != nil {
+		return h, err
+	}
+	sctx, span = sys.StartSpan(ctx, spanPlanCredentials)
+	h.creds, err = driver.HoldCredentials(sctx, d.Config, driver.SessionCredentials(o))
+	span.End(err)
+	if err != nil {
+		return h, err
+	}
+	if held, _ := tool.HoldKeys(o.Tool, env, s.LoginKey); len(held) > 0 || len(h.creds) > 0 {
+		sctx, span = sys.StartSpan(ctx, spanPlanKeyImage)
+		h.keyImage, err = keyproxyImage(sctx)
+		span.End(err)
+		if err != nil {
+			return h, sys.Errorf("key forwarder image: %v", err)
+		}
+	}
+	return h, nil
+}
+
+// planRun reads what the session's plan needs from the host and plans it; with held keys, it also stages the files
+// that point the tool at the forwarder into the session's login directory. release removes the MCP settings, commit
+// hooks and import pre-check directories it made; it is never nil. ctx is the trace parent of its docker runs.
+func (d Driver) planRun(ctx context.Context, s driver.Session) (containerPlan, containerHost, func(), error) {
+	o, release := s.Opts, func() {}
+	h, err := d.planHost(ctx, s)
+	if err != nil {
+		return containerPlan{}, h, release, err
+	}
+	sctx, span := sys.StartSpan(ctx, spanPlanMCP)
+	release, err = d.mcpHost(sctx, s, &h)
+	span.End(err)
+	if err != nil {
+		return containerPlan{}, h, release, err
+	}
+	unMCP := release
+	var unHooks, unPrecheck func()
+	_, span = sys.StartSpan(ctx, spanPlanHooks)
+	h.hooks, unHooks, err = stageHooks(d.Config, o)
+	span.End(err)
+	release = func() { unHooks(); unMCP() }
+	if err != nil {
+		return containerPlan{}, h, release, err
+	}
+	image := sessionImage(d.Config.Image, o.Image)
+	sctx, span = sys.StartSpan(ctx, spanPlanPrecheck)
+	h.precheck, unPrecheck, err = stagePrecheck(sctx, d.Config, s.Precheck, image)
+	span.End(err)
+	release = func() { unPrecheck(); unHooks(); unMCP() }
+	if err != nil {
+		return containerPlan{}, h, release, err
+	}
+	_, span = sys.StartSpan(ctx, spanPlanContainer)
+	p, err := planContainer(o, s.Slug, image, h)
+	if err == nil && p.keys != nil {
+		err = driver.StageKeyFiles(s.Login, p.keys.keys, p.keys.url)
+	}
+	span.End(err)
+	if err != nil {
+		return containerPlan{}, h, release, err
+	}
+	return p, h, release, nil
+}
+
+// mcpHost sets h's MCP gateway, image and settings directory when emu run planned a gateway. The returned function
+// removes the directory; it is never nil.
+func (d Driver) mcpHost(ctx context.Context, s driver.Session, h *containerHost) (func(), error) {
+	if s.MCP == nil {
+		return func() {}, nil
+	}
+	var err error
+	if h.mcpImage, err = gatewayImage(ctx); err != nil {
+		return func() {}, sys.Errorf("MCP gateway image: %v", err)
+	}
+	if h.mcpDir, err = d.Config.MkTemp(config.TempMCP, 0o755); err != nil {
+		return func() {}, err
+	}
+	h.mcp = s.MCP
+	dir := h.mcpDir
+	return func() { _ = os.RemoveAll(dir) }, nil
+}
+
+// imageID is image's id as Docker reports it, or its name when Docker cannot say: the session record's image. ctx is
+// the trace parent of its docker inspect.
+func imageID(ctx context.Context, image string) string {
+	if info, err := dockercli.InspectImage(ctx, image); err == nil && info.ID != "" {
+		return info.ID
+	}
+	return image
+}
+
+func (d Driver) Export(_ context.Context, _ workspace.Idle, job importer.ExportJob) error {
+	return containerExport(d.Config, job)
+}
+
+// Status probes each job in a network-less container of its own (runProbes). A workspace without a workspace volume
+// (HOME only) holds nothing to lose, and is not mounted: `docker run -v` would create the volume.
+func (d Driver) Status(ctx context.Context, jobs []driver.StatusJob) ([]workspace.ProbeRun, error) {
+	existing, err := volumeNames(ctx)
+	if err != nil {
+		return nil, sys.Errorf("cannot list docker volumes")
+	}
+	runs := make([]workspace.ProbeRun, len(jobs))
+	var probes []ProbeJob
+	var at []int
+	for i, j := range jobs {
+		v := workspaceVolume(j.Slug)
+		if !existing[v] {
+			runs[i] = workspace.ProbeRun{RC: workspace.ProbeUnseeded}
+			continue
+		}
+		probes, at = append(probes, ProbeJob{volume: v, Patterns: j.Patterns, Haves: j.Haves}), append(at, i)
+	}
+	for k, r := range runProbes(ctx, d.Config.Image, probes) {
+		runs[at[k]] = r
+	}
+	return runs, nil
+}
+
+func (d Driver) Size(ctx context.Context, slug repo.Slug, b repo.Build) (sys.Size, error) {
+	return buildSizeContainer(ctx, d.Config, slug, b)
+}
+
+func (d Driver) Clean(_ context.Context, idle workspace.Idle, b repo.Build, caches bool) error {
+	return cleanContainer(d.Config, idle, b, caches)
+}
+
+func (d Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Scope) error {
+	if scope == driver.ScopeClone {
+		return discardWorkspace(idle)
+	}
+	if err := removeVolumes(stateVolumes(idle.Slug, scope)); err != nil {
+		return err
+	}
+	if scope == driver.ScopeAll {
+		if err := os.RemoveAll(siblingStage(d.Config, idle.Slug)); err != nil {
+			return err
+		}
+	}
+	return homeseed.WriteRecord(homeSeedRecord(d.Config, idle.Slug), nil)
+}
+
+func (d Driver) Reap(context.Context) error { return Reap(d.Config.Image, d.Config.StateDir) }

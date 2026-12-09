@@ -1,0 +1,787 @@
+package cli
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+const outboxUsage = `usage: emu outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
+
+  repo         the git repository (default: the one containing the current directory)
+  --json       list the drafts as a JSON array, one object per route (see below)
+  --show NAME  print one draft as it would be sent, with the tracker's visibility and the secret scan's result
+  --file       send the ready drafts to the repo's issues_repo with the host's gh, asking for each
+  --yes        with --file: send without asking, only the drafts you name with --sum NAME=SHA256 (repeatable) or all
+               the ready ones if --reviewed DIGEST is the digest the list printed last; any other ready draft is
+               skipped as changed since review and the command exits non-zero. Read each with --show first. A
+               security override: it too needs a terminal (stdin and stdout) and no --no-input, unless the repo's
+               unattended_overrides in policy.toml names outbox
+  --sum, --reviewed  see --yes
+  --accept-secret NAME  with --file: send draft NAME although the secret scan flagged it (repeatable; needs a
+               terminal, whatever policy.toml says). Every draft is scanned with gitleaks before it is offered; a
+               finding refuses the draft, naming the rule and line, never the value
+
+--json prints [{"repo", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels",
+"body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason",
+"untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}]. allowed_actions is file (emu outbox --file REPO)
+while a draft is ready, never an override. secret_scan is clean, flagged, failed or skipped, the scan --file runs. untrusted is
+always true: the file name, title, labels and body were written by the session's agent.
+
+A session's agent writes drafts to ~/emu-outbox/NAME.md in its HOME (never exported). Each starts with
+front matter. op is create (the default), comment, add-label, remove-label or close; repo is optional and must be
+the issues_repo. create needs title and a body, labels optional:
+
+  ---
+  title: Task: add the export check
+  labels: [type:task, priority:P2]
+  ---
+  ## Description
+  ...
+
+The other ops name an existing issue: comment needs issue and a body; add-label and remove-label need issue and
+labels and take no body; close needs issue, and its optional body is the closing comment:
+
+  ---
+  op: add-label
+  issue: 12
+  labels: [status:in-progress]
+  ---
+
+emu reads the drafts (on the container route from the repo's HOME volume, with the session's network cut; on the
+macOS VM route from the host store, below) and runs nothing from them; it
+refuses unsafe file names, anything but regular files, unknown ops and keys, a key the op does not take, a missing
+field and control characters. Sending needs issues_repo in the repo's [repo] table of policy.toml; it refuses a
+draft naming another repo, a label the repo lacks, and an issue number that is missing there or is a pull request.
+Each draft is shown in full, with the target issue's current title and state, before asking. Values go to gh as
+arguments or on stdin, never through a shell, and the host records what it sent, so a draft is sent once: drafts with
+the same bytes are one draft, and a second --file of the repo waits for the first to finish, then skips what it sent.
+Routes: the container route and the macOS VM route. On the VM route emu reads the drafts from the
+home.tar in the host store, which a session writes when it stops: while a VM session runs, the list is the last
+finished session's, and a session that ended without its export is recovered by emu import first.
+`
+
+type outboxCommand struct {
+	repo, show      string
+	file, yes, json bool
+	sums            map[string]string // --sum NAME=SHA256
+	digest          string            // --reviewed
+	accept          map[string]bool   // --accept-secret NAME
+}
+
+func (o outboxCommand) reviewed() reviewedSet { return reviewedSet{sums: o.sums, digest: o.digest} }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// setValue records the value of --show, --sum (NAME=SHA256, repeatable) or --reviewed.
+func (o *outboxCommand) setValue(flag, v string) error {
+	switch flag {
+	case "--show":
+		o.show = v
+	case "--accept-secret":
+		if ghctx.CheckName(v) != nil {
+			return sys.UsageError{Msg: "--accept-secret takes a draft file name, as emu outbox prints it"}
+		}
+		if o.accept == nil {
+			o.accept = map[string]bool{}
+		}
+		o.accept[v] = true
+	case "--reviewed":
+		if !sha256Hex.MatchString(v) {
+			return sys.UsageError{Msg: "--reviewed takes the 64-digit digest emu outbox prints on its last line"}
+		}
+		o.digest = v
+	default:
+		name, sum, ok := strings.Cut(v, "=")
+		if !ok || ghctx.CheckName(name) != nil || !sha256Hex.MatchString(sum) {
+			return sys.UsageError{Msg: "--sum takes NAME=SHA256 (64 lower-case hex digits), as emu outbox prints it"}
+		}
+		if o.sums == nil {
+			o.sums = map[string]string{}
+		}
+		o.sums[name] = sum
+	}
+	return nil
+}
+
+func parseOutboxCommand(args []string) (Command, error) {
+	var o outboxCommand
+	var pos []string
+	val := func(i *int, flag string) (string, error) {
+		if *i+1 >= len(args) {
+			return "", sys.UsageError{Msg: flag + " needs a value"}
+		}
+		*i++
+		return args[*i], nil
+	}
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--show" || a == "--sum" || a == "--reviewed" || a == "--accept-secret":
+			v, err := val(&i, a)
+			if err == nil {
+				err = o.setValue(a, v)
+			}
+			if err != nil {
+				return nil, err
+			}
+		case a == "--file":
+			o.file = true
+		case a == "--yes":
+			o.yes = true
+		case a == "--json":
+			o.json = true
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	o.repo = first(pos)
+	return o, o.check(pos)
+}
+
+func (o outboxCommand) check(pos []string) error {
+	switch {
+	case len(pos) > 1:
+		return sys.UsageError{Msg: "unexpected argument: " + pos[1]}
+	case o.yes && !o.file:
+		return sys.UsageError{Msg: "--yes applies only to --file"}
+	case (len(o.sums) > 0 || o.digest != "") && !o.yes:
+		return sys.UsageError{Msg: "--sum and --reviewed apply only to --file --yes"}
+	case len(o.accept) > 0 && !o.file:
+		return sys.UsageError{Msg: "--accept-secret applies only to --file"}
+	case o.file && o.show != "":
+		return sys.UsageError{Msg: "--show and --file do not go together"}
+	case o.json && (o.file || o.show != ""):
+		return sys.UsageError{Msg: "--json applies only to listing the drafts"}
+	}
+	return nil
+}
+
+// outbox is one repo's drafts as read from its HOME volume, with the host's filed record.
+type outbox struct {
+	root    repo.Path
+	target  ghctx.Repo // the repo's issues_repo; zero when unset
+	drafts  []ghctx.Draft
+	refused []ghctx.Refused
+	skipped int
+	record  string
+	filed   ghctx.Filed
+	route   string // which route's HOME the drafts came from; "" when the repo has state on one route only
+	dir     string // where the agent wrote the drafts, as that route's guest sees it
+	// unattended: the repo's unattended_overrides names outbox, so --file --yes needs no terminal.
+	unattended bool
+	live       []string                      // running container sessions of the repo, when its route is the container
+	gh         ghctx.Runner                  // nil: the host's gh
+	host       string                        // the policy's gh_host; "" is github.com
+	scan       func(string) ghctx.ScanResult // nil: the importer's gitleaks scan
+	accept     map[string]bool               // --accept-secret: drafts to send although the secret scan flagged them
+	// assessed is set by assess for --show and --json: the target's visibility and each draft's secret scan.
+	assessed bool
+	vis      string
+	scans    map[string]draftScan // by draft file name
+	// note, when set, writes what --file sent to the session record (never a draft's text).
+	note func(filed []workspace.FiledDraft, err error)
+	// lock, when set, takes the exclusive lock every --file of this repo holds while it asks and sends, and returns its
+	// release. All routes of a repo share one filed record, so one lock covers them.
+	lock func() (func(), error)
+	// quarantined is emu quarantine's refusal of the repo, nil when it is not quarantined: the drafts came from the
+	// suspect session, so --file refuses; listing and --show stay allowed.
+	quarantined error
+}
+
+func (o outboxCommand) Exec(c *config.Config) error {
+	obs, err := loadOutboxes(c, cmp.Or(o.repo, "."))
+	if err != nil {
+		return err
+	}
+	switch {
+	case o.show != "":
+		for i := range obs {
+			obs[i] = obs[i].assess(context.Background())
+		}
+		return showOutboxes(os.Stdout, obs, o.show)
+	case o.file:
+		for _, ob := range obs {
+			if err := ob.withAccept(o.accept).file(o.yes, o.reviewed(), sys.StdConsole()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if o.json {
+		docs := make([]outboxDoc, len(obs))
+		for i, ob := range obs {
+			docs[i] = ob.assess(context.Background()).doc()
+		}
+		return sys.WriteJSON(os.Stdout, docs)
+	}
+	for _, ob := range obs {
+		ob.list(os.Stdout)
+	}
+	return nil
+}
+
+// showOutboxes prints draft name from every route that holds it, each labelled when there is more than one route.
+func showOutboxes(w io.Writer, obs []outbox, name string) error {
+	var err error
+	found := false
+	for _, ob := range obs {
+		if e := ob.show(w, name); e == nil {
+			found = true
+		} else {
+			err = e
+		}
+	}
+	if found {
+		return nil
+	}
+	return err
+}
+
+// vmOutboxDir is the same directory in the macOS VM guest, whose agent's home is /Users/agent.
+const vmOutboxDir = "/Users/agent/emu-outbox"
+
+// routeName labels a backend's drafts.
+func routeName(d driver.Driver) string {
+	if d.Kind() == workspace.KindMacOS {
+		return "macOS VM"
+	}
+	return "docker"
+}
+
+func loadOutboxes(c *config.Config, arg string) ([]outbox, error) {
+	root, err := repo.ResolveRepo(context.Background(), arg)
+	if err != nil {
+		return nil, err
+	}
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
+	routes, err := emu.HomeRoutes(ctx, emu.Drivers(c), root, slug)
+	if err != nil {
+		return nil, err
+	}
+	var obs []outbox
+	for _, d := range routes {
+		raw, skipped, err := emu.ReadOutbox(ctx, c, d, slug)
+		if err != nil {
+			return nil, err
+		}
+		ob := outbox{root: root, target: p.Repo(root.String()).IssuesRepo, skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
+			quarantined: workspace.RefuseQuarantined(c, slug),
+			unattended:  p.Unattended(root.String(), policy.OverrideOutbox), host: p.GHHost,
+			note: func(filed []workspace.FiledDraft, err error) {
+				e := workspace.SessionEvent{Event: workspace.EventOutbox, Repo: root.String(), Slug: slug.String(), Filed: filed}
+				if err != nil {
+					e.Error = err.Error()
+				}
+				workspace.NoteSession(c, e)
+			},
+			lock: func() (func(), error) { return lockVisibly(c, "outbox-"+slug.String(), "emu outbox --file", os.Stderr) }}
+		if _, ok := d.(*vm.Driver); ok {
+			ob.dir = vmOutboxDir
+		}
+		if len(routes) > 1 {
+			ob.route = routeName(d)
+		}
+		if ob.drafts, ob.refused, err = ghctx.ReadDrafts(raw); err != nil {
+			return nil, err
+		}
+		if d.Kind() != workspace.KindMacOS {
+			ob.live, _ = d.Live(ctx, slug) // best effort: only the one-line note in --file depends on it
+		}
+		if ob.filed, err = ghctx.LoadFiled(ob.record); err != nil {
+			return nil, err
+		}
+		obs = append(obs, ob)
+	}
+	return obs, nil
+}
+
+// targetName is the issues_repo for display.
+func (ob outbox) targetName() string {
+	if ob.target.IsZero() {
+		return "(issues_repo unset: emu outbox --file refuses)"
+	}
+	return ob.target.String()
+}
+
+func (ob outbox) list(w io.Writer) {
+	via := ""
+	if ob.route != "" {
+		via = ", " + ob.route + " route"
+	}
+	_, _ = fmt.Fprintf(w, "# outbox of %s (%s%s), issues_repo %s\n", ob.root, ob.dir, via, ob.targetName())
+	if len(ob.drafts)+len(ob.refused) == 0 {
+		_, _ = fmt.Fprintln(w, "no drafts")
+	}
+	for _, d := range ob.drafts {
+		status, detail := ghctx.Status(d, ob.target, ob.filed)
+		sum := ""
+		if status == "ready" {
+			sum = "  sha256:" + d.Sum
+		}
+		_, _ = fmt.Fprintf(w, "%-8s %-28s %-12s %s  %s%s\n", status, d.File, d.Op, d.Subject(), detail, sum)
+	}
+	for _, r := range ob.refused {
+		_, _ = fmt.Fprintf(w, "%-8s %-28s %s\n", "refused", r.Name, r.Reason)
+	}
+	if ob.skipped > 0 {
+		_, _ = fmt.Fprintf(w, "note: %d other *.md entries left out (not regular files, over %d bytes, or past the first %d)\n",
+			ob.skipped, ghctx.MaxDraftBytes, ghctx.MaxDrafts)
+	}
+	if ready := ob.ready(); len(ready) > 0 {
+		_, _ = fmt.Fprintf(w, "reviewed: %s\n", ghctx.ReviewDigest(ready))
+	}
+}
+
+// draftScan is one draft's secret scan as --show and --json report it.
+type draftScan struct{ state, why string }
+
+// assess is ob with what --show and --json report beyond the listing, the same checks --file runs before it asks:
+// the target's visibility as gh reports it (one call, none without an issues_repo) and a secret scan of each draft.
+func (ob outbox) assess(ctx context.Context) outbox {
+	scan := ob.scan
+	if scan == nil {
+		scan = scanDraft
+	}
+	if !ob.target.IsZero() {
+		ob.vis = ghctx.RepoVisibility(ctx, ob.runner(), ob.target)
+	}
+	ob.scans = make(map[string]draftScan, len(ob.drafts))
+	for _, d := range ob.drafts {
+		state, why := ghctx.AssessScan(scan, d)
+		ob.scans[d.File] = draftScan{state, why}
+	}
+	ob.assessed = true
+	return ob
+}
+
+func (ob outbox) show(w io.Writer, name string) error {
+	if err := ghctx.CheckName(name); err != nil {
+		return err
+	}
+	for _, d := range ob.drafts {
+		if d.File == name {
+			if ob.route != "" {
+				_, _ = fmt.Fprintf(w, "# %s route\n", ob.route)
+			}
+			target := ob.targetName()
+			if ob.assessed && !ob.target.IsZero() {
+				target = ghctx.TargetLabel(ob.target, ob.vis)
+			}
+			ghctx.ShowDraft(w, d, target, nil)
+			status, detail := ghctx.Status(d, ob.target, ob.filed)
+			_, _ = fmt.Fprintf(w, "status: %s %s\n", status, detail)
+			if s, ok := ob.scans[d.File]; ok {
+				_, _ = fmt.Fprintf(w, "secrets: %s\n", scanLine(s))
+			}
+			_, _ = fmt.Fprintf(w, "sha256: %s\n", d.Sum)
+			return nil
+		}
+	}
+	for _, r := range ob.refused {
+		if r.Name == fmt.Sprintf("%q", name) {
+			return sys.Errorf("draft %s is refused: %s", name, r.Reason)
+		}
+	}
+	return sys.Errorf("no draft %s in the outbox", name)
+}
+
+// scanLine words a draft's scan for --show: what --file would do about it.
+func scanLine(s draftScan) string {
+	switch s.state {
+	case ghctx.ScanClean:
+		return "none found"
+	case ghctx.ScanSkipped:
+		return s.why
+	}
+	return s.state + ": " + s.why + "; --file refuses this draft"
+}
+
+// review is the command that shows what filing would send: the first draft not yet filed, else the listing.
+func (ob outbox) review() string {
+	for _, d := range ob.drafts {
+		if ob.filed[d.Sum] == "" {
+			return "emu outbox --show " + sys.ShellQuote(d.File) + " " + sys.ShellQuote(ob.root.String())
+		}
+	}
+	return "emu outbox " + sys.ShellQuote(ob.root.String())
+}
+
+// reviewedSet is what the owner read before --file --yes: sums are NAME to SHA-256 pairs (--sum), digest is the
+// one digest over the whole ready set (--reviewed). Neither set means nothing was read.
+type reviewedSet struct {
+	sums   map[string]string
+	digest string
+}
+
+func (r reviewedSet) empty() bool { return len(r.sums) == 0 && r.digest == "" }
+
+// allows reports whether the owner reviewed d: its name and sum are in sums, or digest is that of every ready draft.
+func (r reviewedSet) allows(d ghctx.Draft, readyDigest string) bool {
+	if r.digest != "" && r.digest == readyDigest {
+		return true
+	}
+	sum, ok := r.sums[d.File]
+	return ok && sum == d.Sum
+}
+
+// ready is the drafts --file would offer: those whose status is ready.
+func (ob outbox) ready() []ghctx.Draft {
+	var out []ghctx.Draft
+	for _, d := range ob.drafts {
+		if status, _ := ghctx.Status(d, ob.target, ob.filed); status == "ready" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// reviewedOnly splits the drafts into those to offer and the names of ready drafts rv does not cover.
+func (ob outbox) reviewedOnly(rv reviewedSet) (keep []ghctx.Draft, changed []string) {
+	digest := ghctx.ReviewDigest(ob.ready())
+	for _, d := range ob.drafts {
+		if status, _ := ghctx.Status(d, ob.target, ob.filed); status == "ready" && !rv.allows(d, digest) {
+			changed = append(changed, d.File)
+			continue
+		}
+		keep = append(keep, d)
+	}
+	return keep, changed
+}
+
+// file sends the ready drafts. --yes is a security override (con.Override); without it each draft is asked about,
+// which needs a terminal. Either refusal names the command that shows the drafts, never the override. With --yes
+// only the drafts rv names, by checksum, are sent: one that is missing from rv or differs is skipped as changed
+// since review, and file returns an error after sending the rest.
+func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
+	if err := ob.refuseFiling(); err != nil {
+		return err
+	}
+	unlock, err := ob.lockAndLoad()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ob.confirmFiling(yes, rv, con); err != nil {
+		return err
+	}
+	if err := ob.checkAccept(con); err != nil {
+		return err
+	}
+	if len(ob.live) > 0 {
+		fmt.Fprintf(os.Stderr, "note: a session of %s is running; it may add or change drafts after this listing\n", ob.root)
+	}
+	if con.CanAsk() {
+		// One reader for every question, so a buffered answer is never lost between them.
+		con.In = bufio.NewReader(con.In)
+	}
+	drafts, changed := ob.drafts, []string(nil)
+	if yes {
+		drafts, changed = ob.reviewedOnly(rv)
+	}
+	scan := ob.scan
+	if scan == nil {
+		scan = scanDraft
+	}
+	vis := ghctx.RepoVisibility(context.Background(), ob.runner(), ob.target)
+	f := ghctx.Filer{GH: ob.runner(), Repo: ob.target, Host: ob.host, Log: os.Stderr,
+		Confirm: confirmer(yes, con, ob.target, vis), Interrupted: interrupted(con, ob.target),
+		Scan: scan, AcceptSecret: ob.accept,
+		Save: func(fd ghctx.Filed) error { return fd.Save(ob.record) }}
+	out, err := f.File(context.Background(), drafts, ob.filed)
+	ob.noteFiled(drafts, out, err)
+	for _, x := range out {
+		fmt.Printf("%-9s %-28s %s\n", x.Status, x.File, x.Detail)
+	}
+	for _, n := range changed {
+		fmt.Printf("%-9s %-28s %s\n", "skipped", n, "changed since review")
+	}
+	for _, r := range ob.refused {
+		fmt.Printf("%-9s %-28s %s\n", "refused", r.Name, r.Reason)
+	}
+	if err == nil {
+		err = ob.heldError(out)
+	}
+	if err == nil && len(changed) > 0 {
+		err = sys.Errorf("%d draft(s) not sent: changed since review (list them with emu outbox, read them with emu outbox --show)", len(changed))
+	}
+	return err
+}
+
+// lockAndLoad takes the lock and reads the record again under it. Another --file may have filed drafts since this
+// command read the record, and it may file them while this one waits at a prompt, so the lock is held from here to
+// the end; the refusals that name the draft to read, and the review digest, come from that record.
+func (ob *outbox) lockAndLoad() (func(), error) {
+	unlock := func() {}
+	if ob.lock != nil {
+		var err error
+		if unlock, err = ob.lock(); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if ob.filed, err = ghctx.LoadFiled(ob.record); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// heldError is the error for drafts file held back because an earlier send of them was interrupted, nil with none.
+func (ob outbox) heldError(out []ghctx.Outcome) error {
+	held := 0
+	for _, x := range out {
+		if x.Status == "held" {
+			held++
+		}
+	}
+	if held == 0 {
+		return nil
+	}
+	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have created the issue (check %s's issue list, then run emu outbox --file at a terminal to answer)", held, ob.targetName())
+}
+
+// confirmFiling asks for the owner's go-ahead: --yes needs the unattended override and reviewed drafts, otherwise the
+// console gate asks.
+func (ob outbox) confirmFiling(yes bool, rv reviewedSet, con sys.Console) error {
+	if yes {
+		if err := con.Override("emu outbox --file --yes", ob.unattended, ob.review()); err != nil {
+			return err
+		}
+		if rv.empty() {
+			return sys.Refuse("emu outbox --file --yes sends only drafts you have read: pass --sum NAME=SHA256 for each, or --reviewed DIGEST "+
+				"(both are printed by emu outbox)", ob.review())
+		}
+	} else if err := con.Gate("emu outbox --file confirms every draft", ob.review()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// refuseFiling refuses --file before anything is asked: the repo is quarantined (its drafts came from the suspect
+// session), or it names no issues_repo.
+func (ob outbox) refuseFiling() error {
+	if ob.quarantined != nil {
+		return ob.quarantined
+	}
+	if ob.target.IsZero() {
+		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs issues_repo = \"owner/name\" in its [repo] table of policy.toml", ob.root),
+			"${EDITOR:-vi} ~/.config/emu/policy.toml")
+	}
+	return nil
+}
+
+// noteFiled writes the drafts out says were sent to the session record: name, checksum and issue, never the text.
+// A filing that sent nothing writes nothing unless it failed.
+func (ob outbox) noteFiled(drafts []ghctx.Draft, out []ghctx.Outcome, err error) {
+	if ob.note == nil {
+		return
+	}
+	sums := map[string]string{}
+	for _, d := range drafts {
+		sums[d.File] = d.Sum
+	}
+	var filed []workspace.FiledDraft
+	for _, x := range out {
+		if x.Status == "filed" {
+			filed = append(filed, workspace.FiledDraft{File: x.File, Sha256: sums[x.File], Issue: x.Detail, Untrusted: true})
+		}
+	}
+	if len(filed) > 0 || err != nil {
+		ob.note(filed, err)
+	}
+}
+
+// checkAccept refuses --accept-secret without a person at a terminal; policy's unattended_overrides does not cover it.
+func (ob outbox) checkAccept(con sys.Console) error {
+	if len(ob.accept) > 0 && (!con.CanAsk() || !con.OutTTY) {
+		return sys.Refuse("emu outbox --file --accept-secret overrides a security check and needs a person at a terminal "+
+			"(policy.toml unattended_overrides does not cover it); review what the scan flagged", ob.review())
+	}
+	return nil
+}
+
+// withAccept is ob with the drafts the owner accepted despite the secret scan.
+func (ob outbox) withAccept(accept map[string]bool) outbox {
+	ob.accept = accept
+	return ob
+}
+
+// scanDraft is the importer's gitleaks scan, in the shape the filer takes.
+func scanDraft(text string) ghctx.ScanResult {
+	t := importer.ScanText(text)
+	res := ghctx.ScanResult{Skipped: t.Skipped, Failure: t.Failure}
+	for _, f := range t.Findings {
+		res.Findings = append(res.Findings, ghctx.ScanFinding{Rule: f.Rule, Line: f.Line})
+	}
+	return res
+}
+
+// confirmer asks on the terminal before each draft is sent. With --yes it only shows the draft. file has already
+// refused when asking is impossible, so a confirmer that cannot ask declines every draft rather than guess.
+func confirmer(yes bool, con sys.Console, target ghctx.Repo, vis string) func(ghctx.Draft, *ghctx.Issue) (bool, error) {
+	w := con.Out
+	if yes {
+		return func(d ghctx.Draft, cur *ghctx.Issue) (bool, error) {
+			ghctx.ShowDraft(w, d, ghctx.TargetLabel(target, vis), cur)
+			return true, nil
+		}
+	}
+	if !con.CanAsk() {
+		return func(ghctx.Draft, *ghctx.Issue) (bool, error) { return false, nil }
+	}
+	r := bufio.NewReader(con.In)
+	return func(d ghctx.Draft, cur *ghctx.Issue) (bool, error) {
+		if con.OutTTY && showPaged(w, d, cur, target, vis) {
+			return ask(r, w, d, cur, target, vis)
+		}
+		return askFile(r, w, d, cur, target, vis)
+	}
+}
+
+// interrupted asks what to do about a draft whose earlier send was interrupted: it may already be an issue, so the
+// answer is explicit and the default sends nothing. Without a terminal it is nil: such a draft is held, whatever
+// --yes says.
+func interrupted(con sys.Console, target ghctx.Repo) func(ghctx.Draft, string) (ghctx.Resolution, error) {
+	if !con.CanAsk() {
+		return nil
+	}
+	r := bufio.NewReader(con.In)
+	return func(d ghctx.Draft, since string) (ghctx.Resolution, error) {
+		_, _ = fmt.Fprintf(con.Out, "warning: an earlier send of %s was interrupted (%s) and may have created an issue in %s.\n"+
+			"Check the issue list of %s for it before answering.\n"+
+			"Send it again, mark it as filed (it is there; it will not be sent), or skip it? [s]end again / [m]ark filed / [N]o skip: ",
+			sys.SanitizeLine(d.File), since, target, target)
+		line, err := r.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return ghctx.Hold, err
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "s", "send":
+			return ghctx.SendAgain, nil
+		case "m", "mark":
+			return ghctx.MarkFiled, nil
+		}
+		return ghctx.Skip, nil
+	}
+}
+
+// lockVisibly takes the named lock that every run of one filing command of a repo holds (what names that command, as
+// "emu outbox --file"). When another holds it (often waiting at its prompt) it says so on w before waiting, so the
+// wait is not silent.
+func lockVisibly(c *config.Config, name, what string, w io.Writer) (func(), error) {
+	unlock, err := c.TryLockFile(name)
+	if !errors.Is(err, config.ErrLockBusy) {
+		return unlock, err
+	}
+	_, _ = fmt.Fprintf(w, "emu: another %s of this repo is running, maybe waiting at a prompt; waiting for it to finish\n", what)
+	return c.LockFile(name)
+}
+
+// showPaged pages the preview of d through the pager when it is taller than the terminal (with the question under
+// it) and reports whether it did; false means the caller prints it. A pager that fails leaves the draft unshown, so
+// the caller prints it instead.
+func showPaged(w io.Writer, d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, vis string) bool {
+	rows := sys.TermRows(os.Stdout)
+	if rows == 0 {
+		return false
+	}
+	var b strings.Builder
+	ghctx.ShowDraft(&b, d, ghctx.TargetLabel(target, vis), cur)
+	if strings.Count(b.String(), "\n")+1 < rows {
+		return false
+	}
+	if err := importer.Page(".", b.String()); err != nil {
+		_, _ = fmt.Fprintln(w, "emu: pager failed:", err)
+		return false
+	}
+	return true
+}
+
+// askFile shows d with its target issue as gh reports it now (cur, nil for a new issue) and reads the answer; only
+// y or yes sends it, and end of input declines.
+func askFile(r *bufio.Reader, w io.Writer, d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, vis string) (bool, error) {
+	ghctx.ShowDraft(w, d, ghctx.TargetLabel(target, vis), cur)
+	return ask(r, w, d, cur, target, vis)
+}
+
+// question is what the owner is asked about d: the file, the op, the title (a new issue's own, or the current one
+// of the issue acted on) and the body's line count, so the answer does not rest on a preview that scrolled away.
+func question(d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, vis string) string {
+	act, title := d.Action(target), ""
+	switch {
+	case d.Op == ghctx.Create:
+		act, title = "as a new issue", d.Title
+	case cur != nil:
+		title = cur.Title
+	}
+	var size string
+	if d.Body != "" || d.Op == ghctx.Create {
+		size = fmt.Sprintf("%d lines", d.Lines())
+	}
+	if title = sys.SanitizeLine(title); title != "" {
+		title = strconv.Quote(title)
+		if d.Op == ghctx.Create {
+			act += " " + title
+		} else if size != "" {
+			size = title + ", " + size
+		} else {
+			size = title
+		}
+	}
+	if size != "" {
+		act += " (" + size + ")"
+	}
+	if vis == "PUBLIC" {
+		act += " in PUBLIC " + target.String()
+	}
+	return fmt.Sprintf("File %s %s? [y/N] ", d.File, sys.SanitizeLine(act))
+}
+
+// ask prints the question for d and reads the answer.
+func ask(r *bufio.Reader, w io.Writer, d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, vis string) (bool, error) {
+	_, _ = io.WriteString(w, question(d, cur, target, vis))
+	line, err := r.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes", nil
+}
+
+// runner is the gh that sends: the host's, unless a test supplied one.
+func (ob outbox) runner() ghctx.Runner {
+	if ob.gh != nil {
+		return ob.gh
+	}
+	return ghctx.HostGH{Dir: os.TempDir(), Host: ob.host}
+}

@@ -1,0 +1,32 @@
+# Pins of the web-test image extension: each line is a build argument of its Dockerfile, recorded on the built image
+# as a label emu.pin.NAME. Sums are the sha256 of the release asset for linux amd64 / arm64 (the GitHub release's
+# asset digest, which matches the project's own checksum file where it publishes one).
+
+# Match the repo's docker compose postgres image major version.
+POSTGRES_MAJOR=17
+# https://www.postgresql.org/media/keys/ACCC4CF8.asc, the PGDG apt signing key. A changed key file fails the build.
+PGDG_ASC_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
+
+# Must equal the repo's @playwright/test version: the browser builds are per Playwright release.
+PLAYWRIGHT_VERSION=1.65.1
+# The Node that downloads the browsers (not the base image's Node 26: Playwright before 1.60 hangs extracting there,
+# #177). Keep it on trixie like the base, and on a Node before 24.16.
+PLAYWRIGHT_NODE_IMAGE=node:22-trixie@sha256:f92a4668ece057eff6b83ed531b5f6277892b5c8fa8c1df4ea4ef470bf92b91e
+
+# The repo's packageManager pin (pnpm@11.13.1).
+PNPM_VERSION=11.13.1
+PNPM_SHA256_AMD64=bd6d4b0e14536207ad76bc838f5980cecd968da15f69aae0b207380cca3f2e98
+PNPM_SHA256_ARM64=b52db99d215ed7dc9563aed815953c62a6c1ffd7cd75803d3a07ad7e4f246aed
+
+DOTENVX_VERSION=2.38.2
+DOTENVX_SHA256_AMD64=18196e97e94124de756cc728a1472bc242c81d9760733880522471f81484454e
+DOTENVX_SHA256_ARM64=77f82bb8ba23b1b9df8cd9317034520688b5c1eb315de7f02c0cc7cc80f3975d
+
+GOOSE_VERSION=3.30.1
+GOOSE_SHA256_AMD64=18e32a18f6b49c45c2ea9ce75445c4d34a0a5f110d1a58e05e464d62a03b15e6
+GOOSE_SHA256_ARM64=a34264b912b6da50b383ab9199cc78dba124d4f85ca1ae657eaa29a15d8bdc40
+
+# The glibc builds: the musl ones are dynamically linked against musl's loader, which the image lacks.
+AST_GREP_VERSION=0.51.3
+AST_GREP_SHA256_AMD64=22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
+AST_GREP_SHA256_ARM64=5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08

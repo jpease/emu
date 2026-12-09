@@ -1,0 +1,105 @@
+package hostprofile
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/jpease/emu/internal/sys"
+)
+
+// ompProvider is the one domain omp reaches under the profile; --domain adds the provider of another model.
+const ompProvider = "api.anthropic.com"
+
+// ompBuiltin are the built-in tools omp keeps: reads only. omp adds the MCP tools of the servers it loads, and its
+// report_issue tool, which only records a note on this machine.
+var ompBuiltin = []string{"read", "grep", "glob"}
+
+// ompAgentWrite are what omp keeps in its agent directory and writes as it runs: its sessions, their blobs, the
+// terminal sessions, and its SQLite stores with their -wal and -shm files (agent.db holds the login it refreshes,
+// history.db the prompt history). The sandbox may write these and nothing else there, so what omp loads from the
+// agent directory as configuration, instructions, rules or code (config.yml, AGENTS.md, SYSTEM.md, APPEND_SYSTEM.md,
+// SYSTEM_TEMPLATE.md, instructions/, extensions/, the cache it runs local models from, and whatever a later omp adds)
+// stays read-only without being named.
+var ompAgentWrite = []string{"sessions", "blobs", "terminal-sessions", "*.db*"}
+
+// ompConfig is the profile's omp settings: the bash tool off whatever --tools says, no web search unless the owner
+// asked, MCP servers run inside the session's own process, under the sandbox, not in omp's shared daemon, which would
+// run them outside it, and no MCP server but the profile's own: none from the repo (its .omp/mcp.json, .mcp.json,
+// .codex/config.toml and the rest), and none another source defines under a name the profile does not have.
+func ompConfig(o Options) string {
+	web := "false"
+	if o.Web {
+		web = "true"
+	}
+	allowed := ompAllowed(o)
+	for i, n := range allowed {
+		allowed[i] = fmt.Sprintf("%q", n)
+	}
+	return "# emu lock-down profile for this repo (docs/design-host-tasks.md section 6.2). Edits are overwritten at the next launch.\n" +
+		"bash:\n  enabled: false\n" +
+		"web_search:\n  enabled: " + web + "\n" +
+		"mcp:\n  shared: false\n  enableProjectConfig: false\n  allowedServers: [" + strings.Join(allowed, ", ") + "]\n"
+}
+
+// ompAllowed are the names of the MCP servers omp may load under the profile: emu's, then the owner's.
+func ompAllowed(o Options) []string { return append([]string{ServerName}, sortedKeys(o.MCP)...) }
+
+func ompProfile(e Env, o Options) (Profile, error) {
+	dir, run := e.Dir(OMP), e.RunDir(OMP)
+	agent := filepath.Join(run, "agent")
+	names, servers := mcpServers(e, o)
+
+	mcp := map[string]any{}
+	for _, n := range names {
+		s := servers[n]
+		mcp[n] = struct {
+			Type string `json:"type"`
+			MCPServer
+		}{"stdio", s}
+	}
+	tools := append([]string{}, ompBuiltin...)
+	if o.Web {
+		tools = append(tools, "web_search")
+	}
+
+	s := srtBase(OMP, e, o, ompProvider)
+	// omp loads its native addon from ~/.omp/natives, and nothing else of ~/.omp: the owner's own agent directory,
+	// with its credentials and sessions, stays out of reach.
+	s.Filesystem.AllowRead = append(s.Filesystem.AllowRead, agent, filepath.Join(e.Home, ".omp", "natives"))
+	for _, n := range ompAgentWrite {
+		if err := s.Filesystem.addPattern(&s.Filesystem.AllowWrite, agent, n); err != nil {
+			return Profile{}, err
+		}
+	}
+
+	// The settings go to omp twice: as the agent directory's config.yml, omp's global layer, so nothing else is there,
+	// and as a --config overlay in the profile directory, which the sandbox cannot write and which outranks the repo's
+	// .omp/config.yml, the layer above the global one.
+	overlay, cfg := filepath.Join(dir, "config.yml"), ompConfig(o)
+	return Profile{
+		Files: []File{
+			{Path: filepath.Join(dir, "srt.json"), Content: s.text(), Mode: 0o600},
+			{Path: overlay, Content: cfg, Mode: 0o600},
+			{Path: filepath.Join(agent, "config.yml"), Content: cfg, Mode: 0o600},
+			{Path: filepath.Join(agent, "mcp.json"), Content: jsonText(map[string]any{"mcpServers": mcp}), Mode: 0o600},
+			{Path: filepath.Join(agent, "AGENTS.md"), Content: Guide, Mode: 0o600},
+		},
+		MkDirs: []string{filepath.Join(run, "tmp")},
+		Argv: srtArgv(e, dir, e.ToolBin, "--config", overlay, "--no-lsp", "--no-extensions", "--no-skills", "--offline",
+			"--tools", strings.Join(tools, ",")),
+		Env: map[string]string{
+			"PI_CODING_AGENT_DIR": agent,
+			"TMPDIR":              filepath.Join(run, "tmp"),
+			"GIT_CONFIG_GLOBAL":   "/dev/null",
+			"GIT_CONFIG_NOSYSTEM": "1",
+			"GIT_TERMINAL_PROMPT": "0",
+		},
+		Pass: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+		Notes: []string{
+			"omp under the profile has an agent directory of its own, " + agent + ": give it a login once, outside the sandbox, with\n    PI_CODING_AGENT_DIR=" +
+				sys.ShellQuote(agent) + " " + sys.ShellQuote(e.ToolBin) + " login",
+			"omp reaches only " + ompProvider + " unless --domain names the host of the provider of another model.",
+		},
+	}, nil
+}

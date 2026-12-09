@@ -1,0 +1,883 @@
+// Package policy reads policy.toml, the host's run defaults, and renders the proxy files that depend on it.
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/BurntSushi/toml"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// The policy file is the host's run defaults: global keys, then [repo."PATH"] tables that override them for one repo.
+// It lives only in the config directory; nothing is ever read from a repo, so an untrusted repo cannot widen its own
+// egress or caps. Precedence for each setting: emu run flag, then the repo's table, then the global keys, then the
+// built-in default.
+const PolicyFile = "policy.toml"
+
+// policySettings are the keys both levels accept. Values stay as written until resolveSettings checks them, so an
+// error can name the table and key.
+type policySettings struct {
+	Net      *string  `toml:"net"`
+	Mem      *string  `toml:"mem"`
+	CPUs     *float64 `toml:"cpus"`
+	Timeout  *string  `toml:"timeout"`
+	Idle     *string  `toml:"idle_timeout"`
+	MinFree  *string  `toml:"min_free"`
+	MaxBuild *string  `toml:"max_build"`
+	MaxHome  *string  `toml:"max_home"`
+	// HomeExclude: HOME-relative directories the macOS VM route leaves out of the stored home.tar (driver.ParseHomeExclude).
+	HomeExclude []string `toml:"home_exclude"`
+	Tool        *string  `toml:"tool"`
+	Shm         *string  `toml:"shm"`
+	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
+	Env         map[string]string `toml:"env"`
+	Include     []string          `toml:"include"`      // copied into the workspace like --include
+	Context     []string          `toml:"context"`      // one-way untracked context, refreshed every session
+	Base        *string           `toml:"base"`         // trunk branch seeded as refs/remotes/origin/<base>
+	BuildOutput []string          `toml:"build_output"` // extra gitignore directory patterns of build output
+
+	AcceptRisky []string `toml:"accept_risky_paths"` // risky paths whose changes emu import lets through
+	BlockPaths  []string `toml:"block_paths"`        // extra paths whose changes block emu import
+
+	IssuesRepo *string `toml:"issues_repo"` // the GitHub tracker of --issue, --pr, --issues and emu outbox
+	// AllowPublicTracker lets a --yolo or scheduled run stage a public issues_repo's text outside --net llm (#211).
+	AllowPublicTracker *bool `toml:"allow_public_tracker"`
+
+	Image *string `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
+
+	Publish []int `toml:"publish"` // ports the repo's sessions publish, like --publish (policy_publish.go)
+
+	Verify *string `toml:"verify"` // the command emu import runs against each imported branch (policy_verify.go)
+	// VerifyReport: FORMAT:PATH of the test report verify writes, compared with the base's (policy_verify.go).
+	VerifyReport *string `toml:"verify_report"`
+
+	// CommitHook and CommitMsgHook: the commands emu's git hooks run in the session at pre-commit and commit-msg
+	// (policy_commithook.go).
+	CommitHook    *string `toml:"commit_hook"`
+	CommitMsgHook *string `toml:"commit_msg_hook"`
+
+	Route *string `toml:"route"` // container | macos: overrides Apple-repo detection (policy_route.go)
+
+	Siblings []string `toml:"siblings"` // host directories beside the repo, copied read-only into the session (policy_siblings.go)
+
+	// Unattended: security-gate overrides allowed without a terminal; values differ per level (policy_unattended.go).
+	Unattended []string `toml:"unattended_overrides"`
+
+	ProviderTools []string `toml:"provider_tools"` // provider-side tools the key forwarder lets through (policy_providertools.go)
+	AllowBetas    []string `toml:"allow_betas"`    // extra anthropic-beta values the key forwarder lets through (policy_providertools.go)
+
+	MCP     []string                       `toml:"mcp"`      // the [mcp_server] tables this repo's sessions get (policy_mcp.go)
+	MCPDev  *bool                          `toml:"mcp_dev"`  // also for --net dev sessions
+	MCPPins map[string]map[string][]string `toml:"mcp_pins"` // per server: argument name -> allowed values
+
+	// Credentials narrows the [credential] tables to a subset ([] for none); CredentialPaths narrows one's paths
+	// (policy_credential.go).
+	Credentials     *[]string           `toml:"credentials"`
+	CredentialPaths map[string][]string `toml:"credential_paths"`
+
+	TaskNet  *string `toml:"task_net"`  // the profile the repo's tasks start on (policy_task.go)
+	TaskYolo *bool   `toml:"task_yolo"` // whether the repo's tasks run the tool's no-prompt mode (policy_task.go)
+	// TaskTools lists, per tool, the models a task of the repo may pick with emu task start --tool/--model (policy_task.go);
+	// any so a value that is not a table of lists is an error, not an empty table.
+	TaskTools any `toml:"task_tools"`
+}
+
+// repoOnlyKeys names the repo-only keys s sets, for refusing them outside a [repo] table. Keep the list in step with
+// the `emu policy show --help` line (internal/cli/policy.go) and the repo-only bullet in docs/reference.md.
+func repoOnlyKeys(s policySettings) []string {
+	var out []string
+	for _, k := range []struct {
+		name string
+		set  bool
+	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil},
+		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
+		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
+		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
+		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
+		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
+		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
+		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}} {
+		if k.set {
+			out = append(out, k.name)
+		}
+	}
+	return out
+}
+
+// policyDoc is the file as decoded. The allowlist extras are global only: one proxy serves every session. vm_dir,
+// vm_runtimes and vm_tools are global only too: one host holds the macOS VM images (policy_vm.go). So is home_seed:
+// what of the owner's home a session gets is never a repo's choice (policy_homeseed.go). So are mcp_server and
+// credential: which accounts the owner's tokens reach is never a repo's choice (policy_mcp.go, policy_credential.go).
+type policyDoc struct {
+	policySettings
+	vmDoc
+	AllowDev   []string                  `toml:"allow_dev"`
+	AllowLLM   []string                  `toml:"allow_llm"`
+	VMDir      *string                   `toml:"vm_dir"`
+	Quiet      *string                   `toml:"quiet"`
+	GHHost     *string                   `toml:"gh_host"`
+	HomeSeed   []homeSeedDoc             `toml:"home_seed"`
+	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
+	Credential map[string]credentialDoc  `toml:"credential"`
+	MachineCap *int                      `toml:"machine_cap"`
+	Repo       map[string]policySettings `toml:"repo"`
+}
+
+// Policy is the parsed, validated policy file.
+type Policy struct {
+	global   settings
+	repos    map[string]settings // by cleaned absolute path
+	wtMu     sync.Mutex          // guards wtMatch
+	wtMatch  map[string]string   // repo root -> the table key it matched as a linked worktree, "" for none (policy_worktree.go)
+	AllowDev []proxy.Host
+	AllowLLM []proxy.Host
+	VMDir    string // the macOS VM images' directory, cleaned; "" when unset
+	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
+	Quiet sys.QuietWindow
+	// GHHost is the GitHub host the host's gh is pinned to; "" is github.com. Global only (policy_issues.go).
+	GHHost string
+	// VMRuntimes are the simulator runtimes the golden carries, "27.2" (iOS) or "watchOS 27.2"; none: the host's newest ready iOS one.
+	VMRuntimes []string
+	VMTools    []VMTool // the golden's pinned guest tool set
+	// HomeSeed are the host files and directories copied into the session's HOME at every session start.
+	HomeSeed []homeseed.Entry
+	// MCPServers are the [mcp_server.NAME] tables by name; a repo's mcp key picks from them (MCP).
+	MCPServers map[string]MCPServer
+	// credentials are the [credential.NAME] tables by name; every repo gets them unless its table narrows them
+	// (Credentials).
+	credentials map[string]driver.Credential
+	machineCap  int // machine_cap; 0: unset (policy_task.go)
+}
+
+// settings holds the values one level sets; nil is "not set here".
+type settings struct {
+	net           *proxy.NetProfile
+	mem           *sys.Mem
+	cpus          *string
+	timeout       *sys.Timeout
+	idle          *sys.Timeout // idle_timeout; 0 is off
+	minFree       *sys.Size
+	maxBuild      *sys.Size
+	maxHome       *sys.Size
+	homeExclude   []string // home_exclude, checked; nil: unset
+	tool          *tool.Tool
+	shm           *sys.Mem
+	env           map[string]string
+	include       []string
+	context       []string
+	base          *repo.BranchName
+	buildOut      []string
+	accept        []string // accept_risky_paths, cleaned
+	block         []string // block_paths, cleaned
+	issues        ghctx.Repo
+	image         imageext.Name                  // "" is the base image
+	publish       []int                          // ports to publish, checked
+	verify        string                         // "" when unset
+	verifyReport  importer.ReportSpec            // verify_report; zero when unset
+	commitHook    string                         // commit_hook; "" when unset
+	commitMsgHook string                         // commit_msg_hook; "" when unset
+	route         *repo.Route                    // nil: detect from the repo
+	siblings      []string                       // cleaned, relative to the repo root
+	unattended    []string                       // unattended_overrides, checked for the level
+	tools         []keyproxy.ProviderTool        // provider_tools, in vocabulary order
+	betas         []string                       // allow_betas, checked
+	publicTracker bool                           // allow_public_tracker
+	mcp           []string                       // mcp: server names, checked against [mcp_server] tables
+	mcpDev        bool                           // mcp_dev
+	mcpPins       map[string]map[string][]string // mcp_pins
+	creds         []string                       // credentials; nil: not set, every [credential] table
+	credPaths     map[string][]string            // credential_paths
+	taskNet       *proxy.NetProfile              // task_net; nil: llm
+	taskYolo      *bool                          // task_yolo; nil: true
+	taskTools     map[string][]string            // task_tools, checked; nil: unset
+}
+
+// undecodedKeys are the keys of the file that no field of policyDoc reads, without the entries of a task_tools table:
+// its tool names are data, checked by resolveTaskTools.
+func undecodedKeys(md toml.MetaData) []toml.Key {
+	var out []toml.Key
+	for _, k := range md.Undecoded() {
+		if k[0] == "task_tools" || (len(k) > 3 && k[0] == "repo" && k[2] == "task_tools") {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// didYouMean is "; did you mean timeout?" for the unknown keys whose last name is one edit or two from a policy key, or
+// "" when none is near. A key that is itself a policy key is in the wrong kind of table: the text says which.
+func didYouMean(extra []toml.Key) string {
+	var out, misplaced []string
+	for _, k := range extra {
+		last := k[len(k)-1]
+		switch n := sys.Nearest(last, slices.Sorted(maps.Keys(policyKeyNames))); n {
+		case "":
+		case last:
+			where := "inside"
+			if k[0] == "repo" {
+				where = "outside"
+			}
+			misplaced = append(misplaced, last+" only "+where+" [repo] tables")
+		default:
+			out = append(out, n)
+		}
+	}
+	var msg string
+	if len(out) > 0 {
+		msg = "; did you mean " + strings.Join(out, ", ") + "?"
+	}
+	if len(misplaced) > 0 {
+		msg += "; policy keys in the wrong place: " + strings.Join(misplaced, ", ")
+	}
+	return msg
+}
+
+// ParsePolicy reads a policy file's text; name is used in errors. Unknown keys are errors, so a typo never silently
+// leaves a default in force.
+func ParsePolicy(name, text string) (*Policy, error) {
+	return parsePolicy(name, text, true, concernsRepo(""))
+}
+
+// parsePolicy is ParsePolicy; withRepos false leaves the [repo] tables unread, so a table cannot fail it. A table
+// whose path concerns does not name is dropped, not failed, when its content is invalid.
+func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) bool) (*Policy, error) {
+	var doc policyDoc
+	md, err := toml.Decode(text, &doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if extra := undecodedKeys(md); len(extra) > 0 {
+		keys := make([]string, len(extra))
+		for i, k := range extra {
+			keys[i] = k.String()
+		}
+		return nil, fmt.Errorf("%s: unknown key(s) %s%s; see emu policy show --help",
+			name, strings.Join(keys, ", "), didYouMean(extra))
+	}
+	p := &Policy{repos: map[string]settings{}}
+	var errs []error
+	if p.global, err = resolveSettings(doc.policySettings, false); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", name, err))
+	}
+	for _, k := range repoOnlyKeys(doc.policySettings) {
+		errs = append(errs, fmt.Errorf("%s: %s: only allowed inside a [repo.\"PATH\"] table, never globally", name, k))
+	}
+	repos := doc.Repo
+	if !withRepos {
+		repos = nil
+	}
+	errs = append(errs, p.parseRepoTables(name, repos, concerns)...)
+	if p.AllowDev, err = proxy.ParseHosts(name+": allow_dev", strings.Join(doc.AllowDev, "\n")); err != nil {
+		errs = append(errs, err)
+	}
+	if p.AllowLLM, err = proxy.ParseHosts(name+": allow_llm", strings.Join(doc.AllowLLM, "\n")); err != nil {
+		errs = append(errs, err)
+	}
+	if doc.VMDir != nil {
+		if !filepath.IsAbs(*doc.VMDir) {
+			errs = append(errs, fmt.Errorf("%s: vm_dir: must be an absolute path, got %q", name, *doc.VMDir))
+		}
+		p.VMDir = filepath.Clean(*doc.VMDir)
+	}
+	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
+	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
+	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
+	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
+	errs = append(append(append(errs, p.checkMCPNames(name)...), p.parseCredentials(name, doc.Credential)...),
+		p.checkCredentialNames(name)...)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// parseRepoTables resolves each [repo."PATH"] table of repos into p.repos, keyed by the cleaned path. A table that
+// concerns does not name and that is faulty is skipped without an error.
+func (p *Policy) parseRepoTables(name string, repos map[string]policySettings, concerns func(k ...string) bool) []error {
+	var errs []error
+	cleaned := map[string]string{} // cleaned path -> the key as written, to catch "/r" and "/r/"
+	for _, path := range slices.Sorted(maps.Keys(repos)) {
+		if !filepath.IsAbs(path) {
+			if !concerns(path) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("%s: [repo.%q]: the repo must be an absolute path", name, path))
+			continue
+		}
+		r, err := resolveSettings(repos[path], true)
+		if err != nil {
+			if concerns(path) {
+				errs = append(errs, fmt.Errorf("%s: [repo.%q]: %w", name, path, err))
+			}
+			continue
+		}
+		k := filepath.Clean(path)
+		if other, ok := cleaned[k]; ok {
+			if concerns(other, path) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q] and [repo.%q] name the same directory; merge them into one table`, name, other, path))
+			}
+			continue
+		}
+		cleaned[k] = path
+		p.repos[k] = r
+	}
+	return errs
+}
+
+// resolveSettings checks each value with the parser its emu run flag uses; inRepo is a [repo] table's settings.
+func resolveSettings(s policySettings, inRepo bool) (settings, error) {
+	var r settings
+	var errs []error
+	check := func(key string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+		}
+	}
+	if s.Net != nil {
+		n, err := proxy.ParseNetProfile(*s.Net)
+		check("net", err)
+		r.net = &n
+	}
+	if s.Mem != nil {
+		m, err := sys.ParseMem(*s.Mem)
+		check("mem", err)
+		r.mem = &m
+	}
+	if s.Shm != nil {
+		m, err := sys.ParseMem(*s.Shm)
+		check("shm", err)
+		r.shm = &m
+	}
+	if len(s.Env) > 0 {
+		check("env", validateEnv(s.Env))
+		r.env = s.Env
+	}
+	for _, p := range s.Include {
+		check("include", repo.CheckIncludeName("include", p))
+	}
+	r.include = s.Include
+	for _, p := range s.Context {
+		check("context", repo.CheckContextName(p))
+	}
+	r.context = s.Context
+	if s.Base != nil {
+		b, err := repo.ParseBranchName(*s.Base)
+		check("base", err)
+		r.base = &b
+	}
+	for _, p := range s.BuildOutput {
+		check("build_output", repo.ParseOutputPattern(p))
+	}
+	r.buildOut = s.BuildOutput
+	resolveRepoOnly(s, &r, check)
+	resolveLimits(s, &r, check)
+	r.unattended = resolveUnattended(s.Unattended, inRepo, check)
+	return r, errors.Join(errs...)
+}
+
+// resolveRepoOnly validates the repo-only keys with their own checks into r.
+func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
+	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
+	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
+	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
+	r.publicTracker = s.AllowPublicTracker != nil && *s.AllowPublicTracker
+	r.image = resolveImage(s.Image, check)
+	r.publish = resolvePublish(s.Publish, check)
+	r.verify = resolveVerify(s.Verify, check)
+	r.verifyReport = resolveVerifyReport(s.VerifyReport, s.Verify != nil, check)
+	resolveCommitHooks(s, r, check)
+	r.route = resolveRoute(s.Route, check)
+	r.siblings = resolveSiblings(s.Siblings, check)
+	r.tools = resolveProviderTools(s.ProviderTools, check)
+	r.betas = resolveAllowBetas(s.AllowBetas, check)
+	resolveMCPRepo(s, r, check)
+	resolveCredentialRepo(s, r, check)
+	r.taskNet = resolveTaskNet(s.TaskNet, check)
+	r.taskYolo = s.TaskYolo
+	r.taskTools = resolveTaskTools(s.TaskTools, check)
+}
+
+// resolveLimits validates the cpus, timeout, size and tool settings, in that order, into r.
+func resolveLimits(s policySettings, r *settings, check func(key string, err error)) {
+	if s.CPUs != nil {
+		if *s.CPUs <= 0 {
+			check("cpus", errors.New("must be greater than zero"))
+		}
+		c := strconv.FormatFloat(*s.CPUs, 'f', -1, 64)
+		r.cpus = &c
+	}
+	if s.Timeout != nil {
+		t, err := sys.ParseTimeout(*s.Timeout)
+		check("timeout", err)
+		r.timeout = &t
+	}
+	if s.Idle != nil {
+		t, err := driver.ParseIdleTimeout(*s.Idle)
+		check("idle_timeout", err)
+		r.idle = &t
+	}
+	if s.MinFree != nil {
+		v, err := sys.ParseSize(*s.MinFree)
+		check("min_free", err)
+		r.minFree = &v
+	}
+	if s.MaxBuild != nil {
+		v, err := sys.ParseSize(*s.MaxBuild)
+		check("max_build", err)
+		r.maxBuild = &v
+	}
+	if s.MaxHome != nil {
+		v, err := sys.ParseSizeOrOff(*s.MaxHome)
+		check("max_home", err)
+		r.maxHome = &v
+	}
+	for _, e := range s.HomeExclude {
+		_, err := driver.ParseHomeExclude(e)
+		check("home_exclude", err)
+	}
+	r.homeExclude = s.HomeExclude
+	if s.Tool != nil {
+		t, err := tool.ParseTool(*s.Tool)
+		check("tool", err)
+		r.tool = &t
+	}
+}
+
+// LoadGlobalPolicy is LoadPolicy for a caller that needs only the global keys (vm_dir): it does not read the [repo]
+// tables, so one whose path is gone, or that is malformed, cannot fail it. The unattended reaper uses it, so the
+// enforcement that outlives a killed emu run does not depend on an unrelated table (#368).
+func LoadGlobalPolicy(dir string) (*Policy, error) {
+	path := filepath.Join(dir, PolicyFile)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &Policy{repos: map[string]settings{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parsePolicy(path, string(b), false, concernsRepo(""))
+}
+
+// LoadPolicy reads <dir>/policy.toml; a missing file is an empty policy. [repo] keys are matched against resolved repo
+// roots, so each is resolved too.
+func LoadPolicy(dir string) (*Policy, error) { return loadPolicy(dir, "") }
+
+// LoadPolicyFor is LoadPolicy for the unattended schedule agent, which acts for the repo at root: a [repo] table of
+// another repo whose path is gone, is not a directory, duplicates another or holds an invalid setting is skipped
+// rather than failing the load, so one repo's table cannot break another's schedule: root never reads it, and the
+// interactive commands still fail on it. A fault of root's own table still fails (#368). A file that is not valid
+// TOML, or that has a bad global key, fails for every repo.
+func LoadPolicyFor(dir, root string) (*Policy, error) { return loadPolicy(dir, filepath.Clean(root)) }
+
+// concernsRepo returns a test for whether any of the given [repo] paths is the repo at only; every path is when only
+// is empty.
+func concernsRepo(only string) func(k ...string) bool {
+	if only == "" {
+		return func(...string) bool { return true }
+	}
+	real, rerr := filepath.EvalSymlinks(only)
+	return func(k ...string) bool {
+		for _, x := range k {
+			if x = filepath.Clean(x); x == only || (rerr == nil && x == real) {
+				return true
+			}
+			if e, err := filepath.EvalSymlinks(x); err == nil && rerr == nil && e == real {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// loadPolicy does LoadPolicy's work; a non-empty only names the one repo whose table faults are reported.
+func loadPolicy(dir, only string) (*Policy, error) {
+	path := filepath.Join(dir, PolicyFile)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &Policy{repos: map[string]settings{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p, err := parsePolicy(path, string(b), true, concernsRepo(only))
+	if err != nil {
+		return nil, err
+	}
+	resolved := make(map[string]settings, len(p.repos))
+	var errs []error
+	seen := map[string]os.FileInfo{} // resolved path -> its info, to catch two tables naming one directory
+	for _, k := range slices.Sorted(maps.Keys(p.repos)) {
+		fi, err := os.Stat(k)
+		switch {
+		case err != nil:
+			if concernsRepo(only)(k) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the path does not exist; fix the path or remove the table`, path, k))
+			}
+			continue
+		case !fi.IsDir():
+			if concernsRepo(only)(k) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the path is not a directory; name the repo's root directory`, path, k))
+			}
+			continue
+		}
+		dup := ""
+		for other, ofi := range seen {
+			if os.SameFile(fi, ofi) {
+				dup = other
+			}
+		}
+		if dup != "" {
+			if concernsRepo(only)(dup, k) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q] and [repo.%q] name the same directory; merge them into one table`, path, dup, k))
+			}
+			continue
+		}
+		seen[k] = fi
+		r := k
+		if e, err := filepath.EvalSymlinks(k); err == nil {
+			r = e
+		}
+		resolved[r] = p.repos[k]
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	p.repos = resolved
+	return p, nil
+}
+
+// HasRepoTables reports whether the file has any [repo] table; RepoTable (policy_worktree.go) is the one that applies
+// to a repo.
+func (p *Policy) HasRepoTables() bool { return len(p.repos) > 0 }
+
+// policyKeyNames are every key a policy file may set, from the toml tags of the decoded document.
+var policyKeyNames = func() map[string]bool {
+	m := map[string]bool{}
+	var walk func(t reflect.Type)
+	walk = func(t reflect.Type) {
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if f.Anonymous {
+				walk(f.Type)
+				continue
+			}
+			if name, _, _ := strings.Cut(f.Tag.Get("toml"), ","); name != "" && name != "-" {
+				m[strings.ToLower(name)] = true
+			}
+		}
+	}
+	walk(reflect.TypeOf(policyDoc{}))
+	return m
+}()
+
+// policySource names where an effective setting came from.
+type policySource string
+
+const (
+	FromDefault policySource = "default"
+	FromGlobal  policySource = "policy"
+	FromRepo    policySource = "policy [repo]"
+	FromFlag    policySource = "flag"
+)
+
+// Effective is one setting's value and where it came from, as `emu policy show` prints it.
+type Effective struct {
+	Key, Value string
+	Source     policySource
+}
+
+// policyKey ties a policy key to its emu run flag. set returns nil when s does not set the key, else a function that
+// applies s's value to o. show prints o's current value, falling back to the backend's defaults.
+type policyKey struct {
+	key, flag string
+	set       func(s settings) func(o *driver.RunOptions)
+	show      func(o *driver.RunOptions, def driver.Defaults) string
+}
+
+var policyKeys = []policyKey{
+	{"tool", "tool", func(s settings) func(*driver.RunOptions) {
+		if s.tool == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.Tool = *s.tool }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return string(o.Tool) }},
+	{"net", "--net", func(s settings) func(*driver.RunOptions) {
+		if s.net == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.Net = *s.net }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return string(o.Net) }},
+	{"mem", "--mem", func(s settings) func(*driver.RunOptions) {
+		if s.mem == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { m := *s.mem; o.Mem = &m }
+	}, func(o *driver.RunOptions, def driver.Defaults) string { return o.MemOr(def.Mem).String() }},
+	{"shm", "--shm", func(s settings) func(*driver.RunOptions) {
+		if s.shm == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { m := *s.shm; o.Shm = &m }
+	}, func(o *driver.RunOptions, def driver.Defaults) string {
+		if o.Shm == nil && def.Shm == 0 {
+			return "(not enforced on this route)"
+		}
+		return o.ShmOr(def.Shm).String()
+	}},
+	{"cpus", "--cpus", func(s settings) func(*driver.RunOptions) {
+		if s.cpus == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.CPUs = *s.cpus }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return o.CPUs }},
+	{"timeout", "--timeout", func(s settings) func(*driver.RunOptions) {
+		if s.timeout == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.Timeout = *s.timeout }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return o.Timeout.String() }},
+	{"idle_timeout", "--idle-timeout", func(s settings) func(*driver.RunOptions) {
+		if s.idle == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.IdleTimeout = *s.idle }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return driver.IdleTimeoutString(o.IdleTimeout) }},
+	{"min_free", "--min-free", func(s settings) func(*driver.RunOptions) {
+		if s.minFree == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.MinFree = *s.minFree }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return o.MinFree.String() }},
+	{"max_build", "--max-build", func(s settings) func(*driver.RunOptions) {
+		if s.maxBuild == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.MaxBuild = *s.maxBuild }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return o.MaxBuild.String() }},
+	{"max_home", "--max-home", func(s settings) func(*driver.RunOptions) {
+		if s.maxHome == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.MaxHome = *s.maxHome }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string { return o.MaxHome.String() }},
+	{"home_exclude", "", func(s settings) func(*driver.RunOptions) {
+		if s.homeExclude == nil {
+			return nil
+		}
+		return func(o *driver.RunOptions) { o.HomeExclude = s.homeExclude }
+	}, func(o *driver.RunOptions, _ driver.Defaults) string {
+		if len(o.HomeExclude) == 0 {
+			return "(none; macOS VM route only)"
+		}
+		return strings.Join(o.HomeExclude, ", ") + " (macOS VM route only)"
+	}},
+}
+
+// Apply fills each setting of o that no flag gave from repo's table, else the global keys, and returns every
+// setting with its source. repo is the repo's resolved root; def supplies the backend's defaults shown.
+func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) []Effective {
+	table, _, hasTable := p.repoTable(repo)
+	out := make([]Effective, 0, len(policyKeys))
+	for _, k := range policyKeys {
+		src := FromDefault
+		switch {
+		case o.Given[k.flag]:
+			src = FromFlag
+		case hasTable && k.set(table) != nil:
+			k.set(table)(o)
+			src = FromRepo
+		case k.set(p.global) != nil:
+			k.set(p.global)(o)
+			src = FromGlobal
+		}
+		value := k.show(o, def)
+		if k.key == "tool" && value == "" {
+			value = "(none: emu run needs a tool)"
+		}
+		out = append(out, Effective{k.key, value, src})
+	}
+	if hasTable {
+		out = append(out, applyRepoTable(o, table)...)
+	}
+	list := func(key string, vs []string, src policySource) {
+		if len(vs) > 0 {
+			out = append(out, Effective{key, strings.Join(vs, " "), src})
+		}
+	}
+	list("include", o.RepoInclude, FromRepo)
+	list("include", o.Include, FromFlag)
+	list("context", o.Context, FromRepo)
+	list("siblings", o.Siblings, FromRepo)
+	if hasTable {
+		out = append(out, applyCommitHooks(o, table)...)
+	}
+	if o.Base != nil {
+		out = append(out, Effective{"base", o.Base.String(), FromRepo})
+	}
+	list("build_output", o.BuildOutput, FromRepo)
+	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
+	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
+	out = append(out, p.mcpEffective(repo)...)
+	o.Credentials = p.Credentials(repo)
+	out = append(out, p.credentialEffective(repo)...)
+	return out
+}
+
+// applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
+func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
+	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
+	o.IssuesRepo = table.issues
+	o.AllowPublicTracker = table.publicTracker
+	o.Image = table.image
+	o.RepoPublish = table.publish
+	o.Siblings = table.siblings
+	o.ProviderTools = table.tools
+	o.AllowBetas = table.betas
+	o.Verify = table.verify
+	return applyEnv(o, table.env)
+}
+
+// applyEnv sets o's env from the repo's table and returns it, sorted by name, as `emu policy show` lists it.
+func applyEnv(o *driver.RunOptions, env map[string]string) []Effective {
+	names := make([]string, 0, len(env))
+	for n := range env {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := make([]Effective, 0, len(names))
+	for _, n := range names {
+		out = append(out, Effective{"env." + n, env[n], FromRepo})
+	}
+	if len(names) > 0 {
+		o.Env = maps.Clone(env)
+	}
+	return out
+}
+
+// RepoKeys are the repo-only keys the commands other than emu run read: import, ls, rm, gc and clean need context
+// and build_output to tell work from copies and build output, emu sync needs base, import and review
+// accept_risky_paths and verify.
+type RepoKeys struct {
+	Context          []string
+	Base             *repo.BranchName
+	BuildOutput      []string
+	AcceptRiskyPaths []string
+	BlockPaths       []string
+	IssuesRepo       ghctx.Repo
+	PublicTracker    bool // allow_public_tracker
+	Verify           string
+	VerifyReport     importer.ReportSpec
+}
+
+// Repo is root's repo-only keys; root is the repo's resolved root.
+func (p *Policy) Repo(root string) RepoKeys {
+	t := p.table(root)
+	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
+		Verify: t.verify, VerifyReport: t.verifyReport}
+}
+
+// VMDirSetting is vm_dir as `emu policy show` prints it. It has no built-in default: the macOS VM commands refuse
+// while it is unset.
+func (p *Policy) VMDirSetting() Effective {
+	if p.VMDir == "" {
+		return Effective{"vm_dir", "(unset: emu vm golden refuses)", FromDefault}
+	}
+	return Effective{"vm_dir", p.VMDir, FromGlobal}
+}
+
+// FormatEffective renders settings for `emu policy show`, one aligned line per key.
+func FormatEffective(es []Effective) string {
+	var b strings.Builder
+	for _, e := range es {
+		fmt.Fprintf(&b, "%-10s %-28s # %s\n", e.Key, e.Value, e.Source)
+	}
+	return b.String()
+}
+
+// ApplyPolicy fills o from the policy for repo (the resolved root) and refuses a run that still has no tool. def is
+// the defaults of the backend the session takes.
+func ApplyPolicy(c *config.Config, o *driver.RunOptions, repo string, def driver.Defaults) error {
+	p, err := LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return err
+	}
+	p.Apply(o, repo, def)
+	if o.Tool == "" {
+		return sys.Refuse(fmt.Sprintf("no tool given, and %s sets no tool for this repo (one of %s)",
+			filepath.Join(c.ConfigDir, PolicyFile), strings.Join(tool.ToolNames(), ", ")), "emu run "+string(tool.ToolClaude))
+	}
+	return nil
+}
+
+// secretNameWords are the substrings that make a variable name look like a credential.
+var secretNameWords = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"}
+
+// secretValueShapes are the shapes of common tokens: provider API keys, GitHub, Slack and AWS tokens, JWTs and PEM
+// private keys.
+var secretValueShapes = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)|-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// SecretLooking is the one rule for what a policy env entry may not carry: a name containing KEY, TOKEN, SECRET,
+// PASSWORD or CREDENTIAL (any case), or a value shaped like a common token. It returns why the entry looks like a
+// secret, or "".
+func SecretLooking(name, value string) string {
+	up := strings.ToUpper(name)
+	for _, w := range secretNameWords {
+		if strings.Contains(up, w) {
+			return "the name contains " + w
+		}
+	}
+	if secretValueShapes.MatchString(value) {
+		return "the value looks like a token"
+	}
+	return ""
+}
+
+// validateEnv refuses names that are not variable names, that collide with emu's own or a provider's variables, and
+// entries that look like secrets. Real secrets stay out of sessions; this is a host-side guard, not a scanner.
+func validateEnv(env map[string]string) error {
+	names := slices.Sorted(maps.Keys(env))
+	var errs []error
+	for _, n := range names {
+		switch {
+		case !envName.MatchString(n):
+			errs = append(errs, fmt.Errorf("%q is not a variable name", n))
+		case policyKeyNames[strings.ToLower(n)]:
+			errs = append(errs, fmt.Errorf("%s is a policy key; it must come before the [..env] table", n))
+		case n == "GIT_CONFIG" || strings.HasPrefix(n, "GIT_CONFIG_"):
+			errs = append(errs, fmt.Errorf("%s is git's configuration channel (GIT_CONFIG_COUNT/KEY_n/VALUE_n, _PARAMETERS, _GLOBAL, _SYSTEM, _NOSYSTEM); emu sets it for its hooks and the registry filter and a policy cannot", n))
+		case driver.ReservedEnv(n):
+			errs = append(errs, fmt.Errorf("%s is set by emu itself or is a provider key and cannot be overridden", n))
+		case slices.ContainsFunc(tool.ToolTable(), func(s tool.ToolSpec) bool { return slices.Contains(s.Keys, n) }):
+			errs = append(errs, fmt.Errorf("%s is a provider key; provider keys come only from the env file", n))
+		default:
+			if why := SecretLooking(n, env[n]); why != "" {
+				errs = append(errs, fmt.Errorf("%s refused: %s; secrets stay out of sessions", n, why))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

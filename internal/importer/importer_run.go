@@ -1,0 +1,452 @@
+package importer
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// mergeBase is where a branch left from (HEAD on the host; in the pre-check, the host's HEAD at session start);
+// commit is false when there is no common history (or from is "", an unborn HEAD), and base is then the empty tree,
+// so every file on the branch is assessed.
+func mergeBase(repo, from, sha string) (base string, commit bool, err error) {
+	if from != "" {
+		if out, err := repopkg.Git(context.Background(), repo, "merge-base", from, sha); err == nil {
+			return strings.TrimSpace(out), true, nil
+		}
+	}
+	out, err := repopkg.Git(context.Background(), repo, "hash-object", "-t", "tree", "/dev/null")
+	return strings.TrimSpace(out), false, err
+}
+
+// updateRefs applies a `git update-ref --stdin` script with hooks off.
+func updateRefs(repo, script string) error {
+	cmd, ctx, cancel := repopkg.GitBounded(repo, "update-ref", "--stdin")
+	defer cancel()
+	cmd.Stdin = strings.NewReader(script)
+	return repopkg.Bounded(ctx, cmd.Run(), "git update-ref")
+}
+
+// ImportBundle is the host half of import, shared by both routes. The bundle is a plain file produced by the
+// sandbox; it is verified and its objects fetched with hooks off and fsck on. Each branch is assessed against
+// HEAD and its imported commits scanned for secrets; the branches are written to refs/agent/<slug>/* only if none
+// changes hooks or agent/editor config that a doesn't accept or carries a secret, or a.All is set. Nothing is checked
+// out or merged. Once the refs are written, v's verify command runs against each branch tip in v.Verifier's
+// boundary; its result flags a branch and never changes which refs were written.
+func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v Verification) error {
+	out := io.Writer(os.Stdout)
+	if a.Doc != nil {
+		out = io.Discard // the report is the document, written once the import is decided
+	}
+	a.analyses = loadAnalyses(v.Analyses) // the document built after the refs are written reads the analyses this one made
+	defer a.analyses.save()
+	q, err := newQuarantine(repo)
+	if err != nil {
+		return err
+	}
+	defer q.close()
+	restore := q.activate()
+	defer restore()
+	stop := q.cleanOnSignal(restore)
+	defer stop()
+	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(out)
+	if err := refuseCaseCollisions(repo, heads); err != nil {
+		return err
+	}
+	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
+		return err
+	}
+	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
+	if err != nil {
+		return err
+	}
+	imported := false
+	defer func() { a.record(reports, imported) }()
+	_, _ = fmt.Fprintln(out)
+	if len(blocked) > 0 {
+		q.keep = true // the review command below reads the blocked branch from the quarantine
+	}
+	if err := refuseBlocked(out, repo, q, blocked, cause, reports, a); err != nil {
+		return err
+	}
+	if err := q.promote(); err != nil {
+		return err
+	}
+	q.keep = false
+	restore()
+	if err := writeAndReport(out, repo, slug, heads, a, v); err != nil {
+		return err
+	}
+	imported = true
+	return nil
+}
+
+// refuseBlocked is ImportBundle's refusal of the blocked branches, nil when the import goes ahead: without a.All it
+// writes the review commands to out and the blocked document and refuses; with a.All, a.Override may still refuse.
+func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, cause blockCause, reports []branchReport, a Acceptance) error {
+	if len(blocked) > 0 && !a.All {
+		_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
+		if err := a.writeBlockedDoc(repo, reports); err != nil {
+			return err
+		}
+		return blockedRefusal(repo, blocked, cause, q.reviewEnv())
+	}
+	if len(blocked) > 0 && a.Override != nil {
+		if err := a.Override(blockedLog(repo, blocked[0], q.reviewEnv())); err != nil {
+			_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
+			return errors.Join(err, a.writeBlockedDoc(repo, reports))
+		}
+	}
+	return nil
+}
+
+// writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
+// out, or, with a.Doc, the ImportDoc to that.
+func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification) error {
+	ns := "refs/agent/" + slug.String()
+	drivers, err := hostDrivers(repo)
+	if err != nil {
+		return err
+	}
+	before, err := snapshotRefs(repo, ns)
+	if err != nil {
+		return err
+	}
+	if err := writeRefs(repo, ns, heads); err != nil {
+		return err
+	}
+	rs, kept := verifyBranches(repo, slug, ns, heads, v)
+	_, _ = fmt.Fprint(out, verifyText(heads, rs, kept, v)+"\n")
+	refs := importedRefs(repo, ns)
+	notes := changesText(before.changesTo(heads))
+	rec := loadReviewed(v.Reviewed)
+	for _, h := range heads {
+		notes += rec.movedNotice(h.branch, h.sha)
+	}
+	_, _ = fmt.Fprint(out, importedText(repo, ns, refs, scope{task: v.Task}, parseHeadState(heads), heads, notes, drivers))
+	if a.Doc == nil {
+		return nil
+	}
+	doc, err := importedDoc(repo, ns, a, v)
+	if err != nil {
+		return err
+	}
+	return sys.WriteJSON(a.Doc, doc)
+}
+
+// importedRefs is the refs under ns, one line each with the commit's abbreviated id and subject. A commit message
+// can be as large as the bundle allows, so the output is capped; past the cap the subjects are left out.
+func importedRefs(repo, ns string) string {
+	const format = "  %(refname:short)  %(objectname:short)"
+	refs, err := repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the imported branches", "for-each-ref", "--format="+format+"  %(subject)", ns)
+	if errors.Is(err, repopkg.ErrOutputCap) {
+		refs, _ = repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the imported branches", "for-each-ref", "--format="+format, ns)
+	}
+	return refs
+}
+
+// fetchBundle verifies the bundle and fetches its branches' objects into repo without writing refs. retry is the advice a refusal ends with.
+func fetchBundle(repo, bundle, retry string) ([]head, error) {
+	if _, err := repopkg.GitCapped(context.Background(), repo, maxVerifyLen, "the bundle's verification report", "bundle", "verify", bundle); err != nil {
+		if errors.Is(err, repopkg.ErrOutputCap) {
+			return nil, sys.Errorf("bundle has too many branches or prerequisites to verify; emu import refuses so large a header")
+		}
+		return nil, sys.Errorf("bundle failed verification: it is incomplete or corrupt, or the repo lacks commits it builds on; %s", retry)
+	}
+	list, err := repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the bundle's branch list", "bundle", "list-heads", bundle)
+	if errors.Is(err, repopkg.ErrOutputCap) {
+		return nil, sys.Errorf("bundle has more than %d branches; emu import refuses so many (prune the branches in the session)", maxHeads)
+	}
+	if err != nil {
+		return nil, sys.Errorf("cannot list the bundle's branches; %s", retry)
+	}
+	heads, err := parseHeads(list)
+	if err != nil {
+		return nil, err
+	}
+	if len(heads) == 0 {
+		return nil, sys.Errorf("bundle has no branches")
+	}
+	if err := refuseThinPack(repo, bundle, retry); err != nil {
+		return nil, err
+	}
+	sys.Info("fetching objects (hooks disabled, fsck on)")
+	cmd, ctx, cancel := repopkg.GitBounded(repo, fetchArgs(bundle)...)
+	defer cancel()
+	cmd.Stdin = strings.NewReader(fetchInput(heads))
+	if err := cmd.Run(); err != nil {
+		if err = repopkg.Bounded(ctx, err, "git fetch"); ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, sys.Errorf("fetch from bundle failed; git's message is above (a failed fsck means the bundle holds a damaged object): %s", retry)
+	}
+	return heads, nil
+}
+
+// refuseThinPack refuses a bundle whose pack is not self-contained. git fetch completes a thin pack with the objects its
+// deltas build on, copied from the repo into the pack it keeps, so a few kilobytes of bundle could make the host write
+// as much as the repo holds and sys.ImportBudget, which assumes the pack is about the bundle's size, would not hold.
+// emu's export makes a pack that is not thin, so this refuses only a bundle that something else made or altered. The
+// pack is indexed alone in an empty repository next to the bundle, where nothing is there to complete it.
+func refuseThinPack(repo, bundle, retry string) error {
+	refusal := sys.Errorf("bundle's pack is not self-contained (it is thin or damaged), which emu import does not accept; %s", retry)
+	f, err := os.Open(bundle)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	br := bufio.NewReaderSize(f, 64<<10)
+	for { // the header ends at the first empty line; the pack follows
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			return refusal
+		}
+		if len(line) == 1 {
+			break
+		}
+	}
+	format, err := repopkg.Git(context.Background(), repo, "rev-parse", "--show-object-format")
+	if err != nil {
+		return sys.Errorf("cannot read the object format of %s", repo)
+	}
+	scratch, err := os.MkdirTemp(filepath.Dir(bundle), "emu-pack-check-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	ctx, cancel := context.WithTimeout(context.Background(), repopkg.GitTimeout)
+	defer cancel()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { // the quarantine and the repo are not for this one
+		return strings.HasPrefix(kv, "GIT_OBJECT_DIRECTORY=") || strings.HasPrefix(kv, "GIT_ALTERNATE_OBJECT_DIRECTORIES=") || strings.HasPrefix(kv, "GIT_DIR=")
+	})
+	git := func(stdin io.Reader, args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", scratch, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd.Env, cmd.Stdin, cmd.Stderr, cmd.WaitDelay = env, stdin, os.Stderr, 5*time.Second
+		return cmd.Run()
+	}
+	if err := git(nil, "init", "-q", "--bare", "--object-format="+strings.TrimSpace(format)); err != nil {
+		return repopkg.Bounded(ctx, err, "git init")
+	}
+	if err := git(br, "index-pack", "--stdin"); err != nil {
+		if err = repopkg.Bounded(ctx, err, "git index-pack"); ctx.Err() != nil {
+			return err
+		}
+		return refusal
+	}
+	return nil
+}
+
+// reportBranches prints each branch's report and returns the branches whose verdict blocks the import and why.
+func reportBranches(out io.Writer, repo string, heads []head, a Acceptance) ([]head, blockCause, []branchReport, error) {
+	cur := "HEAD"
+	if out, err := repopkg.Git(context.Background(), repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+		cur = strings.TrimSpace(out)
+	}
+	var blocked []head
+	var cause blockCause
+	var reports []branchReport
+	for _, h := range heads {
+		r, err := readBranch(repo, h, cur, a)
+		if err != nil {
+			return nil, blockCause{}, nil, err
+		}
+		r.sha = h.sha
+		reports = append(reports, r)
+		if r.blocks() {
+			blocked = append(blocked, h)
+			for _, f := range r.v.block {
+				cause.context = cause.context || f.context
+				cause.risky = cause.risky || !f.context
+			}
+			cause.secret = cause.secret || r.secrets.blocks()
+		}
+		_, _ = fmt.Fprint(out, r.String())
+	}
+	return blocked, cause, reports, nil
+}
+
+// readBranch assesses h against where it left HEAD, with a's paths accepted, and scans the commits it adds for secrets.
+// The count of commits ahead is the commits of the range assessed (rangeFrom's revs), so the result is a function of the
+// tip and the merge base alone and a.analyses can keep it.
+func readBranch(repo string, h head, cur string, a Acceptance) (branchReport, error) {
+	return readBranchFrom(repo, "HEAD", h, cur, a)
+}
+
+// readBranchFrom is readBranch against where h left from instead of HEAD: the in-session pre-check passes the host's
+// HEAD at session start, so it assesses the range emu import will.
+func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branchReport, error) {
+	base, revs, commit, err := rangeFrom(repo, from, h)
+	if err != nil {
+		return branchReport{}, sys.Errorf("cannot find a diff base for %s", sys.SanitizeLine(h.branch))
+	}
+	key := a.analyses.branchKey(repo, a, h.sha, base, commit)
+	if r, ok := a.analyses.get(key); ok {
+		r.branch, r.cur, r.verify, r.status = h.branch, cur, h.verify, h.status
+		return r, nil
+	}
+	raw, err := rawDiff(repo, base, h.sha)
+	if errors.Is(err, repopkg.ErrOutputCap) {
+		return branchReport{}, sys.Errorf("%s: %v", sys.SanitizeLine(h.branch), err)
+	}
+	if err != nil {
+		return branchReport{}, sys.Errorf("cannot diff %s", sys.SanitizeLine(h.branch))
+	}
+	cs, err := parseRawDiff(raw)
+	if err != nil {
+		return branchReport{}, err
+	}
+	// Every commit's own changes, not just base to tip: a change undone by a later commit is still in the history
+	// the owner merges and is checked out when they rebase, bisect or cherry-pick.
+	logOut, err := repopkg.GitCapped(context.Background(), repo, maxRawLen, "the commits' changed paths", "log", "--no-ext-diff", "--no-textconv",
+		"--no-show-signature", logRawFormat, "--raw", "-z", "--no-renames", "-m", revs)
+	if errors.Is(err, repopkg.ErrOutputCap) {
+		return branchReport{}, sys.Errorf("%s: %v", sys.SanitizeLine(h.branch), err)
+	}
+	if err != nil {
+		return branchReport{}, sys.Errorf("cannot read the commits of %s", sys.SanitizeLine(h.branch))
+	}
+	hist, err := parseLogRaw(logOut)
+	if err != nil {
+		return branchReport{}, err
+	}
+	final := make(map[string]bool, len(cs))
+	for _, c := range cs {
+		final[c.path] = true
+	}
+	r := branchReport{branch: h.branch, cur: cur, verify: h.verify, status: h.status}
+	r.v, r.touched = assessHistory(assess(cs, a), final, hist, a)
+	if r.hidden, err = scanHidden(repo, revs); err != nil {
+		return branchReport{}, sys.Errorf("cannot scan the added lines of %s for hidden characters", sys.SanitizeLine(h.branch))
+	}
+	if r.large, err = largeFiles(repo, revs); err != nil {
+		return branchReport{}, sys.Errorf("cannot size the new files of %s: %v", sys.SanitizeLine(h.branch), err)
+	}
+	r.secrets = scanSecrets(secretScanner, repo, revs)
+	if r.count, err = repopkg.Git(context.Background(), repo, "rev-list", "--count", revs); err != nil {
+		r.count = "?"
+	}
+	r.stat, err = repopkg.Git(context.Background(), repo, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--stat-count=100", base, h.sha)
+	r.hasStat = err == nil
+	a.analyses.put(key, r)
+	return r, nil
+}
+
+// rawDiff is `git diff --raw -z` from base to sha, refused when it prints more than maxRawLen bytes.
+func rawDiff(repo, base, sha string) (string, error) {
+	return repopkg.GitCapped(context.Background(), repo, maxRawLen, "the changed paths", "diff", "--no-ext-diff", "--no-textconv", "--raw", "-z",
+		"--no-renames", base, sha)
+}
+
+// writeRefs makes the refs under ns exactly heads. The stale refs are deleted and the new ones written in one
+// transaction, so a failed update leaves every previously imported ref in place. git cannot, in one transaction,
+// create a ref under a name that is a ref (feat -> feat/a) or the reverse; the stale refs in that way are deleted
+// first, and put back if the transaction then fails.
+func writeRefs(repo, ns string, heads []head) error {
+	out, err := repopkg.Git(context.Background(), repo, "for-each-ref", "--format=%(refname) %(objectname)", ns)
+	if err != nil {
+		return sys.Errorf("cannot list %s/*", ns)
+	}
+	var names []string
+	shas := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if name, sha, ok := strings.Cut(l, " "); ok {
+			names = append(names, name)
+			shas[name] = sha
+		}
+	}
+	stale := staleRefs(names, ns, heads)
+	blocking := blockingRefs(stale, ns, heads)
+	if len(blocking) > 0 {
+		if err := updateRefs(repo, deleteRefsScript(blocking)); err != nil {
+			return sys.Errorf("cannot write %s/*; no ref was changed", ns)
+		}
+	}
+	rest := slices.DeleteFunc(slices.Clone(stale), func(r string) bool { return slices.Contains(blocking, r) })
+	if err := updateRefs(repo, deleteRefsScript(rest)+updateRefsScript(ns, heads)); err != nil {
+		if len(blocking) > 0 {
+			var restore strings.Builder
+			for _, r := range blocking {
+				fmt.Fprintf(&restore, "create %s %s\n", r, shas[r])
+			}
+			if rerr := updateRefs(repo, restore.String()); rerr != nil {
+				return sys.Errorf("cannot write %s/*, and could not put back %s", ns, strings.Join(blocking, ", "))
+			}
+		}
+		return sys.Errorf("cannot write %s/*; no ref was changed", ns)
+	}
+	return nil
+}
+
+// blockingRefs is the stale refs that cannot be deleted in the same transaction as the new refs are written: one
+// that is a directory of a new ref, or a file in the way of one.
+func blockingRefs(stale []string, ns string, heads []head) []string {
+	var out []string
+	for _, r := range stale {
+		for _, h := range heads {
+			n := ns + "/" + h.branch
+			if strings.HasPrefix(n, r+"/") || strings.HasPrefix(r, n+"/") {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// refuseCaseCollisions refuses a bundle whose branch names differ only by case when repo's refs live on a
+// case-insensitive volume: the files ref backend maps both names to one lock file, so the update would fail on every
+// import. Nothing has been written when it runs.
+func refuseCaseCollisions(repo string, heads []head) error {
+	out, err := repopkg.Git(context.Background(), repo, "config", "--type=bool", "--get", "core.ignorecase")
+	if err != nil || strings.TrimSpace(out) != "true" {
+		return nil
+	}
+	return caseCollision(heads)
+}
+
+// caseCollision names two branches that are the same ref once case is folded, either equal (Fix, fix) or one a
+// directory of the other (Fix, fix/a).
+func caseCollision(heads []head) error {
+	byFold := make(map[string]string, len(heads))
+	for _, h := range heads {
+		byFold[strings.ToLower(h.branch)] = h.branch
+	}
+	for _, h := range heads {
+		fold := strings.ToLower(h.branch)
+		if other := byFold[fold]; other != h.branch {
+			return collisionError(h.branch, other)
+		}
+		for i, c := range fold {
+			if c != '/' {
+				continue
+			}
+			if other, ok := byFold[fold[:i]]; ok && other != h.branch[:i] {
+				return collisionError(h.branch, other)
+			}
+		}
+	}
+	return nil
+}
+
+func collisionError(a, b string) error {
+	return sys.Errorf("bundle branches %q and %q differ only by case, and this volume is case-insensitive, so git cannot store both refs; "+
+		"rename one in the session. Nothing was imported or removed", sys.SanitizeLine(a), sys.SanitizeLine(b))
+}

@@ -1,0 +1,212 @@
+package wsscript
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/testgit"
+)
+
+func TestMain(m *testing.M) { testgit.Main(m) }
+
+// verifyFixture is a session as emu-verify sees it: the staged context directory and the repo at work/repo.
+type verifyFixture struct {
+	ctx, work, repo string
+}
+
+// newVerifyFixture stages emu-verify with cmd as the policy command (and the include and base files when given) and
+// makes a repo on branch topic with one commit of tracked.txt.
+func newVerifyFixture(t *testing.T, cmd string, extra map[string]string) verifyFixture {
+	t.Helper()
+	work, err := filepath.EvalSymlinks(t.TempDir()) // the path git reports for the repo
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := verifyFixture{ctx: t.TempDir(), work: work}
+	f.repo = filepath.Join(f.work, "repo")
+	files := map[string]string{VerifyCommandFile: cmd}
+	for k, v := range extra {
+		files[k] = v
+	}
+	writeFile(t, filepath.Join(f.ctx, VerifyExe), VerifySessionScript, 0o555)
+	for k, v := range files {
+		writeFile(t, filepath.Join(f.ctx, k), v, 0o444)
+	}
+	f.git(t, "init", "-q", "-b", "topic", f.repo)
+	writeFile(t, filepath.Join(f.repo, "tracked.txt"), "committed\n", 0o644)
+	f.git(t, "-C", f.repo, "add", "tracked.txt")
+	f.git(t, "-C", f.repo, "commit", "-q", "-m", "one")
+	return f
+}
+
+func writeFile(t *testing.T, p, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f verifyFixture) git(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// run runs emu-verify from the repo, as the agent would, with env added and args as its arguments.
+func (f verifyFixture) run(t *testing.T, env []string, args ...string) (string, int) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(f.ctx, VerifyExe), args...)
+	cmd.Dir = f.repo
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "EMU_CONTEXT="+f.ctx)
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return string(out), 0
+	case errors.As(err, &exit):
+		return string(out), exit.ExitCode()
+	}
+	t.Fatalf("emu-verify: %v", err)
+	return "", 0
+}
+
+// It runs the policy command in a clean clone of HEAD, beside the repo on its volume and on the branch's name, with
+// an empty HOME and EMU_VERIFY=1, without the working copy's uncommitted, staged or untracked changes; its status is
+// the command's; it removes the clone, the HOME and the lock after.
+func TestEmuVerifyRunsTheCommandOnACleanCloneOfHEAD(t *testing.T) {
+	cmd := `echo "dir=$PWD"; echo "home=$HOME"; echo "homefiles=$(ls -A "$HOME" | wc -l | tr -d ' ')"; ` +
+		`echo "head=$(git rev-parse HEAD) branch=$(git symbolic-ref --short HEAD)"; echo "tracked=$(cat tracked.txt)"; ` +
+		`echo "verify=$EMU_VERIFY"; ls -A | tr '\n' ' '; echo; exit 3`
+	f := newVerifyFixture(t, cmd, nil)
+	head := f.git(t, "-C", f.repo, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(f.repo, "tracked.txt"), "edited\n", 0o644)
+	writeFile(t, filepath.Join(f.repo, "staged.txt"), "x", 0o644)
+	f.git(t, "-C", f.repo, "add", "staged.txt")
+	writeFile(t, filepath.Join(f.repo, "untracked.txt"), "x", 0o644)
+	out, rc := f.run(t, nil)
+	if rc != 3 {
+		t.Fatalf("rc %d, want the command's 3\n%s", rc, out)
+	}
+	clone, home := filepath.Join(f.work, ".emu-verify-repo"), filepath.Join(f.work, ".emu-verify-home")
+	for _, want := range []string{"dir=" + clone + "\n", "home=" + home + "\n", "homefiles=0\n",
+		"head=" + head + " branch=topic\n", "tracked=committed\n", "verify=1\n", ".git tracked.txt \n", "failed (exit 3) on HEAD " + head} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q\n%s", want, out)
+		}
+	}
+	for _, p := range []string{clone, home, filepath.Join(f.work, ".emu-verify.lock")} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind: %v", p, err)
+		}
+	}
+	if got := f.git(t, "-C", f.repo, "status", "--porcelain"); got != "A  staged.txt\n M tracked.txt\n?? untracked.txt" {
+		t.Errorf("the working copy changed:\n%s", got)
+	}
+}
+
+// A file the command needs that the agent did not commit makes it fail; committed, it passes.
+func TestEmuVerifyFailsOnAnUncommittedFileTheCommandNeeds(t *testing.T) {
+	f := newVerifyFixture(t, "test -f needed.txt", nil)
+	writeFile(t, filepath.Join(f.repo, "needed.txt"), "x", 0o644)
+	if out, rc := f.run(t, nil); rc != 1 {
+		t.Fatalf("uncommitted needed.txt: rc %d, want 1\n%s", rc, out)
+	}
+	f.git(t, "-C", f.repo, "add", "needed.txt")
+	f.git(t, "-C", f.repo, "commit", "-q", "-m", "two")
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "passed (exit 0)") {
+		t.Fatalf("committed needed.txt: rc %d\n%s", rc, out)
+	}
+}
+
+// Nothing the agent controls names the command: an argument is refused, and the environment (BASH_ENV, an exported
+// function, $EMU_CONTEXT pointing elsewhere, a variable named like the file) and files in the repo of the staged
+// files' names do not change what runs.
+func TestEmuVerifyCommandIsTheStagedOne(t *testing.T) {
+	f := newVerifyFixture(t, "echo owner-ran", nil)
+	if out, rc := f.run(t, nil, "echo", "agent-ran"); rc != 2 || strings.Contains(out, "-ran") {
+		t.Errorf("with an argument: rc %d\n%s", rc, out)
+	}
+	evil := t.TempDir()
+	writeFile(t, filepath.Join(evil, "env.sh"), "echo agent-ran-bash-env\n", 0o644)
+	writeFile(t, filepath.Join(evil, VerifyCommandFile), "echo agent-ran-context", 0o644)
+	writeFile(t, filepath.Join(f.repo, VerifyCommandFile), "echo agent-ran-repo", 0o644)
+	writeFile(t, filepath.Join(f.repo, VerifyExe), "#!/bin/sh\necho agent-ran-repo-script\n", 0o755)
+	f.git(t, "-C", f.repo, "add", ".")
+	f.git(t, "-C", f.repo, "commit", "-q", "-m", "agent's files")
+	out, rc := f.run(t, []string{"BASH_ENV=" + filepath.Join(evil, "env.sh"), "ENV=" + filepath.Join(evil, "env.sh"),
+		"BASH_FUNC_bash%%=() { echo agent-ran-function; }", "EMU_CONTEXT=" + evil, "VERIFY_COMMAND=echo agent-ran-var",
+		"EMU_VERIFY_COMMAND=echo agent-ran-var"})
+	if rc != 0 || !strings.Contains(out, "owner-ran\n") || strings.Contains(out, "agent-ran") {
+		t.Errorf("rc %d\n%s", rc, out)
+	}
+}
+
+// Its output says, before and after the command's, that it is advice and how it differs from emu import's run.
+func TestEmuVerifyOutputNamesTheDifferenceFromTheImportRun(t *testing.T) {
+	f := newVerifyFixture(t, "echo COMMAND-$((1+1))", nil) // its output is not its text
+	out, rc := f.run(t, nil)
+	if rc != 0 {
+		t.Fatalf("rc %d\n%s", rc, out)
+	}
+	before, after, ok := strings.Cut(out, "\nCOMMAND-2\n")
+	for _, part := range []string{before, after} {
+		for _, want := range []string{"advisory only", "not emu import's verify run, which alone decides",
+			"session's network stays reachable", "emu import runs verify with no network"} {
+			if !ok || !strings.Contains(part, want) {
+				t.Errorf("%q missing around the command's output\n%s", want, out)
+			}
+		}
+	}
+}
+
+// The clone gets the policy include paths from the working copy and the base as refs/remotes/origin/<base>, as the
+// import's run gets them from the host.
+func TestEmuVerifyAddsTheIncludePathsAndTheBase(t *testing.T) {
+	f := newVerifyFixture(t, `cat inc/local.txt && git rev-parse -q --verify refs/remotes/origin/main`,
+		map[string]string{VerifyIncludeFile: "inc/local.txt\x00missing\x00", VerifyBaseFile: "main"})
+	writeFile(t, filepath.Join(f.repo, "inc", "local.txt"), "included\n", 0o644)
+	head := f.git(t, "-C", f.repo, "rev-parse", "HEAD")
+	f.git(t, "-C", f.repo, "update-ref", "refs/remotes/origin/main", head)
+	out, rc := f.run(t, nil)
+	if rc != 0 || !strings.Contains(out, "included\n"+head+"\n") || !strings.Contains(out, "include path missing is not in") {
+		t.Errorf("rc %d\n%s", rc, out)
+	}
+}
+
+// One run at a time: a lock held by a live process refuses with 125 (could not start); one left by a process that is
+// gone is taken over.
+func TestEmuVerifyRunsOneAtATime(t *testing.T) {
+	f := newVerifyFixture(t, "echo owner-ran", nil)
+	lock := filepath.Join(f.work, ".emu-verify.lock")
+	if err := os.Symlink(strconv.Itoa(os.Getpid()), lock); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := f.run(t, nil); rc != 125 || !strings.Contains(out, "another emu-verify is running") || strings.Contains(out, "owner-ran") {
+		t.Errorf("held lock: rc %d\n%s", rc, out)
+	}
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(strconv.Itoa(gone.Process.Pid), lock); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "owner-ran") {
+		t.Errorf("stale lock: rc %d\n%s", rc, out)
+	}
+}

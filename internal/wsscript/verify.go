@@ -1,0 +1,97 @@
+package wsscript
+
+// The files emu stages in a session's $EMU_CONTEXT when the repo's policy sets verify (#249, DECISIONS D-145): the
+// script, the command it runs, and the policy's include paths and base it gives the clone as emu import's run has them.
+const (
+	VerifyExe         = "emu-verify"
+	VerifyCommandFile = "verify-command" // the policy verify command line
+	VerifyIncludeFile = "verify-include" // the include paths, NUL-terminated; absent when there are none
+	VerifyBaseFile    = "verify-base"    // the policy base branch; absent when unset
+)
+
+// VerifySessionScript is emu-verify, the agent's in-session run of the repo's policy verify command (#249, DECISIONS
+// D-145), on both routes. emu stages it read-only and executable in $EMU_CONTEXT beside VerifyCommandFile, so it ships
+// with the emu binary rather than the image (D-121). It takes no arguments and reads the command from the file beside
+// itself, found from its own path, never from the environment, an argument or the repo; bash -p keeps BASH_ENV and
+// exported functions from running inside it.
+//
+// It verifies the repo of the working directory: it fetches that repo's HEAD into a new repository beside it
+// (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
+// paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
+// refs/remotes/origin/<base> and copies the include paths from the working copy over it, as VerifyScript does at
+// import. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
+// under the session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming
+// the holder's pid) allows one run at a time. Its status is the command's; 2 is a usage error and 125 means it could
+// not start the command (no staged command, not in a repo, another run holds the lock, a step of the clone failed).
+// Before and after the command it says that it is advisory and how it differs from emu import's run: the session's
+// network stays reachable. It runs under the macOS guest's bash 3.2 too.
+const VerifySessionScript = `#!/bin/bash -p
+set -u -o pipefail
+unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+say() { echo "emu-verify: $*" >&2; }
+nostart() { say "could not start the verify command: $*"; exit 125; }
+differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with no network, so a pass here that uses the network fails at import"
+case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
+if [ $# -ne 0 ]; then
+  say "takes no arguments: it runs the host policy's verify command, which nothing in the session can change"
+  exit 2
+fi
+[ -f "$dir/verify-command" ] || nostart "no verify command beside $0"
+cmd=$(<"$dir/verify-command") || nostart "cannot read $dir/verify-command"
+top=$(git rev-parse --show-toplevel 2>/dev/null) || nostart "run it inside the repo's work tree"
+head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}') || nostart "$top has no commit to verify"
+branch=$(git -C "$top" symbolic-ref -q --short HEAD) || branch=
+parent=${top%/*}
+lock=$parent/.emu-verify.lock clone=$parent/.emu-verify-repo home=$parent/.emu-verify-home
+if ! ln -s "$$" "$lock" 2>/dev/null; then
+  holder=$(readlink "$lock" 2>/dev/null) || holder=
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    nostart "another emu-verify is running (pid $holder); one run at a time, wait for it to end"
+  fi
+  rm -f "$lock"
+  ln -s "$$" "$lock" 2>/dev/null || nostart "cannot take the lock $lock"
+fi
+scrub() { chmod -R u+w "$clone" "$home" 2>/dev/null; rm -rf "$clone" "$home"; }
+trap 'scrub; rm -f "$lock"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+scrub
+mkdir "$home" || nostart "cannot make the scratch HOME $home"
+git -c init.defaultBranch=emu-verify init -q "$clone" || nostart "cannot make the clone $clone"
+cd "$clone" || nostart "cannot enter $clone"
+git fetch -q --no-tags "$top" HEAD || nostart "cannot fetch HEAD from $top"
+[ "$(git rev-parse FETCH_HEAD)" = "$head" ] || nostart "HEAD moved while it was fetched; run it again"
+if [ -f "$dir/verify-base" ]; then
+  base=$(<"$dir/verify-base")
+  if git -C "$top" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
+    git fetch -q --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
+  else
+    say "note: $top has no origin/$base, which emu import's run has from the host"
+  fi
+fi
+if [ -n "$branch" ]; then
+  git checkout -q -B "$branch" "$head" || nostart "cannot check out $head"
+else
+  git checkout -q --detach "$head" || nostart "cannot check out $head"
+fi
+if [ -f "$dir/verify-include" ]; then
+  while IFS= read -r -d '' p; do
+    if [ -e "$top/$p" ] || [ -L "$top/$p" ]; then
+      (cd "$top" && tar -cf - "./$p") | tar -xf - -C "$clone" || nostart "cannot copy the include path $p"
+    else
+      say "note: the include path $p is not in $top; emu import's run copies the host's"
+    fi
+  done <"$dir/verify-include"
+fi
+say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME: $cmd"
+say "$differs"
+HOME=$home EMU_VERIFY=1 bash -c "$cmd" </dev/null
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  say "passed (exit 0) on HEAD $head"
+else
+  say "failed (exit $rc) on HEAD $head; a file the command needs that is not committed is not in the clone"
+fi
+say "$differs"
+exit "$rc"
+`

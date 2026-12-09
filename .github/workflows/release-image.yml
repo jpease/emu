@@ -1,0 +1,122 @@
+# Publishes the session image and the three helper images (emu-keyproxy, emu-mcpgw, emu-goproxy) for a version tag
+# (#320, #323, DECISIONS D-162, D-163). One matrix job per image builds it for linux/amd64 and linux/arm64 the way
+# emu builds it (the session image from image/, a helper from the Dockerfile and sources `emu build base --local`
+# builds it from), labelled emu=1 and emu.assets=<digest> (`go run ./ci/image-assets IMAGE`: image/'s digest for the
+# session image, the digest of the helper's build inputs for a helper), pushes it as :<tag> and :assets-<digest>, and
+# prints the image.pin line that names it by manifest digest; commit the lines on main so emu build pulls them. When
+# image.pin already pins an image for these assets, that image only gains the version tag, so unchanged sources keep
+# their digest and their pin. This is the only publisher: no other workflow, and no local `docker push`, holds
+# packages:write on the repository. Actions are pinned by commit.
+name: release-image
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+concurrency:
+  group: release-image
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # file is the Dockerfile and context the build context, as emu builds each image. A helper's
+          # Dockerfile.dockerignore (next to its Dockerfile) limits the repository-root context to its sources.
+          - image: emu
+            file: image/Dockerfile
+            context: image
+          - image: emu-keyproxy
+            file: image/keyproxy/Dockerfile
+            context: .
+          - image: emu-mcpgw
+            file: image/mcpgw/Dockerfile
+            context: .
+          - image: emu-goproxy
+            file: image/goproxy/Dockerfile
+            context: .
+    env:
+      # The repository the image is published to; emu reads it from image.pin ($EMU_REGISTRY replaces the session
+      # image's, and the helpers come from the same namespace). The session image keeps the repository's own name.
+      IMAGE_REPO: ${{ matrix.image == 'emu' && format('ghcr.io/{0}', github.repository) || format('ghcr.io/{0}/{1}', github.repository_owner, matrix.image) }}
+    steps:
+      - name: Free disk space for the two-platform build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Read the asset digest of the image and the image.pin line for it
+        id: pin
+        run: |
+          assets="$(go run ./ci/image-assets "${{ matrix.image }}")"
+          pinned="$(awk -v a="$assets" -v r="$IMAGE_REPO@" '$1 == a && index($2, r) == 1 { print $2 }' image.pin)"
+          echo "assets=$assets" >> "$GITHUB_OUTPUT"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.pin.outputs.pinned == ''
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and push the image
+        id: build
+        if: steps.pin.outputs.pinned == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          labels: |
+            emu=1
+            emu.assets=${{ steps.pin.outputs.assets }}
+          tags: |
+            ${{ env.IMAGE_REPO }}:${{ github.ref_name }}
+            ${{ env.IMAGE_REPO }}:assets-${{ steps.pin.outputs.assets }}
+          push: true
+      - name: Tag the image already pinned for these assets
+        if: steps.pin.outputs.pinned != ''
+        env:
+          PINNED: ${{ steps.pin.outputs.pinned }}
+        run: docker buildx imagetools create -t "$IMAGE_REPO:$GITHUB_REF_NAME" "$PINNED"
+      - name: Check the image and print its image.pin line
+        env:
+          ASSETS: ${{ steps.pin.outputs.assets }}
+          PINNED: ${{ steps.pin.outputs.pinned }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          ref="${PINNED:-$IMAGE_REPO@$DIGEST}"
+          [[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the image: $ref" >&2; exit 1; }
+          # What emu build does: pull by digest and refuse an image whose emu.assets label is not this tree's for it.
+          docker pull "$ref"
+          have="$(docker image inspect --format '{{index .Config.Labels "emu.assets"}}' "$ref")"
+          [[ "$have" == "$ASSETS" ]] || { echo "$ref has emu.assets=$have, want $ASSETS" >&2; exit 1; }
+          line="$ASSETS $ref"
+          echo "$line"
+          {
+            echo "### ${{ matrix.image }} image for $GITHUB_REF_NAME"
+            echo
+            if [[ -n "$PINNED" ]]; then
+              echo "The sources of ${{ matrix.image }} are unchanged since the pinned image; it is tagged $GITHUB_REF_NAME and its image.pin line stays:"
+            else
+              echo "Published. Put this line in image.pin (replacing the previous line for $IMAGE_REPO) and commit it on main:"
+            fi
+            echo
+            echo '```'
+            echo "$line"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

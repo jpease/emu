@@ -1,0 +1,336 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// clones are the session clones under vm_dir/sessions, named <slug>-<pid>.bundle after the emu run that made them.
+// A clone outlives its session only when that session did not finish its export (design 4.7).
+type clones struct{ dir string }
+
+func newClones(vmDir string) clones {
+	if vmDir == "" {
+		return clones{}
+	}
+	return clones{dir: filepath.Join(vmDir, "sessions")}
+}
+
+func (c clones) path(slug repo.Slug, pid int) string {
+	return filepath.Join(c.dir, slug.String()+"-"+strconv.Itoa(pid)+".bundle")
+}
+
+var cloneName = regexp.MustCompile(`^(.+)-[0-9]+\.bundle$`)
+
+// list is every clone by slug, and the entries of the directory that are no clone of a workspace.
+func (c clones) list() (map[repo.Slug][]string, []string, error) {
+	if c.dir == "" {
+		return nil, nil, nil
+	}
+	ents, err := os.ReadDir(c.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	out := map[repo.Slug][]string{}
+	var others []string
+	for _, e := range ents {
+		p := filepath.Join(c.dir, e.Name())
+		m := cloneName.FindStringSubmatch(e.Name())
+		if m == nil || !e.IsDir() {
+			others = append(others, p)
+			continue
+		}
+		slug, err := repo.ParseSlug(m[1])
+		if err != nil {
+			others = append(others, p)
+			continue
+		}
+		out[slug] = append(out[slug], p)
+	}
+	for _, ps := range out {
+		slices.Sort(ps)
+	}
+	return out, others, nil
+}
+
+// slugClones sorts one workspace's clones by state.
+type slugClones struct {
+	live     []string // emu-vm still runs them
+	exported []string // stopped, their export recorded; emu reap deletes them
+	leftover []string // stopped after their workspace went in, without an export: they hold the session's work
+	discard  []string // stopped before their workspace was in (#371): they hold nothing the store lacks
+}
+
+func (d *Driver) clonesFor(slug repo.Slug) (slugClones, error) {
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return slugClones{}, err
+	}
+	all, _, err := newClones(vmDir).list()
+	if err != nil {
+		return slugClones{}, err
+	}
+	return d.slugClones(slug, all[slug])
+}
+
+func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error) {
+	var sc slugClones
+	if len(bundles) == 0 {
+		return sc, nil
+	}
+	m, err := d.ws(slug).readMeta()
+	if err != nil {
+		return sc, err
+	}
+	for _, b := range bundles {
+		held, err := lockHeld(b)
+		switch {
+		case err != nil:
+			return sc, err
+		case held:
+			sc.live = append(sc.live, b)
+		case filepath.Base(b) == m.Exported:
+			sc.exported = append(sc.exported, b)
+		case filepath.Base(b) == m.Started:
+			sc.leftover = append(sc.leftover, b)
+		default:
+			sc.discard = append(sc.discard, b)
+		}
+	}
+	return sc, nil
+}
+
+// recoveryPlan is the boot emu import makes of a leftover clone: no tool, the VM sized by policy, and emu-vm's
+// deadline at the export grace.
+func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string) (sessionPlan, error) {
+	p, err := d.basePlan(slug, repoRoot, "")
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	var o driver.RunOptions
+	if p.size, err = vmSizeFor(d.c, o, repoRoot); err != nil {
+		return sessionPlan{}, err
+	}
+	pol, err := policy.LoadPolicy(d.c.ConfigDir) // the export leaves out what the repo's policy says, as a session's does
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	pol.Apply(&o, repoRoot, driver.Defaults{})
+	p.homeExclude = o.HomeExclude
+	p.patterns = patterns
+	p.deadline = d.fx.clk.now()
+	return p, nil
+}
+
+// recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Any
+// failure keeps the clone.
+func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
+	s := d.newSession(ctx, p)
+	defer s.close()
+	sys.Info("booting %s, left unexported by an earlier session, to export it", clone)
+	err := s.boot(s.ctx, clone, "recovery", false)
+	if err != nil && s.vm != nil && strings.Contains(s.vm.stderr.String(), vmLimitText) {
+		err = blocked(err) // the host's VM limit (golden_boot.go reports it as a refusal of a VM emu does not manage)
+	}
+	if err == nil {
+		err = sys.InSpan(s.ctx, "export", s.export)
+	}
+	s.teardown(s.ctx, err != nil)
+	return sys.InterruptOr(s.ctx, err)
+}
+
+// discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: the one way short of
+// deleting the whole workspace to get rid of a clone that keeps failing.
+const discardAdvice = "emu run --fresh --force discards the clone and the work in it that was never exported (home.tar and the logins stay)"
+
+// blockedError marks a boot that could not start for a reason outside the clone: a busy slot, the host's VM limit, a
+// host setup the VM needs. The clone is no worse for it, so a recovery that fails this way does not suggest discarding it.
+type blockedError struct{ err error }
+
+func (e blockedError) Error() string { return e.err.Error() }
+func (e blockedError) Unwrap() error { return e.err }
+
+// blocked marks err (nil stays nil) as a boot that cannot happen right now.
+func blocked(err error) error {
+	if err == nil {
+		return nil
+	}
+	return blockedError{err}
+}
+
+// leftoverFailure is the refusal for a leftover clone whose recovery failed with err. what says what failed ("its
+// export failed"), retry what to do once that is out of the way; the discard advice follows only when the clone itself
+// is the likely cause, not when the boot was blocked (see blockedError).
+func leftoverFailure(clone, what string, err error, retry string) error {
+	if errors.As(err, &blockedError{}) {
+		return sys.Errorf("%s was left unexported by an earlier session and cannot be booted to export it right now (%v); %s", clone, err, retry)
+	}
+	return sys.Errorf("%s was left unexported by an earlier session and %s (%v); %s, or %s", clone, what, err, retry, discardAdvice)
+}
+
+// recoverLeftovers exports, oldest first, the clones of p's workspace an earlier session left unexported, before emu
+// run starts its session in a fresh clone (#202): that session's agent left its files and processes in them, so no
+// tool starts there. A failed export refuses the session and keeps the clone for emu import. A clone killed before
+// its workspace was in is deleted instead (#371): the store holds all it had, and booting it would only fail.
+func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
+	sc, err := d.clonesFor(p.slug)
+	if err != nil {
+		return err
+	}
+	if err := d.removeUnstarted(sc.discard); err != nil {
+		return err
+	}
+	if len(sc.leftover) == 0 {
+		return nil
+	}
+	rp, err := d.recoveryPlan(p.slug, p.repo, p.patterns)
+	if err != nil {
+		return err
+	}
+	for _, clone := range sc.leftover {
+		if err := d.recoverClone(ctx, rp, clone); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			return leftoverFailure(clone, "its export failed", err, "nothing ran: try emu import, then run again")
+		}
+	}
+	return nil
+}
+
+// removeUnstarted deletes clones a session was killed in before its workspace went in, with a note. The store holds
+// everything they had: the stored tars and export, and the pending seed, syncs and include tar its start had not
+// applied. What the guest's disk held, a half-extracted tree and a host key nobody pinned, is no work and not worth
+// a recovery boot, which would export it over the store's last good copy.
+func (d *Driver) removeUnstarted(clones []string) error {
+	for _, b := range clones {
+		if err := d.fx.removeAll(b); err != nil {
+			return err
+		}
+		sys.Info("deleted %s: its session was killed before the workspace was in the guest, so it holds nothing the store lacks", b)
+	}
+	return nil
+}
+
+// Reap is emu reap's part for VMs (design 4.7). It never stops a VM: emu-vm stops its own when emu run dies. It
+// deletes stopped clones whose export the store recorded (emu run killed between export and delete) and stopped
+// clones that never got their workspace (see reapUnstarted), and unloads the vm-pf rules when no emu VM holds a
+// slot and no session is loading them.
+func (d *Driver) Reap(ctx context.Context) error {
+	vmDir, err := d.vmDir()
+	if err != nil || vmDir == "" {
+		return err
+	}
+	all, _, err := newClones(vmDir).list()
+	if err != nil {
+		return err
+	}
+	var unstarted []string
+	for slug, bundles := range all {
+		sc, err := d.slugClones(slug, bundles)
+		if err != nil {
+			return err
+		}
+		for _, b := range sc.exported {
+			if err := d.fx.removeAll(b); err != nil {
+				return err
+			}
+			sys.Info("deleted %s: its workspace was exported", b)
+		}
+		unstarted = append(unstarted, sc.discard...)
+	}
+	if err := d.reapUnstarted(unstarted); err != nil {
+		return err
+	}
+	return d.reapPF(ctx)
+}
+
+// reapUnstarted deletes clones listed as unstarted when no emu VM holds a slot. A session that is starting holds its
+// slot from before it makes its clone until emu-vm has the clone's lock, so while any slot is held a clone with no
+// lock and no record may be one being started: it is left for a later reap, or for the next emu run of its repo.
+// The slots are probed after the clones were listed, so a session that takes one meanwhile made its clone after
+// the listing.
+func (d *Driver) reapUnstarted(clones []string) error {
+	if len(clones) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
+		return err
+	}
+	if idle, err := othersIdle(d.c.StateDir, -1); err != nil || !idle {
+		return err
+	}
+	return d.removeUnstarted(clones)
+}
+
+// pfSweepEvery is how long reap goes without asking vm-pf when no file says that rules may be loaded: it is the
+// backstop for an anchor that something loaded without writing the marker or the token.
+const pfSweepEvery = 24 * time.Hour
+
+// pfMayBeLoaded reports whether the files this user can read say that the rules may be loaded: the marker (pfMarker)
+// or vm-pf's enable reference (pfTokenPath) exists, or cannot be told not to.
+func (d *Driver) pfMayBeLoaded() bool {
+	for _, p := range []string{pfMarker(d.c.StateDir), d.pfToken} {
+		if p == "" {
+			continue
+		}
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// reapPF runs vm-pf down when the rules are loaded while it holds the pf lock, taken without waiting, and no slot is
+// held. It only probes the slots (othersIdle): holding them through sudo would refuse a session that takes its slot
+// meanwhile with "both macOS VM slots are in use". Such a session loads the rules under the pf lock, so after this.
+// It starts no sudo unless the marker or the token says the rules may be loaded, or pfSweepEvery has passed since it
+// last asked. It removes the marker once vm-pf has said that nothing is loaded or has unloaded it, under the lock
+// that up holds from writing the marker until vm-pf returns.
+func (d *Driver) reapPF(ctx context.Context) error {
+	if !exists(d.pfHelper) {
+		return nil
+	}
+	now := d.fx.clk.now()
+	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.StateDir), pfSweepEvery, now) {
+		return nil
+	}
+	dir := filepath.Join(d.c.TmpDir, "locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	lf, ok, err := tryLock(filepath.Join(dir, "vm-pf"))
+	if err != nil || !ok {
+		return err
+	}
+	defer func() { _ = lf.Close() }()
+	if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
+		return err
+	}
+	if idle, err := othersIdle(d.c.StateDir, -1); err != nil || !idle {
+		return err
+	}
+	if rc, _ := d.pfc().run(ctx, "check"); rc != 3 {
+		if rc, out := d.pfc().run(ctx, "down"); rc != 0 {
+			return sys.Errorf("sudo -n %s down exited %d: %s", d.pfHelper, rc, out)
+		}
+		sys.Info("unloaded the vm-pf rules: no emu VM is running")
+	}
+	return errors.Join(unmarkPF(d.c.StateDir), driver.Stamp(pfStamp(d.c.StateDir), now))
+}

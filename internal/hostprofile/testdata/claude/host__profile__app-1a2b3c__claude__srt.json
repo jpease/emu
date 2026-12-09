@@ -1,0 +1,90 @@
+{
+  "network": {
+    "allowedDomains": [
+      "api.anthropic.com"
+    ],
+    "deniedDomains": [],
+    "allowUnixSockets": [
+      "/home/u/.local/state/emu/host/app-1a2b3c.sock"
+    ],
+    "allowLocalBinding": false
+  },
+  "filesystem": {
+    "denyRead": [
+      "/Users/Shared",
+      "/Volumes",
+      "/home/u",
+      "/home/u/.cache/emu",
+      "/home/u/.claude/.credentials.json",
+      "/home/u/.claude/agent-memory",
+      "/home/u/.claude/backups",
+      "/home/u/.claude/debug",
+      "/home/u/.claude/feedback",
+      "/home/u/.claude/feedback-bundles",
+      "/home/u/.claude/file-history",
+      "/home/u/.claude/history.jsonl",
+      "/home/u/.claude/ide",
+      "/home/u/.claude/image-cache",
+      "/home/u/.claude/jobs",
+      "/home/u/.claude/logs",
+      "/home/u/.claude/paste-cache",
+      "/home/u/.claude/plans",
+      "/home/u/.claude/projects",
+      "/home/u/.claude/session-env",
+      "/home/u/.claude/sessions",
+      "/home/u/.claude/settings.json",
+      "/home/u/.claude/settings.local.json",
+      "/home/u/.claude/shell-snapshots",
+      "/home/u/.claude/statsig",
+      "/home/u/.claude/tasks",
+      "/home/u/.claude/todos",
+      "/home/u/.claude/uploads",
+      "/home/u/.claude/usage-data",
+      "/home/u/.local/state/emu",
+      "/home/u/src/app/.env",
+      "/home/u/src/app/build",
+      "/home/u/src/app/notes.txt",
+      "/private/tmp",
+      "/private/var/folders/xx/yy/T"
+    ],
+    "allowRead": [
+      "/home/u/.cache/claude",
+      "/home/u/.cache/emu/host/app-1a2b3c/claude",
+      "/home/u/.claude",
+      "/home/u/.local/bin/claude",
+      "/home/u/.local/bin/emu-taskctl",
+      "/home/u/.local/share/claude",
+      "/home/u/.local/share/claude/versions/2.1.319",
+      "/home/u/.local/state/emu/host/profile/app-1a2b3c/claude",
+      "/home/u/Library/Caches/claude-cli-nodejs",
+      "/home/u/Library/Keychains",
+      "/home/u/src/app",
+      "/private/tmp/claude-501"
+    ],
+    "allowWrite": [
+      "/home/u/.cache/claude",
+      "/home/u/.cache/emu/host/app-1a2b3c/claude/tmp",
+      "/home/u/.claude",
+      "/home/u/Library/Caches/claude-cli-nodejs",
+      "/private/tmp/claude-501"
+    ],
+    "denyWrite": [
+      "/home/u/.claude/CLAUDE.md",
+      "/home/u/.claude/agent-memory",
+      "/home/u/.claude/agents",
+      "/home/u/.claude/commands",
+      "/home/u/.claude/hooks",
+      "/home/u/.claude/output-styles",
+      "/home/u/.claude/plugins",
+      "/home/u/.claude/projects/*/memory",
+      "/home/u/.claude/rules",
+      "/home/u/.claude/scripts",
+      "/home/u/.claude/settings.json",
+      "/home/u/.claude/settings.local.json",
+      "/home/u/.claude/skills",
+      "/home/u/.claude/statusline-script.sh",
+      "/home/u/.claude/workflows",
+      "/home/u/.local/state/emu"
+    ]
+  }
+}

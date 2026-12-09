@@ -1,0 +1,110 @@
+package importer
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// VerifySeedBaseFile is the file in a VerifySeed's directory that holds the commit of the policy base branch, when
+// the policy names one.
+const VerifySeedBaseFile = "base"
+
+// VerifySeed is the object store the verify runs of one import (or one emu verify) start from, so a run is sent only
+// the commits of its own branch rather than the repo's history. Dir is a host directory with objects/pack, one pack of
+// the history of Tips, and VerifySeedBaseFile; a backend mounts it read-only in the run, which names its objects/ as an
+// alternate object store of the checkout. Tips are the commits whose history Dir holds: the host repo's HEAD and the
+// policy base branch. A run sees exactly those histories, and its own branch's commits that are not in them.
+type VerifySeed struct {
+	Dir  string
+	Tips []string
+}
+
+// verifySeed makes a VerifySeed once, when the first job that runs needs it, and removes it at the end of the import or
+// emu verify that made it. A nil *verifySeed makes none (a job sent the whole history of its ref).
+type verifySeed struct {
+	mkdir func() (string, error)
+	once  sync.Once
+	seed  VerifySeed
+	err   error
+}
+
+func newVerifySeed(mkdir func() (string, error)) *verifySeed {
+	if mkdir == nil {
+		mkdir = func() (string, error) { return os.MkdirTemp("", "emu-verify-seed-") }
+	}
+	return &verifySeed{mkdir: mkdir}
+}
+
+func (s *verifySeed) get(repo, base string) (VerifySeed, error) {
+	if s == nil {
+		return VerifySeed{}, nil
+	}
+	s.once.Do(func() { s.seed, s.err = BuildVerifySeed(repo, base, s.mkdir) })
+	return s.seed, s.err
+}
+
+func (s *verifySeed) remove() {
+	if s != nil && s.seed.Dir != "" {
+		_ = os.RemoveAll(s.seed.Dir)
+	}
+}
+
+// BuildVerifySeed packs the history of the host repo's HEAD (an unborn HEAD has none) and of the policy base branch
+// base ("" for none; a base branch the repo lacks has none, and the backend refuses the run for it) into a new
+// directory from mkdir. It runs git pack-objects on the host, which executes nothing
+// from the repo, bounded like the other host-side git commands. On an error nothing is left behind.
+func BuildVerifySeed(repo, base string, mkdir func() (string, error)) (seed VerifySeed, err error) {
+	ctx := context.Background()
+	var baseSHA string
+	for _, ref := range []string{"HEAD", "refs/heads/" + base} {
+		if ref == "refs/heads/" && base == "" {
+			continue
+		}
+		out, gerr := repopkg.Git(ctx, repo, "rev-parse", "--verify", "-q", ref+"^{commit}")
+		sha := strings.TrimSpace(out)
+		if gerr != nil {
+			continue
+		}
+		if ref != "HEAD" {
+			baseSHA = sha
+		}
+		if !slices.Contains(seed.Tips, sha) {
+			seed.Tips = append(seed.Tips, sha)
+		}
+	}
+	if seed.Dir, err = mkdir(); err != nil {
+		return VerifySeed{}, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(seed.Dir)
+			seed = VerifySeed{}
+		}
+	}()
+	pack := filepath.Join(seed.Dir, "objects", "pack")
+	if err = os.MkdirAll(pack, 0o755); err != nil {
+		return seed, err
+	}
+	if baseSHA != "" {
+		if err = os.WriteFile(filepath.Join(seed.Dir, VerifySeedBaseFile), []byte(baseSHA+"\n"), 0o644); err != nil {
+			return seed, err
+		}
+	}
+	if len(seed.Tips) == 0 {
+		return seed, nil
+	}
+	cmd, cctx, cancel := repopkg.GitBounded(repo, "pack-objects", "--revs", "--quiet", filepath.Join(pack, "pack"))
+	defer cancel()
+	cmd.Stdin = strings.NewReader(strings.Join(seed.Tips, "\n") + "\n")
+	if err = repopkg.Bounded(cctx, cmd.Run(), "git pack-objects"); err != nil {
+		return seed, sys.Errorf("git pack-objects of the history to seed verify runs with: %v", err)
+	}
+	return seed, nil
+}

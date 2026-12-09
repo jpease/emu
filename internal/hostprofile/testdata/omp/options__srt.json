@@ -1,0 +1,49 @@
+{
+  "network": {
+    "allowedDomains": [
+      "*.example.com",
+      "api.anthropic.com",
+      "api.openai.com"
+    ],
+    "deniedDomains": [],
+    "allowUnixSockets": [
+      "/home/u/.local/state/emu/host/app-1a2b3c.sock"
+    ],
+    "allowLocalBinding": false
+  },
+  "filesystem": {
+    "denyRead": [
+      "/Users/Shared",
+      "/Volumes",
+      "/home/u",
+      "/home/u/.cache/emu",
+      "/home/u/.local/state/emu",
+      "/home/u/src/app/.env",
+      "/home/u/src/app/build",
+      "/home/u/src/app/notes.txt",
+      "/private/tmp",
+      "/private/var/folders/xx/yy/T"
+    ],
+    "allowRead": [
+      "/home/u/.cache/emu/host/app-1a2b3c/omp",
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/agent",
+      "/home/u/.local/bin/emu-taskctl",
+      "/home/u/.local/state/emu/host/profile/app-1a2b3c/omp",
+      "/home/u/.omp/natives",
+      "/home/u/src/app",
+      "/opt/notes/bin/notes-mcp",
+      "/opt/notes/db",
+      "/usr/local/bin/omp"
+    ],
+    "allowWrite": [
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/agent/*.db*",
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/agent/blobs",
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/agent/sessions",
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/agent/terminal-sessions",
+      "/home/u/.cache/emu/host/app-1a2b3c/omp/tmp"
+    ],
+    "denyWrite": [
+      "/home/u/.local/state/emu"
+    ]
+  }
+}

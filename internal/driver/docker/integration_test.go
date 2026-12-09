@@ -1,0 +1,539 @@
+//go:build integration
+
+package docker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// TestMain points EMU_CONFIG at an empty scratch directory for the whole package, so the emu the tests start reads no
+// policy.toml and no provider keys from the machine's own config directory. A host policy with `mem = "16g"` gives
+// the session 16 GiB where TestContainerHardening expects the 6 GiB default, and a host env file would put real
+// keys into sessions. A test that needs a policy or keys sets its own EMU_CONFIG.
+func TestMain(m *testing.M) {
+	cfg, err := os.MkdirTemp("", "emu-it-config-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("EMU_CONFIG", cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(cfg)
+	if code == 0 {
+		recordVerified()
+	}
+	os.Exit(code)
+}
+
+// recordVerified writes the Docker version and asset digest to $EMU_STATE/verified.json after a full passing run, which
+// is what emu run compares the engine's version with. A filtered run (-run) or a missing engine records nothing.
+func recordVerified() {
+	if f := flag.Lookup("test.run"); (f != nil && f.Value.String() != "") || testing.Short() {
+		return
+	}
+	v, err := serverVersion(context.Background())
+	if err != nil {
+		return
+	}
+	sum, err := config.AssetDigest(shipped.Assets)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
+		return
+	}
+	state := config.EnvOr("EMU_STATE", filepath.Join(os.Getenv("HOME"), ".local", "state", "emu"))
+	if err := WriteVerified(state, Verified{DockerVersion: v, Assets: sum}); err != nil {
+		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
+	}
+}
+
+func binDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	d := filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
+	if _, err := os.Stat(filepath.Join(d, "emu")); err != nil {
+		t.Fatalf("bin/emu missing; run `just build` (or `just integration`): %v", err)
+	}
+	return d
+}
+
+type result struct {
+	out string // stdout and stderr, interleaved
+	rc  int
+	dur time.Duration
+}
+
+// run executes bin/emu with args in dir and returns its combined output and exit status.
+func run(t *testing.T, dir string, args ...string) result {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(binDir(t), "emu"), args...)
+	cmd.Dir = dir
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	start := time.Now()
+	err := cmd.Run()
+	rc := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		rc = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("running emu: %v", err)
+	}
+	return result{out: buf.String(), rc: rc, dur: time.Since(start)}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newRepo makes a throwaway repo with one commit and registers workspace cleanup for it.
+func newRepo(t *testing.T, marker string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "emutest")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, marker), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-qm", "init")
+	// --force: tests leave uncommitted files (the disk-floor fill), which plain rm keeps as unimported work.
+	t.Cleanup(func() { run(t, repo, "rm", "--force") })
+	return repo
+}
+
+func needDocker(t *testing.T) {
+	t.Helper()
+	if exec.Command("docker", "info").Run() != nil {
+		t.Skip("Docker is not running")
+	}
+}
+
+func line(out, prefix string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(l, prefix))
+		}
+	}
+	return ""
+}
+
+// The container must have no capabilities, a read-only root, no direct egress, the proxy allowlist in force, the
+// documented memory/pids limits, and the tool's exit status must propagate. A shell session reaches no vendor host, so the
+// allowed probe is a dev-list host.
+func TestContainerHardening(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	script := `
+echo "uid=$(id -u)"
+echo "caps=$(grep '^CapEff' /proc/self/status | awk '{print $2}')"
+if touch /rootfs-test 2>/dev/null; then echo rootfs=writable; else echo rootfs=readonly; fi
+echo "direct=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' https://1.1.1.1 2>/dev/null)"
+echo "allowed=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' https://github.com 2>/dev/null)"
+echo "denied=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' https://example.com 2>/dev/null)"
+echo "mem=$(cat /sys/fs/cgroup/memory.max) pids=$(cat /sys/fs/cgroup/pids.max)"
+exit 7`
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c", script)
+	if r.rc != 7 {
+		t.Errorf("exit status = %d, want 7\n%s", r.rc, r.out)
+	}
+	for k, want := range map[string]string{"uid=": "1000", "caps=": "0000000000000000", "rootfs=": "readonly", "direct=": "000", "denied=": "000"} {
+		if got := line(r.out, k); got != want {
+			t.Errorf("%s%s, want %s\n%s", k, got, want, r.out)
+		}
+	}
+	if got := line(r.out, "allowed="); got == "" || got == "000" {
+		t.Errorf("allowlisted host unreachable through the proxy: %q\n%s", got, r.out)
+	}
+	if got := line(r.out, "mem="); got != "6442450944 pids=2048" {
+		t.Errorf("limits = %q, want 6442450944 pids=2048", got)
+	}
+}
+
+// A commit made in the sandbox must come back as refs/agent/<slug>/main without touching the working branch.
+func TestContainerImportRoundTrip(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	before := gitIn(t, repo, "rev-parse", "HEAD")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo agent > from-agent.txt && git add -A && git commit -qm "from agent" && echo "touched Makefile" > Makefile && git add -A && git commit -qm "add makefile"`)
+	if r.rc != 0 {
+		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
+	}
+	imp := run(t, repo, "import")
+	if imp.rc != 0 {
+		t.Fatalf("import failed (%d)\n%s", imp.rc, imp.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/agent/" + slug + "/main"
+	if got := gitIn(t, repo, "log", "-1", "--format=%s", ref); got != "add makefile" {
+		t.Errorf("imported tip = %q", got)
+	}
+	if after := gitIn(t, repo, "rev-parse", "HEAD"); after != before {
+		t.Errorf("import moved the working branch: %s -> %s", before, after)
+	}
+	if !strings.Contains(imp.out, "REVIEW BEFORE BUILDING") || !strings.Contains(imp.out, "Makefile") {
+		t.Errorf("import did not flag a changed Makefile:\n%s", imp.out)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "from-agent.txt")); err == nil {
+		t.Error("import must not check anything out")
+	}
+}
+
+// Commits on a detached HEAD belong to no branch; they must still come back, under a named ref, with a warning.
+func TestContainerImportDetachedHead(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`git checkout -q --detach && git commit -q --allow-empty -m "detached work"`)
+	if r.rc != 0 {
+		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
+	}
+	imp := run(t, repo, "import")
+	if imp.rc != 0 {
+		t.Fatalf("import failed (%d)\n%s", imp.rc, imp.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "log", "-1", "--format=%s", "refs/agent/"+slug+"/"+importer.DetachedBranch); got != "detached work" {
+		t.Errorf("detached commit not imported: %q", got)
+	}
+	if !strings.Contains(imp.out, "left HEAD detached") {
+		t.Errorf("import did not warn about the detached HEAD:\n%s", imp.out)
+	}
+}
+
+// The timeout must stop the container, and the repo default must work from a subdirectory.
+func TestContainerTimeoutAndRepoFromSubdir(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	sub := filepath.Join(repo, "deep", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, sub, "run", "--timeout", "15s", "shell", "--", "bash", "-c", "sleep 120; echo SURVIVED")
+	if strings.Contains(r.out, "SURVIVED") || r.rc == 0 {
+		t.Errorf("timeout did not stop the session (rc=%d)\n%s", r.rc, r.out)
+	}
+	if r.dur > 60*time.Second {
+		t.Errorf("took %s to stop a 15s timeout", r.dur)
+	}
+}
+
+// checkDiskFloor sets --min-free 1 GiB under the free space on the session's disk and appends 8 GiB to a workspace
+// file in 256 MiB steps a second apart: the session must be killed before the last step. A single 8 GiB dd proves
+// nothing about the kill: it lands in the VM's page cache at several GB/s, and `docker kill` stalls for seconds
+// while the VM flushes it, so dd finishes first. A floor above the free space must refuse to start.
+func checkDiskFloor(t *testing.T, repo, bash string, free sys.Size) {
+	t.Helper()
+	if free < 16*sys.GiB {
+		t.Skipf("only %s free; the test may write 8g", free)
+	}
+	r := run(t, repo, "run", "--timeout", "4m", "--min-free", (free + 10*sys.GiB).String(), "shell", "--", bash, "-c", "echo STARTED")
+	if r.rc == 0 || strings.Contains(r.out, "STARTED") || !strings.Contains(r.out, "below --min-free") {
+		t.Errorf("a session started on a disk below --min-free (rc=%d)\n%s", r.rc, r.out)
+	}
+	r = run(t, repo, "run", "--timeout", "4m", "--min-free", (free - sys.GiB).String(), "shell", "--", bash, "-c",
+		"for i in $(seq 32); do dd if=/dev/zero of=fill bs=1048576 count=256 oflag=append conv=notrunc 2>/dev/null; sleep 1; done; echo SURVIVED")
+	if strings.Contains(r.out, "SURVIVED") || r.rc == 0 {
+		t.Errorf("an 8 GiB write past --min-free ran its course (rc=%d)\n%s", r.rc, r.out)
+	}
+	if !strings.Contains(r.out, "below --min-free") {
+		t.Errorf("no disk-floor kill reported\n%s", r.out)
+	}
+}
+
+func TestContainerDiskFloor(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	free, err := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest")).Free()
+	if err != nil {
+		t.Fatalf("measuring Docker's disk (is the proxy up? emu up): %v", err)
+	}
+	checkDiskFloor(t, repo, "bash", free)
+}
+
+// survivor is a session whose emu run the test SIGKILLs while the container keeps running.
+type survivor struct {
+	name string // the session container's name
+	log  string // emu run's log
+	cmd  *exec.Cmd
+}
+
+// startSurvivor starts `emu run args...` and waits for its session container to run. The cleanup removes the
+// container, which a stopped session leaves behind for its volumes' sake.
+func startSurvivor(t *testing.T, repo string, args ...string) survivor {
+	t.Helper()
+	cmd, logPath := startRun(t, repo, args...)
+	filter := "name=emu-shell-.*-" + strconv.Itoa(cmd.Process.Pid) + "$"
+	for start := time.Now(); ; time.Sleep(200 * time.Millisecond) {
+		out, _ := exec.Command("docker", "ps", "--filter", filter, "--format", "{{.Names}}").Output()
+		if name := strings.TrimSpace(string(out)); name != "" {
+			return survivor{name: name, log: logPath, cmd: cmd}
+		}
+		if time.Since(start) > 90*time.Second {
+			out, _ := os.ReadFile(logPath)
+			t.Fatalf("session container never started\n%s", out)
+		}
+	}
+}
+
+// kill SIGKILLs emu run alone: its docker client and the watcher it started stay up.
+func (s survivor) kill(t *testing.T) {
+	t.Helper()
+	if err := s.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.cmd.Wait()
+}
+
+func (s survivor) running() bool {
+	out, _ := exec.Command("docker", "ps", "-q", "--filter", "name=^"+s.name+"$").Output()
+	return len(strings.TrimSpace(string(out))) > 0
+}
+
+// waitStopped waits up to limit for the container to stop and returns when it did.
+func (s survivor) waitStopped(t *testing.T, limit time.Duration, why string) time.Time {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for s.running() {
+		if time.Now().After(deadline) {
+			out, _ := os.ReadFile(s.log)
+			t.Fatalf("%s still running %s after %s\n%s", s.name, limit, why, out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return time.Now()
+}
+
+// checkWatcherCleanup checks that the watcher, with emu reap never run, exits and removes what the session left:
+// its container, sidecars (everything labelled emu.session) and network.
+func (s survivor) checkWatcherCleanup(t *testing.T) {
+	t.Helper()
+	net := SessionID{s: s.name}.Network()
+	gone := func() string {
+		if out, _ := exec.Command("pgrep", "-f", "emu watch .*--session "+s.name).Output(); len(strings.TrimSpace(string(out))) > 0 {
+			return "the watcher is still running"
+		}
+		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=emu.session="+s.name).Output(); len(strings.TrimSpace(string(out))) > 0 {
+			return "a container labelled emu.session=" + s.name + " is left"
+		}
+		if exec.Command("docker", "network", "inspect", net).Run() == nil {
+			return "network " + net + " is left"
+		}
+		return ""
+	}
+	var left string
+	for start := time.Now(); ; time.Sleep(500 * time.Millisecond) {
+		if left = gone(); left == "" {
+			return
+		}
+		if time.Since(start) > 30*time.Second {
+			t.Fatalf("after the session stopped: %s", left)
+		}
+	}
+}
+
+// SIGKILLing emu run alone leaves the container running with its docker client attached; the watcher emu run
+// started must stop it within seconds of its deadline, with no `emu reap` to do it.
+func TestContainerDeadlineSurvivesKill(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	s := startSurvivor(t, repo, "--timeout", "25s", "shell", "--", "sleep", "600")
+	out, err := exec.Command("docker", "inspect", "--format", `{{index .Config.Labels "emu.deadline"}}`, s.name).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := parseDeadline(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kill(t)
+	time.Sleep(2 * time.Second)
+	if !s.running() {
+		t.Fatal("container stopped before its deadline, after emu run was killed")
+	}
+	deadline := time.Unix(int64(d), 0)
+	stopped := s.waitStopped(t, time.Until(deadline)+3*time.Second, "its deadline and the kill of emu run")
+	if late := stopped.Sub(deadline); late > 3*time.Second {
+		t.Errorf("container stopped %s after its deadline, want within 3s", late)
+	}
+	s.checkWatcherCleanup(t)
+}
+
+// With emu run killed, a container whose floor Docker's free space falls below must be killed within seconds by
+// the watcher, with no `emu reap`. emu run refuses a floor above the free space, so the floor sits 256 MiB under
+// it and the session, once emu run is dead, writes 640 MiB: enough to cross it, nowhere near a real disk fill.
+func TestContainerFloorSurvivesKill(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	disk := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest"))
+	free, err := disk.Free()
+	if err != nil {
+		t.Fatalf("measuring Docker's disk (is the proxy up? emu up): %v", err)
+	}
+	if free < 4*sys.GiB {
+		t.Skipf("only %s free", free)
+	}
+	floor := (free - 256*sys.MiB) / sys.MiB * sys.MiB // whole MiB, as --min-free spells it
+	script := "while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 2>/dev/null; sleep 600"
+	s := startSurvivor(t, repo, "--timeout", "10m", "--min-free", floor.String(), "shell", "--", "bash", "-c", script)
+	s.kill(t)
+	time.Sleep(2 * time.Second)
+	if !s.running() {
+		t.Fatal("container stopped before the floor was crossed, after emu run was killed")
+	}
+	if out, err := exec.Command("docker", "exec", s.name, "touch", "/tmp/go").CombinedOutput(); err != nil {
+		t.Fatalf("starting the write: %v\n%s", err, out)
+	}
+	// The clock starts when the disk crosses the floor, which only the watcher can then answer.
+	var crossed time.Time
+	for start := time.Now(); crossed.IsZero(); time.Sleep(100 * time.Millisecond) {
+		f, err := disk.Free()
+		switch {
+		case err == nil && f < floor, !s.running():
+			crossed = time.Now()
+		case time.Since(start) > 60*time.Second:
+			t.Fatalf("Docker's disk never fell below %s (free %s)", floor, f)
+		}
+	}
+	stopped := s.waitStopped(t, 10*time.Second, "Docker's disk fell below --min-free")
+	if took := stopped.Sub(crossed); took > 3*time.Second {
+		t.Errorf("container killed %s after the disk crossed the floor, want within 3s", took)
+	}
+	s.checkWatcherCleanup(t)
+}
+
+// startRun starts `emu run args...` in dir in its own process group, logging to a file, and kills the group at
+// cleanup. The container name ends in the emu PID, so the cleanup also removes any container left by a SIGKILL.
+func startRun(t *testing.T, dir string, args ...string) (*exec.Cmd, string) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(binDir(t), "emu"), append([]string{"run"}, args...)...)
+	cmd.Dir = dir
+	logPath := filepath.Join(t.TempDir(), "emu.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logFile.Close() })
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	cname := "emu-shell-.*-" + strconv.Itoa(cmd.Process.Pid) + "$"
+	t.Cleanup(func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "name="+cname).Output(); len(out) > 0 {
+			_ = exec.Command("docker", append([]string{"rm", "-f", "-v"}, strings.Fields(string(out))...)...).Run()
+		}
+	})
+	return cmd, logPath
+}
+
+// httpGet fetches url with a 2 s limit and returns the body, or the error.
+func httpGet(url string) (string, error) {
+	out, err := exec.Command("curl", "-sS", "-m", "2", url).CombinedOutput()
+	return string(out), err
+}
+
+// waitServed polls url until its body contains want, failing the test with the emu log after the deadline.
+func waitServed(t *testing.T, url, want, logPath string) {
+	t.Helper()
+	var last string
+	for start := time.Now(); time.Since(start) < 120*time.Second; time.Sleep(time.Second) {
+		body, err := httpGet(url)
+		if err == nil && strings.Contains(body, want) {
+			return
+		}
+		last = body
+		if err != nil {
+			last += err.Error()
+		}
+	}
+	log, _ := os.ReadFile(logPath)
+	t.Fatalf("%s never served %q (last: %s)\n%s", url, want, last, log)
+}
+
+// listeners returns lsof's listing of TCP sockets bound to addr:port; empty means nothing holds it.
+func listeners(addr string, port int) string {
+	out, _ := exec.Command("lsof", "-nP", "-iTCP@"+addr+":"+strconv.Itoa(port)).Output()
+	return strings.TrimSpace(string(out))
+}
+
+// A published port must answer on the session's own address through the relay, a concurrent publishing session must
+// get the next address and a different server, and SIGKILL of emu run must free the binding at once.
+func TestContainerPublish(t *testing.T) {
+	needDocker(t)
+	if out, _ := exec.Command("ifconfig", "lo0").Output(); !strings.Contains(string(out), "inet 127.0.0.3 ") {
+		t.Skip("127.0.0.3 is not aliased on lo0; run `sudo ifconfig lo0 alias 127.0.0.3` to run this test")
+	}
+	const serve = "python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 & "
+	repoA := newRepo(t, "marker-a")
+	a, logA := startRun(t, repoA, "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", serve+"wait")
+	waitServed(t, "http://127.0.0.2:8000/", "marker-a", logA)
+
+	// B probes A's address from inside its own session; the proxy denies it (403) and there is no direct route, so curl -f must fail.
+	repoB := newRepo(t, "marker-b")
+	probe := serve + `sleep 3; if curl -fsS -m 3 http://127.0.0.2:8000/ >/dev/null 2>&1; then echo REACHED-A > probe.txt; else echo ISOLATED > probe.txt; fi; wait`
+	_, logB := startRun(t, repoB, "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", probe)
+	waitServed(t, "http://127.0.0.3:8000/", "marker-b", logB)
+	waitServed(t, "http://127.0.0.3:8000/probe.txt", "ISOLATED", logB)
+	if body, err := httpGet("http://127.0.0.2:8000/"); err != nil || !strings.Contains(body, "marker-a") {
+		t.Errorf("first session stopped serving 127.0.0.2 while a second published: %v %q", err, body)
+	}
+
+	if err := syscall.Kill(a.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Wait()
+	start := time.Now()
+	for {
+		_, err := httpGet("http://127.0.0.2:8000/")
+		if err != nil && listeners("127.0.0.2", 8000) == "" {
+			break
+		}
+		if time.Since(start) > time.Second {
+			t.Fatalf("127.0.0.2:8000 still bound %s after SIGKILL of emu run (curl err %v)\n%s", time.Since(start), err, listeners("127.0.0.2", 8000))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

@@ -1,0 +1,75 @@
+package importer
+
+import (
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// LandDoc is `emu land --json`, written when a landing happened or an interrupted one was dealt with, and not for a
+// refusal, which prints only its message on stderr. Landed holds each commit that landed, in order, even when a
+// series then stopped (Stopped says where) and emu land exits 1. Recovery is what emu land did first about a landing
+// an earlier emu land left unfinished. Nothing is pushed, so AllowedActions is [] (git push stays the owner's). Branch
+// names and the messages quoting them are the session's: every string passes sys.SanitizeLine and the document is
+// marked "untrusted": true.
+type LandDoc struct {
+	Repo           string       `json:"repo"`
+	Into           string       `json:"into"` // the checked-out branch the commits landed in; "" when only a journal was dealt with
+	Landed         []LandedDoc  `json:"landed"`
+	Stopped        *StoppedDoc  `json:"stopped"` // null unless a series stopped
+	Recovery       *RecoveryDoc `json:"recovery"`
+	AllowedActions []sys.Action `json:"allowed_actions"`
+	Untrusted      bool         `json:"untrusted"`
+}
+
+// LandedDoc is one landing: Mode is merge or apply. Result is the checked-out branch's commit after a merge, null for
+// an apply, which stages the changes and leaves HEAD where it was.
+type LandedDoc struct {
+	Branch    string  `json:"branch"`
+	Task      string  `json:"task"` // "" for the repo's own workspace
+	Commit    string  `json:"commit"`
+	Mode      string  `json:"mode"`
+	Result    *string `json:"result"`
+	Untrusted bool    `json:"untrusted"` // Branch is the session's
+}
+
+// StoppedDoc is the commit a series stopped at: Position of Of, 1-based, and the commits after it that were not tried.
+type StoppedDoc struct {
+	Branch       string        `json:"branch"`
+	Commit       string        `json:"commit"`
+	Position     int           `json:"position"`
+	Of           int           `json:"of"`
+	NotAttempted []NotTriedDoc `json:"not_attempted"`
+	Untrusted    bool          `json:"untrusted"`
+}
+
+// NotTriedDoc is a commit of a stopped series that was not attempted.
+type NotTriedDoc struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
+// newLandDoc is the empty document of a landing into into at repo.
+func newLandDoc(repo, into string) LandDoc {
+	return LandDoc{Repo: repo, Into: sys.SanitizeLine(into), Landed: []LandedDoc{}, AllowedActions: []sys.Action{}, Untrusted: true}
+}
+
+// NewLandDoc is the document of an emu land that has landed nothing yet.
+func NewLandDoc(repo string) LandDoc { return newLandDoc(repo, "") }
+
+func landedDoc(j LandJournal) LandedDoc {
+	d := LandedDoc{Branch: sys.SanitizeLine(j.Branch), Task: sys.SanitizeLine(j.Task), Commit: j.Commit, Mode: j.Mode, Untrusted: true}
+	if j.Mode != workspace.LandApply {
+		r := j.Result
+		d.Result = &r
+	}
+	return d
+}
+
+func stoppedDoc(p LandPlan, i int) *StoppedDoc {
+	s := p.Steps[i]
+	d := &StoppedDoc{Branch: sys.SanitizeLine(s.Target.Branch), Commit: s.Commit, Position: i + 1, Of: len(p.Steps), NotAttempted: []NotTriedDoc{}, Untrusted: true}
+	for _, r := range p.Steps[i+1:] {
+		d.NotAttempted = append(d.NotAttempted, NotTriedDoc{sys.SanitizeLine(r.Target.Branch), r.Commit})
+	}
+	return d
+}

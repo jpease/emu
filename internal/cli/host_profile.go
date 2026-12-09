@@ -1,0 +1,640 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/hostprofile"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/task"
+	"github.com/jpease/emu/internal/taskctl"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+const (
+	hostSetupUsage = `usage: emu host setup claude|codex|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [repo]
+       emu host setup claude|codex|omp --refresh [repo]
+
+Write the lock-down profile of a host agent's tool for the repo (docs/design-host-tasks.md section 6.2): the tool's own
+configuration with no shell, edit or write tool, no web tool and emu's task control surface (emu-taskctl, bound to the
+repo's socket) as its only MCP server; and the srt settings (Anthropic's sandbox-runtime) that confine the tool
+itself: the repo's tracked files readable and nothing else under the home directory, writes only to the tool's own
+state and never under $EMU_STATE, the tool's provider as the only network host and the control socket as the only
+socket. Confinement is required: the profile is meant to be launched with 'emu host run', which starts the tool under
+srt, and 'emu host check' fails on a tool that runs outside it. srt 0.0.79 or newer is a requirement: npm
+install -g @anthropic-ai/sandbox-runtime.
+
+The files go to $EMU_STATE/host/profile/<repo slug>/<tool>/ (read-only to the sandbox), with what the tool must write
+under $EMU_TMP/host/<repo slug>/<tool>/. emu never edits the tool's own configuration (~/.claude, ~/.codex, ~/.omp,
+the repo's): the profile has a home of its own where the tool allows one, and the launcher passes the rest as
+arguments. claude keeps the owner's login; codex and omp keep a login of their own in that home, which the setup
+output says how to make.
+
+  --print          write nothing; print each file and where it would go
+  --web            leave the tool's server-side web search on (it runs at the provider, beyond srt; its results are
+                   untrusted input). The tool's client-side fetch stays blocked by srt's network allowlist
+  --domain HOST    let the sandbox reach HOST too (repeatable; *.example.com allowed): omp's provider is the one of
+                   the model the owner picks, and only api.anthropic.com is allowed by default
+  --mcp-config FILE  keep the stdio MCP servers FILE lists ({"mcpServers": {"name": {"command": "/abs/path", "args":
+                   [...], "env": {...}}}}); they run inside the sandbox with the tool. Without it the tool has no MCP
+                   server but emu's
+  --refresh        write the profile again from the options saved by the last setup, with the repo's current
+                   untracked files denied by name; 'emu host run' does this at each launch
+
+The options are saved with the profile, so a launch regenerates the same files; a setup without options resets them.
+
+  repo   the git repository (default: the one containing the current directory)
+`
+	hostCheckUsage = `usage: emu host check [repo]
+
+Check each tool's profile for the repo (claude, codex, omp) and exit non-zero on a problem:
+  - a profile file that differs from what 'emu host setup' would write now, said as what it gives back: the shell,
+    a file-writing or web tool, another MCP server, hooks, a wider srt allowance (a sandbox that can write under
+    $EMU_STATE, a host it can reach, a path it can read);
+  - a tool running in the repo that was not started under srt, or under srt with other settings than the profile's
+    (confinement is required: start it with 'emu host run');
+  - srt or the tool missing;
+  - a codex configuration (the user's, the repo's) whose MCP servers or hooks run outside codex's own sandbox while
+    sandbox_workspace_write.network_access is on (a warning: the profile does not load it, a codex run directly does);
+  - for omp, a file in the repo that omp reads MCP servers from (.mcp.json, .omp/mcp.json, .codex/config.toml and the
+    rest), named with its servers (a warning: the profile's overlay keeps them out of omp).
+A tool with no profile is reported and does not fail the check unless it is running unconfined.
+
+For each tool it also lists what the profile cannot restrict: the provider, server-side web search, the repo's .git,
+what stays readable outside the home directory (/etc, /usr, /opt, /Library and the like), claude's keychain token,
+codex's weaker network isolation, the repo's own omp settings, and a tool started without the wrapper.
+
+  repo   the git repository (default: the one containing the current directory)
+`
+	hostRunUsage = `usage: emu host run claude|codex|omp [repo] [-- TOOL-ARGUMENT ...]
+
+Start the tool under srt with the repo's profile (emu host setup first): write the profile again with the repo's
+current untracked files, start the control surface of 'emu host serve' in this process, outside the sandbox (unless
+one already serves the repo), run the tool under srt in the repo with the profile's own environment (the parent's
+variables are not passed on, except the few the tool needs for its login), and stop the surface when the tool ends.
+Arguments after -- go to the tool (for example -p "prompt" to claude). The surface's log is
+$EMU_STATE/host/<repo slug>.log.
+
+  repo   the git repository (default: the one containing the current directory)
+`
+)
+
+type hostSetupCommand struct {
+	Tool    hostprofile.Tool
+	RepoArg string
+	Print   bool
+	Refresh bool
+	Options hostprofile.Options
+}
+
+type hostCheckCommand struct{ RepoArg string }
+
+type hostRunCommand struct {
+	Tool     hostprofile.Tool
+	RepoArg  string
+	ToolArgs []string
+}
+
+// takeValue is the value of the flag at args[*i], advancing *i past it.
+func takeValue(args []string, i *int) (string, error) {
+	if *i+1 >= len(args) {
+		return "", sys.UsageError{Msg: args[*i] + " needs a value"}
+	}
+	*i++
+	return args[*i], nil
+}
+
+// parseHostSetupFlags splits the arguments of `emu host setup` into its flags and operands.
+func parseHostSetupFlags(args []string) (o hostSetupCommand, pos []string, mcpFile string, err error) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case sys.IsHelp(a):
+			return o, nil, "", sys.UsageError{Help: true}
+		case a == "--print":
+			o.Print = true
+		case a == "--refresh":
+			o.Refresh = true
+		case a == "--web":
+			o.Options.Web = true
+		case a == "--domain" || a == "--mcp-config":
+			v, err := takeValue(args, &i)
+			if err != nil {
+				return o, nil, "", err
+			}
+			if a == "--domain" {
+				o.Options.Domains = append(o.Options.Domains, v)
+			} else {
+				mcpFile = v
+			}
+		case strings.HasPrefix(a, "-"):
+			return o, nil, "", sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	return o, pos, mcpFile, nil
+}
+
+func parseHostSetup(args []string) (Command, error) {
+	o, pos, mcpFile, err := parseHostSetupFlags(args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) == 0 {
+		return nil, sys.UsageError{Msg: "missing the tool: claude, codex or omp"}
+	}
+	if len(pos) > 2 {
+		return nil, sys.UsageError{Msg: "unexpected argument: " + pos[2]}
+	}
+	if o.Tool, err = hostprofile.ParseTool(pos[0]); err != nil {
+		return nil, sys.UsageError{Msg: err.Error()}
+	}
+	o.RepoArg = "."
+	if len(pos) == 2 {
+		o.RepoArg = pos[1]
+	}
+	if o.Refresh && (o.Print || o.Options.Web || len(o.Options.Domains) > 0 || mcpFile != "") {
+		return nil, sys.UsageError{Msg: "--refresh takes the saved options and no others"}
+	}
+	if mcpFile != "" {
+		if o.Options.MCP, err = readMCPConfig(mcpFile); err != nil {
+			return nil, sys.UsageError{Msg: err.Error()}
+		}
+	}
+	if err := o.Options.Validate(); err != nil {
+		return nil, sys.UsageError{Msg: err.Error()}
+	}
+	return o, nil
+}
+
+// readMCPConfig reads the servers of an MCP configuration file the owner lists, refusing what the profile cannot
+// run in its sandbox.
+func readMCPConfig(path string) (map[string]hostprofile.MCPServer, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f struct {
+		Servers map[string]struct {
+			Type string `json:"type"`
+			hostprofile.MCPServer
+			URL string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	out := map[string]hostprofile.MCPServer{}
+	for name, s := range f.Servers {
+		if s.URL != "" || (s.Type != "" && s.Type != "stdio") {
+			return nil, fmt.Errorf("%s: MCP server %s is remote; only local stdio servers run in the sandbox, whose network is the provider's alone", path, name)
+		}
+		out[name] = s.MCPServer
+	}
+	return out, nil
+}
+
+func parseHostCheck(args []string) (Command, error) {
+	pos, err := operands(args, 1)
+	if err != nil {
+		return nil, err
+	}
+	o := hostCheckCommand{RepoArg: "."}
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+	}
+	return o, nil
+}
+
+func parseHostRun(args []string) (Command, error) {
+	before, after := args, []string(nil)
+	for i, a := range args {
+		if a == "--" {
+			before, after = args[:i], args[i+1:]
+			break
+		}
+	}
+	pos, err := operands(before, 2)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) == 0 {
+		return nil, sys.UsageError{Msg: "missing the tool: claude, codex or omp"}
+	}
+	t, err := hostprofile.ParseTool(pos[0])
+	if err != nil {
+		return nil, sys.UsageError{Msg: err.Error()}
+	}
+	o := hostRunCommand{Tool: t, RepoArg: ".", ToolArgs: after}
+	if len(pos) == 2 {
+		o.RepoArg = pos[1]
+	}
+	return o, nil
+}
+
+// resolved is path made absolute with its symlinks resolved. A path that does not exist yet is resolved up to its
+// longest existing prefix and the rest appended, so the same path resolves the same way before and after it is
+// created (setup resolves a directory it is about to make, check one that exists).
+func resolved(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	var rest []string
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		if filepath.Dir(p) == p {
+			return filepath.Clean(path)
+		}
+		rest = append([]string{filepath.Base(p)}, rest...)
+	}
+}
+
+// findFront is the MCP front the profile points the tool at: beside the emu binary (where `just install` puts both),
+// else in ~/.local/bin, else on PATH.
+func findFront(c *config.Config, home string) string {
+	for _, p := range []string{filepath.Join(c.ExeDir, "emu-taskctl"), filepath.Join(home, ".local", "bin", "emu-taskctl")} {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("emu-taskctl"); err == nil {
+		return resolved(p)
+	}
+	return ""
+}
+
+// hostEnv gathers what the profile of tool t for the repo depends on. A missing srt, tool or front is left empty,
+// and strict makes each of them an error.
+func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) (hostprofile.Env, repo.Path, error) {
+	root, err := repo.ResolveRepo(context.Background(), repoArg)
+	if err != nil {
+		return hostprofile.Env{}, root, err
+	}
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		return hostprofile.Env{}, root, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return hostprofile.Env{}, root, err
+	}
+	home = resolved(home)
+	e := hostprofile.Env{
+		Home: home, UID: os.Getuid(), Repo: resolved(root.String()), Slug: slug.String(),
+		StateDir: resolved(c.StateDir), TmpDir: resolved(c.TmpDir), OwnerTmp: resolved(os.TempDir()),
+		Front: findFront(c, home),
+	}
+	e.Socket = filepath.Join(e.StateDir, "host", e.Slug+".sock")
+	if p, err := exec.LookPath("srt"); err == nil {
+		e.SRT = resolvedAbs(p)
+		e.SRTProblem = hostprofile.CheckSRT(context.Background(), e.SRT)
+	}
+	if p, err := exec.LookPath(t.String()); err == nil {
+		e.ToolBin, e.ToolReal = resolvedAbs(p), resolved(p)
+		e.ToolRoots = toolRoots(e.ToolReal, home)
+	}
+	if e.Untracked, err = hostprofile.Untracked(e.Repo); err != nil {
+		return e, root, err
+	}
+	if t == hostprofile.Claude {
+		e.ClaudeImports = hostprofile.ClaudeImports(home)
+	}
+	if strict {
+		switch {
+		case e.SRT == "":
+			return e, root, sys.RefuseNoTry("srt (Anthropic's sandbox-runtime) is not on PATH, and confinement of the host tool is required; install it with: npm install -g @anthropic-ai/sandbox-runtime")
+		case e.SRTProblem != "":
+			return e, root, sys.RefuseNoTry(e.SRTProblem)
+		case e.ToolBin == "":
+			return e, root, sys.Errorf("%s is not on PATH", t)
+		case e.Front == "":
+			return e, root, sys.RefuseNoTry("emu-taskctl, the MCP front of the control surface, is not beside emu or in ~/.local/bin; `just install` in emu's checkout builds and installs it")
+		}
+	}
+	return e, root, nil
+}
+
+// toolRoots is what a tool installed under home (npm under nvm, fnm or volta, bun's ~/.bun) needs besides its entry
+// file: the nearest package directory above real (one holding package.json, never home itself) and the interpreter
+// named by its shebang. Anything outside home is already readable, so it is left out.
+func toolRoots(real, home string) []string {
+	var roots []string
+	add := func(p string) {
+		if rel, err := filepath.Rel(home, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			roots = append(roots, p)
+		}
+	}
+	for d := filepath.Dir(real); d != home && d != filepath.Dir(d); d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, "package.json")); err == nil {
+			add(d)
+			break
+		}
+	}
+	if interp := shebangInterpreter(real); interp != "" {
+		add(resolved(interp))
+	}
+	return roots
+}
+
+// shebangInterpreter is the program a script's first line names ("#!/usr/bin/env node" gives node's path on PATH),
+// or "" for a file that is not a script or whose interpreter is not found.
+func shebangInterpreter(file string) string {
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	line, _, _ := bufio.NewReader(f).ReadLine()
+	rest, ok := strings.CutPrefix(string(line), "#!")
+	if !ok {
+		return ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return ""
+	}
+	prog := fields[0]
+	if filepath.Base(prog) == "env" {
+		for _, a := range fields[1:] {
+			if !strings.HasPrefix(a, "-") {
+				p, err := exec.LookPath(a)
+				if err != nil {
+					return ""
+				}
+				return p
+			}
+		}
+		return ""
+	}
+	return prog
+}
+
+func resolvedAbs(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+func (o hostSetupCommand) Exec(c *config.Config) error {
+	e, root, err := hostEnv(c, o.Tool, o.RepoArg, !o.Print)
+	if err != nil {
+		return err
+	}
+	opts := o.Options
+	if o.Refresh {
+		if opts, err = hostprofile.LoadOptions(e.Dir(o.Tool)); err != nil {
+			if hostprofile.IsNotSetUp(err) {
+				return sys.Refuse("no profile to refresh for "+o.Tool.String(), "emu host setup "+o.Tool.String()+" "+sys.ShellQuote(root.String()))
+			}
+			return err
+		}
+	}
+	if o.Print {
+		return o.print(e, opts)
+	}
+	p, err := hostprofile.Generate(o.Tool, e, opts)
+	if err != nil {
+		return err
+	}
+	changed, err := hostprofile.Write(p)
+	if err != nil {
+		return err
+	}
+	if o.Refresh {
+		return nil
+	}
+	w := os.Stdout
+	_, _ = fmt.Fprintf(w, "emu host setup %s: the profile for %s is in %s\n", o.Tool, e.Repo, p.Dir)
+	for _, f := range p.Files {
+		state := "unchanged"
+		if contains(changed, f.Path) {
+			state = "written"
+		}
+		_, _ = fmt.Fprintf(w, "  %-9s %s\n", state, f.Path)
+	}
+	_, _ = fmt.Fprintf(w, "\nemu changed no configuration of %s outside its own directories (~/.claude, ~/.codex, ~/.omp and the repo are as they were).\n", o.Tool)
+	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n    emu host run %s %s\n", o.Tool, sys.ShellQuote(e.Repo))
+	for _, n := range p.Notes {
+		_, _ = fmt.Fprintf(w, "\n  %s\n", n)
+	}
+	_, _ = fmt.Fprintf(w, "\nWhat the profile cannot restrict: emu host check %s\n", sys.ShellQuote(e.Repo))
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// print shows the files the profile would write, without writing any.
+func (o hostSetupCommand) print(e hostprofile.Env, opts hostprofile.Options) error {
+	p, err := hostprofile.Generate(o.Tool, e, opts)
+	if err != nil {
+		return err
+	}
+	for _, f := range p.Files {
+		_, _ = fmt.Fprintf(os.Stdout, "==> %s\n%s", f.Path, f.Content)
+		if !strings.HasSuffix(f.Content, "\n") {
+			_, _ = fmt.Fprintln(os.Stdout)
+		}
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "==> the tool is started with\n%s\n", shellLine(p.Command(nil)))
+	_, _ = fmt.Fprintf(os.Stdout, "==> in the environment\n%s\nand, from the parent's, only: %s\n", strings.Join(p.Environ(nil), "\n"), strings.Join(p.Passed(), " "))
+	_, _ = fmt.Fprintln(os.Stdout, "nothing was written")
+	return nil
+}
+
+func shellLine(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		q[i] = sys.ShellQuote(a)
+	}
+	return strings.Join(q, " ")
+}
+
+func (o hostCheckCommand) Exec(c *config.Config) error {
+	in := hostprofile.Input{Envs: map[hostprofile.Tool]hostprofile.Env{}, Read: os.ReadFile}
+	var root repo.Path
+	for _, t := range hostprofile.Tools() {
+		e, r, err := hostEnv(c, t, o.RepoArg, false)
+		if err != nil {
+			return err
+		}
+		in.Envs[t], root = e, r
+		in.Repo = e.Repo
+	}
+	in.Procs, in.ProcsErr = listProcs()
+	home := in.Envs[hostprofile.Codex].Home
+	codexHome := config.EnvOr("CODEX_HOME", filepath.Join(home, ".codex"))
+	in.CodexConfigs = []string{filepath.Join(codexHome, "config.toml"), filepath.Join(in.Repo, ".codex", "config.toml")}
+	rep := hostprofile.Check(in)
+	rep.Write(os.Stdout)
+	if n := rep.Fails(); n > 0 {
+		return sys.Errorf("emu host check: %d problem(s) with the host tools' profiles for %s", n, root)
+	}
+	return nil
+}
+
+// listProcs lists the user's processes with the working directory of the host tools among them.
+func listProcs() ([]hostprofile.Proc, error) {
+	out, err := exec.Command("/bin/ps", "-axo", "pid=,ppid=,command=").Output()
+	if err != nil {
+		return nil, err
+	}
+	procs := hostprofile.ParsePS(string(out))
+	var pids []string
+	for _, p := range procs {
+		if hostprofile.IsHostTool(p) {
+			pids = append(pids, fmt.Sprint(p.PID))
+		}
+	}
+	if len(pids) == 0 {
+		return procs, nil
+	}
+	// A process that ended between the two commands makes lsof exit non-zero, with the others still listed.
+	lsof, _ := exec.Command("lsof", "-a", "-d", "cwd", "-Fpn", "-p", strings.Join(pids, ",")).Output()
+	cwd := hostprofile.ParseLsofCwd(string(lsof))
+	for i := range procs {
+		procs[i].Cwd = cwd[procs[i].PID]
+	}
+	return procs, nil
+}
+
+// surface is the control surface of one repo, served from this process.
+type surface struct {
+	ln  net.Listener
+	log *os.File
+}
+
+func (s *surface) stop() {
+	if s.ln != nil {
+		_ = s.ln.Close()
+	}
+	if s.log != nil {
+		_ = s.log.Close()
+	}
+}
+
+// serveInBackground starts the repo's control surface in this process, logging to logPath and not to the terminal
+// the tool owns. It returns an empty surface when another process already serves the repo.
+func serveInBackground(c *config.Config, repoArg string, logPath string) (*surface, string, error) {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return nil, "", err
+	}
+	review := func(t workspace.Task, b repo.BranchName, w io.Writer) error { return emu.TaskBranchReview(c, t, b, w) }
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return nil, "", err
+	}
+	logf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, "", err
+	}
+	srv, err := taskctl.New(c, h, review, repoArg, logf)
+	if err != nil {
+		_ = logf.Close()
+		return nil, "", err
+	}
+	sock := taskctl.SocketPath(c, srv.Slug())
+	if conn, err := net.DialTimeout("unix", sock, time.Second); err == nil {
+		_ = conn.Close()
+		_ = logf.Close()
+		return &surface{}, sock, nil
+	}
+	ln, err := taskctl.Listen(c, srv.Slug())
+	if err != nil {
+		_ = logf.Close()
+		return nil, "", err
+	}
+	go func() { _ = srv.Serve(ln) }()
+	return &surface{ln: ln, log: logf}, sock, nil
+}
+
+func (o hostRunCommand) Exec(c *config.Config) error {
+	e, root, err := hostEnv(c, o.Tool, o.RepoArg, true)
+	if err != nil {
+		return err
+	}
+	opts, err := hostprofile.LoadOptions(e.Dir(o.Tool))
+	if err != nil {
+		if hostprofile.IsNotSetUp(err) {
+			return sys.Refuse("no profile for "+o.Tool.String()+" in this repo, and the tool is only started under one", "emu host setup "+o.Tool.String()+" "+sys.ShellQuote(root.String()))
+		}
+		return err
+	}
+	p, err := hostprofile.Generate(o.Tool, e, opts)
+	if err != nil {
+		return err
+	}
+	if _, err := hostprofile.Write(p); err != nil {
+		return err
+	}
+	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
+	s, sock, err := serveInBackground(c, o.RepoArg, logPath)
+	if err != nil {
+		return err
+	}
+	defer s.stop()
+	if s.ln == nil {
+		_, _ = fmt.Fprintf(os.Stderr, "emu host run: the control surface already serves this repo on %s; using it\n", sock)
+	} else {
+		_, _ = fmt.Fprintf(os.Stderr, "emu host run: serving the control surface on %s (log %s)\n", sock, logPath)
+	}
+	return runUnderSRT(p, e.Repo, o.ToolArgs)
+}
+
+// runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the
+// tool's exit status as an ExitError.
+func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
+	argv := p.Command(extra)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = p.Environ(os.Environ())
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// The terminal sends Ctrl-C to the tool's own process group; this process waits for it and relays the rest.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for sig := range sigs {
+			if sig != syscall.SIGINT && cmd.Process != nil {
+				_ = cmd.Process.Signal(sig)
+			}
+		}
+	}()
+	err := cmd.Wait()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &ee):
+		return sys.ExitError{Code: ee.ExitCode()}
+	}
+	return err
+}

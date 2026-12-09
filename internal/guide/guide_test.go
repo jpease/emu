@@ -1,0 +1,32 @@
+package guide
+
+import (
+	"strings"
+	"testing"
+)
+
+// The pointer is the only text a task's agent is certain to see, so it must send the agent to the guide at the start
+// and name the handoff note, not make reading conditional on pushing or filing.
+func TestPromptPinsReadFirstAndHandoff(t *testing.T) {
+	for _, want := range []string{File, "$EMU_CONTEXT", "at the start of the session", "before any other work", "~/emu-handoff.md", "Before you finish you must write"} {
+		if !strings.Contains(Prompt, want) {
+			t.Errorf("Prompt lacks %q: %s", want, Prompt)
+		}
+	}
+	if strings.Contains(Prompt, "Before you push") {
+		t.Errorf("Prompt makes reading the guide conditional: %s", Prompt)
+	}
+}
+
+// The guide states what a session's tools and network do; these are the lines an agent acts on instead of learning by
+// failing, so each must stay.
+func TestTextStatesRefusalAndToolFacts(t *testing.T) {
+	for _, want := range []string{
+		"response 403", "Could not\n  resolve host", "next session only", "$EMU_NET", "registry proxy",
+		"`docker`, `gh`, `sudo`", "`python3`", "$EMU_CPUS", "$EMU_MEM_BYTES", "137", "git-lfs", "claude run with -p",
+	} {
+		if !strings.Contains(Text, want) {
+			t.Errorf("guide lacks %q", want)
+		}
+	}
+}

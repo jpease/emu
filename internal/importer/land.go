@@ -1,0 +1,659 @@
+package importer
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+const LandUsage = `usage: emu land [--json] [--task NAME] --branch NAME [[--task NAME] --branch NAME ...] [--apply] [repo]
+       emu land --abort [repo]
+
+  repo           the git repository (default: the one containing the current directory)
+  --branch NAME  an imported branch to land (refs/agent/<slug>/NAME): its tip, as the window shows it. Given more
+                 than once, the tips land in that order behind one confirmation: a series
+  --task NAME    the --branch after it is a branch of the repo's task NAME (refs/agent/<task workspace>/NAME), not of
+                 the repo's own workspace; with a single --branch it may also come after it
+  --apply        put the commit's changes in the index and work tree as staged changes, for you to commit (and
+                 sign); without it the commit is merged with hooks off. Takes a single --branch
+  --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back
+  --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
+                 commit, mode, result}], "stopped", "recovery", "allowed_actions", "untrusted"}. It is printed when a
+                 commit landed (also in a series that then stopped, with "stopped" saying where) or an interrupted
+                 landing was dealt with ("recovery"); a refusal prints only its message on stderr. The owner's
+                 confirmation is asked as always. Exit status: 0 landed, 1 refused or failed, 2 usage
+
+Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
+(emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
+full commit, the commits it brings, its diff stat and every list of its import report (hooks and agent config,
+accepted by host policy, review before building, hidden characters, large files, the secret scan and the verify
+state, "not run" when it did not run), and whether emu review --branch showed its diff at a terminal; for a series,
+also the combined diff stat. Everything the session wrote is marked as untrusted there. Its Confirm button asks for
+Touch ID or the login password. That confirmation is the review a landing needs, and nothing skips it: no flag, no
+answer at a terminal, no setting, no --no-input. To read a whole diff first, run emu review --branch NAME (with
+--task NAME for a task's branch).
+
+A series, such as emu land --task a --branch a --task b --branch b, lands each commit in order with every check
+below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
+refused or failed stops the series: the ones before it stay landed and recorded, the ones after it are not
+attempted, and emu says which.
+
+emu land refuses a commit, and changes nothing for it, unless:
+  - the branch's tip is still, at the end, the commit the window showed;
+  - HEAD is on a branch, which has not moved since the window opened (except by the series' own landings);
+  - the host tree has no staged or unstaged change and no merge, rebase, cherry-pick or revert in progress, and no
+    file is already in the work tree at a path the landing adds;
+  - the commit merges into the branch without a conflict, and is not in it already; a file a merge driver of your
+    git config would merge counts as a conflict;
+  - the repo and its tasks are not quarantined (emu quarantine).
+
+The merge runs with hooks and fsmonitor off and no editor; it fast-forwards or makes a merge commit as your git
+configuration says. --apply leaves HEAD where it is and stages the same result. Either way every filter and merge
+driver your git config defines is off, since the session's .gitattributes picks which of them would run; the merge
+emu import and emu review print turns them off too. Each landed file is written as committed, and emu checks that
+it is: a git-lfs file lands as its pointer (git lfs checkout fetches its content). emu land --abort writes files
+back the same way.
+
+A landing is journaled in $EMU_STATE/land/ and holds the lock imports into the repo take, so no import and no other
+landing runs meanwhile. If emu land is killed, emu land --abort puts the branch, the index and every path the
+landing writes back as they were before it, and a rerun of emu land records a landing that had completed (also one
+you have committed on top of) or undoes one that had not before it lands again (with a new confirmation). Where the
+branch is neither where the landing began nor where it ended, nothing can be put back: a rerun refuses, and emu land
+--abort drops the journal after printing what it drops, and changes nothing else. A journal file that holds no
+landing (an empty one, say) is removed. In a series that is the one commit being landed: the ones before it stay, and
+the ones after it need a new emu land. Nothing is pushed: git push stays yours.
+`
+
+// LandOptions is the parsed emu land command line.
+type LandOptions struct {
+	RepoArg  string
+	Branches []LandBranch // the branches to land, in order; none with --abort
+	Apply    bool         // --apply: staged changes instead of a merge
+	Abort    bool         // --abort: undo an interrupted landing
+	JSON     bool         // --json: write a LandDoc instead of text
+}
+
+// LandBranch is one --branch of emu land, with the --task that names its task (nil: the repo's own workspace).
+type LandBranch struct {
+	Task   *repopkg.TaskName
+	Branch repopkg.BranchName
+}
+
+// ParseLand parses `emu land [--task NAME] --branch NAME ... [--apply] [repo]` and `emu land --abort [repo]`, flags
+// in any position. A --task names the task of the --branch after it; with a single --branch it may come after it
+// too. The branch is a flag, never an operand, so no name a session chose is read as a flag.
+func ParseLand(args []string) (LandOptions, error) {
+	args, asJSON := sys.TakeFlag(args, "--json")
+	o := LandOptions{RepoArg: ".", JSON: asJSON}
+	var pos []string
+	var task *repopkg.TaskName
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--branch" || a == "--task":
+			if i+1 >= len(args) {
+				return LandOptions{}, sys.UsageError{Msg: a + " needs a value"}
+			}
+			i++
+			if err := o.setValue(a, args[i], &task); err != nil {
+				return LandOptions{}, err
+			}
+		case a == "--apply":
+			o.Apply = true
+		case a == "--abort":
+			o.Abort = true
+		case a == "-h" || a == "--help":
+			return LandOptions{}, sys.UsageError{Help: true}
+		case strings.HasPrefix(a, "-"):
+			return LandOptions{}, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if err := o.trailingTask(task); err != nil {
+		return LandOptions{}, err
+	}
+	if len(pos) > 1 {
+		return LandOptions{}, sys.UsageError{}
+	}
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+	}
+	return o, o.check()
+}
+
+// trailingTask gives task, a --task no --branch came after, to the single --branch before it, as emu land took it
+// before a series; in a series it is refused.
+func (o *LandOptions) trailingTask(task *repopkg.TaskName) error {
+	if task == nil {
+		return nil
+	}
+	if len(o.Branches) != 1 || o.Branches[0].Task != nil {
+		return sys.UsageError{Msg: "--task NAME goes before the --branch it names"}
+	}
+	o.Branches[0].Task = task
+	return nil
+}
+
+// check refuses a combination of options emu land does not take.
+func (o LandOptions) check() error {
+	switch {
+	case o.Abort && (len(o.Branches) > 0 || o.Apply):
+		return sys.UsageError{Msg: "--abort takes no other option"}
+	case !o.Abort && len(o.Branches) == 0:
+		return sys.UsageError{Msg: "--branch NAME is required"}
+	case o.Apply && len(o.Branches) > 1:
+		return sys.UsageError{Msg: "--apply takes a single --branch: what it stages is yours to commit before the next landing"}
+	}
+	for i, b := range o.Branches {
+		for _, c := range o.Branches[:i] {
+			if c.Branch == b.Branch && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task) {
+				return sys.UsageError{Msg: "--branch " + b.Branch.String() + " is given twice"}
+			}
+		}
+	}
+	return nil
+}
+
+// setValue takes the value of --branch or --task; a --task waits in *task for the --branch after it.
+func (o *LandOptions) setValue(flag, v string, task **repopkg.TaskName) error {
+	if flag == "--task" {
+		if *task != nil {
+			return sys.UsageError{Msg: "--task NAME goes before the --branch it names"}
+		}
+		n, err := repopkg.ParseTaskName(v)
+		if err != nil {
+			return sys.UsageError{Msg: err.Error()}
+		}
+		*task = &n
+		return nil
+	}
+	b, err := repopkg.ParseBranchName(v)
+	if err != nil {
+		return sys.UsageError{Msg: err.Error()}
+	}
+	o.Branches = append(o.Branches, LandBranch{Task: *task, Branch: b})
+	*task = nil
+	return nil
+}
+
+// Confirmer shows the owner a landing and returns what the owner confirmed: emu-confirm in emu, a fake in tests.
+// An error, including a cancel, means nothing is confirmed.
+type Confirmer interface {
+	ConfirmLanding(Confirmation) (Confirmed, error)
+}
+
+// Confirmed is the confirmer's answer: the commits the confirmation covered, in order, and how the owner
+// authenticated (workspace.ConfirmedTouchID or ConfirmedPassword).
+type Confirmed struct {
+	Commits []string `json:"commits"`
+	Method  string   `json:"method"`
+}
+
+// ConfirmationFormat names the document emu-confirm reads; it changes when the document's meaning does.
+const ConfirmationFormat = "emu-land-confirm/2"
+
+// The ids of the import report's lists in a Confirmation. emu-confirm refuses a document without each of them,
+// so no list can be left out of the window.
+const (
+	ListHooksAndAgentConfig = "hooks_and_agent_config"
+	ListAcceptedByPolicy    = "accepted_by_host_policy"
+	ListReviewBeforeBuild   = "review_before_building"
+	ListHiddenCharacters    = "hidden_characters"
+	ListLargeFiles          = "large_files"
+)
+
+// Confirmation is what the owner's confirmation shows, as emu-confirm reads it on stdin: one landing, or a series of
+// them in the order they land. The fields outside an Untrusted are the host's and emu's own: the repo, the branch
+// checked out there, commit and tree names emu resolved, the mode and the task names emu validated. Everything the
+// session wrote is under an Untrusted, which emu-confirm shows only as marked, escaped display text and never uses in
+// its own wording.
+type Confirmation struct {
+	Format    string           `json:"format"`
+	Repo      string           `json:"repo"`
+	Into      string           `json:"into"`     // the checked-out branch the commits land in
+	Head      string           `json:"head"`     // its commit when the confirmation was made
+	Tree      string           `json:"tree"`     // the tree the last landing leaves
+	Mode      string           `json:"mode"`     // workspace.LandMerge, or LandApply for a single landing
+	Landings  []ConfirmLanding `json:"landings"` // in the order they land
+	Untrusted ConfirmSeries    `json:"untrusted"`
+}
+
+// ConfirmLanding is one commit of a Confirmation: the commit, the tree the checked-out branch has once it landed on
+// the landings before it, its task, and the session's text about it.
+type ConfirmLanding struct {
+	Commit string `json:"commit"`
+	Tree   string `json:"tree"`
+	Task   string `json:"task,omitempty"`
+	// Reviewed says emu review --branch showed this exact commit at a terminal (its reviewed record). The window shows
+	// the diff stat, not the diff; this tells the owner whether the diff itself was read.
+	Reviewed  bool             `json:"reviewed"`
+	Untrusted ConfirmationText `json:"untrusted"`
+}
+
+// ConfirmSeries is the session's text about the whole confirmation: the diff stat from HEAD to the tree the last
+// landing leaves, which for a single landing is that landing's own.
+type ConfirmSeries struct {
+	DiffStat string `json:"diff_stat"`
+}
+
+// ConfirmationText is the session's text the confirmation shows for one landing, sanitized as emu review shows it.
+type ConfirmationText struct {
+	Branch   string         `json:"branch"`
+	Commit   string         `json:"commit"`    // the commit as `git show -s --format=fuller` prints it: author, committer, dates, message
+	Commits  []string       `json:"commits"`   // every commit the landing brings, newest first: full name and subject
+	DiffStat string         `json:"diff_stat"` // from the tree the landings before it leave
+	Lists    []ConfirmList  `json:"lists"`     // one per List* id, in that order, empty ones too
+	Secrets  ConfirmSecrets `json:"secrets"`
+	Verify   ConfirmVerify  `json:"verify"`
+}
+
+// ConfirmList is one list of the import report: every entry, a path and why it is listed.
+type ConfirmList struct {
+	ID      string   `json:"id"`
+	Entries []string `json:"entries"`
+}
+
+// ConfirmSecrets is the gitleaks scan: State as SecretsDoc names it, each finding without the secret.
+type ConfirmSecrets struct {
+	State    string   `json:"state"`
+	Failure  string   `json:"failure,omitempty"`
+	Findings []string `json:"findings"`
+}
+
+// ConfirmVerify is the verify result of the commit: State as VerifyDoc names it (not_run is its own state), Detail
+// what emu review prints for it, with the last lines of its output.
+type ConfirmVerify struct {
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+}
+
+// LandTarget is the imported branch a landing takes its commit from: Branch under refs/agent/<Slug>/ in the repo at
+// Root, from the repo's own workspace (Slug is Parent, Task "") or from task Task's.
+type LandTarget struct {
+	Root    string
+	Parent  repopkg.Slug
+	Slug    repopkg.Slug
+	Task    string
+	Branch  string
+	RepoArg string // as given, for the commands a refusal names
+	Apply   bool
+}
+
+func (t LandTarget) ref() string { return "refs/agent/" + t.Slug.String() + "/" + t.Branch }
+
+func (t LandTarget) mode() string {
+	if t.Apply {
+		return workspace.LandApply
+	}
+	return workspace.LandMerge
+}
+
+// reviewTry is the emu review command that shows the target branch and records its tip as reviewed.
+func (t LandTarget) reviewTry() string {
+	task := ""
+	if t.Task != "" {
+		task = "--task " + t.Task + " "
+	}
+	return "emu review " + task + "--branch " + sys.ShellQuote(t.Branch) + repoSuffix(t.RepoArg)
+}
+
+// landArgs is t as emu land's arguments: the --task that names its task, if any, and its --branch.
+func (t LandTarget) landArgs() string {
+	task := ""
+	if t.Task != "" {
+		task = "--task " + t.Task + " "
+	}
+	return task + "--branch " + sys.ShellQuote(t.Branch)
+}
+
+// LandPlan is a landing, or a series of them, worked out and not yet done: what the confirmation shows, and what
+// Land checks again for each step once the owner has confirmed.
+type LandPlan struct {
+	Ref          string     // the checked-out branch, refs/heads/<name>
+	Head         string     // its commit before the first step
+	Steps        []LandStep // in the order they land
+	Confirmation Confirmation
+}
+
+// LandStep is one commit of a LandPlan, worked out on the steps before it.
+type LandStep struct {
+	Target LandTarget
+	Commit string   // the commit to land
+	Tree   string   // the tree the checked-out branch has once it landed
+	Paths  []string // every path whose content it changes from the tree the step before it leaves
+}
+
+// commits is the commit of each step, in order.
+func (p LandPlan) commits() []string {
+	out := make([]string, len(p.Steps))
+	for i, s := range p.Steps {
+		out[i] = s.Commit
+	}
+	return out
+}
+
+// PrepareLand works out the landing of each of ts's tips in turn into the checked-out branch, each on the ones before
+// it, and the confirmation that shows them; ts share one Root, and verification gives the verify settings of a
+// workspace. It writes nothing but objects no ref holds: the merge results, and for a series the stand-in each next
+// step is worked out on. It refuses a branch already landed, a host tree that is not clean, HEAD off a branch, a merge
+// with a conflict, a commit that changes nothing once the ones before it landed, and a path a landing adds that the
+// work tree already holds. A tip need not have been shown by emu review --branch: the confirmation is the review the
+// landing needs, and it says whether that one happened.
+func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification) (LandPlan, error) {
+	repo := ts[0].Root
+	ref, cur, err := checkHostTree(repo)
+	if err != nil {
+		return LandPlan{}, err
+	}
+	into := strings.TrimPrefix(ref, "refs/heads/")
+	p := LandPlan{Ref: ref, Head: cur, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Into: into, Head: cur, Mode: ts[0].mode()}}
+	base := cur
+	for i, t := range ts {
+		if i > 0 {
+			prev := p.Steps[i-1]
+			if base, err = standIn(repo, base, prev.Commit, prev.Tree); err != nil {
+				return LandPlan{}, err
+			}
+		}
+		s, l, err := prepareStep(t, a, verification(t.Slug), cur, base, into, i > 0)
+		if err != nil {
+			return LandPlan{}, err
+		}
+		p.Steps = append(p.Steps, s)
+		p.Confirmation.Landings = append(p.Confirmation.Landings, l)
+	}
+	last := p.Steps[len(p.Steps)-1].Tree
+	p.Confirmation.Tree, p.Confirmation.Untrusted.DiffStat = last, p.Confirmation.Landings[0].Untrusted.DiffStat
+	if len(p.Steps) > 1 {
+		if p.Confirmation.Untrusted.DiffStat, err = diffStat(repo, cur, last); err != nil {
+			return LandPlan{}, err
+		}
+	}
+	return p, nil
+}
+
+// prepareStep works out t's landing on base and what the confirmation shows of it. base is cur, the checked-out
+// branch's commit, for the first step, and later a stand-in for that branch once the steps before landed.
+func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into string, later bool) (LandStep, ConfirmLanding, error) {
+	repo := t.Root
+	h, reviewed, err := landHead(t, v)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	after := ""
+	if later {
+		after = " once the commits before it in the series have landed"
+	}
+	tree, err := mergeResult(repo, base, h.sha, t, after)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	paths, _, err := landedPaths(repo, base, tree)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	if len(paths) == 0 {
+		return LandStep{}, ConfirmLanding{}, sys.RefuseNoTry(fmt.Sprintf("%s (%s) changes nothing in the checked-out branch of %s%s; nothing to land",
+			sys.SanitizeLine(t.Branch), short12(h.sha), repo, after))
+	}
+	// The work tree is still cur's: a path is free for this step when nothing is there now that cur does not track.
+	_, added, err := landedPaths(repo, cur, tree)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	if err := checkAddedFree(repo, added); err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	text, err := confirmationText(repo, h, base, tree, into, a)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	return LandStep{Target: t, Commit: h.sha, Tree: tree, Paths: paths},
+		ConfirmLanding{Commit: h.sha, Tree: tree, Task: t.Task, Reviewed: reviewed, Untrusted: text}, nil
+}
+
+// standIn is a commit standing for the checked-out branch once commit landed on base as tree: a merge of the two with
+// that tree. The next step's merge is worked out on it, so it meets the merge bases its real merge will, whether that
+// one fast-forwards or makes a merge commit. It is written to the object store and to no ref.
+func standIn(repo, base, commit, tree string) (string, error) {
+	cmd, ctx, cancel := repopkg.GitBounded(repo, "commit-tree", "--no-gpg-sign", "-p", base, "-p", commit, "-m", "emu land: stand-in", tree)
+	defer cancel()
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=emu", "GIT_AUTHOR_EMAIL=emu@localhost", "GIT_COMMITTER_NAME=emu", "GIT_COMMITTER_EMAIL=emu@localhost")
+	out, err := cmd.Output()
+	sha := strings.TrimSpace(string(out))
+	if err := repopkg.Bounded(ctx, err, "git commit-tree"); err != nil || !repopkg.ObjectID.MatchString(sha) {
+		return "", sys.Errorf("cannot work out the series after %s: git commit-tree: %v", short12(commit), err)
+	}
+	return sha, nil
+}
+
+// landHead is t's imported branch with its verify result, and whether emu review --branch showed its tip at a
+// terminal; a branch already in the checked-out branch or its upstream is refused.
+func landHead(t LandTarget, v Verification) (head, bool, error) {
+	ns := "refs/agent/" + t.Slug.String()
+	heads, err := importedHeads(t.Root, ns)
+	if err != nil {
+		return head{}, false, err
+	}
+	for _, h := range heads {
+		if h.branch != t.Branch {
+			continue
+		}
+		if !repopkg.ObjectID.MatchString(h.sha) {
+			return head{}, false, sys.Errorf("unexpected commit name %q for %s", h.sha, sys.SanitizeLine(t.Branch))
+		}
+		h = withVerify([]head{h}, v)[0]
+		st := statusOf(t.Root, h, loadReviewed(v.Reviewed), resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), scope{})
+		if st.State == StateLanded || st.State == StatePushed {
+			return head{}, false, sys.RefuseNoTry(fmt.Sprintf("%s (%s) is already in the checked-out branch of %s; nothing to land",
+				sys.SanitizeLine(t.Branch), short12(h.sha), t.Root))
+		}
+		return h, st.State == StateReviewed, nil
+	}
+	list := "emu review" + repoSuffix(t.RepoArg)
+	if t.Task != "" {
+		list = "emu review --task " + t.Task + repoSuffix(t.RepoArg)
+	}
+	return head{}, false, sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(t.Branch), ns), list)
+}
+
+// checkHostTree is the checked-out branch of repo and its commit, once the host tree is known to be clean: HEAD on a
+// branch with a commit, no staged or unstaged change to a tracked file, no operation in progress. Its git status runs
+// the host's own filters over the files the session chose: an accepted read-only limit (D-175).
+func checkHostTree(repo string) (ref, cur string, err error) {
+	out, err := reviewOutput(repo, "symbolic-ref", "-q", "HEAD")
+	ref = strings.TrimSpace(string(out))
+	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
+		return "", "", sys.Refuse(fmt.Sprintf("HEAD of %s is not on a branch; emu land lands into the checked-out branch", repo),
+			"git -C "+sys.ShellQuote(repo)+" switch BRANCH")
+	}
+	if cur = resolve(repo, "HEAD"); cur == "" {
+		return "", "", sys.RefuseNoTry(fmt.Sprintf("%s has no commit on %s to land into", repo, strings.TrimPrefix(ref, "refs/heads/")))
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
+		if p, err := gitPath(repo, name); err != nil || exists(p) {
+			return "", "", sys.Refuse(fmt.Sprintf("%s has a merge, rebase, cherry-pick or revert in progress (%s)", repo, name),
+				"git -C "+sys.ShellQuote(repo)+" status")
+		}
+	}
+	st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	if err != nil {
+		return "", "", sys.Errorf("git status %s: %v", repo, err)
+	}
+	if len(st) > 0 {
+		return "", "", sys.Refuse(fmt.Sprintf("%s has uncommitted changes; emu land needs a clean tree", repo), "git -C "+sys.ShellQuote(repo)+" status")
+	}
+	return ref, cur, nil
+}
+
+// gitPath is the absolute path of name in repo's git directory.
+func gitPath(repo, name string) (string, error) {
+	out, err := reviewOutput(repo, "rev-parse", "--path-format=absolute", "--git-path", name)
+	return strings.TrimSpace(string(out)), err
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// mergeResult is the tree a merge of commit into cur leaves, worked out in the object store alone (git merge-tree)
+// with drivers off as the landing's merge has them (hostDrivers); a conflict is a refusal naming the conflicting paths,
+// with after saying on what the merge was worked out.
+func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, error) {
+	drivers, err := hostDrivers(repo)
+	if err != nil {
+		return "", err
+	}
+	out, err := landOutput(repo, drivers, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", cur, commit)
+	fields := strings.Split(string(out), "\x00")
+	var exit *exec.ExitError
+	switch {
+	case err == nil && repopkg.ObjectID.MatchString(fields[0]):
+		return fields[0], nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		var paths []string
+		for _, p := range fields[1:] {
+			if p != "" && len(paths) < 10 {
+				paths = append(paths, sys.SanitizeLine(p))
+			}
+		}
+		return "", sys.RefuseNoTry(fmt.Sprintf("%s (%s) conflicts with the checked-out branch of %s%s in %s; nothing landed",
+			sys.SanitizeLine(t.Branch), short12(commit), repo, after, strings.Join(paths, ", ")))
+	}
+	return "", sys.Errorf("git merge-tree %s: %v", short12(commit), err)
+}
+
+// landedPaths is every path whose content differs between cur and tree, and those of them cur does not have. cur may
+// be a commit or a tree.
+func landedPaths(repo, cur, tree string) (paths, added []string, err error) {
+	out, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--no-renames", cur, tree)
+	if err != nil {
+		return nil, nil, sys.Errorf("git diff %s: %v", short12(cur), err)
+	}
+	f := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		paths = append(paths, f[i+1])
+		if f[i] == "A" {
+			added = append(added, f[i+1])
+		}
+	}
+	return paths, added, nil
+}
+
+// checkAddedFree refuses when the work tree already holds something (an untracked or ignored file, or a file where
+// the path needs a directory) at a path the landing adds: the merge would refuse or overwrite it, and an abort would
+// remove it.
+func checkAddedFree(repo string, added []string) error {
+	for _, p := range added {
+		if _, err := os.Lstat(filepath.Join(repo, p)); !errors.Is(err, os.ErrNotExist) {
+			return sys.Refuse(fmt.Sprintf("the work tree of %s already holds %s, which the landing adds; move it away first", repo, sys.SanitizeLine(p)),
+				"git -C "+sys.ShellQuote(repo)+" status --ignored")
+		}
+	}
+	return nil
+}
+
+// confirmationText is the session's text the confirmation shows for h landing on cur as tree: the full commit, the
+// commits it brings, the diff stat of the landing, and every list of h's import report.
+func confirmationText(repo string, h head, cur, tree, into string, a Acceptance) (ConfirmationText, error) {
+	r, err := readBranch(repo, h, into, a)
+	if err != nil {
+		return ConfirmationText{}, err
+	}
+	show, err := reviewOutput(repo, "show", "-s", "--no-show-signature", "--format=fuller", h.sha)
+	if err != nil {
+		return ConfirmationText{}, sys.Errorf("git show %s: %v", short12(h.sha), err)
+	}
+	log, err := reviewOutput(repo, "log", "--no-decorate", "--format=%H %s", cur+".."+h.sha)
+	if err != nil {
+		return ConfirmationText{}, sys.Errorf("git log %s: %v", short12(h.sha), err)
+	}
+	stat, err := diffStat(repo, cur, tree)
+	if err != nil {
+		return ConfirmationText{}, err
+	}
+	commits := []string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if l != "" {
+			commits = append(commits, sys.SanitizeLine(l))
+		}
+	}
+	return ConfirmationText{Branch: sys.SanitizeLine(h.branch), Commit: sys.Sanitize(string(show)), Commits: commits,
+		DiffStat: stat, Lists: confirmLists(r), Secrets: confirmSecrets(r.secrets), Verify: confirmVerify(h.verify)}, nil
+}
+
+// diffStat is the diff stat from cur to tree, sanitized.
+func diffStat(repo, cur, tree string) (string, error) {
+	stat, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--stat=120", "--stat-count=1000", cur, tree)
+	if err != nil {
+		return "", sys.Errorf("git diff --stat %s: %v", short12(tree), err)
+	}
+	return sys.Sanitize(string(stat)), nil
+}
+
+// confirmLists is every flag list of r, empty ones included, complete.
+func confirmLists(r branchReport) []ConfirmList {
+	entries := func(fs []flag) []string {
+		out := []string{}
+		for _, f := range fs {
+			out = append(out, sys.SanitizeLine(f.path)+"  ("+sys.SanitizeLine(f.why)+")")
+		}
+		return out
+	}
+	hidden, large := []string{}, []string{}
+	for _, f := range r.hidden {
+		hidden = append(hidden, fmt.Sprintf("%s  (%d hidden or bidi characters)", sys.SanitizeLine(f.path), f.count))
+	}
+	for _, f := range r.large {
+		large = append(large, fmt.Sprintf("%s  (%s)", sys.SanitizeLine(f.path), sys.Size(f.size)))
+	}
+	return []ConfirmList{
+		{ListHooksAndAgentConfig, entries(r.v.block)},
+		{ListAcceptedByPolicy, entries(r.v.accepted)},
+		{ListReviewBeforeBuild, entries(r.v.review)},
+		{ListHiddenCharacters, hidden},
+		{ListLargeFiles, large},
+	}
+}
+
+func confirmSecrets(s secretScan) ConfirmSecrets {
+	d := s.doc()
+	out := ConfirmSecrets{State: d.State, Failure: sys.SanitizeLine(d.Failure), Findings: []string{}}
+	for _, f := range d.Findings {
+		out.Findings = append(out.Findings, fmt.Sprintf("%s:%d  %s  commit %s", sys.SanitizeLine(f.File), f.Line, sys.SanitizeLine(f.Rule), short12(f.Commit)))
+	}
+	return out
+}
+
+// confirmVerify is r as the confirmation shows it, with no output fence: emu-confirm marks the whole text itself.
+func confirmVerify(r *VerifyResult) ConfirmVerify {
+	d := verifyDoc(r)
+	out := ConfirmVerify{State: d.State}
+	if r == nil {
+		return out
+	}
+	if !r.Ran {
+		out.Detail = sys.SanitizeLine(r.Reason)
+		return out
+	}
+	on := short12(r.Commit)
+	if r.From != "" {
+		on = short12(r.From) + " (same tree)"
+	}
+	out.Detail = fmt.Sprintf("`%s` on %s in %s: exit %d, %s", sys.SanitizeLine(r.Command), on, sys.SanitizeLine(r.Image), r.Exit, r.Duration)
+	if r.NotStarted {
+		out.Detail += "; the command never started: " + sys.SanitizeLine(r.Reason)
+	}
+	if lines := strings.Split(strings.TrimRight(sys.Sanitize(r.Output), "\n"), "\n"); r.Output != "" {
+		out.Detail += "\nlast output:\n" + strings.Join(lines[max(0, len(lines)-verifyTailLines):], "\n")
+	}
+	return out
+}

@@ -1,0 +1,4 @@
+# Added on top of the vendor list and allow-dev.txt for the macOS VM route's dev listeners (the macOS agent user).
+# SwiftPM resolves over GitHub (already in allow-dev.txt). Add exact hosts as `emu denied` shows misses.
+cdn.cocoapods.org
+trunk.cocoapods.org

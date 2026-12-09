@@ -1,0 +1,18 @@
+==> seeding HOME from home_seed: ~/.config/git/ignore
+note: HOME: ~/.claude/CLAUDE.md changed since the last session start; this session loads it
+note: HOME: ~/.codex/AGENTS.md changed since the last session start; this session loads it
+note: HOME: ~/.gemini/GEMINI.md changed since the last session start; this session loads it
+==> checking the session network's egress (llm profile, claude-held)
+self-check ok: direct 1.1.1.1:443 blocked
+self-check ok: external DNS fails
+self-check ok: the network's 172.30.71.113 does not answer
+self-check ok: the other profile's listener refuses the session
+self-check ok: the key forwarders' listener refuses the session
+self-check ok: the Go module proxy http://emu-goproxy:3150/sumdb/sum.golang.org/supported got 000
+self-check ok: CONNECT platform.claude.com got 200
+self-check ok: CONNECT api.anthropic.com got 403
+self-check ok: CONNECT github.com got 403
+self-check ok: CONNECT api.openai.com got 403
+self-check ok: CONNECT generativelanguage.googleapis.com got 403
+==> claude in emu-claude-emu262-scratch-0d04c9-52535 (net=llm mem=2g cpus=2 timeout=3m min-free=10g); CLAUDE_CODE_OAUTH_TOKEN held by emu-claude-emu262-scratch-0d04c9-52535-keys, provider-side tools refused
+==> session ended. Bring work back with: emu import $SCRATCH

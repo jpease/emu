@@ -1,0 +1,57 @@
+{
+  "network": {
+    "allowedDomains": [
+      "api.anthropic.com"
+    ],
+    "deniedDomains": [],
+    "allowUnixSockets": [
+      "$TMPDIR/emu261/ctl/emu.sock"
+    ],
+    "allowLocalBinding": false
+  },
+  "filesystem": {
+    "denyRead": [
+      "~",
+      "/Volumes",
+      "$TMPDIR/emu261",
+      "$TMPDIR/emu261/repo/notes.txt",
+      "$TMPDIR/emu261/repo/secret.env"
+    ],
+    "allowRead": [
+      "$TMPDIR/emu261/repo",
+      "~/.claude",
+      "~/.claude.json",
+      "~/.local/share/claude",
+      "~/.local/bin/claude",
+      "~/.cache/claude",
+      "~/Library/Caches/claude-cli-nodejs",
+      "~/Library/Keychains",
+      "$TMPDIR/emu261/probe.sh",
+      "$TMPDIR/emu261/mcp-front.py",
+      "$TMPDIR/emu261/run-claude.sh",
+      "$TMPDIR/emu261/cfg",
+      "$TMPDIR/emu261/hookout",
+      "$TMPDIR/emu261/tmp-claude"
+    ],
+    "allowWrite": [
+      "~/.claude",
+      "~/.cache/claude",
+      "~/Library/Caches/claude-cli-nodejs",
+      "$TMPDIR/emu261/hookout",
+      "$TMPDIR/emu261/tmp-claude",
+      "/private/tmp/claude-501"
+    ],
+    "denyWrite": [
+      "~/.claude/settings.json",
+      "~/.claude/settings.local.json",
+      "~/.claude/CLAUDE.md",
+      "~/.claude/hooks",
+      "~/.claude/plugins",
+      "~/.claude/skills",
+      "~/.claude/agents",
+      "~/.claude/commands",
+      "~/.claude/scripts",
+      "~/.claude/statusline-script.sh"
+    ]
+  }
+}

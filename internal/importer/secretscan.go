@@ -1,0 +1,293 @@
+package importer
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// scanRunner runs the secret scanner binary. execRunner is the real one; tests substitute a fake.
+type scanRunner interface {
+	installed() bool
+	// run runs the scanner with args, env added to the host environment, and returns its stdout and stderr.
+	run(args, env []string) (stdout, stderr []byte, err error)
+	// identity names the scanner binary and its version, so that a result kept for one is not used for another; "" when
+	// it cannot be named (not installed included), and then no result is kept.
+	identity() string
+}
+
+type execRunner struct{ name string }
+
+func (r execRunner) installed() bool {
+	_, err := exec.LookPath(r.name)
+	return err == nil
+}
+
+// scannerVersions is `<name> version` by the stamp of the binary that printed it, so it runs once per process and binary.
+var (
+	scannerVersions   = map[string]string{}
+	scannerVersionsMu sync.Mutex
+)
+
+func (r execRunner) identity() string {
+	path, err := exec.LookPath(r.name)
+	if err != nil {
+		return ""
+	}
+	stamp := fileStamp(path)
+	if stamp == "" {
+		return ""
+	}
+	scannerVersionsMu.Lock()
+	defer scannerVersionsMu.Unlock()
+	v, ok := scannerVersions[stamp]
+	if !ok {
+		out, _, err := r.run([]string{"version"}, nil)
+		if v = strings.TrimSpace(string(out)); err != nil || v == "" {
+			return ""
+		}
+		scannerVersions[stamp] = v
+	}
+	return stamp + "|" + v
+}
+
+func (r execRunner) run(args, env []string) ([]byte, []byte, error) {
+	ctx, cancel := repoContext()
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.name, args...)
+	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = waitDelay
+	var out, errb cappedBuffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = sys.Errorf("%s timed out after %s", r.name, repopkg.GitTimeout)
+	} else if err == nil && (out.over || errb.over) {
+		err = sys.Errorf("%s wrote more than %s", r.name, sys.Size(maxScanOutput))
+	}
+	return out.b.Bytes(), errb.b.Bytes(), err
+}
+
+// maxScanOutput bounds what the scanner may write to each of stdout and stderr.
+const maxScanOutput = 64 << 20
+
+// cappedBuffer keeps the first maxScanOutput bytes written and drops the rest, remembering that it did.
+type cappedBuffer struct {
+	b    bytes.Buffer
+	over bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := maxScanOutput - c.b.Len(); len(p) > room {
+		c.over = true
+		c.b.Write(p[:max(room, 0)])
+		return len(p), nil
+	}
+	return c.b.Write(p)
+}
+
+// secretScanner scans every imported branch, in emu import and emu review.
+var secretScanner scanRunner = execRunner{name: "gitleaks"}
+
+// gitleaksConfig is the only rule set the scan uses: gitleaks' defaults, from a file emu writes, plus one rule of
+// emu's own. Passing it with --config keeps a .gitleaks.toml in the repo from allowlisting anything. The extra rule
+// finds the URL of a dev session's registry proxy (driver.RegistryEnv, #243) in any file: a lockfile or config the
+// session wrote with it breaks outside the session, as uv.lock would without the session's clean filter.
+const gitleaksConfig = "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"emu-registry-proxy-url\"\n" +
+	"description = \"a URL of a session's registry proxy, which works only inside the session\"\n" +
+	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates)/'''\n"
+
+// gitleaksGitEnv is added to the environment of the git that gitleaks runs: the repository is gitDir, with no hook
+// and no fsmonitor.
+func gitleaksGitEnv(gitDir string) []string {
+	return []string{
+		"GIT_DIR=" + gitDir,
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+		"GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+	}
+}
+
+// gitleaksArgs scans the commits of revs (a `git log` range of SHAs) for secrets. The agent controls the commits,
+// and a merged one can put files in the work tree, so nothing in the repo may weaken the scan: gitleaks runs in
+// emu's own directory cfgDir (it reads .gitleaks.toml and .gitleaksignore from the directory it scans, and the
+// repository comes from GIT_DIR), with emu's config, `gitleaks:allow` comments ignored, and the diff without
+// textconv or external drivers. Merge commits are diffed against their first parent so that content added in a
+// merge is seen. Findings exit 0, so any non-zero exit is a failure; secrets are redacted in the report.
+func gitleaksArgs(revs, cfgDir string) []string {
+	return []string{"git", "--no-banner", "--no-color", "--log-level", "error",
+		"--config", filepath.Join(cfgDir, "gitleaks.toml"), "--gitleaks-ignore-path", cfgDir, "--ignore-gitleaks-allow",
+		"--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-",
+		"--log-opts", "--text --no-textconv --no-ext-diff --diff-merges=first-parent " + revs, cfgDir}
+}
+
+type scanState int
+
+const (
+	scanNotRun scanState = iota
+	scanDone
+	scanSkipped // the scanner is not installed
+	scanFailed
+)
+
+// secretFinding is one gitleaks finding. It never holds the secret.
+type secretFinding struct {
+	rule, file, commit string
+	line               int
+}
+
+// secretScan is the result of scanning one branch's imported commits.
+type secretScan struct {
+	state    scanState
+	failure  string // scanFailed: why
+	findings []secretFinding
+}
+
+// blocks reports whether the scan stops the import without --accept-risky: a finding, or a scan that failed.
+// An agent can make a scan fail as easily as it can hide a secret, so a failure is treated like a finding.
+func (s secretScan) blocks() bool {
+	return s.state == scanFailed || len(s.findings) > 0
+}
+
+func (s secretScan) String() string {
+	switch s.state {
+	case scanSkipped:
+		return "   secret scan skipped: gitleaks not installed\n"
+	case scanFailed:
+		return "   SECRET SCAN FAILED (gitleaks): " + sys.SanitizeLine(s.failure) + "\n"
+	case scanDone:
+		if len(s.findings) == 0 {
+			return "   secret scan: clean (gitleaks)\n"
+		}
+		var b strings.Builder
+		b.WriteString("   SECRETS (gitleaks; values not shown; a pushed secret stays in the history):\n")
+		for _, f := range s.findings {
+			fmt.Fprintf(&b, "     %s:%d  %s  commit %s\n", sys.SanitizeLine(f.file), f.line, sys.SanitizeLine(f.rule),
+				sys.SanitizeLine(f.commit[:min(12, len(f.commit))]))
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// scanSecrets runs r over the commits of revs in repo.
+func scanSecrets(r scanRunner, repo, revs string) secretScan {
+	if !r.installed() {
+		return secretScan{state: scanSkipped}
+	}
+	gitDir, err := repopkg.Git(context.Background(), repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return secretScan{state: scanFailed, failure: "cannot find the git directory of " + repo}
+	}
+	cfgDir, err := os.MkdirTemp("", "emu-gitleaks-")
+	if err != nil {
+		return secretScan{state: scanFailed, failure: err.Error()}
+	}
+	defer func() { _ = os.RemoveAll(cfgDir) }()
+	if err := os.WriteFile(filepath.Join(cfgDir, "gitleaks.toml"), []byte(gitleaksConfig), 0o600); err != nil {
+		return secretScan{state: scanFailed, failure: err.Error()}
+	}
+	out, errOut, err := r.run(gitleaksArgs(revs, cfgDir), gitleaksGitEnv(strings.TrimSpace(gitDir)))
+	// gitleaks exits 0 with an empty report when git fails, logging the error: stderr output is a failure too.
+	if msg := strings.TrimSpace(string(errOut)); err != nil || msg != "" {
+		if msg == "" {
+			msg = err.Error()
+		}
+		first, _, _ := strings.Cut(msg, "\n")
+		return secretScan{state: scanFailed, failure: first}
+	}
+	return parseGitleaksReport(out)
+}
+
+// parseGitleaksReport reads a gitleaks JSON report. Only the rule, file, line and commit are kept.
+func parseGitleaksReport(out []byte) secretScan {
+	var rep []struct {
+		RuleID, File, Commit string
+		StartLine            int
+	}
+	if err := json.Unmarshal(out, &rep); err != nil {
+		return secretScan{state: scanFailed, failure: "unreadable report: " + err.Error()}
+	}
+	s := secretScan{state: scanDone}
+	for _, f := range rep {
+		s.findings = append(s.findings, secretFinding{rule: f.RuleID, file: f.File, commit: f.Commit, line: f.StartLine})
+	}
+	return s
+}
+
+// TextFinding is one secret gitleaks found in a text: the rule and the line, never the value.
+type TextFinding struct {
+	Rule string
+	Line int
+}
+
+// TextScan is the result of scanning one text. Skipped: gitleaks is not installed. Failure: the scan could not run
+// or its report could not be read; the caller treats that like a finding.
+type TextScan struct {
+	Skipped  bool
+	Failure  string
+	Findings []TextFinding
+}
+
+// ScanText scans text (a draft's title and body) with the same config and flags as imported commits: emu's own rule
+// set, `gitleaks:allow` ignored, secrets redacted. The text goes to a file in a fresh 0700 temp directory of emu's
+// that holds nothing else, so no ignore file can weaken the scan.
+func ScanText(text string) TextScan { return scanText(secretScanner, text) }
+
+func scanText(r scanRunner, text string) TextScan {
+	if !r.installed() {
+		return TextScan{Skipped: true}
+	}
+	dir, err := os.MkdirTemp("", "emu-gitleaks-")
+	if err != nil {
+		return TextScan{Failure: err.Error()}
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	cfgDir, srcDir := filepath.Join(dir, "cfg"), filepath.Join(dir, "src")
+	for _, d := range []string{cfgDir, srcDir} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			return TextScan{Failure: err.Error()}
+		}
+	}
+	src := filepath.Join(srcDir, "draft.txt")
+	if err := os.WriteFile(filepath.Join(cfgDir, "gitleaks.toml"), []byte(gitleaksConfig), 0o600); err != nil {
+		return TextScan{Failure: err.Error()}
+	}
+	if err := os.WriteFile(src, []byte(text), 0o600); err != nil {
+		return TextScan{Failure: err.Error()}
+	}
+	out, errOut, err := r.run(gitleaksTextArgs(src, cfgDir), nil)
+	if msg := strings.TrimSpace(string(errOut)); err != nil || msg != "" {
+		if msg == "" {
+			msg = err.Error()
+		}
+		first, _, _ := strings.Cut(msg, "\n")
+		return TextScan{Failure: first}
+	}
+	s := parseGitleaksReport(out)
+	if s.state == scanFailed {
+		return TextScan{Failure: s.failure}
+	}
+	res := TextScan{}
+	for _, f := range s.findings {
+		res.Findings = append(res.Findings, TextFinding{Rule: f.rule, Line: f.line})
+	}
+	return res
+}
+
+// gitleaksTextArgs scans the file src with emu's config in cfgDir and the flags gitleaksArgs sets.
+func gitleaksTextArgs(src, cfgDir string) []string {
+	return []string{"dir", "--no-banner", "--no-color", "--log-level", "error",
+		"--config", filepath.Join(cfgDir, "gitleaks.toml"), "--gitleaks-ignore-path", cfgDir, "--ignore-gitleaks-allow",
+		"--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", src}
+}

@@ -1,0 +1,53 @@
+{
+  "network": {
+    "allowedDomains": [
+      "chatgpt.com"
+    ],
+    "deniedDomains": [],
+    "allowUnixSockets": [
+      "/home/u/.local/state/emu/host/app-1a2b3c.sock"
+    ],
+    "allowLocalBinding": false
+  },
+  "filesystem": {
+    "denyRead": [
+      "/Users/Shared",
+      "/Volumes",
+      "/home/u",
+      "/home/u/.cache/emu",
+      "/home/u/.local/state/emu",
+      "/home/u/src/app/.env",
+      "/home/u/src/app/build",
+      "/home/u/src/app/notes.txt",
+      "/private/tmp",
+      "/private/var/folders/xx/yy/T"
+    ],
+    "allowRead": [
+      "/home/u/.cache/emu/host/app-1a2b3c/codex",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home",
+      "/home/u/.local/bin/emu-taskctl",
+      "/home/u/.local/state/emu/host/profile/app-1a2b3c/codex",
+      "/home/u/src/app",
+      "/usr/local/bin/codex"
+    ],
+    "allowWrite": [
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/*.sqlite*",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/archived_sessions",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/auth.json*",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/auth.lock",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/history.jsonl*",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/installation_id",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/log",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/models_cache.json",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/session_index.jsonl*",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/sessions",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/tmp",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/home/version.json",
+      "/home/u/.cache/emu/host/app-1a2b3c/codex/tmp"
+    ],
+    "denyWrite": [
+      "/home/u/.local/state/emu"
+    ]
+  },
+  "enableWeakerNetworkIsolation": true
+}

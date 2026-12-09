@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "emu-tasks": {
+      "type": "stdio",
+      "command": "/home/u/.local/bin/emu-taskctl",
+      "args": [
+        "/home/u/.local/state/emu/host/app-1a2b3c.sock"
+      ]
+    }
+  }
+}

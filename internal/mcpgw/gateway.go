@@ -1,0 +1,560 @@
+package mcpgw
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jpease/emu/internal/keyproxy"
+)
+
+// Gateway limits (design 6.1, 6.2).
+const (
+	MaxRequest     = 1 << 20
+	callTimeout    = 120 * time.Second
+	maxInFlight    = 8
+	maxStreams     = 4
+	maxBodies      = 16               // request bodies read at once; the next POST gets 503
+	bodyTimeout    = 30 * time.Second // time a whole request body may take to arrive
+	tokenWait      = 30 * time.Second
+	streamProtocol = "text/event-stream"
+)
+
+// forwardedHeaders are the client headers the gateway passes on (design 6.1); everything else is dropped.
+// Mcp-Method and Mcp-Name pass only after decide found them equal to the message.
+var forwardedHeaders = []string{
+	"Content-Type", "Accept", "MCP-Protocol-Version", "Mcp-Session-Id", "Mcp-Method", "Mcp-Name", "Last-Event-ID",
+}
+
+// Gateway serves one session's MCP servers at /NAME/mcp.
+type Gateway struct {
+	cfg     Config
+	servers map[string]*serverState
+	tokens  *Tokens
+	events  *Emitter
+	limit   *Limiter
+	queue   queueCounter
+	client  *http.Client
+	slots   map[string]chan struct{}
+	streams map[string]chan struct{}
+	bodies  chan struct{} // one slot per request body being read
+	bodyFor time.Duration // read deadline of a request body
+	logTo   *log.Logger
+	now     func() time.Time
+	wait    time.Duration
+}
+
+// New is a gateway for cfg that sends through rt, takes tokens from tokens and writes events to events. logTo gets
+// one line per request: method, path and status only.
+func New(cfg Config, tokens *Tokens, events *Emitter, rt http.RoundTripper, logTo *log.Logger) (*Gateway, error) {
+	if err := cfg.Check(); err != nil {
+		return nil, err
+	}
+	g := &Gateway{
+		cfg: cfg, servers: map[string]*serverState{}, tokens: tokens, events: events,
+		limit:  NewLimiter(RatePerSecond, RateBurst, time.Now),
+		client: &http.Client{Transport: rt, CheckRedirect: noRedirect},
+		slots:  map[string]chan struct{}{}, streams: map[string]chan struct{}{},
+		bodies: make(chan struct{}, maxBodies), bodyFor: bodyTimeout,
+		logTo: logTo, now: time.Now, wait: tokenWait,
+	}
+	for i := range cfg.Servers {
+		s := &cfg.Servers[i]
+		g.servers[s.Name] = newServerState(s)
+		g.slots[s.Name] = make(chan struct{}, maxInFlight)
+		g.streams[s.Name] = make(chan struct{}, maxStreams)
+	}
+	return g, nil
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// egressTransport is the gateway's upstream transport: every request through the egress proxy, TLS verified against
+// the system roots.
+func egressTransport(egress *url.URL) *http.Transport {
+	return &http.Transport{
+		Proxy:               http.ProxyURL(egress),
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 15 * time.Second,
+		MaxIdleConns:        16,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+// ServeHTTP routes /NAME/mcp; every other path, /.well-known/ included, is 404.
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{ResponseWriter: w}
+	defer func() { g.logTo.Printf("%s %s %d", r.Method, sanitizePath(r.URL.Path), sw.code()) }()
+	name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/mcp")
+	st := g.servers[name]
+	if !ok || st == nil || strings.Contains(name, "/") {
+		abandonBody(w)
+		http.NotFound(sw, r)
+		return
+	}
+	if g.events.Capped() {
+		abandonBody(w)
+		http.Error(sw, "emu: the gateway reached its log cap for this session and refuses every request", http.StatusServiceUnavailable)
+		return
+	}
+	if !g.limit.Allow() {
+		abandonBody(w)
+		g.audit(st, Event{Method: r.Method, Outcome: "refused:rate", Status: http.StatusTooManyRequests})
+		http.Error(sw, "emu: too many MCP requests; slow down", http.StatusTooManyRequests)
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		g.post(sw, r, st)
+	case http.MethodGet, http.MethodDelete:
+		g.passThrough(sw, r, st)
+	default:
+		abandonBody(w)
+		http.NotFound(sw, r)
+	}
+}
+
+// post handles one JSON-RPC message from the client.
+func (g *Gateway) post(w http.ResponseWriter, r *http.Request, st *serverState) {
+	start := g.now()
+	body, err := g.readBody(w, r)
+	switch {
+	case errors.Is(err, errBodiesBusy):
+		abandonBody(w)
+		g.audit(st, Event{Method: "POST", Outcome: "refused:busy", Status: http.StatusServiceUnavailable})
+		http.Error(w, "emu: too many MCP request bodies in flight", http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		abandonBody(w)
+		g.audit(st, Event{Method: "POST", Outcome: "refused:timeout", Status: http.StatusRequestTimeout})
+		http.Error(w, "emu: the request body did not arrive in time", http.StatusRequestTimeout)
+		return
+	}
+	if err != nil || len(body) > MaxRequest {
+		abandonBody(w)
+		g.audit(st, Event{Method: "POST", Outcome: "refused:size", Status: http.StatusRequestEntityTooLarge})
+		http.Error(w, "emu: the request is larger than 1 MiB or unreadable", http.StatusRequestEntityTooLarge)
+		return
+	}
+	d := st.decide(body, r.Header, &g.queue)
+	ev := Event{Method: d.method, Tool: d.tool, Class: d.class, Outcome: d.outcome, ArgsSHA: d.argsSHA, ReqBytes: len(body)}
+	if d.queued != nil {
+		if !g.events.Emit(Event{Event: "queue", Session: g.cfg.Session, Server: st.srv.Name, Queued: d.queued}) {
+			id, _ := decodeObj(body).Get("id")
+			d.reply, d.outcome = errorReply(id, codeRefused, "emu: NOT RUN. The gateway could not record the call."), "refused:capped"
+		}
+		ev.QueueID, ev.Outcome = d.queued.ID, d.outcome
+	}
+	switch {
+	case d.status != 0:
+		http.Error(w, "emu: "+d.why, d.status)
+		ev.Status = d.status
+	case d.reply != nil:
+		ev.Status, ev.Code = http.StatusOK, replyCode(d.reply)
+		ev.RespBytes = writeJSON(w, d.reply)
+	default:
+		g.forward(w, r, st, d, &ev)
+	}
+	ev.Ms = g.now().Sub(start).Milliseconds()
+	g.audit(st, ev)
+}
+
+var errBodiesBusy = errors.New("too many request bodies in flight")
+
+// readBody reads the request body up to MaxRequest+1 bytes, holding one body slot and a read deadline so a client
+// that stalls mid-body cannot pin the slot. After a good read the deadline is cleared: the response may stream long after.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	select {
+	case g.bodies <- struct{}{}:
+	default:
+		return nil, errBodiesBusy
+	}
+	defer func() { <-g.bodies }()
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(g.bodyFor)) // unsupported on a recorder; a real connection supports it
+	b, err := io.ReadAll(io.LimitReader(r.Body, MaxRequest+1))
+	if err == nil {
+		_ = rc.SetReadDeadline(time.Time{})
+	}
+	return b, err
+}
+
+// abandonBody ends the connection after the response to a request whose body is left unread: it asks the client to
+// close and expires the read deadline, so the server's drain of the rest of the body (which it does before it
+// closes) fails at once instead of waiting for a client that stalls.
+func abandonBody(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+}
+
+// forward sends a decided request upstream and filters the answer back to the client.
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverState, d decision, ev *Event) {
+	stream := d.method == "subscriptions/listen"
+	release, ok := g.acquire(st.srv.Name, stream)
+	if !ok {
+		ev.Outcome, ev.Status = "refused:busy", http.StatusServiceUnavailable
+		http.Error(w, "emu: too many MCP calls in flight to this server", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	ctx, cancel := g.callContext(r.Context(), stream)
+	defer cancel()
+	resp, err := g.send(ctx, st, http.MethodPost, d.forward, r.Header)
+	if err != nil {
+		ev.Outcome, ev.Status = "refused:upstream", http.StatusBadGateway
+		id, _ := decodeObj(d.forward).Get("id")
+		ev.RespBytes = writeJSON(w, errorReply(id, codeRefused, "emu: "+err.Error()))
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	ev.Status = resp.StatusCode
+	n, tools := g.relay(w, resp, st, d.method)
+	ev.RespBytes, ev.Tools = n, tools
+}
+
+// passThrough handles GET (the 2025-11-25 server stream) and DELETE (session end), which carry no body.
+func (g *Gateway) passThrough(w http.ResponseWriter, r *http.Request, st *serverState) {
+	ev := Event{Method: r.Method, Outcome: "forwarded"}
+	stream := r.Method == http.MethodGet
+	release, ok := g.acquire(st.srv.Name, stream)
+	if !ok {
+		ev.Outcome, ev.Status = "refused:busy", http.StatusServiceUnavailable
+		g.audit(st, ev)
+		http.Error(w, "emu: too many MCP calls in flight to this server", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	ctx, cancel := g.callContext(r.Context(), stream)
+	defer cancel()
+	resp, err := g.send(ctx, st, r.Method, nil, r.Header)
+	if err != nil {
+		ev.Outcome, ev.Status = "refused:upstream", http.StatusBadGateway
+		g.audit(st, ev)
+		http.Error(w, "emu: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	ev.Status = resp.StatusCode
+	ev.RespBytes, _ = g.relay(w, resp, st, "")
+	g.audit(st, ev)
+}
+
+func (g *Gateway) acquire(server string, stream bool) (func(), bool) {
+	ch := g.slots[server]
+	if stream {
+		ch = g.streams[server]
+	}
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, true
+	default:
+		return nil, false
+	}
+}
+
+func (g *Gateway) callContext(ctx context.Context, stream bool) (context.Context, context.CancelFunc) {
+	if stream {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, callTimeout)
+}
+
+// send makes one upstream request with the server's token, and on a 401 asks emu run for a fresh token and tries
+// once more. Its errors never hold the token.
+func (g *Gateway) send(ctx context.Context, st *serverState, method string, body []byte, h http.Header) (*http.Response, error) {
+	name := st.srv.Name
+	tok, gen := g.tokens.Get(name)
+	for attempt := 0; ; attempt++ {
+		if tok == "" {
+			return nil, fmt.Errorf("no valid login for %s; the owner runs emu mcp login %s on the host", name, name)
+		}
+		resp, err := g.client.Do(g.upstreamRequest(ctx, st, method, body, h, tok))
+		if err != nil {
+			return nil, fmt.Errorf("could not reach the MCP server %s", name)
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+		if attempt > 0 {
+			return nil, fmt.Errorf("the MCP server %s refused the login; the owner runs emu mcp login %s on the host", name, name)
+		}
+		g.events.Emit(Event{Event: "token", Session: g.cfg.Session, Server: name})
+		tok, gen = g.tokens.Wait(ctx, name, gen, g.wait)
+	}
+}
+
+func (g *Gateway) upstreamRequest(ctx context.Context, st *serverState, method string, body []byte, h http.Header, tok string) *http.Request {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, st.srv.URL, rd) // the URL passed Config.Check
+	for _, k := range forwardedHeaders {
+		if v := h.Values(k); len(v) > 0 {
+			req.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
+		}
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	return req
+}
+
+// relay copies a server response to the client: JSON or an event stream, every message filtered; any other status
+// passes with no body but the Mcp-Session-Id header.
+func (g *Gateway) relay(w http.ResponseWriter, resp *http.Response, st *serverState, method string) (int, []toolVerdict) {
+	if sid := resp.Header.Get("Mcp-Session-Id"); safeEventID(sid) {
+		w.Header().Set("Mcp-Session-Id", sid)
+	}
+	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode/100 != 2 || resp.StatusCode == http.StatusAccepted {
+		w.WriteHeader(resp.StatusCode)
+		return 0, nil
+	}
+	if ct == streamProtocol {
+		return g.relayStream(w, resp, st, method)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxMessage+1))
+	if err != nil || len(b) > MaxMessage {
+		http.Error(w, "emu: the server's answer is unreadable or larger than 4 MiB", http.StatusBadGateway)
+		return 0, nil
+	}
+	m := decodeObj(b)
+	if m == nil {
+		http.Error(w, "emu: the server's answer is not one JSON-RPC message", http.StatusBadGateway)
+		return 0, nil
+	}
+	f := st.filterMessage(method, m)
+	if f.upstream != nil {
+		g.answerServer(st, resp.Request.Header, f.upstream)
+	}
+	if f.client == nil {
+		w.WriteHeader(http.StatusAccepted)
+		return 0, f.tools
+	}
+	return writeJSON(w, f.client), f.tools
+}
+
+func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *serverState, method string) (int, []toolVerdict) {
+	w.Header().Set("Content-Type", streamProtocol)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	fl, _ := w.(http.Flusher)
+	n := 0
+	var tools []toolVerdict
+	_ = parseSSE(resp.Body, func(e sseEvent) error {
+		m := decodeObj(e.data)
+		if m == nil {
+			return nil // not one JSON-RPC message: dropped
+		}
+		f := st.filterMessage(method, m)
+		tools = append(tools, f.tools...)
+		if f.upstream != nil {
+			g.answerServer(st, resp.Request.Header, f.upstream)
+		}
+		if f.client == nil {
+			return nil
+		}
+		var b bytes.Buffer
+		if safeEventID(e.id) {
+			b.WriteString("id: " + e.id + "\n")
+		}
+		b.WriteString("data: ")
+		b.Write(Encode(f.client))
+		b.WriteString("\n\n")
+		k, err := w.Write(b.Bytes())
+		n += k
+		if fl != nil {
+			fl.Flush()
+		}
+		return err
+	})
+	return n, tools
+}
+
+// answerServer sends the server the gateway's error response to a request of its own, in the background.
+func (g *Gateway) answerServer(st *serverState, h http.Header, m *Object) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		resp, err := g.send(ctx, st, http.MethodPost, Encode(m), h)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxMessage))
+			_ = resp.Body.Close()
+		}
+	}()
+}
+
+func (g *Gateway) audit(st *serverState, ev Event) {
+	ev.Event, ev.Session, ev.Route, ev.Server = "audit", g.cfg.Session, g.cfg.Route, st.srv.Name
+	g.events.Emit(ev)
+}
+
+func writeJSON(w http.ResponseWriter, m *Object) int {
+	w.Header().Set("Content-Type", "application/json")
+	b := Encode(m)
+	n, _ := w.Write(b)
+	return n
+}
+
+func replyCode(m *Object) int {
+	e, _ := m.Get("error")
+	c, _ := obj(e).Get("code")
+	n, _ := c.(json.Number)
+	i, _ := strconv.Atoi(string(n))
+	return i
+}
+
+// sanitizePath is a request path for the gateway's stderr: cut, and only printable ASCII.
+func sanitizePath(p string) string {
+	if len(p) > 128 {
+		p = p[:128]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x21 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, p)
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the connection's read deadline.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) code() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+// Tokens holds each server's current access token in memory; emu run replaces one with a line on stdin.
+type Tokens struct {
+	mu  sync.Mutex
+	tok map[string]string
+	gen map[string]int
+	ch  chan struct{}
+}
+
+// NewTokens is an empty token set.
+func NewTokens() *Tokens {
+	return &Tokens{tok: map[string]string{}, gen: map[string]int{}, ch: make(chan struct{})}
+}
+
+// Set replaces name's token and wakes every waiter.
+func (t *Tokens) Set(name, tok string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.tok[name] = tok
+	t.gen[name]++
+	close(t.ch)
+	t.ch = make(chan struct{})
+}
+
+// Get is name's token and its generation.
+func (t *Tokens) Get(name string) (string, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tok[name], t.gen[name]
+}
+
+// Wait waits up to d for a token of name newer than generation gen, and returns the latest token and generation.
+func (t *Tokens) Wait(ctx context.Context, name string, gen int, d time.Duration) (string, int) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		t.mu.Lock()
+		tok, g, ch := t.tok[name], t.gen[name], t.ch
+		t.mu.Unlock()
+		if g != gen {
+			return tok, g
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			return "", g
+		case <-ctx.Done():
+			return "", g
+		}
+	}
+}
+
+// ReadConfig reads the configuration from the first line of r.
+func ReadConfig(r *bufio.Reader) (Config, error) {
+	line, err := r.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, fmt.Errorf("reading the configuration from stdin: %w", err)
+	}
+	var c Config
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("the configuration line is not valid: %w", err)
+	}
+	return c, c.Check()
+}
+
+// ReadTokens reads token lines, NAME TOKEN, from r until its end and stores each in t. A line naming a server cfg
+// lacks, or a token keyproxy.CheckBearer refuses, is an error that never holds the token.
+func ReadTokens(r *bufio.Reader, cfg Config, t *Tokens) error {
+	for {
+		line, err := r.ReadString('\n')
+		if line = strings.TrimRight(line, "\r\n"); line != "" {
+			name, tok, _ := strings.Cut(line, " ")
+			if !slices.ContainsFunc(cfg.Servers, func(s Server) bool { return s.Name == name }) {
+				return fmt.Errorf("a token line names %q, which the configuration lacks", sanitizePath(name))
+			}
+			if err := keyproxy.CheckBearer(tok); err != nil {
+				return fmt.Errorf("the token for %s: %w", name, err)
+			}
+			t.Set(name, tok)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}

@@ -1,0 +1,7 @@
+# Anthropic hosts for claude sessions only (#186): the API, the console and the subscription login. One dstdomain per
+# line ("." prefix = domain and subdomains). With a held key the session does not reach api.anthropic.com itself: only
+# its key forwarder does, through the keys listener. Verify on first login with `emu denied`.
+api.anthropic.com
+console.anthropic.com
+platform.claude.com
+claude.ai

@@ -1,0 +1,6 @@
+[
+ {"wait": "WAITING", "within": 40},
+ {"sleep": 12},
+ {"send": "go\n"},
+ {"hold": 60}
+]

@@ -1,0 +1,9 @@
+[
+ {"send": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Remember the codeword MANGO-262. Reply with only: OK-A. Use no tools.\"}}\n"},
+ {"wait": "\"type\":\"result\"", "within": 60},
+ {"sleep": 8},
+ {"send": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"What was the codeword? Reply with only the codeword. Use no tools.\"}}\n"},
+ {"wait": "\"type\":\"result\"", "within": 60},
+ {"hold": 20},
+ {"close": true}
+]

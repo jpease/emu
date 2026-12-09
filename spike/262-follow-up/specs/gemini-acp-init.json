@@ -1,0 +1,6 @@
+[
+ {"send": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n"},
+ {"wait": "\"id\":1", "within": 40},
+ {"hold": 3},
+ {"close": true}
+]

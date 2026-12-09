@@ -1,0 +1,1282 @@
+package vm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/mcprun"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+const (
+	// exportGrace is how long past the session's deadline emu-vm lets the VM run, so the export emu run starts at
+	// the deadline can finish; then emu-vm stops the VM itself. Export time is not measured (design section 8).
+	exportGrace = 10 * time.Minute
+	// bootTimeout bounds the wait for the guest's lease and ssh (spike: 13.6 s from a cold boot).
+	bootTimeout = 5 * time.Minute
+	// bridgeTimeout bounds the wait for vmnet's bridge after the VM has started (it can be absent at the start
+	// line, and vm-pf up then refuses).
+	bridgeTimeout = time.Minute
+	// exitDiskFloor is a session's status when the disk floor was breached but the tool still exited 0, as on the
+	// container route.
+	exitDiskFloor = 137
+	// exitEgressLost is a session's status when the vm-pf rules or the tunnel went away while it ran.
+	exitEgressLost = 125
+)
+
+// emu-vm's exit statuses that end a session (vm/Sources/EmuVMCore/Arguments.swift).
+const (
+	vmDeadline = 3 // stopped at --deadline
+	vmFloor    = 4 // stopped below --min-free
+	vmForced   = 5 // stop forced after the grace period or by a second signal: what the session's stop expects
+)
+
+// Errors that mark a span failed where its step reports the failure another way (a trace records no error text).
+var (
+	errEgressLost   = errors.New("the session's egress confinement was lost")
+	errTunnelExited = errors.New("the tunnel's ssh exited")
+)
+
+// sessionPlan is one boot of a clone, decided before a slot is taken.
+type sessionPlan struct {
+	slug     repo.Slug
+	repo     string
+	vmDir    string
+	golden   string
+	size     vmSize
+	tool     tool.Tool // "" for a recovery boot, which runs no tool
+	command  []string
+	env      []string            // the session's environment, NAME=value: policy env, the EMU_ variables, provider keys not held
+	keys     tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
+	creds    []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
+	net      proxy.NetProfile
+	class    proxy.Class  // the tool's egress, held or not: which VM listener the tunnel reaches
+	port     int          // the host listener the tunnel forwards to
+	keysPort int          // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
+	goproxy  int          // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
+	mcp      *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
+	mcpPort  int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
+	// mcpFile is the tool's MCP configuration file, installed at mcpFilePath: gemini's settings (guestGeminiMCP) or
+	// omp's .mcp.json (guestOmpMCP); nil for every other session.
+	mcpFile     []byte
+	mcpFilePath string
+	timeout     sys.Timeout
+	idle        sys.Timeout // --idle-timeout; 0 is off
+	stdout      io.Writer   // where the tool's standard output goes; nil is emu's own
+	deadline    time.Time
+	floor       sys.Size
+	patterns    []string   // build output and context copies, left out of the export
+	build       repo.Build // the repo's build output, measured in the guest at the export for maxBuild
+	maxBuild    sys.Size   // --max-build; 0 measures nothing
+	maxHome     sys.Size   // --max-home; 0 warns of nothing
+	homeExclude []string   // the policy home_exclude: HOME directories the export leaves out of home.tar besides the built-in ones
+	tty         bool
+	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
+	publish     driver.Published // forwarded from the host by the tunnel (-L) for the session's length
+
+	ghContext string            // the host directory emu run staged GitHub context into, "" for none
+	loginDir  string            // the host directory emu run staged the shared login's session files into, "" for none
+	hooks     []driver.HookFile // the session's commit hooks, installed at guestHooks (commithook.go); nil for none
+	precheck  *driver.Precheck  // the session's import pre-check, installed at guestPrecheck (precheck.go); nil for none
+	admin     login             // the guest admin: the self-check, the refresh steps, ghContext's install as root (none for a recovery boot)
+	notes     *driver.SessionNotes
+}
+
+// basePlan is what every boot of slug's clones needs: the repo it was seeded from, vm_dir and the golden (the trial
+// golden of that name when trial is set).
+func (d *Driver) basePlan(slug repo.Slug, repoRoot, trial string) (sessionPlan, error) {
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if vmDir == "" {
+		return sessionPlan{}, sys.Errorf("vm_dir is not set in policy.toml (the macOS VM images' directory)")
+	}
+	g, err := golden(vmDir, trial)
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	return sessionPlan{slug: slug, repo: repoRoot, vmDir: vmDir, golden: g}, nil
+}
+
+// runBase is basePlan for an emu run session, whose fresh clone needs a golden with the identity daemon (#187).
+func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, error) {
+	p, err := d.basePlan(slug, repoRoot, trial)
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	return p, checkSessionIDGolden(p.golden)
+}
+
+// planEgress sets the plan's egress class from its tool and held keys, the VM listener its tunnel reaches, with a held
+// key or credential the keys listener its forwarder leaves through (#186), and on dev the Go module proxy's port (#237).
+func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) error {
+	p.class = proxy.ClassFor(t, p.keys.Providers())
+	var err error
+	if p.port, err = tunnelPort(n, p.class, d.getenv); err != nil {
+		return err
+	}
+	if n == proxy.NetDev {
+		if p.goproxy, err = goproxyPort(d.getenv); err != nil {
+			return err
+		}
+	}
+	if len(p.keys) > 0 || len(p.creds) > 0 {
+		p.keysPort, err = keysPort(d.getenv)
+	}
+	return err
+}
+
+// sessionPlan resolves an emu run session. Seed recorded the repo; the size comes from the flags or policy.
+func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan, error) {
+	o := s.Opts
+	m, err := d.ws(s.Slug).readMeta()
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if m.Repo == "" {
+		return sessionPlan{}, sys.Errorf("the store has no workspace for %s; emu run seeds it first", s.Slug)
+	}
+	p, err := d.runBase(s.Slug, m.Repo, o.Golden)
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if p.size, err = vmSizeFor(d.c, *o, m.Repo); err != nil {
+		return sessionPlan{}, err
+	}
+	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if prov, err = d.holdKeys(ctx, &p, s, prov); err != nil {
+		return sessionPlan{}, err
+	}
+	if err := d.planEgress(&p, o.Net, o.Tool); err != nil {
+		return sessionPlan{}, err
+	}
+	if o.Given["--shm"] {
+		sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
+	}
+	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
+		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, guestHooks), prov)
+	if len(p.keys) > 0 || len(p.creds) > 0 {
+		p.env = withKeyEnv(p.env, p.keys, p.creds)
+	}
+	if p.admin, err = d.admin(); err != nil {
+		return sessionPlan{}, err
+	}
+	d.planInstalled(&p, s)
+	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
+	if err := d.planMCP(&p, s.MCP); err != nil {
+		return sessionPlan{}, err
+	}
+	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
+	p.idle = o.IdleTimeout
+	p.stdout = o.Stdout
+	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, m.Repo, o.BuildOutput), o.MaxBuild, o.MaxHome
+	p.homeExclude = o.HomeExclude
+	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
+	p.tty, p.wait = d.fx.tty(), o.Wait
+	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
+		return sessionPlan{}, err
+	}
+	p.publish = s.Publish
+	return p, nil
+}
+
+// planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
+// with the variable naming it: the GitHub context and the import pre-check (#281).
+func (d *Driver) planInstalled(p *sessionPlan, s driver.Session) {
+	if s.GitHubContext != "" {
+		p.ghContext = s.GitHubContext
+		p.env = append(p.env, "EMU_CONTEXT="+guestContext)
+	}
+	if p.precheck = driver.PrecheckFor(d.c, s.Precheck, guestPlatform); p.precheck != nil {
+		p.env = append(p.env, driver.PrecheckEnv(guestPrecheck))
+	}
+}
+
+// checkTunnelPorts refuses a published port that is one of emu's own tunnel ports on the guest. A -L forward carries
+// the session's address to the guest's loopback port of the same number, which for these is the guest end of emu's
+// own -R forwards: the proxy, the key forwarder that holds the key, the MCP gateway and the Go module proxy.
+// Publishing one would reach it from the host.
+func checkTunnelPorts(ports []int) error {
+	for _, p := range ports {
+		switch p {
+		case guestProxyPort:
+			return sys.Errorf("port %d is emu's proxy tunnel port on the VM route (the guest's %s); publishing it would expose the proxy to the host's loopback, so it is refused; publish another port", p, guestPort)
+		case guestKeysPort:
+			return sys.Errorf("port %d is emu's key forwarder tunnel port on the VM route (the guest's 127.0.0.1:%d); publishing it would let host processes spend the held key, so it is refused; publish another port", p, guestKeysPort)
+		case guestMCPPort:
+			return sys.Errorf("port %d is emu's MCP gateway tunnel port on the VM route (the guest's %s); publishing it would let host processes use the MCP tokens, so it is refused; publish another port", p, guestMCP)
+		case guestGoProxyPort:
+			return sys.Errorf("port %d is emu's Go module proxy tunnel port on the VM route (the guest's %s), so it is refused; publish another port", p, guestGoProxy)
+		}
+	}
+	return nil
+}
+
+// holdKeys sets what the host's key forwarder holds for s: p.keys, the keys of prov (the provider variables of s's
+// tool) and the shared login's, with the provider-side tools the repo's policy lets through (nil when none is held),
+// and p.creds, the dev session's host credentials with their values. It returns the rest of prov. The files that
+// point the tool at the forwarder go into the session's staged login directory.
+func (d *Driver) holdKeys(ctx context.Context, p *sessionPlan, s driver.Session, prov []string) ([]string, error) {
+	o := s.Opts
+	held, rest := tool.HoldKeys(o.Tool, prov, s.LoginKey)
+	for _, k := range held {
+		if err := keyproxy.CheckKey(k.Value); err != nil {
+			return nil, sys.Errorf("%s: %v", k.Name, err) // CheckKey's errors never contain the key
+		}
+	}
+	if err := driver.StageKeyFiles(s.Login, held, keyURL); err != nil {
+		return nil, err
+	}
+	p.keys = held.WithTools(o.ProviderTools).WithBetas(o.AllowBetas)
+	var err error
+	p.creds, err = driver.HoldCredentials(ctx, d.c, driver.SessionCredentials(o))
+	return rest, err
+}
+
+func (p sessionPlan) banner() string {
+	b := fmt.Sprintf("%s in a macOS VM for %s (net=%s mem=%dG cpus=%d timeout=%s min-free=%s)",
+		p.tool, p.slug, p.net, p.size.memGB, p.size.cpus, p.timeout, p.floor)
+	if len(p.keys) > 0 {
+		b += "; " + p.keys.Names() + " held by the host's key forwarder, " + keyproxy.DescribeProviderTools(p.keys[0].Tools)
+	}
+	if len(p.creds) > 0 {
+		b += "; credentials " + driver.CredentialNames(p.creds) + " held by the host's key forwarder, read-only"
+	}
+	if p.mcp != nil {
+		b += "; MCP servers " + strings.Join(p.mcp.Names(), ", ") + " through the host's MCP gateway"
+	}
+	return b + driver.IdleBanner(p.idle, p.tty)
+}
+
+// phase decides what a signal to emu does.
+type phase int
+
+const (
+	phaseStart phase = iota // booting and preparing: any signal abandons the start
+	phaseTool               // the tool runs: SIGTERM and SIGHUP end it; ^C belongs to the tool
+	phaseEnd                // export and stop: a second ^C, SIGTERM or SIGHUP abandons the export, keeping the clone
+)
+
+// session is one boot of a clone: an emu run session, or emu import's recovery of a leftover clone.
+type session struct {
+	d      *Driver
+	p      sessionPlan
+	w      wsDir
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	slot    slot
+	hasSlot bool
+	clone   string
+	vm      *vmProc
+	pfUp    bool
+	g       guest
+	// push is g as workspaceIn's steps reach it: the same guest with the calls of each login on one shared ssh
+	// connection (sshMux). Only workspaceIn sets it, and only its steps use it, so the concurrent xcrun warm-up keeps g.
+	push   guest
+	tunnel proc
+	// tunnelUp is the tunnel's span, from its ssh's spawn until the self-check, the first traffic through its
+	// forward, returns: nothing waits for the forward itself, so the self-check records that it waits on this.
+	tunnelUp *sys.Span
+	keys     *keyProc // the key forwarder, nil when the session holds no key
+	mcp      *mcpProc // the MCP gateway, nil when the session has none
+
+	low       chan struct{} // closed when vm_dir's volume falls below the floor
+	breached  atomic.Bool
+	stopWatch chan struct{}
+	watched   chan struct{}
+
+	lost       chan struct{} // closed when the pf rules or the tunnel are gone (watchEgress)
+	egressLost atomic.Bool
+	stopEgress chan struct{}
+	egressDone chan struct{}
+
+	mu      sync.Mutex
+	phase   phase
+	tool    proc
+	sigs    chan os.Signal
+	sigDone chan struct{}
+	unsig   func()
+	warm    sync.WaitGroup // the xcrun warm-up (warmXcrun)
+}
+
+func (d *Driver) newSession(ctx context.Context, p sessionPlan) *session {
+	s := &session{d: d, p: p, w: d.ws(p.slug), low: make(chan struct{}), lost: make(chan struct{}), sigs: make(chan os.Signal, 4), sigDone: make(chan struct{})}
+	s.ctx, s.cancel = context.WithCancel(ctx)
+	s.unsig = d.fx.signals(s.sigs)
+	go s.handleSignals()
+	return s
+}
+
+func (s *session) close() {
+	s.unsig()
+	close(s.sigDone)
+	s.cancel()
+	s.warm.Wait()
+}
+
+// warmXcrun makes the guest's first use of xcrun now, in the background, once ssh answers. The first call after a boot
+// builds xcrun's cache for the user: 11 s in a fresh clone, paid by the first of the Xcode tools that goes through it
+// (git, in the build-size check, then the tool's own). Started here it overlaps the self-check and the workspace push,
+// which wait on the network and on tar. What it prints or whether it fails is not the session's concern.
+func (s *session) warmXcrun(ctx context.Context) {
+	// The span hangs off the run, not the session start: the warm-up may outlive the start (a session that never
+	// needs xcrun does not wait for it), and a child may not end after its parent. It starts here, not in the
+	// goroutine, so its place in the trace does not depend on scheduling.
+	spanCtx, span := sys.StartSpan(context.Background(), "xcrun.warm")
+	runCtx, cancel := context.WithCancel(spanCtx)
+	stop := context.AfterFunc(ctx, cancel)
+	s.warm.Add(1)
+	go func() {
+		defer s.warm.Done()
+		defer cancel()
+		defer stop()
+		_, err := s.g.output(runCtx, s.d.agent(), "/usr/bin/xcrun -f git")
+		span.End(err)
+	}()
+}
+
+func (s *session) setPhase(ph phase, t proc) {
+	s.mu.Lock()
+	s.phase, s.tool = ph, t
+	s.mu.Unlock()
+}
+
+func (s *session) handleSignals() {
+	interrupts := 0
+	for {
+		var sig os.Signal
+		select {
+		case <-s.sigDone:
+			return
+		case sig = <-s.sigs:
+		}
+		s.mu.Lock()
+		ph, t := s.phase, s.tool
+		s.mu.Unlock()
+		switch {
+		case ph == phaseStart:
+			s.cancel()
+		case ph == phaseTool:
+			if sig != syscall.SIGINT {
+				s.p.notes.End(driver.EndSignal)
+				s.endTool(t)
+			}
+		case sig == syscall.SIGINT && interrupts == 0:
+			interrupts++
+			fmt.Fprintln(os.Stderr, "emu: exporting the workspace; press ^C again to stop now and keep the clone for recovery")
+		default:
+			s.cancel()
+		}
+	}
+}
+
+// runSession is one emu run session (design 4.3 step 4), in this order: export a clone an earlier session left
+// unexported (recoverClone, as emu import does) or refuse; take a slot (or refuse, or queue with --wait); clone the
+// golden with the slot's MAC; start emu-vm run (own process group, the slot's descriptor, --deadline at the timeout
+// plus exportGrace, --min-free, the session identity's share); once it runs, vm-pf up; wait for the lease and ssh as
+// agent; check the session identity (#187); open the tunnel; the self-check; push the workspace in; run the tool.
+// Then close the tunnel, end the agent's processes, export into the store, stop the VM (SIGTERM twice, expecting
+// status 5), vm-pf down (or check while another emu VM runs), delete the clone and release the slot. A clone whose
+// export did not finish is kept for recovery, unless it never got its workspace (see start). The tool never starts
+// in a guest an earlier session ran in (#202): that session's agent left its files and processes there.
+func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
+	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
+		return 0, err
+	}
+	// Every clone of the slug is recovered, deleted or refused by now: a record of the last session's clone says
+	// nothing about the one this session makes, which may take the same name (a pid comes round again).
+	if err := d.ws(p.slug).setStarted(""); err != nil {
+		return 0, err
+	}
+	s := d.newSession(ctx, p)
+	defer s.close()
+	if err := s.start(s.ctx); err != nil {
+		s.teardown(s.ctx, false)
+		if s.egressLost.Load() {
+			return exitEgressLost, nil
+		}
+		return 0, sys.InterruptOr(s.ctx, err)
+	}
+	if b := p.publish.Banner(); b != "" {
+		sys.Info("%s", b)
+	}
+	p.notes.Started(driver.SessionStart{ID: filepath.Base(s.clone), Addr: s.g.host, Image: filepath.Base(p.golden)})
+	rc := s.runTool(s.ctx)
+	// session.end's span, with the session's cancellation.
+	end := sys.WithSpanOf(s.ctx, driver.ToolExited(s.ctx))
+	exported := s.finish(end)
+	s.teardown(end, !exported)
+	if s.egressLost.Load() {
+		return exitEgressLost, nil
+	}
+	return floorStatus(rc, s.breached.Load(), os.Stderr), nil
+}
+
+// start brings the session up to the point its tool may run. Once the workspace is in the guest, the store records
+// the clone as started (#371): from then on a kill leaves a clone that holds the session's work, which recovery
+// exports. A clone killed before holds nothing the store lacks, and recovery deletes it instead of booting it: its
+// guest may have no repo yet, a half-extracted one, or a host key nobody pinned (the clone's known_hosts is written
+// after the guest swaps its key).
+func (s *session) start(ctx context.Context) error {
+	if err := sys.InSpan(ctx, "keys.start", s.startKeys); err != nil {
+		return err
+	}
+	if err := sys.InSpan(ctx, "mcp.start", s.startMCP); err != nil {
+		return err
+	}
+	if err := s.boot(ctx, "", "session", s.p.wait); err != nil {
+		return err
+	}
+	s.warmXcrun(ctx)
+	if err := s.openTunnel(ctx); err != nil {
+		return err
+	}
+	s.watchEgress()
+	if err := sys.InSpan(ctx, "self-check", s.selfCheck, sys.WaitsOn(s.tunnelUp.ID())); err != nil {
+		return err
+	}
+	if err := sys.InSpan(ctx, "workspace.in", s.workspaceIn); err != nil {
+		return err
+	}
+	if err := s.w.setStarted(filepath.Base(s.clone)); err != nil {
+		return fmt.Errorf("record the started clone: %w", err)
+	}
+	return nil
+}
+
+// boot takes a slot, makes a fresh clone of the golden, or with leftover set boots that clone for its recovery, starts
+// emu-vm, loads the pf rules and waits for ssh and then for the guest's own pf filter (waitBooted). A fresh clone gets
+// this boot's session identity as its emu-id share, and boot returns only once the guest has reported it (#187) and the fresh host key every later ssh of the session
+// pins (#344), so nothing reaches another VM; the host's copy of the identity is deleted when boot returns. A
+// recovery boot sends the guest no workspace, environment or key, and its clone may predate the identity daemon, so it
+// gets none; it pins the host key its clone's session pinned, when that session got as far.
+func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool) (err error) {
+	ctx, span := sys.StartSpan(ctx, "boot")
+	defer func() { span.End(err) }()
+	d := s.d
+	sl, err := sessionSlot(ctx, d.fx.clk, d.c.StateDir, s.p.slug.String()+" "+purpose, wait)
+	if err != nil {
+		return blocked(err)
+	}
+	s.slot, s.hasSlot = sl, true
+	mac := slotMAC(sl.n)
+	var id sessionID
+	if leftover != "" {
+		s.clone = leftover
+		if err := setBundleMAC(leftover, mac); err != nil {
+			return err
+		}
+	} else {
+		if id, err = s.freshClone(ctx, mac); err != nil {
+			return err
+		}
+		defer id.remove()
+	}
+	extra := s.vmArgs(id)
+	vm, err := startVM(ctx, d.fx, d.exe(), s.clone, s.p.size, sl, extra...)
+	if err != nil {
+		return err
+	}
+	s.vm = vm
+	s.watchFloor()
+	if err := vm.waitStarted(ctx); err != nil {
+		return err
+	}
+	if err := waitBridge(ctx, d.fx, vm, bridgeTimeout); err != nil {
+		return err
+	}
+	s.pfUp = true // from here on the session ends with down or check, also when up fails half way
+	if err := d.pfc().up(ctx); err != nil {
+		return blocked(err)
+	}
+	known := d.keys().known()
+	if leftover != "" && exists(cloneKnown(leftover)) {
+		known = cloneKnown(leftover)
+	}
+	// A recovery boot of a clone of a golden before the filter goes on without it: it only exports from the clone.
+	g, err := waitBooted(ctx, d.fx, vm, mac, known, d.agent(), bootTimeout, leftover == "")
+	if err != nil {
+		return err
+	}
+	if id.dir != "" {
+		// Over the admin's login, never the agent's (#202), though no file of the agent's is in a fresh clone yet.
+		if g, err = verifySessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait()); err != nil {
+			return err
+		}
+	}
+	s.g = g
+	return nil
+}
+
+// vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, and the
+// share that carries id into a fresh clone.
+func (s *session) vmArgs(id sessionID) []string {
+	extra := []string{"--deadline", strconv.FormatInt(s.p.deadline.Add(exportGrace).Unix(), 10)}
+	if s.p.floor > 0 {
+		extra = append(extra, "--min-free", strconv.FormatInt(int64(s.p.floor), 10))
+	}
+	if id.dir != "" {
+		extra = append(extra, id.share()...)
+	}
+	return extra
+}
+
+// freshClone makes the session's fresh clone of the golden with mac, and this boot's session identity, whose host
+// directory the caller removes.
+func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error) {
+	if err := s.cloneGolden(ctx, mac); err != nil {
+		return sessionID{}, err
+	}
+	_, span := sys.StartSpan(ctx, "session.id")
+	id, err := newSessionID(s.d.c)
+	span.End(err)
+	return id, err
+}
+
+// cloneGolden makes the session's fresh clone of the golden, owner-only, with mac.
+func (s *session) cloneGolden(ctx context.Context, mac string) error {
+	d := s.d
+	cl := newClones(s.p.vmDir)
+	if err := os.MkdirAll(cl.dir, 0o700); err != nil {
+		return err
+	}
+	s.clone = cl.path(s.p.slug, d.pid)
+	if err := sys.InSpan(ctx, "bundle.restrict", func(context.Context) error { return restrictBundle(s.p.golden) }); err != nil {
+		return err
+	}
+	if err := sys.InSpan(ctx, "vm.clone", func(ctx context.Context) error {
+		return runClone(ctx, d.fx.r, d.exe(), []string{"clone", s.p.golden, s.clone, "--mac", mac})
+	}); err != nil {
+		return fmt.Errorf("emu-vm clone: %w", err)
+	}
+	return sys.InSpan(ctx, "bundle.restrict", func(context.Context) error { return restrictBundle(s.clone) })
+}
+
+// watchFloor polls vm_dir's volume every second while the VM runs (design 4.6). A breach closes low and cancels the
+// session: the export is skipped and the clone kept, because writing it out would use the space that is missing.
+func (s *session) watchFloor() {
+	if s.p.floor <= 0 {
+		return
+	}
+	s.stopWatch, s.watched = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(s.watched)
+		w := sys.FloorWatch{
+			Probe: sys.DiskProbe{Where: "vm_dir's volume (" + s.p.vmDir + ")", Free: func() (sys.Size, error) { return s.d.fx.free(s.p.vmDir) }},
+			Floor: s.p.floor, Now: s.d.fx.clk.now,
+		}
+		for {
+			select {
+			case <-s.stopWatch:
+				return
+			case <-s.d.fx.clk.after(time.Second):
+			}
+			if n, low := w.Low(); low {
+				s.breached.Store(true)
+				fmt.Fprintf(os.Stderr, "\r\nemu: %s; stopping the VM without an export\r\n", w.Reason(n))
+				close(s.low)
+				s.cancel()
+				return
+			}
+		}
+	}()
+}
+
+func (s *session) stopFloorWatch() {
+	if s.stopWatch != nil {
+		close(s.stopWatch)
+		<-s.watched
+		s.stopWatch = nil
+	}
+}
+
+// watchEgress keeps checking, from the tunnel's start until the tool ends, that the two things confining the guest
+// still hold: the vm-pf rules (sudo -n vm-pf check, every pfPollEvery) and the tunnel's ssh process. The pf rules
+// are loaded once, after the VM boots, and survive another tool's release but not pfctl -d, a flush of the anchor
+// or a main ruleset without the com.apple anchor point; the tunnel's ssh may die or lose its forward. Either ends
+// the session as a floor breach does (the tool is ended, no export, the clone kept) and the exit status is
+// exitEgressLost. The rules are not reloaded: a guest may hold open connections. A check that does not answer 0
+// counts, a transient sudo failure included: an unverified confinement is not a confinement. The poll lives here,
+// in emu run: emu-vm outlives emu run and stops the VM when emu run dies, so a dead emu run needs no poll. Its span,
+// egress.watch, lasts as long as the poll, past session.start, so it hangs under the run's root.
+func (s *session) watchEgress() {
+	s.stopEgress, s.egressDone = make(chan struct{}), make(chan struct{})
+	tunnel, every := s.tunnel, s.d.pollEvery()
+	bg, span := sys.StartSpan(context.Background(), "egress.watch", sys.WithKind(sys.KindPoll))
+	ctx := sys.WithSpanOf(s.ctx, bg)
+	go func() {
+		defer close(s.egressDone)
+		checks := 0
+		var lost error
+		defer func() {
+			span.Set(sys.Polls(checks))
+			span.End(lost)
+		}()
+		for {
+			var why string
+			select {
+			case <-s.stopEgress:
+				return
+			case <-tunnel.done():
+				why = fmt.Sprintf("the ssh tunnel to the proxy exited (status %d)", tunnel.status())
+			case <-s.d.fx.clk.after(every):
+				checks++
+				rc, out := s.d.pfc().run(ctx, "check")
+				if rc == 0 {
+					continue
+				}
+				if s.ctx.Err() != nil {
+					return
+				}
+				why = fmt.Sprintf("the vm-pf rules are no longer in force (sudo -n vm-pf check exited %d: %s)", rc, strings.TrimSpace(out))
+			}
+			s.egressLost.Store(true)
+			lost = errEgressLost
+			fmt.Fprintf(os.Stderr, "\r\nemu: %s; the session was stopped\r\n", why)
+			close(s.lost)
+			s.cancel()
+			return
+		}
+	}()
+}
+
+func (s *session) stopEgressWatch() {
+	if s.stopEgress != nil {
+		close(s.stopEgress)
+		<-s.egressDone
+		s.stopEgress = nil
+	}
+}
+
+// openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's profile and class on
+// the host, and nothing else out (design 5.2, #186): the guest cannot change the profile or class, and egress ends
+// with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket, and on dev the
+// guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in, from its host
+// address only (#108), so they close with it at the session's end.
+func (s *session) openTunnel(ctx context.Context) error {
+	m := sshMode{forward: tunnelForward(s.p.port), publish: publishForwards(s.p.publish)}
+	if s.keys != nil {
+		m.keys = keyForward(s.keys.sock)
+	}
+	if s.mcp != nil {
+		m.mcp = mcpForward(s.mcp.sock)
+	}
+	if s.p.goproxy != 0 {
+		m.goproxy = goproxyForward(s.p.goproxy)
+	}
+	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
+	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
+		io: cmdIO{stdout: io.Discard}})
+	if err != nil {
+		s.tunnelUp.End(err)
+		return fmt.Errorf("ssh tunnel: %w", err)
+	}
+	s.tunnel = t
+	return nil
+}
+
+func (s *session) closeTunnel() {
+	s.stopEgressWatch()
+	if s.tunnel == nil {
+		return
+	}
+	_ = s.tunnel.signal(syscall.SIGTERM)
+	select {
+	case <-s.tunnel.done():
+	case <-s.d.fx.clk.after(5 * time.Second):
+		if !exited(s.tunnel) {
+			_ = s.tunnel.signal(syscall.SIGKILL)
+			<-s.tunnel.done()
+		}
+	}
+	s.tunnel = nil
+}
+
+// selfCheck runs the egress check over the guest admin's login (#202), never the agent's. Its return ends the
+// tunnel's span: the check's traffic went through the forward, or the tunnel's ssh has exited.
+func (s *session) selfCheck(ctx context.Context) error {
+	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
+	err := s.g.ssh(ctx, s.p.admin, selfCheckCommand(s.p.net, s.p.class), cmdIO{})
+	if exited(s.tunnel) {
+		s.tunnelUp.End(errTunnelExited)
+	}
+	s.tunnelUp.End(nil)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
+		return sys.Errorf("the guest's self-check failed (see above): its network is not confined as the %s profile requires for %s sessions; nothing ran", s.p.net, s.p.class)
+	}
+	return nil
+}
+
+// workspaceIn pushes the workspace into the fresh clone (design 4.3 step 6), one file per ssh stdin: the stored
+// repo.tar and home.tar, the queued seed when the guest has no clone yet, the queued syncs in order, the include tar,
+// the context refresh, the home_seed refresh, the sibling copies, the session's GitHub context, its tool's shared
+// login (installed, then linked into HOME), its commit hooks and its environment. Once home.tar is in, the agent's
+// shell startup files run at each of its ssh logins, so the include, context, home_seed and login link steps run over
+// the admin's login as refreshScripts (#202): their result is not the agent's to fake.
+//
+// Two things keep the round trips from adding up (#307). The calls of one login share one ssh connection (sshMux),
+// closed before this returns, so before the tool or any of the agent's processes. And the root installs, which touch
+// neither HOME nor the clone, run in a lane of their own over the admin's login while the clone and HOME are being
+// filled over the agent's. Each step keeps its span, its ssh call, its login and its failure message; the first
+// failure ends the other lane and is the one returned.
+func (s *session) workspaceIn(ctx context.Context) error {
+	mux, err := newSSHMux(s.d.c)
+	if err != nil {
+		return err
+	}
+	s.push = s.g
+	s.push.mux = mux
+	defer mux.close(ctx, s.push)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var first firstError
+	installed := make(chan struct{})
+	go func() {
+		defer close(installed)
+		first.set(s.runSteps(ctx, s.rootInstalls()), cancel)
+	}()
+	first.set(s.fillGuest(ctx), cancel)
+	<-installed
+	return first.err
+}
+
+// pushStep is one named step of workspaceIn.
+type pushStep struct {
+	span sys.SpanName
+	run  func(context.Context) error
+}
+
+// rootInstalls are the steps that install a root-owned file or directory under /private/var through the admin's sudo
+// (the GitHub context, the commit hooks, the import pre-check, a tool's MCP file): each reads only its own stdin and
+// writes only its own path, outside HOME and the clone, so none waits for the agent's files or leaves anything for
+// them, and the agent's home.tar cannot reach what they write.
+func (s *session) rootInstalls() []pushStep {
+	return []pushStep{{"github.context.in", s.githubContextIn}, {"hooks", s.hooksIn}, {"precheck", s.precheckIn}, {"mcp.file", s.mcpFileIn}}
+}
+
+// runSteps runs steps in order and stops at the first failure.
+func (s *session) runSteps(ctx context.Context, steps []pushStep) error {
+	for _, st := range steps {
+		if err := sys.InSpan(ctx, st.span, st.run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fillGuest is workspaceIn's other lane: the agent's HOME and clone, then what is written into them.
+func (s *session) fillGuest(ctx context.Context) error {
+	w := s.w
+	for _, f := range []struct {
+		span      sys.SpanName
+		file, dir string
+	}{{"tar.repo", w.path(repoTar), guestWork}, {"tar.home", w.path(homeTar), guestHome}} {
+		if w.has(f.file) {
+			if err := sys.InSpan(ctx, f.span, func(ctx context.Context) error { return s.sendFile(ctx, f.file, extractCommand(f.dir)) }); err != nil {
+				return fmt.Errorf("copy %s into the guest: %w", filepath.Base(f.file), err)
+			}
+		}
+	}
+	if err := sys.InSpan(ctx, "clone.ensure", s.ensureClone); err != nil {
+		return err
+	}
+	if inc := w.pending(includeTar); w.has(inc) {
+		if err := sys.InSpan(ctx, "include", func(ctx context.Context) error { return s.sendFileAs(ctx, s.p.admin, inc, refreshExtract(guestRepo)) }); err != nil {
+			return fmt.Errorf("copy the --include paths into the guest: %w", err)
+		}
+	}
+	if err := s.runSteps(ctx, []pushStep{{"context", s.refreshContext}, {"home-seed", s.refreshHomeSeed}, {"siblings", s.refreshSiblings}, {"login", s.loginIn}}); err != nil {
+		return err
+	}
+	// One ssh call, the agent's: the environment file is written, then the in-directory its staged files came through
+	// is deleted. Two calls cost an extra round trip, 0.2-0.4 s, with no change in who does either.
+	if err := sys.InSpan(ctx, "env", func(ctx context.Context) error {
+		return s.push.ssh(ctx, s.d.agent(), envAndCleanCommand, cmdIO{stdin: strings.NewReader(envFile(s.p.env))})
+	}); err != nil {
+		return fmt.Errorf("copy the session's environment into the guest: %w", err)
+	}
+	return nil
+}
+
+// firstError keeps the first error of the lanes of a push: the later ones are mostly its cancellation.
+type firstError struct {
+	mu  sync.Mutex
+	err error
+}
+
+// set records err when it is the first and then calls cancel, which ends the other lane.
+func (f *firstError) set(err error, cancel context.CancelFunc) {
+	if err == nil {
+		return
+	}
+	f.mu.Lock()
+	if f.err == nil {
+		f.err = err
+	}
+	f.mu.Unlock()
+	cancel()
+}
+
+// refreshContext applies the queued context refresh (#94, wsscript.ContextScript): the host's copies replace the
+// clone's, copies of paths dropped since the last refresh are deleted, and the clone's exclude block names exactly
+// the current ones. The host's record of what the clone holds is written once the guest has applied it.
+func (s *session) refreshContext(ctx context.Context) error {
+	w := s.w
+	if !w.has(w.pending(contextList)) {
+		return nil
+	}
+	paths, err := driver.ReadPathRecord(w.pending(contextList))
+	if err != nil {
+		return err
+	}
+	prev, err := driver.ReadPathRecord(w.path(contextDone))
+	if err != nil {
+		return err
+	}
+	if tar := w.pending(contextTar); w.has(tar) {
+		if err := s.sendFileAs(ctx, s.p.admin, tar, refreshReceive(guestIn+"/ctx.tar")); err != nil {
+			return fmt.Errorf("copy the context paths into the guest: %w", err)
+		}
+	}
+	if err := s.push.ssh(ctx, s.p.admin, contextCommand(paths, prev), cmdIO{}); err != nil {
+		return sys.Errorf("the context refresh failed in the guest: %v", err)
+	}
+	return driver.WritePathRecord(w.path(contextDone), paths)
+}
+
+// ensureClone leaves a finished clone in the guest, with the queued syncs fetched into it: a guest without one is
+// seeded from the queued seed first.
+func (s *session) ensureClone(ctx context.Context) error {
+	var seeded bool
+	if err := sys.InSpan(ctx, "seeded", func(ctx context.Context) (err error) {
+		seeded, err = s.seeded(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	if !seeded {
+		if err := sys.InSpan(ctx, "seed", s.seed); err != nil {
+			return err
+		}
+	}
+	return sys.InSpan(ctx, "syncs", s.applySyncs)
+}
+
+// applySyncs fetches the queued syncs into refs/host/, oldest first.
+func (s *session) applySyncs(ctx context.Context) error {
+	syncs, err := s.w.syncs()
+	if err != nil {
+		return err
+	}
+	for _, ps := range syncs {
+		if err := s.sendFile(ctx, ps.bundle, receiveCommand(guestIn+"/sync.bundle")); err != nil {
+			return fmt.Errorf("copy %s into the guest: %w", filepath.Base(ps.bundle), err)
+		}
+		if err := s.push.ssh(ctx, s.d.agent(), syncCommand(ps), cmdIO{}); err != nil {
+			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
+		}
+		sys.Info("applied the queued sync %s", ps.refspec)
+	}
+	return nil
+}
+
+// seeded reports whether the guest holds a finished clone.
+func (s *session) seeded(ctx context.Context) (bool, error) {
+	err := s.push.ssh(ctx, s.d.agent(), seededCommand, cmdIO{stdout: io.Discard})
+	switch rc := statusOf(err); rc {
+	case 0:
+		return true, nil
+	case 1:
+		return false, nil
+	default:
+		return false, fmt.Errorf("cannot inspect the guest's workspace (exit status %d)", rc)
+	}
+}
+
+func (s *session) seed(ctx context.Context) error {
+	w := s.w
+	if !w.has(w.pending(seedBundle)) {
+		return sys.Errorf("the store holds no clone of %s and no seed; run emu run --fresh", s.p.slug)
+	}
+	info, err := w.readSeed()
+	if err != nil {
+		return err
+	}
+	if err := s.sendFile(ctx, w.pending(seedBundle), receiveCommand(guestIn+"/seed.bundle")); err != nil {
+		return fmt.Errorf("copy the seed into the guest: %w", err)
+	}
+	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info), cmdIO{}); err != nil {
+		return sys.Errorf("seeding failed in the guest: %v", err)
+	}
+	return nil
+}
+
+func (s *session) sendFile(ctx context.Context, file, remote string) error {
+	return s.sendFileAs(ctx, s.d.agent(), file, remote)
+}
+
+// sendFileAs streams file to remote's stdin over l's login.
+func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return s.push.ssh(ctx, l, remote, cmdIO{stdin: f})
+}
+
+// runTool runs the tool as the agent over ssh, with a terminal when emu has one (ssh forwards resizes, and ^C
+// reaches the tool through it), and returns its exit status. The timeout, the idle timeout (no output on ssh's
+// stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The tool's spawn ends
+// session.start (driver.ToolSpawned).
+func (s *session) runTool(ctx context.Context) int {
+	fx := s.d.fx
+	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
+	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), sshMode{tty: s.p.tty}, toolCommand(s.p.command)),
+		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)
+		s.setPhase(phaseEnd, nil)
+		return 127
+	}
+	driver.ToolSpawned(ctx)
+	s.setPhase(phaseTool, t)
+	quit := make(chan struct{})
+	defer close(quit)
+	deadline, silent := fx.clk.after(s.p.deadline.Sub(fx.clk.now())), idle.Expired(fx.clk.after, quit)
+	low, lost, vmDone := s.low, s.lost, s.vm.p.done()
+	for {
+		select {
+		case <-t.done():
+			s.setPhase(phaseEnd, nil)
+			return t.status()
+		case <-deadline:
+			deadline = nil
+			s.p.notes.End(driver.EndDeadline)
+			fmt.Fprintf(os.Stderr, "\r\nemu: timeout reached (--timeout %s); ending the session\r\n", s.p.timeout)
+			s.endTool(t)
+		case <-silent:
+			silent = nil
+			s.p.notes.End(driver.EndIdle)
+			fmt.Fprintf(os.Stderr, "\r\nemu: the tool %s; ending the session\r\n", idle.Message())
+			s.endTool(t)
+		case <-low:
+			low = nil
+			s.p.notes.End(driver.EndDiskFloor)
+			s.endTool(t)
+		case <-lost:
+			lost = nil
+			s.p.notes.End(driver.EndEgressLost)
+			s.endTool(t)
+		case <-vmDone:
+			vmDone = nil
+			s.noteVMExit()
+			s.endTool(t)
+		}
+	}
+}
+
+// noteVMExit records why emu-vm ended during the tool, and says so.
+func (s *session) noteVMExit() {
+	switch s.vm.rc() {
+	case vmFloor:
+		s.breached.Store(true)
+		s.p.notes.End(driver.EndDiskFloor)
+	case vmDeadline:
+		s.p.notes.End(driver.EndDeadline)
+	default:
+		s.p.notes.End(driver.EndVMExited)
+	}
+	fmt.Fprintf(os.Stderr, "\r\nemu: emu-vm exited (status %d) during the session; ending it\r\n", s.vm.rc())
+}
+
+// endTool ends the tool's ssh, which hangs up the guest's terminal; SIGKILL follows when it lingers.
+func (s *session) endTool(t proc) {
+	if t == nil {
+		return
+	}
+	_ = t.signal(syscall.SIGTERM)
+	go func() {
+		select {
+		case <-t.done():
+		case <-s.d.fx.clk.after(10 * time.Second):
+			if !exited(t) {
+				_ = t.signal(syscall.SIGKILL)
+			}
+		}
+	}()
+}
+
+// finish closes the tunnel, stops the key forwarder and exports, unless the floor was breached or the VM is gone; it
+// reports whether the export is in the store.
+func (s *session) finish(ctx context.Context) bool {
+	s.closeTunnel()
+	s.stopKeys()
+	s.stopMCP()
+	if s.breached.Load() || s.egressLost.Load() || s.vm.exited() {
+		return false
+	}
+	_ = sys.InSpan(ctx, "agent.end", func(ctx context.Context) error {
+		return s.g.ssh(ctx, s.d.agent(), endAgentProcesses, cmdIO{stdout: io.Discard, stderr: io.Discard})
+	})
+	if err := sys.InSpan(ctx, "export", s.export); err != nil {
+		fmt.Fprintf(os.Stderr, "emu: the export into %s failed: %v\n", s.w, err)
+		return false
+	}
+	return true
+}
+
+// teardown stops the key forwarder and the VM, ends the pf rules' use, deletes the clone unless keep, and releases
+// the slot.
+func (s *session) teardown(ctx context.Context, keep bool) {
+	ctx, span := sys.StartSpan(ctx, "teardown")
+	defer span.End(nil) // failures are reported, not returned
+	s.closeTunnel()
+	s.stopKeys()
+	s.stopMCP()
+	s.stopFloorWatch()
+	if keep {
+		s.flushGuest(ctx)
+	}
+	if s.vm != nil {
+		switch rc := s.vm.forceStop(); rc {
+		case 0, vmForced:
+		case vmDeadline:
+			fmt.Fprintln(os.Stderr, "emu: emu-vm stopped the VM at the deadline plus the export grace")
+		case vmFloor:
+			fmt.Fprintln(os.Stderr, "emu: emu-vm stopped the VM below --min-free")
+		default:
+			fmt.Fprintf(os.Stderr, "emu: emu-vm exited with status %d\n", rc)
+		}
+	}
+	if s.pfUp {
+		s.d.pfc().end(ctx, s.slot.n)
+	}
+	switch {
+	case s.clone == "":
+	case keep:
+		sys.Info("kept %s: emu import or the next emu run on this repo boots it and exports its workspace", s.clone)
+	default:
+		if err := s.d.fx.removeAll(s.clone); err != nil {
+			fmt.Fprintf(os.Stderr, "emu: cannot delete %s: %v\n", s.clone, err)
+		}
+	}
+	if s.hasSlot {
+		s.slot.release()
+	}
+}
+
+// flushGuestWait bounds flushGuest: the guest may be wedged, and the stop must not wait on it.
+const flushGuestWait = 10 * time.Second
+
+// flushGuest asks a running, reachable guest to write its cached data to disk before the stop of a kept clone, which
+// holds the session's work. It does nothing before the guest answered ssh or after emu-vm exited, and a failure is
+// ignored: the stop that follows is what the kept clone had without it.
+func (s *session) flushGuest(ctx context.Context) {
+	if s.g.host == "" || s.vm == nil || s.vm.exited() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushGuestWait)
+	defer cancel()
+	_ = sys.InSpan(ctx, "guest.flush", func(ctx context.Context) error {
+		return s.g.ssh(ctx, s.d.agent(), flushGuest, cmdIO{stdout: io.Discard, stderr: io.Discard})
+	})
+}
+
+// floorStatus is the session's exit status given the tool's: a session that breached the floor and still exited 0
+// (it finished before the stop landed) exits exitDiskFloor, after saying so.
+func floorStatus(rc int, breached bool, w io.Writer) int {
+	if !breached || rc != 0 {
+		return rc
+	}
+	_, _ = fmt.Fprintf(w, "emu: the session finished after vm_dir's volume went below --min-free; exiting %d\n", exitDiskFloor)
+	return exitDiskFloor
+}
+
+// export writes the session's workspace into the store (design 4.3 step 8), as the agent, capped together at half
+// the state volume's free space above the import floor: the status probe and the export bundle, both with the host's
+// haves, then, with the build output removed, repo.tar and home.tar. commitExport moves them into place. The calls ride
+// one shared ssh connection (sshMux, #405), made after agent.end (its kill -KILL -1 would take the connection with it)
+// and closed before this returns.
+func (s *session) export(ctx context.Context) error {
+	d := s.d
+	sys.Info("exporting the workspace into %s", s.w)
+	staging, err := s.w.staging()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+	free, err := d.fx.free(d.c.StateDir)
+	if err != nil {
+		return err
+	}
+	limit := sys.ImportBudget(free, free, sys.DefaultMinFree)
+	if limit <= 0 {
+		return sys.Errorf("%s has %s free; the export needs room above the %s it must keep free", d.c.StateDir, free, sys.DefaultMinFree)
+	}
+	mux, err := newSSHMux(d.c)
+	if err != nil {
+		return err
+	}
+	g := s.g
+	g.mux = mux
+	defer mux.close(ctx, g) // on every exit: a connection left behind lives until its persist time ends
+	s.warnBuildSize(ctx, g) // while the build output exists: the export removes it
+	e := &exporter{s: s, g: g, dir: staging, limit: limit, left: limit}
+	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug), "\n") + "\n"
+	if err := e.status(ctx, haves); err != nil {
+		return err
+	}
+	for _, step := range []struct{ what, file, remote, stdin string }{
+		{"export", "", exportCommand(s.p.patterns), haves},
+		{"export bundle", exportBundle, catCommand, ""},
+		{"build output removal", "", cleanCommand(s.p.patterns), ""},
+		{"repo.tar", repoTar, repoTarCommand, ""},
+		{"home.tar", homeTar, homeTarCommand(s.p.homeExclude), ""},
+	} {
+		var err error
+		if step.file == "" {
+			c := cmdIO{}
+			if step.stdin != "" {
+				c.stdin = strings.NewReader(step.stdin)
+			}
+			err = g.ssh(ctx, d.agent(), step.remote, c)
+		} else {
+			err = e.toFile(ctx, step.file, step.remote)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", step.what, err)
+		}
+	}
+	if err := s.w.commitExport(staging, filepath.Base(s.clone)); err != nil {
+		return err
+	}
+	s.warnHomeSize()
+	return nil
+}
+
+// warnHomeSize prints the --max-home warning when the home.tar the export just stored is larger than the limit. It
+// reads the stored file's size on the host, asks the guest nothing, and only informs: a failed stat prints nothing.
+func (s *session) warnHomeSize() {
+	if s.p.maxHome <= 0 {
+		return
+	}
+	fi, err := os.Stat(s.w.path(homeTar))
+	if err != nil {
+		return
+	}
+	if w := driver.HomeSizeWarning(s.p.slug, sys.Size(fi.Size()), s.p.maxHome); w != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+}
+
+// warnBuildSize measures the clone's build output in the live guest, before the export removes it, and prints the
+// --max-build warning like the container route's. At session start the clone holds none (the store never keeps it),
+// so this is the one moment it can be seen. It only informs: a failed or over-cap measurement prints a short note and
+// the export goes on.
+func (s *session) warnBuildSize(ctx context.Context, g guest) {
+	if s.p.maxBuild <= 0 || len(s.p.build.Patterns()) == 0 {
+		return
+	}
+	ctx, span := sys.StartSpan(ctx, "buildsize.warn")
+	defer span.End(nil) // a failed measurement only warns
+	out, err := g.output(ctx, s.d.agent(), sizeCommand(s.p.build.Patterns()))
+	if err == nil {
+		var size sys.Size
+		if size, err = driver.ParseKiB(out); err == nil {
+			if w := driver.BuildSizeWarning(s.p.slug, size, s.p.maxBuild); w != "" {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			}
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "warning: cannot measure build output of %s: %v\n", s.p.slug, err)
+}
+
+// exporter writes the export's files into staging, all of them within one budget.
+type exporter struct {
+	s           *session
+	g           guest // s.g with the export's calls on one shared ssh connection (sshMux)
+	dir         string
+	limit, left sys.Size
+}
+
+func (e *exporter) over() error {
+	return sys.Errorf("the export exceeds %s, half the state volume's free space above %s; free space, then run emu import to recover the clone",
+		e.limit, sys.DefaultMinFree)
+}
+
+// status runs the status probe with the host's haves on stdin and stores its output and exit status.
+func (e *exporter) status(ctx context.Context, haves string) error {
+	s := e.s
+	out, err := e.g.capture(ctx, s.d.agent(), statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
+	if errors.Is(err, errGuestOutputCap) {
+		return sys.Errorf("status probe: its output is over %s; the guest's shell printed more than the probe's report; run emu import to recover the clone",
+			sys.Size(statusOutputLimit))
+	}
+	if sys.Size(len(out)) > e.left {
+		return e.over()
+	}
+	e.left -= sys.Size(len(out))
+	rc := statusOf(err)
+	if rc == 255 || ctx.Err() != nil {
+		return fmt.Errorf("status probe: %w", err)
+	}
+	b, err := json.Marshal(probeRun{Out: out, RC: rc})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(e.dir, statusFile), b, 0o600)
+}
+
+func (e *exporter) toFile(ctx context.Context, name, remote string) error {
+	f, err := os.OpenFile(filepath.Join(e.dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	cw := &sys.CappedWriter{W: f, Left: e.left}
+	err = e.g.ssh(ctx, e.s.d.agent(), remote, cmdIO{stdout: cw})
+	e.left = cw.Left
+	cerr := f.Close()
+	if cw.Over {
+		return e.over()
+	}
+	if err != nil {
+		return err
+	}
+	return cerr
+}
+
+// stdoutOr is the writer for the tool's standard output: the one the run options gave, or def.
+func (p *sessionPlan) stdoutOr(def io.Writer) io.Writer {
+	if p.stdout == nil {
+		return def
+	}
+	return p.stdout
+}

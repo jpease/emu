@@ -1,0 +1,243 @@
+package repo
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/jpease/emu/internal/sys"
+)
+
+// BranchName is a --branch value: a branch name git accepts under refs/heads/, so it can be spliced into a ref
+// without being read as an option, a revision expression or a refspec.
+type BranchName struct{ Name string }
+
+func (b BranchName) String() string { return b.Name }
+
+var (
+	// Rejected whole names, and rejected prefixes, suffixes and substrings of the whole name.
+	badNames      = []string{"", "@", "HEAD"}
+	badPrefixes   = []string{"-", "/"}
+	badSuffixes   = []string{"/", "."}
+	badSubstrings = []string{"..", "//", "@{"}
+	// Rejected per path component.
+	badPartPrefixes = []string{"."}
+	badPartSuffixes = []string{".lock"}
+)
+
+func anyOf(s string, set []string, match func(s, x string) bool) bool {
+	for _, x := range set {
+		if match(s, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func badRune(r rune) bool { return r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) }
+
+func badBranchPart(part string) bool {
+	return anyOf(part, badPartPrefixes, strings.HasPrefix) || anyOf(part, badPartSuffixes, strings.HasSuffix)
+}
+
+func validBranch(raw string) bool {
+	switch {
+	case anyOf(raw, badNames, func(s, x string) bool { return s == x }),
+		anyOf(raw, badPrefixes, strings.HasPrefix),
+		anyOf(raw, badSuffixes, strings.HasSuffix),
+		anyOf(raw, badSubstrings, strings.Contains),
+		strings.IndexFunc(raw, badRune) >= 0:
+		return false
+	}
+	return !slices.ContainsFunc(strings.Split(raw, "/"), badBranchPart)
+}
+
+// ParseBranchName applies git-check-ref-format(1) to a branch name, and also refuses HEAD and a leading '-'.
+func ParseBranchName(raw string) (BranchName, error) {
+	if !validBranch(raw) {
+		return BranchName{}, sys.Errorf("invalid branch name: %q", raw)
+	}
+	return BranchName{raw}, nil
+}
+
+// SeedSource is the ref a workspace is seeded from and synced with, and the optional base: the host's trunk
+// (policy key base), bundled alongside it and written in the clone as BaseRef only. The zero value is a detached HEAD
+// with no base.
+type SeedSource struct{ branch, base string }
+
+// chooseSeedSource picks the requested branch, else the branch HEAD is on; current is "" when HEAD is detached.
+func chooseSeedSource(requested *BranchName, current string) SeedSource {
+	if requested != nil {
+		return SeedSource{branch: requested.Name}
+	}
+	return SeedSource{branch: current}
+}
+
+// Branch is the branch to check out in the clone; empty when the source is a detached HEAD.
+func (s SeedSource) Branch() string { return s.branch }
+
+// BundleRef is the ref to bundle on the host.
+func (s SeedSource) BundleRef() string {
+	if s.branch == "" {
+		return "HEAD"
+	}
+	return "refs/heads/" + s.branch
+}
+
+// HostRef is where a sync stores the bundled ref in the workspace, apart from the branches the agent works on.
+func (s SeedSource) HostRef() string {
+	if s.branch == "" {
+		return "refs/host/HEAD"
+	}
+	return "refs/host/" + s.branch
+}
+
+// Refspec is the forced fetch of BundleRef into HostRef.
+func (s SeedSource) Refspec() string { return "+" + s.BundleRef() + ":" + s.HostRef() }
+
+// Base is the trunk branch bundled with the source; "" when the repo's policy sets no base.
+func (s SeedSource) Base() string { return s.base }
+
+// BaseRef is where the base lands in the clone: a remote-tracking ref with no remote configured, which export
+// (`git bundle --branches`) never carries and the status probe (`--branches HEAD`) never counts.
+func (s SeedSource) BaseRef() string { return BaseRefOf(s.base) }
+
+// BaseRefspec is the forced fetch of the host's base branch into BaseRef; "" without a base.
+func (s SeedSource) BaseRefspec() string { return BaseRefspecOf(s.base) }
+
+// BaseRefOf is where the policy base branch lands in a session's clone, and in a verify run's; "" for no base.
+func BaseRefOf(base string) string {
+	if base == "" {
+		return ""
+	}
+	return "refs/remotes/origin/" + base
+}
+
+// BaseRefspecOf is the forced fetch of the host's base branch into BaseRefOf(base); "" for no base.
+func BaseRefspecOf(base string) string {
+	if base == "" {
+		return ""
+	}
+	return "+refs/heads/" + base + ":" + BaseRefOf(base)
+}
+
+// WithBase adds base (the policy's base key) to s; nil leaves s without one. The branch must exist on the host.
+func (s SeedSource) WithBase(ctx context.Context, repo string, base *BranchName) (SeedSource, error) {
+	if base == nil {
+		return s, nil
+	}
+	if _, err := Git(ctx, repo, "rev-parse", "--verify", "-q", "refs/heads/"+base.Name+"^{commit}"); err != nil {
+		return SeedSource{}, sys.Errorf("policy base: %s has no branch %q", repo, base.Name)
+	}
+	s.base = base.Name
+	return s, nil
+}
+
+// ResolveSeedSource decides the source from the repo's HEAD and confirms that its commit exists.
+func ResolveSeedSource(ctx context.Context, repo string, requested *BranchName) (SeedSource, error) {
+	cur, _ := Git(ctx, repo, "symbolic-ref", "-q", "--short", "HEAD") // fails on a detached HEAD
+	src := chooseSeedSource(requested, strings.TrimSpace(cur))
+	if _, err := Git(ctx, repo, "rev-parse", "--verify", "-q", src.BundleRef()+"^{commit}"); err != nil {
+		if src.branch == "" {
+			return SeedSource{}, sys.Errorf("%s has no commits to seed from", repo)
+		}
+		return SeedSource{}, sys.Errorf("%s has no branch %q", repo, src.branch)
+	}
+	return src, nil
+}
+
+// MakeBundle writes src's history from repo to path: BundleRef, and the base branch when src has one.
+func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
+	refs := []string{src.BundleRef()}
+	if b := "refs/heads/" + src.base; src.base != "" && b != refs[0] {
+		refs = append(refs, b)
+	}
+	mk := sys.CmdContext(ctx, "git", append([]string{"-C", repo, "bundle", "create", path}, refs...)...)
+	mk.Stderr = os.Stderr
+	if sys.RunCmd(ctx, mk) != nil {
+		return sys.Errorf("git bundle failed")
+	}
+	return nil
+}
+
+// ParseSync parses [--branch NAME] [repo], flags in any position.
+func ParseSync(args []string) (SyncOptions, error) {
+	o := SyncOptions{RepoArg: "."}
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--branch":
+			if i+1 >= len(args) {
+				return SyncOptions{}, sys.UsageError{Msg: "--branch needs a value"}
+			}
+			i++
+			b, err := ParseBranchName(args[i])
+			if err != nil {
+				return SyncOptions{}, err
+			}
+			o.Branch = &b
+		case a == "-h" || a == "--help":
+			return SyncOptions{}, sys.UsageError{Help: true}
+		case strings.HasPrefix(a, "-"):
+			return SyncOptions{}, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) > 1 {
+		return SyncOptions{}, sys.UsageError{}
+	}
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+	}
+	return o, nil
+}
+
+// SyncOptions is the parsed emu sync command line.
+type SyncOptions struct {
+	RepoArg string
+	Branch  *BranchName // nil: the branch the host repo has checked out
+}
+
+// SeedLimits lists what a clone of src's bundle cannot carry: submodule contents (the bundle holds the gitlinks,
+// not the submodules' commits, and a session has no route to fetch them) and Git LFS objects (the files arrive as
+// pointer text, and the image has no git-lfs). It reads the committed tree, which is what is seeded. Each entry is
+// one line naming the cause.
+func SeedLimits(ctx context.Context, repo string, src SeedSource) []string {
+	var out []string
+	if tree, err := Git(ctx, repo, "ls-tree", "-r", src.BundleRef()); err == nil {
+		var links []string
+		for _, l := range strings.Split(tree, "\n") {
+			if meta, path, ok := strings.Cut(l, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+				links = append(links, path)
+			}
+		}
+		if len(links) > 0 {
+			out = append(out, "submodules are not seeded: "+strings.Join(links[:min(len(links), 3)], ", ")+
+				moreSuffix(len(links), 3)+" will be empty directories in the session")
+		}
+	}
+	// A failed grep means no match (exit 1) as often as an error; either way there is nothing to name.
+	if hits, err := Git(ctx, repo, "grep", "-l", "-E", `filter=lfs`, src.BundleRef(), "--", ":(glob)**/.gitattributes"); err == nil && strings.TrimSpace(hits) != "" {
+		first, _, _ := strings.Cut(strings.TrimSpace(hits), "\n")
+		out = append(out, "Git LFS files are not seeded: "+strings.TrimPrefix(first, src.BundleRef()+":")+
+			" has filter=lfs, so those files will be pointer text in the session")
+	}
+	return out
+}
+
+func moreSuffix(n, shown int) string {
+	if n <= shown {
+		return ""
+	}
+	return fmt.Sprintf(" and %d more", n-shown)
+}
+
+// NoteSeedLimits prints one note per SeedLimits entry.
+func NoteSeedLimits(ctx context.Context, repo string, src SeedSource) {
+	for _, l := range SeedLimits(ctx, repo, src) {
+		sys.Info("note: %s", l)
+	}
+}

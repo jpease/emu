@@ -1,0 +1,735 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// env is what the golden commands share, checked before anything boots: vm_dir, the VM size, emu-vm and the
+// host-side keys directory.
+type env struct {
+	c    *config.Config
+	fx   effects
+	img  images
+	keys keys
+	size vmSize
+	exe  string
+	want vmWant // vm_runtimes and vm_tools
+	// pfHelper is vm-pf as installed: a provisioning or doctor guest runs under its rules, as a session's does.
+	pfHelper string
+}
+
+func loadEnv(c *config.Config) (*env, error) {
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return nil, err
+	}
+	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
+		return nil, sys.Errorf("%s", strings.Join(problems, "; "))
+	}
+	var o driver.RunOptions
+	p.Apply(&o, "", driver.Defaults{}) // the global keys only: "" matches no [repo] table
+	size, err := sizeFrom(o.Mem, o.CPUs)
+	if err != nil {
+		return nil, err
+	}
+	exe := filepath.Join(c.ExeDir, "emu-vm")
+	if problems := emuVMProblems(context.Background(), exe); len(problems) > 0 {
+		return nil, sys.Errorf("%s", strings.Join(problems, "; "))
+	}
+	k := keys{dir: filepath.Join(c.ConfigDir, "vm")}
+	if strings.ContainsAny(k.dir, "\"\\\n") {
+		return nil, sys.Errorf("%s: a quote, backslash or newline in the path would break ssh's options", k.dir)
+	}
+	if err := os.MkdirAll(k.dir, 0o700); err != nil {
+		return nil, err
+	}
+	return &env{c: c, fx: hostEffects(), img: images{dir: p.VMDir}, keys: k, size: size, exe: exe,
+		want: vmWant{runtimes: p.VMRuntimes, tools: p.VMTools}, pfHelper: helperPath}, nil
+}
+
+// ensureKey makes an ed25519 key pair at path unless one exists, and refuses a private key others can read.
+func (e *env) ensureKey(ctx context.Context, path, comment string) error {
+	st, err := os.Stat(path)
+	if err == nil {
+		_, err = config.ParseOwnerOnly(path, st.Mode().Perm())
+		return err
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return e.fx.r.run(ctx, "/usr/bin/ssh-keygen", []string{"-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path}, cmdIO{})
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// create is `emu vm golden create`: install macOS into the partial base, boot it for the owner's Setup Assistant
+// step, pin its host key, wait for ssh as the admin, shut it down cleanly and make it the base.
+func (e *env) create(ctx context.Context, ipsw string) error {
+	if exists(e.img.base()) {
+		return sys.Errorf("%s exists; run: emu vm golden provision (delete it first to make a new base image)", e.img.base())
+	}
+	if err := e.ensureKey(ctx, e.keys.admin(), "emu-vm-admin"); err != nil {
+		return err
+	}
+	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
+		return err
+	}
+	s, err := takeSlot(e.c.StateDir, "golden create")
+	if err != nil {
+		return err
+	}
+	defer s.release()
+	if err := e.install(ctx, ipsw); err != nil {
+		return err
+	}
+	if err := e.firstBoot(ctx, s); err != nil {
+		return err
+	}
+	if err := os.Rename(e.img.partial(), e.img.base()); err != nil {
+		return err
+	}
+	sys.Info("base image ready: %s; next: emu vm golden provision", e.img.base())
+	return nil
+}
+
+// install runs `emu-vm install` into the partial base, unless an earlier create got that far.
+func (e *env) install(ctx context.Context, ipsw string) error {
+	marker := filepath.Join(e.img.partial(), installedMarker)
+	if exists(marker) {
+		sys.Info("reusing the installed %s", e.img.partial())
+		return nil
+	}
+	if exists(e.img.partial()) {
+		return sys.Errorf("%s is left from an install that did not finish; delete it and run again", e.img.partial())
+	}
+	if ipsw == "" {
+		return sys.Errorf("emu vm golden create needs IPSW: a restore image file, or an https URL (emu-vm ipsw-url prints the newest)")
+	}
+	if err := e.needFree(goldenEstimate, "the base image"); err != nil {
+		return err
+	}
+	file, err := e.fetchIPSW(ctx, ipsw)
+	if err != nil {
+		return err
+	}
+	if err := e.fx.r.run(ctx, e.exe, []string{"install", e.img.partial(), file}, cmdIO{}); err != nil {
+		return fmt.Errorf("emu-vm install: %w", err)
+	}
+	if err := restrictBundle(e.img.partial()); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o644)
+}
+
+var ipswName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ipsw$`)
+
+// fetchIPSW returns arg when it is a file, else downloads the https URL into vm_dir/ipsw, resuming a partial download.
+// Like fetchFile it follows redirects over https only. It checks no digest: Apple publishes none for a restore image
+// (the URL comes from its software-update catalog), so the transport and the vendor's host are the trust; emu-vm
+// install refuses a file that is not a restore image.
+func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
+	if !strings.HasPrefix(arg, "https://") {
+		st, err := os.Stat(arg)
+		if err != nil {
+			return "", err
+		}
+		if !st.Mode().IsRegular() {
+			return "", sys.Errorf("%s is not a file", arg)
+		}
+		return filepath.Abs(arg)
+	}
+	u, err := url.Parse(arg)
+	if err != nil {
+		return "", err
+	}
+	name := path.Base(u.Path)
+	if !ipswName.MatchString(name) {
+		return "", sys.Errorf("%s does not name an .ipsw file", arg)
+	}
+	dst := filepath.Join(e.img.dir, ipswDir, name)
+	if exists(dst + ".done") {
+		return dst, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	if err := e.fx.r.run(ctx, "/usr/bin/curl", []string{"-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+		"--proto-redir", "=https", "--continue-at", "-", "--output", dst, "--", arg}, cmdIO{}); err != nil {
+		return "", fmt.Errorf("download %s: %w", arg, err)
+	}
+	return dst, os.WriteFile(dst+".done", nil, 0o644)
+}
+
+const setupSteps = `
+The base image is booting in a window. The one manual step (design 4.2, stage 1):
+  1. Finish Setup Assistant: create the admin account; do not sign in with an Apple Account.
+  2. System Settings > General > Sharing: turn on Remote Login.
+  3. In Terminal, as the admin:
+       sudo mkdir -p /private/tmp/emu && sudo mount_virtiofs emu /private/tmp/emu && sudo /bin/bash /private/tmp/emu/admin-setup.sh
+     It asks for the admin's password once more and replaces it with one nobody keeps; emu logs in by key from then on.
+emu waits for admin-setup.sh, pins the host key it reports, then shuts the VM down over ssh. If the VM stops first,
+run emu vm golden create again: it reuses the installed image.
+
+`
+
+// firstBoot boots the partial base with a window and a share holding admin-setup.sh and the admin public key, waits
+// for the owner's step, pins the host key admin-setup.sh wrote back, and shuts the guest down cleanly over ssh.
+func (e *env) firstBoot(ctx context.Context, s slot) error {
+	share, err := e.c.MkTemp(config.TempVMSetup, 0o700)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(share) }()
+	if err := e.fillSetupShare(share); err != nil {
+		return err
+	}
+	p, err := startVM(ctx, e.fx, e.exe, e.img.partial(), e.size, s, append(floorArgs(), "--gui", "--share", "emu="+share)...)
+	if err != nil {
+		return err
+	}
+	defer p.forceStop()
+	fmt.Fprint(os.Stderr, setupSteps)
+	admin, err := e.waitSetup(ctx, p, share)
+	if err != nil {
+		return err
+	}
+	mac, err := bundleMAC(e.img.partial())
+	if err != nil {
+		return err
+	}
+	l := login{user: admin, key: e.keys.admin()}
+	g, err := waitSSH(ctx, e.fx, p, mac, e.keys.known(), l, 10*time.Minute)
+	if err != nil {
+		return err
+	}
+	if err := e.recordGuestOS(ctx, g, l); err != nil {
+		return err
+	}
+	return shutdown(ctx, g, l, p)
+}
+
+// recordGuestOS asks the guest for its macOS version and build and writes them to keys.guestOSFile(): they are part of
+// the digest of every golden made from this base, and `golden provision` cannot ask a stopped base.
+func (e *env) recordGuestOS(ctx context.Context, g guest, l login) error {
+	o, err := guestVersion(ctx, g, l)
+	if err != nil {
+		return err
+	}
+	return config.WriteAtomic(e.keys.guestOSFile(), []byte(o.version+" "+o.build+"\n"), 0o600)
+}
+
+// guestVersion is the macOS of the running guest g, as sw_vers reports it.
+func guestVersion(ctx context.Context, g guest, l login) (guestOS, error) {
+	out, err := g.output(ctx, l, remoteCommand("/usr/bin/sw_vers"))
+	if err != nil {
+		return guestOS{}, fmt.Errorf("sw_vers: %w", err)
+	}
+	return parseSwVers(out)
+}
+
+// fillSetupShare puts into the first boot's share what admin-setup.sh reads beside itself: the script and the admin
+// public key as admin.pub, readable by the guest.
+func (e *env) fillSetupShare(share string) error {
+	for name, src := range map[string]string{
+		adminSetup:  filepath.Join(e.c.Root, guestDir, adminSetup),
+		"admin.pub": e.keys.admin() + ".pub",
+	} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(share, name), b, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waitSetup waits for admin-setup.sh to write admin-user into the share, then pins the host key it wrote beside it
+// and records the admin's name.
+func (e *env) waitSetup(ctx context.Context, p *vmProc, share string) (string, error) {
+	for !exists(filepath.Join(share, "admin-user")) {
+		if p.exited() {
+			return "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished; run emu vm golden create again", p.rc())
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-e.fx.clk.after(2 * time.Second):
+		}
+	}
+	name, err := readShared(filepath.Join(share, "admin-user"))
+	if err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(name)
+	if !ownerName.MatchString(name) {
+		return "", sys.Errorf("admin-setup.sh reported a bad user name: %q", name)
+	}
+	pub, err := readShared(filepath.Join(share, "host_ed25519.pub"))
+	if err != nil {
+		return "", err
+	}
+	line, err := hostKeyLine(pub)
+	if err != nil {
+		return "", err
+	}
+	if err := config.WriteAtomic(e.keys.known(), []byte(line), 0o600); err != nil {
+		return "", err
+	}
+	if err := config.WriteAtomic(e.keys.adminUser(), []byte(name+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	sys.Info("pinned the guest's host key in %s", e.keys.known())
+	return name, nil
+}
+
+// readShared reads a small regular file the guest wrote into the share; the guest could have put anything there.
+func readShared(p string) (string, error) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 4096 {
+		return "", sys.Errorf("%s is not a small regular file", p)
+	}
+	b, err := os.ReadFile(p)
+	return string(b), err
+}
+
+// provision is `emu vm golden provision`: clone the base, boot the clone, run the guest steps over ssh as the admin,
+// shut it down cleanly and publish it as the newest golden. Nothing happens when a golden of the same inputs exists.
+// A trial (trial != "") is built under trial-NAME.bundle instead: it is not the newest golden, nothing is pruned, and
+// a golden of the same inputs does not stop it.
+func (e *env) provision(ctx context.Context, trial string) error {
+	return sys.InSpan(ctx, "golden.provision", func(ctx context.Context) error { return e.runProvision(ctx, trial) })
+}
+
+func (e *env) runProvision(ctx context.Context, trial string) error {
+	e.img.sweepScratch(pidAlive, lockHeld)
+	if trial != "" && exists(e.img.golden(trialBundle(trial))) {
+		return sys.Refuse(fmt.Sprintf("the trial golden %s exists", e.img.golden(trialBundle(trial))), "emu vm golden rm "+trial)
+	}
+	admin, err := e.provisionPreflight(ctx)
+	if err != nil {
+		return err
+	}
+	in, err := hostInputs(ctx, e.fx.r, e.c.Root, e.keys, admin, e.want)
+	if err != nil {
+		return err
+	}
+	old, err := e.img.goldens()
+	if err != nil {
+		return err
+	}
+	if g := withDigest(old, in.digest()); g != "" && trial == "" {
+		sys.Info("%s already holds these inputs; nothing to provision", e.img.golden(g))
+		return nil
+	}
+	if err := e.needFree(e.provisionEstimate(old), "a new golden"); err != nil {
+		return err
+	}
+	defer sys.StartStatus(ctx)()
+	sys.Status("provision: fetching the vm_tools downloads")
+	if err = sys.InSpan(ctx, "golden.fetch", func(ctx context.Context) (err error) {
+		in.files, err = e.fetchTools(ctx, in.tools)
+		return err
+	}); err != nil {
+		return err
+	}
+	ports, err := e.packagePorts(in.tools)
+	if err != nil {
+		return err
+	}
+	s, err := takeSlot(e.c.StateDir, "golden provision")
+	if err != nil {
+		return err
+	}
+	defer s.release()
+	clone := e.img.scratch("provision")
+	var trees map[string]string
+	if err := sys.InSpan(ctx, "golden.boot-provision", func(ctx context.Context) (err error) {
+		trees, err = e.bootAndProvision(ctx, s, clone, &in, ports)
+		return err
+	}); err != nil {
+		return err
+	}
+	e.showTrees(newest(old), trees)
+	return e.storeGolden(clone, trial, in, trees, old)
+}
+
+// storeGolden moves the provisioned clone to its name, the newest golden's or the trial's, and writes the files beside
+// it. A golden is then published and the goldens it replaces (old) pruned; a trial is neither.
+func (e *env) storeGolden(clone, trial string, in inputs, trees map[string]string, old []string) error {
+	name := goldenName(e.fx.clk.now(), in.digest())
+	if trial != "" {
+		name = trialBundle(trial)
+	}
+	g := e.img.golden(name)
+	sidecars := []struct{ path, body string }{
+		{e.img.macosFile(name), in.macOS.version + " " + in.macOS.build + "\n"},
+		{e.img.treesFile(name), formatTrees(trees)},
+		// This golden's provision.sh has session-id-read with the per-boot host key (#187, #344): sessions may boot it.
+		{g + sessionIDMarker, "session-id-read host-key\n"},
+	}
+	// The files go down before the bundle takes its name: a failure in between must not leave a newest golden that
+	// every session refuses and provision calls up to date (#372).
+	removeSidecars := func() {
+		for _, sc := range sidecars {
+			_ = os.Remove(sc.path)
+		}
+	}
+	for _, sc := range sidecars {
+		if err := os.WriteFile(sc.path, []byte(sc.body), 0o600); err != nil {
+			removeSidecars()
+			return err
+		}
+	}
+	if err := os.Rename(clone, g); err != nil {
+		removeSidecars()
+		return err
+	}
+	if trial != "" {
+		sys.Info("built the trial golden %s; sessions still clone the newest golden, and one with --golden %s clones this", e.img.golden(name), trial)
+		return nil
+	}
+	sys.Info("published %s", e.img.golden(name))
+	e.prune(old)
+	return nil
+}
+
+// goldenEstimate is what a golden or a base image takes when no golden exists to measure (D-165 puts a re-provision
+// at 47 GB; this leaves room above it).
+const goldenEstimate = 60 * sys.GiB
+
+// provisionEstimate is the space a provision's scratch bundle needs: the newest golden's allocated size, or
+// goldenEstimate when there is none or it cannot be measured.
+func (e *env) provisionEstimate(old []string) sys.Size {
+	if g := newest(old); g != "" {
+		if n, err := bundleBytes(e.img.golden(g)); err == nil && n > 0 {
+			return n
+		}
+	}
+	return goldenEstimate
+}
+
+// bundleBytes is the space bundle's files occupy on disk.
+func bundleBytes(bundle string) (sys.Size, error) {
+	var n sys.Size
+	err := filepath.WalkDir(bundle, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			n += sys.Size(st.Blocks) * 512
+		}
+		return nil
+	})
+	return n, err
+}
+
+// needFree refuses, before anything is cloned or downloaded, when vm_dir's volume could not hold estimate for what
+// and still keep sys.DefaultMinFree free: the floor the VM's own --min-free then holds while it runs.
+func (e *env) needFree(estimate sys.Size, what string) error {
+	free, err := e.fx.free(e.img.dir)
+	if err != nil {
+		return sys.Errorf("cannot measure free space on vm_dir's volume (%s): %v", e.img.dir, err)
+	}
+	if need := estimate + sys.DefaultMinFree; free < need {
+		return sys.Errorf("vm_dir's volume (%s) has %s free; %s needs about %s plus %s kept free (%s); free some space first",
+			e.img.dir, free, what, estimate, sys.DefaultMinFree, need)
+	}
+	return nil
+}
+
+// provisionPreflight checks what provisioning needs from `golden create` and returns the guest admin's name.
+func (e *env) provisionPreflight(ctx context.Context) (string, error) {
+	if !exists(e.img.base()) {
+		return "", sys.Errorf("no base image at %s; run: emu vm golden create IPSW", e.img.base())
+	}
+	if held, err := lockHeld(e.img.base()); err != nil || held {
+		return "", sys.Errorf("%s is running or unreadable (%v); provisioning clones a stopped base", e.img.base(), err)
+	}
+	if !exists(e.keys.known()) || !exists(e.keys.admin()) {
+		return "", sys.Errorf("%s or %s is missing; run: emu vm golden create", e.keys.known(), e.keys.admin())
+	}
+	if !exists(e.pfHelper) {
+		return "", sys.Errorf("%s is missing; the provisioning guest runs under the vm-pf rules (run: emu vm install)", e.pfHelper)
+	}
+	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
+		return "", err
+	}
+	return e.keys.readAdminUser()
+}
+
+// bootAndProvision clones the base to clone with the slot's MAC, boots it under the vm-pf rules, provisions it and
+// shuts it down cleanly. With ports, the npm and pip installs reach the registry proxy, and anything else the dev
+// profile's proxy, through a tunnel to them, their only way out, with a dev session's registry settings
+// (provisionRegistry). The clone is deleted unless all of that succeeded. A base whose macOS is not recorded gets it
+// from the guest here, into in. trees are the resolved dependency trees of the vm_tools packages, by name.
+func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *inputs, ports provisionPorts) (trees map[string]string, err error) {
+	sys.Status("provision: cloning %s", e.img.base())
+	if err := sys.InSpan(ctx, "golden.clone", func(ctx context.Context) error {
+		return e.cloneFrom(ctx, e.img.base(), clone, s)
+	}); err != nil {
+		_ = os.RemoveAll(clone)
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(clone)
+		}
+	}()
+	sys.Status("provision: starting the guest")
+	var p *vmProc
+	unconfine := func() {}
+	defer func() {
+		if p != nil {
+			p.forceStop()
+		}
+		unconfine()
+	}()
+	if err = sys.InSpan(ctx, "golden.start", func(ctx context.Context) (err error) {
+		p, unconfine, err = e.startConfined(ctx, clone, s, unconfine)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	admin := login{user: in.admin, key: e.keys.admin()}
+	sys.Status("provision: waiting for the guest to boot and answer ssh")
+	var g guest
+	if err = sys.InSpan(ctx, "golden.wait-ssh", func(ctx context.Context) (err error) {
+		g, err = waitSSH(ctx, e.fx, p, slotMAC(s.n), e.keys.known(), admin, 5*time.Minute)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if !in.macOS.known() { // a base made before `golden create` recorded it
+		if in.macOS, err = guestVersion(ctx, g, admin); err != nil {
+			return nil, err
+		}
+	}
+	plog, err := openProvisionLog(e.c.StateDir, e.fx.clk.now())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = plog.Close() }()
+	pr := provisioner{g: g, admin: admin, agent: login{user: agentUser, key: e.keys.agent()}, in: *in, trees: map[string]string{}, log: plog}
+	if ports != (provisionPorts{}) {
+		open, stop := tunnelStep(ctx, e.fx, g, admin, ports)
+		defer stop()
+		pr.tunnel, pr.registry = open, provisionRegistry()
+	}
+	if err := sys.InSpan(ctx, "golden.steps", pr.run); err != nil {
+		return nil, err
+	}
+	sys.Status("provision: shutting the guest down")
+	err = sys.InSpan(ctx, "golden.shutdown", func(ctx context.Context) error { return shutdown(ctx, g, admin, p) })
+	return pr.trees, err
+}
+
+// tunnelStep is the provisioning step that opens the tunnel to the proxy and the registry proxy (provisioner.tunnel),
+// and what stops the tunnel it opened. The tunnel lives for the rest of the run, so it takes the run's ctx, not the
+// step's.
+func tunnelStep(ctx context.Context, fx effects, g guest, l login, ports provisionPorts) (open func(context.Context) error, stop func()) {
+	stopTunnel := func() {}
+	open = func(context.Context) error {
+		s, err := provisionTunnel(ctx, fx, g, l, ports)
+		if err == nil {
+			stopTunnel = s
+		}
+		return err
+	}
+	return open, func() { stopTunnel() }
+}
+
+// floorArgs is the emu-vm flag every provisioning, first-boot and doctor boot runs with: stop the VM below the free
+// space the preflight (needFree) already required, as a session's boot does, so a full disk ends the boot at a floor.
+func floorArgs() []string {
+	return []string{"--min-free", strconv.FormatInt(int64(sys.DefaultMinFree), 10)}
+}
+
+// startConfined starts the clone's VM and confines it. On a confine error it returns the VM and what undoes the
+// rules begun, for the caller's cleanup; on a start error it returns the unconfine it was given.
+func (e *env) startConfined(ctx context.Context, clone string, s slot, unconfine func()) (*vmProc, func(), error) {
+	p, err := startVM(ctx, e.fx, e.exe, clone, e.size, s, floorArgs()...)
+	if err != nil {
+		return nil, unconfine, err
+	}
+	unconfine, err = e.confine(ctx, p, s)
+	return p, unconfine, err
+}
+
+// confine loads the vm-pf rules for the guest p boots, once emu-vm has started it and vmnet's bridge is up and before
+// anything connects to it, as a session does (design 5.3), and returns what ends them with a session's slot
+// accounting (down, or check while another emu VM runs), to call once p has stopped. Once up has begun, the end is
+// returned even when up fails.
+func (e *env) confine(ctx context.Context, p *vmProc, s slot) (end func(), err error) {
+	end = func() {}
+	if err := p.waitStarted(ctx); err != nil {
+		return end, err
+	}
+	if err := waitBridge(ctx, e.fx, p, bridgeTimeout); err != nil {
+		return end, err
+	}
+	pf := e.pfc()
+	return func() { pf.end(ctx, s.n) }, pf.up(ctx)
+}
+
+func (e *env) pfc() pfCtl { return pfCtl{c: e.c, r: e.fx.r, helper: e.pfHelper} }
+
+// prune deletes the goldens a newer one replaced (design 4.2). Clones made from them are independent APFS files and
+// keep working. One whose lock is held stays.
+func (e *env) prune(old []string) {
+	for _, g := range old {
+		e.img.removeBundle(g, "deleted the older")
+	}
+}
+
+// goldenChecks is `emu vm doctor`'s golden part: vm_dir, the newest golden present and stopped, the base stopped, the
+// host-side keys, then the in-guest checks as the agent in a throwaway clone of the golden.
+func goldenChecks(ctx context.Context, c *config.Config) []string {
+	e, err := loadEnv(c)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	e.img.sweepScratch(pidAlive, lockHeld)
+	gs, err := e.img.goldens()
+	if err != nil {
+		return []string{fmt.Sprintf("vm_dir: %v", err)}
+	}
+	g := newest(gs)
+	if g == "" {
+		return []string{"no golden image in " + e.img.dir + " (run: emu vm golden create IPSW, then emu vm golden provision)"}
+	}
+	var problems []string
+	for _, b := range []string{e.img.base(), e.img.golden(g)} {
+		if held, err := lockHeld(b); err != nil || held {
+			problems = append(problems, fmt.Sprintf("%s is running or its lock is unreadable (%v); goldens are never booted", b, err))
+		}
+	}
+	admin, err := e.keys.readAdminUser()
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
+	for _, f := range []string{e.keys.known(), e.keys.agent()} {
+		if !exists(f) {
+			problems = append(problems, f+" is missing (run: emu vm golden create)")
+		}
+	}
+	if err := checkSessionIDGolden(e.img.golden(g)); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+	gos := e.img.readMacOS(g)
+	hostVer := ""
+	if out, err := hostOutput(ctx, e.fx.r, "/usr/bin/sw_vers", "-productVersion"); err == nil {
+		hostVer = out
+	}
+	now := e.fx.clk.now()
+	fmt.Printf("golden image %s: guest macOS %s, %d days old\n", g, gos, goldenAge(g, now))
+	for _, w := range goldenWarnings(g, now, gos, hostVer) {
+		fmt.Println("warning: " + w)
+	}
+	sys.Info("booting a throwaway clone of %s for the in-guest checks", e.img.golden(g))
+	if err := e.bootCheck(ctx, e.img.golden(g), admin); err != nil {
+		return []string{fmt.Sprintf("%s: %v", g, err)}
+	}
+	fmt.Printf("golden image %s: OK\n", g)
+	return nil
+}
+
+// bootCheck clones golden, boots the clone under the vm-pf rules with a session identity as a session does, checks
+// that the guest reports it (#187) over the admin's login (reading it needs the guest's root), runs agent.sh check
+// and agent.sh desktop in it as the agent, then forces the clone's stop, ends the rules and deletes it: nothing of it
+// is kept, so it needs no clean shutdown.
+func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
+	script, err := os.ReadFile(filepath.Join(e.c.Root, guestDir, agentScript))
+	if err != nil {
+		return err
+	}
+	s, err := takeSlot(e.c.StateDir, "doctor")
+	if err != nil {
+		return err
+	}
+	defer s.release()
+	clone := e.img.scratch("doctor")
+	defer func() { _ = os.RemoveAll(clone) }()
+	if err := e.cloneFrom(ctx, golden, clone, s); err != nil {
+		return err
+	}
+	id, err := newSessionID(e.c)
+	if err != nil {
+		return err
+	}
+	defer id.remove()
+	p, err := startVM(ctx, e.fx, e.exe, clone, e.size, s, append(floorArgs(), id.share()...)...)
+	if err != nil {
+		return err
+	}
+	unconfine := func() {}
+	defer func() { p.forceStop(); unconfine() }()
+	if unconfine, err = e.confine(ctx, p, s); err != nil {
+		return err
+	}
+	agent := login{user: agentUser, key: e.keys.agent()}
+	// A golden without the filter goes on to the checks below, which report it, rather than ending the run here.
+	g, err := waitBooted(ctx, e.fx, p, slotMAC(s.n), e.keys.known(), agent, 5*time.Minute, false)
+	if err != nil {
+		return err
+	}
+	// From here on the guest presents the host key it made for this boot, pinned in the clone (#344).
+	if g, err = verifySessionID(ctx, e.fx, g, login{user: admin, key: e.keys.admin()}, p, id.token, cloneKnown(clone), sessionIDWait); err != nil {
+		return err
+	}
+	err = errors.Join(agentCheck(ctx, g, agent, script, admin), desktopCheck(ctx, g, agent, script))
+	rep, rerr := g.output(ctx, agent, remoteCommand("/usr/bin/xcrun", "simctl", "list", "runtimes", "-j"))
+	if rerr == nil {
+		rep, rerr = runtimeReport(rep)
+	}
+	if rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	fmt.Print(rep)
+	return err
+}
+
+// cloneFrom clones the stopped bundle src to clone with s's MAC; both are made owner-only.
+func (e *env) cloneFrom(ctx context.Context, src, clone string, s slot) error {
+	if err := restrictBundle(src); err != nil {
+		return err
+	}
+	if err := e.fx.r.run(ctx, e.exe, []string{"clone", src, clone, "--mac", slotMAC(s.n)}, cmdIO{}); err != nil {
+		return fmt.Errorf("emu-vm clone: %w", err)
+	}
+	return restrictBundle(clone)
+}

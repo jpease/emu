@@ -1,0 +1,521 @@
+// Package cli implements the emu host CLI: the command table, parsing, completion, usage text and
+// Execute.
+package cli
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/schedule"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// Command is a parsed emu command line. ParseCommand has no effects and needs
+// no config or Docker, so help and usage errors never run, build or stop anything; Exec does the work.
+type Command interface {
+	Exec(c *config.Config) error
+}
+
+// ParseCommand parses the arguments after `emu` against the command table. Every error is a UsageError whose Usage
+// is the text for the command named, not the whole list. It runs and builds nothing; it only records the global
+// --no-input and the command line, which later refusals quote.
+func ParseCommand(args []string) (Command, error) {
+	args, noInput := stripNoInput(args)
+	sys.SetNoInput(noInput)
+	return parseGroup(nil, commandRoot, args)
+}
+
+// stripNoInput removes the global --no-input, which every command takes, wherever it stands before a "--" (what
+// follows that is a tool's own command line). It reports whether it was there.
+func stripNoInput(args []string) ([]string, bool) {
+	out, found := make([]string, 0, len(args)), false
+	for i, a := range args {
+		switch a {
+		case "--":
+			return append(out, args[i:]...), found
+		case noInputFlag:
+			found = true
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, found
+}
+
+// standalone marks a Command that needs no config (no asset files, no state directories); Exec gets a nil Config.
+type standalone interface{ standalone() }
+
+// noAssets marks a Command that reads none of the embedded assets: Execute resolves its config without writing them.
+// The reaper is one, and a LaunchAgent starts it every 10 s.
+type noAssets interface{ noAssets() }
+
+// session marks a Command that runs a session: Execute traces its run in the session phases (driver.StartPhases)
+// and hands it ctx.
+type session interface {
+	ExecSession(ctx context.Context, c *config.Config) error
+}
+
+// Span names of Execute's steps.
+const spanConfigLoad sys.SpanName = "config.load"
+
+// Execute runs cmd. The config, which writes the embedded assets to disk, is loaded only for commands that use it, so
+// a standalone command has no side effects, and one that reads no asset (noAssets) leaves them be. ctx is the trace
+// parent of the run.
+func Execute(ctx context.Context, cmd Command) error {
+	if _, ok := cmd.(standalone); ok {
+		return cmd.Exec(nil)
+	}
+	s, isSession := cmd.(session)
+	if isSession {
+		ctx = driver.StartPhases(ctx)
+	}
+	_, span := sys.StartSpan(ctx, spanConfigLoad)
+	load := config.LoadConfig
+	if _, ok := cmd.(noAssets); ok {
+		load = config.LoadLocations
+	}
+	cfg, err := load()
+	span.End(err)
+	if err == nil {
+		if isSession {
+			err = s.ExecSession(ctx, cfg)
+		} else {
+			err = cmd.Exec(cfg)
+		}
+	}
+	if isSession {
+		driver.EndPhases(ctx, sessionFailure(err))
+	}
+	return err
+}
+
+// sessionFailure is err unless it only carries the tool's exit status, which is the session's outcome, not a failure
+// of emu's.
+func sessionFailure(err error) error {
+	var ee sys.ExitError
+	if errors.As(err, &ee) {
+		return nil
+	}
+	return err
+}
+
+// parseUsing parses args for the command words names (e.g. run, or vm doctor). A typo'd option gets one line pointing
+// at the command's help rather than the whole usage; any other usage error carries the usage.
+func parseUsing(words []string, usage string, args []string, parse func([]string) (Command, error)) (Command, error) {
+	cmd, err := parse(args)
+	if err != nil {
+		if ue, ok := err.(sys.UsageError); ok && strings.HasPrefix(ue.Msg, "unknown option: ") {
+			ue.Msg += "\nsee emu " + strings.Join(words, " ") + " --help"
+			return nil, ue
+		}
+		return nil, withUsage(err, usage)
+	}
+	return cmd, nil
+}
+
+// withUsage attaches usage to a UsageError; any other error is returned unchanged.
+func withUsage(err error, usage string) error {
+	if ue, ok := err.(sys.UsageError); ok {
+		ue.Usage = usage
+		return ue
+	}
+	return err
+}
+
+// operands returns args when they are at most limit operands. Help and options (none of these commands has any)
+// are refused first.
+func operands(args []string, limit int) ([]string, error) {
+	for _, a := range args {
+		switch {
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		}
+	}
+	if len(args) > limit {
+		return nil, sys.UsageError{Msg: "unexpected argument: " + args[limit]}
+	}
+	return args, nil
+}
+
+// bare parses a command that takes no arguments.
+func bare(cmd Command) func([]string) (Command, error) {
+	return func(args []string) (Command, error) {
+		if _, err := operands(args, 0); err != nil {
+			return nil, err
+		}
+		return cmd, nil
+	}
+}
+
+func parseRunCommand(args []string) (Command, error) {
+	o, err := emu.ParseRun(args)
+	return runCommand{o}, err
+}
+
+func parseImportCommand(args []string) (Command, error) {
+	o, err := importer.ParseImport(args)
+	return importCommand(o), err
+}
+
+func parseLandCommand(args []string) (Command, error) {
+	o, err := importer.ParseLand(args)
+	return landCommand(o), err
+}
+
+func parseSyncCommand(args []string) (Command, error) {
+	o, err := repo.ParseSync(args)
+	return syncCommand(o), err
+}
+
+func parseVerifyCommand(args []string) (Command, error) {
+	o, err := importer.ParseVerify(args)
+	return verifyCommand(o), err
+}
+
+func parseRmCommand(args []string) (Command, error) {
+	o, err := workspace.ParseRm(args)
+	return rmCommand(o), err
+}
+
+func parseGCCommand(args []string) (Command, error) {
+	o, err := workspace.ParseGC(args)
+	return gcCommand(o), err
+}
+
+func parseCleanCommand(args []string) (Command, error) {
+	o, err := emu.ParseClean(args)
+	return cleanCommand(o), err
+}
+
+// defaultProxyLines is how many log lines denied and allowed show.
+const defaultProxyLines = 40
+
+func parseProxyLog(kind string) func([]string) (Command, error) {
+	return func(args []string) (Command, error) { return parseLogArgs(kind, args) }
+}
+
+// parseLogArgs parses `[--json] [N]` of emu denied and emu allowed.
+func parseLogArgs(kind string, args []string) (proxyLogCommand, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	pos, err := operands(rest, 1)
+	if err != nil {
+		return proxyLogCommand{}, err
+	}
+	n := defaultProxyLines
+	if len(pos) == 1 {
+		if n, err = strconv.Atoi(pos[0]); err != nil || n < 1 {
+			return proxyLogCommand{}, sys.UsageError{Msg: "bad count: " + pos[0]}
+		}
+	}
+	return proxyLogCommand{kind: kind, lines: n, json: asJSON}, nil
+}
+
+// parseLs parses `emu ls [--json]`.
+func parseLs(args []string) (Command, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return lsCommand{json: asJSON}, nil
+}
+
+func first(s []string) string {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return ""
+}
+
+type runCommand struct{ *driver.RunOptions }
+
+type importCommand importer.ImportOptions
+
+type landCommand importer.LandOptions
+
+type syncCommand repo.SyncOptions
+
+type verifyCommand importer.VerifyOptions
+
+// buildCommand holds emu build's targets (DECISIONS D-120): all or refresh alone, or base and extension names. local
+// builds the base image from the embedded assets instead of pulling the published one (DECISIONS D-162).
+type buildCommand struct {
+	all, refresh, base, local bool
+	names                     []string // extension names, in the order given
+}
+
+type upCommand struct{}
+
+type downCommand struct{}
+
+type reloadCommand struct{}
+
+type proxyLogCommand struct {
+	kind  string // squid access.log result code: TCP_DENIED or TCP_TUNNEL
+	lines int
+	json  bool // print the entries as a JSON array
+	// emu denied only: the session and repo the entries are limited to ("" for any), and whether the macOS VM's
+	// background traffic is dropped (everything but --all).
+	session, repo  string
+	hideBackground bool
+}
+
+type lsCommand struct{ json bool }
+
+type rmCommand workspace.RmOptions
+
+type gcCommand workspace.GCOptions
+
+type cleanCommand emu.CleanOptions
+
+type reapCommand struct{}
+
+func (reapCommand) noAssets() {}
+
+func (o runCommand) Exec(c *config.Config) error { return o.ExecSession(context.Background(), c) }
+
+// Span names of emu run's steps around the session.
+const (
+	spanReapCheck   sys.SpanName = "reap.check"
+	spanOutboxOffer sys.SpanName = "outbox.offer"
+)
+
+func (o runCommand) ExecSession(ctx context.Context, c *config.Config) error {
+	_, span := sys.StartSpan(ctx, spanReapCheck)
+	warnReapNotLoaded(c.StateDir)
+	span.End(nil)
+	err := emu.Run(ctx, c, o.RunOptions)
+	_, span = sys.StartSpan(driver.ToolExited(ctx), spanOutboxOffer)
+	afterSession(c, o.RepoArg, err, sys.StdConsole())
+	span.End(nil)
+	return err
+}
+
+// Exec imports, then lets the schedules of that repo that a refused import paused run again: the owner has dealt with
+// what the import refused.
+func (o importCommand) Exec(c *config.Config) error {
+	if err := emu.Import(c, importer.ImportOptions(o)); err != nil {
+		return err
+	}
+	if root, err := repo.ResolveRepo(context.Background(), o.RepoArg); err == nil {
+		schedule.ClearRefused(c.StateDir, root.String())
+	}
+	return nil
+}
+func (o syncCommand) Exec(c *config.Config) error   { return emu.Sync(c, repo.SyncOptions(o)) }
+func (o verifyCommand) Exec(c *config.Config) error { return emu.Verify(c, importer.VerifyOptions(o)) }
+func (o landCommand) Exec(c *config.Config) error   { return emu.Land(c, importer.LandOptions(o)) }
+func (o rmCommand) Exec(c *config.Config) error     { return emu.Remove(c, workspace.RmOptions(o)) }
+func (o gcCommand) Exec(c *config.Config) error     { return emu.GC(c, workspace.GCOptions(o)) }
+func (o cleanCommand) Exec(c *config.Config) error  { return emu.Clean(c, emu.CleanOptions(o)) }
+func (o lsCommand) Exec(c *config.Config) error     { return emu.List(c, o.json) }
+func (reapCommand) Exec(c *config.Config) error {
+	return reapErrToShow(c.StateDir, reap(c), sys.StdConsole().CanAsk())
+}
+
+// reap runs every backend's backstop, reporting every failure.
+func reap(c *config.Config) error {
+	var errs []error
+	for _, d := range emu.Drivers(c).All() {
+		errs = append(errs, d.Reap(context.Background()))
+	}
+	return errors.Join(errs...)
+}
+
+type watchCommand dockerdriver.WatchOptions
+
+func parseWatchCommand(args []string) (Command, error) {
+	o, err := dockerdriver.ParseWatch(args)
+	return watchCommand(o), err
+}
+
+func (o watchCommand) Exec(c *config.Config) error {
+	return dockerdriver.Watch(c, dockerdriver.WatchOptions(o))
+}
+
+// buildArgs labels the image emu=1 so prune filters can exclude it, and emu.assets=assets so sessions can tell an image
+// older than the binary. A rebuild relabels an image built without them.
+func buildArgs(c *config.Config, assets string) []string {
+	return []string{"build", "--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets, "-t", c.Image, filepath.Join(c.Root, "image")}
+}
+
+func (o buildCommand) Exec(c *config.Config) error {
+	if !o.all && !o.refresh && !o.base && len(o.names) == 0 {
+		return noTarget(c)
+	}
+	if err := docker.NeedDocker(context.Background()); err != nil {
+		return err
+	}
+	if o.all || o.refresh || o.base {
+		if err := buildBase(c, o.refresh, o.local); err != nil {
+			return err
+		}
+	}
+	names, err := o.extensions(c)
+	if err != nil {
+		return err
+	}
+	err = buildEach(names, func(n imageext.Name) error { return buildExtension(c, n) })
+	if o.base {
+		if left, lerr := outdatedDefined(c); lerr == nil && len(left) > 0 {
+			fmt.Fprintf(os.Stderr, "note: image extensions on an earlier base until rebuilt: %s; run: emu build refresh\n", strings.Join(left, ", "))
+		}
+	}
+	return err
+}
+
+// extensions is what o builds after the base: every defined extension for all, the outdated ones for refresh, else
+// the names given.
+func (o buildCommand) extensions(c *config.Config) ([]string, error) {
+	switch {
+	case o.all:
+		return imageext.Defined(c.ConfigDir)
+	case o.refresh:
+		names, err := outdatedDefined(c)
+		if err == nil && len(names) == 0 {
+			fmt.Println("no image extension needs a rebuild")
+		}
+		return names, err
+	}
+	return o.names, nil
+}
+
+func (upCommand) Exec(c *config.Config) error {
+	if err := docker.NeedDocker(context.Background()); err != nil {
+		return err
+	}
+	if err := dockerdriver.EnsureProxy(context.Background(), c, dockerdriver.CountLive(vmdriver.New(c).LiveSessions)); err != nil {
+		return err
+	}
+	for _, h := range dockerdriver.HelperImages {
+		if _, err := h.Ensure(context.Background()); err != nil {
+			return err
+		}
+	}
+	fmt.Println("proxy up")
+	return nil
+}
+
+func (downCommand) Exec(c *config.Config) error {
+	if err := docker.NeedDocker(context.Background()); err != nil {
+		return err
+	}
+	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "down", "stops")
+	return proxy.DockerCompose(c, "down")
+}
+
+// warnLiveSessions says how many sessions are live (live is the count the proxy recreate check uses, which includes
+// macOS VM sessions) and what restarting the proxy does to them. The count does not say which route they are on, so
+// one sentence covers both: a container session's network is rejoined to the proxy when it is back (`emu reload` does
+// it itself, `emu up` after `emu down`), and a VM session's tunnel keeps running; each loses its open connections and
+// the proxy is unreachable meanwhile. A container's disk floor is measured through a helper container meanwhile; a
+// session whose free space stays unmeasured for sys.UnmeasuredBound is stopped, so the command still runs.
+func warnLiveSessions(w io.Writer, live func(context.Context) (int, error), cmd, verb string) {
+	n, err := live(context.Background())
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "warning: %v\n", err)
+		return
+	}
+	if n > 0 {
+		_, _ = fmt.Fprintf(w, "warning: %d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`), and a macOS VM session's tunnel reaches it again by itself. A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.\n", n, cmd, verb, sys.UnmeasuredBound)
+	}
+}
+
+func (reloadCommand) Exec(c *config.Config) error {
+	if err := docker.NeedDocker(context.Background()); err != nil {
+		return err
+	}
+	if err := policy.RenderProxyConfig(c); err != nil {
+		return err
+	}
+	if err := dockerdriver.SetGoProxyImage(context.Background()); err != nil {
+		return err
+	}
+	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "reload", "restarts")
+	if err := proxy.Recreate(c); err != nil {
+		return err
+	}
+	return dockerdriver.ReconnectProxy(context.Background())
+}
+
+// Exec prints the proxy log with the session that had each client address, limited to --session and --repo. A session
+// record it cannot read leaves the sessions unknown, which the filters cannot do without.
+func (o proxyLogCommand) Exec(c *config.Config) error {
+	evs, err := workspace.ReadSessions(c, repo.Slug{})
+	filtered := o.session != "" || o.repo != ""
+	if err != nil {
+		if filtered {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "warning: cannot read the session record: %v\n", err)
+	}
+	q := proxy.LogQuery{Kind: o.kind, Count: o.lines, JSON: o.json, HideBackground: o.hideBackground,
+		Who: workspace.Resolver(evs, proxy.EgressGateway())}
+	if filtered {
+		var slug repo.Slug
+		if o.repo != "" {
+			root, err := repo.ResolveRepo(context.Background(), o.repo)
+			if err != nil {
+				return err
+			}
+			if slug, err = repo.SlugOf(root); err != nil {
+				return err
+			}
+		}
+		q.Sessions = workspace.FilterSessions(evs, o.session, slug, o.repo != "")
+	}
+	return proxy.ProxyLog(q)
+}
+
+type logCommand struct {
+	repo string
+	json bool
+}
+
+// parseLogCommand parses `emu log [--json] [repo]`.
+func parseLogCommand(args []string) (Command, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	pos, err := operands(rest, 1)
+	if err != nil {
+		return nil, err
+	}
+	return logCommand{repo: cmp.Or(first(pos), "."), json: asJSON}, nil
+}
+
+func (o logCommand) Exec(c *config.Config) error { return emu.Log(c, o.repo, o.json) }
+
+type quarantineCommand emu.QuarantineOptions
+
+// parseQuarantineCommand parses `emu quarantine [--lift] [repo]`.
+func parseQuarantineCommand(args []string) (Command, error) {
+	rest, lift := sys.TakeFlag(args, "--lift")
+	pos, err := operands(rest, 1)
+	if err != nil {
+		return nil, err
+	}
+	return quarantineCommand{RepoArg: cmp.Or(first(pos), "."), Lift: lift}, nil
+}
+
+func (o quarantineCommand) Exec(c *config.Config) error {
+	return emu.Quarantine(c, emu.QuarantineOptions(o))
+}

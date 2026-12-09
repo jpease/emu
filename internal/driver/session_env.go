@@ -1,0 +1,172 @@
+package driver
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+)
+
+// The routes EMU_ROUTE names.
+const (
+	RouteContainer = "container"
+	RouteVM        = "vm"
+)
+
+// PolicyEnv is the repo's policy env as NAME=value, in name order: what a session and a verify run both get from the
+// [repo.env] table.
+func PolicyEnv(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		out = append(out, k+"="+env[k])
+	}
+	return out
+}
+
+// SessionEnv is what every session's tool sees beyond the route's own variables, as NAME=value: the repo's policy
+// env in name order, then emu's identity and caps, then the pinned CLIs' update switches (a session's CLIs are
+// pinned and their install prefix is read-only, so a self-update only fails), then the tool's own sandbox variables
+// (Tool.SandboxEnv). cpus and memBytes are the session's real caps: the container's --cpus and --memory, or the VM's
+// vCPUs and memory. Policy env cannot name any of the variables after it (ReservedEnv), so they never collide.
+func SessionEnv(o *RunOptions, route, cpus string, memBytes int64) []string {
+	env := append(PolicyEnv(o.Env), "EMU_SESSION=1", "EMU_TOOL="+string(o.Tool), "EMU_NET="+string(o.Net), "EMU_CPUS="+cpus,
+		"EMU_MEM_BYTES="+strconv.FormatInt(memBytes, 10), "EMU_ROUTE="+route,
+		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	return append(env, o.Tool.SandboxEnv()...)
+}
+
+// RegistryEnv is a dev session's package-manager settings, pointing each at emu's proxy at url (the Go module proxy,
+// which also serves npm, PyPI and crates.io read-only): GOPROXY (then direct, which reaches GitHub through
+// the dev listener for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier, pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's
+// index. A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working; an llm session gets none,
+// as it cannot reach the proxy. GOSUMDB stays the default, sum.golang.org, which the go command then asks through the
+// proxy (no session reaches it directly). Cargo takes its source replacement from a config file, not a variable
+// (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets the
+// attributes file RegistryAttributes and its emu-registry clean filter (GitConfigEnv), which maps them back to PyPI's
+// on `git add`.
+func RegistryEnv(o *RunOptions, url string) []string {
+	if o.Net != proxy.NetDev {
+		return nil
+	}
+	return unlessPolicyEnv(o, registryVars(url))
+}
+
+// GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
+// applies after every config file, so an edit to the repo's .git/config does not replace them: on dev the uv.lock
+// attributes file and clean filter for the proxy at url (D-118), then core.hooksPath at hooks, the route's read-only
+// directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133). As with RegistryEnv, a
+// variable the repo's policy env sets wins. None when neither applies.
+func GitConfigEnv(o *RunOptions, url, hooks string) []string {
+	var kv [][2]string
+	if o.Net == proxy.NetDev {
+		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url)})
+	}
+	if hasCommitHooks(o) {
+		kv = append(kv, [2]string{"core.hooksPath", hooks})
+	}
+	if len(kv) == 0 {
+		return nil
+	}
+	env := make([]string, 0, 1+2*len(kv))
+	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(kv)))
+	for i, p := range kv {
+		n := strconv.Itoa(i)
+		env = append(env, "GIT_CONFIG_KEY_"+n+"="+p[0], "GIT_CONFIG_VALUE_"+n+"="+p[1])
+	}
+	return unlessPolicyEnv(o, env)
+}
+
+// unlessPolicyEnv is env (NAME=value entries) without the variables the repo's policy env sets.
+func unlessPolicyEnv(o *RunOptions, env []string) []string {
+	return slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		_, set := o.Env[name]
+		return set
+	})
+}
+
+// RegistryAttributes is the dev session's git attributes file, image/registry.gitattributes, at the same path in the
+// image and the macOS golden: uv.lock goes through the emu-registry filter.
+const RegistryAttributes = "/etc/emu-registry.gitattributes"
+
+// registryCleanFilter is a sed command that turns the proxy at url's PyPI URLs in a uv.lock back into PyPI's: the
+// index (uv writes it with the trailing slash UV_DEFAULT_INDEX has, the lock PyPI's without) and the files host.
+func registryCleanFilter(url string) string {
+	u := strings.ReplaceAll(url, ".", `\.`)
+	return `sed -e 's|` + u + `/pypi/simple/\{0,1\}"|https://pypi.org/simple"|g' -e 's|` + u +
+		`/pypi/files/|https://files.pythonhosted.org/|g'`
+}
+
+// registryVars are RegistryEnv's variables for the proxy at url (http://HOST:PORT).
+func registryVars(url string) []string {
+	host := strings.TrimPrefix(url, "http://")
+	return []string{
+		"GOPROXY=" + url + ",direct",
+		"npm_config_registry=" + url + "/npm/",
+		"pnpm_config_registry=" + url + "/npm/", // pnpm 11 reads pnpm_config_*, not npm_config_*
+		"npm_config_audit=false",                // the registry's audit endpoint is a POST the proxy refuses
+		"YARN_NPM_REGISTRY_SERVER=" + url + "/npm",
+		"YARN_UNSAFE_HTTP_WHITELIST=" + strings.Split(host, ":")[0],
+		"BUN_CONFIG_REGISTRY=" + url + "/npm/",
+		"PIP_INDEX_URL=" + url + "/pypi/simple/",
+		"PIP_TRUSTED_HOST=" + host,
+		"UV_DEFAULT_INDEX=" + url + "/pypi/simple/",
+	}
+}
+
+// RegistryVar reports whether name is one of RegistryEnv's or GitConfigEnv's variables, which a repo's policy env
+// replaces.
+func RegistryVar(name string) bool {
+	all := append(registryVars("http://x"), GitConfigEnv(&RunOptions{Net: proxy.NetDev, CommitHook: "x"}, "http://x", "/x")...)
+	return slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+}
+
+// ReadPathRecord reads a host-side record of the context paths a refresh copied into a clone, one per line; none
+// when the file does not exist. A line that is not a valid context name is dropped: a record emu did not write
+// must never name what a refresh deletes.
+func ReadPathRecord(file string) ([]string, error) {
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l == "" || repo.CheckContextName(l) != nil {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// WritePathRecord replaces the record with paths, or removes it when there are none.
+func WritePathRecord(file string, paths []string) error {
+	if len(paths) == 0 {
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return config.WriteAtomic(file, []byte(strings.Join(paths, "\n")+"\n"), 0o600)
+}
+
+// NotWork is what export and the status probe leave out of a workspace of repoRoot: its build output (built-in
+// and the policy's build_output), then the policy's context copies.
+func NotWork(repoRoot string, buildOutput, contextPaths []string) []string {
+	return append(repo.BuildOf(context.Background(), repoRoot, buildOutput).Patterns(), repo.ContextPatterns(contextPaths)...)
+}

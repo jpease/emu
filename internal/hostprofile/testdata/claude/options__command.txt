@@ -1,0 +1,16 @@
+/opt/node/bin/srt
+--settings
+/home/u/.local/state/emu/host/profile/app-1a2b3c/claude/srt.json
+--
+/home/u/.local/bin/claude
+--setting-sources
+
+--strict-mcp-config
+--mcp-config
+/home/u/.local/state/emu/host/profile/app-1a2b3c/claude/mcp.json
+--settings
+/home/u/.local/state/emu/host/profile/app-1a2b3c/claude/settings.json
+--append-system-prompt-file
+/home/u/.local/state/emu/host/profile/app-1a2b3c/claude/host-agent-guide.md
+--tools
+Read,Grep,Glob,WebSearch

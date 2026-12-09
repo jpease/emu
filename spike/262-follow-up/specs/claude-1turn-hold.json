@@ -1,0 +1,6 @@
+[
+ {"send": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Reply with only: OK-B. Use no tools.\"}}\n"},
+ {"wait": "\"type\":\"result\"", "within": 60},
+ {"hold": 90},
+ {"close": true}
+]

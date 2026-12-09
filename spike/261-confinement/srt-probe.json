@@ -1,0 +1,20 @@
+{
+  "network": {
+    "allowedDomains": ["api.anthropic.com"],
+    "deniedDomains": [],
+    "allowUnixSockets": ["$TMPDIR/emu261/ctl/emu.sock"],
+    "allowLocalBinding": false
+  },
+  "filesystem": {
+    "denyRead": ["~", "/Volumes", "$TMPDIR/emu261"],
+    "allowRead": [
+      "$TMPDIR/emu261/probe.sh",
+      "$TMPDIR/emu261/repo/.git",
+      "$TMPDIR/emu261/repo/.gitignore",
+      "$TMPDIR/emu261/repo/README.md",
+      "$TMPDIR/emu261/repo/src/a.txt"
+    ],
+    "allowWrite": [],
+    "denyWrite": []
+  }
+}

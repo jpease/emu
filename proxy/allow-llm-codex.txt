@@ -1,0 +1,6 @@
+# OpenAI hosts for codex sessions only (#186): the API and the ChatGPT login. One dstdomain per line ("." prefix =
+# domain and subdomains). With a held key the session does not reach api.openai.com itself: only its key forwarder
+# does, through the keys listener. Verify on first login with `emu denied`.
+api.openai.com
+auth.openai.com
+chatgpt.com

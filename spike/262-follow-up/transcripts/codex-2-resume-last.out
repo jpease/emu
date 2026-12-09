@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a23847-d94f-7631-8ed8-264fea168fcd"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"PINEAPPLE-262"}}
+{"type":"turn.completed","usage":{"input_tokens":32417,"cached_input_tokens":29696,"cache_write_input_tokens":0,"output_tokens":16,"reasoning_output_tokens":0}}

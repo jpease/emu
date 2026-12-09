@@ -1,0 +1,105 @@
+package policy
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// task_net is the owner's per-repo choice of a task's profile, llm unless set; the repo's net key does not reach it.
+// task_yolo is the owner's per-repo opt-out of a task's no-prompt mode, true unless set. machine_cap is global. Each
+// is refused at the other level and with a bad value.
+func TestTaskKeys(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "machine_cap = 3\n[repo.\"/r/app\"]\nnet = \"dev\"\ntask_net = \"dev\"\ntask_yolo = false\n[repo.\"/r/lib\"]\nnet = \"dev\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TaskNet("/r/app") != proxy.NetDev || p.TaskNet("/r/lib") != proxy.NetLLM || p.MachineCap() != 3 {
+		t.Errorf("task_net app %s, lib %s, machine_cap %d", p.TaskNet("/r/app"), p.TaskNet("/r/lib"), p.MachineCap())
+	}
+	if p.TaskYolo("/r/app") || !p.TaskYolo("/r/lib") || !p.TaskYolo("/r/none") {
+		t.Errorf("task_yolo app %v, lib %v, no table %v; want false, true, true", p.TaskYolo("/r/app"), p.TaskYolo("/r/lib"), p.TaskYolo("/r/none"))
+	}
+	want := []Effective{{"task_net", "dev", FromRepo}, {"task_yolo", "false", FromRepo}, {"machine_cap", "3", FromGlobal}}
+	if es := p.TaskSettings("/r/app"); !slices.Equal(es, want) {
+		t.Errorf("settings %v, want %v", es, want)
+	}
+	if es := p.TaskSettings("/r/lib"); es[1] != (Effective{"task_yolo", "true", FromDefault}) {
+		t.Errorf("lib settings %v; want task_yolo true by default", es)
+	}
+	empty, err := ParsePolicy("p.toml", "")
+	if err != nil || empty.MachineCap() != DefaultMachineCap || empty.TaskNet("/r/app") != proxy.NetLLM || !empty.TaskYolo("/r/app") {
+		t.Errorf("defaults: %v %d %s %v", err, empty.MachineCap(), empty.TaskNet("/r/app"), empty.TaskYolo("/r/app"))
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"global task_net", "task_net = \"dev\"", "task_net: only allowed inside a [repo"},
+		{"bad task_net", "[repo.\"/r/app\"]\ntask_net = \"wide\"", "task_net"},
+		{"global task_yolo", "task_yolo = false", "task_yolo: only allowed inside a [repo"},
+		{"bad task_yolo", "[repo.\"/r/app\"]\ntask_yolo = \"yes\"", "task_yolo"},
+		{"repo machine_cap", "[repo.\"/r/app\"]\nmachine_cap = 2", "unknown key"},
+		{"zero machine_cap", "machine_cap = 0", "machine_cap: must be 1 to 16"},
+		{"huge machine_cap", "machine_cap = 99", "machine_cap: must be 1 to 16"},
+	} {
+		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// task_tools is the owner's per-repo list of the tools, and per tool the models, a task may pick: repo-only, each name
+// a tool a task can run, each model a short identifier listed once, and a model only for a tool emu passes one to.
+func TestTaskTools(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\n[repo.\"/r/app\".task_tools]\nclaude = [\"opus\", \"sonnet\"]\ncodex = []\n[repo.\"/r/lib\"]\ntool = \"claude\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		root  string
+		tool  tool.Tool
+		model string
+		ok    bool
+	}{
+		{"/r/app", tool.ToolClaude, "opus", true}, {"/r/app", tool.ToolClaude, "", true}, {"/r/app", tool.ToolCodex, "", true},
+		{"/r/app", tool.ToolClaude, "haiku", false}, {"/r/app", tool.ToolCodex, "opus", false}, {"/r/app", tool.ToolOmp, "", false},
+		{"/r/lib", tool.ToolClaude, "", false}, {"/r/lib", tool.ToolClaude, "opus", false}, {"/r/none", tool.ToolClaude, "", false},
+	} {
+		if err := p.CheckTaskPick(tc.root, tc.tool, tc.model); (err == nil) != tc.ok {
+			t.Errorf("%s %s %q: %v; want ok=%v", tc.root, tc.tool, tc.model, err, tc.ok)
+		}
+	}
+	var got string
+	for _, e := range p.TaskSettings("/r/app") {
+		if e.Key == "task_tools" {
+			got = e.Value
+		}
+	}
+	if got != "claude: opus, sonnet; codex" {
+		t.Errorf("policy show task_tools %q", got)
+	}
+	for _, e := range p.TaskSettings("/r/lib") {
+		if e.Key == "task_tools" {
+			t.Errorf("an unset task_tools is shown: %v", e)
+		}
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"global", "[task_tools]\nclaude = [\"opus\"]", "task_tools: only allowed inside a [repo"},
+		{"unknown tool", "[repo.\"/r/app\".task_tools]\nvim = []", "task_tools.vim"},
+		{"shell", "[repo.\"/r/app\".task_tools]\nshell = []", "task_tools.shell"},
+		{"a flag as a model", "[repo.\"/r/app\".task_tools]\nclaude = [\"--yolo\"]", "not a model name"},
+		{"a model with spaces", "[repo.\"/r/app\".task_tools]\nclaude = [\"opus 4\"]", "not a model name"},
+		{"an empty model", "[repo.\"/r/app\".task_tools]\nclaude = [\"\"]", "not a model name"},
+		{"a duplicate", "[repo.\"/r/app\".task_tools]\nclaude = [\"opus\", \"opus\"]", "listed twice"},
+		{"a tool with no model flag", "[repo.\"/r/app\".task_tools]\ngemini = [\"pro\"]", "no model"},
+		{"not a list", "[repo.\"/r/app\"]\ntask_tools = [\"claude\"]", "task_tools"},
+	} {
+		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
+		}
+	}
+	if _, err := ParsePolicy("p.toml", "[repo.\"/r/app\".task_tools]\ngemini = []"); err != nil {
+		t.Errorf("gemini with no models: %v", err)
+	}
+}
