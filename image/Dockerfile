@@ -49,7 +49,7 @@ RUN rustup component add clippy rustfmt && rustup set auto-self-update disable
 # run with HOME=/root (golangci-lint writes ~/.cache) and the image's toolchain (cargo's rustup proxy).
 ARG JUST_VERSION=1.59.0
 ARG NEXTEST_VERSION=0.9.152
-ARG CARGO_DENY_VERSION=0.20.2
+ARG CARGO_DENY_VERSION=0.22.2
 ARG GITLEAKS_VERSION=8.30.1
 ARG SHELLCHECK_VERSION=0.11.0
 ARG GOLANGCI_LINT_VERSION=2.15.0
@@ -60,7 +60,7 @@ RUN set -eu; export HOME=/root; \
       amd64) t=x86_64 g=x64 a=amd64 \
         just=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e \
         nextest=521c5f790ed07ee69d0a88403d9d86a8c8ab27977f12fc73f22aa4e7e14a0f71 \
-        deny=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f \
+        deny=9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf \
         leaks=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
         sc=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 \
         golangci=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea \
@@ -69,7 +69,7 @@ RUN set -eu; export HOME=/root; \
       arm64) t=aarch64 g=arm64 a=arm64 \
         just=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d \
         nextest=f168dbfe9c9c3a4b247cf10d9c260f3dac90a1373f5c4b1bfd3b0b8ac8d77095 \
-        deny=995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d \
+        deny=e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd \
         leaks=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 \
         sc=68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc \
         golangci=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998 \

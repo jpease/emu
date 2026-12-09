@@ -1,8 +1,8 @@
 # check=skip=InvalidDefaultArgInFrom
-# emu image extension template: the moon task runner (#179).
-# Adds moon (upstream glibc build) for repos whose justfile or gate runs `moon run ...` (wlf-cli). cargo, nextest,
-# cargo-deny, cargo-audit and cargo-machete, which that repo's moon tasks call, come from the base image. Download
-# pinned in `pins` by version and sha256.
+# emu image extension template: the moon task runner.
+# Adds moon (upstream glibc build) for repos whose justfile or gate runs `moon run ...`. cargo, nextest, cargo-deny,
+# cargo-audit and cargo-machete, which such a repo's moon tasks call, come from the base image. The download is pinned
+# in `pins` by version and sha256.
 # Build: emu build --image <name>.
 ARG BASE
 FROM ${BASE}
