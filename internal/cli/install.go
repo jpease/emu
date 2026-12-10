@@ -80,18 +80,18 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 	same := sameDir(srcDir, dstDir)
 	if dry {
 		if same {
-			fmt.Fprintf(w, "Would copy nothing: emu already runs from %s.\n", dstDir)
+			_, _ = fmt.Fprintf(w, "Would copy nothing: emu already runs from %s.\n", dstDir)
 		} else {
-			fmt.Fprintf(w, "Would copy %d files from %s into %s.\n", len(installFiles), srcDir, dstDir)
+			_, _ = fmt.Fprintf(w, "Would copy %d files from %s into %s.\n", len(installFiles), srcDir, dstDir)
 		}
-		fmt.Fprintf(w, "Would load %s from %s:\n\n%s", schedule.ReapLabel, a.Definition(schedule.ReapLabel), job.Plist())
+		_, _ = fmt.Fprintf(w, "Would load %s from %s:\n\n%s", schedule.ReapLabel, a.Definition(schedule.ReapLabel), job.Plist())
 		return nil
 	}
 	if !same {
 		if err := copyInstalled(srcDir, dstDir, installFiles); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "Copied %d files into %s.\n", len(installFiles), dstDir)
+		_, _ = fmt.Fprintf(w, "Copied %d files into %s.\n", len(installFiles), dstDir)
 	}
 	// Unload the old definition first: bootstrap refuses a label that is already loaded.
 	if err := a.Uninstall(schedule.ReapLabel); err != nil {
@@ -100,11 +100,11 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 	if err := a.Install(job); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "Loaded %s (emu reap every 10 s; log %s).\n", schedule.ReapLabel, job.Log)
+	_, _ = fmt.Fprintf(w, "Loaded %s (emu reap every 10 s; log %s).\n", schedule.ReapLabel, job.Log)
 	if !onPath(dstDir, path) {
-		fmt.Fprintf(w, "Add %s to PATH first: export PATH=\"%s:$PATH\"  (put that in ~/.zshrc)\n", dstDir, dstDir)
+		_, _ = fmt.Fprintf(w, "Add %s to PATH first: export PATH=\"%s:$PATH\"  (put that in ~/.zshrc)\n", dstDir, dstDir)
 	}
-	fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the container image).")
+	_, _ = fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the container image).")
 	return nil
 }
 
@@ -148,7 +148,7 @@ func copyFileAtomic(src, dst string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	st, err := in.Stat()
 	if err != nil {
 		return err
