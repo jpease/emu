@@ -200,9 +200,12 @@ func TestAssess(t *testing.T) {
 	}
 }
 
+// gitT turns off auto-maintenance: a commit would otherwise start a detached `git maintenance run` that creates and
+// removes .git/objects/maintenance.lock while a test copies or lists the repo (#13).
 func gitT(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	pre := []string{"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", dir}
+	out, err := exec.Command("git", append(pre, args...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %q: %v\n%s", args, err, out)
 	}
