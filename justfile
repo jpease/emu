@@ -79,45 +79,10 @@ vm-test-if-swift:
     fi
     echo "swift is not installed; skipping vm-test."
 
-# Link emu, emu-vm and emu-confirm into ~/.local/bin; (re)load the LaunchAgent running `emu reap` every 10s.
+# Copies, not symlinks: launchd runs the reaper from ~/.local/bin, so it never executes from the repo's volume.
+# Build, then run bin/emu install: copy emu and its binaries into ~/.local/bin; (re)load the LaunchAgent running `emu reap`.
 install: build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Copies, not symlinks: launchd runs the reaper from ~/.local/bin, so it never executes from the repo's volume
-    # (an external volume needs a removable-volume grant the reaper does not have). emu finds emu-vm, emu-confirm,
-    # emu-keyproxy, emu-mcpgw and the emu-precheck-* helpers beside itself; a host tool's MCP configuration names
-    # ~/.local/bin/emu-taskctl. Each file is replaced by rename, so a running copy keeps its pages.
-    mkdir -p "$HOME/.local/bin"
-    for f in emu emu-vm emu-confirm emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64 emu-precheck-darwin-arm64; do
-      cp -p "{{justfile_directory()}}/bin/$f" "$HOME/.local/bin/.$f.new"
-      mv -f "$HOME/.local/bin/.$f.new" "$HOME/.local/bin/$f"
-    done
-    label=com.emu.reap
-    plist="$HOME/Library/LaunchAgents/$label.plist"
-    mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-    echo '{}' > "$plist"
-    plutil -convert xml1 "$plist"
-    plutil -insert Label -string "$label" "$plist"
-    plutil -insert ProgramArguments -json '[]' "$plist"
-    plutil -insert ProgramArguments -string "$HOME/.local/bin/emu" -append "$plist"
-    plutil -insert ProgramArguments -string reap -append "$plist"
-    # The owner's daemon and state selection: launchd gives the reaper none of the shell's environment.
-    plutil -insert EnvironmentVariables -dictionary "$plist"
-    for v in DOCKER_HOST DOCKER_CONTEXT $(compgen -v EMU_ | grep -vxE 'EMU_TRACE|EMU_PPROF' || true); do
-      if [ -n "${!v:-}" ]; then plutil -insert "EnvironmentVariables.$v" -string "${!v}" "$plist"; fi
-    done
-    plutil -insert RunAtLoad -bool true "$plist"
-    plutil -insert StartInterval -integer 10 "$plist"
-    plutil -insert StandardErrorPath -string "$HOME/Library/Logs/emu-reap.log" "$plist"
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$plist"
-    echo
-    echo "Installed into $HOME/.local/bin."
-    case ":$PATH:" in
-      *":$HOME/.local/bin:"*) ;;
-      *) echo "Add it to PATH first: export PATH=\"\$HOME/.local/bin:\$PATH\"  (put that in ~/.zshrc)" ;;
-    esac
-    echo "Next: emu doctor, then emu build refresh (gets the container image)."
+    "{{justfile_directory()}}/bin/emu" install
 
 # Boots out the com.emu.reap LaunchAgent and deletes it and the nine binaries in ~/.local/bin, after listing them and
 # asking (dry-run: only list; yes: no question). It leaves emu's Docker objects, state, cache, config, Keychain item and

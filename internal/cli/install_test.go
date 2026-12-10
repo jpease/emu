@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/schedule"
+)
+
+// recordingAgents records what emu install asks of the scheduler.
+type recordingAgents struct {
+	calls []string
+	job   schedule.Job
+}
+
+func (r *recordingAgents) Install(j schedule.Job) error {
+	r.calls = append(r.calls, "install")
+	r.job = j
+	return nil
+}
+func (r *recordingAgents) Uninstall(l string) error {
+	r.calls = append(r.calls, "uninstall "+l)
+	return nil
+}
+func (r *recordingAgents) Loaded(string) bool { return false }
+func (r *recordingAgents) Env(string) (map[string]string, error) {
+	return nil, os.ErrNotExist
+}
+func (r *recordingAgents) Definition(l string) string { return "/LaunchAgents/" + l + ".plist" }
+
+// binDir makes a directory holding every installFile, each with its own name as content.
+func binDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, f := range installFiles {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("binary "+f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestInstallCopiesTheBinariesAndLoadsTheReaperAfterUnloadingTheOldOne(t *testing.T) {
+	src, dst := binDir(t), filepath.Join(t.TempDir(), ".local", "bin")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "emu"), []byte("old emu"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &recordingAgents{}
+	var out bytes.Buffer
+	env := []string{"DOCKER_HOST=unix:///d.sock", "EMU_STATE=/s", "EMU_TRACE=1", "HOME=/h", "EMU_PPROF=/p"}
+	if err := runInstall(&out, a, src, dst, "/logs", dst+":/usr/bin", env, false); err != nil {
+		t.Fatalf("runInstall: %v", err)
+	}
+	for _, f := range installFiles {
+		got, err := os.ReadFile(filepath.Join(dst, f))
+		if err != nil || string(got) != "binary "+f {
+			t.Errorf("%s = %q, %v", f, got, err)
+		}
+		if st, _ := os.Stat(filepath.Join(dst, f)); st.Mode().Perm() != 0o755 {
+			t.Errorf("%s has mode %v, want 0755 as in the source", f, st.Mode().Perm())
+		}
+	}
+	if want := []string{"uninstall com.emu.reap", "install"}; !slices.Equal(a.calls, want) {
+		t.Errorf("scheduler calls = %v, want %v (bootstrap refuses a label that is loaded)", a.calls, want)
+	}
+	j := a.job
+	if !slices.Equal(j.Argv, []string{filepath.Join(dst, "emu"), "reap"}) || j.Label != "com.emu.reap" || !j.RunAtLoad || !j.Interactive {
+		t.Errorf("job = %+v", j)
+	}
+	if want := []string{"DOCKER_HOST=unix:///d.sock", "EMU_STATE=/s"}; !slices.Equal(j.Env, want) {
+		t.Errorf("job env = %v, want %v (the diagnostics switches and the rest of the environment stay out)", j.Env, want)
+	}
+	if j.Log != "/logs/emu-reap.log" {
+		t.Errorf("log = %q", j.Log)
+	}
+	if strings.Contains(out.String(), "Add ") {
+		t.Errorf("PATH holds the directory, yet the output tells to add it:\n%s", out.String())
+	}
+}
+
+func TestInstallFromTheInstalledDirectoryCopiesNothingButReloadsTheReaper(t *testing.T) {
+	dir := binDir(t)
+	a := &recordingAgents{}
+	var out bytes.Buffer
+	if err := runInstall(&out, a, dir, dir, "/logs", "/usr/bin", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != len(installFiles) {
+		t.Errorf("the directory holds %d entries, want %d: no temporary file left behind", len(entries), len(installFiles))
+	}
+	if len(a.calls) != 2 || !strings.Contains(out.String(), "Add "+dir+" to PATH") {
+		t.Errorf("calls %v, output:\n%s", a.calls, out.String())
+	}
+}
+
+func TestInstallDryRunChangesNothingAndShowsTheAgent(t *testing.T) {
+	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
+	a := &recordingAgents{}
+	var out bytes.Buffer
+	if err := runInstall(&out, a, src, dst, "/logs", "/usr/bin", []string{"EMU_STATE=/s"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Error("a dry run created the destination")
+	}
+	if len(a.calls) != 0 {
+		t.Errorf("a dry run called the scheduler: %v", a.calls)
+	}
+	for _, want := range []string{"Would copy 9 files", "<string>reap</string>", "<key>RunAtLoad</key>\n\t<true/>", "<key>EMU_STATE</key>", "/LaunchAgents/com.emu.reap.plist"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("dry-run output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "ProcessType") {
+		t.Error("the reaper's plist marks it a Background process, which launchd throttles")
+	}
+}
+
+func TestInstallRefusesBeforeChangingAnythingWhenABinaryIsMissing(t *testing.T) {
+	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
+	if err := os.Remove(filepath.Join(src, "emu-taskctl")); err != nil {
+		t.Fatal(err)
+	}
+	a := &recordingAgents{}
+	err := runInstall(&bytes.Buffer{}, a, src, dst, "/logs", "/usr/bin", nil, false)
+	if err == nil || !strings.Contains(err.Error(), "emu-taskctl is missing") {
+		t.Fatalf("error = %v, want it to name emu-taskctl", err)
+	}
+	if _, statErr := os.Stat(dst); statErr == nil || len(a.calls) != 0 {
+		t.Errorf("a refused install changed something: dst %v, calls %v", statErr, a.calls)
+	}
+}
+
+func TestInstallRefusesAnEnvironmentAPropertyListCannotCarry(t *testing.T) {
+	src := binDir(t)
+	a := &recordingAgents{}
+	err := runInstall(&bytes.Buffer{}, a, src, t.TempDir(), "/logs", "/usr/bin", []string{"EMU_STATE=a\x01b"}, false)
+	if err == nil || len(a.calls) != 0 {
+		t.Errorf("error %v, calls %v: want a refusal before anything is loaded", err, a.calls)
+	}
+}
+
+func TestParseInstall(t *testing.T) {
+	cmd, err := ParseCommand([]string{"install", "--dry-run"})
+	if c, ok := cmd.(installCommand); err != nil || !ok || !c.dryRun {
+		t.Errorf("install --dry-run = %#v, %v", cmd, err)
+	}
+	if cmd, err = ParseCommand([]string{"install"}); err != nil || cmd.(installCommand).dryRun {
+		t.Errorf("install = %#v, %v", cmd, err)
+	}
+	if _, err = ParseCommand([]string{"install", "extra"}); err == nil {
+		t.Error("install accepted an operand")
+	}
+}
+
+// just uninstall removes the files emu install copies; the two lists must not drift apart.
+func TestInstallFilesAreTheFilesJustUninstallRemoves(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "justfile"))
+	if err != nil {
+		t.Skipf("no justfile beside the sources: %v", err)
+	}
+	m := regexp.MustCompile(`(?m)^    for f in (emu[^;]*); do$`).FindAllStringSubmatch(string(data), -1)
+	if len(m) == 0 {
+		t.Fatal("no `for f in emu ...` loop in the justfile")
+	}
+	for _, loop := range m {
+		if got := strings.Fields(loop[1]); !slices.Equal(got, installFiles) {
+			t.Errorf("justfile loop lists %v, installFiles is %v", got, installFiles)
+		}
+	}
+}

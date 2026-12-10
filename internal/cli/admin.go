@@ -60,7 +60,8 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   mcp show ID [repo]   print one queued MCP call with its arguments exactly as stored
   mcp file [repo] [ID...] [--yes]   run queued MCP calls on the host after confirming each at a terminal
   mcp drop ID [repo]   delete one queued MCP call without running it
-  reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'just install' runs it every 10s)
+  reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
+  install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
   doctor [--json]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)
   version          print the version, commit and embedded asset digest
@@ -222,7 +223,7 @@ Check what this host has of what emu needs, and print the command that fixes eac
 container route (every platform): the docker CLI, the daemon, docker buildx (BuildKit), docker compose, and the image
   built from this binary's assets (emu build refresh).
 macOS only: Xcode and Swift 6 (build emu-vm), emu-vm beside emu and signed, vm-pf and its sudoers rule against the copy
-  this binary ships (emu vm install), srt for emu host, and the com.emu.reap LaunchAgent (just install). The golden
+  this binary ships (emu vm install), srt for emu host, and the com.emu.reap LaunchAgent (emu install). The golden
   image is not checked here: emu vm doctor boots a clone of it.
 
 Exits 1 when a container route check fails (a required check is missing); the macOS checks are reported but do not

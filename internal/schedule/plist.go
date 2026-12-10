@@ -21,7 +21,8 @@ func programArguments(name, emu string) []string {
 
 // plist renders j as a launchd property list. Every string is XML-escaped, so an argument can hold any character
 // xmlSafe accepts; the timer is StartInterval (seconds) or a daily StartCalendarInterval. The job does not run at
-// load, and runs as a Background process so it yields to interactive work and other jobs on the machine.
+// load unless RunAtLoad is set, and runs as a Background process, so it yields to interactive work and other jobs on
+// the machine, unless Interactive is set.
 func (j Job) plist() string {
 	var b strings.Builder
 	b.WriteString(xml.Header)
@@ -49,8 +50,14 @@ func (j Job) plist() string {
 		b.WriteString("\t\t<key>Minute</key>\n\t\t<integer>" + strconv.Itoa(minute) + "</integer>\n")
 		b.WriteString("\t</dict>\n")
 	}
-	b.WriteString("\t<key>RunAtLoad</key>\n\t<false/>\n")
-	keyString(&b, "ProcessType", "Background")
+	if j.RunAtLoad {
+		b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
+	} else {
+		b.WriteString("\t<key>RunAtLoad</key>\n\t<false/>\n")
+	}
+	if !j.Interactive {
+		keyString(&b, "ProcessType", "Background")
+	}
 	keyString(&b, "StandardOutPath", j.Log)
 	keyString(&b, "StandardErrorPath", j.Log)
 	b.WriteString("</dict>\n</plist>\n")

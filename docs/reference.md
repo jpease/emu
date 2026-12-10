@@ -3357,7 +3357,8 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 
 ## Upgrading
 
-The README has the upgrade commands (`git pull && just install && emu doctor`, then `emu build refresh`). This section
+The README has the upgrade commands (`git pull && just install && emu doctor`, then `emu build refresh`; with a release
+tarball, unpack the new one and run `./emu install` in it instead of the first two). This section
 lists what else an existing install may have to redo, and what to do about a VM session that was killed.
 
 **Before you upgrade, with the old build still installed.** If a macOS VM session was killed before it exported, its

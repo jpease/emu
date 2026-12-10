@@ -17,4 +17,8 @@ type Job struct {
 	Path  string   // PATH the job runs with: launchd's own lacks docker, git and gh
 	Env   []string // more KEY=VALUE pairs (envPairs), so the job sees the daemon and state the owner's shell does
 	Log   string   // stdout and stderr
+	// RunAtLoad starts the job when it is loaded, not one interval later. Interactive leaves out the Background process
+	// type, so launchd does not throttle the job: the reaper must not fall behind on a busy machine.
+	RunAtLoad   bool
+	Interactive bool
 }
