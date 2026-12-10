@@ -15,8 +15,10 @@ Rust, Go, TypeScript, Elixir and Python repos build in the container. Apple-plat
 container, so they run in a per-session macOS VM instead ([docs/apple.md](docs/apple.md)). `emu run` never falls back to
 your own account.
 
-**Install:** emu is built from source. There are no binary releases or Homebrew formula yet. Clone the repo and run
-`just install` (see [Installing](#installing) and [Requirements](#requirements)).
+**Install:** on a Mac with Apple silicon, download the tarball from the
+[latest release](https://github.com/jpease/emu/releases/latest), unpack it and run `./emu install`. Or clone the repo and
+run `just install`, which builds from source. There is no Homebrew formula yet, and the tarball is ad hoc signed, not
+notarized. See [Installing](#installing) and [Requirements](#requirements).
 
 ## How it works
 
