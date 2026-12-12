@@ -134,8 +134,9 @@ type Driver interface {
 	Export(ctx context.Context, idle workspace.Idle, job importer.ExportJob) error
 
 	// Verify runs job's command (the repo's policy verify) against one imported commit inside this backend's
-	// boundary, with no network, and returns its result. It never runs anything on the host. A backend that cannot
-	// run it returns job.NotRun with the reason, so the owner sees the branch was not verified.
+	// boundary, with emu's read-only registry proxy as its only network (D-181), and returns its result. It never runs
+	// anything on the host. A backend that cannot run it returns job.NotRun with the reason, so the owner sees the
+	// branch was not verified.
 	Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult
 
 	// Status runs each job's status probe; one run per job, in order. An error means none could run and says why.

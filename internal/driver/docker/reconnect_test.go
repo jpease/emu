@@ -30,6 +30,9 @@ func TestReconnectPlan(t *testing.T) {
 		{Name: "joined-net", Deadline: live, Attached: []string{"j", proxy.ProxyContainer, proxy.GoProxyContainer}, Subnets: []netip.Prefix{devNet}},
 		{Name: "halfjoined-net", Deadline: live, Attached: []string{"h", proxy.ProxyContainer}, Subnets: []netip.Prefix{devNet}},
 		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer}, Subnets: []netip.Prefix{devNet}},
+		// A verify run's network gets the Go module proxy back and never the proxy.
+		{Name: "emu-verify-v-vnet", Deadline: live, Attached: []string{"emu-verify-v"}, Subnets: []netip.Prefix{pools.Verify().Slot(0)}},
+		{Name: "emu-verify-w-vnet", Deadline: live, Attached: []string{"emu-verify-w", proxy.GoProxyContainer}, Subnets: []netip.Prefix{pools.Verify().Slot(1)}},
 		{Name: "other", Deadline: live},
 	}
 	var got []string
@@ -46,6 +49,7 @@ func TestReconnectPlan(t *testing.T) {
 		"--alias emu-proxy-mcp d-mcpnet emu-proxy",
 		"l-net emu-proxy",
 		"halfjoined-net emu-goproxy",
+		"emu-verify-v-vnet emu-goproxy",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("plan = %q\nwant   %q", got, want)

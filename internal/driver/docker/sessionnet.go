@@ -82,10 +82,29 @@ func createMCPNet(ctx context.Context, id SessionID, s repo.Slug, d Deadline, st
 	return err
 }
 
-// createNet creates network name on the first slot of pool at or after start that overlaps no existing Docker network,
-// joins the proxy to it (under alias, unless "") and returns its subnet. A concurrent session can still take the slot
-// between the check and the create, so a failed create looks again from the next slot.
+// createNet creates network name on the first slot of pool at or after start that overlaps no existing Docker network
+// (allocNet), joins the proxy to it (under alias, unless "") and returns its subnet.
 func createNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int, alias string) (netip.Prefix, error) {
+	subnet, err := allocNet(ctx, name, pool, what, env, s, d, start)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	connect := []string{"network", "connect"}
+	if alias != "" {
+		connect = append(connect, "--alias", alias)
+	}
+	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(append(connect, name, proxy.ProxyContainer)...)); err != nil {
+		_ = removeSessionNet(ctx, name)
+		return netip.Prefix{}, sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer, name, strings.TrimSpace(string(out)))
+	}
+	return subnet, nil
+}
+
+// allocNet creates internal network name on the first slot of pool at or after start that overlaps no existing Docker
+// network and returns its subnet; what and env name the pool's users and variable in the error for a full pool. A
+// concurrent session can still take the slot between the check and the create, so a failed create looks again from
+// the next slot.
+func allocNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int) (netip.Prefix, error) {
 	if err := markReapable(); err != nil {
 		return netip.Prefix{}, err
 	}
@@ -112,14 +131,6 @@ func createNet(ctx context.Context, name string, pool proxy.Pool, what, env stri
 	if lastErr != nil {
 		return netip.Prefix{}, sys.Errorf("creating network %s: %v", name, lastErr)
 	}
-	connect := []string{"network", "connect"}
-	if alias != "" {
-		connect = append(connect, "--alias", alias)
-	}
-	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(append(connect, name, proxy.ProxyContainer)...)); err != nil {
-		_ = removeSessionNet(ctx, name)
-		return netip.Prefix{}, sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer, name, strings.TrimSpace(string(out)))
-	}
 	return subnet, nil
 }
 
@@ -130,8 +141,9 @@ func poolEnv(p proxy.NetProfile) string {
 	return proxy.PoolLLMEnv
 }
 
-// removeSessionNet detaches the proxy and the Go module proxy and deletes the network. Docker refuses to delete a
-// network that still has an endpoint, and both outlive the session. ctx is the trace parent of its docker runs.
+// removeSessionNet detaches the proxy and the Go module proxy and deletes the network: a session's, or a verify run's
+// (createVerifyNet). Docker refuses to delete a network that still has an endpoint, and both outlive the session. ctx
+// is the trace parent of its docker runs.
 func removeSessionNet(ctx context.Context, name string) error {
 	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.ProxyContainer)
 	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.GoProxyContainer)

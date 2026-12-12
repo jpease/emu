@@ -33,7 +33,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
   outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]   list, show or send (with the host's gh to issues_repo, after confirmation; --yes needed without a terminal) the issue drafts a session wrote: create, comment, add-label, remove-label, close
   sync [--branch NAME] [repo]   fetch the host's branch into refs/host/ in the repo's workspace (refused while a session is live)
-  verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (no network), against HEAD or an imported branch; exits 1 when its result flags the commit
+  verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
   up | down        start / stop the egress proxy
   reload           restart the proxy after editing allow_dev / allow_llm in ~/.config/emu/policy.toml

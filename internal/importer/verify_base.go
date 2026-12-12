@@ -91,13 +91,13 @@ func (v Verification) baseOf(job VerifyJob, b baseRef) *VerifyResult {
 		cache = nil
 	}
 	for _, e := range cache {
-		if isBase(e, job, base) && e.Executed() {
+		if isBase(e, job, base) && e.reusable() {
 			return &e
 		}
 	}
 	job.Commit, job.Branch, job.Tree = base, baseBranch, treeOf(job.Repo, base)
 	r := v.run(job)
-	if r.Executed() {
+	if r.reusable() {
 		kept := make([]VerifyResult, 0, len(cache)+1)
 		for _, e := range cache {
 			if !isBase(e, job, base) {

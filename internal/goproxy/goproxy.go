@@ -3,14 +3,15 @@
 // sum.golang.org and following proxy.golang.org's redirects to storage.googleapis.com itself, so that host is never
 // on a session's allowlist: a session could upload there, and Squid sees only the host of a tunnel. It answers GET
 // and HEAD for the protocol's paths only, caches the immutable responses on disk under a size bound, and logs each
-// request's method, path and status.
+// request's client address, method, path and status.
 //
 // It serves public modules only: the go command fetches GOPRIVATE and GONOPROXY modules directly, never through a
 // proxy, so nothing private reaches it or its cache.
 //
 // The same server is emu's read-only package registry proxy (D-117, registry.go): npm under /npm/, PyPI under
 // /pypi/ and crates.io's sparse index under /crates/, so a dev session installs packages without reaching a registry
-// host it could publish to.
+// host it could publish to. It also serves Hex's repository under /hex/ and rustup's dist server under /rustup/ (D-181),
+// for the verify run, whose network reaches this proxy and nothing else.
 package goproxy
 
 import (
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,7 +44,8 @@ const (
 
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
-	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost}
+	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
+		HexHost, RustupHost}
 }
 
 // sumDBName is the one checksum database served at /sumdb/NAME/: the go command's default GOSUMDB.
@@ -67,6 +70,8 @@ type Config struct {
 	PyPIFiles    *url.URL          // https://files.pythonhosted.org
 	CratesIndex  *url.URL          // https://index.crates.io
 	CratesStatic *url.URL          // https://static.crates.io
+	Hex          *url.URL          // https://repo.hex.pm
+	Rustup       *url.URL          // https://static.rust-lang.org
 	Transport    http.RoundTripper // nil: http.DefaultTransport
 	CacheDir     string
 	CacheCap     int64
@@ -85,6 +90,8 @@ func Default(dir string, egress *url.URL) Config {
 		PyPIFiles:    &url.URL{Scheme: "https", Host: PyPIFilesHost},
 		CratesIndex:  &url.URL{Scheme: "https", Host: CratesIndexHost},
 		CratesStatic: &url.URL{Scheme: "https", Host: CratesStaticHost},
+		Hex:          &url.URL{Scheme: "https", Host: HexHost},
+		Rustup:       &url.URL{Scheme: "https", Host: RustupHost},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyURL(egress),
 			ForceAttemptHTTP2:     true,
@@ -133,7 +140,7 @@ func New(cfg Config) *Server {
 		log:   log.New(cfg.Log, "", log.LstdFlags|log.LUTC),
 		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{}}
 	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
-	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic} {
+	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.Rustup} {
 		if u != nil {
 			allowed = append(allowed, origin(u)) // a registry may redirect within itself (PyPI's name normalization)
 		}
@@ -176,14 +183,20 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// ServeHTTP serves one request and logs its method, path (escaped, so it holds no control character) and status.
+// ServeHTTP serves one request and logs its client's address, method, path (escaped, so it holds no control
+// character) and status. The address tells one client's failed fetches from another's: emu counts a verify run's
+// 5xx answers by it (D-181).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{ResponseWriter: w}
 	s.serve(sw, r)
 	if sw.status == 0 {
 		sw.status = http.StatusOK
 	}
-	s.log.Printf("%s %s %d", r.Method, r.URL.EscapedPath(), sw.status)
+	client, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		client = "-"
+	}
+	s.log.Printf("%s %s %s %d", client, r.Method, r.URL.EscapedPath(), sw.status)
 }
 
 // serve refuses every method but GET and HEAD (405) and every path outside the protocol (404).

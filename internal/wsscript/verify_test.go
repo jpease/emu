@@ -163,7 +163,7 @@ func TestEmuVerifyOutputNamesTheDifferenceFromTheImportRun(t *testing.T) {
 	before, after, ok := strings.Cut(out, "\nCOMMAND-2\n")
 	for _, part := range []string{before, after} {
 		for _, want := range []string{"advisory only", "not emu import's verify run, which alone decides",
-			"session's network stays reachable", "emu import runs verify with no network"} {
+			"session's network stays reachable", "emu import runs verify with emu's registry proxy as its only network"} {
 			if !ok || !strings.Contains(part, want) {
 				t.Errorf("%q missing around the command's output\n%s", want, out)
 			}

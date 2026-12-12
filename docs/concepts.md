@@ -455,8 +455,10 @@ the repo.
 
 - After the refs are written, `emu import` runs it with `bash -c` against a checkout of each branch tip.
 - It runs as the agent user with the repo's `cpus` and `mem`, a 2048-process cap and a 30-minute limit.
-- It has no network, no provider keys and no host path. It runs in a fresh container from the repo's session image,
-  with `--network none` and the export container's hardening, and with no HOME or workspace volume.
+- It has no provider keys and no host path. It runs in a fresh container from the repo's session image, with the
+  export container's hardening, and with no HOME or workspace volume.
+- Its only network reaches emu's read-only registry proxy (`emu-goproxy`), with a `dev` session's registry settings
+  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder (D-181).
 - The branch's own commits arrive as a thin git bundle on stdin, on top of a read-only copy of the history of the host's
   HEAD and base branch.
 
@@ -467,8 +469,11 @@ The untrusted code runs only inside that container. Its result is only as good a
 the scripts the command calls, which the import lists under "review before building".
 
 - It runs on the container route. On the macOS VM route the summary says it was not run.
-- Dependencies must already be in the image (an `image` extension) or vendored, since the command has no network and a
-  fresh HOME.
+- Dependencies come from the committed lockfile through the registry proxy: npm, PyPI, crates.io, Hex, Go modules and
+  rustup toolchains. A git dependency, or anything else the proxy does not serve, must be in the image (an `image`
+  extension) or vendored. A registry outage fails the run, and the report names the failed fetch.
+- Branch code can encode data in the package names it asks the registries for. A `dev` session can do the same, and
+  the run holds nothing a session of the repo does not.
 - With `verify_report` set (D-148), the branch's test report is compared with the base's. A failing branch with no new
   failure is not flagged; this is the only way a flag goes away. The report is the command's own file, read as
   untrusted text.

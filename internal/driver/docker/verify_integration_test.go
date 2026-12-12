@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,10 +14,12 @@ import (
 	"github.com/jpease/emu/internal/importer"
 )
 
-// The policy's verify command runs against the imported branch's checkout in a container with no network: a direct
-// connection and a DNS lookup both fail, its non-zero exit flags the branch in the import summary and in emu review
-// (text and --json), and the import still writes the ref.
-func TestContainerVerifyFlagsWithoutNetwork(t *testing.T) {
+// The policy's verify command runs against the imported branch's checkout in a container whose only network reaches
+// emu's registry proxy (D-181): the proxy answers, with the registry settings a dev session gets plus Hex's and
+// rustup's mirrors, while a direct connection, the egress proxy, GitHub and a DNS lookup of an outside name all fail.
+// Its non-zero exit flags the branch in the import summary and in emu review (text and --json), the import still
+// writes the ref, and the run's network is gone afterwards.
+func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 	needDocker(t)
 	repo := newRepo(t, "go.mod")
 	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
@@ -24,8 +27,13 @@ func TestContainerVerifyFlagsWithoutNetwork(t *testing.T) {
 	if r.rc != 0 {
 		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
 	}
+	// No single quote: the command goes into a TOML literal string.
 	check := `test -f from-agent.txt && echo tree=ok; echo "branch=$(git rev-parse --abbrev-ref HEAD) uid=$(id -u)"; ` +
+		`echo "mirrors=$HEX_MIRROR $RUSTUP_DIST_SERVER"; ` +
+		`echo "registry=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/sumdb/sum.golang.org/supported" 2>/dev/null)"; ` +
 		`if curl -sS -m 5 -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
+		`if curl -sS -m 5 -o /dev/null http://emu-proxy:3129 2>/dev/null; then echo squid=open; else echo squid=none; fi; ` +
+		`if curl -sS -m 5 -o /dev/null https://github.com 2>/dev/null; then echo github=open; else echo github=none; fi; ` +
 		`if getent hosts example.com >/dev/null 2>&1; then echo dns=open; else echo dns=none; fi; exit 3`
 	cfg := t.TempDir()
 	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\n", repo, check)
@@ -43,13 +51,24 @@ func TestContainerVerifyFlagsWithoutNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	sha := gitIn(t, repo, "rev-parse", "refs/agent/"+slug+"/main")
-	for _, want := range []string{"VERIFY FAILED", "exit 3", "| tree=ok", "| branch=main uid=1000", "| net=none", "| dns=none"} {
+	for _, want := range []string{"VERIFY FAILED", "exit 3", "| tree=ok", "| branch=main uid=1000",
+		"| mirrors=http://emu-goproxy:3150/hex http://emu-goproxy:3150/rustup", "| registry=200",
+		"| net=none", "| squid=none", "| github=none", "| dns=none"} {
 		if !strings.Contains(imp.out, want) {
 			t.Errorf("import summary lacks %q\n%s", want, imp.out)
 		}
 	}
-	if strings.Contains(imp.out, "| net=open") || strings.Contains(imp.out, "| dns=open") { // the summary also quotes the command, which holds both words
-		t.Errorf("the verify command reached the network\n%s", imp.out)
+	for _, reached := range []string{"| net=open", "| squid=open", "| github=open", "| dns=open"} { // the summary also quotes the command, which holds every word
+		if strings.Contains(imp.out, reached) {
+			t.Errorf("the verify command reached more than the registry proxy (%s)\n%s", reached, imp.out)
+		}
+	}
+	if strings.Contains(imp.out, "dependency fetch failed") {
+		t.Errorf("a run with no failed fetch names one\n%s", imp.out)
+	}
+	left, err := exec.Command("docker", "network", "ls", "--filter", "name=emu-verify-", "--format", "{{.Name}}").Output()
+	if err != nil || strings.TrimSpace(string(left)) != "" {
+		t.Errorf("verify networks left behind: %q, %v", left, err)
 	}
 
 	rev := run(t, repo, "review")

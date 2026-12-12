@@ -165,6 +165,9 @@ type VerifyDoc struct {
 	Output        string `json:"output"`
 	OutputDropped int64  `json:"output_dropped"`
 	Untrusted     bool   `json:"untrusted"` // Output is what the session's code printed
+	// FetchErrors is how many of a failed or timed-out run's requests emu's registry proxy answered with a 5xx, from
+	// the proxy's own log (D-181): above 0, the failure may be a registry's, not the commit's. Absent when 0.
+	FetchErrors int `json:"fetch_errors,omitempty"`
 	// Base is the same command on the commit's base (a base commit, not the tip, in Commit); null when none was looked up.
 	// Information only: it never changes whether the branch is flagged.
 	Base *VerifyDoc `json:"base"`
@@ -179,7 +182,8 @@ func verifyDoc(r *VerifyResult) VerifyDoc {
 		return VerifyDoc{State: "not_run", Untrusted: true}
 	}
 	d := VerifyDoc{State: r.state(), Reason: sys.SanitizeLine(r.Reason), Hint: r.hint(), Command: r.Command, Commit: r.Commit, From: r.From, Image: r.Image,
-		TimedOut: r.TimedOut, Manual: r.Manual, Output: sys.Sanitize(r.Output), OutputDropped: r.Dropped, Untrusted: true, Baseline: r.baselineDoc()}
+		TimedOut: r.TimedOut, Manual: r.Manual, Output: sys.Sanitize(r.Output), OutputDropped: r.Dropped, Untrusted: true,
+		FetchErrors: r.FetchErrors, Baseline: r.baselineDoc()}
 	if r.Ran {
 		exit, ms := r.Exit, r.Duration.Milliseconds()
 		d.Exit, d.DurationMS = &exit, &ms

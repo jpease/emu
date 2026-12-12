@@ -60,6 +60,20 @@ func RegistryEnv(o *RunOptions, url string) []string {
 	return unlessPolicyEnv(o, registryVars(url))
 }
 
+// VerifyRegistryEnv is a verify run's package-manager settings for emu's proxy at url (D-181): a dev session's
+// (registryVars), then HEX_MIRROR and RUSTUP_DIST_SERVER, which a session does not get: it reaches repo.hex.pm and
+// static.rust-lang.org directly, and HEX_MIRROR would also send `mix local.hex` and private Hex organizations to the
+// proxy, which serves neither. A variable the repo's [repo.env] table (policyEnv, as NAME=value) sets wins, as in a
+// session. A verify run gets no git settings: it commits nothing.
+func VerifyRegistryEnv(policyEnv []string, url string) []string {
+	o := &RunOptions{Net: proxy.NetDev, Env: make(map[string]string, len(policyEnv))}
+	for _, kv := range policyEnv {
+		name, value, _ := strings.Cut(kv, "=")
+		o.Env[name] = value
+	}
+	return unlessPolicyEnv(o, append(registryVars(url), "HEX_MIRROR="+url+"/hex", "RUSTUP_DIST_SERVER="+url+"/rustup"))
+}
+
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
 // applies after every config file, so an edit to the repo's .git/config does not replace them: on dev the uv.lock
 // attributes file and clean filter for the proxy at url (D-118), then core.hooksPath at hooks, the route's read-only

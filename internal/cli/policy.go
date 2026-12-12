@@ -102,7 +102,7 @@ source); worktree_of, only for a linked worktree using its main repo's table, is
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
-  verify = "just check-repo"           # emu import runs it on each imported branch, network-less (docker route)
+  verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (docker route)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   commit_hook = "just lint"            # git's pre-commit hook in the session (both routes); advice, not a gate
   commit_msg_hook = 'check-msg "$1"'   # git's commit-msg hook in the session; $1 is the message file

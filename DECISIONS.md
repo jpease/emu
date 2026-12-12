@@ -26,14 +26,14 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
@@ -1564,6 +1564,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** An agent-written script that exits 125 must not turn a failure into "not run".
 - **Reopened (#259):** This stands. In-session checks are feedback only, and "not run" is never shown as passed
   (D-130).
+- **Amended (#15):** `--network none` is replaced. The verify container runs on a network of its own whose only other
+  member is emu's read-only registry proxy, with a dev session's registry settings, so dependencies no longer have to
+  be in the image or vendored (D-181). The integration test is now `TestContainerVerifyReachesOnlyTheRegistryProxy`.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -3109,6 +3112,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     used dropped first. A write that takes the cache past 10 GiB prunes it to 9 GiB; the proxy counts the bytes it
     writes and walks the cache only then. `emu gc --delete` prunes it to 10 GiB.
   - It logs method, path and status only. The start self-check expects it to answer on dev and not on llm.
+  - Amended (#15): each log line also names the client's address, so emu can count a verify run's failed fetches
+    (D-181).
 - **Reason:** `proxy.golang.org` redirects every module zip to a signed URL on `storage.googleapis.com`. Allowing that
   host would let a dev session upload to any bucket it names. Squid sees only the host of a tunnel; reading the
   method and path needs TLS interception, which D-022 rejects.
@@ -5262,3 +5267,70 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the agent by hand.
 - **Rejected:** a second plist writer in the justfile and in Go (they would drift); symlinks into the unpacked tarball
   (the reaper would depend on a directory the user may delete or that is on a volume launchd cannot read).
+
+### Verify reaches emu's read-only registry proxy and nothing else (#15, replaces D-056's `--network none`) {#D-181}
+
+- **Decision (owner):** the verify container runs on a network whose only other member is `emu-goproxy` (D-111,
+  D-117), with the registry settings a `dev` session gets. Verify then installs from the committed lockfile, and the
+  base image serves every repo.
+  - **The network.** One per run, named `<verify container>-vnet`. It is internal, with the bridge's gateway isolated,
+    like a session's. `emu-goproxy` is joined to it; Squid never is. So the run reaches no web proxy, no GitHub and no
+    key forwarder.
+  - **Its settings.** A dev session's (`GOPROXY`, `npm_config_registry` and the rest, `driver.RegistryEnv`'s list),
+    plus `HEX_MIRROR=<proxy>/hex` and `RUSTUP_DIST_SERVER=<proxy>/rustup`. The repo's policy `env` wins, as in a
+    session.
+  - **Two more routes**, GET and HEAD only, in the same cache. Hex's repository at `/hex/`: `names`, `versions` and
+    `packages/NAME` pass through uncached, and `tarballs/NAME-VERSION.tar` is cached. rustup's dist server at
+    `/rustup/`: `dist/channel-rust-*.toml` (and `.sha256`, `.asc`) passes through uncached, and `dist/YYYY-MM-DD/FILE`
+    is cached. Bytes pass unchanged, so Hex's registry signature and tarball checksums, and rustup's hashes, still
+    check.
+  - `repo.hex.pm` and `static.rust-lang.org` join `allow-goproxy.txt`. They stay on `allow-dev.txt`.
+- **Reason:** with no network, a check passed only when every dependency and toolchain was in an image extension or
+  vendored. Most repos have neither: a pinned Rust toolchain, a pnpm, uv or mix lock could not install. An extension
+  needs a rebuild on every lockfile change, and a host `node_modules`, `.venv` or `_build` copied in with `include`
+  holds macOS binaries.
+- **Consequence:**
+  - Verify gets nothing a session of the repo does not have: no keys, no HOME, only the policy's include paths,
+    siblings and env. Branch code can still encode data in package lookups that reach the upstream registries. A dev
+    session can already do the same.
+  - A registry outage, or a proxy too busy to fetch, fails the run. The flag stands, and the report names the fetch
+    failure (below).
+  - Downloads count against the proxy's 10 GiB cache and its 8 concurrent downloads, shared with sessions. A toolchain
+    or a large lock can evict cached packages, and a run can wait behind sessions (503 after 30 s).
+  - Verify starts the proxy first, as `emu run` does. When the proxy cannot start or refuses to restart, the run does
+    not happen and says why.
+  - The run key gains the network, so a result stored by a network-less run runs again once.
+- **Decision (implementer):** the network takes a /28 from a slice of the dev pool that no session class uses
+  (`proxy.Pools.Verify`, the slice before the Go module proxy's). It carries the run's deadline label, so `emu reap`
+  removes a leftover as it does a session's network. `emu reload` joins `emu-goproxy` back to it, never Squid.
+  - **Reason:** session networks are allocated the same way, and no listener's source ACL names that slice.
+  - **Rejected:** Docker's default address pools. Docker can hand out a range that overlaps emu's pools, and sessions
+    could not get a network while the run lasted.
+- **Decision (implementer):** a failed fetch is named apart from a test failure. `emu-goproxy` logs each request's
+  client address. After a run that failed or timed out, emu counts the proxy's 5xx answers to the run's subnet since
+  the run began (`docker logs --since`).
+  - With any, the report adds "dependency fetch failed (N upstream errors)", and `emu review --json` carries
+    `fetch_errors`.
+  - The flag stands. The result is not kept: the next import runs it again, and a base result with failed fetches is
+    not cached.
+  - A 404 is the registry's own answer, not a failed fetch.
+  - **Reason:** the count comes from the proxy's log, which branch code does not write. The output can't be trusted to
+    say which failure it was. Branch code can provoke 5xx answers, but that only costs it a rerun; it never lowers a
+    flag.
+  - **Rejected:** reading the command's output for network errors (the branch writes it); a per-client counter
+    endpoint on the proxy (another path every client could read).
+- **Decision (implementer):** git dependencies stay a documented limit. Verify gets no GitHub route, so mix `github:`
+  and `git:` deps, Cargo git sources, npm git URLs and Go modules that `proxy.golang.org` lacks (the `direct` fallback)
+  fail. They must be vendored or in an image extension.
+  - **Reason:** GitHub is a host a branch could push to with any token it finds. With it, verify's network would be a
+    session's.
+- **Decision (implementer):** sessions do not get `HEX_MIRROR` or `RUSTUP_DIST_SERVER`. They keep reaching
+  `repo.hex.pm` and `static.rust-lang.org` through the dev listener.
+  - **Reason:** Mix also reads `HEX_MIRROR` for `mix local.hex` (`builds.hex.pm`), and Hex uses it for organizations'
+    repositories. The proxy serves neither, so the direct path would break for them. Sessions gain nothing from
+    rustup through the proxy, since `static.rust-lang.org` takes no uploads.
+  - **Rejected:** both variables in sessions, with `hex.pm`, `repo.hex.pm` and `static.rust-lang.org` off
+    `allow-dev.txt` (breaks `mix local.hex` and private Hex packages).
+- **Decision (implementer):** uv keeps D-118's limit. With no mirror setting, `uv sync` against `UV_DEFAULT_INDEX`
+  rewrites `uv.lock` in the run's checkout, which is thrown away. A verify command uses `uv sync`, not `--locked` or
+  `--frozen`.

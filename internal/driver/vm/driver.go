@@ -538,7 +538,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 	return err
 }
 
-// Verify does not run the repo's verify command: emu starts no network-less VM for it, and the command never runs
+// Verify does not run the repo's verify command: emu starts no VM for it, and the command never runs
 // on the host.
 func (*Driver) Verify(_ context.Context, job importer.VerifyJob) importer.VerifyResult {
 	return job.NotRun("the macOS VM route does not run it (container route only)")

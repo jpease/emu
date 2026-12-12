@@ -36,6 +36,14 @@ type Driver struct {
 	VM     VMSessions
 }
 
+// vmLive counts the running macOS VM sessions, for CountLive; nil on a host with no VM driver.
+func (d Driver) vmLive() func(context.Context) (int, error) {
+	if d.VM == nil {
+		return nil
+	}
+	return d.VM.LiveSessions
+}
+
 func (Driver) Kind() workspace.Kind { return workspace.KindContainer }
 func (Driver) Defaults() driver.Defaults {
 	return driver.Defaults{Mem: containerMem, Shm: containerShm}
@@ -84,12 +92,8 @@ func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error
 	if err != nil {
 		return err
 	}
-	var vmLive func(context.Context) (int, error)
-	if d.VM != nil {
-		vmLive = d.VM.LiveSessions
-	}
 	sctx, span = sys.StartSpan(ctx, spanProxyEnsure)
-	err = EnsureProxy(sctx, d.Config, CountLive(vmLive))
+	err = EnsureProxy(sctx, d.Config, CountLive(d.vmLive()))
 	span.End(err)
 	if err != nil {
 		return err

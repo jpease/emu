@@ -30,7 +30,7 @@ set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 say() { echo "emu-verify: $*" >&2; }
 nostart() { say "could not start the verify command: $*"; exit 125; }
-differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with no network, so a pass here that uses the network fails at import"
+differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with emu's registry proxy as its only network, so a pass here that needs anything else (GitHub, a git dependency, a download) fails at import"
 case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
 if [ $# -ne 0 ]; then
   say "takes no arguments: it runs the host policy's verify command, which nothing in the session can change"

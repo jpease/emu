@@ -17,8 +17,8 @@ import (
 // reconnectPlan is the `docker network connect` runs that put the proxy and the Go module proxy back on the live
 // session networks in ns, as createNet and createSessionNet joined them: the proxy to each session network, under
 // keysProxyAlias on a key forwarder network and mcpProxyAlias on an MCP gateway network, and the Go module proxy to
-// each network whose subnet is in the dev pool. A container already attached and an abandoned network (the sweep
-// removes it) get none.
+// each network whose subnet is in the dev pool and to each verify run's network (createVerifyNet), which never gets
+// the proxy. A container already attached and an abandoned network (the sweep removes it) get none.
 func reconnectPlan(ns []sessionNetwork, dev proxy.Pool, now time.Time) [][]string {
 	gone := map[string]bool{}
 	for _, n := range abandoned(ns, now) {
@@ -42,6 +42,8 @@ func reconnectPlan(ns []sessionNetwork, dev proxy.Pool, now time.Time) [][]strin
 			join(n, proxy.ProxyContainer, keysProxyAlias)
 		case strings.HasSuffix(n.Name, "-mcpnet"):
 			join(n, proxy.ProxyContainer, mcpProxyAlias)
+		case strings.HasSuffix(n.Name, verifyNetSuffix):
+			join(n, proxy.GoProxyContainer, "")
 		case strings.HasSuffix(n.Name, "-net"):
 			join(n, proxy.ProxyContainer, "")
 			if slices.ContainsFunc(n.Subnets, dev.Contains) {
