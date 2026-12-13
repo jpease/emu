@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -126,6 +127,108 @@ func TestParsePolicyCheckErrors(t *testing.T) {
 	}
 }
 
+// policy check --repo: a host only the repo's table lists is allowed to that repo's sessions, allow_dev on dev only,
+// with the table as its source; without --repo, and for another repo, it stays denied.
+func TestPolicyCheckRepo(t *testing.T) {
+	c := allowConfig(t)
+	root, other := resolvedTempDir(t), resolvedTempDir(t)
+	pol := "[repo.\"" + root + "\"]\nallow_dev = [\"cdn.example\"]\nallow_llm = [\"hub.example\"]\n[repo.\"" + other + "\"]\ntool = \"codex\"\n"
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(c.ConfigDir, policy.PolicyFile)
+	table := fmt.Sprintf("%s [repo.%q]", conf, root)
+	for _, tc := range []struct {
+		host, root string
+		want       []string
+	}{
+		{"cdn.example", root, []string{"llm  shell  denied", "dev  shell  allowed  " + table + " allow_dev: cdn.example"}},
+		{"hub.example", root, []string{"llm  shell  allowed  " + table + " allow_llm: hub.example", "dev  shell  allowed  " + table + " allow_llm: hub.example"}},
+		{"cdn.example", "", []string{"llm  shell  denied", "dev  shell  denied"}},
+		{"cdn.example", other, []string{"llm  shell  denied", "dev  shell  denied"}},
+	} {
+		var out bytes.Buffer
+		if err := (policyCheckCommand{host: tc.host, tool: "shell", root: tc.root}).report(&out, c, p); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s for %q: %q", tc.host, tc.root, got)
+		}
+		for i := range got {
+			if !strings.HasPrefix(got[i], tc.want[i]) {
+				t.Errorf("%s for %q line %d = %q, want prefix %q", tc.host, tc.root, i, got[i], tc.want[i])
+			}
+		}
+	}
+	cmd, err := ParseCommand([]string{"policy", "check", "x.example", "--repo", "/r"})
+	if err != nil || cmd != (policyCheckCommand{host: "x.example", repo: "/r"}) {
+		t.Errorf("parse --repo = %#v, %v", cmd, err)
+	}
+	var ue sys.UsageError
+	if _, err := ParseCommand([]string{"policy", "check", "x.example", "--repo"}); !errors.As(err, &ue) {
+		t.Errorf("--repo without a value: %v", err)
+	}
+}
+
+// resolvedTempDir is a temporary directory by its resolved path, as a repo root is.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// emu denied --allow --repo adds the host to the repo's table, creating the table at the end of the file and keeping
+// the rest as written; the global lists stay as they were, a second add is refused, and a registry host D-117 keeps
+// off every list is refused without touching the file.
+func TestDeniedAllowRepo(t *testing.T) {
+	c := allowConfig(t)
+	root := resolvedTempDir(t)
+	path := filepath.Join(c.ConfigDir, policy.PolicyFile)
+	var out bytes.Buffer
+	cmd := deniedAllowCommand{host: "cdn.example", net: proxy.NetDev, root: root}
+	if err := cmd.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	want := commentedPolicy + "\n[repo." + fmt.Sprintf("%q", root) + "]\nallow_dev = [\"cdn.example\"]\n"
+	if string(b) != want {
+		t.Errorf("policy = %q, want %q", b, want)
+	}
+	if !strings.Contains(out.String(), "no reload needed") {
+		t.Errorf("output lacks the no-reload note: %q", out.String())
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, dev := p.RepoAllow(root); len(dev) != 1 || dev[0] != "cdn.example" || len(p.AllowDev) != 1 {
+		t.Errorf("repo allow_dev %v, global %v", dev, p.AllowDev)
+	}
+	if err := cmd.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err == nil || !strings.Contains(err.Error(), "already allowed") {
+		t.Errorf("second add: %v", err)
+	}
+	reg := deniedAllowCommand{host: "pypi.org", net: proxy.NetDev, root: root}
+	if err := reg.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
+		t.Errorf("registry host: %v", err)
+	}
+	if b2, _ := os.ReadFile(path); string(b2) != want {
+		t.Error("a refused add must not change policy.toml")
+	}
+	// A refusal without a terminal names the check with --repo.
+	err = (deniedAllowCommand{host: "other.example", net: proxy.NetLLM, root: root}).run(c, testConsole(strings.NewReader("y\n"), false, &bytes.Buffer{}), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "emu policy check other.example --net llm --repo ") {
+		t.Errorf("no terminal: %v", err)
+	}
+}
+
 func TestPolicyCheckRejectsBadHost(t *testing.T) {
 	cmd, err := ParseCommand([]string{"policy", "check", "*.example.com"})
 	if err != nil {
@@ -141,6 +244,11 @@ func TestParseDenied(t *testing.T) {
 	cmd, err := ParseCommand([]string{"denied", "--allow", "X.Example", "--net", "llm", "--yes"})
 	if err != nil || cmd != (deniedAllowCommand{host: "x.example", net: proxy.NetLLM, yes: true}) {
 		t.Errorf("= %#v, %v", cmd, err)
+	}
+	// --repo with --allow names the repo whose table gets the host (D-182); Exec resolves it.
+	cmd, err = ParseCommand([]string{"denied", "--repo", "/r", "--allow", "x.example"})
+	if err != nil || cmd != (deniedAllowCommand{host: "x.example", net: proxy.NetDev, repo: "/r"}) {
+		t.Errorf("--allow --repo = %#v, %v", cmd, err)
 	}
 	if cmd, err = ParseCommand([]string{"denied", "5"}); err != nil || cmd != (proxyLogCommand{kind: "TCP_DENIED", lines: 5, hideBackground: true}) {
 		t.Errorf("= %#v, %v", cmd, err)
@@ -160,7 +268,7 @@ func TestParseDeniedFilters(t *testing.T) {
 		t.Errorf("= %#v, %v; want %#v", cmd, err, want)
 	}
 	for _, args := range [][]string{{"denied", "--session"}, {"denied", "--repo"}, {"denied", "--allow", "a.example", "--all"},
-		{"denied", "--allow", "a.example", "--session", "x"}, {"denied", "--allow", "a.example", "--repo", "."}} {
+		{"denied", "--allow", "a.example", "--session", "x"}, {"denied", "--allow", "a.example", "--repo"}} {
 		var ue sys.UsageError
 		if _, err := ParseCommand(args); !errors.As(err, &ue) {
 			t.Errorf("%q: %v, want a usage error", args, err)

@@ -39,6 +39,9 @@ services:
       - ${EMU_PROXY_DIR:-./proxy}/allow-mcp.txt:/etc/squid/allow-mcp.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-dev.txt:/etc/squid/allow-dev.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-swift.txt:/etc/squid/allow-swift.txt:ro
+      # The per-session hosts (D-182): a directory, as emu adds and removes a list per session and applies them with
+      # squid -k reconfigure while the proxy runs.
+      - ${EMU_PROXY_DIR:-./proxy}/sessions:/etc/squid/sessions:ro
       - proxy-log:/var/log/squid
     mem_limit: 256m
     cpus: 0.5

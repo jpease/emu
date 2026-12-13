@@ -164,7 +164,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		flags: []flagSpec{
 			{"--allow", text("HOST"), "add HOST to allow_dev (allow_llm with --net llm) in policy.toml after confirmation"},
 			{"--session", text("NAME"), "only the requests of session NAME"},
-			{"--repo", dir("PATH"), "only the requests of the sessions of the repo at PATH"},
+			{"--repo", dir("PATH"), "only the requests of the sessions of the repo at PATH; with --allow: add HOST to that repo's [repo] table"},
 			{"--all", valueHint{}, "include the macOS VM's background traffic (vm-background), hidden by default"},
 			{"--net", choice("profile", string(proxy.NetLLM), string(proxy.NetDev)), "with --allow: the profile whose list gets HOST (default dev)"},
 			{"--yes", valueHint{}, "with --allow: add without asking (needs a terminal unless policy allows it)"},
@@ -234,6 +234,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			flags: []flagSpec{
 				{"--net", choice("profile", string(proxy.NetLLM), string(proxy.NetDev)), "check only this profile (default: both)"},
 				{"--tool", choice("tool", tool.ToolNames()...), "check only this tool's sessions (default: every tool)"},
+				{"--repo", dir("PATH"), "count the allow_llm / allow_dev of that repo's [repo] table too"},
 				{"--json", valueHint{}, "print the results as JSON"},
 			},
 		},

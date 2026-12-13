@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -75,6 +77,7 @@ const (
 	spanPlanContainer   sys.SpanName = "plan.container"
 	spanPublishStart    sys.SpanName = "publish.start"
 	spanNetCreate       sys.SpanName = "net.create"
+	spanSessionHosts    sys.SpanName = "proxy.session-hosts"
 	spanKeysNetCreate   sys.SpanName = "keysnet.create"
 	spanKeysStart       sys.SpanName = "keys.start"
 	spanMCPStart        sys.SpanName = "mcp.start"
@@ -275,21 +278,17 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		return 0, err
 	}
 	defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.Network()) }()
+	endHosts, err := d.startSessionHosts(ctx, p.id.Network(), subnet, o.RepoHosts())
+	if err != nil {
+		return 0, err
+	}
+	defer endHosts() // runs before the network's removal above (defers run last in, first out)
 	if p.keys != nil {
-		if err := sys.InSpan(ctx, spanKeysNetCreate, func(ctx context.Context) error {
-			return createKeysNet(ctx, o.Net, p.id, s.Slug, p.deadline, h.pid)
-		}); err != nil {
-			return 0, err
-		}
-		// Runs after keys.stop below (defers run last in, first out), once the forwarder has left the network.
-		defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.KeysNetwork()) }()
-		sctx, span = sys.StartSpan(ctx, spanKeysStart)
-		keys, err := startKeys(sctx, p.keys)
-		span.End(err)
+		stopKeys, err := startKeysOnNet(ctx, p, h, s)
 		if err != nil {
 			return 0, err
 		}
-		defer func() { keys.stop(driver.ToolExited(ctx)) }()
+		defer stopKeys()
 	}
 	if p.mcp != nil {
 		sctx, span = sys.StartSpan(ctx, spanMCPStart)
@@ -316,6 +315,48 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 	// superviseContainer creates it, and emu reap removes a sidecar in that state after startGrace.
 	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id})
 	return superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes), nil
+}
+
+// startSessionHosts allows the repo's own hosts (D-182) from the session's subnet before anything runs on it, and drops
+// a rule a dead session left on the subnet; a failure refuses the session. end drops the session's hosts again, and
+// does nothing for a session without any. ctx is runOnNetwork's.
+func (d Driver) startSessionHosts(ctx context.Context, network string, subnet netip.Prefix, hosts []proxy.Host) (end func(), err error) {
+	if err := sys.InSpan(ctx, spanSessionHosts, func(ctx context.Context) error {
+		return proxy.StartSessionHosts(ctx, d.Config, network, subnet, hosts)
+	}); err != nil {
+		return nil, err
+	}
+	if len(hosts) == 0 {
+		return func() {}, nil
+	}
+	return func() {
+		if err := proxy.EndSessionHosts(driver.ToolExited(ctx), d.Config, network); err != nil {
+			fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		}
+	}, nil
+}
+
+// startKeysOnNet creates the session's key forwarder network and starts the forwarder on it. stop stops the forwarder
+// and then, once it has left the network, removes the network; a failed start removes the network itself. ctx is
+// runOnNetwork's.
+func startKeysOnNet(ctx context.Context, p containerPlan, h containerHost, s driver.Session) (stop func(), err error) {
+	if err := sys.InSpan(ctx, spanKeysNetCreate, func(ctx context.Context) error {
+		return createKeysNet(ctx, s.Opts.Net, p.id, s.Slug, p.deadline, h.pid)
+	}); err != nil {
+		return nil, err
+	}
+	removeNet := func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.KeysNetwork()) }
+	sctx, span := sys.StartSpan(ctx, spanKeysStart)
+	keys, err := startKeys(sctx, p.keys)
+	span.End(err)
+	if err != nil {
+		removeNet()
+		return nil, err
+	}
+	return func() {
+		keys.stop(driver.ToolExited(ctx))
+		removeNet()
+	}, nil
 }
 
 // planHost reads what the plan needs from the host before anything is staged: the provider environment, the

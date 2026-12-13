@@ -26,7 +26,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163
@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
@@ -1032,6 +1032,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   support); per-repo allowlist hosts.
 - **Reopened (#259):** This stands for `emu run` and schedules. A delegated task takes the tool's no-prompt mode from
   the repo-only `task_yolo` key, default true, which no caller can set (D-139).
+- **Amended (#17):** `allow_dev` and `allow_llm` are now allowed in a `[repo]` table too, for that repo's container
+  sessions alone, applied per session with `squid -k reconfigure` instead of a reload (D-182).
 
 ## Operations
 
@@ -5334,3 +5336,66 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** uv keeps D-118's limit. With no mirror setting, `uv sync` against `UV_DEFAULT_INDEX`
   rewrites `uv.lock` in the run's checkout, which is thrown away. A verify command uses `uv sync`, not `--locked` or
   `--frozen`.
+
+### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
+
+- **Decision (owner):** `allow_dev` and `allow_llm` may also be set in a `[repo."PATH"]` table, for hosts one repo needs
+  (a model hub, an advisory API, a Maven repository, a vendor's binary CDN). They reach that repo's sessions and no
+  other repo's. Squid tells sessions apart by their /28, so each live session with repo hosts gets an ACL on its own
+  subnet, applied with `squid -k reconfigure` rather than by recreating the proxy. This reopens D-039, which rejected
+  per-repo hosts because of a reload at every start.
+- **Decision (implementer):** A repo table may not list a registry host D-117 took off the dev list
+  (`registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`,
+  `static.crates.io`). The policy error and `emu denied --allow --repo` name D-117.
+  - **Reason:** a session that reached one directly could publish there with an attacker's token, which D-117 closed.
+  - **Rejected:** refusing them in the global lists too: out of this issue's scope, and the global keys are the
+    owner's explicit, every-session choice.
+- **Decision (implementer):** The per-session state lives in `$EMU_STATE/proxy/sessions/`, which `compose.yaml` mounts
+  as a directory: `sessions.json` (each session network's subnet and hosts), `sessions.conf` (a `src` ACL, a
+  `dstdomain -n` ACL on the session's own `<network>.txt` list, and an allow rule ending in the private-address ACLs, per
+  session) and the lists. `squid.conf.in` includes `sessions.conf` after the held-key refusals, so a held key's
+  provider API host stays refused whatever a repo lists. `FilesDigest` does not cover the directory, so `planUp` never
+  sees a session start or end as an outdated proxy.
+  - **Reason:** files bind-mounted one by one cannot appear or disappear while the container runs; a directory can.
+    Keeping the fragment out of the digest is what lets a reconfigure replace a recreate.
+  - **Rejected:** inline host lists in `sessions.conf`: the issue asks for one list per session, and long lines are
+    harder to read in the container.
+- **Decision (implementer):** `emu run` updates the state once the session's network exists and before anything runs on
+  it, and again at the session's end, under a config lock. A starting session drops every entry whose subnet overlaps
+  its own, then adds its own when it has hosts. Nothing is written and no docker call is made when neither the state
+  nor `sessions.conf` changes, which covers every start and end while no session has repo hosts. A change runs
+  `squid -k parse && squid -k reconfigure` in the proxy container; when that fails, `sessions.conf` is restored, the
+  state is not recorded, and the session is refused.
+  - **Reason:** two live networks never overlap, so an overlapping entry belongs to a session whose `emu run` died
+    before its end; dropping it at the next start on that subnet is what keeps a new session from inheriting another
+    repo's hosts, without a docker listing at every start. `squid -k parse` first keeps a file Squid refuses from
+    reaching a reconfigure, which would stop Squid.
+  - **Rejected:** pruning entries against `docker network ls` at every start: a docker call per start for a case the
+    overlap rule already covers.
+- **Decision (owner):** The macOS VM route does not support repo hosts yet; a follow-up issue will cover per-slot
+  listeners. Until then it refuses a session that would get repo hosts (`allow_llm` on either profile, `allow_dev` on
+  `dev`), naming the hosts and `emu run --force-linux`, in words. The `emu policy show` lines
+  carry the hosts with source `policy [repo]`; `emu policy check HOST --repo PATH` and
+  `emu denied --allow HOST --repo PATH` read and write the repo's table, the latter keeping the rest of `policy.toml`
+  as written.
+  - **Reason:** VM sessions reach the proxy through per-profile, per-class listeners (ports 3132-3149) on published
+    host ports, so every VM session arrives from the egress network's gateway and source ACLs cannot tell them apart.
+    Per-slot listeners would mean new published ports (moving the port base and the Go module proxy's port), a slot
+    lease shared by the VM processes with crash recovery, and per-slot copies of every class rule; a stale lease would
+    hand one repo's hosts to another repo's VM. That is not safe to build without testing it on a host, so it is left
+    to the follow-up issue.
+  - **Rejected:** giving VM sessions the repo hosts on their shared listener: every concurrent VM session of the
+    profile and class would get them.
+- **Consequence:**
+  - A repo's hosts reach its container sessions without `emu reload`. Each session gets the table as it was at its
+    start.
+  - A rule left by a killed `emu run` stays in Squid until a session takes an overlapping subnet. No session's address
+    matches it meanwhile.
+  - Open risk: a reconfigure must keep live sessions' tunnels open. `TestReconfigureKeepsLiveTunnels` (integration tag)
+    opens a TLS tunnel, reconfigures, and uses the tunnel again; it has not been run. Squid also closes and reopens
+    its listening ports during a reconfigure, so a connection attempt at that moment may be refused.
+  - Not verified: `squid -k reconfigure` returns before Squid has reread its files. The session's start check
+    (`net.check`, a probe container through the proxy) runs between the reconfigure and the session's container,
+    which is believed to leave Squid enough time; nothing waits for it explicitly.
+  - Upgrading changes `squid.conf.in` and `compose.yaml`, so the first start after it recreates the proxy, or is
+    refused while sessions are live, as for any `squid.conf.in` change.

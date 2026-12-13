@@ -216,6 +216,11 @@ by `/etc/emu/admin-password-kept`: a base image whose password `admin-setup.sh` 
 The session's only way out is an `ssh -R` tunnel to the proxy listener of its `--net` profile. On `dev`, it also
 has a tunnel to the Go module proxy.
 
+Every VM session of one profile and class shares that listener, so the proxy cannot give hosts to one session only.
+Repo hosts are not supported on this route yet; a follow-up issue will cover it.
+A session that would get its repo's own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo))
+is refused when its session is planned, before the clone boots, naming the hosts and `emu run --force-linux` (D-182).
+
 When `emu vm golden provision`'s guest installs npm or pip packages, it gets the same kind of tunnel, opened once the
 guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shell session and to emu's registry proxy,
 through which its npm and pip reach npm and PyPI.

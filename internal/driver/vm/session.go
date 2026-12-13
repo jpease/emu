@@ -144,9 +144,29 @@ func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) err
 	return err
 }
 
+// refuseRepoHosts refuses a session that would get its repo's own hosts (D-182): the VM listeners are per profile and
+// class, so every VM session of that profile and class shares one and the proxy cannot give the hosts to this
+// session alone. An llm session of a repo that has only allow_dev gets none and runs.
+func refuseRepoHosts(o *driver.RunOptions) error {
+	hosts := o.RepoHosts()
+	if len(hosts) == 0 {
+		return nil
+	}
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = string(h)
+	}
+	// Per-session hosts on this route are not supported yet (#17, D-182); a follow-up issue covers per-slot listeners.
+	return sys.Refuse(fmt.Sprintf("the repo's policy table allows %s to its own sessions (allow_llm / allow_dev), which the macOS VM route does not support yet: its sessions share the proxy's listeners; run it in a container, or move the hosts to the global allow_llm / allow_dev",
+		strings.Join(names, ", ")), "emu run --force-linux")
+}
+
 // sessionPlan resolves an emu run session. Seed recorded the repo; the size comes from the flags or policy.
 func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan, error) {
 	o := s.Opts
+	if err := refuseRepoHosts(o); err != nil {
+		return sessionPlan{}, err
+	}
 	m, err := d.ws(s.Slug).readMeta()
 	if err != nil {
 		return sessionPlan{}, err
@@ -187,18 +207,25 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if err := d.planMCP(&p, s.MCP); err != nil {
 		return sessionPlan{}, err
 	}
-	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
-	p.idle = o.IdleTimeout
-	p.stdout = o.Stdout
-	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, m.Repo, o.BuildOutput), o.MaxBuild, o.MaxHome
-	p.homeExclude = o.HomeExclude
-	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait = d.fx.tty(), o.Wait
+	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
 		return sessionPlan{}, err
 	}
 	p.publish = s.Publish
 	return p, nil
+}
+
+// planLimits sets the session's limits and run settings from o: timeout and deadline, disk floor, idle timeout, its
+// output, the build and HOME caps, the patterns export leaves out (build output of the repo at root, and context), the
+// terminal and --wait.
+func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOptions, root string) {
+	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
+	p.idle = o.IdleTimeout
+	p.stdout = o.Stdout
+	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
+	p.homeExclude = o.HomeExclude
+	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
+	p.tty, p.wait = d.fx.tty(), o.Wait
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each

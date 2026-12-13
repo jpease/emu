@@ -62,6 +62,10 @@ func startTestSquidWith(t *testing.T, runFlags ...string) string {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// squid.conf includes sessions/sessions.conf, which compose.yaml mounts as a directory (D-182).
+	if err := proxypkg.EnsureSessionsConf(dir); err != nil {
+		t.Fatal(err)
+	}
 	in, err := proxypkg.ShippedInputs(root)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +78,7 @@ func startTestSquidWith(t *testing.T, runFlags ...string) string {
 	}
 	name := "emu-proxytest-" + strings.ReplaceAll(t.Name(), "/", "-")
 	_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
-	args := append([]string{"run", "-d", "--rm", "--name", name}, runFlags...)
+	args := append([]string{"run", "-d", "--rm", "--name", name, "-v", filepath.Join(dir, "sessions") + ":/etc/squid/sessions:ro"}, runFlags...)
 	for f, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte(content), 0o644); err != nil {
 			t.Fatal(err)

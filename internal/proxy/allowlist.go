@@ -3,6 +3,7 @@ package proxy
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -133,3 +134,17 @@ func mergeAllowlist(base string, extras []Host) string {
 
 // extrasHeader introduces the policy's extra hosts in a rendered allowlist.
 const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.toml.\n"
+
+// registryHosts are the hosts D-117 took off the dev list: the read-only registry proxy serves them, so a session
+// installs from them without being able to publish there.
+var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
+	"crates.io", "index.crates.io", "static.crates.io"}
+
+// RegistryHost reports whether h is one of the registry hosts D-117 keeps off every session's list. A repo table may
+// not list one (D-182): a session that reached it directly could publish to it.
+func RegistryHost(h Host) bool { return slices.Contains(registryHosts, h) }
+
+// RegistryHostError is why a repo table may not list registry host h, in words (D-117, D-182).
+func RegistryHostError(h Host) error {
+	return fmt.Errorf("%s is a registry host that emu's read-only registry proxy serves; a session that reached it directly could also publish there, so a repo table may not list it", h)
+}

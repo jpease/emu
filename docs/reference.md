@@ -1967,6 +1967,8 @@ On top of its vendor hosts:
 - every session gets the `allow_llm` hosts.
 - a `dev` session also gets `proxy/allow-dev.txt` and `allow_dev`.
 - a macOS VM `dev` session also gets `proxy/allow-swift.txt`.
+- a container session also gets the `allow_llm` of its repo's `[repo]` table, and on `dev` that table's `allow_dev`
+  ([Hosts for one repo](#hosts-for-one-repo)).
 
 `www.googleapis.com` fronts many Google APIs, not only the model API. So a gemini session can reach those too, and
 uploads through it are possible (see [Limits and notes](concepts.md#limits-and-notes)).
@@ -1978,7 +1980,8 @@ from its own network, `<session>-keysnet`; on the macOS VM route, from the host 
 
 ### Adding hosts
 
-Add hosts with two global keys in [`~/.config/emu/policy.toml`](#policy-file) (`EMU_CONFIG` moves the directory):
+Add hosts with two keys in [`~/.config/emu/policy.toml`](#policy-file) (`EMU_CONFIG` moves the directory). At the top
+of the file they reach every session:
 
 - `allow_dev` extends the `dev` profile (and the macOS VM route's `dev` listeners), for every tool.
 - `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile. A
@@ -1987,8 +1990,8 @@ Add hosts with two global keys in [`~/.config/emu/policy.toml`](#policy-file) (`
 
 Each is a list of exact hostnames. Wildcards, leading dots, schemes, ports, paths, whitespace and IP literals are
 rejected, and the error names the file and key. Duplicates are dropped, and so are `allow_dev` hosts the shipped dev
-list already allows. The keys are global only: one proxy serves every session, so they are rejected inside a `[repo]`
-table.
+list already allows. A host that one repo needs belongs in that repo's table instead
+([Hosts for one repo](#hosts-for-one-repo)).
 
 ```sh
 $ cat ~/.config/emu/policy.toml
@@ -2000,30 +2003,59 @@ allow_dev = [
 $ emu reload              # re-renders the proxy files and restarts the proxy
 ```
 
+### Hosts for one repo
+
+`allow_dev` and `allow_llm` inside a `[repo."PATH"]` table reach that repo's container sessions and no other repo's
+(D-182). `allow_llm` applies on both profiles, `allow_dev` on `dev` only. Typical cases are a model hub, an advisory
+API, a Maven repository or a vendor's binary CDN that only one project uses.
+
+```toml
+[repo."/abs/path/to/repo"]
+allow_dev = ["repo.maven.apache.org"]
+allow_llm = ["huggingface.co"]
+```
+
+- The hosts are checked like the global keys. A registry host that emu's read-only registry proxy serves is refused,
+  naming D-117: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`,
+  `index.crates.io` and `static.crates.io`. A session that reached one directly could also publish there.
+- A held-key session's own provider API host stays refused, as for the global keys.
+- Squid tells sessions apart by source address ([Session subnets](#session-subnets)). When a session with such hosts
+  starts, emu adds an allow rule for its own /28 and a host list of its own to the proxy, and removes them when the
+  session ends. It applies the change with `squid -k reconfigure` ([Reloading the proxy](#reloading-the-proxy)), so
+  no `emu reload` is needed and other sessions keep their connections.
+- Each session gets the table's hosts as they were when it started. An edit reaches the repo's next session.
+- The macOS VM route does not support repo hosts yet; a follow-up issue will cover it. Its sessions share one proxy
+  listener per profile and class, so the proxy cannot tell them apart. It refuses a session that would get repo hosts,
+  naming the hosts and `emu run --force-linux`. Move the hosts to the global keys to run such a repo there.
+
 ### Checking a host
 
-`emu policy check [--json] HOST [--net llm|dev] [--tool TOOL]` reports, without a session, whether each tool's sessions
-on each profile (or the profile and tool named) reach HOST. It also names the entry that decides it: the
-`proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. It uses the same matching as the proxy, and
-`dev` includes everything `llm` allows. A line for a tool's provider API host adds
-`with a held key only through the key forwarder`.
+`emu policy check [--json] HOST [--net llm|dev] [--tool TOOL] [--repo PATH]` reports, without a session, whether each
+tool's sessions on each profile (or the profile and tool named) reach HOST. It also names the entry that decides it:
+the `proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. With `--repo`, the check is for that
+repo's container sessions, and its table's `allow_llm` and `allow_dev` count too; such a line names
+`[repo."PATH"] allow_dev` (or `allow_llm`) as the source. It uses the same matching as the proxy, and `dev` includes
+everything `llm` allows. A line for a tool's provider API host adds `with a held key only through the key forwarder`.
 
-`emu denied --allow HOST [--net llm|dev]` adds HOST to `allow_dev` (default) or `allow_llm` after a `[y/N]`
-confirmation. It keeps the rest of `policy.toml` (comments, other keys) as written. It refuses a host every session of
-that profile already reaches; a host on one vendor's list only can still be added, for every tool.
+`emu denied --allow HOST [--net llm|dev] [--repo PATH]` adds HOST to `allow_dev` (default) or `allow_llm` after a
+`[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH (its main repo's, for a linked
+worktree without a table of its own), and creates `[repo."PATH"]` at the end of the file when there is none. It keeps
+the rest of `policy.toml` (comments, other keys) as written. It refuses a host every session of that profile already
+reaches (with `--repo`, the repo's table included); a host on one vendor's list only can still be added, for every
+tool. With `--repo` it also refuses the registry hosts above.
 
-- Without a terminal or with `--no-input` it refuses, naming `emu policy check HOST --net NET`.
+- Without a terminal or with `--no-input` it refuses, naming `emu policy check HOST --net NET` (with `--repo PATH`).
 - `--yes` skips the question but is a security override: it too needs a terminal on stdin and stdout, unless the global
   `unattended_overrides` names `allow` ([Unattended use](#unattended-use)).
 
-Sessions already running are unaffected; `emu reload` makes the proxy serve the host to new container and macOS
-sessions.
+Sessions already running are unaffected. For a global host, `emu reload` makes the proxy serve it to new container and
+macOS sessions. A repo's host needs no reload: the repo's next container session gets it when it starts.
 
 `emu policy check` and `emu policy show` compare the running proxy's `emu.proxy.digest` label with the digest the
-current policy renders, without writing the files. They differ after an `allow_dev` or `allow_llm` edit made while the
-proxy runs: the proxy serves the older allowlist until `emu reload`. Then they print a warning on stderr naming
-`emu reload` after their output, so `--json` stays whole. Nothing is printed when the proxy is not running or serves the
-current files.
+current policy renders, without writing the files. They differ after a global `allow_dev` or `allow_llm` edit made
+while the proxy runs: the proxy serves the older allowlist until `emu reload`. Then they print a warning on stderr
+naming `emu reload` after their output, so `--json` stays whole. Nothing is printed when the proxy is not running or
+serves the current files. A repo table's hosts are not part of the digest.
 
 ### Go modules
 
@@ -2164,7 +2196,7 @@ be attributed to one session.
 `allow-goproxy.txt`, and `allow-mcp.txt` holding the hosts of the `[mcp_server]` urls.
 
 The proxy container carries the digest of those files as its `emu.proxy.digest` label. `emu run` and `emu up` compare
-it with the digest of the files they just rendered. When they differ (an allowlist edit, an emu that changes
+it with the digest of the files they just rendered. When they differ (a global allowlist edit, an emu that changes
 `squid.conf.in`):
 
 - if no session network exists, the proxy is recreated.
@@ -2200,6 +2232,30 @@ A live session, for that check, is one of:
 - a running macOS VM session. It counts while `emu-vm` holds its clone's lock, so the proxy is not recreated under it,
   which would reset its connections. Its tunnel's `ssh` forwards to the proxy's published host ports and keeps
   running, so connections made after the proxy is back work.
+
+#### Per-session hosts
+
+A repo table's `allow_dev` and `allow_llm` ([Hosts for one repo](#hosts-for-one-repo)) need no digest change and no
+restart. They live in `$EMU_STATE/proxy/sessions/`, which `compose.yaml` mounts as a directory and `squid.conf`
+includes after the held-key refusals:
+
+- `sessions.conf`: for each live container session with repo hosts, a `src` rule for its subnet, a `dstdomain` rule
+  for its list, and the allow rule joining them.
+- `<session>-net.txt`: that session's hosts.
+- `sessions.json`: the state emu renders them from.
+
+`emu run` changes them once the session's network exists and before its container starts, and again when the session
+ends. It then runs `squid -k parse` and `squid -k reconfigure` in the proxy container. Squid rereads its configuration
+in place: the proxy is not recreated, its network joins stay, and the digest does not change. A start or end that
+changes nothing (no live session has repo hosts) costs no docker call.
+
+- If the reconfigure fails, `sessions.conf` is put back and the session is refused.
+- A session whose `emu run` was killed keeps its rule until a new session takes an overlapping subnet. That session's
+  start removes the rule before its container runs, so it never inherits another repo's hosts.
+- Open risk: a reconfigure must leave live sessions' tunnels open. Squid's reconfigure is meant to keep established
+  connections, and the integration test `TestReconfigureKeepsLiveTunnels` checks it, but it has not been run yet.
+  Squid also closes and reopens its listening ports during a reconfigure, so a new connection made at that moment may
+  be refused once.
 
 ### Session subnets
 
@@ -2437,8 +2493,8 @@ max_build = "5g"
 max_home = "1g"         # macOS VM route: warn at session end when the stored HOME is larger; "0" is off
 home_exclude = [".npm/_cacache"]   # macOS VM route: HOME directories left out of the stored home.tar; global or [repo]; default none
 tool = "claude"         # lets 'emu run' omit the tool; no default
-allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global only
-allow_llm = []              # extra hosts for every session of both profiles, every tool; global only
+allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global or [repo]
+allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
 machine_cap = 2                 # task sessions, schedule ticks and macOS VMs at once; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
@@ -2475,6 +2531,7 @@ verify_report = "junit:build/junit.xml"  # the test report verify writes; import
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
 route = "container"                      # container | macos: replaces Apple-repo detection, for a mixed repo; repo only
+allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's container dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
@@ -2492,7 +2549,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 - Precedence, highest first: the `emu run` flag, the repo's table, the global keys, the built-in default.
 - A `[repo."ABS PATH"]` table applies to one repo. The path must be absolute. emu matches it against the repo's resolved root, so a symlinked path matches the same repo.
-- Unknown keys are errors, and so is a key at the wrong level (such as `allow_dev` / `allow_llm` inside a `[repo]` table). A typo never silently leaves a default in force. An invalid value is an error naming the table and key.
+- Unknown keys are errors, and so is a key at the wrong level (such as `vm_dir` inside a `[repo]` table). A typo never silently leaves a default in force. An invalid value is an error naming the table and key.
 - Loading the file fails on a `[repo."PATH"]` table whose path does not exist or is not a directory. This includes a path on an unmounted volume: the table counts as vanished, not as away, and every interactive command fails until you fix it. Loading also fails on two tables that name the same directory (for example through a symlink). The error names the table.
 - `emu policy show` in a repo that no table matches, while tables exist, says so in one line.
 - A linked worktree (`git worktree add`) with no table of its own uses its main repo's table, every key included. This holds in `emu run`, `emu policy show`, import, `ls`, `rm`, `gc`, `clean`, `sync`, review and schedules. A table naming the worktree's own path wins (D-115). The worktree still has its own workspace.
@@ -2545,11 +2602,12 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
 
+`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's container sessions alone, and a registry host the read-only registry proxy serves is refused there (D-182). The macOS VM route does not support a repo's hosts yet and refuses a session that would get them. See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
+
 ### Global-only keys
 
 Each of these is an error inside a `[repo]` table.
 
-- `allow_dev` and `allow_llm` add allowlist hosts; see [Customising the allowlist](#customising-the-allowlist).
 - `home_seed` lists host files and directories copied into the session's HOME at every session start; see [Owner config in HOME](#owner-config-in-home).
 - `mcp_server.NAME` defines a remote MCP (Model Context Protocol) server for the MCP gateway. Three repo-only keys go with it:
   - `mcp`: the server names a repo's sessions get;
@@ -2613,12 +2671,13 @@ Each of these is an error inside a `[repo]` table.
 - the detected build-output patterns (`build_output ... # default`);
 - the repo's `accept_risky_paths` and `verify`, when set;
 - the route (`route container # policy [repo]`; `# flag` under `--force-linux`; `# default` when detected);
-- then the extra allowlist hosts.
+- the repo's own `allow_llm` and `allow_dev`, when set (`allow_dev repo.maven.apache.org # policy [repo]`);
+- then the global extra allowlist hosts.
 
 `emu policy show --json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 
 - `settings` holds every line of the text listing, in its order. `source` is `default`, `policy` or `policy [repo]`.
-- The allowlists are global only, so they carry no source.
+- The `allow_dev` and `allow_llm` lists are the global ones, so they carry no source. The repo's own are in `settings`, with source `policy [repo]`.
 - `worktree_of` is present only when the repo is a linked worktree using its main repo's table. It holds that repo's path.
 
 ## Owner config in HOME

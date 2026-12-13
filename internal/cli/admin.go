@@ -36,9 +36,9 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
   up | down        start / stop the egress proxy
-  reload           restart the proxy after editing allow_dev / allow_llm in ~/.config/emu/policy.toml
+  reload           restart the proxy after editing the global allow_dev / allow_llm in ~/.config/emu/policy.toml
   denied [--json] [--session NAME] [--repo PATH] [--all] [N]   show the last N (default 40) denied proxy requests; --all adds macOS VM background traffic
-  denied --allow HOST [--net llm|dev] [--yes]   add HOST to allow_dev / allow_llm in policy.toml after confirmation (see emu denied --help)
+  denied --allow HOST [--net llm|dev] [--repo PATH] [--yes]   add HOST to allow_dev / allow_llm in policy.toml, globally or in the repo's table, after confirmation (see emu denied --help)
   allowed [--json] [N]   show the last N allowed proxy requests
   ls [--json]      list workspaces on both routes: size, last use, work emu import has not brought back, source repo
   rm [--force] [repo|workspace]   delete a repo's workspaces and HOMEs (logins, caches) on both routes after asking; refused while a
@@ -67,7 +67,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   version          print the version, commit and embedded asset digest
   policy init      write a starter policy.toml in the config directory, every default commented out; refuses to overwrite a file (see emu policy init --help)
   policy show [--json] [repo]   print the run defaults policy.toml gives the repo, with their sources (see emu policy show --help)
-  policy check [--json] HOST [--net llm|dev]   check whether the proxy allows HOST on each profile, and which entry decides it (see emu policy check --help)
+  policy check [--json] HOST [--net llm|dev] [--repo PATH]   check whether the proxy allows HOST on each profile, and which entry decides it (see emu policy check --help)
 
 Shared logins (held on the host; a session never gets the refresh token; see emu login add --help):
   login add [--force] codex|omp       log in from the host (codex's device code, or the host's omp); every session of that tool of every repo uses the login
@@ -149,7 +149,7 @@ whatever the base did. The base is the merge base with the host's HEAD for --bra
 `
 	upUsage     = "usage: emu up\n\nStart the egress proxy and the Go module proxy (building its image when it is missing), and build the\nprovider key forwarder and MCP gateway images when they are missing.\n"
 	downUsage   = "usage: emu down\n\nStop the egress proxy and the Go module proxy.\n"
-	reloadUsage = "usage: emu reload\n\nRestart the proxy and the Go module proxy after editing allow_dev or allow_llm in policy.toml in the config\ndirectory.\n"
+	reloadUsage = "usage: emu reload\n\nRestart the proxy and the Go module proxy after editing the global allow_dev or allow_llm in policy.toml in the\nconfig directory. A [repo] table's allow_dev and allow_llm need no reload: each container session of the repo gets\nthem when it starts.\n"
 	// denied and allowed take the same arguments.
 	deniedUsage  = deniedAllowText
 	allowedUsage = "usage: emu allowed [--json] [N]\n\nShow the last N (default 40) allowed proxy requests: time, client address, the session that had the address\n(from the session record; - when unknown), result, url.\n\n  --json  print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method, url,\n          untrusted (always true), session (\"\" when unknown)\n"

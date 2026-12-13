@@ -15,7 +15,9 @@
 # A session's class is its tool, and whether the key forwarder holds its key (#186): it reaches its own vendor's hosts
 # (allow-llm-<tool>.txt) and no other vendor's; with a held key not the provider's API host, which only its forwarder
 # reaches; shell reaches no vendor host. Every session also gets the owner's allow_llm hosts (allow-llm-extra.txt), and
-# on dev allow-dev.txt (with allow_dev); the VM dev listeners add allow-swift.txt.
+# on dev allow-dev.txt (with allow_dev); the VM dev listeners add allow-swift.txt. A container session whose repo's
+# policy table has allow_llm / allow_dev also reaches those hosts, from its own subnet only (sessions/sessions.conf,
+# included below, D-182).
 # Container sessions each get their own internal network (emu run creates it and joins this proxy to it), a /28 out of
 # the slice of their profile's pool that their class owns; a held-key session's forwarder gets a second one out of the
 # pool's last slice. Squid tells classes apart by source address there, and on the VM route by listener. Listeners are
@@ -55,6 +57,9 @@ http_access deny !CONNECT
 http_access deny CONNECT !SSL_ports
 http_access deny ip_literal
 @EGRESS@
+# Per-session hosts (D-182), after the held-key refusals so a repo's list never passes them. emu rewrites the file at
+# container session start and end and applies it with squid -k reconfigure; the digest does not cover it.
+include /etc/squid/sessions/sessions.conf
 http_access allow on_keys keys_hosts !private_dst !private_dst6
 http_access allow on_goproxy goproxy_hosts !private_dst !private_dst6
 http_access deny all
