@@ -255,7 +255,8 @@ func TestSumDBPassThrough(t *testing.T) {
 	}
 }
 
-// Each request logs its method, escaped path and status, and nothing else (no header, no query).
+// Each request logs its client's address (no port), method, escaped path and status, and nothing else (no header, no
+// query). emu counts a verify run's upstream errors from these lines (D-181).
 func TestLogsMethodPathStatus(t *testing.T) {
 	u := newUpstream(t)
 	p, _, log := newProxy(t, u)
@@ -263,7 +264,9 @@ func TestLogsMethodPathStatus(t *testing.T) {
 	get(t, p, http.MethodGet, "/example.com/m/@v/v1.0.0.mod")
 	get(t, p, http.MethodGet, "/x%0aforged")
 	out := log.String()
-	for _, want := range []string{"PUT /example.com/m/@v/v1.0.0.zip 405\n", "GET /example.com/m/@v/v1.0.0.mod 200\n", "GET /x%0aforged 404\n"} {
+	// httptest.NewRequest's client is 192.0.2.1:1234.
+	for _, want := range []string{" 192.0.2.1 PUT /example.com/m/@v/v1.0.0.zip 405\n", " 192.0.2.1 GET /example.com/m/@v/v1.0.0.mod 200\n",
+		" 192.0.2.1 GET /x%0aforged 404\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q:\n%s", want, out)
 		}

@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ type Driver struct {
 	pfToken     string                                            // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
 	pfPoll      time.Duration                                     // the session's vm-pf check interval; zero is 5 s
 	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
+	verifyLimit time.Duration                                     // a verify command's time limit; zero is driver.VerifyTimeout
 	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
 	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems
 	getenv      func(key string) string                           // the proxy's host-port variables EnsureProxy set
@@ -297,9 +299,10 @@ func (d *Driver) Live(_ context.Context, slug repo.Slug) ([]string, error) {
 	return names, nil
 }
 
-// LiveSessions is the number of VM sessions running now, over every workspace: the clones whose bundle lock emu-vm
-// still holds. The proxy counts them (with the container sessions' networks) before it restarts, since a restart
-// drops a VM session's tunnel.
+// LiveSessions is the number of VMs running now that emu booted, over every workspace: the session clones and the
+// provision, doctor and verify scratch bundles (scratch.go) whose bundle lock emu-vm still holds. The proxy counts
+// them (with the container sessions' networks) before it restarts, since a restart drops a VM's tunnel. A scratch
+// bundle whose lock is free (a stray) is not live.
 func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
@@ -309,19 +312,29 @@ func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, bundles := range all {
-		for _, b := range bundles {
-			held, err := lockHeld(b)
-			if err != nil {
-				return 0, err
-			}
-			if held {
-				n++
-			}
+	var bundles []string
+	for _, bs := range all {
+		bundles = append(bundles, bs...)
+	}
+	m := images{dir: vmDir}
+	names, err := m.scratches()
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	for _, n := range names {
+		bundles = append(bundles, m.golden(n))
+	}
+	live := 0
+	for _, b := range bundles {
+		held, err := lockHeld(b)
+		if err != nil {
+			return 0, err
+		}
+		if held {
+			live++
 		}
 	}
-	return n, nil
+	return live, nil
 }
 
 // Seed writes, host side only, what the next session needs that the store does not hold (design 4.3 step 3): the
@@ -410,6 +423,7 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, ba
 	}
 	sys.Info("seeding %s from %s (%s, commits only) at the session's start", filepath.Base(string(w)), root, src.BundleRef())
 	repo.NoteSeedLimits(ctx, root, src)
+	repo.StageLFS(ctx, root, src.Tips(), w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
 	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
 		_ = os.Remove(tmp)
@@ -424,12 +438,18 @@ func (d *Driver) queueTar(ctx context.Context, w wsDir, root repo.Path, paths []
 		return err
 	}
 	tmp := w.pending(name + ".tmp")
-	args := append([]string{"--no-xattrs", "-C", root.String(), "-cf", tmp, "--"}, repo.IncludeArgs(paths)...)
-	if err := d.fx.r.run(ctx, "/usr/bin/env", append([]string{"COPYFILE_DISABLE=1", "/usr/bin/tar"}, args...), cmdIO{}); err != nil {
+	if err := d.tarFiles(ctx, root.String(), repo.IncludeArgs(paths), tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, w.pending(name))
+}
+
+// tarFiles writes the tar of names, relative to dir, to file with the system's tar, without extended attributes or
+// AppleDouble files.
+func (d *Driver) tarFiles(ctx context.Context, dir string, names []string, file string) error {
+	args := append([]string{"--no-xattrs", "-C", dir, "-cf", file, "--"}, names...)
+	return d.fx.r.run(ctx, "/usr/bin/env", append([]string{"COPYFILE_DISABLE=1", "/usr/bin/tar"}, args...), cmdIO{})
 }
 
 // queueContext queues the refresh of the policy's context paths (#94) for the session's start: their tar and their
@@ -477,6 +497,8 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		_ = os.Remove(tmp)
 		return sys.InterruptOr(ctx, err)
 	}
+	// The objects are in place before the bundle that names them, whose presence queues the sync.
+	repo.StageLFS(ctx, root.String(), src.Tips(), syncLFS(w.pending(name)), idle.Slug.String())
 	spec := w.pending(strings.TrimSuffix(name, syncSuffix) + ".refspec")
 	specs := src.Refspec() + "\n"
 	if src.Base() != "" {
@@ -538,10 +560,55 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 	return err
 }
 
-// Verify does not run the repo's verify command: emu starts no network-less VM for it, and the command never runs
-// on the host.
-func (*Driver) Verify(_ context.Context, job importer.VerifyJob) importer.VerifyResult {
-	return job.NotRun("the macOS VM route does not run it (container route only)")
+// ExportLFS streams to w the Git LFS objects named by oids from the stored clone (repo.tar, written with the export
+// bundle), each renamed from repo/.git/lfs/objects/aa/bb/<oid> to aa/bb/<oid>; nothing boots. emu import checks every
+// entry against its pointer (D-185). A store without repo.tar sends an empty stream.
+func (d *Driver) ExportLFS(_ context.Context, slug repo.Slug, oids []string, w io.Writer) error {
+	f, err := os.Open(d.ws(slug).path(repoTar))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return lfsFromRepoTar(f, oids, w)
+}
+
+// lfsFromRepoTar copies the regular-file entries of the clone's tar r that are the objects of oids, renamed to their
+// place in the store, as a tar to w.
+func lfsFromRepoTar(r io.Reader, oids []string, w io.Writer) error {
+	want := make(map[string]string, len(oids))
+	for _, oid := range oids {
+		rel := repo.LFSObjectRel(oid)
+		want["repo/.git/lfs/objects/"+rel] = rel
+	}
+	tr, tw := tar.NewReader(r), tar.NewWriter(w)
+	for len(want) > 0 {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if errors.Is(err, tar.ErrInsecurePath) {
+			continue // no object's name
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		rel, ok := want[name]
+		if !ok || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		delete(want, name)
+		if err := tw.WriteHeader(&tar.Header{Name: rel, Mode: 0o644, Size: h.Size, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
 }
 
 // copyCapped copies src to dst, stopping once more than limit bytes would be written; over reports that.

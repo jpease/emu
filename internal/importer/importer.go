@@ -33,8 +33,9 @@ Every imported commit is untrusted code. Nothing is checked out or merged. The i
 secrets with gitleaks when it is installed; the report says when it is not. A repo's accept_risky_paths in
 policy.toml (emu policy show --help) lets changes to the named paths through; the report lists them as accepted
 and any other hook or agent config change still blocks. Once the branches are written, a repo's policy verify
-command runs against each branch tip with no network, in a fresh container or sandbox (container routes only); a
-failure or timeout flags the branch in the summary and in emu review, and never blocks the import.
+command runs against each branch tip in a fresh container, or on the macOS VM route a throwaway clone of the golden,
+that reaches only emu's read-only registry proxy; a failure or timeout flags the branch in the summary and in emu
+review, and never blocks the import.
 `
 
 // ImportOptions is the parsed emu import command line.

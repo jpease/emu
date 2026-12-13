@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/schedule"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // recordingAgents records what emu install asks of the scheduler.
@@ -136,6 +138,17 @@ func TestInstallRefusesBeforeChangingAnythingWhenABinaryIsMissing(t *testing.T) 
 	}
 	if _, statErr := os.Stat(dst); statErr == nil || len(a.calls) != 0 {
 		t.Errorf("a refused install changed something: dst %v, calls %v", statErr, a.calls)
+	}
+}
+
+// The reaper's LaunchAgent serves the default instance only: a named instance is refused, naming how to install it.
+func TestInstallServesTheDefaultInstanceOnly(t *testing.T) {
+	if err := defaultInstanceOnly(""); err != nil {
+		t.Errorf("default instance: %v", err)
+	}
+	var r sys.Refusal
+	if err := defaultInstanceOnly("it"); !errors.As(err, &r) || !strings.Contains(r.What, "EMU_INSTANCE=it") || r.Try != "emu install" {
+		t.Errorf("named instance: %v, want a refusal naming EMU_INSTANCE and emu install", err)
 	}
 }
 

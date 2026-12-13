@@ -10,13 +10,14 @@ import (
 	"testing"
 )
 
-// registries is a fake npm registry, PyPI (index and files host) and crates.io (index and static host), each
-// counting the requests it gets by path. Index documents carry the real hosts' URLs, as the real ones do.
+// registries is a fake npm registry, PyPI (index and files host), crates.io (index and static host), Hex's repository
+// and rustup's dist server, each counting the requests it gets by path. Index documents carry the real hosts' URLs, as
+// the real ones do.
 type registries struct {
-	npm, pypi, files, index, static *httptest.Server
-	mu                              sync.Mutex
-	hits                            map[string]int
-	accept                          string
+	npm, pypi, files, index, static, hex, rustup *httptest.Server
+	mu                                           sync.Mutex
+	hits                                         map[string]int
+	accept                                       string
 }
 
 func newRegistries(t *testing.T) *registries {
@@ -55,6 +56,14 @@ func newRegistries(t *testing.T) *registries {
 	g.files = serve("files", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "file "+r.URL.Path) })
 	g.index = serve("index", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"name":"x"}`+"\n") })
 	g.static = serve("static", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "crate "+r.URL.Path) })
+	// Hex's and rustup's documents name their real hosts; the proxy passes them unchanged (the client checks a
+	// signature or a hash over them).
+	g.hex = serve("hex", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "\x1f\x8bhex "+r.URL.Path+" https://repo.hex.pm/tarballs/x")
+	})
+	g.rustup = serve("rustup", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `url = "https://static.rust-lang.org`+r.URL.Path+`"`)
+	})
 	return g
 }
 
@@ -69,6 +78,7 @@ func registryProxy(t *testing.T, g *registries) *Server {
 	return New(Config{Modules: mustURL(t, "http://modules.invalid"), SumDB: mustURL(t, "http://sum.invalid"),
 		NPM: mustURL(t, g.npm.URL), PyPI: mustURL(t, g.pypi.URL), PyPIFiles: mustURL(t, g.files.URL),
 		CratesIndex: mustURL(t, g.index.URL), CratesStatic: mustURL(t, g.static.URL),
+		Hex: mustURL(t, g.hex.URL), Rustup: mustURL(t, g.rustup.URL),
 		CacheDir: t.TempDir(), CacheCap: DefaultCap, Log: &log})
 }
 
@@ -138,6 +148,52 @@ func TestRegistryCrates(t *testing.T) {
 	}
 }
 
+// Hex's repository (HEX_MIRROR) and rustup's dist server (RUSTUP_DIST_SERVER): each path maps to the same path on its
+// upstream and its bytes pass unchanged; the registry resources and channel manifests are asked upstream every time,
+// a tarball or a dated file once.
+func TestRegistryHexAndRustup(t *testing.T) {
+	g := newRegistries(t)
+	p := registryProxy(t, g)
+	for _, tc := range []struct {
+		path, upstream, body string
+		hits                 int
+	}{
+		{"/hex/names", "hex GET /names", "\x1f\x8bhex /names https://repo.hex.pm/tarballs/x", 2},
+		{"/hex/versions", "hex GET /versions", "\x1f\x8bhex /versions https://repo.hex.pm/tarballs/x", 2},
+		{"/hex/packages/phoenix_live_view", "hex GET /packages/phoenix_live_view", "\x1f\x8bhex /packages/phoenix_live_view https://repo.hex.pm/tarballs/x", 2},
+		{"/hex/tarballs/phoenix-1.7.14.tar", "hex GET /tarballs/phoenix-1.7.14.tar", "\x1f\x8bhex /tarballs/phoenix-1.7.14.tar https://repo.hex.pm/tarballs/x", 1},
+		{"/hex/tarballs/plug-1.0.0-rc.1.tar", "hex GET /tarballs/plug-1.0.0-rc.1.tar", "\x1f\x8bhex /tarballs/plug-1.0.0-rc.1.tar https://repo.hex.pm/tarballs/x", 1},
+		{"/rustup/dist/channel-rust-stable.toml", "rustup GET /dist/channel-rust-stable.toml", `url = "https://static.rust-lang.org/dist/channel-rust-stable.toml"`, 2},
+		{"/rustup/dist/channel-rust-1.80.0.toml.sha256", "rustup GET /dist/channel-rust-1.80.0.toml.sha256", `url = "https://static.rust-lang.org/dist/channel-rust-1.80.0.toml.sha256"`, 2},
+		{"/rustup/dist/2024-07-25/channel-rust-nightly.toml", "rustup GET /dist/2024-07-25/channel-rust-nightly.toml", `url = "https://static.rust-lang.org/dist/2024-07-25/channel-rust-nightly.toml"`, 1},
+		{"/rustup/dist/2024-07-25/rustc-1.80.0-aarch64-unknown-linux-gnu.tar.xz", "rustup GET /dist/2024-07-25/rustc-1.80.0-aarch64-unknown-linux-gnu.tar.xz",
+			`url = "https://static.rust-lang.org/dist/2024-07-25/rustc-1.80.0-aarch64-unknown-linux-gnu.tar.xz"`, 1},
+	} {
+		for range 2 {
+			if w := getAs(p, http.MethodGet, tc.path, ""); w.Code != http.StatusOK || w.Body.String() != tc.body {
+				t.Errorf("%s: %d %q, want %q", tc.path, w.Code, w.Body, tc.body)
+			}
+		}
+		if n := g.count(tc.upstream); n != tc.hits {
+			t.Errorf("%s: %q asked %d times upstream, want %d; hits %v", tc.path, tc.upstream, n, tc.hits, g.hits)
+		}
+	}
+	if w := getAs(p, http.MethodHead, "/hex/packages/plug", ""); w.Code != http.StatusOK || g.count("hex HEAD /packages/plug") != 1 {
+		t.Errorf("HEAD /hex/packages/plug: %d, hits %v", w.Code, g.hits)
+	}
+}
+
+// A proxy whose Config leaves Hex or rustup unset answers their paths 404.
+func TestRegistryHexAndRustupOff(t *testing.T) {
+	p := New(Config{Modules: mustURL(t, "http://modules.invalid"), SumDB: mustURL(t, "http://sum.invalid"),
+		CacheDir: t.TempDir(), CacheCap: DefaultCap, Log: io.Discard})
+	for _, path := range []string{"/hex/names", "/hex/tarballs/plug-1.0.0.tar", "/rustup/dist/channel-rust-stable.toml"} {
+		if w := getAs(p, http.MethodGet, path, ""); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", path, w.Code)
+		}
+	}
+}
+
 // Only the read protocol's paths and methods are served; nothing else reaches an upstream.
 func TestRegistryRefusals(t *testing.T) {
 	g := newRegistries(t)
@@ -159,6 +215,34 @@ func TestRegistryRefusals(t *testing.T) {
 		{http.MethodPut, "/crates/api/v1/crates/new", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/crates/se/xx/serde", http.StatusNotFound},
 		{http.MethodGet, "/crates/dl/serde/../x/download", http.StatusNotFound},
+		{http.MethodPut, "/hex/packages/plug", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/hex/publish", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "/hex/tarballs/plug-1.0.0.tar", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/hex/", http.StatusNotFound},
+		{http.MethodGet, "/hex/public_key", http.StatusNotFound},
+		{http.MethodGet, "/hex/repos/acme/packages/secret", http.StatusNotFound},
+		{http.MethodGet, "/hex/installs/hex-1.x.csv", http.StatusNotFound},
+		{http.MethodGet, "/hex/api/packages/plug", http.StatusNotFound},
+		{http.MethodGet, "/hex/packages/Plug", http.StatusNotFound},
+		{http.MethodGet, "/hex/packages/../names", http.StatusNotFound},
+		{http.MethodGet, "/hex/packages/plug/releases", http.StatusNotFound},
+		{http.MethodGet, "/hex/tarballs/plug.tar", http.StatusNotFound},
+		{http.MethodGet, "/hex/tarballs/plug-1.0.0.tar.gz", http.StatusNotFound},
+		{http.MethodGet, "/hex/tarballs/../plug-1.0.0.tar", http.StatusNotFound},
+		{http.MethodGet, "/hex/tarballs/plug-1.0.0%2e.tar", http.StatusNotFound},
+		{http.MethodPut, "/rustup/dist/channel-rust-stable.toml", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/rustup/dist/2024-07-25/rustc-1.80.0-x.tar.xz", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/rustup/rustup/release-stable.toml", http.StatusNotFound},
+		{http.MethodGet, "/rustup/rustup/dist/aarch64-unknown-linux-gnu/rustup-init", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/rustc-1.80.0-aarch64-unknown-linux-gnu.tar.xz", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/channel-rust-stable.toml/x", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/2024-7-25/rustc-1.80.0-x.tar.xz", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/2024-07-25/../channel-rust-stable.toml", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/2024-07-25/.hidden", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/2024-07-25/%2e%2e", http.StatusNotFound},
+		{http.MethodGet, "/rustup/dist/2024-07-25/a/b.tar.xz", http.StatusNotFound},
+		{http.MethodGet, "/rustup/static/rust-1.80.0.tar.gz", http.StatusNotFound},
 	} {
 		if w := getAs(p, tc.method, tc.path, ""); w.Code != tc.want {
 			t.Errorf("%s %s: %d, want %d", tc.method, tc.path, w.Code, tc.want)

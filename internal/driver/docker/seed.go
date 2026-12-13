@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/instance"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/wsscript"
@@ -122,20 +123,23 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
+	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), seed+"/lfs.tar", ws)
 	roots, err := repopkg.RootCommits(ctx, repo)
 	if err != nil {
 		return err
 	}
 	if created {
-		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, "volume", "create", "--label", "emu=1", "--label", "emu.repo="+repo, "--label", rootsLabel+"="+roots, ws)); err != nil {
+		create := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
+		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(create, ws)...)); err != nil {
 			return err
 		}
 	}
 	dargs := helperArgs()
-	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work",
+	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp",
 		"-e", "GIT_NAME="+repopkg.GitConfigOr(ctx, repo, "user.name", "agent"),
 		"-e", "GIT_EMAIL="+repopkg.GitConfigOr(ctx, repo, "user.email", "agent@localhost"),
-		"-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base(),
-		c.Image, "bash", "-c", wsscript.SeedScript)
+		"-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
+	dargs = append(dargs, lfsTarArgs(lfs)...)
+	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SeedScript)
 	return runHelper(ctx, "seeding", dargs)
 }

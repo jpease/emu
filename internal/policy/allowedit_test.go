@@ -119,3 +119,66 @@ func TestAddAllowHostWritesThroughDanglingSymlink(t *testing.T) {
 		t.Fatalf("link replaced: %v %v", fi, err)
 	}
 }
+
+// A repo table's key is extended in place, or added right under the table's header, before its sub-tables; a file
+// without the table gets it at the end. Other tables and the global keys stay as written.
+func TestInsertRepoAllowHost(t *testing.T) {
+	tests := []struct {
+		name, in, table string
+		exists          bool
+		key, want       string
+	}{
+		{"new table", "tool = \"claude\"\n", "/r", false, "allow_dev",
+			"tool = \"claude\"\n\n[repo.\"/r\"]\nallow_dev = [\"x.io\"]\n"},
+		{"new table, no newline", "tool = \"claude\"", "/r", false, "allow_llm",
+			"tool = \"claude\"\n\n[repo.\"/r\"]\nallow_llm = [\"x.io\"]\n"},
+		{"new table, empty file", "", "/r", false, "allow_dev", "[repo.\"/r\"]\nallow_dev = [\"x.io\"]\n"},
+		{"key added under the header", "allow_dev = [\"g.io\"]\n[repo.\"/o\"]\nallow_dev = [\"o.io\"]\n[repo.\"/r\"] # mine\ntool = \"codex\"\n[repo.\"/r\".env]\nA = \"1\"\n",
+			"/r", true, "allow_dev",
+			"allow_dev = [\"g.io\"]\n[repo.\"/o\"]\nallow_dev = [\"o.io\"]\n[repo.\"/r\"] # mine\nallow_dev = [\"x.io\"]\ntool = \"codex\"\n[repo.\"/r\".env]\nA = \"1\"\n"},
+		{"array extended", "[repo.\"/r\"]\nallow_llm = [\n  \"a.io\", # why\n]\n[repo.\"/o\"]\nallow_llm = [\"o.io\"]\n", "/r", true, "allow_llm",
+			"[repo.\"/r\"]\nallow_llm = [\n  \"a.io\", # why\n  \"x.io\",\n]\n[repo.\"/o\"]\nallow_llm = [\"o.io\"]\n"},
+		{"literal-string header at the end", "[repo.'/r']", "/r", true, "allow_dev", "[repo.'/r']\nallow_dev = [\"x.io\"]\n"},
+	}
+	for _, tt := range tests {
+		got, err := insertRepoAllowHost(tt.in, tt.table, tt.exists, tt.key, "x.io")
+		if err != nil || got != tt.want {
+			t.Errorf("%s:\n got %q, %v\nwant %q", tt.name, got, err, tt.want)
+		}
+	}
+	if _, err := insertRepoAllowHost("repo = { \"/r\" = { tool = \"codex\" } }\n", "/r", true, "allow_dev", "x.io"); err == nil {
+		t.Error("a table without a header line must be refused, not guessed at")
+	}
+}
+
+// AddRepoAllowHost writes into the table that names the repo, found by its resolved path whatever the table's spelling,
+// and keeps the global list as it was.
+func TestAddRepoAllowHostExistingTable(t *testing.T) {
+	dir := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := "allow_dev = [\"g.io\"]\n\n[repo.\"" + root + "/\"]\ntool = \"codex\"\n"
+	if err := os.WriteFile(filepath.Join(dir, PolicyFile), []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	table, err := AddRepoAllowHost(dir, root, "allow_dev", "new.io")
+	if err != nil || table != root+"/" {
+		t.Fatalf("table %q, %v", table, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, PolicyFile))
+	if want := strings.Replace(in, "tool = \"codex\"\n", "allow_dev = [\"new.io\"]\ntool = \"codex\"\n", 1); string(b) != want {
+		t.Errorf("got %q, want %q", b, want)
+	}
+	p, err := LoadPolicy(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, dev := p.RepoAllow(root); len(dev) != 1 || dev[0] != "new.io" || len(p.AllowDev) != 1 {
+		t.Errorf("repo %v, global %v", dev, p.AllowDev)
+	}
+	if _, err := AddRepoAllowHost(dir, root, "allow_dev", "crates.io"); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
+		t.Errorf("registry host: %v", err)
+	}
+}

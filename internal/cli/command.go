@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -94,6 +96,9 @@ func Execute(ctx context.Context, cmd Command) error {
 		load = config.LoadLocations
 	}
 	cfg, err := load()
+	if err == nil {
+		err = proxy.CheckInstance(os.Getenv) // a named instance's own ports and pools, before anything uses them
+	}
 	span.End(err)
 	if err == nil {
 		if isSession {
@@ -354,9 +359,10 @@ func (o watchCommand) Exec(c *config.Config) error {
 }
 
 // buildArgs labels the image emu=1 so prune filters can exclude it, and emu.assets=assets so sessions can tell an image
-// older than the binary. A rebuild relabels an image built without them.
+// older than the binary, and a named instance's image with its name. A rebuild relabels an image built without them.
 func buildArgs(c *config.Config, assets string) []string {
-	return []string{"build", "--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets, "-t", c.Image, filepath.Join(c.Root, "image")}
+	a := slices.Concat([]string{"build", "--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets}, instance.Labels(), docker.BuildLoadArgs())
+	return append(a, "-t", c.Image, filepath.Join(c.Root, "image"))
 }
 
 func (o buildCommand) Exec(c *config.Config) error {

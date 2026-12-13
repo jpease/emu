@@ -50,6 +50,10 @@ type policySettings struct {
 	HomeExclude []string `toml:"home_exclude"`
 	Tool        *string  `toml:"tool"`
 	Shm         *string  `toml:"shm"`
+	// AllowDev and AllowLLM: extra allowlist hosts. Global ones reach every session of the profile; a repo table's reach
+	// that repo's container sessions alone (D-182).
+	AllowDev []string `toml:"allow_dev"`
+	AllowLLM []string `toml:"allow_llm"`
 	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
 	Env         map[string]string `toml:"env"`
 	Include     []string          `toml:"include"`      // copied into the workspace like --include
@@ -125,15 +129,13 @@ func repoOnlyKeys(s policySettings) []string {
 	return out
 }
 
-// policyDoc is the file as decoded. The allowlist extras are global only: one proxy serves every session. vm_dir,
-// vm_runtimes and vm_tools are global only too: one host holds the macOS VM images (policy_vm.go). So is home_seed:
-// what of the owner's home a session gets is never a repo's choice (policy_homeseed.go). So are mcp_server and
-// credential: which accounts the owner's tokens reach is never a repo's choice (policy_mcp.go, policy_credential.go).
+// policyDoc is the file as decoded. vm_dir, vm_runtimes and vm_tools are global only: one host holds the macOS VM
+// images (policy_vm.go). So is home_seed: what of the owner's home a session gets is never a repo's choice
+// (policy_homeseed.go). So are mcp_server and credential: which accounts the owner's tokens reach is never a repo's
+// choice (policy_mcp.go, policy_credential.go).
 type policyDoc struct {
 	policySettings
 	vmDoc
-	AllowDev   []string                  `toml:"allow_dev"`
-	AllowLLM   []string                  `toml:"allow_llm"`
 	VMDir      *string                   `toml:"vm_dir"`
 	Quiet      *string                   `toml:"quiet"`
 	GHHost     *string                   `toml:"gh_host"`
@@ -211,6 +213,8 @@ type settings struct {
 	taskNet       *proxy.NetProfile              // task_net; nil: llm
 	taskYolo      *bool                          // task_yolo; nil: true
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
+	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
+	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
 }
 
 // undecodedKeys are the keys of the file that no field of policyDoc reads, without the entries of a task_tools table:
@@ -394,7 +398,42 @@ func resolveSettings(s policySettings, inRepo bool) (settings, error) {
 	resolveRepoOnly(s, &r, check)
 	resolveLimits(s, &r, check)
 	r.unattended = resolveUnattended(s.Unattended, inRepo, check)
+	if inRepo { // the global keys are Policy.AllowLLM and Policy.AllowDev, read by parsePolicy
+		r.allowLLM = resolveRepoHosts("allow_llm", s.AllowLLM, check)
+		r.allowDev = resolveRepoHosts("allow_dev", s.AllowDev, check)
+	}
 	return r, errors.Join(errs...)
+}
+
+// resolveRepoHosts checks a [repo] table's allow_llm or allow_dev entries (D-182) as the global keys are checked, and
+// refuses a registry host that D-117 keeps off every session's list: a session that reached it directly could publish
+// there. A held key's provider API host is not refused here: the per-session rules come after the held-key refusals,
+// so such a session still reaches it only through its forwarder.
+func resolveRepoHosts(key string, entries []string, check func(key string, err error)) []proxy.Host {
+	var out []proxy.Host
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		h, err := proxy.ParseHost(e)
+		switch {
+		case err != nil:
+			check(key, fmt.Errorf("%q: %w", e, err))
+		case proxy.RegistryHost(h):
+			check(key, proxy.RegistryHostError(h))
+		default:
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// RepoAllow is the allow_llm and allow_dev of the [repo] table that applies to root, the repo's resolved root: hosts
+// the proxy allows to that repo's container sessions alone (D-182). Both are nil when no table sets them.
+func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
+	t := p.table(root)
+	return t.allowLLM, t.allowDev
 }
 
 // resolveRepoOnly validates the repo-only keys with their own checks into r.
@@ -737,6 +776,8 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 		out = append(out, Effective{"base", o.Base.String(), FromRepo})
 	}
 	list("build_output", o.BuildOutput, FromRepo)
+	list("allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
+	list("allow_dev", hostNames(o.RepoAllowDev), FromRepo)
 	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -756,7 +797,17 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify = table.verify
+	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
 	return applyEnv(o, table.env)
+}
+
+// hostNames are hs as strings.
+func hostNames(hs []proxy.Host) []string {
+	out := make([]string, len(hs))
+	for i, h := range hs {
+		out[i] = string(h)
+	}
+	return out
 }
 
 // applyEnv sets o's env from the repo's table and returns it, sorted by name, as `emu policy show` lists it.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,13 +14,15 @@ import (
 )
 
 // Facts memoizes what the daemon answers about itself and its images for the length of one command's start, so the
-// steps of `emu run` that each need the engine's version or the session image's id, platform and labels ask once.
+// steps of `emu run` that each need the engine's version or CPU count or the session image's id, platform and labels
+// ask once.
 // A context carries it (WithFacts); without one every call asks the daemon, as `emu reap` and the long-lived
 // processes must, since the daemon can go away under them. Only successes are kept, and an image is kept under its
 // name for as long as the command runs: nothing in a start rebuilds the session image.
 type Facts struct {
 	mu      sync.Mutex
 	version string
+	cpus    int
 	images  map[string]ImageInfo
 }
 
@@ -73,6 +76,32 @@ func ServerVersion(ctx context.Context) (string, error) {
 		f.version = v
 	}
 	return v, nil
+}
+
+// EngineCPUs is the number of CPUs of the machine the Docker engine runs on (on macOS, Docker's VM): `docker info`'s
+// NCPU. ctx is the trace parent of its docker info.
+func EngineCPUs(ctx context.Context) (int, error) {
+	f := factsOf(ctx)
+	if f != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.cpus > 0 {
+			return f.cpus, nil
+		}
+	}
+	out, err := ask(ctx, "info", "--format", "{{.NCPU}}")
+	if err != nil {
+		return 0, err
+	}
+	s := strings.TrimSpace(string(out))
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("docker info reports %q CPUs", s)
+	}
+	if f != nil {
+		f.cpus = n
+	}
+	return n, nil
 }
 
 // ImageInfo is what the session start reads of a local image.

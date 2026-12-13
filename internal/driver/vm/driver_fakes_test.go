@@ -160,6 +160,12 @@ type rig struct {
 	replies         map[string]string // what each labelled guest command prints, for a label a test gives a reply
 	pfStates        []string          // what the guest's filter probe prints, one per probe, the last repeating; none: loaded
 	pfProbes        int               // the filter probes the guest has answered
+	verifyStatus    string            // what the guest's verify script writes on its status channel; "" driver.VerifyStarted, "none" nothing
+	verifyOut       string            // what the guest's verify script writes as its output
+	verifyRC        int               // the guest's verify script's exit status
+	verifyHangs     bool              // the guest's verify script runs until the agent's processes are ended
+	verifyKill      chan struct{}     // closed when the agent's processes are ended
+	killOnce        sync.Once
 }
 
 func (r *rig) event(format string, a ...any) {
@@ -191,7 +197,8 @@ func newRig(t *testing.T) *rig {
 	}
 	c := &config.Config{Root: dir("assets"), ExeDir: dir("bin"), ConfigDir: dir("config"), TmpDir: dir("tmp"), StateDir: dir("state")}
 	r := &rig{t: t, c: c, vmDir: dir("vm"), clk: newAutoClock(), helper: filepath.Join(dir("libexec"), "vm-pf"),
-		vmFree: 500 * sys.GiB, pfRC: map[string]int{}, keyLine: make(chan string, 1), keyEOF: make(chan struct{}), mcpIn: make(chan string, 1)}
+		vmFree: 500 * sys.GiB, pfRC: map[string]int{}, keyLine: make(chan string, 1), keyEOF: make(chan struct{}), mcpIn: make(chan string, 1),
+		verifyKill: make(chan struct{})}
 	dir("vm/" + testGolden)
 	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
 	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", r.vmDir))
@@ -259,6 +266,10 @@ func newRig(t *testing.T) *rig {
 		builtinHomeTar:                           "tar home",
 		mcpFileCommand(guestGeminiMCP):           "install gemini mcp",
 		mcpFileCommand(guestOmpMCP):              "install omp mcp",
+		verifySelfCheck:                          "self-check verify",
+		verifyWorkCommand:                        "make work",
+		extractCommand(guestVerifySeed):          "extract verify seed",
+		receiveCommand(guestIn + "/" + driver.VerifyIncludeTar): "receive verify include",
 	}
 	// Every class's self-check reads as its profile's, so the event lists name the profile alone.
 	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
@@ -307,6 +318,8 @@ func (r *rig) label(remote string) string {
 		return l
 	}
 	switch {
+	case strings.Contains(remote, "emu-verify-started"): // before sync: the verify script fetches its bundle
+		return "verify"
 	case strings.Contains(remote, "# tunnel-check"):
 		return "tunnel check"
 	case strings.Contains(remote, "du -sk"): // before clean: the size script removes its temp dir with rm -rf
@@ -496,7 +509,27 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		}
 		return out(reply + "\n")
 	case "kill agent":
+		r.killOnce.Do(func() { close(r.verifyKill) })
 		return exitCode(255)
+	case "verify":
+		r.mu.Lock()
+		status, output, rc, hangs := r.verifyStatus, r.verifyOut, r.verifyRC, r.verifyHangs
+		r.mu.Unlock()
+		switch status {
+		case "":
+			status = driver.VerifyStarted
+		case "none":
+			status = ""
+		}
+		_, _ = io.WriteString(c.stdout, status)
+		_, _ = io.WriteString(c.stderr, output)
+		if hangs {
+			<-r.verifyKill
+			return exitCode(255) // ssh's status when the remote command is killed
+		}
+		if rc != 0 {
+			return exitCode(rc)
+		}
 	case "tunnel check":
 		r.mu.Lock()
 		down := r.tunnelPortsDown

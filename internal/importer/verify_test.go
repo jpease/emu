@@ -22,6 +22,7 @@ type fakeVerifier struct {
 	// notStarted is a run that never reached the command (docker did not start it, or a step of emu's own failed).
 	notStarted bool
 	exits      map[string]int    // exit by commit, overriding exit
+	fetchErrs  int               // the registry proxy's 5xx answers to the run (VerifyResult.FetchErrors)
 	reports    map[string]string // the JUnit file the command left, by commit; a job with a report spec and no entry left none
 	jobs       []VerifyJob
 }
@@ -55,7 +56,7 @@ func (f *fakeVerifier) Verify(_ context.Context, j VerifyJob) VerifyResult {
 		exit = f.exit
 	}
 	r := VerifyResult{Commit: j.Commit, Command: j.Command, Image: "emu:latest", Ran: true, Exit: exit, TimedOut: f.timedOut,
-		Duration: 3 * time.Second, Output: "checking\nlint: bad \x1b[31mred\n"}
+		Duration: 3 * time.Second, Output: "checking\nlint: bad \x1b[31mred\n", FetchErrors: f.fetchErrs}
 	if f.notStarted {
 		r.NotStarted, r.Reason = true, "docker run exited with status 125 before the verify command started"
 	}
@@ -106,7 +107,7 @@ func TestImportBundleVerify(t *testing.T) {
 		{"timed out", "VERIFY TIMED OUT after 3s", "timed_out", &fakeVerifier{exit: 137, timedOut: true}},
 		{"command not found", "     hint: exit 127 usually means a program the command calls is missing or not executable; `emu verify` runs it again to check\n", "failed", &fakeVerifier{exit: 127}},
 		{"could not start", "VERIFY COULD NOT START (`just check-repo` on ", "could_not_start", &fakeVerifier{exit: 125, notStarted: true}},
-		{"other route", "verify not run: the macOS VM route does not run it", "not_run", &fakeVerifier{notRun: "the macOS VM route does not run it (container route only)"}},
+		{"no VM slot", "verify not run: no VM slot", "not_run", &fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use (a session, pid 1; b session, pid 2)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, _, bundle, sha := agentWork(t)
@@ -191,11 +192,11 @@ func TestImportBundleVerifyAnnouncesOnlyARun(t *testing.T) {
 	for _, tc := range []struct {
 		f   *fakeVerifier
 		ran bool
-	}{{&fakeVerifier{}, true}, {&fakeVerifier{notRun: "the macOS VM route does not run it"}, false}} {
+	}{{&fakeVerifier{}, true}, {&fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use"}, false}} {
 		host, _, bundle, sha := agentWork(t)
 		var out string
 		log := captureStderr(t, func() { out = importWith(t, host, bundle, verification(t, tc.f)) })
-		running := "verify main: running the policy's verify command against " + sha[:12] + " in a fake container (no network)"
+		running := "verify main: running the policy's verify command against " + sha[:12] + " in a fake container\n"
 		if strings.Contains(log, running) != tc.ran || !tc.ran && strings.Contains(log, "running the policy's verify command") {
 			t.Errorf("ran %v, stderr:\n%s", tc.ran, log)
 		}
@@ -358,6 +359,46 @@ func TestImportBundleVerifyCouldNotStartRunsAgain(t *testing.T) {
 	out = importWith(t, host, bundle, v)
 	if len(f.branchJobs()) != 2 || strings.Contains(out, "kept from an earlier import") || !strings.Contains(out, "verify: passed") {
 		t.Errorf("a could-not-start result was kept (%d runs):\n%s", len(f.branchJobs()), out)
+	}
+}
+
+// A run that failed while the registry proxy answered it with upstream errors still flags the branch, and the report
+// and --json name the failed fetch apart from a test failure; the next import runs it again rather than keep it. A run
+// that passed despite such errors says nothing of them and is kept (D-181).
+func TestImportBundleVerifyFetchFailureRunsAgain(t *testing.T) {
+	host, _, bundle, _ := agentWork(t)
+	f := &fakeVerifier{exit: 1, fetchErrs: 3}
+	v := verification(t, f)
+	out := importWith(t, host, bundle, v)
+	if !strings.Contains(out, "VERIFY FAILED") || !strings.Contains(out, "dependency fetch failed (3 upstream errors)") {
+		t.Errorf("summary:\n%s", out)
+	}
+	stored, err := loadVerifyResults(v.Store)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored %v, %v", stored, err)
+	}
+	for _, r := range stored {
+		if d := verifyDoc(&r); d.State != "failed" || d.FetchErrors != 3 || !r.Flags() {
+			t.Errorf("--json verify = %+v", d)
+		}
+	}
+	f.exit, f.fetchErrs = 0, 0
+	out = importWith(t, host, bundle, v)
+	if len(f.branchJobs()) != 2 || strings.Contains(out, "kept from an earlier import") || !strings.Contains(out, "verify: passed") {
+		t.Errorf("a result whose fetches failed was kept (%d runs):\n%s", len(f.branchJobs()), out)
+	}
+
+	passed := VerifyResult{Commit: strings.Repeat("a", 40), Command: "x", Ran: true, FetchErrors: 2}
+	if passed.fetchLine() != "" || strings.Contains(passed.String(), "fetch") || !passed.reusable() {
+		t.Errorf("a passing run with fetch errors: %q, reusable %v", passed.String(), passed.reusable())
+	}
+	cns := VerifyResult{Commit: passed.Commit, Ran: true, NotStarted: true, Exit: 125, FetchErrors: 2}
+	if cns.fetchLine() != "" {
+		t.Errorf("a run that could not start names a fetch failure: %q", cns.String())
+	}
+	timedOut := VerifyResult{Commit: passed.Commit, Ran: true, TimedOut: true, Exit: 137, FetchErrors: 1}
+	if !strings.Contains(timedOut.String(), "dependency fetch failed (1 upstream errors)") || timedOut.reusable() {
+		t.Errorf("timed out with a failed fetch: %q, reusable %v", timedOut.String(), timedOut.reusable())
 	}
 }
 

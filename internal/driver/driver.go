@@ -5,6 +5,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
@@ -133,9 +134,15 @@ type Driver interface {
 	// clone of job.slug.
 	Export(ctx context.Context, idle workspace.Idle, job importer.ExportJob) error
 
+	// ExportLFS writes to w a tar of the Git LFS objects named by oids (sha256, lowercase hex) that slug's clone
+	// holds, each named aa/bb/<oid> as in .git/lfs/objects; objects it lacks are left out. emu import calls it after
+	// Export, with the workspace still idle, and checks each entry against the pointer that names it (D-185).
+	ExportLFS(ctx context.Context, slug repo.Slug, oids []string, w io.Writer) error
+
 	// Verify runs job's command (the repo's policy verify) against one imported commit inside this backend's
-	// boundary, with no network, and returns its result. It never runs anything on the host. A backend that cannot
-	// run it returns job.NotRun with the reason, so the owner sees the branch was not verified.
+	// boundary, with emu's read-only registry proxy as its only network (D-181), and returns its result. It never runs
+	// anything on the host. A backend that cannot run it returns job.NotRun with the reason, so the owner sees the
+	// branch was not verified.
 	Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult
 
 	// Status runs each job's status probe; one run per job, in order. An error means none could run and says why.

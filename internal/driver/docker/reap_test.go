@@ -234,7 +234,7 @@ func TestReapInstanceFilter(t *testing.T) {
 // An object without emu's own labels is never acted on: every listing is first gated on a label emu sets
 // (emu.deadline, emu.session), and the instance label only narrows what that gate lets through.
 func TestReapListingsGateOnEmuLabels(t *testing.T) {
-	for name, args := range map[string][]string{"sessions": sessionListArgs, "sidecars": memberListArgs, "networks": networkListArgs} {
+	for name, args := range map[string][]string{"sessions": sessionListArgs(), "sidecars": memberListArgs(), "networks": networkListArgs()} {
 		gated := false
 		for i, a := range args[:len(args)-1] {
 			if a == "--filter" && (args[i+1] == "label="+deadlineLabel || args[i+1] == "label="+sessionLabel) {

@@ -22,7 +22,7 @@ import (
 const (
 	policyUsage = `usage: emu policy init
        emu policy show [--json] [repo]
-       emu policy check HOST [--net llm|dev]
+       emu policy check HOST [--net llm|dev] [--repo PATH]
 
 The run defaults in ~/.config/emu/policy.toml. 'emu policy init' writes a starter file; 'emu policy show --help'
 describes the file.
@@ -34,11 +34,12 @@ describes the file.
 
 Print the settings emu run applies to repo when no flag overrides them, each with its source: default, policy (the
 global keys) or policy [repo] (the repo's table; for a linked worktree with no table of its own, its main repo's,
-named in a comment line), then the extra allowlist hosts.
+named in a comment line), then the global extra allowlist hosts. The repo's own allow_llm and allow_dev are settings
+with source policy [repo].
 
 --json prints {"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [host...],
-"allow_llm": [host...], "worktree_of"}: the same settings and sources, the lists empty when unset (global only, so no
-source); worktree_of, only for a linked worktree using its main repo's table, is that repo.
+"allow_llm": [host...], "worktree_of"}: the same settings and sources, the lists the global ones, empty when unset (so
+no source); worktree_of, only for a linked worktree using its main repo's table, is that repo.
 
 ~/.config/emu/policy.toml ($EMU_CONFIG/policy.toml); emu never reads policy from a repo:
 
@@ -53,8 +54,8 @@ source); worktree_of, only for a linked worktree using its main repo's table, is
   max_home = "1g"         # macOS VM route: warn at session end when the stored HOME is larger; "0" is off
   home_exclude = [".npm/_cacache"]   # macOS VM route: HOME directories left out of the stored home.tar (always Pictures/Photos Library.photoslibrary too); global or [repo]; default none
   tool = "claude"         # lets 'emu run' omit the tool; no default
-  allow_dev = ["deb.debian.org"]   # extra hosts for dev (and the macOS route); global only
-  allow_llm = []              # extra hosts for llm, which dev inherits; global only
+  allow_dev = ["deb.debian.org"]   # extra hosts for dev (and the macOS route); global, or [repo] for that repo alone
+  allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
   vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
@@ -90,6 +91,7 @@ source); worktree_of, only for a linked worktree using its main repo's table, is
   [repo."/abs/path/to/repo"]
   tool = "codex"
   timeout = "2h"
+  allow_dev = ["repo.maven.apache.org"]   # this repo's container dev sessions alone; no reload (the macOS VM route refuses)
   include = ["vendor"]                 # copied into the workspace at every emu run, like --include; a flag adds
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
@@ -102,7 +104,7 @@ source); worktree_of, only for a linked worktree using its main repo's table, is
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
-  verify = "just check-repo"           # emu import runs it on each imported branch, network-less (docker route)
+  verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   commit_hook = "just lint"            # git's pre-commit hook in the session (both routes); advice, not a gate
   commit_msg_hook = 'check-msg "$1"'   # git's commit-msg hook in the session; $1 is the message file
@@ -135,6 +137,11 @@ siblings (repo-only) lists directories relative to the repo root that resolve ou
 into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
 sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.
 issues_repo is owner/name and may differ from the code's repo; emu never derives it from the repo.
+allow_dev and allow_llm in a [repo] table reach that repo's container sessions alone (allow_llm on both profiles,
+allow_dev on dev): each session gets an allow rule for its own subnet when it starts, applied with squid -k
+reconfigure, so no emu reload is needed. A registry host the read-only registry proxy serves (registry.npmjs.org,
+pypi.org, crates.io and their file hosts) is refused there. The macOS VM route does not support them yet and refuses
+a session that would get them.
 allow_public_tracker (repo-only, default false): emu run warns whenever a public issues_repo's text is staged outside
 --net llm, and refuses when the run is --yolo or has no terminal to ask (a schedule); this key lets those through.
 gh_host (global only) pins the host's gh to one GitHub host; emu always sets GH_HOST, whatever the shell has.
@@ -143,11 +150,12 @@ NAME; the repo's container sessions run it instead of the base image, and refuse
 publish ports (1-65535) are each published at the same port of the session's own loopback address; --publish adds
 to them.
 verify is one command line (no newline or control characters) that emu import runs with bash -c against a checkout of
-each imported branch, in a fresh container from the repo's session image with no
-network, no HOME or workspace of the session's and no provider keys, as the agent user, capped at the repo's cpus and
-mem, 2048 processes and 30 minutes. A failure, a timeout or a run that could not start flags the branch in the import
-summary and emu review; it never blocks the import. The container route only; the macOS VM route reports it as not
-run. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
+each imported branch, in a fresh container from the repo's session image whose only network reaches emu's read-only
+registry proxy, with no HOME or workspace of the session's and no provider keys, as the agent user, capped at the
+repo's cpus and mem, 2048 processes and 30 minutes. On the macOS VM route it runs in a throwaway clone of the newest
+golden, in a VM slot of its own (no free slot: not run, never waited for), reaching the registry proxy alone; its 30
+minutes start once the VM is up. A failure, a timeout or a run that could not start flags the branch in the import
+summary and emu review; it never blocks the import. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
 it on a clean clone of HEAD as feedback. Only import's run counts.
 verify_report (repo-only, needs verify) is FORMAT:PATH: the test report the verify command writes, PATH relative to
 the checkout and inside it. The one format is junit (JUnit XML); other formats can be added. With it, emu import

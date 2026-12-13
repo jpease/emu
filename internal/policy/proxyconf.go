@@ -19,7 +19,8 @@ func loadProxyInputs(c *config.Config) (proxy.ProxyInputs, error) {
 	if in.Pools, err = proxy.PoolsFromEnv(); err != nil {
 		return in, err
 	}
-	// allow_dev widens the dev profile (and so the macOS route); allow_llm reaches every session of both profiles.
+	// allow_dev widens the dev profile (and so the macOS route); allow_llm reaches every session of both profiles. A
+	// repo table's hosts are not rendered here: they reach that repo's container sessions alone (proxy.StartSessionHosts).
 	p, err := LoadPolicy(c.ConfigDir)
 	if err != nil {
 		return in, err
@@ -34,14 +35,15 @@ func loadProxyInputs(c *config.Config) (proxy.ProxyInputs, error) {
 
 // RenderProxyConfig writes the proxy's squid.conf and allowlists under StateDir/proxy and points compose.yaml
 // at them. Files are rewritten in place: they are bind-mounted individually, and a replaced file would leave
-// the running proxy on the old inode.
+// the running proxy on the old inode. The sessions directory, which squid.conf includes, is created when missing and
+// otherwise left alone: it holds the live sessions' rules (D-182).
 func RenderProxyConfig(c *config.Config) error {
 	files, err := renderFiles(c)
 	if err != nil {
 		return err
 	}
 	dir := proxy.ProxyDir(c)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := proxy.EnsureSessionsConf(dir); err != nil {
 		return err
 	}
 	for name, content := range files {

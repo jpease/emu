@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -38,13 +39,15 @@ func TestRenderSquidConfGoProxy(t *testing.T) {
 		t.Error("goproxy_hosts is allowed beyond the goproxy listener")
 	}
 	if got := goproxyList(); got != "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\n"+
-		"proxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\n" {
+		"proxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\n"+
+		"repo.hex.pm\nstatic.rust-lang.org\n" {
 		t.Errorf("allow-goproxy.txt = %q", got)
 	}
 }
 
 // The Go module and registry hosts left the dev list: sessions reach them through the proxy only, and the zip host,
-// which takes uploads, was never on it (#237, #243).
+// which takes uploads, was never on it (#237, #243). Hex's repository and rustup's dist server stay on it: the proxy
+// serves them for verify runs, and sessions still reach them directly (D-181).
 func TestAllowDevHasNoGoHosts(t *testing.T) {
 	b, err := os.ReadFile("../../proxy/allow-dev.txt")
 	if err != nil {
@@ -52,8 +55,8 @@ func TestAllowDevHasNoGoHosts(t *testing.T) {
 	}
 	set := baseEntries(string(b))
 	for _, h := range goproxy.Hosts() {
-		if covered(set, Host(h)) {
-			t.Errorf("allow-dev.txt allows %s", h)
+		if direct := h == goproxy.HexHost || h == goproxy.RustupHost; direct != covered(set, Host(h)) {
+			t.Errorf("allow-dev.txt allows %s: %v, want %v", h, !direct, direct)
 		}
 	}
 }
@@ -85,10 +88,45 @@ func TestGoProxySubnet(t *testing.T) {
 		"HTTPS_PROXY: http://emu-proxy-goproxy:" + strconv.Itoa(SquidPortGoProxy),
 		`"127.0.0.1:${` + ProxyPortGoProxyEnv + ":-" + strconv.Itoa(PortsAt(DefaultPortBase).GoProxy()) + "}:" + strconv.Itoa(goproxy.Port) + `"`,
 		"${" + GoProxyImageEnv + ":-", "${" + goProxyCacheEnv + ":-", "${" + goProxyUserEnv + ":-",
-		"container_name: " + GoProxyContainer, "\n  " + goProxyService + ":\n", "pull_policy: never",
+		"container_name: ${" + objectPrefixEnv + ":-emu-}goproxy", "\n  " + goProxyService + ":\n", "pull_policy: never",
 	} {
 		if !strings.Contains(string(compose), want) {
 			t.Errorf("compose.yaml lacks %q", want)
+		}
+	}
+}
+
+// The verify runs' networks come from a slice of the dev pool that no session network, key forwarder network or the
+// Go module proxy's own network can overlap, and that no listener's source ACL names, so a verify run's address is
+// never taken for a session's (D-181).
+func TestVerifyPool(t *testing.T) {
+	if len(classes) > verifySlice {
+		t.Fatalf("%d classes reach the verify slice %d", len(classes), verifySlice)
+	}
+	for _, pools := range []string{"", "10.1.0.0/16 10.2.0.0/16", "192.168.10.0/24 192.168.11.0/24"} {
+		llm, dev, _ := strings.Cut(pools, " ")
+		ps, err := ParsePools(llm, dev, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := ps.Verify()
+		if !ps.Dev.prefix.Contains(v.prefix.Addr()) || v.prefix.Bits() != ps.Dev.prefix.Bits()+sliceBits {
+			t.Errorf("verify pool %s is not a slice of the dev pool %s", v, ps.Dev)
+		}
+		taken := []netip.Prefix{ps.GoProxy(), ps.Keys(NetDev).prefix, ps.Keys(NetLLM).prefix}
+		for _, p := range []NetProfile{NetLLM, NetDev} {
+			for _, c := range classes {
+				taken = append(taken, ps.Session(p, c).prefix)
+			}
+		}
+		for _, p := range taken {
+			if v.prefix.Overlaps(p) {
+				t.Errorf("verify pool %s overlaps %s", v, p)
+			}
+		}
+		conf := squidSourceLines(ps, true, true)
+		if strings.Contains(conf, v.String()) || strings.Contains(conf, v.Slot(0).String()) {
+			t.Errorf("a source ACL names the verify pool %s:\n%s", v, conf)
 		}
 	}
 }

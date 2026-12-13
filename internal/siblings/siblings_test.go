@@ -15,12 +15,15 @@ func TestParseName(t *testing.T) {
 		{"../x/", "../x"},
 		{"../a/../b", "../b"},
 		{"./../x", "../x"},
+		{"../tools", "../tools"},
+		{"../../repo", "../../repo"}, // two levels up is not in the workspace
 	} {
 		if got, err := ParseName(tc.in); err != nil || got != tc.want {
 			t.Errorf("ParseName(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
-	for _, in := range []string{"", "/abs/scripts", "scripts", "./scripts", "..", "../", "a/../b", "../*", "../a\nb", "../a?", "..\\x"} {
+	for _, in := range []string{"", "/abs/scripts", "scripts", "./scripts", "..", "../", "a/../b", "../*", "../a\nb", "../a?", "..\\x",
+		"../repo", "../.emu-verify-repo", "../.emu-verify-home", "../.emu-verify.lock", "../.seed", "../.context", "../.context.AbC", "../emu-verify.bundle", "../REPO", "../x/../repo"} {
 		if got, err := ParseName(in); err == nil {
 			t.Errorf("ParseName(%q) = %q, want an error", in, got)
 		}

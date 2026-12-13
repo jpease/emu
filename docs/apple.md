@@ -118,6 +118,67 @@ How the list is used:
 
 After changing `vm_runtimes`, run `emu vm golden provision` to publish a golden with them.
 
+### Tools for an XcodeGen app repo
+
+The golden's tools come from the global `[[vm_tools]]` tables in the policy file. An app repo that generates its Xcode
+project with XcodeGen and lints it needs these. This example pins them for an Apple Silicon host, with a watchOS target:
+
+```toml
+vm_runtimes = ["27.2", "watchOS 27.2"]   # the watch app's build and test destinations need the watchOS runtime
+
+[[vm_tools]]                  # XcodeGen generates the .xcodeproj from project.yml
+name = "xcodegen"
+version = "2.49.0"
+url = "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip"
+sha256 = "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+bin = ["xcodegen/bin/xcodegen"]
+
+[[vm_tools]]
+name = "swiftlint"
+version = "0.65.1"
+url = "https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip"
+sha256 = "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+bin = ["swiftlint"]
+
+[[vm_tools]]                  # unused-code report; runs on the generated project
+name = "periphery"
+version = "3.8.0"
+url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
+sha256 = "07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
+bin = ["periphery"]
+check = ["version"]           # periphery prints its version with the version subcommand
+
+[[vm_tools]]                  # a bare executable: bin names its one command
+name = "yq"
+version = "4.54.3"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64"
+sha256 = "a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+bin = ["yq"]
+
+[[vm_tools]]
+name = "just"
+version = "1.59.0"
+url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-aarch64-apple-darwin.tar.gz"
+sha256 = "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d"
+bin = ["just"]
+
+[[vm_tools]]                  # a standalone CPython; the guest's python3 for the pip entry below
+name = "python"
+version = "3.15.2"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2%2B20261201-aarch64-apple-darwin-install_only.tar.gz"
+sha256 = "f29fe3f13c4f939806e1c28bf3da86068b91c93f5dc9c27811cda8371d43f354"
+bin = ["python/bin/python3"]
+
+[[vm_tools]]                  # pip: an exact version from PyPI, no install script
+name = "semgrep"
+version = "1.188.0"
+kind = "pip"
+bin = ["semgrep"]
+```
+
+Each entry's `check` defaults to `["--version"]`; the golden's manifest records the version each one reports. Pins are
+exact, so to bump one, edit its table and run `emu vm golden provision` again to publish a golden with the new tools.
+
 ### Free-space floor
 
 `emu vm golden create` and `emu vm golden provision` refuse to start unless `vm_dir`'s volume has 10 GiB (the
@@ -130,14 +191,32 @@ throwaway clone. Below the floor, `emu-vm` stops the VM and provision deletes it
 
 ### Leftover scratch bundles
 
-A provision or `emu vm doctor` that is killed outright (`SIGKILL`, a reboot) leaves its scratch bundle behind:
-`vm_dir/provision-PID.bundle` or `vm_dir/doctor-PID.bundle`. A provision's bundle grows toward the size of a golden.
+A provision, `emu vm doctor` or verify run that is killed outright (`SIGKILL`, a reboot) leaves its scratch bundle
+behind: `vm_dir/provision-PID.bundle`, `vm_dir/doctor-PID.bundle` or `vm_dir/verify-PID.bundle`. A provision's bundle
+grows toward the size of a golden.
 
 - `emu vm golden ls` lists these bundles last. It marks one `stray` once the process named in the bundle's name is
   gone and its VM's lock is free.
 - `emu ls` names their paths among the VM route's other storage.
-- The next `emu vm golden provision` or `emu vm doctor` deletes every stray bundle before it starts. A bundle whose
-  process runs, or whose VM still holds its lock, stays.
+- `emu reap` deletes every stray bundle, and so do the next `emu vm golden provision` and `emu vm doctor` before they
+  start. A bundle whose process runs, or whose VM still holds its lock, stays.
+
+### Verify runs
+
+A repo's `verify` command runs on this route too (see
+[Verifying imported branches](reference.md#verifying-imported-branches)). `emu import` and `emu verify` boot a fresh
+clone of the newest golden for each run, `vm_dir/verify-PID.bundle`, run the command there as `agent`, and stop and
+delete the clone when it ends, however it ends.
+
+- The run takes a VM slot. With both slots in use it is not run and says so, naming the holders; `emu import` never
+  waits for one. It counts against `machine_cap` while it runs.
+- Its tunnel forwards only the guest's `127.0.0.1:3131`, to emu's registry proxy (see [Egress](#egress)).
+- The command has 30 minutes from its start. The boot before it has its own limit of 15 minutes.
+- The base commit's run boots its own clone, once per base commit; its result is cached as on the container route.
+- `xcodebuild` writes an `.xcresult` bundle, and `verify_report` reads JUnit only. Have the command convert it (see
+  [Comparing with the base's report](reference.md#comparing-with-the-bases-report)).
+- SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach. Vendor them, or keep
+  them in the checkout with `include`.
 
 ### Ports
 
@@ -147,7 +226,7 @@ The proxy listens on these local ports:
 - `127.0.0.1:3130`: the `keys` listener. The host key forwarder sends its traffic out through it
   (see [Customising the allowlist](reference.md#customising-the-allowlist)).
 - `127.0.0.1:3150`: emu's Go module proxy. A `dev` session's tunnel forwards the guest's `127.0.0.1:3131` to it, as
-  its `GOPROXY`.
+  its `GOPROXY`. A verify run's tunnel forwards that port and nothing else.
 
 If those ports clash with something on your Mac, set `EMU_PORT_BASE=N` in `emu`'s environment. It moves them all by
 N-3128.
@@ -160,7 +239,7 @@ N-3128.
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace) and below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions and verify runs alike. A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. A verify run is not run. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 The first three layers are described below.
@@ -216,12 +295,21 @@ by `/etc/emu/admin-password-kept`: a base image whose password `admin-setup.sh` 
 The session's only way out is an `ssh -R` tunnel to the proxy listener of its `--net` profile. On `dev`, it also
 has a tunnel to the Go module proxy.
 
+Every VM session of one profile and class shares that listener, so the proxy cannot give hosts to one session only.
+Repo hosts are not supported on this route yet; a follow-up issue will cover it.
+A session that would get its repo's own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo))
+is refused when its session is planned, before the clone boots, naming the hosts and `emu run --force-linux` (D-182).
+
+A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
+guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct
+connection, host ssh, DNS and proxy port, and an answering registry proxy.
+
 When `emu vm golden provision`'s guest installs npm or pip packages, it gets the same kind of tunnel, opened once the
 guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shell session and to emu's registry proxy,
 through which its npm and pip reach npm and PyPI.
 
 The vm-pf anchor blocks every other packet from the VMs' subnet, the host's own services included. It is loaded only
-while an emu VM runs (sessions, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
+while an emu VM runs (sessions, verify runs, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
 
 The anchor does not see traffic between two guests, which crosses the bridge at layer 2. Each guest's own pf filter
 covers that:

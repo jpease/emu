@@ -138,13 +138,16 @@ func floorStops(cs []sessionContainer, now time.Time, free sys.Size, measureErr 
 	return r
 }
 
-// sessionListArgs lists the running containers that carry emu's deadline label. Every reap listing is gated on a label
-// emu sets, so an object that is not emu's never reaches the instance filter, which only narrows emu's own objects.
-var sessionListArgs = []string{"ps", "--filter", "label=" + deadlineLabel, "--format", psSessionFormat}
+// sessionListArgs lists the running containers of this emu instance that carry emu's deadline label. Every reap
+// listing is gated on a label emu sets, so an object that is not emu's never reaches the instance filter, which only
+// narrows emu's own objects.
+func sessionListArgs() []string {
+	return listArgs(psSessionFormat, "ps", "--filter", "label="+deadlineLabel)
+}
 
 // runningSessions lists the containers carrying a deadline that instance may act on (its own, or none). A line that does not parse is an error; the rest are returned.
 func runningSessions(instance string) ([]sessionContainer, []error) {
-	out, err := dockercli.Docker(sessionListArgs...).Output()
+	out, err := dockercli.Docker(sessionListArgs()...).Output()
 	if err != nil {
 		return nil, []error{sys.Errorf("docker ps: %v", err)}
 	}

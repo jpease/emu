@@ -9,16 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // A session of a repo whose policy selects the shell-prompt extension lists the extension's Windows target in a new
 // HOME: only a session's entrypoint seeds rustup state, and it links the image's toolchain, not the base image's.
-// It builds nothing: it is skipped unless `emu build shell-prompt` has produced emu-shell-prompt:latest.
+// It builds nothing: it is skipped unless `emu build shell-prompt`, run as the tests' instance (TestMain), has produced
+// the extension's image.
 func TestShellPromptSessionListsWindowsTarget(t *testing.T) {
 	needDocker(t)
-	out, err := exec.Command("docker", "image", "inspect", "--format", `{{index .Config.Labels "emu.image"}}`, "emu-shell-prompt:latest").Output()
+	tag := imageext.Name("shell-prompt").Tag()
+	out, err := exec.Command("docker", "image", "inspect", "--format", `{{index .Config.Labels "emu.image"}}`, tag).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "shell-prompt" {
-		t.Skip("emu-shell-prompt:latest is not built (emu build shell-prompt)")
+		t.Skipf("%s is not built (EMU_INSTANCE=%s with the tests' ports and pools: emu build shell-prompt)", tag, testinstance.Name)
 	}
 	repo := newRepo(t, "Cargo.toml")
 	cfg := t.TempDir()
@@ -32,7 +37,7 @@ func TestShellPromptSessionListsWindowsTarget(t *testing.T) {
 	if r.rc != 0 {
 		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
 	}
-	if !strings.Contains(r.out, "image=emu-shell-prompt:latest") {
+	if !strings.Contains(r.out, "image="+tag) {
 		t.Errorf("session did not start from the extension image\n%s", r.out)
 	}
 	if !strings.Contains(r.out, "x86_64-pc-windows-gnu") {

@@ -1,5 +1,8 @@
 name: emu
 
+# A named emu instance (EMU_INSTANCE=NAME) runs this stack as compose project emu-NAME (emu sets COMPOSE_PROJECT_NAME)
+# with every container, network and volume name starting emu-NAME- instead of emu- (EMU_OBJECT_PREFIX).
+
 # Shared egress proxy. Agent containers are started by bin/emu run (not by compose), each on its own internal
 # network that emu run creates and joins this proxy to, so their only route out is this proxy. emu renders the
 # mounted files (pool ACLs, user allowlist extras) into EMU_PROXY_DIR before starting the proxy. Beside it runs emu's
@@ -7,7 +10,7 @@ name: emu
 services:
   proxy:
     image: ubuntu/squid:6.6-24.04_edge@sha256:d9c34c5ab74c6dd41cf1070d9b4221aac072e67e983527ca2d41512958f77506
-    container_name: emu-proxy
+    container_name: ${EMU_OBJECT_PREFIX:-emu-}proxy
     restart: unless-stopped
     labels:
       # The digest of the rendered files: emu run compares it with the running proxy's, since Squid reads its lists
@@ -39,6 +42,9 @@ services:
       - ${EMU_PROXY_DIR:-./proxy}/allow-mcp.txt:/etc/squid/allow-mcp.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-dev.txt:/etc/squid/allow-dev.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-swift.txt:/etc/squid/allow-swift.txt:ro
+      # The per-session hosts (D-182): a directory, as emu adds and removes a list per session and applies them with
+      # squid -k reconfigure while the proxy runs.
+      - ${EMU_PROXY_DIR:-./proxy}/sessions:/etc/squid/sessions:ro
       - proxy-log:/var/log/squid
     mem_limit: 256m
     cpus: 0.5
@@ -59,7 +65,7 @@ services:
   goproxy:
     image: ${EMU_GOPROXY_IMAGE:-emu-goproxy}
     pull_policy: never
-    container_name: emu-goproxy
+    container_name: ${EMU_OBJECT_PREFIX:-emu-}goproxy
     restart: unless-stopped
     user: "${EMU_GOPROXY_USER:-65532:65532}"
     environment:
@@ -87,9 +93,9 @@ services:
 
 networks:
   egress:
-    name: emu-egress
+    name: ${EMU_OBJECT_PREFIX:-emu-}egress
   goproxy:
-    name: emu-goproxy-net
+    name: ${EMU_OBJECT_PREFIX:-emu-}goproxy-net
     internal: true
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
@@ -100,4 +106,4 @@ networks:
 
 volumes:
   proxy-log:
-    name: emu-proxy-log
+    name: ${EMU_OBJECT_PREFIX:-emu-}proxy-log

@@ -19,12 +19,12 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// optionsBeforeImage are the `docker run` options of args, up to its image.
-func optionsBeforeImage(t *testing.T, args []string, image string) []string {
+// optionsBeforeImage are the `docker run` options of args, up to its image, which the tests name "img".
+func optionsBeforeImage(t *testing.T, args []string) []string {
 	t.Helper()
-	at := slices.Index(args, image)
+	at := slices.Index(args, "img")
 	if at < 0 {
-		t.Fatalf("image %q not in %q", image, args)
+		t.Fatalf("image img not in %q", args)
 	}
 	return args[:at]
 }
@@ -88,7 +88,7 @@ func TestVerifyArgsMatchSessionInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessOpts := optionsBeforeImage(t, sess.args, "img")
+	sessOpts := optionsBeforeImage(t, sess.args)
 
 	// Verify's, from the job the importer makes from the same policy.
 	job := importer.VerifyJob{Repo: host, Slug: slug, Ref: "refs/heads/main", Branch: "main", Commit: strings.Repeat("c", 40), Command: "just check",
@@ -99,8 +99,8 @@ func TestVerifyArgsMatchSessionInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	ver := verifyArgs(job, "emu-verify-x", "img", Deadline(1795000000), mounts)
-	verOpts := optionsBeforeImage(t, ver, "img")
+	ver := verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), "", mounts)
+	verOpts := optionsBeforeImage(t, ver)
 
 	if !hasPair(sessOpts, "--shm-size", "2048m") || !hasPair(verOpts, "--shm-size", "2048m") {
 		t.Errorf("shm: session %q, verify %q", sessOpts, verOpts)

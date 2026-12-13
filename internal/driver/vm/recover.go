@@ -229,9 +229,10 @@ func (d *Driver) removeUnstarted(clones []string) error {
 }
 
 // Reap is emu reap's part for VMs (design 4.7). It never stops a VM: emu-vm stops its own when emu run dies. It
-// deletes stopped clones whose export the store recorded (emu run killed between export and delete) and stopped
-// clones that never got their workspace (see reapUnstarted), and unloads the vm-pf rules when no emu VM holds a
-// slot and no session is loading them.
+// deletes stopped clones whose export the store recorded (emu run killed between export and delete), stopped
+// clones that never got their workspace (see reapUnstarted) and stray scratch bundles (sweepScratch: a killed verify
+// run's, provision's or doctor's clone), and unloads the vm-pf rules when no emu VM holds a slot and no session is
+// loading them.
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
 	if err != nil || vmDir == "" {
@@ -257,6 +258,9 @@ func (d *Driver) Reap(ctx context.Context) error {
 	}
 	if err := d.reapUnstarted(unstarted); err != nil {
 		return err
+	}
+	if exists(vmDir) {
+		images{dir: vmDir}.sweepScratch(pidAlive, lockHeld)
 	}
 	return d.reapPF(ctx)
 }

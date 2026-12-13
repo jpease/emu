@@ -8,6 +8,7 @@ import (
 	"time"
 
 	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -34,7 +35,7 @@ func diskProbe(ctx context.Context, image string, traced bool) sys.DiskProbe {
 	return sys.DiskProbe{Where: "Docker's disk", Free: func() (sys.Size, error) {
 		return probeWithFallback(
 			func() (string, error) {
-				return dockerOutputWithin(ctx, traced, diskExecTimeout, "exec", "emu-proxy", "df", "-Pk", "/var/log/squid")
+				return dockerOutputWithin(ctx, traced, diskExecTimeout, "exec", proxy.ProxyContainer(), "df", "-Pk", "/var/log/squid")
 			},
 			func() (string, error) {
 				if err := markReapable(); err != nil {
@@ -44,7 +45,7 @@ func diskProbe(ctx context.Context, image string, traced bool) sys.DiskProbe {
 				if traced {
 					hctx, span = sys.StartSpan(ctx, spanDiskHelper)
 				}
-				args := append(helperArgs("-v", "emu-proxy-log:/log:ro"), image, "df", "-Pk", "/log")
+				args := append(helperArgs("-v", proxy.LogVolume()+":/log:ro"), image, "df", "-Pk", "/log")
 				out, err := dockerOutputWithin(hctx, traced, diskHelperTimeout, args...)
 				span.End(err)
 				return out, err

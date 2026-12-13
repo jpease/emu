@@ -18,13 +18,13 @@ import (
 	"github.com/jpease/emu/internal/wsscript"
 )
 
-// The macOS VM route says, through its driver, that it did not run the verify command, and runs nothing; the docker
-// driver runs it (its own package tests how).
-func TestVerifyNotRunOnMacOSVM(t *testing.T) {
+// The macOS VM route runs the verify command in a clone of its golden (its own package tests how); on a host where
+// the route is not set up, its driver says the command was not run, why, and which command to try, and runs nothing.
+func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
 	job := importer.VerifyJob{Commit: strings.Repeat("a", 40), Command: "just check-repo"}
-	r := (&vm.Driver{}).Verify(context.Background(), job)
+	r := vm.New(&config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}).Verify(context.Background(), job)
 	if r.Ran || r.Flags() || r.Commit != job.Commit || r.Command != job.Command ||
-		!strings.Contains(r.Reason, "the macOS VM route does not run it (container route only)") {
+		!strings.Contains(r.Reason, "the macOS VM route is not set up") || !strings.Contains(r.Reason, "try: emu vm doctor") {
 		t.Errorf("%+v", r)
 	}
 }

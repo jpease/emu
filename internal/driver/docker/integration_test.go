@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,13 +21,29 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // TestMain points EMU_CONFIG at an empty scratch directory for the whole package, so the emu the tests start reads no
 // policy.toml and no provider keys from the machine's own config directory. A host policy with `mem = "16g"` gives
 // the session 16 GiB where TestContainerHardening expects the 6 GiB default, and a host env file would put real
 // keys into sessions. A test that needs a policy or keys sets its own EMU_CONFIG.
+//
+// It also makes the package an emu instance of its own (testinstance.Enter: EMU_INSTANCE, ports, pools, state and temp
+// directories), so the tests leave the machine's own emu alone, and stops that instance's proxy when they end. The
+// package's unit tests, which expect the default instance, are left to `go test ./...` (testinstance.OnlyIntegrationTests).
 func TestMain(m *testing.M) {
+	_, file, _, _ := runtime.Caller(0)
+	filtered, err := testinstance.OnlyIntegrationTests(filepath.Dir(file))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	leave, err := testinstance.Enter()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	cfg, err := os.MkdirTemp("", "emu-it-config-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -38,18 +53,47 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if missing := missingInstanceImage(); missing != "" {
+		fmt.Fprintln(os.Stderr, missing)
+		_ = os.RemoveAll(cfg)
+		leave()
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(cfg)
 	if code == 0 {
-		recordVerified()
+		recordVerified(filtered)
 	}
+	stopInstanceProxy()
+	leave()
 	os.Exit(code)
 }
 
-// recordVerified writes the Docker version and asset digest to $EMU_STATE/verified.json after a full passing run, which
-// is what emu run compares the engine's version with. A filtered run (-run) or a missing engine records nothing.
-func recordVerified() {
-	if f := flag.Lookup("test.run"); (f != nil && f.Value.String() != "") || testing.Short() {
+// missingInstanceImage is why the tests cannot run: the instance's image is not built, naming the command that builds
+// it; "" when it is, or when Docker does not answer (each test then skips on its own).
+func missingInstanceImage() string {
+	if exec.Command("docker", "info").Run() != nil || exec.Command("docker", "image", "inspect", testinstance.Image).Run() == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s is not built; build the tests' instance's images from the checkout's root first:\n  %s",
+		testinstance.Image, testinstance.BuildCommand())
+}
+
+// stopInstanceProxy runs `emu down` for the tests' instance, whose proxy and Go module proxy the tests' sessions
+// started; nothing when bin/emu is missing.
+func stopInstanceProxy() {
+	_, file, _, _ := runtime.Caller(0)
+	cmd := exec.Command(filepath.Join(filepath.Dir(file), "..", "..", "..", "bin", "emu"), "down")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	_ = cmd.Run()
+}
+
+// recordVerified writes the Docker version and asset digest to verified.json in the default instance's state
+// directory (as emu resolves it with EMU_INSTANCE and EMU_STATE unset) after a full passing run: the default instance's
+// emu run compares the engine's version with it. It is the only file a test run writes outside its own instance. A
+// filtered run (-run) or a missing engine records nothing.
+func recordVerified(filtered bool) {
+	if filtered || testing.Short() {
 		return
 	}
 	v, err := serverVersion(context.Background())
@@ -61,7 +105,12 @@ func recordVerified() {
 		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
 		return
 	}
-	state := config.EnvOr("EMU_STATE", filepath.Join(os.Getenv("HOME"), ".local", "state", "emu"))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
+		return
+	}
+	state := config.EmuEnv(home, func(string) string { return "" })["EMU_STATE"]
 	if err := WriteVerified(state, Verified{DockerVersion: v, Assets: sum}); err != nil {
 		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
 	}

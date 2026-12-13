@@ -19,7 +19,8 @@ const (
 // (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
 // paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
 // refs/remotes/origin/<base> and copies the include paths from the working copy over it, as VerifyScript does at
-// import. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
+// import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's own store (lfs.storage,
+// D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
 // under the session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming
 // the holder's pid) allows one run at a time. Its status is the command's; 2 is a usage error and 125 means it could
 // not start the command (no staged command, not in a repo, another run holds the lock, a step of the clone failed).
@@ -30,7 +31,7 @@ set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 say() { echo "emu-verify: $*" >&2; }
 nostart() { say "could not start the verify command: $*"; exit 125; }
-differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with no network, so a pass here that uses the network fails at import"
+differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with emu's registry proxy as its only network, so a pass here that needs anything else (GitHub, a git dependency, a download) fails at import"
 case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
 if [ $# -ne 0 ]; then
   say "takes no arguments: it runs the host policy's verify command, which nothing in the session can change"
@@ -68,6 +69,11 @@ if [ -f "$dir/verify-base" ]; then
   else
     say "note: $top has no origin/$base, which emu import's run has from the host"
   fi
+fi
+if command -v git-lfs >/dev/null 2>&1 && git -C "$top" config --get filter.lfs.process >/dev/null 2>&1; then
+  lfsdir=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/lfs || nostart "cannot find the Git LFS store of $top"
+  { git config lfs.storage "$lfsdir" && git config lfs.url ` + LFSOffURL + ` && git config lfs.locksverify false &&
+    git lfs install --local --skip-repo --skip-smudge >/dev/null; } || nostart "cannot set up Git LFS in $clone"
 fi
 if [ -n "$branch" ]; then
   git checkout -q -B "$branch" "$head" || nostart "cannot check out $head"

@@ -113,10 +113,11 @@ func TestManualVerifyRefusals(t *testing.T) {
 			t.Errorf("err = %v (jobs %d)", err, len(f.jobs))
 		}
 	})
-	t.Run("macOS VM route", func(t *testing.T) {
-		v := verification(t, &fakeVerifier{notRun: "the macOS VM route does not run it (container route only)"})
+	t.Run("no macOS VM slot", func(t *testing.T) {
+		v := verification(t, &fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use (a session, pid 1; b session, pid 2); a verify run does not wait for one\n  try: emu verify"})
 		err := VerifyManual(host, slug, nil, nil, ".", v)
-		if err == nil || !strings.Contains(err.Error(), "verify not run: the macOS VM route does not run it") {
+		var r sys.Refusal
+		if !errors.As(err, &r) || r.Try != "emu verify" || !strings.Contains(r.What, "verify not run: no VM slot") || !strings.Contains(r.What, "a session, pid 1") {
 			t.Errorf("err = %v", err)
 		}
 		if _, statErr := loadVerifyResults(v.Store); statErr != nil {

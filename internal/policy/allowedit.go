@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -27,6 +29,46 @@ func AllowKey(n proxy.NetProfile) string {
 // of the file, where keys are global) or the file when needed. Everything else in the file, comments included, stays
 // byte for byte; the result is parsed before it replaces the file.
 func AddAllowHost(dir, key string, h proxy.Host) error {
+	return editPolicy(dir, func(text string) (string, error) { return insertAllowHost(text, key, h) }, nil)
+}
+
+// AddRepoAllowHost appends h to the allow_dev / allow_llm array of the [repo] table that applies to root, the repo's
+// resolved root (its own table, or its main worktree's), creating the key at the top of the table, or the table
+// [repo."<root>"] at the end of the file, when needed (D-182). It returns the table's path as the file writes it. Like
+// AddAllowHost it keeps the rest of the file byte for byte, and the result must parse and hold h in that table before
+// it replaces the file.
+func AddRepoAllowHost(dir, root, key string, h proxy.Host) (table string, err error) {
+	p, err := LoadPolicy(dir)
+	if err != nil {
+		return "", err
+	}
+	resolved, exists := p.RepoTable(root)
+	err = editPolicy(dir, func(text string) (string, error) {
+		table = filepath.Clean(root)
+		if exists {
+			var err error
+			if table, err = repoTableKey(text, resolved); err != nil {
+				return "", err
+			}
+		}
+		return insertRepoAllowHost(text, table, exists, key, h)
+	}, func(np *Policy) error {
+		t := np.repos[filepath.Clean(table)]
+		hs := t.allowDev
+		if key == AllowKey(proxy.NetLLM) {
+			hs = t.allowLLM
+		}
+		if !slices.Contains(hs, h) {
+			return fmt.Errorf("the edit did not reach the %s of [repo.%q]; add %q there by hand", key, table, string(h))
+		}
+		return nil
+	})
+	return table, err
+}
+
+// editPolicy replaces <dir>/policy.toml with edit's result, which must parse and pass check (when not nil). A missing
+// file is edited as empty text, and created.
+func editPolicy(dir string, edit func(text string) (string, error), check func(*Policy) error) error {
 	path := filepath.Join(dir, PolicyFile)
 	// A symlinked policy.toml (dotfiles repo, home-manager) is edited in place at its target: renaming a temp file
 	// onto the link would replace the link itself.
@@ -46,12 +88,18 @@ func AddAllowHost(dir, key string, h proxy.Host) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	text, err := insertAllowHost(string(b), key, h)
+	text, err := edit(string(b))
 	if err != nil {
 		return sys.Errorf("%s: %v", path, err)
 	}
-	if _, err := ParsePolicy(path, text); err != nil {
+	np, err := ParsePolicy(path, text)
+	if err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(np); err != nil {
+			return sys.Errorf("%s: %v", path, err)
+		}
 	}
 	if path == filepath.Join(dir, PolicyFile) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -118,11 +166,94 @@ func insertAllowHost(text, key string, h proxy.Host) (string, error) {
 	if loc := tableHeader.FindStringIndex(text); loc != nil {
 		top = text[:loc[0]]
 	}
-	m := regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(key) + `[ \t]*=[ \t]*\[`).FindStringIndex(top)
+	m := keyArray(key).FindStringIndex(top)
 	if m == nil {
 		return "", fmt.Errorf("cannot find the %s array to extend; add %s by hand", key, item)
 	}
-	open := m[1] - 1
+	return appendItem(text, m[1]-1, key, item)
+}
+
+// keyArray matches the start of `key = [` at the start of a line, up to the bracket.
+func keyArray(key string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(key) + `[ \t]*=[ \t]*\[`)
+}
+
+// repoHeader matches a [repo."PATH"] or [repo.'PATH'] table header line; group 1 is the quoted path. A sub-table such as
+// [repo."PATH".env] does not match.
+var repoHeader = regexp.MustCompile(`(?m)^[ \t]*\[[ \t]*repo[ \t]*\.[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*')[ \t]*\][ \t]*(?:#.*)?$`)
+
+// unquoteKey is a TOML quoted key's text: a basic string with its escapes undone, or a literal string as written.
+func unquoteKey(q string) (string, bool) {
+	if strings.HasPrefix(q, "'") {
+		return q[1 : len(q)-1], true
+	}
+	s, err := strconv.Unquote(q)
+	return s, err == nil
+}
+
+// repoTableKey is the path of the [repo] table in text whose directory is resolved (a cleaned path, symlinks
+// resolved), as the table writes it.
+func repoTableKey(text, resolved string) (string, error) {
+	var doc struct {
+		Repo map[string]toml.Primitive `toml:"repo"`
+	}
+	if _, err := toml.Decode(text, &doc); err != nil {
+		return "", err
+	}
+	for k := range doc.Repo {
+		c := filepath.Clean(k)
+		if c == resolved {
+			return k, nil
+		}
+		if e, err := filepath.EvalSymlinks(c); err == nil && e == resolved {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("no [repo] table names %s", resolved)
+}
+
+// insertRepoAllowHost returns text with h added to the array key of the [repo] table whose path as written is table:
+// the array is extended, or the key added at the top of the table, before any of its sub-tables. When the file has no
+// such table (exists false), the table is appended at the end of the file.
+func insertRepoAllowHost(text, table string, exists bool, key string, h proxy.Host) (string, error) {
+	item := fmt.Sprintf("%q", string(h))
+	if !exists {
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		if text != "" {
+			text += "\n"
+		}
+		return text + fmt.Sprintf("[repo.%q]\n%s = [%s]\n", table, key, item), nil
+	}
+	start := -1
+	for _, m := range repoHeader.FindAllStringSubmatchIndex(text, -1) {
+		if path, ok := unquoteKey(text[m[2]:m[3]]); ok && path == table {
+			start = m[1]
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("cannot find the [repo.%q] table header; add %s to its %s by hand", table, item, key)
+	}
+	if start == len(text) {
+		text += "\n"
+	}
+	start++ // past the header line's newline
+	end := len(text)
+	if loc := tableHeader.FindStringIndex(text[start:]); loc != nil {
+		end = start + loc[0]
+	}
+	m := keyArray(key).FindStringIndex(text[start:end])
+	if m == nil {
+		return text[:start] + key + " = [" + item + "]\n" + text[start:], nil
+	}
+	return appendItem(text, start+m[1]-1, key, item)
+}
+
+// appendItem returns text with item appended to the array of key whose '[' is at open, keeping its layout: on a line
+// of its own before a closing bracket that has one, else after the last element.
+func appendItem(text string, open int, key, item string) (string, error) {
 	end, last, ok := arrayEnd(text, open)
 	if !ok {
 		return "", fmt.Errorf("cannot find the end of the %s array; add %s by hand", key, item)

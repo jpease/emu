@@ -21,15 +21,17 @@ const (
 // Pool bounds: a pool is split into poolSlices equal slices of /28 session networks, so it is at most a /24 itself
 // (maxPoolBits), and at least a /16 keeps the slot count (and what squid.conf serves as source ACLs) bounded. The nine
 // classes (omp's two among them, #180) take the first slices and the key forwarders the last; the dev pool's slice
-// before the last holds the Go module proxy's network (GoProxy); the slices between are unused.
+// before the last holds the Go module proxy's network (GoProxy) and the one before that the verify runs' networks
+// (Verify); the slices between are unused.
 const (
 	SessionSubnetBits = 28
 	minPoolBits       = 16
 	sliceBits         = 4 // log2 of poolSlices
 	poolSlices        = 1 << sliceBits
 	maxPoolBits       = SessionSubnetBits - sliceBits
-	keysSlice         = poolSlices - 1 // the key forwarders' networks; the classes take the slices before it
-	goproxySlice      = keysSlice - 1  // of the dev pool: the Go module proxy's network
+	keysSlice         = poolSlices - 1   // the key forwarders' networks; the classes take the slices before it
+	goproxySlice      = keysSlice - 1    // of the dev pool: the Go module proxy's network
+	verifySlice       = goproxySlice - 1 // of the dev pool: the verify runs' networks
 )
 
 // Pool is an aligned private IPv4 range that session networks are carved from. It is only constructed by
@@ -177,6 +179,11 @@ func (ps Pools) Keys(p NetProfile) Pool { return ps.Of(p).slice(keysSlice) }
 // share: the first /28 of a dev pool slice no session network comes from. Squid serves the goproxy listener to it
 // alone.
 func (ps Pools) GoProxy() netip.Prefix { return ps.Dev.slice(goproxySlice).Slot(0) }
+
+// Verify is the slice of the dev pool that the verify runs' networks come from (D-181): no class's sessions take it,
+// so no session's source address is in it. A verify network's only other member is the Go module proxy; the proxy
+// (Squid) never joins one.
+func (ps Pools) Verify() Pool { return ps.Dev.slice(verifySlice) }
 
 // parseSubnets reads whitespace-separated CIDRs, as printed by subnetsFormat.
 func parseSubnets(out string) ([]netip.Prefix, error) {

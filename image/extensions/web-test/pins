@@ -9,6 +9,9 @@ PGDG_ASC_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
 
 # Must equal the repo's @playwright/test version: the browser builds are per Playwright release.
 PLAYWRIGHT_VERSION=1.65.1
+# Browsers to install: a comma-separated list of chromium, firefox, webkit (pin values hold no spaces), e.g.
+# chromium,firefox,webkit. The repo's Playwright config must only launch these.
+PLAYWRIGHT_BROWSERS=chromium
 # The Node that downloads the browsers (not the base image's Node 26: Playwright before 1.60 hangs extracting there,
 # #177). Keep it on trixie like the base, and on a Node before 24.16.
 PLAYWRIGHT_NODE_IMAGE=node:22-trixie@sha256:f92a4668ece057eff6b83ed531b5f6277892b5c8fa8c1df4ea4ef470bf92b91e

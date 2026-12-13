@@ -21,6 +21,9 @@ import (
 )
 
 func DockerCompose(c *config.Config, args ...string) error {
+	if err := setInstanceEnv(); err != nil {
+		return err
+	}
 	cmd := docker.Docker(append([]string{"compose", "-f", ComposeFile(c)}, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
@@ -52,7 +55,7 @@ const VMBackground = "vm-background"
 // EgressGateway is the address the proxy sees the macOS VM route's connections from: they arrive on the host-published
 // listener ports, so their source is the gateway of the egress network. "" when it cannot be read.
 func EgressGateway() string {
-	out, err := docker.Docker("network", "inspect", "--format", `{{range .IPAM.Config}}{{.Gateway}} {{end}}`, "emu-egress").Output()
+	out, err := docker.Docker("network", "inspect", "--format", `{{range .IPAM.Config}}{{.Gateway}} {{end}}`, EgressNetwork()).Output()
 	if err != nil {
 		return ""
 	}
@@ -147,13 +150,13 @@ const accessLogCapKiB = 8 << 10
 // the lines are the same. kind is the script's $0, not part of its text.
 func readLogArgs(dir, kind string) []string {
 	script := `a=` + dir + `/access.log; if [ -e "$a.0" ]; then set -- "$a.0" "$a"; else set -- "$a"; fi; exec grep -haE "$0" "$@"`
-	return []string{"exec", ProxyContainer, "sh", "-c", script, kind}
+	return []string{"exec", ProxyContainer(), "sh", "-c", script, kind}
 }
 
 // rotateLogArgs is the docker command that runs `squid -k rotate` when the access log in dir is above capKiB.
 func rotateLogArgs(dir string, capKiB int) []string {
 	script := fmt.Sprintf(`if [ -n "$(find %s/access.log -size +%dk 2>/dev/null)" ]; then squid -k rotate; fi`, dir, capKiB)
-	return []string{"exec", ProxyContainer, "sh", "-c", script}
+	return []string{"exec", ProxyContainer(), "sh", "-c", script}
 }
 
 // RotateAccessLog bounds squid's access.log: when it is above accessLogCapKiB the running proxy rotates it to
@@ -225,5 +228,3 @@ func printLog(w io.Writer, entries []LogEntry, asJSON bool, now time.Time) error
 }
 
 func ComposeFile(c *config.Config) string { return filepath.Join(c.Root, "compose.yaml") }
-
-const ProxyContainer = "emu-proxy"

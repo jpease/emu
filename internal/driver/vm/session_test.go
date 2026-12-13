@@ -1174,3 +1174,29 @@ func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
 		})
 	}
 }
+
+// The macOS VM route cannot give a repo's own hosts to one session (D-182): a session that would get some is refused
+// before anything starts, naming them and the container route; an llm session of a repo with only allow_dev runs.
+func TestSessionPlanRefusesRepoHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		o        driver.RunOptions
+		refusing bool
+	}{
+		{"none", driver.RunOptions{Net: proxy.NetDev}, false},
+		{"allow_llm on llm", driver.RunOptions{Net: proxy.NetLLM, RepoAllowLLM: []proxy.Host{"hub.example"}}, true},
+		{"allow_dev on dev", driver.RunOptions{Net: proxy.NetDev, RepoAllowDev: []proxy.Host{"cdn.example"}}, true},
+		{"allow_dev on llm", driver.RunOptions{Net: proxy.NetLLM, RepoAllowDev: []proxy.Host{"cdn.example"}}, false},
+	} {
+		err := refuseRepoHosts(&tc.o)
+		var r sys.Refusal
+		switch {
+		case !tc.refusing && err != nil:
+			t.Errorf("%s: refused: %v", tc.name, err)
+		case tc.refusing && (!errors.As(err, &r) || !strings.Contains(err.Error(), "does not support yet") || r.Try != "emu run --force-linux"):
+			t.Errorf("%s: err %v; want a refusal saying the route does not support it yet, naming emu run --force-linux", tc.name, err)
+		case tc.refusing && !strings.Contains(err.Error(), ".example"):
+			t.Errorf("%s: the refusal does not name the hosts: %v", tc.name, err)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/instance"
 )
 
 // instanceLabel names the emu instance that created a container or network: a short hash of its resolved EMU_STATE
@@ -37,9 +38,17 @@ func currentStateDir() string {
 // currentInstance is the instance of this process.
 func currentInstance() string { return instanceOf(currentStateDir()) }
 
-// instanceLabelArgs are the `--label` arguments that mark an object as this instance's.
+// instanceLabelArgs are the `--label` arguments that mark an object as this instance's: its state directory's, and
+// a named instance's name (instance.NameLabel, by which its listings filter).
 func instanceLabelArgs() []string {
-	return []string{"--label", instanceLabel + "=" + currentInstance()}
+	return append([]string{"--label", instanceLabel + "=" + currentInstance()}, instance.Labels()...)
+}
+
+// listArgs is the docker listing cmd (a `ps`, `volume ls` or `network ls` with its own filters) narrowed to this
+// instance's objects (instance.List), printing format for each; an object of another named instance prints an empty
+// line in the default instance.
+func listArgs(format string, cmd ...string) []string {
+	return append(slices.Clone(cmd), instance.List(format)...)
 }
 
 // ownedBy reports whether reap of instance own may act on an object labelled have: its own, or one with no instance

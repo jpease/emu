@@ -14,13 +14,11 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The Go module proxy (internal/goproxy, #237): one shared container of the proxy's compose project. It sits on its own
-// internal network with the proxy, whose goproxy listener is its only egress, and on the proxy's egress network only
-// so that its port can be published for the macOS VM route; emu run joins it to each dev session's network.
-const (
-	GoProxyContainer = "emu-goproxy"
-	goProxyService   = "goproxy"
-)
+// The Go module proxy (internal/goproxy, #237): one shared container of the proxy's compose project
+// (GoProxyContainer). It sits on its own internal network with the proxy, whose goproxy listener is its only egress,
+// and on the proxy's egress network only so that its port can be published for the macOS VM route; emu run joins it
+// to each dev session's network.
+const goProxyService = "goproxy"
 
 // The compose.yaml variables of the Go module proxy that emu sets before `docker compose up`.
 const (
@@ -31,7 +29,7 @@ const (
 )
 
 // GoProxyURL is the Go module proxy as a container session on a dev network names it.
-var GoProxyURL = "http://" + GoProxyContainer + ":" + strconv.Itoa(goproxy.Port)
+var GoProxyURL = "http://" + GoProxyHost + ":" + strconv.Itoa(goproxy.Port)
 
 // GoModCacheDir is the Go module proxy's cache on the host, bounded to goproxy.DefaultCap.
 func GoModCacheDir(c *config.Config) string { return filepath.Join(c.StateDir, "gomod") }
@@ -75,7 +73,7 @@ func setGoProxyEnv(c *config.Config) error {
 
 // runningGoProxyImage is the image the Go module proxy container runs, when it is running.
 func runningGoProxyImage(ctx context.Context) (image string, running bool) {
-	out, err := sys.OutputCmd(ctx, docker.Docker("inspect", "--format", "{{.State.Running}} {{.Config.Image}}", GoProxyContainer))
+	out, err := sys.OutputCmd(ctx, docker.Docker("inspect", "--format", "{{.State.Running}} {{.Config.Image}}", GoProxyContainer()))
 	if err != nil {
 		return "", false
 	}

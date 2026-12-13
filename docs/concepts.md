@@ -122,7 +122,9 @@ Squid serves each listener only to its own profile's sessions, so an `llm` sessi
 its forwarder does, from a second network (`<session>-keysnet`) the session is not on, through Squid's `keys` listener.
 
 **Your additions.** Every session also gets the `allow_llm` hosts of your `~/.config/emu/policy.toml`. `dev` adds
-`proxy/allow-dev.txt` and `allow_dev` (see [Customising the allowlist](reference.md#customising-the-allowlist)).
+`proxy/allow-dev.txt` and `allow_dev` (see [Customising the allowlist](reference.md#customising-the-allowlist)). The
+same two keys in a repo's `[repo]` table reach that repo's container sessions only: Squid allows them from each such
+session's own subnet ([Hosts for one repo](reference.md#hosts-for-one-repo)).
 
 **Go modules** come from emu's Go module proxy. A `dev` session's network also gets the shared `emu-goproxy` container
 (on the macOS VM route, a tunnel port) as its `GOPROXY`. It answers only GET and HEAD for the module proxy protocol. It
@@ -156,8 +158,10 @@ And these must hold:
   instead, and pass another host of its list.
 - `github.com` passes only on `dev`.
 
-A failure refuses the session; `self-check FAIL:` lines say which check failed. `just integration` records the Docker
-version it passed on in `$EMU_STATE/verified.json`, and `emu run` notes when the running engine's version differs.
+A failure refuses the session; `self-check FAIL:` lines say which check failed. `emu run` notes when the running
+engine's version differs from the one in `$EMU_STATE/verified.json`. `just integration`, which runs as its own emu
+instance, records the version it passed on in the default instance's `verified.json` (`~/.local/state/emu`): the only
+file a test run writes outside its instance.
 
 ### Remote MCP servers
 
@@ -180,7 +184,8 @@ The session container runs with:
 
 - a read-only root filesystem, `--cap-drop ALL`, `no-new-privileges`, uid 1000;
 - `/tmp` as a 1g tmpfs;
-- `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`.
+- `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
+- `--cpuset-cpus` with 3 of the Docker VM's cores, the ones the running sessions use least, so `nproc` reports 3.
 
 **Helper containers** (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest)
 have no network and the same hardening. They run with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and
@@ -450,25 +455,32 @@ emu runs some checks on imported commits, in three places. Some checks it does n
 **On the host, reading data only:** the risky-path assessment and the `gitleaks` secret scan. They execute nothing from
 the repo.
 
-**In a container, executing the repo's code:** the repo's `verify` policy key, for example
+**In a container or a throwaway VM, executing the repo's code:** the repo's `verify` policy key, for example
 `verify = "just check-repo"`. It is set in the host policy file and never read from the repo.
 
 - After the refs are written, `emu import` runs it with `bash -c` against a checkout of each branch tip.
 - It runs as the agent user with the repo's `cpus` and `mem`, a 2048-process cap and a 30-minute limit.
-- It has no network, no provider keys and no host path. It runs in a fresh container from the repo's session image,
-  with `--network none` and the export container's hardening, and with no HOME or workspace volume.
+- It has no provider keys and no host path. It runs in a fresh container from the repo's session image, with the
+  export container's hardening, and with no HOME or workspace volume.
+- Its only network reaches emu's read-only registry proxy (`emu-goproxy`), with a `dev` session's registry settings
+  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder (D-181).
 - The branch's own commits arrive as a thin git bundle on stdin, on top of a read-only copy of the history of the host's
   HEAD and base branch.
 
 A failure or timeout flags the branch in the import summary and in `emu review` (text and `--json`, with the exit
 status, duration and the last 8 KiB of output). It never blocks the import or changes which refs are written.
 
-The untrusted code runs only inside that container. Its result is only as good as the files it runs: a branch can change
+The untrusted code runs only inside that container or VM. Its result is only as good as the files it runs: a branch can change
 the scripts the command calls, which the import lists under "review before building".
 
-- It runs on the container route. On the macOS VM route the summary says it was not run.
-- Dependencies must already be in the image (an `image` extension) or vendored, since the command has no network and a
-  fresh HOME.
+- On the macOS VM route it runs in a fresh clone of the golden, booted for the run and deleted after it, with the same
+  inputs and the registry proxy as its only network (D-186). It needs a free VM slot; without one the summary says
+  it was not run.
+- Dependencies come from the committed lockfile through the registry proxy: npm, PyPI, crates.io, Hex, Go modules and
+  rustup toolchains. A git dependency, or anything else the proxy does not serve, must be in the image (an `image`
+  extension) or vendored. A registry outage fails the run, and the report names the failed fetch.
+- Branch code can encode data in the package names it asks the registries for. A `dev` session can do the same, and
+  the run holds nothing a session of the repo does not.
 - With `verify_report` set (D-148), the branch's test report is compared with the base's. A failing branch with no new
   failure is not flagged; this is the only way a flag goes away. The report is the command's own file, read as
   untrusted text.
@@ -692,7 +704,7 @@ host.
 - risky-path acceptance (D-054);
 - host-brokered GitHub context (D-055), implemented on the container and macOS VM routes;
 - checks on imported commits (D-056). The gitleaks scan at import is implemented, and so is the `verify` policy key on
-  the container route; see [From session to push](#from-session-to-push).
+  both routes (D-186 for the macOS VM route); see [From session to push](#from-session-to-push).
 - `omp` stays on the host and sessions run claude, codex and gemini (D-057). Owner config reaches a session through
   `home_seed`; see [Owner config in HOME](reference.md#owner-config-in-home) and
   [MCP servers in a session](reference.md#mcp-servers-in-a-session).
@@ -705,14 +717,17 @@ Where this page does not describe a mechanism, treat it as not yet available.
 
 ### Submodules and Git LFS
 
-A session clones commits only, so two things in a repo do not arrive:
+A session clones commits only.
 
-- **Submodule contents.** The clone holds the gitlinks, the directories are empty, and a session has no route to fetch
-  the submodules.
-- **Git LFS files.** They are pointer text, because the image has no git-lfs. Import lands them as pointers too.
-
-`emu run` prints one note naming each when the committed tree has a gitlink or a `.gitattributes` with `filter=lfs`.
-That way a build or test failure on those paths is not mistaken for a repo bug.
+- **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
+  route to fetch the submodules. `emu run` prints a note naming them, so a build or test failure on those paths is not
+  mistaken for a repo bug.
+- **Git LFS files** have their content when your repo has their objects. At a seed, `--fresh` and `emu sync`, emu
+  copies the objects the seeded trees name from your `.git/lfs/objects` into the workspace, checking each, and the
+  session's git-lfs reads them there. It never fetches or pushes. An object your repo lacks stays a pointer, and emu
+  prints a note with the count. Commits carry pointers. `emu import` copies the objects the imported commits add back
+  into your `.git/lfs/objects`, keeping only those whose sha256 and size match their pointers. See
+  [Git LFS in a session](reference.md#git-lfs-in-a-session).
 
 ### What the allowlist does not stop
 

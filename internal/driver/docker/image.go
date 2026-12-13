@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	shipped "github.com/jpease/emu"
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/instance"
 )
 
 // sessionImage is the image a session runs: the repo's image extension when its policy names one, else base. The
@@ -31,7 +33,7 @@ func sessionImage(base string, ext imageext.Name) string {
 type HelperImage struct {
 	// what names the image in messages.
 	what string
-	// repo is the repository the image is tagged under.
+	// repo is the repository the image is published under, and the default instance's local one (localRepo).
 	repo string
 	// dockerfile builds the image; its path is inside the tar context.
 	dockerfile string
@@ -67,6 +69,9 @@ var GoProxyImage = &HelperImage{
 
 // HelperImages are the images emu build and emu up build beside the base image.
 var HelperImages = []*HelperImage{KeyForwarderImage, GatewayImage, GoProxyImage}
+
+// localRepo is the repository the image is tagged under in the local store: this instance's (instance.Image).
+func (h *HelperImage) localRepo() string { return instance.Image(h.repo) }
 
 // files lists the embedded files the image is built from (tests excluded), in lexical order per input.
 func (h *HelperImage) files(assets fs.FS) ([]string, error) {
@@ -113,7 +118,7 @@ func (h *HelperImage) Ref(assets fs.FS) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return h.repo + ":" + digest, nil
+	return h.localRepo() + ":" + digest, nil
 }
 
 // context is the build context as a tar stream of the embedded build inputs, so docker never reads files from disk
@@ -140,10 +145,11 @@ func (h *HelperImage) context(assets fs.FS) (*bytes.Buffer, error) {
 	return &buf, tw.Close()
 }
 
-// buildArgs labels the image emu=1 like the base image, so prune filters can exclude it; the context is the tar
-// stream on stdin.
+// buildArgs labels the image emu=1 like the base image, so prune filters can exclude it, and with a named instance's
+// name; the context is the tar stream on stdin.
 func (h *HelperImage) buildArgs(image string) []string {
-	return []string{"build", "--label", "emu=1", "-t", image, "-f", h.dockerfile, "-"}
+	a := slices.Concat([]string{"build", "--label", "emu=1"}, instance.Labels(), dockercli.BuildLoadArgs())
+	return append(a, "-t", image, "-f", h.dockerfile, "-")
 }
 
 // Build builds the image from the embedded assets and returns its reference.
@@ -176,7 +182,7 @@ func (h *HelperImage) Make(ctx context.Context, local bool, registry string, ifM
 	if err != nil {
 		return "", err
 	}
-	image := h.repo + ":" + digest
+	image := h.localRepo() + ":" + digest
 	if ifMissing && dockercli.DockerQuiet(ctx, "image", "inspect", image) == nil {
 		return image, nil
 	}
@@ -192,7 +198,7 @@ func (h *HelperImage) Make(ctx context.Context, local bool, registry string, ifM
 
 // listArgs lists the images of h's repository that emu built (label emu=1) as repository:tag lines, one per tag.
 func (h *HelperImage) listArgs() []string {
-	return []string{"image", "ls", "--filter", "label=emu=1", "--filter", "reference=" + h.repo, "--format", "{{.Repository}}:{{.Tag}}"}
+	return []string{"image", "ls", "--filter", "label=emu=1", "--filter", "reference=" + h.localRepo(), "--format", "{{.Repository}}:{{.Tag}}"}
 }
 
 // stale picks from listing (repository:tag lines) the tags of h's repository other than current: every source change
@@ -202,7 +208,7 @@ func (h *HelperImage) stale(listing, current string) []string {
 	for _, line := range strings.Split(listing, "\n") {
 		ref := strings.TrimSpace(line)
 		repo, tag, ok := strings.Cut(ref, ":")
-		if !ok || repo != h.repo || tag == "" || tag == "<none>" || ref == current {
+		if !ok || repo != h.localRepo() || tag == "" || tag == "<none>" || ref == current {
 			continue
 		}
 		stale = append(stale, ref)

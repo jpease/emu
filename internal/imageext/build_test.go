@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // fakeDockerPath is the one directory holding the fake docker: the CLI is resolved once per process, so every test
@@ -29,6 +31,7 @@ func fakeDockerDir(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
+	testinstance.UseDefault()
 	code := m.Run()
 	if fakeDockerPath.dir != "" {
 		_ = os.RemoveAll(fakeDockerPath.dir)
@@ -105,6 +108,26 @@ func TestBuildStagesBeforeLatest(t *testing.T) {
 		if !strings.Contains(l, "image rm emu-web:building") {
 			t.Errorf("%s: staging tag not removed; docker calls:\n%s", tc.name, l)
 		}
+	}
+}
+
+// Each instance names its extension images apart and sweeps only its own staging tags: the default instance's
+// reference pattern also matches a named instance's tags, which it must leave alone.
+func TestStagingPerInstance(t *testing.T) {
+	listing := "emu-web:building\nemu-it.emu-web:building\nemu-it.emu-api:latest\n"
+	t.Setenv("EMU_INSTANCE", "")
+	if got := parseStaging(listing); !slices.Equal(got, []string{"emu-web:building"}) {
+		t.Errorf("default instance picked %q", got)
+	}
+	t.Setenv("EMU_INSTANCE", "it")
+	if got := parseStaging(listing); !slices.Equal(got, []string{"emu-it.emu-web:building"}) {
+		t.Errorf("named instance picked %q", got)
+	}
+	if n := Name("web"); n.Tag() != "emu-it.emu-web:latest" || n.StagingTag() != "emu-it.emu-web:building" || stagingName(n.StagingTag()) != n {
+		t.Errorf("named instance tags %q %q", n.Tag(), n.StagingTag())
+	}
+	if got := strings.Join(stagingListArgs(), " "); !strings.Contains(got, "reference=emu-it.emu-*:building") {
+		t.Errorf("named instance list args %q", got)
 	}
 }
 

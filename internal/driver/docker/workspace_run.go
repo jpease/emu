@@ -14,10 +14,10 @@ type dockerOutput func(args ...string) ([]byte, error)
 
 func cliOutput(args ...string) ([]byte, error) { return dockercli.Docker(args...).Output() }
 
-// containerInventory lists the emu volumes as workspaces. Only with needSizes does it run `docker system df -v`,
-// which makes the daemon size every image, container and volume; without, each workspace is unsized.
+// containerInventory lists this instance's emu volumes as workspaces. Only with needSizes does it run `docker system
+// df -v`, which makes the daemon size every image, container and volume; without, each workspace is unsized.
 func containerInventory(docker dockerOutput, needSizes bool) ([]workspace.Info, []string, error) {
-	out, err := docker("volume", "ls", "-q", "--filter", "label=emu=1")
+	out, err := docker(listArgs("{{.Name}}", "volume", "ls", "--filter", "label=emu=1")...)
 	if err != nil {
 		return nil, nil, sys.Errorf("docker volume ls failed")
 	}

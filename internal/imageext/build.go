@@ -101,17 +101,21 @@ func OwnsEnv(name string) bool {
 }
 
 // stagingListArgs lists the staging tags of every extension build emu started (label emu=1), one repository:tag per
-// line.
+// line. The default instance's pattern also matches a named instance's tags; parseStaging drops them.
 func stagingListArgs() []string {
-	return []string{"image", "ls", "--filter", "label=emu=1", "--filter", "reference=emu-*:" + StagingTagName,
+	return []string{"image", "ls", "--filter", "label=emu=1", "--filter", "reference=" + repoPrefix() + "*:" + StagingTagName,
 		"--format", "{{.Repository}}:{{.Tag}}"}
 }
 
-// parseStaging picks the staging tags from a listing: repository:tag lines whose tag is StagingTagName.
+// parseStaging picks this instance's staging tags from a listing: repository:tag lines of an extension's repository
+// whose tag is StagingTagName.
 func parseStaging(listing string) []string {
 	var out []string
 	for line := range strings.SplitSeq(listing, "\n") {
-		if ref := strings.TrimSpace(line); strings.HasPrefix(ref, "emu-") && strings.HasSuffix(ref, ":"+StagingTagName) {
+		ref := strings.TrimSpace(line)
+		rest, ours := strings.CutPrefix(ref, repoPrefix())
+		name, staging := strings.CutSuffix(rest, ":"+StagingTagName)
+		if ours && staging && nameShape.MatchString(name) {
 			out = append(out, ref)
 		}
 	}

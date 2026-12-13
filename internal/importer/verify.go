@@ -59,10 +59,10 @@ func (j VerifyJob) CouldNotStart(why string, exit int) VerifyResult {
 	return VerifyResult{Commit: j.Commit, Command: j.Command, Ran: true, NotStarted: true, Reason: why, Exit: exit}
 }
 
-// Starting is the line a backend prints once it starts j's command, naming where it runs (with no network). A
+// Starting is the line a backend prints once it starts j's command, naming where it runs and what that reaches. A
 // backend that returns NotRun never calls it, so the import never announces a run that does not happen.
 func (j VerifyJob) Starting(where string) {
-	sys.Info("verify %s: running the policy's verify command against %s in %s (no network)", sys.SanitizeLine(j.Branch), j.Commit[:min(12, len(j.Commit))], where)
+	sys.Info("verify %s: running the policy's verify command against %s in %s", sys.SanitizeLine(j.Branch), j.Commit[:min(12, len(j.Commit))], where)
 }
 
 // Verifier runs verify jobs; every driver.Driver is one.
@@ -89,10 +89,14 @@ type VerifyResult struct {
 	Exit       int           `json:"exit"`
 	Duration   time.Duration `json:"duration_ns"`
 	TimedOut   bool          `json:"timed_out"`
-	Output     string        `json:"output"`           // the sanitized tail of stdout and stderr
-	Dropped    int64         `json:"dropped"`          // bytes of output before the tail, not kept
-	Manual     bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
-	Base       *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
+	Output     string        `json:"output"`  // the sanitized tail of stdout and stderr
+	Dropped    int64         `json:"dropped"` // bytes of output before the tail, not kept
+	// FetchErrors is how many of the run's requests emu's registry proxy answered with a 5xx (an upstream that failed,
+	// or a proxy too busy to fetch), counted from the proxy's own log, never from the output (D-181). Counted only for a
+	// run that failed or timed out; 0 otherwise.
+	FetchErrors int           `json:"fetch_errors,omitempty"`
+	Manual      bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
+	Base        *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
 	// Report is the test report the command left (policy verify_report): nil when the repo names none, else its tests or
 	// why they are not usable. The only thing besides the exit status that Flags reads, and only to remove a failing
 	// exit's flag or to flag a run that exited 0 (see baseline).
@@ -121,6 +125,25 @@ func (r VerifyResult) Flags() bool {
 // Executed reports whether the command itself ran to a result: what a later import may reuse, and what is worth
 // comparing with a base. A run that could not start says nothing about the commit, so it runs again.
 func (r VerifyResult) Executed() bool { return r.Ran && !r.NotStarted }
+
+// fetchFailed reports whether r failed or timed out with a dependency fetch failing on the way (FetchErrors): it may
+// say more about a registry than about the commit, so a later import runs it again rather than keep it. The flag
+// stands either way.
+func (r VerifyResult) fetchFailed() bool {
+	s := r.state()
+	return r.FetchErrors > 0 && (s == "failed" || s == "timed_out")
+}
+
+// reusable reports whether a later import, or a later base lookup, may keep r instead of running it again.
+func (r VerifyResult) reusable() bool { return r.Executed() && !r.fetchFailed() }
+
+// fetchLine is the line shown under a failed or timed-out run whose dependency fetches failed; "" for any other.
+func (r VerifyResult) fetchLine() string {
+	if !r.fetchFailed() {
+		return ""
+	}
+	return fmt.Sprintf("     dependency fetch failed (%d upstream errors): emu's registry proxy could not fetch from a registry during the run, so this may not be a test failure; the next import runs it again\n", r.FetchErrors)
+}
 
 // state is r as `emu review --json` names it: not_run, could_not_start, timed_out, failed or passed. The class comes
 // from emu's own status and the timer; the command's output never picks it, and its exit status only splits failed
@@ -181,15 +204,16 @@ func (r VerifyResult) own(tailLines int) string {
 		}
 		return fmt.Sprintf("   %s: passed (%s, exit 0, %s)\n", label, what, took)
 	case "timed_out":
-		return strings.Replace(fmt.Sprintf("   VERIFY TIMED OUT after %s (%s; flagged, not blocked)\n", took, what), "VERIFY", upper, 1) + r.tail(tailLines)
+		return strings.Replace(fmt.Sprintf("   VERIFY TIMED OUT after %s (%s; flagged, not blocked)\n", took, what), "VERIFY", upper, 1) + r.fetchLine() + r.tail(tailLines)
 	case "could_not_start":
 		head := fmt.Sprintf("   VERIFY COULD NOT START (%s, %s; flagged, not blocked)\n     the command never ran, so this is not a test failure: %s\n", what, took, sys.SanitizeLine(r.Reason))
 		return strings.Replace(head, "VERIFY", upper, 1) + r.tail(tailLines)
 	}
 	if !r.Flags() {
-		return fmt.Sprintf("   %s: failed with exit %d, not flagged (%s, %s; no new failure against the base)\n", label, r.Exit, what, took) + r.tail(tailLines)
+		return fmt.Sprintf("   %s: failed with exit %d, not flagged (%s, %s; no new failure against the base)\n", label, r.Exit, what, took) + r.fetchLine() + r.tail(tailLines)
 	}
 	head := strings.Replace(fmt.Sprintf("   VERIFY FAILED (%s, exit %d, %s; flagged, not blocked)\n", what, r.Exit, took), "VERIFY", upper, 1)
+	head += r.fetchLine()
 	if h := r.hint(); h != "" {
 		head += "     hint: " + h + "\n"
 	}
@@ -247,16 +271,22 @@ type Verification struct {
 	seed *verifySeed // set by verifyBranches and VerifyManualTo, which remove it when they end
 }
 
+// verifyNet names what a verify run's network reaches, in Key.
+const verifyNet = "registry-proxy"
+
 // Key is what identifies a run of v's command: the command, the image and every policy input of the run (include
-// paths, env, siblings, base, shm), so a stored result is reused only while all of them are unchanged. It names
-// inputs, not their contents: an edited vendor/ with the same include key does not run again.
+// paths, env, siblings, base, shm), and what its network reaches, so a stored result is reused only while all of them
+// are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key does not run again.
 func (v Verification) Key() string {
 	b, _ := json.Marshal(struct {
 		Command, Image, Base   string
 		Include, Env, Siblings []string
 		Shm                    sys.Mem
 		Report                 string `json:",omitempty"` // left out when unset, so a repo without verify_report keeps its stored results
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String()})
+		// Net is what the run reaches: the registry proxy since #15 (D-181), so a result stored from a network-less run
+		// runs again once.
+		Net string
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -413,12 +443,12 @@ func verifyBranches(repo string, slug repopkg.Slug, ns string, heads []head, v V
 	}
 	for i, h := range heads {
 		job := v.job(repo, slug, ns+"/"+h.branch, h.branch, h.sha)
-		if r, ok := resultFor(prev, h.sha, job.Tree, job.Key); ok && r.Executed() && !r.Manual {
+		if r, ok := resultFor(prev, h.sha, job.Tree, job.Key); ok && r.reusable() && !r.Manual {
 			out[i], kept[i] = r, true
 		} else {
 			out[i] = v.run(job)
 		}
-		if out[i].Executed() && (out[i].Base == nil || !out[i].Base.Executed()) {
+		if out[i].Executed() && (out[i].Base == nil || !out[i].Base.reusable()) {
 			out[i].Base = v.baseOf(job, headBase)
 		}
 		if out[i].Ran {
@@ -437,7 +467,7 @@ func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) st
 		return "verify not run on any branch: " + notConfigured + "\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Verify (policy verify `%s`, run with no network; a failure, a timeout or a run that could not start flags a branch, never blocks the import):\n", sys.SanitizeLine(v.Command))
+	fmt.Fprintf(&b, "Verify (policy verify `%s`, run with emu's registry proxy as its only network; a failure, a timeout or a run that could not start flags a branch, never blocks the import):\n", sys.SanitizeLine(v.Command))
 	for i, h := range heads {
 		fmt.Fprintf(&b, "== %s\n%s", sys.SanitizeLine(h.branch), rs[i].String())
 		if kept[i] && rs[i].From != "" {

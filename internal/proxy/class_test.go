@@ -65,7 +65,7 @@ func TestMatchHostOmp(t *testing.T) {
 		"api.anthropic.com":                 {Forwarder: true},
 		"generativelanguage.googleapis.com": {},
 	} {
-		if got, err := MatchHost(root, NetLLM, c, nil, nil, h); err != nil || got != want {
+		if got, err := MatchHost(root, NetLLM, c, Extras{}, h); err != nil || got != want {
 			t.Errorf("%s: %+v, %v; want %+v", h, got, err, want)
 		}
 	}

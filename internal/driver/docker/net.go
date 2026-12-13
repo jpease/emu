@@ -12,7 +12,7 @@ func ProxyURL(p proxy.NetProfile) string {
 	if p == proxy.NetDev {
 		port = proxy.SquidPortDev
 	}
-	return "http://" + proxy.ProxyContainer + ":" + strconv.Itoa(port)
+	return "http://" + proxy.ProxyHost + ":" + strconv.Itoa(port)
 }
 
 // keysProxyAlias is the proxy's name on a session's key forwarder network only (createKeysNet): the forwarder, on both

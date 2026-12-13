@@ -108,11 +108,24 @@ type RunOptions struct {
 	// Verify is the repo's policy verify command, which the session's emu-verify runs on a clean clone of HEAD
 	// (D-145); "" when unset.
 	Verify string
-	Extra  []string
+	// RepoAllowLLM and RepoAllowDev are the repo's policy allow_llm and allow_dev: hosts the proxy allows to this
+	// repo's container sessions alone (D-182; RepoHosts).
+	RepoAllowLLM []proxy.Host
+	RepoAllowDev []proxy.Host
+	Extra        []string
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
 	// conversation's id from the tool's structured output (tool.IDCapture), relaying the rest to its log.
 	Stdout io.Writer
 	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
+}
+
+// RepoHosts are the repo's own hosts this session reaches (D-182): its allow_llm on either profile, and its allow_dev
+// on dev.
+func (o *RunOptions) RepoHosts() []proxy.Host {
+	if o.Net != proxy.NetDev {
+		return o.RepoAllowLLM
+	}
+	return slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
 }
 
 // SessionStartFailed reports whether rc means the tool never ran, so no session ended. Container route: docker run

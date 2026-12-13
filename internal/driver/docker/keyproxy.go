@@ -311,8 +311,10 @@ func endedSessions(ms []sessionMember, now time.Time) []string {
 	return out
 }
 
-// memberListArgs lists every container, running or not, that carries emu's session label.
-var memberListArgs = []string{"ps", "-a", "--filter", "label=" + sessionLabel, "--format", psMemberFormat}
+// memberListArgs lists every container of this emu instance, running or not, that carries emu's session label.
+func memberListArgs() []string {
+	return listArgs(psMemberFormat, "ps", "-a", "--filter", "label="+sessionLabel)
+}
 
 // liveMembers counts the sidecars among ms and the session containers that have not ended or that endedSessions will
 // remove once their deadline has passed: what a later reap run may still have to act on. An ended session container
@@ -331,7 +333,7 @@ func liveMembers(ms []sessionMember) int {
 // session containers that ended past their deadline with nothing to remove them (endedSessions). It returns
 // how many members of instance's sessions it listed that were not done with (liveMembers), and what failed.
 func reapSidecars(instance string, now time.Time) (int, []error) {
-	out, err := dockercli.Docker(memberListArgs...).Output()
+	out, err := dockercli.Docker(memberListArgs()...).Output()
 	if err != nil {
 		return 0, []error{sys.Errorf("docker ps: %v", err)}
 	}

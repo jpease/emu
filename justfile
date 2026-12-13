@@ -121,7 +121,13 @@ test:
     go test ./...
 
 # Opt-in: starts real containers and macOS VM sessions (needs Docker, the image and, for the VM tests, the macOS VM
-# route set up: emu vm install and a golden image)
+# route set up: emu vm install and a golden image). The docker and proxy packages run as their own emu instance
+# (internal/testinstance): EMU_INSTANCE=it, EMU_PORT_BASE=4128, EMU_NET_POOL_LLM/DEV/MCP=172.31.64.0/18,
+# 172.31.128.0/18, 172.31.192.0/18, EMU_IMAGE=emu-it.emu:latest, and EMU_STATE and EMU_TMP in a scratch directory,
+# whatever the environment says. So an installed emu keeps running untouched; only verified.json is written into its
+# state after a full passing run. They build no image: build the instance's first (BUILDX_BUILDER may name a capped
+# docker-container builder):
+#   EMU_INSTANCE=it EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_MCP=172.31.192.0/18 EMU_PORT_BASE=4128 bin/emu build all
 integration: build
     go test -tags integration -count=1 -timeout 15m -v ./internal/driver/docker ./internal/driver/vm ./internal/proxy
 
@@ -264,6 +270,9 @@ pins:
     done
     report hex "$(sed -n 's/^ARG HEX_VERSION=//p' image/Dockerfile)" "$(gh_eligible hexpm/hex)" "$(gh api repos/hexpm/hex/releases/latest -q .tag_name)"
     report rebar3 "$(sed -n 's/^ARG EMU_REBAR3_VERSION=//p' image/Dockerfile)" "$(gh_eligible erlang/rebar3)" "$(gh api repos/erlang/rebar3/releases/latest -q .tag_name)"
+    report semgrep "$(sed -n 's/^semgrep==\([0-9.]*\) .*/\1/p' image/semgrep-requirements.txt)" \
+      "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r --arg c "$cutoff" '[.releases | to_entries[] | select((.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.value | length) > 0 and .value[0].upload_time_iso_8601 < $c)] | map(.key) | sort_by(split(".") | map(tonumber)) | last')" \
+      "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r .info.version)"
     exit $rc
 
 # Report known advisories in what emu ships, not only in go.mod: the Go module graph and every lockfile under the repo

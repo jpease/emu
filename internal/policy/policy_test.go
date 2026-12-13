@@ -8,13 +8,16 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
 func TestParsePolicyRejects(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"typo", `tiemout = "2h"`, "unknown key(s) tiemout"},
-		{"allowlist in a repo table", "[repo.\"/r\"]\nallow_dev = [\"x.io\"]", `unknown key(s) repo."/r".allow_dev`},
+		{"bad host in a repo table", "[repo.\"/r\"]\nallow_dev = [\"*.x.io\"]", `[repo."/r"]: allow_dev: "*.x.io": wildcards`},
+		{"registry host in a repo table", "[repo.\"/r\"]\nallow_dev = [\"registry.npmjs.org\"]", `[repo."/r"]: allow_dev: registry.npmjs.org is a registry host`},
+		{"registry host in a repo's allow_llm", "[repo.\"/r\"]\nallow_llm = [\"Static.Crates.io\"]", "read-only registry proxy"},
 		{"relative repo", "[repo.\"app\"]\ntool = \"codex\"", `[repo."app"]: the repo must be an absolute path`},
 		{"bad value names table and key", "[repo.\"/r\"]\nmem = \"lots\"", `[repo."/r"]: mem:`},
 		{"bad global value", `net = "wide"`, "net:"},
@@ -255,9 +258,49 @@ func TestParsePolicyUnknownKeyIsShortAndSuggests(t *testing.T) {
 	if len(err.Error()) > 200 {
 		t.Errorf("error is %d bytes; it must not list every key", len(err.Error()))
 	}
-	_, err = ParsePolicy("p.toml", "[repo.\"/r\"]\nallow_dev = [\"x.io\"]")
-	if err == nil || !strings.Contains(err.Error(), "allow_dev only outside [repo] tables") {
+	_, err = ParsePolicy("p.toml", "[repo.\"/r\"]\nvm_dir = \"/v\"")
+	if err == nil || !strings.Contains(err.Error(), "vm_dir only outside [repo] tables") {
 		t.Errorf("misplaced key: %v", err)
+	}
+}
+
+// A repo table's allow_llm and allow_dev (D-182) stay that repo's: the global lists do not take them, another repo's
+// table does not see them, emu run's options carry them, and emu policy show lists them as policy [repo]. A global
+// list may still name a registry host; only a repo table is refused one.
+func TestRepoAllowHosts(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "allow_dev = [\"g.example\", \"pypi.org\"]\n"+
+		"[repo.\"/a\"]\nallow_llm = [\"Hub.Example\", \" \"]\nallow_dev = [\"cdn.example\"]\n[repo.\"/b\"]\ntool = \"codex\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.AllowDev) != 2 || len(p.AllowLLM) != 0 {
+		t.Errorf("global lists %v %v took a repo's hosts", p.AllowDev, p.AllowLLM)
+	}
+	llm, dev := p.RepoAllow("/a")
+	if !slices.Equal(llm, []proxy.Host{"hub.example"}) || !slices.Equal(dev, []proxy.Host{"cdn.example"}) {
+		t.Errorf("RepoAllow(/a) = %v, %v", llm, dev)
+	}
+	if llm, dev := p.RepoAllow("/b"); llm != nil || dev != nil {
+		t.Errorf("RepoAllow(/b) = %v, %v; want none", llm, dev)
+	}
+	o := driver.RunOptions{Net: proxy.NetLLM, Given: map[string]bool{}}
+	es := p.Apply(&o, "/a", driver.Defaults{})
+	if !slices.Equal(o.RepoHosts(), []proxy.Host{"hub.example"}) {
+		t.Errorf("llm session hosts %v; want allow_llm only", o.RepoHosts())
+	}
+	o.Net = proxy.NetDev
+	if !slices.Equal(o.RepoHosts(), []proxy.Host{"hub.example", "cdn.example"}) {
+		t.Errorf("dev session hosts %v; want allow_llm, then allow_dev", o.RepoHosts())
+	}
+	for _, want := range []Effective{{"allow_llm", "hub.example", FromRepo}, {"allow_dev", "cdn.example", FromRepo}} {
+		if !slices.Contains(es, want) {
+			t.Errorf("policy show lacks %+v: %+v", want, es)
+		}
+	}
+	ob := driver.RunOptions{Net: proxy.NetDev, Given: map[string]bool{}}
+	p.Apply(&ob, "/b", driver.Defaults{})
+	if len(ob.RepoHosts()) != 0 {
+		t.Errorf("repo /b got %v", ob.RepoHosts())
 	}
 }
 

@@ -67,12 +67,14 @@ type sessionPlan struct {
 	keys     tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
 	creds    []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
 	net      proxy.NetProfile
-	class    proxy.Class  // the tool's egress, held or not: which VM listener the tunnel reaches
-	port     int          // the host listener the tunnel forwards to
-	keysPort int          // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
-	goproxy  int          // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
-	mcp      *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
-	mcpPort  int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
+	class    proxy.Class // the tool's egress, held or not: which VM listener the tunnel reaches
+	port     int         // the host listener the tunnel forwards to
+	keysPort int         // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
+	goproxy  int         // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
+	// registryOnly makes the tunnel forward guestGoProxy alone, with no proxy listener: a verify run's (verify.go).
+	registryOnly bool
+	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
+	mcpPort      int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
 	// mcpFile is the tool's MCP configuration file, installed at mcpFilePath: gemini's settings (guestGeminiMCP) or
 	// omp's .mcp.json (guestOmpMCP); nil for every other session.
 	mcpFile     []byte
@@ -144,9 +146,29 @@ func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) err
 	return err
 }
 
+// refuseRepoHosts refuses a session that would get its repo's own hosts (D-182): the VM listeners are per profile and
+// class, so every VM session of that profile and class shares one and the proxy cannot give the hosts to this
+// session alone. An llm session of a repo that has only allow_dev gets none and runs.
+func refuseRepoHosts(o *driver.RunOptions) error {
+	hosts := o.RepoHosts()
+	if len(hosts) == 0 {
+		return nil
+	}
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = string(h)
+	}
+	// Per-session hosts on this route are not supported yet (#17, D-182); a follow-up issue covers per-slot listeners.
+	return sys.Refuse(fmt.Sprintf("the repo's policy table allows %s to its own sessions (allow_llm / allow_dev), which the macOS VM route does not support yet: its sessions share the proxy's listeners; run it in a container, or move the hosts to the global allow_llm / allow_dev",
+		strings.Join(names, ", ")), "emu run --force-linux")
+}
+
 // sessionPlan resolves an emu run session. Seed recorded the repo; the size comes from the flags or policy.
 func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan, error) {
 	o := s.Opts
+	if err := refuseRepoHosts(o); err != nil {
+		return sessionPlan{}, err
+	}
 	m, err := d.ws(s.Slug).readMeta()
 	if err != nil {
 		return sessionPlan{}, err
@@ -187,18 +209,25 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if err := d.planMCP(&p, s.MCP); err != nil {
 		return sessionPlan{}, err
 	}
-	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
-	p.idle = o.IdleTimeout
-	p.stdout = o.Stdout
-	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, m.Repo, o.BuildOutput), o.MaxBuild, o.MaxHome
-	p.homeExclude = o.HomeExclude
-	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait = d.fx.tty(), o.Wait
+	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
 		return sessionPlan{}, err
 	}
 	p.publish = s.Publish
 	return p, nil
+}
+
+// planLimits sets the session's limits and run settings from o: timeout and deadline, disk floor, idle timeout, its
+// output, the build and HOME caps, the patterns export leaves out (build output of the repo at root, and context), the
+// terminal and --wait.
+func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOptions, root string) {
+	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
+	p.idle = o.IdleTimeout
+	p.stdout = o.Stdout
+	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
+	p.homeExclude = o.HomeExclude
+	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
+	p.tty, p.wait = d.fx.tty(), o.Wait
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
@@ -466,8 +495,9 @@ func (s *session) start(ctx context.Context) error {
 	return nil
 }
 
-// boot takes a slot, makes a fresh clone of the golden, or with leftover set boots that clone for its recovery, starts
-// emu-vm, loads the pf rules and waits for ssh and then for the guest's own pf filter (waitBooted). A fresh clone gets
+// boot takes a slot (unless the caller took one: a verify run), makes a fresh clone of the golden, or with leftover
+// set boots that clone for its recovery, starts emu-vm, loads the pf rules and waits for ssh and then for the guest's
+// own pf filter (waitBooted). A fresh clone gets
 // this boot's session identity as its emu-id share, and boot returns only once the guest has reported it (#187) and the fresh host key every later ssh of the session
 // pins (#344), so nothing reaches another VM; the host's copy of the identity is deleted when boot returns. A
 // recovery boot sends the guest no workspace, environment or key, and its clone may predate the identity daemon, so it
@@ -476,11 +506,14 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	ctx, span := sys.StartSpan(ctx, "boot")
 	defer func() { span.End(err) }()
 	d := s.d
-	sl, err := sessionSlot(ctx, d.fx.clk, d.c.StateDir, s.p.slug.String()+" "+purpose, wait)
-	if err != nil {
-		return blocked(err)
+	if !s.hasSlot {
+		sl, err := sessionSlot(ctx, d.fx.clk, d.c.StateDir, s.p.slug.String()+" "+purpose, wait)
+		if err != nil {
+			return blocked(err)
+		}
+		s.slot, s.hasSlot = sl, true
 	}
-	s.slot, s.hasSlot = sl, true
+	sl := s.slot
 	mac := slotMAC(sl.n)
 	var id sessionID
 	if leftover != "" {
@@ -555,14 +588,17 @@ func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error)
 	return id, err
 }
 
-// cloneGolden makes the session's fresh clone of the golden, owner-only, with mac.
+// cloneGolden makes the session's fresh clone of the golden, owner-only, with mac: the workspace's clone under
+// vm_dir/sessions, or the path the caller set in s.clone (a verify run's scratch bundle).
 func (s *session) cloneGolden(ctx context.Context, mac string) error {
 	d := s.d
-	cl := newClones(s.p.vmDir)
-	if err := os.MkdirAll(cl.dir, 0o700); err != nil {
-		return err
+	if s.clone == "" {
+		cl := newClones(s.p.vmDir)
+		if err := os.MkdirAll(cl.dir, 0o700); err != nil {
+			return err
+		}
+		s.clone = cl.path(s.p.slug, d.pid)
 	}
-	s.clone = cl.path(s.p.slug, d.pid)
 	if err := sys.InSpan(ctx, "bundle.restrict", func(context.Context) error { return restrictBundle(s.p.golden) }); err != nil {
 		return err
 	}
@@ -674,8 +710,26 @@ func (s *session) stopEgressWatch() {
 // the host, and nothing else out (design 5.2, #186): the guest cannot change the profile or class, and egress ends
 // with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket, and on dev the
 // guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in, from its host
-// address only (#108), so they close with it at the session's end.
+// address only (#108), so they close with it at the session's end. A verify run's tunnel (registryOnly) forwards the
+// guest's guestGoProxy alone: its guestPort leads nowhere.
 func (s *session) openTunnel(ctx context.Context) error {
+	m := s.tunnelMode()
+	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
+	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
+		io: cmdIO{stdout: io.Discard}})
+	if err != nil {
+		s.tunnelUp.End(err)
+		return fmt.Errorf("ssh tunnel: %w", err)
+	}
+	s.tunnel = t
+	return nil
+}
+
+// tunnelMode is what openTunnel's ssh forwards.
+func (s *session) tunnelMode() sshMode {
+	if s.p.registryOnly {
+		return sshMode{forward: goproxyForward(s.p.goproxy)}
+	}
 	m := sshMode{forward: tunnelForward(s.p.port), publish: publishForwards(s.p.publish)}
 	if s.keys != nil {
 		m.keys = keyForward(s.keys.sock)
@@ -686,15 +740,7 @@ func (s *session) openTunnel(ctx context.Context) error {
 	if s.p.goproxy != 0 {
 		m.goproxy = goproxyForward(s.p.goproxy)
 	}
-	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
-	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
-		io: cmdIO{stdout: io.Discard}})
-	if err != nil {
-		s.tunnelUp.End(err)
-		return fmt.Errorf("ssh tunnel: %w", err)
-	}
-	s.tunnel = t
-	return nil
+	return m
 }
 
 func (s *session) closeTunnel() {
@@ -898,6 +944,9 @@ func (s *session) applySyncs(ctx context.Context) error {
 		if err := s.sendFile(ctx, ps.bundle, receiveCommand(guestIn+"/sync.bundle")); err != nil {
 			return fmt.Errorf("copy %s into the guest: %w", filepath.Base(ps.bundle), err)
 		}
+		if err := s.sendLFS(ctx, ps.lfs); err != nil {
+			return err
+		}
 		if err := s.push.ssh(ctx, s.d.agent(), syncCommand(ps), cmdIO{}); err != nil {
 			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
 		}
@@ -931,8 +980,26 @@ func (s *session) seed(ctx context.Context) error {
 	if err := s.sendFile(ctx, w.pending(seedBundle), receiveCommand(guestIn+"/seed.bundle")); err != nil {
 		return fmt.Errorf("copy the seed into the guest: %w", err)
 	}
-	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info), cmdIO{}); err != nil {
+	lfs := ""
+	if w.has(w.pending(lfsTar)) {
+		lfs = w.pending(lfsTar)
+	}
+	if err := s.sendLFS(ctx, lfs); err != nil {
+		return err
+	}
+	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info, lfs != ""), cmdIO{}); err != nil {
 		return sys.Errorf("seeding failed in the guest: %v", err)
+	}
+	return nil
+}
+
+// sendLFS copies file, a queued tar of Git LFS objects (repo.StageLFS), to guestLFS; "" sends nothing.
+func (s *session) sendLFS(ctx context.Context, file string) error {
+	if file == "" {
+		return nil
+	}
+	if err := s.sendFile(ctx, file, receiveCommand(guestLFS)); err != nil {
+		return fmt.Errorf("copy the Git LFS objects into the guest: %w", err)
 	}
 	return nil
 }

@@ -27,6 +27,7 @@ type containerHost struct {
 	tty      bool   // stdin and stdout are both terminals
 	pid      int    // emu run's pid, which names the session
 	now      time.Time
+	cpuset   string // the cores the session is pinned to (cpusetFor); "" for none
 
 	siblings  []string // `docker run` options mounting the staged sibling copies (siblingArgs)
 	ghContext string   // host directory staged by --issue, --pr and --issues; "" for none
@@ -81,11 +82,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	if err != nil {
 		return containerPlan{}, err
 	}
-	a = append(a, ghContextArgs(h.ghContext)...)
-	a = append(a, loginArgs(o.Tool, h.login)...)
-	a = append(a, h.siblings...)
-	a = append(a, hooksArgs(h.hooks)...)
-	a = append(a, precheckArgs(h.precheck)...)
+	a = append(a, hostArgs(o, h)...)
 	// emu run's timer and disk poll die with it; `emu reap` enforces the same deadline and floor from these labels.
 	a = append(a, "--label", deadlineLabel+"="+deadline.String())
 	if o.MinFree > 0 {
@@ -110,6 +107,13 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	banner += driver.IdleBanner(o.IdleTimeout, h.tty)
 	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: a, env: env,
 		keys: keys, mcp: mcp, banner: banner, tty: h.tty}, nil
+}
+
+// hostArgs are the session's `docker run` options from what emu run read or staged on the host: its CPU set, the
+// GitHub context, the shared login, the siblings, the commit hooks and the import pre-check.
+func hostArgs(o *driver.RunOptions, h containerHost) []string {
+	return slices.Concat(cpusetArgs(h.cpuset), ghContextArgs(h.ghContext), loginArgs(o.Tool, h.login), h.siblings,
+		hooksArgs(h.hooks), precheckArgs(h.precheck))
 }
 
 // containerCommand is what the container runs: the tool with toolArgs or, for shell, bash unless tool args replace
@@ -197,9 +201,9 @@ func shmArgs(shm sys.Mem) []string { return []string{"--shm-size", shm.Docker()}
 // noProxy is a session's NO_PROXY: loopback, the proxy (which it reaches directly), on dev the Go module proxy, and
 // the session's own key forwarder and MCP gateway, each when it has one.
 func noProxy(n proxy.NetProfile, keys *keyPlan, mcp *mcpPlan) string {
-	no := "localhost,127.0.0.1,::1," + proxy.ProxyContainer
+	no := "localhost,127.0.0.1,::1," + proxy.ProxyHost
 	if n == proxy.NetDev {
-		no += "," + proxy.GoProxyContainer
+		no += "," + proxy.GoProxyHost
 	}
 	if keys != nil {
 		no += "," + keys.name

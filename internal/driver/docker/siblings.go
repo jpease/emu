@@ -24,13 +24,21 @@ const containerRepo = "/work/repo"
 // reservedTops are the top-level paths of the container's file system that a sibling copy never covers or lies in:
 // the image's own, the volumes' mount points and emu's mounts.
 var reservedTops = []string{"bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "opt", "proc", "root", "run",
-	"sbin", "srv", "sys", "tmp", "usr", "var", "work", "in", "out", strings.TrimPrefix(ghctx.SessionDir, "/"),
+	"sbin", "srv", "sys", "tmp", "usr", "var", "in", "out", strings.TrimPrefix(ghctx.SessionDir, "/"),
 	strings.TrimPrefix(loginDir, "/")}
 
 // containerRefusal is why a sibling cannot be placed at the absolute container path p, or "". A sibling lands
 // outside the workspace volume and HOME, as its own read-only bind mount at a path of its own: the image's
-// directories, the volumes and emu's mounts are not for it.
+// directories, the volumes and emu's mounts are not for it. The one exception is /work/NAME, directly beside the
+// clone, nested in the workspace volume (D-184), unless emu uses NAME there.
 func containerRefusal(p string) string {
+	if p == "/work" || strings.HasPrefix(p, "/work/") {
+		name, ok := siblings.WorkChild(p, "/work")
+		if !ok {
+			return "only /work/NAME, directly beside the repo, is open in /work (use ../NAME)"
+		}
+		return siblings.WorkRefusal(name)
+	}
 	top, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	for _, r := range reservedTops {
 		if top == r {
@@ -115,9 +123,9 @@ const verifyNamePrefix = "emu-verify-"
 // before its container exists, so a fresh stage with no container is a run in progress.
 const verifyStageGrace = 10 * time.Minute
 
-// verifyContainerNames lists the names of the containers, running or not, of verify runs.
+// verifyContainerNames lists the names of this instance's containers, running or not, of verify runs.
 func verifyContainerNames() ([]string, error) {
-	out, err := dockercli.Docker("ps", "-a", "--filter", "name="+verifyNamePrefix, "--format", "{{.Names}}").Output()
+	out, err := dockercli.Docker(listArgs("{{.Names}}", "ps", "-a", "--filter", "name="+verifyNamePrefix)...).Output()
 	if err != nil {
 		return nil, sys.Errorf("docker ps: %v", err)
 	}

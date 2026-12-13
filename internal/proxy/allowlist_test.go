@@ -102,7 +102,8 @@ func TestMatchHost(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	extraLLM, extraDev := []Host{"mine.llm.example", "claude.example", "api.anthropic.com"}, []Host{"mine.dev.example"}
+	x := Extras{LLM: []Host{"mine.llm.example", "claude.example", "api.anthropic.com"}, Dev: []Host{"mine.dev.example"},
+		RepoLLM: []Host{"repo.llm.example", "mine.llm.example", "api.anthropic.com"}, RepoDev: []Host{"repo.dev.example"}}
 	claude, held, codex, shell := ClassOf(tool.ToolClaude, false), ClassOf(tool.ToolClaude, true),
 		ClassOf(tool.ToolCodex, false), ClassOf(tool.ToolShell, false)
 	tests := []struct {
@@ -131,9 +132,15 @@ func TestMatchHost(t *testing.T) {
 		{NetDev, shell, "mine.dev.example", true, "allow_dev", "mine.dev.example", false},
 		{NetLLM, claude, "mine.dev.example", false, "", "", false},
 		{NetDev, claude, "other.example", false, "", "", false},
+		// A repo's hosts come after the global lists, allow_dev on dev only, and never pass a held refusal.
+		{NetLLM, shell, "repo.llm.example", true, SourceRepoLLM, "repo.llm.example", false},
+		{NetLLM, shell, "mine.llm.example", true, "allow_llm", "mine.llm.example", false},
+		{NetDev, codex, "repo.dev.example", true, SourceRepoDev, "repo.dev.example", false},
+		{NetLLM, codex, "repo.dev.example", false, "", "", false},
+		{NetLLM, held, "api.anthropic.com", false, "", "", true},
 	}
 	for _, tt := range tests {
-		got, err := MatchHost(root, tt.p, tt.c, extraLLM, extraDev, tt.host)
+		got, err := MatchHost(root, tt.p, tt.c, x, tt.host)
 		if err != nil || got.Allowed != tt.want || got.Source != tt.source || got.Entry != tt.entry || got.Forwarder != tt.forwarder {
 			t.Errorf("MatchHost(%s, %s, %s) = %+v, %v; want allowed=%v %s %s forwarder=%v", tt.p, tt.c, tt.host, got, err,
 				tt.want, tt.source, tt.entry, tt.forwarder)

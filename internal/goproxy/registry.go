@@ -10,14 +10,18 @@ import (
 	"strings"
 )
 
-// The registry hosts (D-117): what the read-only registry proxy fetches from. Squid's goproxy listener allows
-// them and no session's listener does, so a session can install from a registry but never publish to one.
+// The registry hosts (D-117, D-181): what the read-only registry proxy fetches from. Squid's goproxy listener allows
+// them; a session's dev listener allows none of the first five, so a session can install from those registries but
+// never publish to one. Hex's repository and rustup's dist server are on the dev listener as well (sessions reach
+// them directly); the proxy serves them for verify runs, which reach nothing else.
 const (
 	NPMHost          = "registry.npmjs.org"
 	PyPIHost         = "pypi.org"
 	PyPIFilesHost    = "files.pythonhosted.org"
 	CratesIndexHost  = "index.crates.io"
 	CratesStaticHost = "static.crates.io"
+	HexHost          = "repo.hex.pm"
+	RustupHost       = "static.rust-lang.org"
 )
 
 // Size bounds of registry responses: an index document (an npm packument, a PyPI project page, a crates.io index
@@ -35,18 +39,26 @@ var (
 	crateName   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	crateIndex  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 	crateVer    = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63}$`)
+	hexName     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
+	hexTarball  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}-[0-9][0-9A-Za-z.+-]{0,63}\.tar$`)
+	rustChannel = regexp.MustCompile(`^channel-rust-[a-z0-9][a-z0-9.-]{0,63}\.toml(\.sha256|\.asc)?$`)
+	rustDate    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	rustFile    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$`)
 	hostHeader  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
 )
 
-// registry serves a request under /npm/, /pypi/ or /crates/ and reports whether the path was one of them. A registry
-// whose upstream Config leaves nil answers 404.
+// registry serves a request under /npm/, /pypi/, /crates/, /hex/ or /rustup/ and reports whether the path was one of
+// them. A registry whose upstream Config leaves nil answers 404.
 func (s *Server) registry(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.EscapedPath()
 	for _, reg := range []struct {
 		prefix string
 		up     *url.URL
 		serve  func(http.ResponseWriter, *http.Request, string)
-	}{{"/npm/", s.cfg.NPM, s.npm}, {"/pypi/", s.cfg.PyPI, s.pypi}, {"/crates/", s.cfg.CratesIndex, s.crates}} {
+	}{
+		{"/npm/", s.cfg.NPM, s.npm}, {"/pypi/", s.cfg.PyPI, s.pypi}, {"/crates/", s.cfg.CratesIndex, s.crates},
+		{"/hex/", s.cfg.Hex, s.hex}, {"/rustup/", s.cfg.Rustup, s.rustup},
+	} {
 		rest, ok := strings.CutPrefix(p, reg.prefix)
 		if !ok {
 			continue
@@ -241,6 +253,45 @@ func (s *Server) crates(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	s.pass(w, r, at(s.cfg.CratesIndex, "/"+rest), maxIndex)
+}
+
+// hex serves Hex's repository to a client whose HEX_MIRROR names /hex: the signed registry resources /hex/names,
+// /hex/versions and /hex/packages/NAME pass through uncached (they change with every release), and a tarball at
+// /hex/tarballs/NAME-VERSION.tar comes from repo.hex.pm, cached. Every byte is repo.hex.pm's, unchanged, so Hex's
+// check of the registry's signature and of each tarball's checksum still holds. Organizations' repositories
+// (/repos/...), Hex's own installs and the API are not served.
+func (s *Server) hex(w http.ResponseWriter, r *http.Request, rest string) {
+	name, isPackage := strings.CutPrefix(rest, "packages/")
+	if rest == "names" || rest == "versions" || isPackage && hexName.MatchString(name) {
+		s.pass(w, r, at(s.cfg.Hex, "/"+rest), maxIndex)
+		return
+	}
+	file, ok := strings.CutPrefix(rest, "tarballs/")
+	if !ok || !hexTarball.MatchString(file) {
+		http.NotFound(w, r)
+		return
+	}
+	s.cached(w, r, s.cachePath("hex", file), at(s.cfg.Hex, "/tarballs/"+file), "application/octet-stream", maxIndex)
+}
+
+// rustup serves rustup's dist server to a client whose RUSTUP_DIST_SERVER names /rustup: a channel manifest at
+// /rustup/dist/channel-rust-CHANNEL.toml (and its .sha256 and .asc) passes through uncached, as a channel moves, and a
+// file under a release date, /rustup/dist/YYYY-MM-DD/FILE (a dated manifest or a component archive), comes from
+// static.rust-lang.org, cached. rustup itself points a manifest's static.rust-lang.org URLs at the server it was given,
+// so every byte passes unchanged and rustup's hash checks still hold. rustup's self-update and anything else is 404.
+func (s *Server) rustup(w http.ResponseWriter, r *http.Request, rest string) {
+	parts := strings.Split(rest, "/")
+	switch {
+	case parts[0] != "dist":
+		http.NotFound(w, r)
+	case len(parts) == 2 && rustChannel.MatchString(parts[1]):
+		s.pass(w, r, at(s.cfg.Rustup, "/"+rest), maxIndex)
+	case len(parts) == 3 && rustDate.MatchString(parts[1]) && rustFile.MatchString(parts[2]):
+		s.cached(w, r, s.cachePath("rustup", parts[1], parts[2]), at(s.cfg.Rustup, "/"+rest), "application/octet-stream",
+			maxPackage)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // validIndexPath accepts a sparse index file path: the crate's lower-case name under the directories its length

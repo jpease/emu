@@ -55,6 +55,33 @@ func TestFactsAskTheDaemonOncePerStart(t *testing.T) {
 	}
 }
 
+// The engine's CPU count is asked once per start, and an answer that is not a positive count is an error, not a
+// count.
+func TestEngineCPUs(t *testing.T) {
+	answer := "8\n"
+	calls := stubDaemon(t, func(args []string) ([]byte, error) {
+		if args[0] != "info" {
+			t.Errorf("asked %q", args)
+		}
+		return []byte(answer), nil
+	})
+	ctx := WithFacts(context.Background())
+	for range 2 {
+		if n, err := EngineCPUs(ctx); err != nil || n != 8 {
+			t.Fatalf("EngineCPUs = %d, %v", n, err)
+		}
+	}
+	if calls() != 1 {
+		t.Errorf("%d daemon calls in one start, want 1", calls())
+	}
+	for _, bad := range []string{"", "0", "-2", "eight", "<no value>"} {
+		answer = bad
+		if n, err := EngineCPUs(context.Background()); err == nil {
+			t.Errorf("answer %q: EngineCPUs = %d, want an error", bad, n)
+		}
+	}
+}
+
 // A daemon that did not answer is not remembered as answering: the next call asks again and sees the daemon's state
 // then, and the error reaches the caller.
 func TestFactsKeepOnlySuccesses(t *testing.T) {

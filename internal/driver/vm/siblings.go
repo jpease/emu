@@ -26,7 +26,7 @@ const guestUsers = "/Users"
 
 // guestHomeReserved are the top-level names in the agent's home that are emu's or the system's; a sibling never
 // lands on or below one. Dot names (shell startup files, ssh, tool state) are refused too.
-var guestHomeReserved = []string{"Library", "work", "Desktop", "Documents", "Downloads", "emu-outbox", "emu-handoff.md"}
+var guestHomeReserved = []string{"Library", "Desktop", "Documents", "Downloads", "emu-outbox", "emu-handoff.md"}
 
 // guestRefusal is why a sibling cannot be installed at the guest path p, or "". It is installed as root, read-only,
 // below /Users (beside the agent's home or in it); never on the agent's startup files, workspace or emu's files.
@@ -46,6 +46,15 @@ func guestRefusal(p string) string {
 		return "it is the agent's home"
 	}
 	top, _, _ := strings.Cut(inside, "/")
+	if strings.EqualFold(top, "work") {
+		// ~/work is the agent's workspace: only ~/work/NAME, directly beside the repo, is open (D-184), unless emu
+		// uses NAME there.
+		name, ok := siblings.WorkChild(p, guestWork)
+		if !ok {
+			return "only ~/work/NAME, directly beside the repo, is open in ~/work (use ../NAME)"
+		}
+		return siblings.WorkRefusal(name)
+	}
 	if strings.HasPrefix(top, ".") {
 		return "~/" + top + " is the agent's own"
 	}
@@ -69,7 +78,8 @@ func siblingPaths(rels []string) ([]string, error) {
 // for a link before the refresh). Missing parents are created as root. Every named path is then deleted and each copy
 // moved to its leaf owned by root and read-only (a=rX drops every write and set-id bit), relative to that directory,
 // so nothing is deleted or written through a link. The agent can still hide a copy by renaming a parent it owns; the
-// next refresh puts it back.
+// next refresh puts it back. The one agent-owned component it accepts is ~/work, for a copy directly in it
+// (~/work/NAME, beside the repo).
 const siblingsScript = `set -eo pipefail
 umask 022
 set -f
@@ -87,6 +97,7 @@ for p in "${new[@]}" "${prev[@]}"; do
   esac
   case "$p" in
     */../*|*/..|*/./*|*/.|*//*|"$users"/agent|"$users"/Shared|"$users"/Shared/*) bad "not a sibling path" ;;
+    "$users"/agent/work|"$users"/agent/work/*/*) bad "only ~/work/NAME is a sibling path" ;;
   esac
 done
 cd -P -- "$users"
@@ -111,7 +122,8 @@ walk() {
     case "$PWD" in
       "$agent"|"$agent"/*)
         IFS=" " read -r _ _ uid _ <<<"$(/bin/ls -ldn -- "$c")"
-        if [ "$uid" != "$rootuid" ]; then bad "$c is not owned by root"; fi ;;
+        # ~/work is the agent's own workspace; the leaf in it is a root-owned copy
+        if [ "$uid" != "$rootuid" ] && [ "$PWD/$c" != "$agent/work" ]; then bad "$c is not owned by root"; fi ;;
     esac
     cd -P -- "$c"
   done
@@ -129,6 +141,7 @@ for p in "${new[@]}"; do
   /usr/sbin/chown -R root:wheel "$stage/$i"
   /bin/chmod -R a=rX "$stage/$i"
   walk 1
+  if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then bad "$leaf appeared after it was deleted"; fi
   /bin/mv -- "$stage/$i" "./$leaf"
   i=$((i + 1))
 done`

@@ -166,16 +166,16 @@ func TestToolSet(t *testing.T) {
 		return out
 	}
 	got, err := toolSet([]policy.VMTool{graph, just, semgrep, node})
-	want := []string{"bash", "just", "node", "@colbymchenry/codegraph", "semgrep", "@anthropic-ai/claude-code", "@openai/codex",
+	want := []string{"bash", "git-lfs", "just", "node", "@colbymchenry/codegraph", "semgrep", "@anthropic-ai/claude-code", "@openai/codex",
 		"@google/gemini-cli", "@oven/bun-darwin-aarch64", "@oh-my-pi/pi-coding-agent"}
 	if err != nil || !slices.Equal(names(got), want) {
-		t.Errorf("install order %q, %v; want GNU bash, archives, then packages, then the agent CLIs", names(got), err)
+		t.Errorf("install order %q, %v; want GNU bash, git-lfs, archives, then packages, then the agent CLIs", names(got), err)
 	}
 	if !needsProxy(got) {
 		t.Error("packages need the proxy tunnel")
 	}
 	got, err = toolSet([]policy.VMTool{just, semgrep})
-	if err != nil || !slices.Equal(names(got), []string{"bash", "just", "semgrep"}) {
+	if err != nil || !slices.Equal(names(got), []string{"bash", "git-lfs", "just", "semgrep"}) {
 		t.Errorf("without Node: %q, %v; want no agent CLIs", names(got), err)
 	}
 	if got, _ := toolSet([]policy.VMTool{just}); needsProxy(got) {
@@ -192,11 +192,17 @@ func TestToolSet(t *testing.T) {
 	if _, err := toolSet([]policy.VMTool{codex}); err == nil || !strings.Contains(err.Error(), "installs from image/clis' lockfile") {
 		t.Errorf("vm_tools naming an agent CLI: %v", err)
 	}
-	// A vm_tools entry that provides bash is the owner's pin: it replaces emu's GNU bash.
+	// A vm_tools entry that provides bash is the owner's pin: it replaces emu's GNU bash, and installs with the other
+	// archives, after the built-in git-lfs.
 	own := policy.VMTool{Name: "bash", Version: "5.2.15", Kind: policy.VMToolArchive, Bin: []string{"bash"}}
-	if got, err := toolSet([]policy.VMTool{own, just}); err != nil || !slices.Equal(names(got), []string{"bash", "just"}) ||
-		got[0].Kind != policy.VMToolArchive {
+	if got, err := toolSet([]policy.VMTool{own, just}); err != nil || !slices.Equal(names(got), []string{"git-lfs", "bash", "just"}) ||
+		got[1].Kind != policy.VMToolArchive {
 		t.Errorf("vm_tools bash: %+v, %v; want it in place of GNU bash", got, err)
+	}
+	// So does one that provides git-lfs: emu's pinned release is left out.
+	ownLFS := policy.VMTool{Name: "lfs", Version: "3.0.0", Kind: policy.VMToolArchive, Bin: []string{"bin/git-lfs"}}
+	if got, err := toolSet([]policy.VMTool{ownLFS}); err != nil || !slices.Equal(names(got), []string{"bash", "lfs"}) {
+		t.Errorf("vm_tools git-lfs: %q, %v; want it in place of emu's git-lfs", names(got), err)
 	}
 }
 

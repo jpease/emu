@@ -84,7 +84,7 @@ func TestPlanContainerHeldKey(t *testing.T) {
 		t.Errorf("session client env = %q", p.env)
 	}
 	for _, k := range []string{"NO_PROXY", "no_proxy"} {
-		if v := env[k]; len(v) != 1 || !slices.Contains(strings.Split(v[0], ","), name) || !slices.Contains(strings.Split(v[0], ","), proxy.ProxyContainer) {
+		if v := env[k]; len(v) != 1 || !slices.Contains(strings.Split(v[0], ","), name) || !slices.Contains(strings.Split(v[0], ","), proxy.ProxyHost) {
 			t.Errorf("%s = %q, want it to name %s", k, v, name)
 		}
 	}
@@ -203,7 +203,7 @@ func TestPlanContainerNoHeldKey(t *testing.T) {
 		if p.keys != nil || env["ANTHROPIC_BASE_URL"] != nil || env["ANTHROPIC_AUTH_TOKEN"] != nil || !slices.Equal(p.env, tc.env) {
 			t.Errorf("%s: keys %v, env %q, client env %q", tc.name, p.keys, env, p.env)
 		}
-		if v := env["NO_PROXY"]; !slices.Equal(v, []string{"localhost,127.0.0.1,::1," + proxy.ProxyContainer + "," + proxy.GoProxyContainer}) {
+		if v := env["NO_PROXY"]; !slices.Equal(v, []string{"localhost,127.0.0.1,::1," + proxy.ProxyHost + "," + proxy.GoProxyHost}) {
 			t.Errorf("%s: NO_PROXY %q", tc.name, v)
 		}
 		if strings.Contains(strings.Join(p.args, " "), "openai_base_url") {
