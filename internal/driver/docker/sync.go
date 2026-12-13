@@ -42,10 +42,12 @@ func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
+	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), filepath.Join(dir, "lfs.tar"), ws)
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", "-e", "REFSPEC="+src.Refspec(),
-		"-e", "BASE_REFSPEC="+src.BaseRefspec(),
-		c.Image, "bash", "-c", wsscript.SyncScript)
+		"-e", "BASE_REFSPEC="+src.BaseRefspec())
+	dargs = append(dargs, lfsTarArgs(lfs)...)
+	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SyncScript)
 	if err := runHelper(ctx, "sync", dargs); err != nil {
 		return err
 	}

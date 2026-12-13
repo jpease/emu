@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -410,6 +411,7 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, ba
 	}
 	sys.Info("seeding %s from %s (%s, commits only) at the session's start", filepath.Base(string(w)), root, src.BundleRef())
 	repo.NoteSeedLimits(ctx, root, src)
+	repo.StageLFS(ctx, root, src.Tips(), w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
 	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
 		_ = os.Remove(tmp)
@@ -477,6 +479,8 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		_ = os.Remove(tmp)
 		return sys.InterruptOr(ctx, err)
 	}
+	// The objects are in place before the bundle that names them, whose presence queues the sync.
+	repo.StageLFS(ctx, root.String(), src.Tips(), syncLFS(w.pending(name)), idle.Slug.String())
 	spec := w.pending(strings.TrimSuffix(name, syncSuffix) + ".refspec")
 	specs := src.Refspec() + "\n"
 	if src.Base() != "" {
@@ -536,6 +540,57 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 		return job.TooBig(d.c.TmpDir)
 	}
 	return err
+}
+
+// ExportLFS streams to w the Git LFS objects named by oids from the stored clone (repo.tar, written with the export
+// bundle), each renamed from repo/.git/lfs/objects/aa/bb/<oid> to aa/bb/<oid>; nothing boots. emu import checks every
+// entry against its pointer (D-185). A store without repo.tar sends an empty stream.
+func (d *Driver) ExportLFS(_ context.Context, slug repo.Slug, oids []string, w io.Writer) error {
+	f, err := os.Open(d.ws(slug).path(repoTar))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return lfsFromRepoTar(f, oids, w)
+}
+
+// lfsFromRepoTar copies the regular-file entries of the clone's tar r that are the objects of oids, renamed to their
+// place in the store, as a tar to w.
+func lfsFromRepoTar(r io.Reader, oids []string, w io.Writer) error {
+	want := make(map[string]string, len(oids))
+	for _, oid := range oids {
+		rel := repo.LFSObjectRel(oid)
+		want["repo/.git/lfs/objects/"+rel] = rel
+	}
+	tr, tw := tar.NewReader(r), tar.NewWriter(w)
+	for len(want) > 0 {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if errors.Is(err, tar.ErrInsecurePath) {
+			continue // no object's name
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		rel, ok := want[name]
+		if !ok || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		delete(want, name)
+		if err := tw.WriteHeader(&tar.Header{Name: rel, Mode: 0o644, Size: h.Size, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
 }
 
 // Verify does not run the repo's verify command: emu starts no VM for it, and the command never runs

@@ -29,11 +29,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
@@ -41,7 +41,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159
 
@@ -5458,3 +5458,61 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** In the VM `~/work` is agent-owned, so the agent can replace or hide `~/work/NAME` between starts,
   like any parent it owns; the next start puts it back. The installer refuses to install over a leaf that appears
   between its delete and its move.
+
+### The host copies Git LFS objects into a session and back, checking each against its pointer (#20) {#D-185}
+
+- **Decision (owner, on #20):** a session gets the content of its Git LFS files with no network. The image (apt) and
+  every golden (a pinned release, `golden_tools.go`) carry git-lfs. At a seed, `--fresh` and `emu sync` the host copies
+  the objects the seeded commits name from its own `.git/lfs/objects` into the workspace's; an object the host lacks
+  stays a pointer, with a note. The clone's `lfs.url` points at nothing. Import carries pointers in the commits and the
+  new objects beside them. Verify gets the objects through the same staging as `include`.
+- **Reason:** a repo whose tests or checks read LFS-tracked fixtures failed in the session for a reason the agent could
+  not fix.
+- **Consequence:**
+  - The host needs no git-lfs. emu reads pointers out of git's objects (`repo.ParseLFSPointer`: at most 1024 bytes,
+    the spec's v1 lines, a `sha256` oid and a size) and copies objects between stores, checking size and sha256 as it
+    copies (`repo.WriteLFSTar`, `repo.ReceiveLFSTar`).
+  - D-157 is unchanged: a landing still writes every file as committed, with every filter off, so an LFS file lands as
+    its pointer. What changes is that the object is then in the host's store, where `emu import` put it, so
+    `git lfs checkout` writes the content without fetching and `git lfs fsck` passes. The landing's status checks
+    (D-175) keep the filters on as before.
+- **Decision (implementer):** seed and sync read the pointers in the trees of the seeded tips only (the branch, and the
+  policy base), at paths whose `filter` attribute is `lfs` in that tree. The attributes come from
+  `git check-attr --cached` on a temporary index of the tree in the git directory.
+  - **Reason:** the tip is what the session checks out; history can hold far more objects than one checkout uses, and
+    `git lfs fetch` itself defaults to recent refs. `git check-attr --source` needs git 2.40, newer than the git macOS
+    ships.
+  - **Consequence:** a file in an older commit stays a pointer when checked out.
+  - **Rejected:** every object of the bundled history (unbounded size); every blob that parses as a pointer,
+    attributes ignored (would copy objects for files git-lfs never smudges).
+- **Decision (implementer):** seed size is reported, not capped. emu prints the count and size of what it copied and
+  warns above 1 GiB, as `max_build` warns, since every seed, `--fresh` and sync copies the objects again. A failure to
+  read pointers or copy objects is a warning, and the files stay pointers.
+  - **Reason:** the objects are the repo's own and the host already holds them; refusing the seed would stop the
+    session for content it can run without. A new policy key for the threshold has no user yet.
+  - **Rejected:** a policy key like `max_build`; copying only objects the workspace lacks (the host would have to trust
+    the workspace's listing of its own store).
+- **Decision (implementer):** the clone gets `git lfs install --local --skip-smudge --skip-repo`, `lfs.url` set to
+  `http://127.0.0.1:9/emu-lfs-off` and `lfs.locksverify=false`, only when it has no `filter.lfs.process` yet. A seed
+  runs `git lfs checkout`; a sync leaves the work tree alone. The verify run sets up the same config before its
+  checkout. `emu-verify` in a session points its clone's `lfs.storage` at the session's store.
+  - **Reason:** `--skip-smudge` makes the filter read a local object and leave a missing one as its pointer, never
+    fetch; without it a checkout of a commit whose object is missing fails on the unreachable URL. `--skip-repo` adds no
+    hooks, so a sync cannot fail on an agent's own hook. A loopback port nothing listens on fails at once, and no proxy
+    takes a loopback address.
+  - **Rejected:** a `file://` URL (git-lfs treats it as a local remote with its own transfer agent, one more path that
+    could reach files); `--force` on a clone the agent already set up (would overwrite its settings at every sync).
+- **Decision (implementer):** on import the host lists the pointers among the blobs the imported commits add that no
+  ref reached before (`git rev-list --objects <tips> --not --all`), whatever their attributes, and asks the workspace
+  (`Driver.ExportLFS`) for the objects its store lacks: a helper container with the volume read-only on the container
+  route, the stored `repo.tar` on the macOS VM route. It keeps an entry only when it is a regular file named
+  `aa/bb/<oid>` for an asked oid, of its pointer's size and sha256, and refuses everything else. The report and stderr
+  (with `--json`) give the counts. It runs once the import goes ahead, before the refs are written and before verify.
+  It never blocks the import; asked objects over the bundle's free-space budget are not copied at all.
+  - **Reason:** the host decides what it asks for and checks everything that comes back, so a session can only add
+    objects its own commits name, each content-addressed. The commits are what the import is about; a missing object
+    leaves a pointer the owner can fill with `git lfs fetch` or a new session. Attributes need a tree per blob, and a
+    verified object the host never smudges costs only space.
+  - **Rejected:** a tar beside the export bundle chosen by the workspace (the host would read whatever the session
+    chose to send, and the container export has one output); the JSON document's schema gaining an `lfs` field (a
+    public format change this issue does not need).

@@ -1001,8 +1001,10 @@ func TestProvisionWithoutPackagesOpensNoTunnel(t *testing.T) {
 		t.Fatalf("ports %+v, %v; want none", ports, err)
 	}
 	dir := t.TempDir()
-	files := map[string][]string{"just": {filepath.Join(dir, "just.tgz")}, "bash": {filepath.Join(dir, "tarball")}}
+	files := map[string][]string{"just": {filepath.Join(dir, "just.tgz")}, "bash": {filepath.Join(dir, "tarball")},
+		"git-lfs": {filepath.Join(dir, "git-lfs.zip")}}
 	writeFile(t, files["just"][0], "JUST")
+	writeFile(t, files["git-lfs"][0], "LFS")
 	r := provisionWith(t, tools, files, ports)
 	if slices.Contains(r.log(), "start ssh tunnel") {
 		t.Errorf("events %q; want no tunnel", r.log())

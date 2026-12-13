@@ -148,13 +148,18 @@ func ResolveSeedSource(ctx context.Context, repo string, requested *BranchName) 
 	return src, nil
 }
 
-// MakeBundle writes src's history from repo to path: BundleRef, and the base branch when src has one.
-func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
-	refs := []string{src.BundleRef()}
-	if b := "refs/heads/" + src.base; src.base != "" && b != refs[0] {
+// Tips are the refs a seed or sync of src carries: BundleRef, and the base branch when src has one.
+func (s SeedSource) Tips() []string {
+	refs := []string{s.BundleRef()}
+	if b := "refs/heads/" + s.base; s.base != "" && b != refs[0] {
 		refs = append(refs, b)
 	}
-	mk := sys.CmdContext(ctx, "git", append([]string{"-C", repo, "bundle", "create", path}, refs...)...)
+	return refs
+}
+
+// MakeBundle writes src's history from repo to path: its Tips.
+func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
+	mk := sys.CmdContext(ctx, "git", append([]string{"-C", repo, "bundle", "create", path}, src.Tips()...)...)
 	mk.Stderr = os.Stderr
 	if sys.RunCmd(ctx, mk) != nil {
 		return sys.Errorf("git bundle failed")
@@ -202,9 +207,9 @@ type SyncOptions struct {
 }
 
 // SeedLimits lists what a clone of src's bundle cannot carry: submodule contents (the bundle holds the gitlinks,
-// not the submodules' commits, and a session has no route to fetch them) and Git LFS objects (the files arrive as
-// pointer text, and the image has no git-lfs). It reads the committed tree, which is what is seeded. Each entry is
-// one line naming the cause.
+// not the submodules' commits, and a session has no route to fetch them). It reads the committed tree, which is what
+// is seeded. Each entry is one line naming the cause. Git LFS content is copied with the seed (StageLFS), and its
+// note names any object the host lacks.
 func SeedLimits(ctx context.Context, repo string, src SeedSource) []string {
 	var out []string
 	if tree, err := Git(ctx, repo, "ls-tree", "-r", src.BundleRef()); err == nil {
@@ -218,12 +223,6 @@ func SeedLimits(ctx context.Context, repo string, src SeedSource) []string {
 			out = append(out, "submodules are not seeded: "+strings.Join(links[:min(len(links), 3)], ", ")+
 				moreSuffix(len(links), 3)+" will be empty directories in the session")
 		}
-	}
-	// A failed grep means no match (exit 1) as often as an error; either way there is nothing to name.
-	if hits, err := Git(ctx, repo, "grep", "-l", "-E", `filter=lfs`, src.BundleRef(), "--", ":(glob)**/.gitattributes"); err == nil && strings.TrimSpace(hits) != "" {
-		first, _, _ := strings.Cut(strings.TrimSpace(hits), "\n")
-		out = append(out, "Git LFS files are not seeded: "+strings.TrimPrefix(first, src.BundleRef()+":")+
-			" has filter=lfs, so those files will be pointer text in the session")
 	}
 	return out
 }

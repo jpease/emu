@@ -1253,6 +1253,48 @@ says so.
 back a task that was cancelled or whose own import was refused. When it succeeds, it marks the task `imported` (see
 [Delegated tasks](#delegated-tasks)).
 
+### Git LFS in a session
+
+A file whose path `.gitattributes` gives `filter=lfs` has its content in the session, with no network (D-185). The
+image and every macOS golden carry git-lfs.
+
+- **Seed, `--fresh` and `emu sync`.** emu reads the Git LFS pointers in the seeded trees on the host: the branch's tip
+  and, with a policy `base`, the base's. It needs no git-lfs on the host. A pointer is a blob of at most 1024 bytes in
+  the spec's v1 format, with a `sha256` oid. emu copies each object they name from the host's `.git/lfs/objects` into
+  the workspace's, checking its size and sha256.
+- **The clone.** It gets `git lfs install --local --skip-smudge --skip-repo`, `lfs.url` set to
+  `http://127.0.0.1:9/emu-lfs-off` (nothing listens there) and `lfs.locksverify=false`. A seed then runs
+  `git lfs checkout`. A checkout or merge in the session writes the content of the objects the clone holds and leaves
+  any other LFS file as its pointer. Nothing is fetched or pushed.
+- **Sync.** `emu sync` adds the objects to the clone's store and leaves the work tree alone. Merging the synced ref
+  writes their content.
+- **Missing objects.** An object the host's store lacks, or holds with the wrong size or sha256, stays a pointer. emu
+  prints one note with the count. `git lfs fetch` on the host, then `emu sync`, brings it in.
+- **Size.** emu prints how many objects it copied and their size. It warns above 1 GiB, because every seed, `--fresh`
+  and sync copies them all again.
+- **Only the tips.** Objects named only by older commits are not copied. Such a file stays a pointer when an older
+  commit is checked out.
+- **Older image or golden.** One without git-lfs leaves the files as pointer text and says so.
+
+On import, the commits carry pointers only. The clone's filter stores a changed LFS file as a new pointer when it is
+committed, and so does the export's commit of uncommitted work.
+
+- Once an import goes ahead, emu lists the pointers among the blobs the imported commits add. It asks the workspace for
+  the objects the host's `.git/lfs/objects` lacks. On the macOS VM route they come from the stored clone, without a
+  boot.
+- emu keeps an object only when its size and sha256 are its pointer's. It writes nothing else the workspace sends.
+- The report says what happened, before the verify results, and adds a `WARNING:` line for refused entries or a
+  failed copy. With `--json` these lines go to stderr.
+
+  ```text
+  Git LFS: the imported commits name 2 new objects: 1 copied into .git/lfs/objects (3m), 1 already there, 0 not copied (those files are pointers without content here).
+  ```
+
+- Copying never blocks an import. When the objects together take more than the free-space budget of the bundle, none
+  is copied.
+- `emu land` writes the pointers. `git lfs checkout` then writes their content from the objects import copied, and
+  `git lfs fsck` finds them.
+
 ### Removing old workspaces (`emu gc`)
 
 `emu gc` selects workspaces last used longer ago than `--older-than` (`30d`, `12h`) and larger than `--larger-than`
@@ -2672,6 +2714,7 @@ Each of these is an error inside a `[repo]` table.
   - Before it publishes a golden, `golden provision` prints how each package's resolved dependency tree differs from the previous golden's.
   - Every golden also carries GNU bash 5.3 with the official patches (5.3.20). It is built in the guest from the GNU tarball and patches that `golden_bash.go` pins by sha256, checked on the host and again in the guest. So `#!/usr/bin/env bash` scripts and `just` recipes get bash 5, while `/bin/bash` stays the system's 3.2.
   - A `vm_tools` entry whose `bin` provides `bash` replaces that bash. The golden's manifest records it as kind `source`, and `emu vm doctor` checks it like the other tools (`ok: bash 5.3.20`).
+  - Every golden also carries git-lfs 3.8.1, the upstream darwin-arm64 release that `golden_tools.go` pins by sha256, checked on the host and again in the guest. It gives a session's Git LFS files their content (see [Git LFS in a session](#git-lfs-in-a-session)). A `vm_tools` entry whose `bin` provides `git-lfs` replaces it.
 - `emu vm golden provision` writes its steps' child output to `$EMU_STATE/vm/provision-YYYYMMDD-HHMMSS.log` (mode 600), one file per run. Opening a new one removes all but the newest five. Nothing else in that directory is touched.
 
 ### Checking the result (`emu policy show`)
@@ -3234,7 +3277,8 @@ verify = "just check-repo"
 - emu starts the proxy first, as `emu run` does. When it can't (or it refuses to restart while sessions are live), the run does not happen and the report says why.
 - No host path is mounted except:
   - the history the run starts from: a temporary directory at `/seed`, read-only, holding one pack of HEAD's and the base branch's history, which emu makes once per import;
-  - what the policy inputs below add: a temporary directory holding the include tar at `/in`, and each sibling's staged copy.
+  - what the policy inputs below add: a temporary directory holding the include tar at `/in`, and each sibling's staged copy;
+  - the host's Git LFS objects of the commit's tree, as a tar in that same `/in` directory, copied and checked as a seed copies them ([Git LFS in a session](#git-lfs-in-a-session)). The run installs them before its checkout, so the LFS files have their content.
 
 **What it gets from policy.** The run gets what a session of the repo gets from the host's policy and files, through the same code, never from the branch:
 
@@ -3446,7 +3490,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - Either way, the result's tree is checked against the one worked out before the window opened.
 - **Filters and merge drivers.** The landed `.gitattributes` is the session's. It picks which of your filters and merge drivers git runs on the landed files, git-lfs's smudge included (which fetches from the URL the landed `.lfsconfig` names).
   - So every git command of a landing that merges, writes or hashes files (`merge`, `merge-tree`, `read-tree -u`, and the `checkout-index` of `--abort`) runs with each filter and merge driver your git config defines, in any scope, turned off: `filter.<name>.smudge=`, `.clean=`, `.process=` and `.required=false`, and `merge.<name>.driver=false`. The last makes a file that driver would merge a conflict.
-  - Each landed file is written as committed, and a git-lfs file as its pointer (`git lfs checkout` fetches its content).
+  - Each landed file is written as committed, and a git-lfs file as its pointer. `git lfs checkout` writes its content from `.git/lfs/objects`, where `emu import` copied the objects the session added ([Git LFS in a session](#git-lfs-in-a-session)), and fetches only an object that is not there.
   - After the merge or apply, emu hashes every landed regular file as `git add` would with those drivers off. It refuses, putting the landing back, unless each is its blob.
   - A driver whose name holds `=` can't be named by `git -c`, so `emu land`, `emu import` and `emu review --branch` refuse while one is defined.
   - The merge command that `emu import` and `emu review --branch` print carries the same settings.

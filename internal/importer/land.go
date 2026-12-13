@@ -58,8 +58,8 @@ The merge runs with hooks and fsmonitor off and no editor; it fast-forwards or m
 configuration says. --apply leaves HEAD where it is and stages the same result. Either way every filter and merge
 driver your git config defines is off, since the session's .gitattributes picks which of them would run; the merge
 emu import and emu review print turns them off too. Each landed file is written as committed, and emu checks that
-it is: a git-lfs file lands as its pointer (git lfs checkout fetches its content). emu land --abort writes files
-back the same way.
+it is: a git-lfs file lands as its pointer (git lfs checkout writes its content from the objects emu import copied
+into .git/lfs/objects). emu land --abort writes files back the same way.
 
 A landing is journaled in $EMU_STATE/land/ and holds the lock imports into the repo take, so no import and no other
 landing runs meanwhile. If emu land is killed, emu land --abort puts the branch, the index and every path the

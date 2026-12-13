@@ -126,7 +126,7 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 		return err
 	}
 	v = withTask(c, slug, v)
-	a := importAcceptance(p, repo, acceptRisky, job.Limit, doc, d)
+	a := importAcceptance(p, repo, slug, acceptRisky, job.Limit, doc, d)
 	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: acceptRisky}}
 	a.Record = rec.branches
 	gitDir, err := workspace.LockGitDir(c, root)
@@ -148,8 +148,9 @@ func withTask(c *config.Config, slug repopkg.Slug, v importer.Verification) impo
 }
 
 // importAcceptance is the acceptance an import of d's bundle is held to: the policy's for repo, capped at limit new
-// bytes, with doc as its document, the retry hint a macOS session needs, and --accept-risky's override.
-func importAcceptance(p *policy.Policy, repo string, acceptRisky bool, limit sys.Size, doc io.Writer, d driver.Driver) importer.Acceptance {
+// bytes, with doc as its document, the retry hint a macOS session needs, --accept-risky's override, and slug's
+// workspace on d as the source of the Git LFS objects the imported commits add.
+func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRisky bool, limit sys.Size, doc io.Writer, d driver.Driver) importer.Acceptance {
 	a := acceptanceOf(p, repo, acceptRisky)
 	a.MaxNewBytes = limit
 	a.Doc = doc
@@ -157,6 +158,7 @@ func importAcceptance(p *policy.Policy, repo string, acceptRisky bool, limit sys
 		a.Retry = "the bundle was made when the session ended, so importing again cannot fix it: start another session (emu run) and import then"
 	}
 	a.Override = AcceptRiskyOverride(sys.StdConsole(), p, repo)
+	a.LFS = func(oids []string, w io.Writer) error { return d.ExportLFS(context.Background(), slug, oids, w) }
 	return a
 }
 

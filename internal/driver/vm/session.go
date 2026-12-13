@@ -925,6 +925,9 @@ func (s *session) applySyncs(ctx context.Context) error {
 		if err := s.sendFile(ctx, ps.bundle, receiveCommand(guestIn+"/sync.bundle")); err != nil {
 			return fmt.Errorf("copy %s into the guest: %w", filepath.Base(ps.bundle), err)
 		}
+		if err := s.sendLFS(ctx, ps.lfs); err != nil {
+			return err
+		}
 		if err := s.push.ssh(ctx, s.d.agent(), syncCommand(ps), cmdIO{}); err != nil {
 			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
 		}
@@ -958,8 +961,26 @@ func (s *session) seed(ctx context.Context) error {
 	if err := s.sendFile(ctx, w.pending(seedBundle), receiveCommand(guestIn+"/seed.bundle")); err != nil {
 		return fmt.Errorf("copy the seed into the guest: %w", err)
 	}
-	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info), cmdIO{}); err != nil {
+	lfs := ""
+	if w.has(w.pending(lfsTar)) {
+		lfs = w.pending(lfsTar)
+	}
+	if err := s.sendLFS(ctx, lfs); err != nil {
+		return err
+	}
+	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info, lfs != ""), cmdIO{}); err != nil {
 		return sys.Errorf("seeding failed in the guest: %v", err)
+	}
+	return nil
+}
+
+// sendLFS copies file, a queued tar of Git LFS objects (repo.StageLFS), to guestLFS; "" sends nothing.
+func (s *session) sendLFS(ctx context.Context, file string) error {
+	if file == "" {
+		return nil
+	}
+	if err := s.sendFile(ctx, file, receiveCommand(guestLFS)); err != nil {
+		return fmt.Errorf("copy the Git LFS objects into the guest: %w", err)
 	}
 	return nil
 }

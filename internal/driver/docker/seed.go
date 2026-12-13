@@ -122,6 +122,7 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
+	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), seed+"/lfs.tar", ws)
 	roots, err := repopkg.RootCommits(ctx, repo)
 	if err != nil {
 		return err
@@ -132,10 +133,11 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 		}
 	}
 	dargs := helperArgs()
-	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work",
+	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp",
 		"-e", "GIT_NAME="+repopkg.GitConfigOr(ctx, repo, "user.name", "agent"),
 		"-e", "GIT_EMAIL="+repopkg.GitConfigOr(ctx, repo, "user.email", "agent@localhost"),
-		"-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base(),
-		c.Image, "bash", "-c", wsscript.SeedScript)
+		"-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
+	dargs = append(dargs, lfsTarArgs(lfs)...)
+	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SeedScript)
 	return runHelper(ctx, "seeding", dargs)
 }

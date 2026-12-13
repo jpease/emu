@@ -19,15 +19,16 @@ import (
 // with the container paths /work and /in moved here.
 const (
 	guestHome      = "/Users/" + agentUser
-	guestWork      = guestHome + "/work" // the container's /work: the clone at repo, a seed in progress at .seed
-	guestRepo      = guestWork + "/repo" // where the tool starts
-	guestEmu       = guestHome + "/.emu" // emu's own files, never part of home.tar
-	guestIn        = guestEmu + "/in"    // the container's /in: bundles pushed in for seed and sync
-	guestOut       = guestEmu + "/out"   // the container's /out: the export bundle
-	guestEnv       = guestEmu + "/env"   // the session's environment with the keys not held, read and deleted when the tool starts
-	guestPort      = "127.0.0.1:3128"    // the guest end of the tunnel; the golden's proxy settings point at it
-	guestProxyPort = 3128                // guestPort's port: the proxy's guest port, which --publish refuses
-	guestKeysPort  = 3129                // the key forwarder's guest port (keyproxy.go's guestKeys): refused by --publish
+	guestWork      = guestHome + "/work"  // the container's /work: the clone at repo, a seed in progress at .seed
+	guestRepo      = guestWork + "/repo"  // where the tool starts
+	guestEmu       = guestHome + "/.emu"  // emu's own files, never part of home.tar
+	guestIn        = guestEmu + "/in"     // the container's /in: bundles pushed in for seed and sync
+	guestOut       = guestEmu + "/out"    // the container's /out: the export bundle
+	guestLFS       = guestIn + "/lfs.tar" // a seed's or sync's Git LFS objects (wsscript.LFSApply's $LFS_TAR)
+	guestEnv       = guestEmu + "/env"    // the session's environment with the keys not held, read and deleted when the tool starts
+	guestPort      = "127.0.0.1:3128"     // the guest end of the tunnel; the golden's proxy settings point at it
+	guestProxyPort = 3128                 // guestPort's port: the proxy's guest port, which --publish refuses
+	guestKeysPort  = 3129                 // the key forwarder's guest port (keyproxy.go's guestKeys): refused by --publish
 )
 
 var guestPaths = strings.NewReplacer("/work/", guestWork+"/", "/in/", guestIn+"/")
@@ -110,13 +111,23 @@ func homeTarCommand(exclude []string) string {
 	return bashScript(nil, homeTarScript, driver.HomeExcludeAll(exclude)...)
 }
 
-func seedCommand(s seedInfo) string {
-	return bashScript([]string{"GIT_NAME=" + s.Name, "GIT_EMAIL=" + s.Email, "BRANCH=" + s.Branch, "BASE=" + s.Base},
+// seedCommand clones the pushed seed bundle; with lfs, guestLFS holds its Git LFS objects.
+func seedCommand(s seedInfo, lfs bool) string {
+	return bashScript(append([]string{"GIT_NAME=" + s.Name, "GIT_EMAIL=" + s.Email, "BRANCH=" + s.Branch, "BASE=" + s.Base}, lfsEnv(lfs)...),
 		inGuest(wsscript.SeedScript))
 }
 
+// syncCommand fetches the pushed sync bundle; guestLFS holds its Git LFS objects when ps has them.
 func syncCommand(ps pendingSync) string {
-	return bashScript([]string{"REFSPEC=" + ps.refspec, "BASE_REFSPEC=" + ps.baseRefspec}, inGuest(wsscript.SyncScript))
+	return bashScript(append([]string{"REFSPEC=" + ps.refspec, "BASE_REFSPEC=" + ps.baseRefspec}, lfsEnv(ps.lfs != "")...), inGuest(wsscript.SyncScript))
+}
+
+// lfsEnv points the workspace script at guestLFS when lfs is set.
+func lfsEnv(lfs bool) []string {
+	if !lfs {
+		return nil
+	}
+	return []string{"LFS_TAR=" + guestLFS}
 }
 
 // contextCommand refreshes the context paths in the clone from guestIn/ctx.tar (wsscript.ContextScript): paths are

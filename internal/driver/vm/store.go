@@ -63,6 +63,7 @@ const (
 	pendingDir   = "pending" // what the next session applies at its start
 	seedBundle   = "seed.bundle"
 	seedFile     = "seed.json"
+	lfsTar       = "lfs.tar" // pending: the host's Git LFS objects of the seeded trees (repo.StageLFS)
 	includeTar   = "include.tar"
 	contextTar   = "context.tar"     // pending: the policy's context paths, copied at the session's start
 	contextList  = "context"         // pending: those paths, one per line; present when a refresh is due
@@ -138,10 +139,14 @@ func (w wsDir) readSeed() (seedInfo, error) {
 	return s, json.Unmarshal(b, &s)
 }
 
-// pendingSync is one emu sync waiting for the next session: its refspec and, with a policy base, the base's.
-type pendingSync struct{ bundle, refspec, baseRefspec string }
+// pendingSync is one emu sync waiting for the next session: its refspec and, with a policy base, the base's, and its
+// tar of Git LFS objects ("" for none).
+type pendingSync struct{ bundle, refspec, baseRefspec, lfs string }
 
 const syncPrefix, syncSuffix = "sync-", ".bundle"
+
+// syncLFS is the tar of Git LFS objects queued beside the sync bundle bundle.
+func syncLFS(bundle string) string { return strings.TrimSuffix(bundle, syncSuffix) + ".lfs.tar" }
 
 // syncName names a queued sync so that name order is queue order.
 func syncName(t time.Time) string {
@@ -173,6 +178,9 @@ func (w wsDir) syncs() ([]pendingSync, error) {
 		ps := pendingSync{bundle: w.pending(n), refspec: lines[0]}
 		if len(lines) == 2 {
 			ps.baseRefspec = lines[1]
+		}
+		if l := syncLFS(ps.bundle); w.has(l) {
+			ps.lfs = l
 		}
 		out = append(out, ps)
 	}

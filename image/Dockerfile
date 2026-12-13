@@ -22,8 +22,9 @@ FROM ${UV_IMAGE} AS uv
 FROM ${ELIXIR_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
 # socat: exec relay binary for `emu run --publish` on the docker route; its only use.
+# git-lfs: gives a session's Git LFS files the content the host copies in (D-185); it never fetches.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git ca-certificates curl build-essential pkg-config libssl-dev cmake clang \
+      git git-lfs ca-certificates curl build-essential pkg-config libssl-dev cmake clang \
       python3 python-is-python3 python3-venv python3-pip jq ripgrep fd-find less procps unzip file socat lsof \
     && ln -s "$(command -v fdfind)" /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*

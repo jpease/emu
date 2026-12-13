@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/wsscript"
 )
 
 // VerifyTimeout is the wall clock one verify run gets on every backend that runs it. RunVerify stops the run then;
@@ -31,8 +32,9 @@ const verifyOutputCap = 8 << 10
 // name, and runs the command there. $5, the ref the policy base branch is given (repo.BaseRefOf), is set to the commit
 // the seed's base file names when set. What the host's
 // policy adds to the checkout crosses beside the bundle: the include paths as /in/inc.tar, extracted over the checkout
-// as a session's include copy is, and the siblings as read-only mounts. A checkout that is not exactly the commit
-// fails before the command starts.
+// as a session's include copy is, and the siblings as read-only mounts. The host's Git LFS objects of the commit's
+// tree cross the same way, as /in/lfs.tar (VerifyLFSTar), set up before the checkout (wsscript.LFSApply) so the
+// checkout gives those files their content. A checkout that is not exactly the commit fails before the command starts.
 //
 // Standard output is the status channel and standard error is the output: the script moves fd 1 to fd 2 and keeps
 // the container's stdout as fd 3, so everything emu's steps and the command print arrives as output. Only once every
@@ -56,6 +58,8 @@ echo /seed/objects > .git/objects/info/alternates
 if [ -s /work/emu-verify.bundle ]; then git fetch -q --no-tags /work/emu-verify.bundle "$ref"; fi
 rm -f /work/emu-verify.bundle
 if [ -n "${5:-}" ]; then git update-ref "$5" "$(cat /seed/base)"; fi
+if [ -f /in/lfs.tar ]; then LFS_TAR=/in/lfs.tar; fi
+` + wsscript.LFSApply + `
 git checkout -q -B "$branch" "$commit"
 if [ -f /in/inc.tar ]; then tar -xf /in/inc.tar -C /work/repo --no-same-owner; fi
 echo emu-verify-started >&3
@@ -81,6 +85,10 @@ const VerifyReportMark = "emu-verify-report\n"
 
 // VerifyIncludeTar is the name of the include copy in the directory a backend mounts at /in.
 const VerifyIncludeTar = "inc.tar"
+
+// VerifyLFSTar is the name of the Git LFS objects of the verified commit's tree (repo.StageLFSObjects) in the
+// directory a backend mounts at /in.
+const VerifyLFSTar = "lfs.tar"
 
 // VerifyScriptArgs are VerifyScript's arguments for job: the ref, the branch, the commit, the command and the
 // base branch's ref, refs/remotes/origin/<base> ("" for no base), the report path ("" for none) and how many bytes

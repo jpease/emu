@@ -104,9 +104,9 @@ func countFetchErrors(log string, subnet netip.Prefix) int {
 
 // verifyMounts are the read-only mounts of job's run, from the host's policy and files: the history the run starts from
 // (job.Seed, at /seed, which the run's checkout uses as an alternate object store), the include paths as one tar
-// in a temporary directory at /in (the tar a session's include copy reads, repo.RecheckIncludes first), and each
-// sibling at the position a session has it (siblingArgs), staged under stage. release removes both; it is safe after
-// an error.
+// in a temporary directory at /in (the tar a session's include copy reads, repo.RecheckIncludes first) beside the
+// host's Git LFS objects of the commit's tree (a seed's staging, D-185), and each sibling at the position a session
+// has it (siblingArgs), staged under stage. release removes both; it is safe after an error.
 func (d Driver) verifyMounts(ctx context.Context, job importer.VerifyJob, stage string) (mounts []string, release func(), err error) {
 	var cleanups []string
 	release = func() {
@@ -122,12 +122,22 @@ func (d Driver) verifyMounts(ctx context.Context, job importer.VerifyJob, stage 
 	if job.Seed.Dir != "" {
 		mounts = append(mounts, "-v", job.Seed.Dir+":/seed:ro")
 	}
-	if len(job.Include) > 0 {
+	lfs, err := repo.LFSTreePointers(ctx, job.Repo, job.Commit)
+	if err != nil {
+		sys.Info("note: cannot read the Git LFS pointers of %s: %v; its LFS files are pointer text in the verify run", job.Commit, err)
+		lfs = nil
+	}
+	if len(job.Include) > 0 || len(lfs) > 0 {
 		dir, err := driver.TarPaths(d.Config, ctx, repo.Path{Root: job.Repo}, config.TempInclude, driver.VerifyIncludeTar, job.Include)
 		if err != nil {
 			return nil, release, err
 		}
 		cleanups = append(cleanups, dir)
+		if len(lfs) > 0 {
+			if err := repo.StageLFSObjects(ctx, job.Repo, lfs, filepath.Join(dir, driver.VerifyLFSTar), "the verify run"); err != nil {
+				return nil, release, err
+			}
+		}
 		mounts = append(mounts, "-v", dir+":/in:ro")
 	}
 	if !job.Siblings.Empty() {

@@ -31,6 +31,10 @@ type Acceptance struct {
 	// help: the macOS VM's stored bundle was made at session end. Empty: run the import again.
 	Retry string
 
+	// LFS, when set, writes a tar of the workspace's Git LFS objects named by oids (driver.Driver.ExportLFS): an
+	// import that goes ahead copies the objects its new pointers name from it (importLFS). nil copies none.
+	LFS LFSSource
+
 	analyses *analysisCache // the review analysis kept across runs; set by the commands that use it, nil keeps none
 }
 

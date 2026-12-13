@@ -42,6 +42,15 @@ var agentCLIs = []policy.VMTool{
 	{Name: "@oh-my-pi/pi-coding-agent", Version: "19.4.1", Kind: policy.VMToolNPM, Bin: []string{"omp"}, Check: []string{"--version"}},
 }
 
+// gitLFS is the git-lfs every golden carries unless vm_tools provides its own `git-lfs` (#20, DECISIONS D-185): the
+// upstream darwin-arm64 release, pinned by the sha256 GitHub publishes for the asset, which the host checks and
+// provision.sh tool-archive checks again in the guest. A session's clone reads the LFS objects the host copied in;
+// nothing in the guest fetches them.
+var gitLFS = policy.VMTool{Name: "git-lfs", Version: "3.8.1", Kind: policy.VMToolArchive,
+	URL:    "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip",
+	SHA256: "0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c",
+	Bin:    []string{"git-lfs-3.8.1/git-lfs"}, Check: []string{"--version"}}
+
 // clisDir holds the agent CLIs' package.json and package-lock.json, relative to the materialized assets.
 const clisDir = "image/clis"
 
@@ -161,19 +170,16 @@ func newestMatching(have []runtimeImage, platform, v string) (runtimeImage, bool
 	return have[found], true
 }
 
-// toolSet is the order provisioning installs the tools in: emu's GNU bash (unless a vm_tools entry provides bash),
-// the archives (Node among them), then the npm and pip packages, then the agent CLIs when the set provides npm. npm
-// packages without npm, or a tool claiming an agent CLI's command, are refused.
+// toolSet is the order provisioning installs the tools in: emu's GNU bash (unless a vm_tools entry provides bash) and
+// git-lfs (unless one provides git-lfs), the archives (Node among them), then the npm and pip packages, then the agent
+// CLIs when the set provides npm. npm packages without npm, or a tool claiming an agent CLI's command, are refused.
 func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	var archives, packages []policy.VMTool
-	hasNPM, needsNPM, ownBash := false, false, ""
+	hasNPM, needsNPM := false, false
 	for _, t := range tools {
 		for _, b := range t.Bin {
 			c := path.Base(b)
 			hasNPM = hasNPM || (c == "npm" && t.Kind == policy.VMToolArchive)
-			if c == "bash" {
-				ownBash = t.Spec()
-			}
 			if slices.ContainsFunc(agentCLIs, func(a policy.VMTool) bool {
 				return slices.ContainsFunc(a.Bin, func(ab string) bool { return path.Base(ab) == c })
 			}) {
@@ -193,18 +199,38 @@ func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	if needsNPM && !hasNPM {
 		return nil, sys.Errorf("vm_tools: npm packages need an archive entry whose bin includes npm (Node)")
 	}
+	out := append(append(builtinTools(tools), archives...), packages...)
+	if hasNPM {
+		return append(out, agentCLIs...), nil
+	}
+	sys.Info("note: vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
+	return out, nil
+}
+
+// builtinTools are the tools a golden carries ahead of vm_tools: emu's GNU bash and git-lfs, each left out when a
+// vm_tools entry provides its command.
+func builtinTools(tools []policy.VMTool) []policy.VMTool {
+	ownBash, ownLFS := "", false
+	for _, t := range tools {
+		for _, b := range t.Bin {
+			switch path.Base(b) {
+			case "bash":
+				ownBash = t.Spec()
+			case gitLFS.Name:
+				ownLFS = true
+			}
+		}
+	}
 	var out []policy.VMTool
 	if ownBash == "" {
 		out = append(out, bashTool())
 	} else {
 		sys.Info("note: vm_tools %s provides bash, so the golden does not build GNU bash %s", ownBash, bashTool().Version)
 	}
-	out = append(append(out, archives...), packages...)
-	if hasNPM {
-		return append(out, agentCLIs...), nil
+	if !ownLFS {
+		out = append(out, gitLFS)
 	}
-	sys.Info("note: vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
-	return out, nil
+	return out
 }
 
 // needsProxy reports whether provisioning installs npm or pip packages (the agent CLIs among them). They reach npm and

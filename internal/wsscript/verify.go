@@ -19,7 +19,8 @@ const (
 // (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
 // paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
 // refs/remotes/origin/<base> and copies the include paths from the working copy over it, as VerifyScript does at
-// import. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
+// import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's own store (lfs.storage,
+// D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
 // under the session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming
 // the holder's pid) allows one run at a time. Its status is the command's; 2 is a usage error and 125 means it could
 // not start the command (no staged command, not in a repo, another run holds the lock, a step of the clone failed).
@@ -68,6 +69,11 @@ if [ -f "$dir/verify-base" ]; then
   else
     say "note: $top has no origin/$base, which emu import's run has from the host"
   fi
+fi
+if command -v git-lfs >/dev/null 2>&1 && git -C "$top" config --get filter.lfs.process >/dev/null 2>&1; then
+  lfsdir=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/lfs || nostart "cannot find the Git LFS store of $top"
+  { git config lfs.storage "$lfsdir" && git config lfs.url ` + LFSOffURL + ` && git config lfs.locksverify false &&
+    git lfs install --local --skip-repo --skip-smudge >/dev/null; } || nostart "cannot set up Git LFS in $clone"
 fi
 if [ -n "$branch" ]; then
   git checkout -q -B "$branch" "$head" || nostart "cannot check out $head"

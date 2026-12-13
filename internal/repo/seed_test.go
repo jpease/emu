@@ -122,38 +122,3 @@ func TestSeedLimitsNamesGitlink(t *testing.T) {
 		t.Fatalf("SeedLimits = %q, want one submodule note naming vendor/lib", got)
 	}
 }
-
-func TestSeedLimitsNamesLFSAttributesInSubdirectory(t *testing.T) {
-	dir := limitsRepo(t)
-	for path, body := range map[string]string{
-		".gitattributes":        "*.txt text\n",
-		"assets/.gitattributes": "*.bin filter=lfs diff=lfs merge=lfs -text\n",
-	} {
-		full := filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	commitAll(t, dir)
-	got := SeedLimits(context.Background(), dir, SeedSource{branch: "main"})
-	if len(got) != 1 || !strings.Contains(got[0], "LFS") || !strings.Contains(got[0], "assets/.gitattributes") {
-		t.Fatalf("SeedLimits = %q, want one LFS note naming assets/.gitattributes", got)
-	}
-}
-
-func TestSeedLimitsReportsBoth(t *testing.T) {
-	dir := limitsRepo(t)
-	head := gitT(t, dir, "rev-parse", "HEAD")
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.bin filter=lfs\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitT(t, dir, "add", "-A")
-	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+head+",a")
-	gitT(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "more")
-	if got := SeedLimits(context.Background(), dir, SeedSource{branch: "main"}); len(got) != 2 {
-		t.Fatalf("SeedLimits = %q, want a submodule and an LFS note", got)
-	}
-}

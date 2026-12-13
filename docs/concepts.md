@@ -713,14 +713,17 @@ Where this page does not describe a mechanism, treat it as not yet available.
 
 ### Submodules and Git LFS
 
-A session clones commits only, so two things in a repo do not arrive:
+A session clones commits only.
 
-- **Submodule contents.** The clone holds the gitlinks, the directories are empty, and a session has no route to fetch
-  the submodules.
-- **Git LFS files.** They are pointer text, because the image has no git-lfs. Import lands them as pointers too.
-
-`emu run` prints one note naming each when the committed tree has a gitlink or a `.gitattributes` with `filter=lfs`.
-That way a build or test failure on those paths is not mistaken for a repo bug.
+- **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
+  route to fetch the submodules. `emu run` prints a note naming them, so a build or test failure on those paths is not
+  mistaken for a repo bug.
+- **Git LFS files** have their content when your repo has their objects. At a seed, `--fresh` and `emu sync`, emu
+  copies the objects the seeded trees name from your `.git/lfs/objects` into the workspace, checking each, and the
+  session's git-lfs reads them there. It never fetches or pushes. An object your repo lacks stays a pointer, and emu
+  prints a note with the count. Commits carry pointers. `emu import` copies the objects the imported commits add back
+  into your `.git/lfs/objects`, keeping only those whose sha256 and size match their pointers. See
+  [Git LFS in a session](reference.md#git-lfs-in-a-session).
 
 ### What the allowlist does not stop
 

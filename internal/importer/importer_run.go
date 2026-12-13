@@ -89,7 +89,9 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	}
 	q.keep = false
 	restore()
-	if err := writeAndReport(out, repo, slug, heads, a, v); err != nil {
+	// The LFS objects are copied before the refs are written: the pointers are the blobs no ref reaches yet, and
+	// verify reads the objects.
+	if err := writeAndReport(out, repo, slug, heads, a, v, a.copyLFS(repo, heads)); err != nil {
 		return err
 	}
 	imported = true
@@ -116,8 +118,8 @@ func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, ca
 }
 
 // writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
-// out, or, with a.Doc, the ImportDoc to that.
-func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification) error {
+// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that.
+func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
 	ns := "refs/agent/" + slug.String()
 	drivers, err := hostDrivers(repo)
 	if err != nil {
@@ -130,6 +132,7 @@ func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head,
 	if err := writeRefs(repo, ns, heads); err != nil {
 		return err
 	}
+	_, _ = fmt.Fprint(out, lfs)
 	rs, kept := verifyBranches(repo, slug, ns, heads, v)
 	_, _ = fmt.Fprint(out, verifyText(heads, rs, kept, v)+"\n")
 	refs := importedRefs(repo, ns)
