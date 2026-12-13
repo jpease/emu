@@ -25,9 +25,33 @@ func TestContainerSiblingPaths(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"/acme/scripts", "/other"}) {
 		t.Errorf("siblingPaths = %v, %v", got, err)
 	}
-	for _, rel := range []string{"../x", "../../usr/local", "../../tmp/x", "../../home/agent/x", "../../etc", "../../emu-context", "../../..", "../../../../work"} {
+	for _, rel := range []string{"../x/y", "../repo", "../.emu-verify-repo", "../../usr/local", "../../tmp/x", "../../home/agent/x", "../../etc", "../../emu-context", "../../..", "../../../../work"} {
 		if _, err := siblingPaths([]string{rel}); err == nil {
 			t.Errorf("%s: placed in the container without an error", rel)
+		}
+	}
+}
+
+// An entry one level up lands at /work/NAME, beside the clone, as a read-only bind mount nested in the workspace
+// volume; a name emu uses there and anything deeper in /work stay refused.
+func TestContainerSiblingBesideTheRepo(t *testing.T) {
+	got, err := siblingPaths([]string{"../tools", "../../acme/scripts", "../../work/other"})
+	if err != nil || !slices.Equal(got, []string{"/work/tools", "/acme/scripts", "/work/other"}) {
+		t.Errorf("siblingPaths = %v, %v", got, err)
+	}
+	a := siblingArgs("/state/siblings/app-1", got[:2])
+	want := []string{"-v", "/state/siblings/app-1/0:/work/tools:ro", "-v", "/state/siblings/app-1/1:/acme/scripts:ro"}
+	if !slices.Equal(a, want) {
+		t.Errorf("args = %q, want %q", a, want)
+	}
+	for _, name := range siblings.WorkReserved {
+		if _, err := siblingPaths([]string{"../" + name}); err == nil {
+			t.Errorf("../%s: placed in /work", name)
+		}
+	}
+	for _, rel := range []string{"../tools/sub", "../../work", "../../work/tools/sub", "../../work/repo"} {
+		if _, err := siblingPaths([]string{rel}); err == nil {
+			t.Errorf("%s: placed in /work", rel)
 		}
 	}
 }

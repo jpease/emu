@@ -1,7 +1,8 @@
 // Package siblings copies the host directories the repo's policy siblings key lists (#175) into a session, read-only,
 // at the same position relative to the session's repo root as they have on the host, so the repo's relative symlinks
 // into a sibling checkout resolve. The copy is one way, made fresh at every session start, size-capped like
-// home_seed, and never exported, imported or kept in a clone: it lives outside the workspace.
+// home_seed, and never exported, imported or kept in a clone: it lives outside the repo, and a copy directly beside the repo (../NAME) is a
+// read-only mount or root-owned directory next to it, never part of it.
 package siblings
 
 import (
@@ -16,9 +17,36 @@ import (
 // Label names the key in errors.
 const Label = "policy siblings"
 
+// WorkReserved are the names emu itself creates beside the repo, in the workspace (/work in a container,
+// ~/work in the macOS VM): the clone, a seed in progress, the context staging directory (".context.XXXXXX"), the
+// in-session and import verify runs' scratch clone, HOME and lock, and the verify bundle. A sibling that lands
+// directly in the workspace never takes one of these names; the match ignores case, as the guest's file system does.
+var WorkReserved = []string{"repo", ".seed", ".context", ".emu-verify-repo", ".emu-verify-home", ".emu-verify.lock", "emu-verify.bundle"}
+
+// WorkRefusal is why name cannot be a sibling's directory in the workspace, or "".
+func WorkRefusal(name string) string {
+	for _, r := range WorkReserved {
+		if strings.EqualFold(name, r) || (r == ".context" && strings.HasPrefix(strings.ToLower(name), ".context.")) {
+			return name + " is a name emu uses in the workspace"
+		}
+	}
+	return ""
+}
+
+// WorkChild reports whether p lies directly in the workspace directory work (absolute, slash-separated, no trailing
+// slash), and the name it has there.
+func WorkChild(p, work string) (string, bool) {
+	name, ok := strings.CutPrefix(p, work+"/")
+	if !ok || name == "" || strings.Contains(name, "/") {
+		return "", false
+	}
+	return name, true
+}
+
 // ParseName is the lexical check of one entry, made when the policy file is read: a relative path that leaves the
 // repo root (it starts with ".." once cleaned), with no glob or control characters. It returns the cleaned path,
-// slash-separated. ".." alone is the repo's parent, which holds the repo itself, so it is refused.
+// slash-separated. ".." alone is the repo's parent, which holds the repo itself, so it is refused. "../NAME" lands beside the repo in the
+// workspace; a name emu uses there (WorkReserved) is refused.
 func ParseName(raw string) (string, error) {
 	if raw == "" || filepath.IsAbs(raw) || strings.ContainsAny(raw, "*?[\\") ||
 		strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
@@ -27,6 +55,12 @@ func ParseName(raw string) (string, error) {
 	clean := path.Clean(filepath.ToSlash(raw))
 	if clean == ".." || !strings.HasPrefix(clean, "../") {
 		return "", sys.Errorf("%s %q: must name a directory outside the repo, below ..", Label, raw)
+	}
+	// "../NAME" lands beside the repo in the workspace, on both routes.
+	if name, ok := strings.CutPrefix(clean, "../"); ok && !strings.Contains(name, "/") {
+		if why := WorkRefusal(name); why != "" {
+			return "", sys.Errorf("%s %q: %s", Label, raw, why)
+		}
 	}
 	return clean, nil
 }

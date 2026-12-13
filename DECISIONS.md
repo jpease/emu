@@ -35,12 +35,12 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159
@@ -1298,6 +1298,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     host adds.
   - Extracting into the workspace volume: a write outside the clone's own paths, which export can reach.
   - Rewriting the repo's symlinks: it would show as a change in every diff.
+- **Amended (#19):** `../NAME`, which lands directly beside the clone in `/work` or `~/work`, is now allowed (D-184).
+  The refusal of the workspace stands for every deeper path.
 
 ### Opt-in per-repo `base` ref (#81) {#D-051}
 
@@ -5430,3 +5432,29 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Python's `os.cpu_count()`, Node's `os.cpus()` and psutil's `cpu_count()` (pytest-xdist's `-n auto` when psutil
     is installed) ignore the set. The docs and the session guide point such tools at `EMU_CPUS`.
   - The macOS VM route is unchanged: its VM has exactly the vCPUs of its cap.
+
+### Siblings may land directly beside the repo in `/work` and `~/work` (#19) {#D-184}
+
+- **Decision:** A `siblings` entry that lands directly in the workspace, `../NAME` (`/work/NAME` in a container,
+  `/Users/agent/work/NAME` in the VM), is allowed. Anything deeper in the workspace is still refused. On the container
+  route the copy is a read-only bind mount nested in the workspace volume, in the session's container only (and in
+  import's verify container, at the same path). On the VM route it is a root-owned read-only copy installed by the same
+  admin script, recorded in `siblings.applied` and removed when dropped; the script accepts the agent-owned `~/work` as
+  the one parent it does not require to be root-owned, and only for a leaf directly in it.
+- **Decision (implementer):** The refused names live in one list, `siblings.WorkReserved`: `repo`, `.seed`,
+  `.context` (and `.context.*`), `.emu-verify-repo`, `.emu-verify-home`, `.emu-verify.lock`, `emu-verify.bundle`.
+  The match ignores case. The policy parser refuses them for `../NAME` when the file is read, and each route refuses
+  them again when it places the path (the record that names what the guest deletes is held to the same rule).
+  - **Reason:** these are every name emu creates beside the clone, in the scripts and drivers; a sibling on one would
+    be deleted or overwritten by a seed, a context refresh or a verify run. The list is checked by tests on both routes.
+  - **Rejected:** refusing every dot name (it would also refuse a user's `../.tools`); a different list per route (the
+    two workspaces hold the same names).
+- **Decision (implementer):** Nothing else changes for the exclusions. Export, status, clean, the size measurement and
+  `emu-verify` work on `/work/repo` and its clone, and `repo.tar` holds only `repo` while `home.tar` skips `~/work`, so
+  a sibling beside the repo is outside all of them already.
+  - **Reason:** adding a filter would be a second rule that could drift from the placement.
+- **Consequence:** Docker creates the mount point `/work/NAME` in the workspace volume. It stays as an empty directory
+  after the entry is dropped; it is outside the clone and harmless.
+- **Consequence:** In the VM `~/work` is agent-owned, so the agent can replace or hide `~/work/NAME` between starts,
+  like any parent it owns; the next start puts it back. The installer refuses to install over a leaf that appears
+  between its delete and its move.

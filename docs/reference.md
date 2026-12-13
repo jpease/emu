@@ -1590,6 +1590,9 @@ same position relative to the session's repo root, so the repo's relative symlin
   the workspace and HOME volumes, so the export, status and clean containers never see it. A path under `/work`,
   `/home`, `/tmp`, `/usr` or another top-level directory of the image, or `/emu-context`, is refused. The root sits two
   levels below `/`, so use `../../NAME`.
+  - One exception: `../NAME` lands at `/work/NAME`, beside the clone. The copy is a read-only bind mount nested in the
+    workspace volume, in the session's container only. Docker leaves an empty `NAME` directory in the volume when the
+    entry is later dropped. See "Beside the repo" below.
 - **Placement, macOS VM route.** The clone is `/Users/agent/work/repo`, so `../../you/scripts` lands at
   `/Users/agent/you/scripts` and `../../../you/scripts` at `/Users/you/scripts`.
   - The guest admin's `sudo` installs the copy as root with every write bit dropped. It first deletes the paths the
@@ -1600,9 +1603,18 @@ same position relative to the session's repo root, so the repo's relative symlin
     agent's home every parent must be root-owned; missing ones are created as root. A parent the agent replaced makes
     the session start fail, naming the path.
   - These are refused: a path outside `/Users`, one under `/Users/Shared` (writable by every account), the agent's own
-    home, startup files (`~/.*`), `~/Library`, `~/work` and `~/emu-outbox`.
+    home, startup files (`~/.*`), `~/Library`, `~/emu-outbox`, and `~/work` except `~/work/NAME` (see "Beside the
+    repo" below).
   - Root-owned entries at the top of the agent's home are left out of `home.tar`, so a sibling there is never kept in
     the store. It is outside `repo.tar` and the export too.
+- **Beside the repo.** `../NAME` lands at `/work/NAME` in a container and `/Users/agent/work/NAME` in the VM, next to
+  the clone, so a repo that symlinks to `../../tools/x` from a script two levels down resolves it. It is refused when
+  `NAME` is a name emu uses in the workspace: `repo`, `.seed`, `.context*`, `.emu-verify-repo`, `.emu-verify-home`,
+  `.emu-verify.lock` or `emu-verify.bundle` (compared without case). Anything deeper in `/work` or `~/work` is
+  refused. In the VM the copy is root-owned and read-only inside the agent's own `~/work`, installed and removed like
+  the others (`siblings.applied`). Export, status, clean, the build-output size, `emu-verify`'s clone and `emu import`
+  never carry it: they read the clone `repo`, not its neighbours, and `repo.tar` and `home.tar` leave `~/work` out
+  except for `repo`. `emu import`'s verify container mounts it at the same `/work/NAME`.
 - **Lifetime.** emu copies the directories afresh at every session start, so a session's changes (it can make none) and
   the host's edits are both replaced. They are never exported or imported. `emu policy show` lists the entries
   (`siblings ../../you/scripts # policy [repo]`).

@@ -20,10 +20,33 @@ func TestGuestSiblingPaths(t *testing.T) {
 	if err != nil || got[0] != "/Users/agent/acme/scripts" || got[1] != "/Users/org/scripts" {
 		t.Errorf("siblingPaths = %v, %v", got, err)
 	}
-	for _, rel := range []string{"../x", "../../.ssh/x", "../../Library/x", "../../work/x", "../../..", "../../../..", "../../../Shared/x", "../../../../etc", "../../../../usr/x", "../.."} {
+	for _, rel := range []string{"../x/y", "../repo", "../.emu-verify-repo", "../.context.AbC123", "../../.ssh/x", "../../Library/x", "../../work/x/y", "../../..", "../../../..", "../../../Shared/x", "../../../../etc", "../../../../usr/x", "../.."} {
 		if _, err := siblingPaths([]string{rel}); err == nil {
 			t.Errorf("%s: placed in the guest without an error", rel)
 		}
+	}
+}
+
+// An entry one level up lands at ~/work/NAME, beside the clone; the script lets that one agent-owned parent through.
+func TestGuestSiblingBesideTheRepo(t *testing.T) {
+	got, err := siblingPaths([]string{"../tools"})
+	if err != nil || len(got) != 1 || got[0] != "/Users/agent/work/tools" {
+		t.Errorf("siblingPaths = %v, %v", got, err)
+	}
+	for _, name := range siblings.WorkReserved {
+		if _, err := siblingPaths([]string{"../" + name}); err == nil {
+			t.Errorf("../%s: placed in ~/work", name)
+		}
+	}
+	file := filepath.Join(t.TempDir(), siblingsDone)
+	if err := writeSiblingRecord(file, []string{"/Users/agent/work/tools", "/Users/agent/work/repo", "/Users/agent/work/a/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := readSiblingRecord(file); len(rec) != 1 || rec[0] != "/Users/agent/work/tools" {
+		t.Errorf("record = %v; only ~/work/NAME, not emu's own names, may be deleted", rec)
+	}
+	if !strings.Contains(siblingsScript, `"$PWD/$c" != "$agent/work"`) {
+		t.Error("the script does not accept ~/work as the one agent-owned parent")
 	}
 }
 
@@ -166,6 +189,30 @@ func TestSiblingsScriptWalk(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(u, "agent/A/B")); err == nil {
 			t.Error("removal left the copy")
+		}
+	})
+
+	t.Run("work parent", func(t *testing.T) {
+		// ~/work is agent-owned; a copy directly in it installs, one a level deeper or a parent below it that the agent
+		// owns does not.
+		u := mk()
+		if err := os.MkdirAll(filepath.Join(u, "agent", "work"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runSiblings(t, u, uid+1, []string{u + "/agent/work/tools"}, nil); err != nil {
+			t.Fatalf("work/NAME: %v\n%s", err, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(u, "agent/work/tools/gate.sh")); string(b) != "x" {
+			t.Errorf("copy not installed: %q", b)
+		}
+		if out, err := runSiblings(t, u, uid+1, nil, []string{u + "/agent/work/tools"}); err != nil {
+			t.Fatalf("removal: %v\n%s", err, out)
+		}
+		if _, err := os.Lstat(filepath.Join(u, "agent/work/tools")); err == nil {
+			t.Error("removal left the copy")
+		}
+		if out, err := runSiblings(t, u, uid+1, []string{u + "/agent/work/a/b"}, nil); err == nil {
+			t.Errorf("a path two levels into ~/work installed:\n%s", out)
 		}
 	})
 

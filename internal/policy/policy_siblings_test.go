@@ -58,3 +58,21 @@ func TestSiblingsKeyRefusals(t *testing.T) {
 		t.Errorf("global: %v", err)
 	}
 }
+
+// "../NAME" lands beside the repo in the workspace: fine, unless emu uses NAME there.
+func TestSiblingsKeyBesideTheRepo(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/a\"]\nsiblings = [\"../tools\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o driver.RunOptions
+	p.Apply(&o, "/a", driver.Defaults{})
+	if len(o.Siblings) != 1 || o.Siblings[0] != "../tools" {
+		t.Errorf("o.Siblings = %v", o.Siblings)
+	}
+	for _, name := range []string{"repo", ".emu-verify-repo", ".emu-verify-home", ".emu-verify.lock", ".seed", ".context.x1", "emu-verify.bundle", "Repo"} {
+		if _, err := ParsePolicy("p.toml", "[repo.\"/a\"]\nsiblings = [\"../"+name+"\"]\n"); err == nil {
+			t.Errorf("../%s: no error", name)
+		}
+	}
+}
