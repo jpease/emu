@@ -2345,7 +2345,9 @@ clone has booted and before its tunnel opens, and again when the session ends. I
 its network joins stay, and the digest does not change. A start or end that changes nothing (no live session has repo
 hosts) costs no docker call.
 
-- If the reconfigure fails, `sessions.conf` is put back and the session is refused.
+- If the reconfigure fails, `sessions.conf` and the host lists are put back and the session is refused. A start that
+  changes no rule still rewrites and reconfigures when a file on disk differs from the state (a list a killed `emu run`
+  left half written), so a slot's list never carries another repo's hosts into the next reconfigure.
 - A container session whose `emu run` was killed keeps its rule until a new session takes an overlapping subnet. That
   session's start removes the rule before its container runs, so it never inherits another repo's hosts.
 - A VM session writes its slot's lease before its rule and removes it after the rule is gone, so a slot has a rule

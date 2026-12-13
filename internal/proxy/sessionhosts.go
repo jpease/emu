@@ -137,9 +137,11 @@ func sameSessions(a, b sessionState) bool {
 
 // applySessions changes the state in dir with change and applies the result: it writes the host lists and
 // sessions.conf, has the running proxy reread its configuration (reconfigure), then records the state and removes
-// the lists of sessions that are gone. Nothing is written and reconfigure is not called when neither the state nor
-// sessions.conf would change, which is every session start and end where no session has repo hosts. When
-// reconfigure fails, sessions.conf is put back and the state is left as it was, so the next change tries again.
+// the lists of sessions that are gone. Nothing is written and reconfigure is not called when the state would not
+// change and every rendered file is already on disk, which is every session start and end where no session has repo
+// hosts. A slot's list keeps its name from holder to holder, so a list a failed or killed apply left behind differs
+// from the state; comparing the files catches it. When reconfigure fails, the old state's files are put back and the
+// state is left as it was, so the next change tries again.
 func applySessions(ctx context.Context, dir string, change func(sessionState) sessionState, reconfigure func(context.Context) error) error {
 	old, err := readSessionState(dir)
 	if err != nil {
@@ -150,25 +152,37 @@ func applySessions(ctx context.Context, dir string, change func(sessionState) se
 		return err
 	}
 	files := renderSessions(next)
-	confPath := filepath.Join(dir, sessionsConf)
-	cur, err := os.ReadFile(confPath)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if sameSessions(old, next) && string(cur) == files[sessionsConf] {
-		return nil
+	if sameSessions(old, next) {
+		onDisk, err := filesOnDisk(dir, files)
+		if err != nil || onDisk {
+			return err
+		}
 	}
 	if err := writeSessionFiles(dir, files); err != nil {
 		return err
 	}
 	if err := reconfigure(ctx); err != nil {
-		if cur == nil {
-			cur = []byte(renderSessions(nil)[sessionsConf])
-		}
-		_ = config.WriteAtomic(confPath, cur, 0o644)
+		_ = writeSessionFiles(dir, renderSessions(old))
 		return err
 	}
 	return recordSessions(dir, old, next)
+}
+
+// filesOnDisk reports whether every one of files is in dir with exactly its content.
+func filesOnDisk(dir string, files map[string]string) (bool, error) {
+	for name, want := range files {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if string(b) != want {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // checkSessionEntries refuses an entry of st that cannot be rendered: a name that is not a Docker network name (it

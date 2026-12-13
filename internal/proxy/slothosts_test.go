@@ -225,6 +225,47 @@ func TestSlotHostsFailedReconfigureKeepsLease(t *testing.T) {
 	}
 }
 
+// A start whose reconfigure fails leaves the slot's list as the slot's recorded holder had it, and a list that drifted
+// anyway (an emu run killed between writing the list and recording the state) is rewritten by the slot's next start,
+// even one with the recorded holder's own hosts: a reconfigure of the proxy for any other session would otherwise
+// load the drifted list onto the slot.
+func TestSlotHostsListDriftRewritten(t *testing.T) {
+	r := newSlotRig(t)
+	ctx := context.Background()
+	a, b := []Host{"a.example"}, []Host{"b.example"}
+	list := filepath.Join(r.h.dir, slotKey(0)+".txt")
+	read := func() string {
+		t.Helper()
+		got, err := os.ReadFile(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if err := r.h.start(ctx, SlotLease{Slot: 0, Session: "emu-vm-a", PID: 1}, a); err != nil {
+		t.Fatal(err)
+	}
+	r.fail = true
+	if err := r.h.start(ctx, SlotLease{Slot: 0, Session: "emu-vm-b", PID: 2}, b); err == nil {
+		t.Fatal("a refused reconfigure did not fail the start")
+	}
+	r.fail = false
+	if got := read(); strings.Contains(got, "b.example") {
+		t.Fatalf("after a failed start the slot's list is %q; it must stay the recorded holder's", got)
+	}
+	if err := os.WriteFile(list, []byte("b.example\n"), 0o644); err != nil { // a killed apply's list
+		t.Fatal(err)
+	}
+	calls := r.calls
+	if err := r.h.start(ctx, SlotLease{Slot: 0, Session: "emu-vm-c", PID: 3}, a); err != nil {
+		t.Fatal(err)
+	}
+	if r.calls == calls || strings.Contains(read(), "b.example") {
+		t.Errorf("a start with the recorded hosts over a drifted list: %d reconfigures, list %q; want it rewritten and reconfigured",
+			r.calls-calls, read())
+	}
+}
+
 // emu reap drops a lease whose slot no process holds, and its hosts, and keeps a held slot's; it asks about a slot only
 // under the sessions lock, and without a lease it takes no lock at all.
 func TestReapSlotHosts(t *testing.T) {
