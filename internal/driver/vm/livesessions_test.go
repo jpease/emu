@@ -56,3 +56,35 @@ func TestLiveSessionsCountsHeldClonesOfEveryWorkspace(t *testing.T) {
 		t.Errorf("LiveSessions = %d, %v; want 2 (one live clone in each of two workspaces)", n, err)
 	}
 }
+
+// The provision, doctor and verify scratch bundles count while emu-vm holds their lock; a stray whose lock is free
+// does not.
+func TestLiveSessionsCountsHeldScratchBundles(t *testing.T) {
+	dir := t.TempDir()
+	vmDir, conf := filepath.Join(dir, "vm"), filepath.Join(dir, "config")
+	writeFile(t, filepath.Join(conf, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", vmDir))
+	d := &Driver{c: &config.Config{ConfigDir: conf, StateDir: filepath.Join(dir, "state")}}
+	m := images{dir: vmDir}
+	for _, what := range []string{"provision", "verify", "doctor"} {
+		if err := os.MkdirAll(m.scratchOf(what, 7), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold := func(b string) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(b, "lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold(m.scratchOf("provision", 7))
+	hold(m.scratchOf("verify", 7))
+	// The doctor bundle is a stray: no lock held.
+	if n, err := d.LiveSessions(context.Background()); n != 2 || err != nil {
+		t.Errorf("LiveSessions = %d, %v; want 2 (provision and verify held, doctor stray)", n, err)
+	}
+}

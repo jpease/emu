@@ -299,9 +299,10 @@ func (d *Driver) Live(_ context.Context, slug repo.Slug) ([]string, error) {
 	return names, nil
 }
 
-// LiveSessions is the number of VM sessions running now, over every workspace: the clones whose bundle lock emu-vm
-// still holds. The proxy counts them (with the container sessions' networks) before it restarts, since a restart
-// drops a VM session's tunnel.
+// LiveSessions is the number of VMs running now that emu booted, over every workspace: the session clones and the
+// provision, doctor and verify scratch bundles (scratch.go) whose bundle lock emu-vm still holds. The proxy counts
+// them (with the container sessions' networks) before it restarts, since a restart drops a VM's tunnel. A scratch
+// bundle whose lock is free (a stray) is not live.
 func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
@@ -311,19 +312,29 @@ func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, bundles := range all {
-		for _, b := range bundles {
-			held, err := lockHeld(b)
-			if err != nil {
-				return 0, err
-			}
-			if held {
-				n++
-			}
+	var bundles []string
+	for _, bs := range all {
+		bundles = append(bundles, bs...)
+	}
+	m := images{dir: vmDir}
+	names, err := m.scratches()
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	for _, n := range names {
+		bundles = append(bundles, m.golden(n))
+	}
+	live := 0
+	for _, b := range bundles {
+		held, err := lockHeld(b)
+		if err != nil {
+			return 0, err
+		}
+		if held {
+			live++
 		}
 	}
-	return n, nil
+	return live, nil
 }
 
 // Seed writes, host side only, what the next session needs that the store does not hold (design 4.3 step 3): the

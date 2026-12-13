@@ -2288,6 +2288,8 @@ A live session, for that check, is one of:
 - a running macOS VM session. It counts while `emu-vm` holds its clone's lock, so the proxy is not recreated under it,
   which would reset its connections. Its tunnel's `ssh` forwards to the proxy's published host ports and keeps
   running, so connections made after the proxy is back work.
+- a macOS VM that `emu vm golden provision`, `emu vm doctor` or a VM-route verify run booted. It counts the same
+  way, while `emu-vm` holds the lock of its scratch bundle in `vm_dir`; a leftover bundle whose lock is free does not.
 
 #### Per-session hosts
 

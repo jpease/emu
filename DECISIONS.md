@@ -2336,6 +2336,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A running macOS VM session also counts (a clone whose `emu-vm` lock is held, `vm.Driver.LiveSessions`), so a
     recreate does not reset its connections. The tunnel's `ssh` itself survives a recreate (#413): its `-R` targets
     the proxy's published host port and opens a connection per request, so only traffic during the gap fails.
+  - **Amended (#26):** the provision, doctor and verify scratch bundles in `vm_dir` count too, while `emu-vm` holds
+    their lock (`vm.Driver.LiveSessions`, same `lockHeld` as `stray` detection), so a provision or verify run keeps
+    its tunnel. A scratch whose lock is free is a stray and does not count.
   - `proxy` cannot see the backends, so `proxy.Up` and `policy.EnsureProxy` take the counter, built by
     `docker.CountLive`. A network whose deadline label cannot be read counts as live. So does a killed run's network,
     until its deadline plus the grace minute has passed, because a session may still be running.
