@@ -7,7 +7,7 @@
 # image after it publishes; replace that image's line here and commit it on main. A line naming other assets than the
 # binary's is ignored, so editing image/ or a helper's sources falls back to the local build of that image until the
 # next release publishes and pins it.
-d2ae506de4bcd1c8 ghcr.io/jpease/emu@sha256:fdfb7bd80b8274287fc32f797a70a9be101b10f3d0698650787c1ea31def1e12
+82b52381b89e3ee4 ghcr.io/jpease/emu@sha256:db5d01360338244fe5740d5a23e2271fd5338251afc81bd1ee80c71757636c9a
 a5c385d564afe691 ghcr.io/jpease/emu-keyproxy@sha256:18f180c4337c66f1e95a007179eb75dfd46a1dcf2855d724bd7cbc46e3123e98
 24ff492e46000d1d ghcr.io/jpease/emu-mcpgw@sha256:1f633d8986bf77dd6ef1d53ebc837d270b134198a549f5f895bee8173448c9d8
-eeeb33353f51a874 ghcr.io/jpease/emu-goproxy@sha256:f223f28049f8a244e18627acab6cf1d9d92c65ab4fa3141d832b0364d55ffdaf
+7af58311469f6dd5 ghcr.io/jpease/emu-goproxy@sha256:aeffc878b5f3be89f1d6c3b4223ab53e51cdb9701524de6ae72ff739f0874609
