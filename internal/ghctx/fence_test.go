@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // Tests read reports as a person at a terminal sees them; a test of the fence turns it on itself.
 func TestMain(m *testing.M) {
+	testinstance.UseDefault()
 	sys.SetOutputFence(sys.Fence{})
 	os.Exit(m.Run())
 }

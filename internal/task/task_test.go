@@ -25,6 +25,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testgit"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -39,6 +40,7 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	testinstance.UseDefault()
 	if len(os.Args) > 3 && os.Args[1] == "--no-input" && os.Args[2] == "task" && os.Args[3] == "runner" {
 		os.Exit(fakeRunner(os.Args[4:]))
 	}

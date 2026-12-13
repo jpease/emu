@@ -1,6 +1,6 @@
 // Package testinstance runs a package's integration tests as an emu instance of their own (EMU_INSTANCE), so that on a
 // machine where emu is installed and running they never touch its proxy, containers, networks, volumes, images or
-// state, nor it theirs.
+// state, nor it theirs. Unit tests run as the default instance whatever the developer's shell exports (UseDefault).
 package testinstance
 
 import (
@@ -20,6 +20,19 @@ var Settings = map[string]string{
 	"EMU_NET_POOL_LLM": "172.31.64.0/18",
 	"EMU_NET_POOL_DEV": "172.31.128.0/18",
 	"EMU_NET_POOL_MCP": "172.31.192.0/18",
+}
+
+// instanceEnv are the settings that make a process another instance than the default, or change the names and build
+// arguments emu derives: what a developer who builds or runs the tests' instance by hand may have exported.
+var instanceEnv = []string{"EMU_INSTANCE", "EMU_IMAGE", "EMU_PORT_BASE", "EMU_NET_POOL_LLM", "EMU_NET_POOL_DEV",
+	"EMU_NET_POOL_MCP", "BUILDX_BUILDER"}
+
+// UseDefault unsets instanceEnv, so a package's unit tests see the default instance's names, labels, image, ports,
+// pools and build arguments. A unit-test TestMain calls it before running the tests.
+func UseDefault() {
+	for _, k := range instanceEnv {
+		_ = os.Unsetenv(k)
+	}
 }
 
 // Image is the instance's own session image (config.EmuEnv's default for it), which BuildCommand builds. The tests

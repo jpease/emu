@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // fakeDockerPath is the one directory holding the fake docker: the CLI is resolved once per process, so every test
@@ -29,6 +31,7 @@ func fakeDockerDir(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
+	testinstance.UseDefault()
 	code := m.Run()
 	if fakeDockerPath.dir != "" {
 		_ = os.RemoveAll(fakeDockerPath.dir)

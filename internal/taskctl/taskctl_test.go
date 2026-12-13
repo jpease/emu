@@ -28,10 +28,14 @@ import (
 	"github.com/jpease/emu/internal/task"
 	"github.com/jpease/emu/internal/taskctl/front"
 	"github.com/jpease/emu/internal/testgit"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 )
 
-func TestMain(m *testing.M) { testgit.Main(m) }
+func TestMain(m *testing.M) {
+	testinstance.UseDefault()
+	testgit.Main(m)
+}
 
 const featTip = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
 
