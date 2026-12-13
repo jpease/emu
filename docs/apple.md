@@ -118,6 +118,67 @@ How the list is used:
 
 After changing `vm_runtimes`, run `emu vm golden provision` to publish a golden with them.
 
+### Tools for an XcodeGen app repo
+
+The golden's tools come from the global `[[vm_tools]]` tables in the policy file. An app repo that generates its Xcode
+project with XcodeGen and lints it needs these. This example pins them for an Apple Silicon host, with a watchOS target:
+
+```toml
+vm_runtimes = ["27.2", "watchOS 27.2"]   # the watch app's build and test destinations need the watchOS runtime
+
+[[vm_tools]]                  # XcodeGen generates the .xcodeproj from project.yml
+name = "xcodegen"
+version = "2.49.0"
+url = "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip"
+sha256 = "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+bin = ["xcodegen/bin/xcodegen"]
+
+[[vm_tools]]
+name = "swiftlint"
+version = "0.65.1"
+url = "https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip"
+sha256 = "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+bin = ["swiftlint"]
+
+[[vm_tools]]                  # unused-code report; runs on the generated project
+name = "periphery"
+version = "3.8.0"
+url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
+sha256 = "07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
+bin = ["periphery"]
+check = ["version"]           # periphery prints its version with the version subcommand
+
+[[vm_tools]]                  # a bare executable: bin names its one command
+name = "yq"
+version = "4.54.3"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64"
+sha256 = "a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+bin = ["yq"]
+
+[[vm_tools]]
+name = "just"
+version = "1.59.0"
+url = "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-aarch64-apple-darwin.tar.gz"
+sha256 = "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d"
+bin = ["just"]
+
+[[vm_tools]]                  # a standalone CPython; the guest's python3 for the pip entry below
+name = "python"
+version = "3.15.2"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2%2B20261201-aarch64-apple-darwin-install_only.tar.gz"
+sha256 = "f29fe3f13c4f939806e1c28bf3da86068b91c93f5dc9c27811cda8371d43f354"
+bin = ["python/bin/python3"]
+
+[[vm_tools]]                  # pip: an exact version from PyPI, no install script
+name = "semgrep"
+version = "1.188.0"
+kind = "pip"
+bin = ["semgrep"]
+```
+
+Each entry's `check` defaults to `["--version"]`; the golden's manifest records the version each one reports. Pins are
+exact, so to bump one, edit its table and run `emu vm golden provision` again to publish a golden with the new tools.
+
 ### Free-space floor
 
 `emu vm golden create` and `emu vm golden provision` refuse to start unless `vm_dir`'s volume has 10 GiB (the
