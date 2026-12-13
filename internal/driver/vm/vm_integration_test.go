@@ -482,16 +482,20 @@ func repoHostCheck(want map[proxy.Host]int, rounds int) string {
 // not allow them globally.
 func TestVMRepoHostsPerSlot(t *testing.T) {
 	x := newVMIT(t)
-	hostA, hostB := proxy.Host("api.osv.dev"), proxy.Host("repo.maven.apache.org")
 	p, err := policy.LoadPolicy(x.c.ConfigDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []proxy.Host{hostA, hostB} {
-		if slices.Contains(p.AllowDev, h) || slices.Contains(p.AllowLLM, h) {
-			t.Skipf("policy.toml allows %s to every session; the test needs it off the global lists", h)
+	var free []proxy.Host
+	for _, h := range []proxy.Host{"api.osv.dev", "repo.maven.apache.org", "www.iana.org", "example.org", "www.wikipedia.org"} {
+		if !slices.Contains(p.AllowDev, h) && !slices.Contains(p.AllowLLM, h) {
+			free = append(free, h)
 		}
 	}
+	if len(free) < 2 {
+		t.Skipf("policy.toml allows all but %d of the test's hosts to every session; it needs two off the global lists", len(free))
+	}
+	hostA, hostB := free[0], free[1]
 	a, _ := x.appleRepo("hosts-a")
 	b, _ := x.appleRepo("hosts-b")
 	x.hosts = map[string][]proxy.Host{a.String(): {hostA}, b.String(): {hostB}}
