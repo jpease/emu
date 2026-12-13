@@ -40,7 +40,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -5736,3 +5736,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Not run: `TestSlotHostsPerSlot` (integration tag, a throwaway Squid) and `TestVMRepoHostsPerSlot` (`-tags vm`,
     real VMs), which check two concurrent VM sessions of different repos and a session after a killed one in the same
     slot.
+
+### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
+
+- **Decision (owner):** every emu instance (D-187) takes its VM slots and its vm-pf lock, and writes and reads the
+  marker that the rules may be loaded, in one directory: `EMU_VM_STATE`, default `~/.local/state/emu-vm-host` for
+  every instance. Each instance keeps its own goldens, clones, workspace store and proxy.
+  - **Reason:** the slots, the pf lock and the marker lived under each instance's `EMU_STATE` and `EMU_TMP`, but what
+    they guard is the host's. Virtualization.framework runs two macOS VMs per host, not per instance. Slot N always
+    boots with the same MAC, so a VM of each instance in slot 0 would share a MAC and its DHCP lease. vm-pf's anchor
+    is global, so an instance whose own slots were free ran `vm-pf down` (its session end, or the default instance's
+    reap every 10 s) while another instance's VM ran, and that guest's egress was no longer confined.
+  - **Implementer:** the default name has a hyphen after `emu-`, which an instance name cannot have (`[a-z0-9]+`), so
+    no instance's own directory is that one. A named instance's slot holder adds `, instance NAME` to what it writes,
+    so a refusal names whose VM holds the slot.
+  - **Rejected:** only the default instance may run macOS VMs (named instances, the integration tests' included,
+    could never exercise the route); documenting a per-instance limit (leaves the MAC clash and the unloaded rules).
+- **Consequence:**
+  - A named instance's VM takes one of the host's two slots, and each instance's machine cap counts the VMs of every
+    instance as `vm.HeldSlots` reports them.
+  - A slot's repo hosts (D-188) left by a killed session stay in that instance's proxy while another instance's VM
+    holds the slot; the reap after it frees drops them. No VM of the first instance can use those listeners meanwhile.
+  - Upgrading: an emu from before this locks the old per-instance paths, so upgrade with no macOS VM running. A
+    leftover `$EMU_STATE/vm/pf.loaded` is ignored; the daily `vm-pf check` (now dated by `$EMU_VM_STATE/pf.checked`)
+    still finds rules an old emu left loaded. vm-pf itself is unchanged, so no new `emu vm install` is needed.

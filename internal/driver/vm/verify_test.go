@@ -60,7 +60,7 @@ func (r *rig) checkCleanedUp() {
 		r.t.Error("the verify clone was not deleted")
 	}
 	for n := range slotCount {
-		f, ok, err := tryLock(slotPath(r.c.StateDir, n))
+		f, ok, err := tryLock(slotPath(r.c.VMStateDir, n))
 		if err != nil || !ok {
 			r.t.Errorf("slot %d still held after the verify run: %v", n, err)
 			continue
@@ -144,7 +144,7 @@ func TestVerifyWithoutASlotIsNotRun(t *testing.T) {
 	r := newRig(t)
 	job := r.verifyJob()
 	for _, h := range []string{"one session", "two session"} {
-		s, err := takeSlot(r.c.StateDir, h)
+		s, err := takeSlot(r.c.VMStateDir, h)
 		if err != nil {
 			t.Fatal(err)
 		}

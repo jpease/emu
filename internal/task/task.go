@@ -73,7 +73,7 @@ func StdHost(c *config.Config) (Host, error) {
 	return Host{
 		C: c, Out: os.Stdout, Exe: exe, LogDir: sys.LogDir(home),
 		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
-		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.StateDir) },
+		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.VMStateDir) },
 		Scan:    importer.ScanText,
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   sys.Detached.Start,

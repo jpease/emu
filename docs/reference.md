@@ -433,8 +433,8 @@ emu schedule rm deps
   - A tick also looks once a day whatever the files say, and keeps a file of its own if it finds anything.
     `$EMU_STATE/reap/swept` records when, once Docker answered and every listing succeeded.
   - The macOS VM route has the same gate for `sudo -n vm-pf check`. A tick asks vm-pf only if
-    `$EMU_STATE/vm/pf.loaded` (written by a session before `vm-pf up`, removed after a `down` that worked) or
-    vm-pf's own `/var/run/emu-vm-pf.token` exists. `$EMU_STATE/vm/pf.checked` dates the daily check.
+    `$EMU_VM_STATE/pf.loaded` (written by a session before `vm-pf up`, removed after a `down` that worked) or
+    vm-pf's own `/var/run/emu-vm-pf.token` exists. `$EMU_VM_STATE/pf.checked` dates the daily check.
   - Deleting these files by hand makes ticks skip their look until the next daily one.
 
 ## Delegated tasks
@@ -931,6 +931,10 @@ them as instance `it`). With it unset, every name and default below stays what i
   list and live-session counts see only objects with that label; the default instance's see none of them.
 - `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` default to `~/.local/state/emu-NAME`, `~/.config/emu-NAME` and
   `~/.cache/emu-NAME`.
+- `EMU_VM_STATE` (default `~/.local/state/emu-vm-host`) is the same for every instance. It holds the two macOS VM
+  slots, the vm-pf lock and the marker that the vm-pf rules may be loaded, because the two-VM limit, the slots' MACs and
+  the pf anchor are the host's. A named instance's VM takes one of the default instance's two slots, and no instance
+  unloads the rules while any instance's VM runs (D-189).
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
   are set and clear of the default instance's ports (3128-3169) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and

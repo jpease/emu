@@ -240,7 +240,7 @@ N-3128.
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace) and below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions and verify runs alike. A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. A verify run is not run. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions and verify runs alike, counted across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. A verify run is not run. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 The first three layers are described below.
@@ -357,8 +357,8 @@ note, and `emu import` reads the store without booting it.
 `emu ls` shows each live VM session under `running macOS VM sessions:`.
 
 `emu reap` deletes clones whose export was recorded, and unloads the vm-pf rules when no emu VM runs. It asks vm-pf
-(through sudo) only while `$EMU_STATE/vm/pf.loaded` or vm-pf's token file says the rules may be loaded, and once a
-day. So an idle host runs no sudo.
+(through sudo) only while `$EMU_VM_STATE/pf.loaded` or vm-pf's token file says the rules may be loaded, and once a
+day. So an idle host runs no sudo. A VM of any emu instance on the host keeps the rules loaded.
 
 ### Goldens from before the per-boot identity
 

@@ -268,12 +268,14 @@ func (d *Driver) Reap(ctx context.Context) error {
 
 // reapSlotHosts drops the repo hosts (D-188) whose lease names a slot no emu VM holds: its session's emu run died
 // before its end dropped them. It only probes the slots, as reapPF does, and costs nothing while no slot has a lease.
+// The slots are the host's (D-189), so while another instance's VM holds the slot the lease waits for a later reap;
+// no VM of this instance can use the slot's listeners meanwhile.
 func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	held := func(n int) (bool, error) {
-		if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
+		if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
 			return false, err
 		}
-		f, free, err := tryLock(slotPath(d.c.StateDir, n))
+		f, free, err := tryLock(slotPath(d.c.VMStateDir, n))
 		if err != nil {
 			return false, err
 		}
@@ -298,10 +300,10 @@ func (d *Driver) reapUnstarted(clones []string) error {
 	if len(clones) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
+	if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
 		return err
 	}
-	if idle, err := othersIdle(d.c.StateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.VMStateDir, -1); err != nil || !idle {
 		return err
 	}
 	return d.removeUnstarted(clones)
@@ -314,7 +316,7 @@ const pfSweepEvery = 24 * time.Hour
 // pfMayBeLoaded reports whether the files this user can read say that the rules may be loaded: the marker (pfMarker)
 // or vm-pf's enable reference (pfTokenPath) exists, or cannot be told not to.
 func (d *Driver) pfMayBeLoaded() bool {
-	for _, p := range []string{pfMarker(d.c.StateDir), d.pfToken} {
+	for _, p := range []string{pfMarker(d.c.VMStateDir), d.pfToken} {
 		if p == "" {
 			continue
 		}
@@ -326,8 +328,9 @@ func (d *Driver) pfMayBeLoaded() bool {
 }
 
 // reapPF runs vm-pf down when the rules are loaded while it holds the pf lock, taken without waiting, and no slot is
-// held. It only probes the slots (othersIdle): holding them through sudo would refuse a session that takes its slot
-// meanwhile with "both macOS VM slots are in use". Such a session loads the rules under the pf lock, so after this.
+// held by a VM of any instance (D-189). It only probes the slots (othersIdle): holding them through sudo would refuse
+// a session that takes its slot meanwhile with "both macOS VM slots are in use". Such a session loads the rules under
+// the pf lock, so after this.
 // It starts no sudo unless the marker or the token says the rules may be loaded, or pfSweepEvery has passed since it
 // last asked. It removes the marker once vm-pf has said that nothing is loaded or has unloaded it, under the lock
 // that up holds from writing the marker until vm-pf returns.
@@ -336,22 +339,18 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		return nil
 	}
 	now := d.fx.clk.now()
-	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.StateDir), pfSweepEvery, now) {
+	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.VMStateDir), pfSweepEvery, now) {
 		return nil
 	}
-	dir := filepath.Join(d.c.TmpDir, "locks")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
 		return err
 	}
-	lf, ok, err := tryLock(filepath.Join(dir, "vm-pf"))
+	lf, ok, err := tryLock(pfLockPath(d.c.VMStateDir))
 	if err != nil || !ok {
 		return err
 	}
 	defer func() { _ = lf.Close() }()
-	if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
-		return err
-	}
-	if idle, err := othersIdle(d.c.StateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.VMStateDir, -1); err != nil || !idle {
 		return err
 	}
 	if rc, _ := d.pfc().run(ctx, "check"); rc != 3 {
@@ -360,5 +359,5 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		}
 		sys.Info("unloaded the vm-pf rules: no emu VM is running")
 	}
-	return errors.Join(unmarkPF(d.c.StateDir), driver.Stamp(pfStamp(d.c.StateDir), now))
+	return errors.Join(unmarkPF(d.c.VMStateDir), driver.Stamp(pfStamp(d.c.VMStateDir), now))
 }

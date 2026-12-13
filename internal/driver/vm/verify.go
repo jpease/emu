@@ -86,7 +86,7 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 	if p.goproxy, err = goproxyPort(d.getenv); err != nil {
 		return job.NotRun(err.Error())
 	}
-	sl, holders, err := trySlot(d.c.StateDir, job.Slug.String()+" "+verifyPurpose)
+	sl, holders, err := trySlot(d.c.VMStateDir, job.Slug.String()+" "+verifyPurpose)
 	if err != nil {
 		return job.NotRun(err.Error())
 	}

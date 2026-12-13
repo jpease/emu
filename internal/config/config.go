@@ -16,7 +16,7 @@ import (
 )
 
 // Config holds locations shared by every command. Fields can be overridden with the environment variables EMU_IMAGE,
-// EMU_CONFIG, EMU_TMP and EMU_STATE; EMU_INSTANCE moves their defaults (EmuEnv).
+// EMU_CONFIG, EMU_TMP, EMU_STATE and EMU_VM_STATE; EMU_INSTANCE moves the defaults of all but EMU_VM_STATE (EmuEnv).
 type Config struct {
 	// Root holds the binary's embedded compose.yaml, proxy/, image/, vm/host/, cmd/emu-keyproxy/ and
 	// internal/keyproxy/, written under StateDir/assets. LoadLocations leaves it empty.
@@ -26,6 +26,10 @@ type Config struct {
 	ConfigDir string // optional provider credentials: <ConfigDir>/env
 	TmpDir    string // under $HOME so Docker Desktop can bind-mount it
 	StateDir  string // what the host remembers about each workspace (workspaces/<slug>.json)
+	// VMStateDir coordinates the macOS VMs of every emu instance on the host: the two VM slots, the vm-pf lock and the
+	// marker that its rules may be loaded. Every instance shares it, because the limit, the slots' MACs and the pf
+	// anchor are the host's (D-189). Created when first used.
+	VMStateDir string
 }
 
 func EnvOr(key, def string) string {
@@ -39,6 +43,8 @@ func EnvOr(key, def string) string {
 // directory and an environment lookup: the variable when set and non-empty, else its default. LoadConfig uses it, and
 // so does the check for a stale schedule plist, so both agree on what emu uses. A named instance (EMU_INSTANCE=NAME)
 // defaults to directories of its own beside the default instance's, emu-NAME, and to its own image (instance.ImageOf).
+// EMU_VM_STATE defaults to emu-vm-host for every instance: an instance name has no hyphen, so no instance's
+// directory is that one.
 func EmuEnv(home string, getenv func(string) string) map[string]string {
 	or := func(key, def string) string {
 		if v := getenv(key); v != "" {
@@ -52,10 +58,11 @@ func EmuEnv(home string, getenv func(string) string) map[string]string {
 		dir += "-" + name
 	}
 	return map[string]string{
-		"EMU_IMAGE":  or("EMU_IMAGE", instance.ImageOf(name, "emu")+":latest"),
-		"EMU_CONFIG": or("EMU_CONFIG", filepath.Join(home, ".config", dir)),
-		"EMU_TMP":    or("EMU_TMP", filepath.Join(home, ".cache", dir)),
-		"EMU_STATE":  or("EMU_STATE", filepath.Join(home, ".local", "state", dir)),
+		"EMU_IMAGE":    or("EMU_IMAGE", instance.ImageOf(name, "emu")+":latest"),
+		"EMU_CONFIG":   or("EMU_CONFIG", filepath.Join(home, ".config", dir)),
+		"EMU_TMP":      or("EMU_TMP", filepath.Join(home, ".cache", dir)),
+		"EMU_STATE":    or("EMU_STATE", filepath.Join(home, ".local", "state", dir)),
+		"EMU_VM_STATE": or("EMU_VM_STATE", filepath.Join(home, ".local", "state", "emu-vm-host")),
 	}
 }
 
@@ -96,12 +103,13 @@ func load(assets bool) (*Config, error) {
 		}
 	}
 	return &Config{
-		Root:      root,
-		ExeDir:    filepath.Dir(exe),
-		Image:     env["EMU_IMAGE"],
-		ConfigDir: env["EMU_CONFIG"],
-		TmpDir:    env["EMU_TMP"],
-		StateDir:  state,
+		Root:       root,
+		ExeDir:     filepath.Dir(exe),
+		Image:      env["EMU_IMAGE"],
+		ConfigDir:  env["EMU_CONFIG"],
+		TmpDir:     env["EMU_TMP"],
+		StateDir:   state,
+		VMStateDir: env["EMU_VM_STATE"],
 	}, nil
 }
 

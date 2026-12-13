@@ -126,7 +126,7 @@ func (h *harness) setup() error {
 	if _, err := os.Stat(h.emu); err != nil {
 		return fmt.Errorf("the emu to measure: %w", err)
 	}
-	h.host, err = schedule.StdHost("", "")
+	h.host, err = schedule.StdHost("", "", "")
 	h.force = os.Getenv("FORCE") == "1"
 	return err
 }
