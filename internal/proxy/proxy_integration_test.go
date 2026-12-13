@@ -19,8 +19,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
 )
+
+// TestMain makes the package an emu instance of its own (testinstance.Enter), as the docker package's integration
+// tests are, so nothing the tests run reads or writes the machine's own emu instance.
+func TestMain(m *testing.M) {
+	leave, err := testinstance.Enter()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	leave()
+	os.Exit(code)
+}
 
 // composeProxyImage returns the proxy image reference from compose.yaml, so the test runs the pinned image.
 func composeProxyImage(t *testing.T, root string) string {

@@ -200,11 +200,13 @@ func recordSessions(dir string, old, next sessionState) error {
 // reconfigureArgs has the running proxy reread its configuration, after `squid -k parse` has accepted it: Squid stops
 // when a reconfigure meets a configuration it refuses, which would cut every session off, so a refused one never
 // reaches it.
-var reconfigureArgs = []string{"exec", ProxyContainer, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1"}
+func reconfigureArgs() []string {
+	return []string{"exec", ProxyContainer(), "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1"}
+}
 
 // reconfigureProxy runs reconfigureArgs. ctx is the trace parent of its docker run.
 func reconfigureProxy(ctx context.Context) error {
-	out, err := sys.CombinedOutputCmd(ctx, docker.Docker(reconfigureArgs...))
+	out, err := sys.CombinedOutputCmd(ctx, docker.Docker(reconfigureArgs()...))
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		return sys.Errorf("the proxy did not take the per-session hosts (squid -k reconfigure): %v: %s", err,

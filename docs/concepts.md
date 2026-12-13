@@ -158,8 +158,10 @@ And these must hold:
   instead, and pass another host of its list.
 - `github.com` passes only on `dev`.
 
-A failure refuses the session; `self-check FAIL:` lines say which check failed. `just integration` records the Docker
-version it passed on in `$EMU_STATE/verified.json`, and `emu run` notes when the running engine's version differs.
+A failure refuses the session; `self-check FAIL:` lines say which check failed. `emu run` notes when the running
+engine's version differs from the one in `$EMU_STATE/verified.json`. `just integration`, which runs as its own emu
+instance, records the version it passed on in the default instance's `verified.json` (`~/.local/state/emu`): the only
+file a test run writes outside its instance.
 
 ### Remote MCP servers
 

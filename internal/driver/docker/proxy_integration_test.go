@@ -126,7 +126,7 @@ func testNet(t *testing.T, proxy, name string, subnet netip.Prefix, alias string
 		_ = exec.Command("docker", "network", "disconnect", "-f", name, proxy).Run()
 		_ = exec.Command("docker", "network", "rm", name).Run()
 	})
-	connect := []string{"network", "connect", "--alias", proxypkg.ProxyContainer}
+	connect := []string{"network", "connect", "--alias", proxypkg.ProxyHost}
 	if alias != "" {
 		connect = append(connect, "--alias", alias)
 	}
@@ -166,7 +166,7 @@ func TestSessionNetworksIsolate(t *testing.T) {
 			"-x", "http://"+proxyHost+":"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
-	own := func(from, port, host string) string { return viaProxy(from, proxypkg.ProxyContainer, port, host) }
+	own := func(from, port, host string) string { return viaProxy(from, proxypkg.ProxyHost, port, host) }
 	if got := own("emu-proxytest-llm-a", "3128", "dns.google"); got != "200" {
 		t.Skipf("control failed (offline?): llm session through its own listener got %q", got)
 	}
@@ -339,7 +339,7 @@ func TestSquidDoesNotResolveNamesOffTheAllowlist(t *testing.T) {
 	start(sessions["llm"], pools.Session(proxypkg.NetLLM, claude).Slot(-1))
 	start(sessions["dev"], pools.Session(proxypkg.NetDev, claude).Slot(-1))
 	connect := func(from, port, host string) string {
-		out, _ := exec.Command("docker", "exec", from, "bash", "-c", selfCheckConnect+`; connect "http://`+proxypkg.ProxyContainer+`:$1" "$2"`, "_", port, host).Output()
+		out, _ := exec.Command("docker", "exec", from, "bash", "-c", selfCheckConnect+`; connect "http://`+proxypkg.ProxyHost+`:$1" "$2"`, "_", port, host).Output()
 		return strings.TrimSpace(string(out))
 	}
 	queries := func() string {

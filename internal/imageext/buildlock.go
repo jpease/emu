@@ -50,7 +50,7 @@ func stagingHeld(lockDir string, n Name) bool {
 	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }
 
-// stagingName is the extension a staging tag ("emu-NAME:building") belongs to.
+// stagingName is the extension a staging tag (StagingTag: "emu-NAME:building" in the default instance) belongs to.
 func stagingName(ref string) Name {
-	return Name(strings.TrimSuffix(strings.TrimPrefix(ref, "emu-"), ":"+StagingTagName))
+	return Name(strings.TrimSuffix(strings.TrimPrefix(ref, repoPrefix()), ":"+StagingTagName))
 }

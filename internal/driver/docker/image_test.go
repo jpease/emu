@@ -141,11 +141,22 @@ func TestHelperImageBuild(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	t.Setenv("BUILDX_BUILDER", "")
 	if got, want := KeyForwarderImage.buildArgs("emu-keyproxy:0123"), []string{"build", "--label", "emu=1", "-t", "emu-keyproxy:0123", "-f", "image/keyproxy/Dockerfile", "-"}; !slices.Equal(got, want) {
 		t.Errorf("args %q, want %q", got, want)
 	}
 	if got, want := GatewayImage.buildArgs("emu-mcpgw:0123"), []string{"build", "--label", "emu=1", "-t", "emu-mcpgw:0123", "-f", "image/mcpgw/Dockerfile", "-"}; !slices.Equal(got, want) {
 		t.Errorf("args %q, want %q", got, want)
+	}
+	// A named instance labels and tags its own; a chosen buildx builder loads the result into the image store.
+	t.Setenv("BUILDX_BUILDER", "capped")
+	t.Setenv("EMU_INSTANCE", "it")
+	ref, err := GoProxyImage.Ref(shipped.Assets)
+	if err != nil || !strings.HasPrefix(ref, "emu-it.emu-goproxy:") {
+		t.Errorf("named instance ref %q, %v", ref, err)
+	}
+	if got, want := GoProxyImage.buildArgs(ref), []string{"build", "--label", "emu=1", "--label", "emu.instance.name=it", "--load", "-t", ref, "-f", "image/goproxy/Dockerfile", "-"}; !slices.Equal(got, want) {
+		t.Errorf("named instance args %q, want %q", got, want)
 	}
 }
 

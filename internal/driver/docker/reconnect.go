@@ -26,28 +26,24 @@ func reconnectPlan(ns []sessionNetwork, dev proxy.Pool, now time.Time) [][]strin
 	}
 	var plan [][]string
 	join := func(n sessionNetwork, container, alias string) {
-		if slices.Contains(n.Attached, container) {
-			return
+		if !slices.Contains(n.Attached, container) {
+			plan = append(plan, proxy.ConnectArgs(n.Name, container, alias))
 		}
-		a := []string{"network", "connect"}
-		if alias != "" {
-			a = append(a, "--alias", alias)
-		}
-		plan = append(plan, append(a, n.Name, container))
 	}
+	squid, gomod := proxy.ProxyContainer(), proxy.GoProxyContainer()
 	for _, n := range ns {
 		switch {
 		case gone[n.Name]:
 		case strings.HasSuffix(n.Name, "-keysnet"):
-			join(n, proxy.ProxyContainer, keysProxyAlias)
+			join(n, squid, keysProxyAlias)
 		case strings.HasSuffix(n.Name, "-mcpnet"):
-			join(n, proxy.ProxyContainer, mcpProxyAlias)
+			join(n, squid, mcpProxyAlias)
 		case strings.HasSuffix(n.Name, verifyNetSuffix):
-			join(n, proxy.GoProxyContainer, "")
+			join(n, gomod, "")
 		case strings.HasSuffix(n.Name, "-net"):
-			join(n, proxy.ProxyContainer, "")
+			join(n, squid, "")
 			if slices.ContainsFunc(n.Subnets, dev.Contains) {
-				join(n, proxy.GoProxyContainer, "")
+				join(n, gomod, "")
 			}
 		}
 	}

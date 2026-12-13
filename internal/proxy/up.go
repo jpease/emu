@@ -65,9 +65,12 @@ func portEnv(h HostPorts) map[string]int {
 	}
 }
 
-// setComposeEnv sets the variables compose.yaml reads before `docker compose up` runs: the published ports and the Go
-// module proxy's (setGoProxyEnv).
+// setComposeEnv sets the variables compose.yaml reads before `docker compose up` runs: the instance's
+// (setInstanceEnv), the published ports and the Go module proxy's (setGoProxyEnv).
 func setComposeEnv(c *config.Config) error {
+	if err := setInstanceEnv(); err != nil {
+		return err
+	}
 	h, err := HostPortsFromEnv(os.Getenv)
 	if err != nil {
 		return err
@@ -133,7 +136,7 @@ func planUp(running bool, have, want string, live int) (upPlan, error) {
 // RunningDigest is the digest label of the proxy container when it is running. ctx is the trace parent of its docker
 // inspect.
 func RunningDigest(ctx context.Context) (digest string, running bool) {
-	out, err := sys.OutputCmd(ctx, docker.Docker("inspect", "--format", `{{.State.Running}} {{index .Config.Labels "`+LabelDigest+`"}}`, ProxyContainer))
+	out, err := sys.OutputCmd(ctx, docker.Docker("inspect", "--format", `{{.State.Running}} {{index .Config.Labels "`+LabelDigest+`"}}`, ProxyContainer()))
 	if err != nil {
 		return "", false
 	}
@@ -289,9 +292,9 @@ func noWait(up []string) (fast, services []string, ok bool) {
 // containerOf is the container name of a compose service of emu's stack.
 func containerOf(service string) string {
 	if service == goProxyService {
-		return GoProxyContainer
+		return GoProxyContainer()
 	}
-	return ProxyContainer
+	return ProxyContainer()
 }
 
 // countOnce asks live at most once.

@@ -201,9 +201,9 @@ func shmArgs(shm sys.Mem) []string { return []string{"--shm-size", shm.Docker()}
 // noProxy is a session's NO_PROXY: loopback, the proxy (which it reaches directly), on dev the Go module proxy, and
 // the session's own key forwarder and MCP gateway, each when it has one.
 func noProxy(n proxy.NetProfile, keys *keyPlan, mcp *mcpPlan) string {
-	no := "localhost,127.0.0.1,::1," + proxy.ProxyContainer
+	no := "localhost,127.0.0.1,::1," + proxy.ProxyHost
 	if n == proxy.NetDev {
-		no += "," + proxy.GoProxyContainer
+		no += "," + proxy.GoProxyHost
 	}
 	if keys != nil {
 		no += "," + keys.name

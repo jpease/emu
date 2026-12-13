@@ -123,9 +123,9 @@ const verifyNamePrefix = "emu-verify-"
 // before its container exists, so a fresh stage with no container is a run in progress.
 const verifyStageGrace = 10 * time.Minute
 
-// verifyContainerNames lists the names of the containers, running or not, of verify runs.
+// verifyContainerNames lists the names of this instance's containers, running or not, of verify runs.
 func verifyContainerNames() ([]string, error) {
-	out, err := dockercli.Docker("ps", "-a", "--filter", "name="+verifyNamePrefix, "--format", "{{.Names}}").Output()
+	out, err := dockercli.Docker(listArgs("{{.Names}}", "ps", "-a", "--filter", "name="+verifyNamePrefix)...).Output()
 	if err != nil {
 		return nil, sys.Errorf("docker ps: %v", err)
 	}

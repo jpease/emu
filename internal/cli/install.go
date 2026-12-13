@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -46,6 +47,9 @@ func (o installCommand) Exec(*config.Config) error {
 	if runtime.GOOS != "darwin" {
 		return sys.Errorf("emu install needs macOS: it loads a launchd LaunchAgent, and this host runs %s", runtime.GOOS)
 	}
+	if err := defaultInstanceOnly(instance.Name()); err != nil {
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -63,6 +67,16 @@ func (o installCommand) Exec(*config.Config) error {
 	}
 	return runInstall(os.Stdout, agents, filepath.Dir(exe), filepath.Join(home, ".local", "bin"),
 		sys.LogDir(home), os.Getenv("PATH"), os.Environ(), o.dryRun)
+}
+
+// defaultInstanceOnly refuses emu install in a named instance (D-187): the reaper's LaunchAgent, which copies the EMU_*
+// settings it is installed with, serves the default instance only. A named instance runs `emu reap` itself.
+func defaultInstanceOnly(name string) error {
+	if name == "" {
+		return nil
+	}
+	return sys.Refuse(fmt.Sprintf("emu install sets up the reaper of the default emu instance, and %s=%s names another; "+
+		"run it from a shell without %s", instance.Env, name, instance.Env), "emu install")
 }
 
 // runInstall copies the binaries of srcDir into dstDir and loads the reaper's LaunchAgent in a, which runs

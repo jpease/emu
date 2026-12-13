@@ -26,9 +26,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
-- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159
+- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
 
 ## Platform routing
 
@@ -4606,6 +4606,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a random per-install id (a second state directory would need a stored file, and tests would need to
   write one); reaping only labelled objects (a session started before the upgrade would never be reaped); reaping
   every instance's objects (the bug).
+- **Amended (#27):** a named instance (`EMU_INSTANCE`, D-187) has its own proxy, and its objects carry
+  `emu.instance.name`. Every listing, `CountLive` included, now keeps to the instance's own objects; within the default
+  instance the hash rule above still applies, and `CountLive` still counts every default-instance session.
 
 ### Tracing is off by default, writes each span as it ends, and takes no free-form text (#294, #295) {#D-160}
 
@@ -5595,3 +5598,80 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** `fetch_errors` is not counted on this route. The registry proxy logs the host as the
   client of every VM's tunnel, so a run's 5xx answers can't be told from a session's.
   - **Rejected:** counting every 5xx during the run (a session's failed fetches would count as the run's).
+
+### `EMU_INSTANCE` runs a second, isolated emu on the same Docker daemon (#27) {#D-187}
+
+- **Decision (owner):** `EMU_INSTANCE=NAME` (1 to 20 lowercase letters and digits) selects a named emu instance;
+  unset is the default instance, whose names, labels and defaults are exactly what they were. A named instance gets
+  its own proxy stack, objects, images, directories, ports and pools, and lists, counts and reaps only its own
+  objects. The integration tests (`just integration`) run the docker and proxy packages as instance `it`.
+  - **Reason:** the tests ran the branch's `bin/emu` against the machine's real emu: they replaced the installed proxy
+    and Go module proxy, rebuilt helper images and could reap the installed emu's containers or have theirs reaped.
+- **Decision (implementer):** containers, networks and volumes another instance could also make are named
+  `emu-NAME-<what>` where the default instance's are `emu-<what>`: `emu-NAME-proxy`, `emu-NAME-goproxy`,
+  `emu-NAME-egress`, `emu-NAME-goproxy-net`, `emu-NAME-proxy-log`, `emu-NAME-ws-<slug>`, `emu-NAME-home-<slug>`. One
+  helper (`internal/instance`) builds every such name. compose.yaml takes the prefix from `EMU_OBJECT_PREFIX`, and a
+  named instance's compose project is `emu-NAME` (`COMPOSE_PROJECT_NAME`). Session, sidecar, helper and verify
+  container names stay as they are: they carry the emu process's pid, so two instances never pick the same one.
+  - **Reason:** a name prefix keeps a named instance's objects apart in `docker ps` and away from every default name.
+  - **Rejected:** a per-instance name for every container (nothing collides, and tests match those names).
+- **Decision (implementer):** a named instance's containers join session networks under the default names too
+  (`--alias emu-proxy`, `--alias emu-goproxy`), and sessions keep using those names (`HTTPS_PROXY`, `NO_PROXY`,
+  `GOPROXY`, the image's cargo config).
+  - **Reason:** the image is shared between instances and names `emu-goproxy` itself; an alias costs nothing.
+  - **Rejected:** passing the instance's names into sessions (the image would need a change, and its cargo config
+    would differ per instance).
+- **Decision (implementer):** a named instance's images are the default's names behind `emu-NAME.`:
+  `emu-NAME.emu:latest` (the default `EMU_IMAGE`), `emu-NAME.emu-keyproxy:<digest>` and the other helpers,
+  `emu-NAME.emu-<extension>:latest`.
+  - **Reason:** an image extension may be named anything of lowercase words and dashes, so any `emu-NAME-<what>`
+    repository could be a default-instance extension's; an extension name has no dot. The repository stays one path
+    component, so a missing image is never looked up in a Docker Hub user's namespace.
+  - **Rejected:** `emu-NAME-goproxy` (collides with an extension named `NAME-goproxy`); `emu-NAME/emu` (a pull of a
+    missing image would ask the Docker Hub user `emu-NAME`).
+- **Decision (implementer):** everything a named instance creates also carries the label `emu.instance.name=NAME`
+  (containers, networks, volumes, images it builds). Its listings filter on it with `--filter label=...`. The default
+  instance's objects carry no such label. Docker's `--filter` for `ps`, `volume ls` and `network ls` has no negation
+  (`label!=` is only for `prune`), so the default instance's listings print nothing for an object with the label:
+  their `--format` template is wrapped in `{{if not (.Label "emu.instance.name")}}`, and the parsers skip empty lines.
+  That narrows reap, the network sweep, the running-session checks of `emu import` and of schedules, `emu ls`, the
+  workspace inventory, verify stages and the live-session count the proxy restart uses.
+  - **Reason:** the `emu.instance` label already holds a hash of `$EMU_STATE` (D-159), which every default instance
+    with its own state directory has; a name in that label could not be told from such a hash, so the default
+    instance could not tell another default state directory's objects, which share its proxy, from a named
+    instance's, which do not.
+  - **Rejected:** putting NAME in `emu.instance` (above); a second listing to subtract labelled objects (one more
+    docker call on every reap tick).
+  - **Consequence:** the live-session count the proxy restart uses (D-159's `CountLive`) now counts the instance's
+    own sessions, since each instance has its own proxy. Default-instance processes with different `$EMU_STATE` still
+    share one proxy and count each other's sessions. `cpuset` stays daemon-wide: every instance shares the cores.
+- **Decision (implementer):** a named instance defaults `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` to
+  `~/.local/state/emu-NAME`, `~/.config/emu-NAME` and `~/.cache/emu-NAME`. Every command refuses to run unless
+  `EMU_PORT_BASE` and `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP` are set and clear of the default
+  instance's ports (3128-3150) and pools. The refusal names each setting at fault and suggests values (ports at 4128,
+  pools in 172.31/16). An invalid `EMU_INSTANCE` is refused when the configuration loads.
+  - **Reason:** the ports are published on the host and the pools hand out subnets, so an instance on the default's
+    would fail to start or hand out a subnet another instance's squid serves.
+  - **Rejected:** deriving ports and pools from the name (an implicit range can still clash with a VPN or another
+    tool, and the owner would not know which to move).
+- **Decision (implementer):** `emu build` and the helper image builds add `--load` when `BUILDX_BUILDER` is set.
+  `docker build` reads `BUILDX_BUILDER` itself; a builder on the docker-container driver keeps its result in its own
+  cache unless told to load it, and emu runs images from the local store. The default builder gets no new argument.
+- **Decision (implementer):** `emu install` refuses in a named instance, saying to run it from a shell without
+  `EMU_INSTANCE`. The reaper's LaunchAgent copies the `EMU_*` settings it is installed with and serves the default
+  instance only; a named instance runs `emu reap` itself.
+- **Decision (implementer):** the integration harness (`internal/testinstance`) sets `EMU_INSTANCE=it`,
+  `EMU_PORT_BASE=4128`, the pools `172.31.64.0/18`, `172.31.128.0/18` and `172.31.192.0/18`, `EMU_IMAGE` to the
+  instance's own `emu-it.emu:latest`, and `EMU_STATE` and `EMU_TMP` in a scratch directory, whatever the environment
+  says. The tests build no image: with Docker up and that image missing, the docker package fails before any test,
+  naming the `bin/emu build all` command that builds the instance's images. It runs `emu down` for the instance when
+  its tests end.
+  - **Reason:** a session refuses an image built from other assets than its binary's, so the branch under test cannot
+    run the installed `emu:latest`; building into the default instance's image is what the instance exists to avoid.
+  - **Rejected:** building the image in `TestMain` (a full image build hidden in a test run).
+- **Decision (implementer):** after a full passing run the docker package writes `verified.json` into the default
+  instance's state directory, resolved as emu resolves it with `EMU_INSTANCE` and `EMU_STATE` unset. It is the only
+  file a test run writes outside its instance.
+  - **Reason:** the file records that this Docker engine passed `just integration` for these assets, and the default
+    instance's `emu run` reads it to note an engine that has not; written into the scratch state it would be lost.
+  - **Rejected:** the instance's own state (deleted with the run, so the note would show forever).

@@ -19,6 +19,7 @@ import (
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
@@ -523,7 +524,7 @@ func (h Host) liveSessions(name string) []string {
 	return live
 }
 
-// liveSessions is the host's running session containers of the repo at root: those labelled with its slug.
+// liveSessions is this emu instance's running session containers of the repo at root: those labelled with its slug.
 func liveSessions(root string) ([]string, error) {
 	r, err := repo.ResolveRepo(context.Background(), root)
 	if err != nil {
@@ -536,8 +537,8 @@ func liveSessions(root string) ([]string, error) {
 	if err := dockercli.NeedDocker(context.Background()); err != nil {
 		return nil, err
 	}
-	out, err := dockercli.Docker("ps", "--filter", "label=emu.slug="+slug.String(), "--filter", "label=emu.tool",
-		"--format", "{{.Names}}").Output()
+	out, err := dockercli.Docker(append([]string{"ps", "--filter", "label=emu.slug=" + slug.String(), "--filter", "label=emu.tool"},
+		instance.List("{{.Names}}")...)...).Output()
 	if err != nil {
 		return nil, sys.Errorf("docker ps: %v", err)
 	}

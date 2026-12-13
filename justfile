@@ -121,7 +121,13 @@ test:
     go test ./...
 
 # Opt-in: starts real containers and macOS VM sessions (needs Docker, the image and, for the VM tests, the macOS VM
-# route set up: emu vm install and a golden image)
+# route set up: emu vm install and a golden image). The docker and proxy packages run as their own emu instance
+# (internal/testinstance): EMU_INSTANCE=it, EMU_PORT_BASE=4128, EMU_NET_POOL_LLM/DEV/MCP=172.31.64.0/18,
+# 172.31.128.0/18, 172.31.192.0/18, EMU_IMAGE=emu-it.emu:latest, and EMU_STATE and EMU_TMP in a scratch directory,
+# whatever the environment says. So an installed emu keeps running untouched; only verified.json is written into its
+# state after a full passing run. They build no image: build the instance's first (BUILDX_BUILDER may name a capped
+# docker-container builder):
+#   EMU_INSTANCE=it EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_MCP=172.31.192.0/18 EMU_PORT_BASE=4128 bin/emu build all
 integration: build
     go test -tags integration -count=1 -timeout 15m -v ./internal/driver/docker ./internal/driver/vm ./internal/proxy
 

@@ -24,6 +24,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -584,7 +585,7 @@ func (s *keySession) removeNet() {
 		s.detachUpstream()
 		_ = exec.Command("docker", "network", "rm", s.net).Run()
 		keysNet := strings.TrimSuffix(s.net, "-net") + "-keysnet"
-		_ = exec.Command("docker", "network", "disconnect", "-f", keysNet, "emu-proxy").Run()
+		_ = exec.Command("docker", "network", "disconnect", "-f", keysNet, proxy.ProxyContainer()).Run()
 		_ = exec.Command("docker", "network", "rm", keysNet).Run()
 	}
 }
@@ -793,9 +794,10 @@ func TestKeyProxyReapRemovesOrphanSidecar(t *testing.T) {
 	session := SessionID{s: "emu-keytest-gone-session"}
 	name := session.Keys()
 	deadline := Deadline(time.Now().Add(30 * time.Minute).Unix())
-	startKeyForwarder(t, name, keyproxy.Anthropic, keyproxy.AuthDefault, key,
-		"--label", "emu=1", "--label", deadlineLabel+"="+deadline.String(), "--label", session.label(),
-		"--label", instanceLabel+"="+instanceOf(state))
+	// instanceLabelArgs: the state's emu.instance, and the tests' instance name (TestMain), which its reap lists by.
+	startKeyForwarder(t, name, keyproxy.Anthropic, keyproxy.AuthDefault, key, append([]string{
+		"--label", "emu=1", "--label", deadlineLabel + "=" + deadline.String(), "--label", session.label()},
+		instanceLabelArgs()...)...)
 	created := time.Now()
 	if !containerExists(name) {
 		t.Fatalf("%s is not running", name)

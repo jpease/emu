@@ -195,6 +195,7 @@ func TestLoadNamesWhatIsMissing(t *testing.T) {
 }
 
 func TestBuildArgs(t *testing.T) {
+	t.Setenv("BUILDX_BUILDER", "")
 	e := Extension{Name: "web", Dir: "/c/images/web", Def: "sha256:def", Pins: []Pin{{"A", "1"}, {"B_SHA256", "ff"}}}
 	want := []string{"build", "--label", "emu=1", "--label", "emu.image=web", "--label", "emu.base=sha256:base", "--label", "emu.def=sha256:def",
 		"--label", "emu.pin.A=1", "--label", "emu.pin.B_SHA256=ff",

@@ -106,7 +106,7 @@ func selfCheckArgs(name, network, image string, p proxy.NetProfile, c proxy.Clas
 // sessionKeysURL is the keys listener as a session would name it: the proxy's own name, since the session is not on a
 // key forwarder network, where keysProxyAlias resolves.
 func sessionKeysURL() string {
-	return fmt.Sprintf("http://%s:%d", proxy.ProxyContainer, proxy.ListenerKeys.Port)
+	return fmt.Sprintf("http://%s:%d", proxy.ProxyHost, proxy.ListenerKeys.Port)
 }
 
 // confinementVerdict turns the check's output and exit error into a refusal, or nil when every expected ok: line

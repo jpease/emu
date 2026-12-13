@@ -89,13 +89,9 @@ func createNet(ctx context.Context, name string, pool proxy.Pool, what, env stri
 	if err != nil {
 		return netip.Prefix{}, err
 	}
-	connect := []string{"network", "connect"}
-	if alias != "" {
-		connect = append(connect, "--alias", alias)
-	}
-	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(append(connect, name, proxy.ProxyContainer)...)); err != nil {
+	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(name, proxy.ProxyContainer(), alias)...)); err != nil {
 		_ = removeSessionNet(ctx, name)
-		return netip.Prefix{}, sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer, name, strings.TrimSpace(string(out)))
+		return netip.Prefix{}, sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer(), name, strings.TrimSpace(string(out)))
 	}
 	return subnet, nil
 }
@@ -145,8 +141,8 @@ func poolEnv(p proxy.NetProfile) string {
 // (createVerifyNet). Docker refuses to delete a network that still has an endpoint, and both outlive the session. ctx
 // is the trace parent of its docker runs.
 func removeSessionNet(ctx context.Context, name string) error {
-	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.ProxyContainer)
-	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.GoProxyContainer)
+	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.ProxyContainer())
+	_ = dockercli.DockerQuiet(ctx, "network", "disconnect", "-f", name, proxy.GoProxyContainer())
 	if err := dockercli.DockerQuiet(ctx, "network", "rm", name); err != nil {
 		return sys.Errorf("cannot remove network %s", name)
 	}
@@ -218,14 +214,16 @@ func (n sessionNetwork) sidecar(c string) bool {
 	return ok && (c == sid.Keys() || c == sid.MCP())
 }
 
-// networkListArgs lists the networks that carry emu's deadline label.
-var networkListArgs = []string{"network", "ls", "--filter", "label=" + deadlineLabel, "--format", "{{.Name}}"}
+// networkListArgs lists the networks of this emu instance that carry emu's deadline label.
+func networkListArgs() []string {
+	return listArgs("{{.Name}}", "network", "ls", "--filter", "label="+deadlineLabel)
+}
 
 // listSessionNetworks reads every network carrying a deadline label. A network whose line cannot be parsed has no
 // deadline to judge it by: its name is in unreadable, its parse error in errs. ctx is the trace parent of its docker
 // runs.
 func listSessionNetworks(ctx context.Context) (ns []sessionNetwork, unreadable []string, errs []error, err error) {
-	out, err := sys.OutputCmd(ctx, dockercli.Docker(networkListArgs...))
+	out, err := sys.OutputCmd(ctx, dockercli.Docker(networkListArgs()...))
 	if err != nil {
 		return nil, nil, nil, sys.Errorf("docker network ls: %v", err)
 	}

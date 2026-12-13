@@ -11,11 +11,12 @@ import (
 	"syscall"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/sys"
 )
 
 // Config holds locations shared by every command. Fields can be overridden with the environment variables EMU_IMAGE,
-// EMU_CONFIG, EMU_TMP and EMU_STATE.
+// EMU_CONFIG, EMU_TMP and EMU_STATE; EMU_INSTANCE moves their defaults (EmuEnv).
 type Config struct {
 	// Root holds the binary's embedded compose.yaml, proxy/, image/, vm/host/, cmd/emu-keyproxy/ and
 	// internal/keyproxy/, written under StateDir/assets. LoadLocations leaves it empty.
@@ -36,7 +37,8 @@ func EnvOr(key, def string) string {
 
 // EmuEnv is the value of each EMU_* setting (EMU_IMAGE, EMU_CONFIG, EMU_TMP, EMU_STATE) that emu resolves for a home
 // directory and an environment lookup: the variable when set and non-empty, else its default. LoadConfig uses it, and
-// so does the check for a stale schedule plist, so both agree on what emu uses.
+// so does the check for a stale schedule plist, so both agree on what emu uses. A named instance (EMU_INSTANCE=NAME)
+// defaults to directories of its own beside the default instance's, emu-NAME, and to its own image (instance.ImageOf).
 func EmuEnv(home string, getenv func(string) string) map[string]string {
 	or := func(key, def string) string {
 		if v := getenv(key); v != "" {
@@ -44,11 +46,16 @@ func EmuEnv(home string, getenv func(string) string) map[string]string {
 		}
 		return def
 	}
+	name := getenv(instance.Env)
+	dir := "emu"
+	if name != "" {
+		dir += "-" + name
+	}
 	return map[string]string{
-		"EMU_IMAGE":  or("EMU_IMAGE", "emu:latest"),
-		"EMU_CONFIG": or("EMU_CONFIG", filepath.Join(home, ".config", "emu")),
-		"EMU_TMP":    or("EMU_TMP", filepath.Join(home, ".cache", "emu")),
-		"EMU_STATE":  or("EMU_STATE", filepath.Join(home, ".local", "state", "emu")),
+		"EMU_IMAGE":  or("EMU_IMAGE", instance.ImageOf(name, "emu")+":latest"),
+		"EMU_CONFIG": or("EMU_CONFIG", filepath.Join(home, ".config", dir)),
+		"EMU_TMP":    or("EMU_TMP", filepath.Join(home, ".cache", dir)),
+		"EMU_STATE":  or("EMU_STATE", filepath.Join(home, ".local", "state", dir)),
 	}
 }
 
@@ -60,6 +67,9 @@ func LoadConfig() (*Config, error) { return load(true) }
 func LoadLocations() (*Config, error) { return load(false) }
 
 func load(assets bool) (*Config, error) {
+	if err := instance.Check(instance.Name()); err != nil {
+		return nil, err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err

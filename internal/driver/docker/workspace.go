@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -61,9 +62,9 @@ func parseVolumeSizes(out []byte) (map[string]sys.Size, error) {
 	return sizes, nil
 }
 
-// volumeSlug is the slug in emu-ws-<slug> or emu-home-<slug>.
+// volumeSlug is the slug in this instance's workspace or HOME volume name (workspaceVolume, homeVolume).
 func volumeSlug(name string) (repo.Slug, bool) {
-	for _, prefix := range []string{"emu-ws-", "emu-home-"} {
+	for _, prefix := range []string{instance.Object(wsVolumeBase), instance.Object(homeVolumeBase)} {
 		if rest, ok := strings.CutPrefix(name, prefix); ok {
 			s, err := repo.ParseSlug(rest)
 			return s, err == nil

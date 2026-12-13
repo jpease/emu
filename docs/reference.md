@@ -418,7 +418,9 @@ emu schedule rm deps
     error `emu reap` exits with is handled the same way (`reap-error`).
   - It acts only on the containers and networks of its own emu instance: those labelled `emu.instance=` with a hash
     of its `$EMU_STATE`, and those with no such label (made by an emu that did not set it). Another `$EMU_STATE` on
-    the same Docker daemon is left alone (D-159).
+    the same Docker daemon is left alone (D-159), and so is a named instance's (`EMU_INSTANCE`, see
+    [A second emu instance](#a-second-emu-instance-emu_instance)), whose reap sees only its own objects.
+  - The LaunchAgent runs it for the default instance only.
 
   A tick looks only if an emu process may have made something reap acts on (D-169):
   - Before such a process creates a helper, session or verify container, a session network or a verify stage, it
@@ -913,6 +915,34 @@ The binary embeds `compose.yaml`, `image/`, `proxy/`, `vm/host/` and the key for
 holds; a running emu of another build keeps its directory until it exits.
 
 Docker volumes, networks and labels (`emu-*`, `emu.*`) and environment variables (`EMU_*`) all use the `emu` name.
+
+### A second emu instance (`EMU_INSTANCE`)
+
+`EMU_INSTANCE=NAME` (1 to 20 lowercase letters and digits) runs a second emu on the same Docker daemon that never
+touches the first, the default instance, or is touched by it. The integration tests use it (`just integration` runs
+them as instance `it`). With it unset, every name and default below stays what it has always been (D-187).
+
+- Its proxy stack is compose project `emu-NAME`: containers `emu-NAME-proxy` and `emu-NAME-goproxy`, networks
+  `emu-NAME-egress` and `emu-NAME-goproxy-net`, volume `emu-NAME-proxy-log`. Its workspace volumes are
+  `emu-NAME-ws-<slug>` and `emu-NAME-home-<slug>`. Sessions still reach the proxies as `emu-proxy` and `emu-goproxy`.
+- Its images are `emu-NAME.emu:latest` (the default `EMU_IMAGE`), `emu-NAME.emu-keyproxy`, `emu-NAME.emu-mcpgw`,
+  `emu-NAME.emu-goproxy` and `emu-NAME.emu-<extension>:latest`.
+- Everything it creates carries the label `emu.instance.name=NAME`. Its `emu reap`, network sweep, `emu ls`, workspace
+  list and live-session counts see only objects with that label; the default instance's see none of them.
+- `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` default to `~/.local/state/emu-NAME`, `~/.config/emu-NAME` and
+  `~/.cache/emu-NAME`.
+- Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
+  are set and clear of the default instance's ports (3128-3150) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
+  pools in `172.31.0.0/16`.
+- The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
+  named instance runs `emu reap` itself; `emu down` stops its proxy stack.
+
+### Building through a buildx builder (`BUILDX_BUILDER`)
+
+`docker build` uses the builder `BUILDX_BUILDER` names, for `emu build` and for the helper images alike. When it is
+set, emu adds `--load`, which a builder on the docker-container driver needs to put the image in the local store,
+where sessions run it. With it unset the build is unchanged.
 
 ## Tracing a run (`EMU_TRACE`)
 
@@ -2353,7 +2383,8 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
   `vm-dev-shell` 3149). A session's tunnel reaches the one for its profile, tool and key state.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65513).
+3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65513). A named instance (`EMU_INSTANCE`) must
+set it, and the pools, clear of the default instance's.
 
 ### Adding a toolchain
 

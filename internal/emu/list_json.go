@@ -11,6 +11,7 @@ import (
 	"github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -161,6 +162,12 @@ func parseContainers(out string) []ContainerDoc {
 	return cs
 }
 
+// runningContainers are this emu instance's running containers (label emu=1); none when docker cannot list them.
+func runningContainers() []ContainerDoc {
+	out, _ := docker.Docker(append([]string{"ps", "--filter", "label=emu=1"}, instance.List("{{.Names}}\t{{.Status}}")...)...).Output()
+	return parseContainers(string(out))
+}
+
 // listJSON is emu ls --json.
 func listJSON(c *config.Config, inv workspace.Inventory) error {
 	var states []workspace.WorkState
@@ -171,8 +178,7 @@ func listJSON(c *config.Config, inv workspace.Inventory) error {
 	}
 	var containers []ContainerDoc
 	if docker.NeedDocker(context.Background()) == nil {
-		out, _ := docker.Docker("ps", "--filter", "label=emu=1", "--format", "{{.Names}}\t{{.Status}}").Output()
-		containers = parseContainers(string(out))
+		containers = runningContainers()
 	}
 	sessions, notes := liveSessions(context.Background(), Drivers(c).MacOS, inv.WS)
 	inv.Notes = append(inv.Notes, notes...)

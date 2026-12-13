@@ -10,16 +10,24 @@ import (
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
 // workspaceVolume holds a repo's clone at /work; homeVolume is the HOME (/home/agent: logins, tool config, caches)
-// of that repo's sessions. Both are per repo, so nothing one repo's session writes is mounted into another's.
-func workspaceVolume(s repo.Slug) string { return "emu-ws-" + s.String() }
+// of that repo's sessions. Both are per repo, so nothing one repo's session writes is mounted into another's, and
+// per instance (emu-ws-<slug>, emu-NAME-ws-<slug>), so a named instance never mounts the default's.
+func workspaceVolume(s repo.Slug) string { return instance.Object(wsVolumeBase + s.String()) }
 
-func homeVolume(s repo.Slug) string { return "emu-home-" + s.String() }
+func homeVolume(s repo.Slug) string { return instance.Object(homeVolumeBase + s.String()) }
+
+// The volume names after the instance's prefix, before the slug.
+const (
+	wsVolumeBase   = "ws-"
+	homeVolumeBase = "home-"
+)
 
 // slugLabel marks a repo's containers and volumes; emu import filters on it to find a running session.
 func slugLabel(s repo.Slug) string { return "emu.slug=" + s.String() }
@@ -30,9 +38,11 @@ const sessionLabel = "emu.session"
 
 func (id SessionID) label() string { return sessionLabel + "=" + id.s }
 
-// volumeCreateArgs creates a volume owned by the repo at root.
+// volumeCreateArgs creates a volume owned by the repo at root. A volume carries no emu.instance label (D-159), only a
+// named instance's name.
 func volumeCreateArgs(name string, root repo.Path, s repo.Slug) []string {
-	return []string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + root.String(), "--label", slugLabel(s), name}
+	a := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + root.String(), "--label", slugLabel(s)}, instance.Labels()...)
+	return append(a, name)
 }
 
 // SessionID names one container session: tool, repo and the emu run pid, so concurrent sessions on a repo differ.

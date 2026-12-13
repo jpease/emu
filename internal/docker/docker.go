@@ -74,6 +74,19 @@ func DockerContext(ctx context.Context, args ...string) *exec.Cmd {
 	return sys.CmdContext(ctx, d.path, args...)
 }
 
+// BuildxBuilderEnv is buildx's own setting for the builder `docker build` uses, which docker reads by itself.
+const BuildxBuilderEnv = "BUILDX_BUILDER"
+
+// BuildLoadArgs are the `docker build` arguments that put the result in the local image store, where emu runs it:
+// --load when BUILDX_BUILDER selects a builder, since one on the docker-container driver otherwise keeps what it
+// builds in its own cache. The default builder (the docker driver) loads by itself and gets none.
+func BuildLoadArgs() []string {
+	if os.Getenv(BuildxBuilderEnv) != "" {
+		return []string{"--load"}
+	}
+	return nil
+}
+
 // DockerQuiet runs docker discarding its output, reporting only success. ctx is the trace parent of its span; it does
 // not cancel the command.
 func DockerQuiet(ctx context.Context, args ...string) error { return sys.RunCmd(ctx, Docker(args...)) }

@@ -249,6 +249,7 @@ func TestParseCommand(t *testing.T) {
 }
 
 func TestBuildArgsLabelImage(t *testing.T) {
+	t.Setenv("BUILDX_BUILDER", "")
 	args := buildArgs(&config.Config{Root: "/r", Image: "emu:latest"}, "abc123")
 	want := []string{"build", "--label", "emu=1", "--label", "emu.assets=abc123", "-t", "emu:latest", "/r/image"}
 	if !slices.Equal(args, want) {

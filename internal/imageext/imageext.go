@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -54,14 +56,18 @@ func ParseName(s string) (Name, error) {
 	return Name(s), nil
 }
 
+// repoPrefix starts the local repository of every extension's image: emu- for the default instance, emu-NAME.emu- for
+// a named one (instance.Image), which no default-instance extension's repository starts with.
+func repoPrefix() string { return instance.Image("emu-") }
+
 // StagingTag is where `emu build n` builds; the image becomes Tag only after the checks on it pass.
-func (n Name) StagingTag() string { return "emu-" + string(n) + ":" + StagingTagName }
+func (n Name) StagingTag() string { return repoPrefix() + string(n) + ":" + StagingTagName }
 
 // StagingTagName is the tag part of every StagingTag.
 const StagingTagName = "building"
 
 // Tag is the image `emu build n` builds and the sessions of a repo using n run.
-func (n Name) Tag() string { return "emu-" + string(n) + ":latest" }
+func (n Name) Tag() string { return repoPrefix() + string(n) + ":latest" }
 
 // The extension's files and the labels emu build sets on its image.
 const (
@@ -207,6 +213,7 @@ func templateHint(templates, dir string) string {
 // are also passed as the build arguments the Dockerfile declares. The build context is the extension's directory.
 func (e Extension) BuildArgs(base, baseID string) []string {
 	a := []string{"build", "--label", "emu=1", "--label", LabelImage + "=" + string(e.Name), "--label", LabelBase + "=" + baseID, "--label", LabelDef + "=" + e.Def}
+	a = append(a, instance.Labels()...)
 	for _, p := range e.Pins {
 		a = append(a, "--label", LabelPin+p.Name+"="+p.Value)
 	}
@@ -214,5 +221,6 @@ func (e Extension) BuildArgs(base, baseID string) []string {
 	for _, p := range e.Pins {
 		a = append(a, "--build-arg", p.Name+"="+p.Value)
 	}
+	a = append(a, docker.BuildLoadArgs()...)
 	return append(a, "-t", e.Name.StagingTag(), e.Dir)
 }

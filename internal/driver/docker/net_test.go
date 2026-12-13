@@ -62,16 +62,16 @@ func TestAbandoned(t *testing.T) {
 	old, fresh := Deadline(1700000000), Deadline(1700000090)
 	ns := []sessionNetwork{
 		{Name: "empty-old", Deadline: old},
-		{Name: "proxy-old", Deadline: old, Attached: []string{proxy.ProxyContainer}},
-		{Name: "session-old", Deadline: old, Attached: []string{proxy.ProxyContainer, "emu-claude-r-1"}},
-		{Name: "proxy-fresh", Deadline: fresh, Attached: []string{proxy.ProxyContainer}},
-		{Name: "proxy-in-grace", Deadline: Deadline(now.Unix()) - 30, Attached: []string{proxy.ProxyContainer}},
-		{Name: "s-net", Deadline: old, Attached: []string{"s-keys", proxy.ProxyContainer}},
+		{Name: "proxy-old", Deadline: old, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "session-old", Deadline: old, Attached: []string{proxy.ProxyContainer(), "emu-claude-r-1"}},
+		{Name: "proxy-fresh", Deadline: fresh, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "proxy-in-grace", Deadline: Deadline(now.Unix()) - 30, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "s-net", Deadline: old, Attached: []string{"s-keys", proxy.ProxyContainer()}},
 		{Name: "t-net", Deadline: old, Attached: []string{"s-keys"}}, // another session's sidecar
-		{Name: "u-net", Deadline: old, Attached: []string{proxy.ProxyContainer, "u", "u-keys"}},
+		{Name: "u-net", Deadline: old, Attached: []string{proxy.ProxyContainer(), "u", "u-keys"}},
 		{Name: "v-net", Deadline: fresh, Attached: []string{"v-keys"}},
-		{Name: "s-keysnet", Deadline: old, Attached: []string{proxy.ProxyContainer, "s-keys"}}, // the forwarder's own network
-		{Name: "w-keysnet", Deadline: old, Attached: []string{"s-keys"}},                       // another session's sidecar
+		{Name: "s-keysnet", Deadline: old, Attached: []string{proxy.ProxyContainer(), "s-keys"}}, // the forwarder's own network
+		{Name: "w-keysnet", Deadline: old, Attached: []string{"s-keys"}},                         // another session's sidecar
 	}
 	var got []string
 	for _, n := range abandoned(ns, now) {
@@ -88,11 +88,11 @@ func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
 	now := time.Unix(1700000100, 0)
 	old, fresh := Deadline(1700000000), Deadline(1700000090)
 	ns := []sessionNetwork{
-		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer}},               // abandoned
-		{Name: "killed-keysnet", Deadline: old, Attached: []string{proxy.ProxyContainer}},           // abandoned, not a session
-		{Name: "running-net", Deadline: old, Attached: []string{proxy.ProxyContainer, "emu-run-1"}}, // a container still on it
-		{Name: "setup-net", Deadline: fresh, Attached: []string{proxy.ProxyContainer}},              // before its deadline
-		{Name: "setup-keysnet", Deadline: fresh, Attached: []string{proxy.ProxyContainer}},
+		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer()}},               // abandoned
+		{Name: "killed-keysnet", Deadline: old, Attached: []string{proxy.ProxyContainer()}},           // abandoned, not a session
+		{Name: "running-net", Deadline: old, Attached: []string{proxy.ProxyContainer(), "emu-run-1"}}, // a container still on it
+		{Name: "setup-net", Deadline: fresh, Attached: []string{proxy.ProxyContainer()}},              // before its deadline
+		{Name: "setup-keysnet", Deadline: fresh, Attached: []string{proxy.ProxyContainer()}},
 	}
 	if got := countLive(ns, nil, now); got != 2 {
 		t.Errorf("countLive = %d, want 2 (running-net and setup-net)", got)

@@ -74,7 +74,7 @@ func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline) 
 // fetchErrors is how many of the requests from subnet, a verify run's network, emu's registry proxy answered with a
 // 5xx since since, read from its log. A log that cannot be read counts none, and says so.
 func fetchErrors(ctx context.Context, subnet netip.Prefix, since time.Time) int {
-	out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker("logs", "--since", since.UTC().Format(time.RFC3339Nano), proxy.GoProxyContainer))
+	out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker("logs", "--since", since.UTC().Format(time.RFC3339Nano), proxy.GoProxyContainer()))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "emu: cannot read the registry proxy's log, so the verify result does not tell a failed dependency fetch apart: %s\n",
 			sys.SanitizeLine(strings.TrimSpace(string(out))))

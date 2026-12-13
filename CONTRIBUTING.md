@@ -101,11 +101,39 @@ regression seed. A new parser of session bytes gets a target in the same change.
 opt-in and not part of `just check`. They need:
 
 - Docker Desktop;
-- the built image (`emu build refresh`);
+- the tests' instance's images (see [Your emu stays running](#your-emu-stays-running));
 - for the VM tests, the macOS VM route set up (`emu vm install`, which needs sudo, and a golden image).
 
 `TestImageHasNoWorldWritableFiles` and `TestImageSetuidBinariesAreKnown` run `find` over the built image in a
 network-less container. `just test` checks the Dockerfile's side of the first one statically.
+
+### Your emu stays running
+
+The docker and proxy packages' integration tests run as an emu instance of their own (`TestMain`,
+`internal/testinstance`), so an installed emu keeps its proxy, containers, networks, volumes, images and state while
+they run. Whatever your environment says, they set:
+
+- `EMU_INSTANCE=it`: the proxy stack is `emu-it-proxy` and `emu-it-goproxy`, helper images are `emu-it.emu-*`, and
+  everything they create carries `emu.instance.name=it`;
+- `EMU_PORT_BASE=4128` and the pools `172.31.64.0/18`, `172.31.128.0/18` and `172.31.192.0/18`;
+- `EMU_IMAGE=emu-it.emu:latest`, the instance's own image;
+- `EMU_STATE` and `EMU_TMP` in a scratch directory, removed afterwards.
+
+The tests build no image. Build the instance's images with the branch's binary first, from the checkout's root:
+
+```sh
+just build
+EMU_INSTANCE=it EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_MCP=172.31.192.0/18 \
+  EMU_PORT_BASE=4128 bin/emu build all
+```
+
+Set `BUILDX_BUILDER` to a docker-container builder with a CPU cap to keep the build from taking the whole machine;
+emu then adds `--load`. With Docker up and `emu-it.emu:latest` missing, the docker package fails before any test and
+prints that command. Rebuild after a change to `image/`, as a session refuses an image built from other assets.
+
+The docker package runs `emu down` for its instance when it ends. After a full passing run it writes `verified.json`
+into your default instance's state directory (`~/.local/state/emu`), the only file a test run writes outside its
+instance, so your `emu run` knows this Docker engine passed. The macOS VM tests run as your default instance.
 
 ### Your config stays out
 

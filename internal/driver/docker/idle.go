@@ -15,9 +15,9 @@ import (
 // parseNames splits the output of `docker ps --format {{.Names}}` into container names.
 func parseNames(out string) []string { return strings.Fields(out) }
 
-// liveSessions lists the running containers labelled with slug. A failing docker is an error, never "none".
+// liveSessions lists this instance's running containers labelled with slug. A failing docker is an error, never "none".
 func liveSessions(ctx context.Context, slug repo.Slug) ([]string, error) {
-	out, err := sys.OutputCmd(ctx, dockercli.Docker("ps", "--filter", "label="+slugLabel(slug), "--format", "{{.Names}}"))
+	out, err := sys.OutputCmd(ctx, dockercli.Docker(listArgs("{{.Names}}", "ps", "--filter", "label="+slugLabel(slug))...))
 	if err != nil {
 		return nil, sys.Errorf("cannot list running sessions: %v", err)
 	}

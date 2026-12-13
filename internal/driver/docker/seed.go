@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/instance"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/wsscript"
@@ -128,7 +129,8 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 		return err
 	}
 	if created {
-		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, "volume", "create", "--label", "emu=1", "--label", "emu.repo="+repo, "--label", rootsLabel+"="+roots, ws)); err != nil {
+		create := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
+		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(create, ws)...)); err != nil {
 			return err
 		}
 	}

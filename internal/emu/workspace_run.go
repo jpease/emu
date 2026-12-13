@@ -191,8 +191,9 @@ func List(c *config.Config, asJSON bool) error {
 	fmt.Print(workspace.OtherStorageText(inv.Other, inv.OtherDirs))
 	if docker.NeedDocker(context.Background()) == nil {
 		fmt.Println("running containers:")
-		out, _ := docker.Docker("ps", "--filter", "label=emu=1", "--format", "  {{.Names}}  {{.Status}}").Output()
-		fmt.Print(sys.Sanitize(string(out)))
+		for _, c := range runningContainers() {
+			fmt.Print(sys.Sanitize("  " + c.Name + "  " + c.Status + "\n"))
+		}
 	}
 	sessions, notes := liveSessions(context.Background(), Drivers(c).MacOS, inv.WS)
 	printNotes(notes)
