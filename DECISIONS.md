@@ -1379,6 +1379,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** One omnibus `--image test` variant: it grows to the union of every repo's tools.
 - **Amended by D-119:** Five more shared tools moved into the base, `go-dev` was dropped, and a plain `emu build`
   rebuilds every defined extension, so extensions are no longer rebuilt by hand.
+- **Amended (#22):** The `web-test` template installs Firefox and WebKit on request: `PLAYWRIGHT_BROWSERS` in its
+  `pins` (default `chromium`) is a comma-separated list, because pin values hold no spaces. The Dockerfile refuses any
+  other name and passes the list to both `playwright install` and `install-deps`.
 
 ### Per-path risky-import acceptance (#76) {#D-054}
 

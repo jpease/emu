@@ -169,8 +169,13 @@ archives with a yauzl that hangs forever on Node 24.16 and later. `npx playwrigh
 - Each Playwright step has a 15 minute `timeout`, so a stall fails the build with a message instead of hanging.
 - Keep `PLAYWRIGHT_NODE_IMAGE` on Node 22 and trixie.
 
-**Other browsers.** Firefox and WebKit are not installed. If the inner loop needs them, add them to both the
-`playwright install` and `playwright install-deps` lines.
+**Other browsers.** Only Chromium is installed by default. For Firefox or WebKit, set `PLAYWRIGHT_BROWSERS` in
+`pins` to a comma-separated list, for example `chromium,firefox,webkit`, then rebuild. It drives both `playwright
+install` and `playwright install-deps`; any other name fails the build. The per-browser image sizes are not
+measured yet.
+
+**Another PostgreSQL major.** A repo that needs a different major than `POSTGRES_MAJOR` in `pins` keeps its own copy
+of the template (see the setup above) with `POSTGRES_MAJOR` changed there.
 
 **How downloads are checked:**
 

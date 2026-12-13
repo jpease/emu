@@ -1,7 +1,8 @@
 # check=skip=InvalidDefaultArgInFrom
 # emu image extension template: web test tooling for a full-stack repo with a browser suite (#75).
-# Adds Chromium with Playwright's system libraries, a PostgreSQL server the session starts itself (emu-pg; no Docker
-# socket), pnpm, dotenvx, goose, ast-grep, nc and rsync. just, gitleaks, golangci-lint and lsof come from the base image.
+# Adds Chromium (Firefox and WebKit on request: PLAYWRIGHT_BROWSERS in `pins`) with Playwright's system libraries, a
+# PostgreSQL server the session starts itself (emu-pg; no Docker socket), pnpm, dotenvx, goose, ast-grep, nc and rsync.
+# just, gitleaks, golangci-lint and lsof come from the base image.
 # Every download happens here, at build time, pinned in `pins`; set the versions there to the repo's own pins
 # (mise.toml, packageManager, @playwright/test, the compose file's postgres tag) before building.
 # Build: emu build --image <name>. Runtime user, read-only root and HOME volume are the base image's.
@@ -13,12 +14,18 @@ ARG PLAYWRIGHT_NODE_IMAGE
 # `pins`. `timeout` turns any other stall into a build failure that says so.
 FROM ${PLAYWRIGHT_NODE_IMAGE} AS playwright-browsers
 ARG PLAYWRIGHT_VERSION
+ARG PLAYWRIGHT_BROWSERS
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN set -eu; \
     export HOME=/root npm_config_cache=/tmp/npm-cache; \
-    rc=0; timeout 900 npx -y --ignore-scripts "playwright@$PLAYWRIGHT_VERSION" install chromium || rc=$?; \
+    browsers=""; \
+    for b in $(echo "$PLAYWRIGHT_BROWSERS" | tr ',' ' '); do \
+      case "$b" in chromium|firefox|webkit) browsers="$browsers $b" ;; *) echo "PLAYWRIGHT_BROWSERS: $b is not chromium, firefox or webkit" >&2; exit 1 ;; esac; \
+    done; \
+    [ -n "$browsers" ] || { echo "PLAYWRIGHT_BROWSERS is empty" >&2; exit 1; }; \
+    rc=0; timeout 900 npx -y --ignore-scripts "playwright@$PLAYWRIGHT_VERSION" install $browsers || rc=$?; \
     if [ "$rc" -ne 0 ]; then \
-      echo "playwright@$PLAYWRIGHT_VERSION install chromium failed (exit $rc; 124 = over 15 minutes, a stalled download or extraction)" >&2; \
+      echo "playwright@$PLAYWRIGHT_VERSION install$browsers failed (exit $rc; 124 = over 15 minutes, a stalled download or extraction)" >&2; \
       exit "$rc"; \
     fi; \
     chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
@@ -53,11 +60,17 @@ COPY --chmod=755 emu-pg /usr/local/bin/emu-pg
 # @playwright/test must be the same version, or the session looks for another browser build (see
 # image/extensions/README.md). npm's cache goes to /tmp, not HOME.
 ARG PLAYWRIGHT_VERSION
+ARG PLAYWRIGHT_BROWSERS
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 COPY --from=playwright-browsers /opt/ms-playwright /opt/ms-playwright
 RUN set -eu; \
     export HOME=/root npm_config_cache=/tmp/npm-cache NPM_CONFIG_PREFIX=/usr/local; \
-    timeout 900 npx -y --ignore-scripts "playwright@$PLAYWRIGHT_VERSION" install-deps chromium; \
+    browsers=""; \
+    for b in $(echo "$PLAYWRIGHT_BROWSERS" | tr ',' ' '); do \
+      case "$b" in chromium|firefox|webkit) browsers="$browsers $b" ;; *) echo "PLAYWRIGHT_BROWSERS: $b is not chromium, firefox or webkit" >&2; exit 1 ;; esac; \
+    done; \
+    [ -n "$browsers" ] || { echo "PLAYWRIGHT_BROWSERS is empty" >&2; exit 1; }; \
+    timeout 900 npx -y --ignore-scripts "playwright@$PLAYWRIGHT_VERSION" install-deps $browsers; \
     rm -rf /tmp/npm-cache /root/.npm /var/lib/apt/lists/*
 
 # Release binaries, each checked against its pinned sha256 for this architecture. HOME is /root here: a version check
