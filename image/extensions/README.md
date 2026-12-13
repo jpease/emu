@@ -129,10 +129,10 @@ More than one of these repos needs `just`, `cargo-nextest`, `cargo-deny`, `gitle
 `cargo-audit`, `cargo-machete` and `lsof`, so they are in the base image (D-053, D-119). A Go repo's lint gate,
 emu's own included, needs no extension.
 
-`semgrep` is in the base image too, pinned by hash in `image/semgrep-requirements.txt`. Its image size is not
-measured yet. Metrics and the version check are off. Local rule files (`semgrep --config rules/`) work. Registry rules
-(`--config auto`, `p/...`) need semgrep.dev, which is not on the allowlist. `semgrep mcp` can run as a repo's
-`.mcp.json` stdio server.
+`semgrep` is in the base image too, pinned by hash in `image/semgrep-requirements.txt`. It adds 353 MB
+(`/opt/semgrep`, semgrep 1.188.0 on arm64). Metrics and the version check are off. Local rule files
+(`semgrep --config rules/`) work. Registry rules (`--config auto`, `p/...`) need semgrep.dev, which is not on the
+allowlist. `semgrep mcp` can run as a repo's `.mcp.json` stdio server.
 
 A tool moves to the base image once a second template would need it. A repo that needs another version of one can
 still install it in its extension: `/usr/local/bin` is the extension's to overwrite.
@@ -171,8 +171,9 @@ archives with a yauzl that hangs forever on Node 24.16 and later. `npx playwrigh
 
 **Other browsers.** Only Chromium is installed by default. For Firefox or WebKit, set `PLAYWRIGHT_BROWSERS` in
 `pins` to a comma-separated list, for example `chromium,firefox,webkit`, then rebuild. It drives both `playwright
-install` and `playwright install-deps`; any other name fails the build. The per-browser image sizes are not
-measured yet.
+install` and `playwright install-deps`; any other name fails the build. On arm64 with Playwright 1.65.1 the browser
+files take 412 MB for Chromium plus 283 MB for its headless shell, 303 MB for Firefox and 269 MB for WebKit
+(`/opt/ms-playwright`). The system libraries `install-deps` adds for Firefox and WebKit are not measured apart.
 
 **Another PostgreSQL major.** A repo that needs a different major than `POSTGRES_MAJOR` in `pins` keeps its own copy
 of the template (see the setup above) with `POSTGRES_MAJOR` changed there.

@@ -3419,7 +3419,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Registry rules (`--config auto`, `p/...`) need semgrep.dev, which stays off the allowlist; local rule files work.
   - Rejected: a template (a repo can select only one image, so a second template would carry it again); `pipx` or
     `pip install` into the system Python (no hash check on the dependency tree).
-  - The image size delta is not yet measured.
+  - It adds 353 MB to the image (`/opt/semgrep`, semgrep 1.188.0 on arm64).
 - **Rejected:**
   - One combined image (D-053): per-repo pins such as Playwright's conflict.
   - `--image all` with the default unchanged: stale extensions would stay the default.
