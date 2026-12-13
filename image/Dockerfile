@@ -141,7 +141,7 @@ RUN set -eu; export HOME=/root UV_CACHE_DIR=/tmp/uv-cache; \
     uv pip install --python /opt/semgrep/bin/python --require-hashes --no-deps -r /tmp/semgrep-requirements.txt; \
     ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
     rm -rf /tmp/semgrep-requirements.txt /tmp/uv-cache /root/.cache; \
-    chmod -R a+rX /opt/semgrep; \
+    chmod -R a+rX,go-w /opt/semgrep; \
     semgrep --version
 ENV SEMGREP_SEND_METRICS=off \
     SEMGREP_ENABLE_VERSION_CHECK=0

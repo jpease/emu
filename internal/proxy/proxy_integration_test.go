@@ -24,8 +24,14 @@ import (
 )
 
 // TestMain makes the package an emu instance of its own (testinstance.Enter), as the docker package's integration
-// tests are, so nothing the tests run reads or writes the machine's own emu instance.
+// tests are, so nothing the tests run reads or writes the machine's own emu instance. The package's unit tests, which
+// expect the default instance, are left to `go test ./...` (testinstance.OnlyIntegrationTests).
 func TestMain(m *testing.M) {
+	_, file, _, _ := runtime.Caller(0)
+	if _, err := testinstance.OnlyIntegrationTests(filepath.Dir(file)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	leave, err := testinstance.Enter()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

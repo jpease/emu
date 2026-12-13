@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,8 +30,15 @@ import (
 // keys into sessions. A test that needs a policy or keys sets its own EMU_CONFIG.
 //
 // It also makes the package an emu instance of its own (testinstance.Enter: EMU_INSTANCE, ports, pools, state and temp
-// directories), so the tests leave the machine's own emu alone, and stops that instance's proxy when they end.
+// directories), so the tests leave the machine's own emu alone, and stops that instance's proxy when they end. The
+// package's unit tests, which expect the default instance, are left to `go test ./...` (testinstance.OnlyIntegrationTests).
 func TestMain(m *testing.M) {
+	_, file, _, _ := runtime.Caller(0)
+	filtered, err := testinstance.OnlyIntegrationTests(filepath.Dir(file))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	leave, err := testinstance.Enter()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -56,7 +62,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(cfg)
 	if code == 0 {
-		recordVerified()
+		recordVerified(filtered)
 	}
 	stopInstanceProxy()
 	leave()
@@ -86,8 +92,8 @@ func stopInstanceProxy() {
 // directory (as emu resolves it with EMU_INSTANCE and EMU_STATE unset) after a full passing run: the default instance's
 // emu run compares the engine's version with it. It is the only file a test run writes outside its own instance. A
 // filtered run (-run) or a missing engine records nothing.
-func recordVerified() {
-	if f := flag.Lookup("test.run"); (f != nil && f.Value.String() != "") || testing.Short() {
+func recordVerified(filtered bool) {
+	if filtered || testing.Short() {
 		return
 	}
 	v, err := serverVersion(context.Background())
