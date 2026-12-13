@@ -39,6 +39,7 @@ type Driver struct {
 	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
 	verifyLimit time.Duration                                     // a verify command's time limit; zero is driver.VerifyTimeout
 	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
+	reconfigure func(ctx context.Context) error                   // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
 	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems
 	getenv      func(key string) string                           // the proxy's host-port variables EnsureProxy set
 	assets      func() (string, error)                            // the digest of this binary's embedded assets, as emu version prints it
@@ -48,7 +49,7 @@ type Driver struct {
 // New is the VM driver on this host.
 func New(c *config.Config) *Driver {
 	d := &Driver{c: c, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
-		vmTool: emuVMProblems, getenv: os.Getenv, pid: os.Getpid(),
+		vmTool: emuVMProblems, getenv: os.Getenv, pid: os.Getpid(), reconfigure: proxy.Reconfigure,
 		assets: func() (string, error) { return config.AssetDigest(shipped.Assets) }}
 	d.ensureProxy = func(ctx context.Context, c *config.Config) error {
 		return dockerdriver.EnsureProxy(ctx, c, dockerdriver.CountLive(d.LiveSessions))
@@ -724,14 +725,14 @@ func (d *Driver) idWait() time.Duration {
 	return sessionIDWait
 }
 
-// tunnelPort is the host listener a session's tunnel forwards to (design 5.5, #186): the proxy's VM listener for the
-// session's profile and class, published from EMU_PORT_BASE as EnsureProxy published it.
-func tunnelPort(n proxy.NetProfile, c proxy.Class, getenv func(string) string) (int, error) {
+// tunnelPort is the host listener a tunnel from VM slot slot forwards to (design 5.5, #186, D-188): the proxy's VM
+// listener of that slot for profile n and class c, published from EMU_PORT_BASE as EnsureProxy published it.
+func tunnelPort(slot int, n proxy.NetProfile, c proxy.Class, getenv func(string) string) (int, error) {
 	h, err := proxy.HostPortsFromEnv(getenv)
 	if err != nil {
 		return 0, err
 	}
-	return h.Of(proxy.VMListener(n, c)), nil
+	return h.Of(proxy.VMListener(slot, n, c)), nil
 }
 
 // keysPort is the host port of the proxy's keys listener, the host key forwarder's egress.

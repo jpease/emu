@@ -10,11 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
-// slotCount is Virtualization.framework's limit of macOS VMs per host (docs/design-vm-driver.md 4.5).
-const slotCount = 2
+// slotCount is Virtualization.framework's limit of macOS VMs per host (docs/design-vm-driver.md 4.5). The proxy has
+// listeners of its own for each slot (D-188).
+const slotCount = proxy.VMSlots
 
 // slotsDir holds one lock file per slot under emu's state directory.
 func slotsDir(stateDir string) string { return filepath.Join(stateDir, "vm", "slots") }

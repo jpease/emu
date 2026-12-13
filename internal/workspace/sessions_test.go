@@ -143,7 +143,7 @@ func TestSessionResolver(t *testing.T) {
 		{"192.168.64.5", t0.Add(time.Minute), ""},
 		{"not-an-ip", t0.Add(time.Minute), ""},
 	} {
-		if got := who(tc.client, tc.at); got != tc.want {
+		if got := who(tc.client, 0, tc.at); got != tc.want {
 			t.Errorf("%s at %s = %q, want %q", tc.client, tc.at.Format(time.Kitchen), got, tc.want)
 		}
 	}
@@ -170,12 +170,50 @@ func TestSessionResolverVMRoute(t *testing.T) {
 		{"172.30.1.4", t0.Add(time.Minute), "one"},
 		{"172.20.0.9", t0.Add(2 * time.Hour), ""},
 	} {
-		if got := who(tc.client, tc.at); got != tc.want {
+		if got := who(tc.client, 0, tc.at); got != tc.want {
 			t.Errorf("%s at +%s = %q, want %q", tc.client, tc.at.Sub(t0), got, tc.want)
 		}
 	}
-	if got := Resolver(evs, "")("172.20.0.1", t0.Add(2*time.Hour)); got != "" {
+	if got := Resolver(evs, "")("172.20.0.1", 0, t0.Add(2*time.Hour)); got != "" {
 		t.Errorf("unknown gateway: %q, want none", got)
+	}
+}
+
+// Two macOS VM sessions running at once (D-188): a request is the session's whose VM slot owns the listener it came
+// in on, though both come from the gateway and the later session started last; a slot with no session then is
+// background. A request on a listener no slot owns (keys), or logged without a port, falls back to the latest session.
+func TestSessionResolverVMSlots(t *testing.T) {
+	t0 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	zero, one := 0, 1
+	evs := []SessionEvent{
+		{Event: EventStart, Session: "mac-a", Route: string(KindMacOS), VMSlot: &zero, Time: t0},
+		{Event: EventStart, Session: "mac-b", Route: string(KindMacOS), VMSlot: &one, Time: t0.Add(time.Minute)},
+		{Event: EventEnd, Session: "mac-b", Time: t0.Add(time.Hour)},
+	}
+	gw := "172.20.0.1"
+	slot0 := proxy.VMListener(0, proxy.NetDev, proxy.ClassOf("shell", false)).Port
+	slot1 := proxy.VMListener(1, proxy.NetLLM, proxy.ClassOf("claude", true)).Port
+	who := Resolver(evs, gw)
+	for _, tc := range []struct {
+		port int
+		at   time.Duration
+		want string
+	}{
+		{slot0, 30 * time.Minute, "mac-a"},
+		{slot1, 30 * time.Minute, "mac-b"},
+		{slot1, 2 * time.Hour, proxy.VMBackground},
+		{slot0, 2 * time.Hour, "mac-a"},
+		{proxy.ListenerKeys.Port, 30 * time.Minute, "mac-b"},
+		{0, 30 * time.Minute, "mac-b"},
+	} {
+		if got := who(gw, tc.port, t0.Add(tc.at)); got != tc.want {
+			t.Errorf("port %d at +%s = %q, want %q", tc.port, tc.at, got, tc.want)
+		}
+	}
+	// A start line written before the slot was recorded matches any slot's listener.
+	old := Resolver([]SessionEvent{{Event: EventStart, Session: "mac-old", Route: string(KindMacOS), Time: t0}}, gw)
+	if got := old(gw, slot1, t0.Add(time.Minute)); got != "mac-old" {
+		t.Errorf("a session without a slot: %q, want mac-old", got)
 	}
 }
 

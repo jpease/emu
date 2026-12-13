@@ -123,8 +123,9 @@ its forwarder does, from a second network (`<session>-keysnet`) the session is n
 
 **Your additions.** Every session also gets the `allow_llm` hosts of your `~/.config/emu/policy.toml`. `dev` adds
 `proxy/allow-dev.txt` and `allow_dev` (see [Customising the allowlist](reference.md#customising-the-allowlist)). The
-same two keys in a repo's `[repo]` table reach that repo's container sessions only: Squid allows them from each such
-session's own subnet ([Hosts for one repo](reference.md#hosts-for-one-repo)).
+same two keys in a repo's `[repo]` table reach that repo's sessions only: Squid allows them from each such container
+session's own subnet, or on the listeners of each such macOS VM session's slot
+([Hosts for one repo](reference.md#hosts-for-one-repo)).
 
 **Go modules** come from emu's Go module proxy. A `dev` session's network also gets the shared `emu-goproxy` container
 (on the macOS VM route, a tunnel port) as its `GOPROXY`. It answers only GET and HEAD for the module proxy protocol. It
@@ -133,7 +134,8 @@ Squid's own `goproxy` listener. None of those hosts is on a session's list, so a
 Storage, where module zips live.
 
 **How Squid tells sessions apart.** It uses the source address: each tool, with and without a held key, has its own
-slice of the pool. On the macOS VM route it uses the listener, since each has its own published port.
+slice of the pool. On the macOS VM route it uses the listener, since each has its own published port, and each of the
+two VM slots has its own set.
 
 **Other refusals:**
 

@@ -25,12 +25,13 @@ services:
           - emu-proxy-goproxy
     ports:
       # Host-side listeners: keys (the macOS VM route's host key forwarder's egress), mcp (the macOS VM route's host
-      # MCP gateway's egress, and the host's own MCP client for emu mcp tools and emu mcp file) and one per profile and
-      # class for the VM tunnels. emu sets the host ports from EMU_PORT_BASE (default 3128: ports 3130, 3131 and
-      # 3132-3149).
+      # MCP gateway's egress, and the host's own MCP client for emu mcp tools and emu mcp file) and one per VM slot,
+      # profile and class for the VM tunnels (D-188). emu sets the host ports from EMU_PORT_BASE (default 3128: ports
+      # 3130, 3131, 3132-3149 for slot 0 and 3152-3169 for slot 1).
       - "127.0.0.1:${EMU_PORT_KEYS:-3130}:3130"
       - "127.0.0.1:${EMU_PORT_MCP:-3131}:3131"
-      - "127.0.0.1:${EMU_PORT_VM_FIRST:-3132}-${EMU_PORT_VM_LAST:-3149}:3132-3149"
+      - "127.0.0.1:${EMU_PORT_VM0_FIRST:-3132}-${EMU_PORT_VM0_LAST:-3149}:3132-3149"
+      - "127.0.0.1:${EMU_PORT_VM1_FIRST:-3152}-${EMU_PORT_VM1_LAST:-3169}:3152-3169"
     volumes:
       - ${EMU_PROXY_DIR:-./proxy}/squid.conf:/etc/squid/squid.conf:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-llm-claude.txt:/etc/squid/allow-llm-claude.txt:ro
@@ -42,8 +43,8 @@ services:
       - ${EMU_PROXY_DIR:-./proxy}/allow-mcp.txt:/etc/squid/allow-mcp.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-dev.txt:/etc/squid/allow-dev.txt:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-swift.txt:/etc/squid/allow-swift.txt:ro
-      # The per-session hosts (D-182): a directory, as emu adds and removes a list per session and applies them with
-      # squid -k reconfigure while the proxy runs.
+      # The per-session hosts (D-182, D-188): a directory, as emu adds and removes a list per session and applies them
+      # with squid -k reconfigure while the proxy runs.
       - ${EMU_PROXY_DIR:-./proxy}/sessions:/etc/squid/sessions:ro
       - proxy-log:/var/log/squid
     mem_limit: 256m

@@ -33,7 +33,7 @@ func newSessionRecord(ctx context.Context, c *config.Config, kind workspace.Kind
 		e.Event, e.Tool, e.Route, e.Net, e.Yolo = workspace.EventStart, string(o.Tool), string(kind), string(o.Net), o.Yolo
 		e.Issues, e.PRs, e.IssueList = o.Issues, o.PRs, o.IssueList
 		e.Publish = slices.Concat(o.RepoPublish, o.Publish)
-		e.Addr, e.Image, e.PID = s.Addr, s.Image, os.Getpid()
+		e.Addr, e.VMSlot, e.Image, e.PID = s.Addr, s.VMSlot, s.Image, os.Getpid()
 		workspace.NoteSession(c, e)
 		r.start = true
 	}}

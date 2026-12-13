@@ -932,7 +932,7 @@ them as instance `it`). With it unset, every name and default below stays what i
 - `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` default to `~/.local/state/emu-NAME`, `~/.config/emu-NAME` and
   `~/.cache/emu-NAME`.
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
-  are set and clear of the default instance's ports (3128-3150) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  are set and clear of the default instance's ports (3128-3169) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
   pools in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
@@ -1398,8 +1398,8 @@ Each event adds its own fields:
 
 - `start`, written once the backend starts the tool: `session` (the container's name, or the macOS VM clone's),
   `tool`, `route` (`container` or `macos`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag
-  ports), `addr` (the session network's subnet, or the guest's address), `image` (the image id, or the golden) and
-  `pid` (emu run's).
+  ports), `addr` (the session network's subnet, or the guest's address), `vm_slot` (the macOS VM's slot, 0 or 1),
+  `image` (the image id, or the golden) and `pid` (emu run's).
 - `end`: `session`, `exit` (emu run's status), `reason`, and `error` when the backend failed. A session whose emu run
   was killed has no end line. `reason` is one of:
   - `exited`: the tool ended.
@@ -2091,9 +2091,9 @@ $ emu reload              # re-renders the proxy files and restarts the proxy
 
 ### Hosts for one repo
 
-`allow_dev` and `allow_llm` inside a `[repo."PATH"]` table reach that repo's container sessions and no other repo's
-(D-182). `allow_llm` applies on both profiles, `allow_dev` on `dev` only. Typical cases are a model hub, an advisory
-API, a Maven repository or a vendor's binary CDN that only one project uses.
+`allow_dev` and `allow_llm` inside a `[repo."PATH"]` table reach that repo's sessions and no other repo's, on both
+routes (D-182, D-188). `allow_llm` applies on both profiles, `allow_dev` on `dev` only. Typical cases are a model hub,
+an advisory API, a Maven repository or a vendor's binary CDN that only one project uses.
 
 ```toml
 [repo."/abs/path/to/repo"]
@@ -2105,21 +2105,23 @@ allow_llm = ["huggingface.co"]
   naming D-117: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`,
   `index.crates.io` and `static.crates.io`. A session that reached one directly could also publish there.
 - A held-key session's own provider API host stays refused, as for the global keys.
-- Squid tells sessions apart by source address ([Session subnets](#session-subnets)). When a session with such hosts
-  starts, emu adds an allow rule for its own /28 and a host list of its own to the proxy, and removes them when the
-  session ends. It applies the change with `squid -k reconfigure` ([Reloading the proxy](#reloading-the-proxy)), so
-  no `emu reload` is needed and other sessions keep their connections.
+- Squid tells container sessions apart by source address ([Session subnets](#session-subnets)). When a container
+  session with such hosts starts, emu adds an allow rule for its own /28 and a host list of its own to the proxy, and
+  removes them when the session ends.
+- Every macOS VM session reaches the proxy from the same address, so Squid tells them apart by listener: each of the
+  two VM slots has its own listeners ([Published ports](#published-ports)). When a VM session with such hosts starts,
+  emu adds an allow rule for its slot's listeners and a host list of its own before the session's tunnel opens, and
+  removes them when the session ends.
+- emu applies each change with `squid -k reconfigure` ([Reloading the proxy](#reloading-the-proxy)), so no
+  `emu reload` is needed and other sessions keep their connections.
 - Each session gets the table's hosts as they were when it started. An edit reaches the repo's next session.
-- The macOS VM route does not support repo hosts yet; a follow-up issue will cover it. Its sessions share one proxy
-  listener per profile and class, so the proxy cannot tell them apart. It refuses a session that would get repo hosts,
-  naming the hosts and `emu run --force-linux`. Move the hosts to the global keys to run such a repo there.
 
 ### Checking a host
 
 `emu policy check [--json] HOST [--net llm|dev] [--tool TOOL] [--repo PATH]` reports, without a session, whether each
 tool's sessions on each profile (or the profile and tool named) reach HOST. It also names the entry that decides it:
 the `proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. With `--repo`, the check is for that
-repo's container sessions, and its table's `allow_llm` and `allow_dev` count too; such a line names
+repo's sessions, and its table's `allow_llm` and `allow_dev` count too; such a line names
 `[repo."PATH"] allow_dev` (or `allow_llm`) as the source. It uses the same matching as the proxy, and `dev` includes
 everything `llm` allows. A line for a tool's provider API host adds `with a held key only through the key forwarder`.
 
@@ -2267,7 +2269,10 @@ A request from the macOS VM route that no macOS session's `start` and `end` line
 traffic (Apple services, such as `sylvan.apple.com`). It is printed as `vm-background` in the session column.
 `emu denied` leaves it out unless `--all`, saying on stderr how many it left out. A `--session` or `--repo` filter never
 includes it. While a macOS session runs, requests from the VM route are attributed to that session, background ones
-included (DECISIONS D-112).
+included (DECISIONS D-112). With two macOS sessions running at once, each request goes to the session whose VM slot
+(the `start` line's `vm_slot`) owns the listener it came in on: the access log records each request's listener port
+(D-188). A request logged before that, or on the `keys` or `mcp` listener, goes to the macOS session that started
+last.
 
 Requests the Go module proxy makes for a session reach Squid from the goproxy network, not from the session's own
 subnet, so no session's `start` and `end` lines cover that address. They appear in `emu denied` with an empty session
@@ -2327,19 +2332,27 @@ A repo table's `allow_dev` and `allow_llm` ([Hosts for one repo](#hosts-for-one-
 restart. They live in `$EMU_STATE/proxy/sessions/`, which `compose.yaml` mounts as a directory and `squid.conf`
 includes after the held-key refusals:
 
-- `sessions.conf`: for each live container session with repo hosts, a `src` rule for its subnet, a `dstdomain` rule
-  for its list, and the allow rule joining them.
-- `<session>-net.txt`: that session's hosts.
+- `sessions.conf`: for each live session with repo hosts, a rule for where it is allowed from (a container session's
+  subnet as a `src` rule, a macOS VM slot's listeners as a `myportname` rule), a `dstdomain` rule for its list, and
+  the allow rule joining them.
+- `<session>-net.txt`: a container session's hosts. `vm-slot-N.txt`: the hosts of the VM session in slot N.
+- `vm-slot-N.lease`: which VM session holds slot N's rule (its clone, repo slug and `emu run`'s pid).
 - `sessions.json`: the state emu renders them from.
 
-`emu run` changes them once the session's network exists and before its container starts, and again when the session
-ends. It then runs `squid -k parse` and `squid -k reconfigure` in the proxy container. Squid rereads its configuration
-in place: the proxy is not recreated, its network joins stay, and the digest does not change. A start or end that
-changes nothing (no live session has repo hosts) costs no docker call.
+`emu run` changes them once the session's network exists and before its container starts, or once a VM session's
+clone has booted and before its tunnel opens, and again when the session ends. It then runs `squid -k parse` and
+`squid -k reconfigure` in the proxy container. Squid rereads its configuration in place: the proxy is not recreated,
+its network joins stay, and the digest does not change. A start or end that changes nothing (no live session has repo
+hosts) costs no docker call.
 
 - If the reconfigure fails, `sessions.conf` is put back and the session is refused.
-- A session whose `emu run` was killed keeps its rule until a new session takes an overlapping subnet. That session's
-  start removes the rule before its container runs, so it never inherits another repo's hosts.
+- A container session whose `emu run` was killed keeps its rule until a new session takes an overlapping subnet. That
+  session's start removes the rule before its container runs, so it never inherits another repo's hosts.
+- A VM session writes its slot's lease before its rule and removes it after the rule is gone, so a slot has a rule
+  only while it has a lease. A VM session whose `emu run` was killed leaves both. The slot's next session replaces the
+  rule with its own, or removes it when its repo has no hosts, before its tunnel opens; `emu vm golden provision`
+  removes it before its own tunnel to the slot's listeners. `emu reap` removes the rule and the lease of a slot no emu
+  VM holds.
 - Open risk: a reconfigure must leave live sessions' tunnels open. Squid's reconfigure is meant to keep established
   connections, and the integration test `TestReconfigureKeepsLiveTunnels` checks it, but it has not been run yet.
   Squid also closes and reopens its listening ports during a reconfigure, so a new connection made at that moment may
@@ -2378,12 +2391,14 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 - `keys` at 3130.
 - `mcp` at 3131: the egress of the VM route's MCP gateway and of the host's own MCP client in `emu mcp tools` and
   `emu mcp file`. Its allowlist is `allow-mcp.txt`, and no session and no key forwarder may use it.
-- one listener per profile and class at 3132-3149 (`vm-llm-claude` 3132, `vm-llm-claude-held` 3133, ...
-  `vm-llm-omp-codex` 3138, `vm-llm-omp-claude-codex` 3139, `vm-llm-shell` 3140, `vm-dev-claude` 3141, ...
-  `vm-dev-shell` 3149). A session's tunnel reaches the one for its profile, tool and key state.
+- one listener per VM slot, profile and class: slot 0's at 3132-3149 (`vm0-llm-claude` 3132, `vm0-llm-claude-held`
+  3133, ... `vm0-llm-omp-codex` 3138, `vm0-llm-omp-claude-codex` 3139, `vm0-llm-shell` 3140, `vm0-dev-claude` 3141, ...
+  `vm0-dev-shell` 3149) and slot 1's at 3152-3169 (`vm1-llm-claude` 3152, ... `vm1-dev-shell` 3169). A session's
+  tunnel reaches the one for its slot, profile, tool and key state. Slot N is the VM slot the session took (at most
+  two macOS VMs run at once), so Squid tells the two VMs apart by listener (D-188).
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65513). A named instance (`EMU_INSTANCE`) must
+3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65494). A named instance (`EMU_INSTANCE`) must
 set it, and the pools, clear of the default instance's.
 
 ### Adding a toolchain
@@ -2621,7 +2636,7 @@ verify_report = "junit:build/junit.xml"  # the test report verify writes; import
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
 route = "container"                      # container | macos: replaces Apple-repo detection, for a mixed repo; repo only
-allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's container dev sessions alone; no reload needed
+allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
@@ -2692,7 +2707,7 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
 
-`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's container sessions alone, and a registry host the read-only registry proxy serves is refused there (D-182). The macOS VM route does not support a repo's hosts yet and refuses a session that would get them. See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
+`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's sessions alone on both routes, and a registry host the read-only registry proxy serves is refused there (D-182, D-188). See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
 
 ### Global-only keys
 

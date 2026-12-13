@@ -43,6 +43,9 @@ type LogEntry struct {
 	// Session is the session that had Client's address at Time, from the session record; "" when none did (a macOS
 	// VM's traffic comes through its tunnel, and the record may lack the session).
 	Session string `json:"session"`
+	// Port is the proxy's listener port, in its container, that the request came in on; 0 when the line does not
+	// say (logged before D-188). It tells the macOS VM slots' requests apart.
+	Port int `json:"-"`
 	// VMBackground marks traffic of the macOS VM route that no macOS session's record covers: the guest's own
 	// background requests (Apple services), which reach the proxy through the tunnel from the egress network's
 	// gateway address. emu denied hides it unless --all.
@@ -81,8 +84,9 @@ func (e LogEntry) Text(now time.Time) string {
 	return fmt.Sprintf("%s %s %s %s %s", at.Format(layout), sys.SanitizeLine(e.Client), session, sys.SanitizeLine(e.Result), sys.SanitizeLine(e.URL))
 }
 
-// ParseLog parses squid's native access.log lines (time elapsed client result/status bytes method url ...) and
-// returns the last count entries; a line that does not parse is skipped. Never nil.
+// ParseLog parses squid's access.log lines (time elapsed client result/status bytes method url user hierarchy type
+// port: squid's native format with the listener's port added, squid.conf.in's logformat emu) and returns the last
+// count entries; a line that does not parse is skipped, and a line in the native format has no port. Never nil.
 func ParseLog(out string, count int) []LogEntry {
 	count = max(count, 0)
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
@@ -98,14 +102,19 @@ func ParseLog(out string, count int) []LogEntry {
 		ts, _ := strconv.ParseFloat(f[0], 64)
 		result, status, _ := strings.Cut(f[3], "/")
 		n, _ := strconv.ParseInt(f[4], 10, 64)
-		entries = append(entries, LogEntry{Time: time.Unix(int64(ts), 0), Client: f[2], Result: result, Status: status, Bytes: n, Method: f[5], URL: f[6], Untrusted: true})
+		e := LogEntry{Time: time.Unix(int64(ts), 0), Client: f[2], Result: result, Status: status, Bytes: n, Method: f[5], URL: f[6], Untrusted: true}
+		if len(f) > 10 {
+			e.Port, _ = strconv.Atoi(f[10])
+		}
+		entries = append(entries, e)
 	}
 	return entries
 }
 
-// SessionOf names the session that had a client address at a time; "" for none, VMBackground for the macOS VM route's
-// traffic that no macOS session covers.
-type SessionOf func(client string, at time.Time) string
+// SessionOf names the session that had a client address at a time, its request having come in on the listener at
+// container port port (0: unknown); "" for none, VMBackground for the macOS VM route's traffic that no macOS session
+// covers.
+type SessionOf func(client string, port int, at time.Time) string
 
 // LogQuery is what ProxyLog shows: the last Count entries of Kind that pass the filters.
 type LogQuery struct {
@@ -179,7 +188,7 @@ func printProxyLog(w io.Writer, read func() ([]byte, error), q LogQuery, now tim
 	kept := []LogEntry{}
 	for _, e := range ParseLog(out, math.MaxInt) {
 		if q.Who != nil {
-			e.Session = q.Who(e.Client, e.Time)
+			e.Session = q.Who(e.Client, e.Port, e.Time)
 			if e.Session == VMBackground {
 				e.Session, e.VMBackground = "", true
 			}

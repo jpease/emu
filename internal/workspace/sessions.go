@@ -49,9 +49,12 @@ type SessionEvent struct {
 	Publish   []int  `json:"publish,omitempty"`
 	// Addr is the session's subnet (container route) or guest address (macOS VM route); the proxy log's clients are
 	// joined on it.
-	Addr  string `json:"addr,omitempty"`
-	Image string `json:"image,omitempty"` // the image id (container route) or golden (macOS VM route)
-	PID   int    `json:"pid,omitempty"`   // emu run's process
+	Addr string `json:"addr,omitempty"`
+	// VMSlot is a macOS VM session's slot, whose proxy listeners its tunnel reached (D-188): the proxy log's VM
+	// requests are joined on it, as they all come from one address.
+	VMSlot *int   `json:"vm_slot,omitempty"`
+	Image  string `json:"image,omitempty"` // the image id (container route) or golden (macOS VM route)
+	PID    int    `json:"pid,omitempty"`   // emu run's process
 
 	// end
 	Exit   *int   `json:"exit,omitempty"`
@@ -158,12 +161,13 @@ func ReadSessions(c *config.Config, slug repo.Slug) ([]SessionEvent, error) {
 	return out, sc.Err()
 }
 
-// sessionSpan is a session's subnet (container route) or marker (vm: macOS route, no subnet) and when it ran; end is
-// zero while it runs (or when its end line is missing).
+// sessionSpan is a session's subnet (container route) or marker (vm: macOS route, no subnet) with its VM slot (-1 when
+// its start line has none), and when it ran; end is zero while it runs (or when its end line is missing).
 type sessionSpan struct {
 	id         string
 	net        netip.Prefix
 	vm         bool
+	slot       int
 	start, end time.Time
 }
 
@@ -174,19 +178,23 @@ func (s sessionSpan) covers(at time.Time) bool {
 // Resolver returns a proxy.SessionOf that maps a proxy client address at a time to the session that had it, from the
 // start and end lines of evs. A container session has a subnet of its own. A macOS VM's traffic reaches the proxy
 // through its ssh tunnel, from vmClient (the egress network's gateway; "" when unknown): it is the macOS session that
-// ran at the time, and proxy.VMBackground when none did.
+// ran at the time in the VM slot whose listener the request came in on, and proxy.VMBackground when none did. A
+// request whose listener is no VM slot's (the keys and mcp listeners, or a log line without a port), or a session whose
+// start line has no slot, matches by time alone.
 func Resolver(evs []SessionEvent, vmClient string) proxy.SessionOf {
 	spans := sessionSpans(evs)
-	return func(client string, at time.Time) string {
+	return func(client string, port int, at time.Time) string {
 		a, err := netip.ParseAddr(client)
 		if err != nil {
 			return ""
 		}
 		isVM := vmClient != "" && client == vmClient
+		slot, bySlot := proxy.VMSlotOf(port)
 		// The latest span wins: subnets are reused once a session's network is gone. Times are whole seconds.
 		for i := len(spans) - 1; i >= 0; i-- {
 			s := spans[i]
-			if (s.vm && isVM || !s.vm && s.net.Contains(a)) && s.covers(at) {
+			vm := s.vm && isVM && (!bySlot || s.slot < 0 || s.slot == slot)
+			if (vm || !s.vm && s.net.Contains(a)) && s.covers(at) {
 				return s.id
 			}
 		}
@@ -208,7 +216,10 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 			if e.Session == "" {
 				continue
 			}
-			s := sessionSpan{id: e.Session, vm: e.Route == string(KindMacOS), start: e.Time}
+			s := sessionSpan{id: e.Session, vm: e.Route == string(KindMacOS), slot: -1, start: e.Time}
+			if e.VMSlot != nil {
+				s.slot = *e.VMSlot
+			}
 			if !s.vm {
 				p, err := netip.ParsePrefix(e.Addr)
 				if err != nil {

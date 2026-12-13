@@ -23,7 +23,7 @@ const (
   HOST         an exact hostname, as the allowlists list them
   --net NET    check only this profile (default: both)
   --tool TOOL  check only this tool's sessions: claude, codex, gemini, omp or shell (default: every tool)
-  --repo PATH  check the container sessions of the repo at PATH: its [repo] table's allow_llm and allow_dev count too
+  --repo PATH  check the sessions of the repo at PATH: its [repo] table's allow_llm and allow_dev count too
   --json       print one JSON object instead of the lines: {"host", "results": [{profile, tool, allowed, source,
                entry, forwarder_only, held_key_forwarder_only, detail}]}, one result per line, in the same order
                (profile mcp has tool ""). A denied host is an answer, not a failure: the exit status is 0 either way
@@ -37,8 +37,7 @@ claude's and codex's); shell reaches none. When HOST is the provider API host of
 holds, the line says that such a session reaches it only through its forwarder. It reads the same lists the proxy is
 built from, and runs no session. dev includes everything llm allows. Without --net and --tool a last line reports the
 mcp listener, which only the MCP gateways and the host use: allowed when a [mcp_server] url of policy.toml names HOST.
-With --repo, a host only the repo's table allows is allowed with that table as its source; the macOS VM route does not
-support such hosts yet and refuses a session that would get them.
+With --repo, a host only the repo's table allows is allowed with that table as its source, on both routes.
 `
 	deniedAllowText = `usage: emu denied [--json] [--session NAME] [--repo PATH] [--all] [N]
        emu denied --allow HOST [--net llm|dev] [--repo PATH] [--yes]
@@ -46,8 +45,9 @@ support such hosts yet and refuses a session that would get them.
 Show the last N (default 40) denied proxy requests: time (with the date when it is not today), client address, the
 session that had the address (from the session record, emu log; - when unknown), result, url. A macOS VM's requests
 reach the proxy through its tunnel, from the egress network's gateway address: those made while a macOS session ran
-show that session; the rest are the guest's own background traffic (Apple services), shown as vm-background and left
-out unless --all (a count of what was left out goes to stderr).
+show that session (with two VMs running, the one whose VM slot owns the listener the request came in on); the rest are
+the guest's own background traffic (Apple services), shown as vm-background and left out unless --all (a count of what
+was left out goes to stderr).
 
   --session NAME  only the requests of session NAME (the id in the session column and in emu log --json)
   --repo PATH     only the requests of the sessions of the repo at PATH
@@ -60,15 +60,14 @@ out unless --all (a count of what was left out goes to stderr).
                   its tool. Refused when every session of that profile already reaches HOST.
   --net NET       with --allow: the profile whose list gets HOST (default dev)
   --repo PATH     with --allow: add HOST to the allow_dev (or allow_llm) of the [repo] table of the repo at PATH
-                  instead, creating the table when there is none. Only that repo's container sessions reach it; the
-                  macOS VM route refuses its sessions while they would get it. A registry host the read-only registry
-                  proxy serves (npm, PyPI, crates.io) is refused
+                  instead, creating the table when there is none. Only that repo's sessions reach it. A registry host
+                  the read-only registry proxy serves (npm, PyPI, crates.io) is refused
   --yes           with --allow: add without asking. A security override: it too needs a terminal (stdin and stdout)
                   and no --no-input, unless the global unattended_overrides in policy.toml names allow
 
 The proxy's allowlists are read when it starts: 'emu reload' restarts it so that HOST reaches new sessions and, after
 the restart, sessions already running. The restart resets their open connections and cuts their network until the
-proxy is rejoined to it. A repo's hosts need no reload: each of its container sessions gets them when it starts.
+proxy is rejoined to it. A repo's hosts need no reload: each of its sessions gets them when it starts.
 `
 )
 
@@ -471,7 +470,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 			return sys.Errorf("%v", proxy.RegistryHostError(o.host))
 		}
 		review += " --repo " + sys.ShellQuote(o.root)
-		question = fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's container sessions on the %s profile will be able to reach it.", o.host, key, o.root, path, o.net)
+		question = fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's sessions on the %s profile will be able to reach it.", o.host, key, o.root, path, o.net)
 		doing = fmt.Sprintf("adding %s to %s of %s", o.host, key, o.root)
 	}
 	if o.yes {
@@ -493,7 +492,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 			return err
 		}
 		_, _ = fmt.Fprintf(w, "added %s to %s of [repo.%q] in %s\n", o.host, key, table, path)
-		_, _ = fmt.Fprintln(w, "no reload needed: each container session of the repo gets it when it starts, and sessions already running keep the hosts they started with; the macOS VM route refuses the repo's sessions that would get it")
+		_, _ = fmt.Fprintln(w, "no reload needed: each session of the repo gets it when it starts, and sessions already running keep the hosts they started with")
 		return nil
 	}
 	if err := policy.AddAllowHost(c.ConfigDir, key, o.host); err != nil {

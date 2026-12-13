@@ -20,7 +20,8 @@ func loadProxyInputs(c *config.Config) (proxy.ProxyInputs, error) {
 		return in, err
 	}
 	// allow_dev widens the dev profile (and so the macOS route); allow_llm reaches every session of both profiles. A
-	// repo table's hosts are not rendered here: they reach that repo's container sessions alone (proxy.StartSessionHosts).
+	// repo table's hosts are not rendered here: they reach that repo's sessions alone (proxy.StartSessionHosts,
+	// proxy.StartSlotHosts).
 	p, err := LoadPolicy(c.ConfigDir)
 	if err != nil {
 		return in, err

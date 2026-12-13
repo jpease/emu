@@ -357,15 +357,15 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}); err != nil {
 		return err
 	}
-	ports, err := e.packagePorts(in.tools)
-	if err != nil {
-		return err
-	}
 	s, err := takeSlot(e.c.StateDir, "golden provision")
 	if err != nil {
 		return err
 	}
 	defer s.release()
+	ports, err := e.packagePorts(in.tools, s.n)
+	if err != nil {
+		return err
+	}
 	clone := e.img.scratch("provision")
 	var trees map[string]string
 	if err := sys.InSpan(ctx, "golden.boot-provision", func(ctx context.Context) (err error) {

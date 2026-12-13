@@ -104,7 +104,7 @@ func TestNoMatchIsAnEmptyLogNotAnError(t *testing.T) {
 
 // Each entry carries the session the resolver names for its client and time, in the text and the JSON.
 func TestProxyLogNamesTheSession(t *testing.T) {
-	who := func(client string, at time.Time) string {
+	who := func(client string, _ int, at time.Time) string {
 		if client == "172.18.0.4" && at.Equal(time.Unix(1700000100, 0)) {
 			return "emu-claude-x-1"
 		}
@@ -181,7 +181,7 @@ const filterLog = "1700000000.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://a1/ - -
 	"1700000003.0 1 172.20.0.1 TCP_DENIED/403 0 CONNECT gateway.icloud.com:443 - - -\n" +
 	"1700000004.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://a2/ - - -\n"
 
-func filterWho(client string, _ time.Time) string {
+func filterWho(client string, _ int, _ time.Time) string {
 	switch client {
 	case "172.30.1.5":
 		return "sess-a"

@@ -137,7 +137,7 @@ func startTestSquidAt(t *testing.T, vendors map[tool.Tool]string, mcp []Host, pu
 // enabling an MCP server adds nothing to any session's egress.
 func TestMCPListener(t *testing.T) {
 	shell := ClassOf(tool.ToolShell, false)
-	ports := startTestSquidMCP(t, nil, []Host{"api.githubcopilot.com"}, ListenerMCP.Port, VMListener(NetDev, shell).Port, ListenerKeys.Port)
+	ports := startTestSquidMCP(t, nil, []Host{"api.githubcopilot.com"}, ListenerMCP.Port, VMListener(0, NetDev, shell).Port, ListenerKeys.Port)
 	connect := func(port, host string) string {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
@@ -150,7 +150,7 @@ func TestMCPListener(t *testing.T) {
 	}{
 		{"mcp", ports[0], "github.com", "403"},
 		{"mcp", ports[0], "api.anthropic.com", "403"},
-		{"vm-dev-shell", ports[1], "api.githubcopilot.com", "403"},
+		{"vm0-dev-shell", ports[1], "api.githubcopilot.com", "403"},
 		{"keys", ports[2], "api.githubcopilot.com", "403"},
 	} {
 		if got := connect(tc.port, tc.host); got != tc.want {
@@ -170,7 +170,7 @@ func curlCode(port, url string) string {
 // are never allowed.
 func TestProxyAllowlistIgnoresIPLiterals(t *testing.T) {
 	port := startTestSquid(t, map[tool.Tool]string{tool.ToolClaude: "dns.google\napi.anthropic.com\n"},
-		VMListener(NetLLM, ClassOf(tool.ToolClaude, false)).Port)[0]
+		VMListener(0, NetLLM, ClassOf(tool.ToolClaude, false)).Port)[0]
 	// Positive control: the allowlisted name itself must work, or the checks below prove nothing (offline?).
 	if got := curlCode(port, "https://dns.google/"); got == "" || got == "000" {
 		t.Skipf("control failed (offline?): https://dns.google/ via the test proxy returned %q", got)
@@ -196,26 +196,26 @@ func TestProxyAllowlistIgnoresIPLiterals(t *testing.T) {
 // held claude listener refuses api.anthropic.com while the keys listener passes it, and shell reaches no vendor host.
 func TestVMListenersPerTool(t *testing.T) {
 	claude, held, shell := ClassOf(tool.ToolClaude, false), ClassOf(tool.ToolClaude, true), ClassOf(tool.ToolShell, false)
-	ports := startTestSquid(t, nil, VMListener(NetLLM, claude).Port, VMListener(NetLLM, held).Port,
-		VMListener(NetDev, shell).Port, ListenerKeys.Port)
+	ports := startTestSquid(t, nil, VMListener(0, NetLLM, claude).Port, VMListener(0, NetLLM, held).Port,
+		VMListener(0, NetDev, shell).Port, ListenerKeys.Port)
 	connect := func(port, host string) string {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
 	if got := connect(ports[0], "api.anthropic.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT api.anthropic.com through vm-llm-claude got %q", got)
+		t.Skipf("control failed (offline?): CONNECT api.anthropic.com through vm0-llm-claude got %q", got)
 	}
 	for _, tc := range []struct {
 		what, port, host, want string
 	}{
-		{"vm-llm-claude", ports[0], "api.openai.com", "403"},
-		{"vm-llm-claude", ports[0], "www.googleapis.com", "403"},
-		{"vm-llm-claude", ports[0], "github.com", "403"},
-		{"vm-llm-claude-held", ports[1], "api.anthropic.com", "403"},
-		{"vm-llm-claude-held", ports[1], "platform.claude.com", "200"},
-		{"vm-dev-shell", ports[2], "github.com", "200"},
-		{"vm-dev-shell", ports[2], "api.anthropic.com", "403"},
-		{"vm-dev-shell", ports[2], "chatgpt.com", "403"},
+		{"vm0-llm-claude", ports[0], "api.openai.com", "403"},
+		{"vm0-llm-claude", ports[0], "www.googleapis.com", "403"},
+		{"vm0-llm-claude", ports[0], "github.com", "403"},
+		{"vm0-llm-claude-held", ports[1], "api.anthropic.com", "403"},
+		{"vm0-llm-claude-held", ports[1], "platform.claude.com", "200"},
+		{"vm0-dev-shell", ports[2], "github.com", "200"},
+		{"vm0-dev-shell", ports[2], "api.anthropic.com", "403"},
+		{"vm0-dev-shell", ports[2], "chatgpt.com", "403"},
 		{"keys", ports[3], "api.anthropic.com", "200"},
 		{"keys", ports[3], "github.com", "403"},
 	} {
@@ -242,14 +242,14 @@ func defaultPoolsForTest(t *testing.T) Pools {
 // published port, so Squid sees the container network's gateway as their source; the fragment's subnet is that address.
 func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	shell := ClassOf(tool.ToolShell, false)
-	name, dir, ports := startTestSquidAt(t, nil, nil, VMListener(NetDev, shell).Port)
+	name, dir, ports := startTestSquidAt(t, nil, nil, VMListener(0, NetDev, shell).Port)
 	port := ports[0]
 	connectCode := func(host string) string {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
 	if got := connectCode("github.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT github.com through vm-dev-shell got %q", got)
+		t.Skipf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
 	}
 	out, err := exec.Command("docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}", name).Output()
 	gw, perr := netip.ParseAddr(strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(out)), " ", 2)[0]))
@@ -320,6 +320,64 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("example.com", "403")
+}
+
+// A repo's hosts on a macOS VM slot (D-188) reach that slot's listeners and no other's: two VMs' sessions of different
+// repos each reach their own repo's host only; the next session in a slot whose session was killed, of a repo without
+// hosts, no longer reaches the killed session's; and emu reap drops the hosts of a killed session whose slot nobody
+// took. Each change goes through squid -k reconfigure, as on the host.
+func TestSlotHostsPerSlot(t *testing.T) {
+	shell := ClassOf(tool.ToolShell, false)
+	name, dir, ports := startTestSquidAt(t, nil, nil, VMListener(0, NetDev, shell).Port, VMListener(1, NetDev, shell).Port)
+	connectCode := func(port, host string) string {
+		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
+		return strings.TrimSpace(string(out))
+	}
+	if got := connectCode(ports[1], "github.com"); got != "200" {
+		t.Skipf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
+	}
+	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
+		reconfigure: func(ctx context.Context) error {
+			out, err := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1").CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("%v: %s", err, out)
+			}
+			return nil
+		}}
+	waitFor := func(slot int, host, want string) {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		got := connectCode(ports[slot], host)
+		for got != want && time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			got = connectCode(ports[slot], host)
+		}
+		if got != want {
+			t.Errorf("slot %d: CONNECT %s got %q, want %s", slot, host, got, want)
+		}
+	}
+	ctx := context.Background()
+	if err := h.start(ctx, SlotLease{Slot: 0, Session: "a-1.bundle", Slug: "a"}, []Host{"example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.start(ctx, SlotLease{Slot: 1, Session: "b-2.bundle", Slug: "b"}, []Host{"example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(0, "example.com", "200")
+	waitFor(1, "example.org", "200")
+	waitFor(0, "example.org", "403")
+	waitFor(1, "example.com", "403")
+	// Slot 0's session is killed: its lease and hosts stay until the slot's next session starts.
+	if err := h.start(ctx, SlotLease{Slot: 0, Session: "c-3.bundle", Slug: "c"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(0, "example.com", "403")
+	waitFor(1, "example.org", "200")
+	// Slot 1's session is killed and no session takes the slot.
+	if _, err := h.reap(ctx, func(int) (bool, error) { return false, nil }); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(1, "example.org", "403")
 }
 
 // bufferedConn is a net.Conn whose reads drain r first: the reader that took the CONNECT response may hold the start

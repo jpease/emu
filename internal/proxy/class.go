@@ -15,7 +15,8 @@ import (
 // omp session gets the vendor lists of the providers emu configures it with (#180): claude's for a held Anthropic key,
 // codex's for the held ChatGPT login, each less the host the forwarder sends that provider's requests to.
 // Squid tells classes apart by the session network's source address on the container route (each class has its own
-// slice of the profile's pool) and by the listener on the macOS VM route (each class has its own published port).
+// slice of the profile's pool) and by the listener on the macOS VM route (each class has its own published port in
+// each VM slot).
 type Class struct {
 	Tool tool.Tool
 	Held bool
@@ -212,24 +213,53 @@ var (
 	listenerGoProxy = Listener{"goproxy", SquidPortGoProxy}
 )
 
-// vmFirstPort is the container port of the first macOS VM route listener; each profile has one per class after it.
-const vmFirstPort = 3132
+// VMSlots is how many macOS VMs run at once: Virtualization.framework's limit, and the macOS VM route's slots
+// (driver/vm). Each slot has VM listeners of its own, so that Squid tells the two VMs apart by listener (D-188).
+const VMSlots = 2
+
+// vmSlotFirst are the container ports of each slot's first VM listener; each profile has one per class after it.
+// Slot 0's follow the mcp listener, slot 1's the goproxy listener.
+var vmSlotFirst = [VMSlots]int{SquidPortMCP + 1, SquidPortGoProxy + 1}
 
 // vmProfiles are the profiles with VM listeners, in port order.
 var vmProfiles = []NetProfile{NetLLM, NetDev}
 
-// VMListener is the listener a macOS VM session's tunnel reaches for profile p and class c. The dev ones also serve the
-// Swift list (proxy/allow-swift.txt).
-func VMListener(p NetProfile, c Class) Listener {
+// vmSlotListeners is how many VM listeners each slot has: one per profile and class.
+var vmSlotListeners = len(vmProfiles) * len(classes)
+
+// VMListener is the listener a macOS VM session's tunnel reaches from VM slot slot (0 to VMSlots-1) for profile p and
+// class c. The dev ones also serve the Swift list (proxy/allow-swift.txt).
+func VMListener(slot int, p NetProfile, c Class) Listener {
 	i := c.index()
 	if p == NetDev {
 		i += len(classes)
 	}
-	return Listener{"vm-" + string(p) + "-" + c.String(), vmFirstPort + i}
+	return Listener{"vm" + strconv.Itoa(slot) + "-" + string(p) + "-" + c.String(), vmSlotFirst[slot] + i}
 }
 
-// vmLastPort is the container port of the last VM listener.
-var vmLastPort = vmFirstPort + len(vmProfiles)*len(classes) - 1
+// vmSlotLast is the container port of slot's last VM listener.
+func vmSlotLast(slot int) int { return vmSlotFirst[slot] + vmSlotListeners - 1 }
+
+// VMSlotOf is the VM slot whose listener has container port port; ok is false for a port no VM listener has.
+func VMSlotOf(port int) (slot int, ok bool) {
+	for s := range VMSlots {
+		if port >= vmSlotFirst[s] && port <= vmSlotLast(s) {
+			return s, true
+		}
+	}
+	return 0, false
+}
+
+// vmSlotNames are the names of slot's VM listeners, every profile and class, in port order.
+func vmSlotNames(slot int) []string {
+	var names []string
+	for _, p := range vmProfiles {
+		for _, c := range classes {
+			names = append(names, VMListener(slot, p, c).Name)
+		}
+	}
+	return names
+}
 
 // Check is one CONNECT a start self-check makes through the session's own listener, and the status it must get.
 type Check struct {

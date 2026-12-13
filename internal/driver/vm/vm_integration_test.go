@@ -58,6 +58,9 @@ type vmIT struct {
 	c   *config.Config
 	d   *Driver
 	mcp *mcprun.Plan // the MCP gateway plan run gives the session; nil for none
+	// hosts are the repo hosts a test gives a repo's sessions of both profiles, by its root, as its [repo] table's
+	// allow_llm would (D-182, D-188): the test leaves the owner's policy.toml alone.
+	hosts map[string][]proxy.Host
 }
 
 func newVMIT(t *testing.T) *vmIT {
@@ -138,6 +141,9 @@ func (x *vmIT) run(root repo.Path, o *driver.RunOptions) (int, error) {
 	defer lock.Release()
 	if err := policy.ApplyPolicy(x.c, o, root.String(), x.d.Defaults()); err != nil {
 		return 0, err
+	}
+	if h, ok := x.hosts[root.String()]; ok {
+		o.RepoAllowLLM = h
 	}
 	live, err := x.d.Live(ctx, slug)
 	if err != nil {
@@ -308,18 +314,24 @@ func TestVMChildSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if h := os.Getenv("EMU_VM_IT_CHILD_HOST"); h != "" {
+		x.hosts = map[string][]proxy.Host{root.String(): {proxy.Host(h)}}
+	}
 	o := shell(proxy.NetLLM, "echo work > left.txt; sleep 600")
 	o.Timeout = sys.Timeout(2 * time.Minute)
 	_, _ = x.run(root, o)
 }
 
 // killedSession runs a session in a child process and SIGKILLs it once its VM runs: emu-vm stops the VM (parent
-// death) and the clone stays unexported.
-func (x *vmIT) killedSession(root repo.Path, slug repo.Slug) string {
+// death) and the clone stays unexported. With host, the session's repo has that host of its own (D-188).
+func (x *vmIT) killedSession(root repo.Path, slug repo.Slug, host ...proxy.Host) string {
 	t := x.t
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestVMChildSession$", "-test.v")
 	cmd.Env = append(os.Environ(), "EMU_VM_IT_CHILD="+root.String())
+	if len(host) > 0 {
+		cmd.Env = append(cmd.Env, "EMU_VM_IT_CHILD_HOST="+string(host[0]))
+	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -451,6 +463,59 @@ func TestVMThirdSessionRefusedAndQueued(t *testing.T) {
 	x.mustRun(root, queued)
 	t.Logf("queued session ran after %s", time.Since(start))
 	wg.Wait()
+}
+
+// repoHostCheck is a guest command that CONNECTs to each host of want through the guest's proxy port, every 15 s for
+// rounds rounds, and exits 9 at the first answer that is not the status want gives it (200 reached, 403 refused).
+func repoHostCheck(want map[proxy.Host]int, rounds int) string {
+	var checks []string
+	for h, code := range want {
+		checks = append(checks, fmt.Sprintf(`c=$(/usr/bin/curl -q -sS -m 20 -o /dev/null -w '%%{http_connect}' -x http://%s https://%s/ 2>/dev/null); echo "CONNECT %s got $c, want %d" >&2; [ "$c" = %d ] || exit 9`, guestPort, h, h, code, code))
+	}
+	return fmt.Sprintf("for i in $(seq %d); do %s; sleep 15; done", rounds, strings.Join(checks, "; "))
+}
+
+// D-188: a repo's own hosts on the macOS VM route. Two sessions of different repos, each with a host of its own, run at
+// once in the two VM slots, and each reaches its own repo's host and not the other's, several times while both run.
+// Then a session whose repo has a host is killed; the next session in its slot, of a repo without hosts, does not
+// reach it, and its start drops the killed session's lease. The hosts are on no shipped list; the owner's policy must
+// not allow them globally.
+func TestVMRepoHostsPerSlot(t *testing.T) {
+	x := newVMIT(t)
+	hostA, hostB := proxy.Host("api.osv.dev"), proxy.Host("repo.maven.apache.org")
+	p, err := policy.LoadPolicy(x.c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []proxy.Host{hostA, hostB} {
+		if slices.Contains(p.AllowDev, h) || slices.Contains(p.AllowLLM, h) {
+			t.Skipf("policy.toml allows %s to every session; the test needs it off the global lists", h)
+		}
+	}
+	a, _ := x.appleRepo("hosts-a")
+	b, _ := x.appleRepo("hosts-b")
+	x.hosts = map[string][]proxy.Host{a.String(): {hostA}, b.String(): {hostB}}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		x.mustRun(a, shell(proxy.NetDev, repoHostCheck(map[proxy.Host]int{hostA: 200, hostB: 403}, 8)))
+	}()
+	waitSlots(t, x.c.StateDir, 1)
+	x.mustRun(b, shell(proxy.NetDev, repoHostCheck(map[proxy.Host]int{hostB: 200, hostA: 403}, 4)))
+	wg.Wait()
+
+	k, kSlug := x.appleRepo("hosts-killed")
+	x.killedSession(k, kSlug, hostA)
+	lease := filepath.Join(proxy.ProxyDir(x.c), "sessions", "vm-slot-0.lease")
+	if !exists(lease) {
+		t.Fatalf("the killed session left no lease at %s; the next session proves nothing", lease)
+	}
+	n, _ := x.appleRepo("hosts-next")
+	x.mustRun(n, shell(proxy.NetLLM, repoHostCheck(map[proxy.Host]int{hostA: 403}, 1)))
+	if exists(lease) {
+		t.Error("the killed session's lease outlived the slot's next session")
+	}
 }
 
 // waitSlots waits until n slots are taken.

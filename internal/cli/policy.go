@@ -91,7 +91,7 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   [repo."/abs/path/to/repo"]
   tool = "codex"
   timeout = "2h"
-  allow_dev = ["repo.maven.apache.org"]   # this repo's container dev sessions alone; no reload (the macOS VM route refuses)
+  allow_dev = ["repo.maven.apache.org"]   # this repo's dev sessions alone; no reload
   include = ["vendor"]                 # copied into the workspace at every emu run, like --include; a flag adds
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
@@ -137,11 +137,10 @@ siblings (repo-only) lists directories relative to the repo root that resolve ou
 into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
 sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.
 issues_repo is owner/name and may differ from the code's repo; emu never derives it from the repo.
-allow_dev and allow_llm in a [repo] table reach that repo's container sessions alone (allow_llm on both profiles,
-allow_dev on dev): each session gets an allow rule for its own subnet when it starts, applied with squid -k
-reconfigure, so no emu reload is needed. A registry host the read-only registry proxy serves (registry.npmjs.org,
-pypi.org, crates.io and their file hosts) is refused there. The macOS VM route does not support them yet and refuses
-a session that would get them.
+allow_dev and allow_llm in a [repo] table reach that repo's sessions alone (allow_llm on both profiles, allow_dev on
+dev): each session gets an allow rule when it starts, for its own subnet in a container or its VM slot's listeners in
+a macOS VM, applied with squid -k reconfigure, so no emu reload is needed. A registry host the read-only registry
+proxy serves (registry.npmjs.org, pypi.org, crates.io and their file hosts) is refused there.
 allow_public_tracker (repo-only, default false): emu run warns whenever a public issues_repo's text is staged outside
 --net llm, and refuses when the run is --yolo or has no terminal to ask (a schedule); this key lets those through.
 gh_host (global only) pins the host's gh to one GitHub host; emu always sets GH_HOST, whatever the shell has.

@@ -109,7 +109,7 @@ type RunOptions struct {
 	// (D-145); "" when unset.
 	Verify string
 	// RepoAllowLLM and RepoAllowDev are the repo's policy allow_llm and allow_dev: hosts the proxy allows to this
-	// repo's container sessions alone (D-182; RepoHosts).
+	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
 	RepoAllowDev []proxy.Host
 	Extra        []string

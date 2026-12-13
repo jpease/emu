@@ -14,6 +14,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -231,8 +232,8 @@ func (d *Driver) removeUnstarted(clones []string) error {
 // Reap is emu reap's part for VMs (design 4.7). It never stops a VM: emu-vm stops its own when emu run dies. It
 // deletes stopped clones whose export the store recorded (emu run killed between export and delete), stopped
 // clones that never got their workspace (see reapUnstarted) and stray scratch bundles (sweepScratch: a killed verify
-// run's, provision's or doctor's clone), and unloads the vm-pf rules when no emu VM holds a slot and no session is
-// loading them.
+// run's, provision's or doctor's clone), unloads the vm-pf rules when no emu VM holds a slot and no session is
+// loading them, and drops the repo hosts a killed session left on a slot no emu VM holds (reapSlotHosts).
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
 	if err != nil || vmDir == "" {
@@ -262,7 +263,30 @@ func (d *Driver) Reap(ctx context.Context) error {
 	if exists(vmDir) {
 		images{dir: vmDir}.sweepScratch(pidAlive, lockHeld)
 	}
-	return d.reapPF(ctx)
+	return errors.Join(d.reapPF(ctx), d.reapSlotHosts(ctx))
+}
+
+// reapSlotHosts drops the repo hosts (D-188) whose lease names a slot no emu VM holds: its session's emu run died
+// before its end dropped them. It only probes the slots, as reapPF does, and costs nothing while no slot has a lease.
+func (d *Driver) reapSlotHosts(ctx context.Context) error {
+	held := func(n int) (bool, error) {
+		if err := os.MkdirAll(slotsDir(d.c.StateDir), 0o700); err != nil {
+			return false, err
+		}
+		f, free, err := tryLock(slotPath(d.c.StateDir, n))
+		if err != nil {
+			return false, err
+		}
+		if free {
+			_ = f.Close()
+		}
+		return !free, nil
+	}
+	dropped, err := proxy.ReapSlotHosts(ctx, d.c, held, d.reconfigure)
+	for _, l := range dropped {
+		sys.Info("dropped the repo hosts on VM slot %d: its session %s of %s (pid %d) ended without dropping them", l.Slot, l.Session, l.Slug, l.PID)
+	}
+	return err
 }
 
 // reapUnstarted deletes clones listed as unstarted when no emu VM holds a slot. A session that is starting holds its
