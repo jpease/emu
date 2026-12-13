@@ -19,13 +19,13 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Per-session hosts (D-182): the allow_llm and allow_dev of a repo's [repo] table reach that repo's container sessions
-// alone. Squid tells sessions apart by source address, so each live session that has such hosts gets an allow rule
-// for its own subnet and a host list of its own. They live in the sessions directory beside the rendered files,
-// which compose.yaml mounts whole at sessionsMount: sessions.conf, which squid.conf includes, a <network>.txt list per
-// session, and sessions.json, the state they are rendered from. A change is applied with `squid -k reconfigure`, not
-// by recreating the proxy, and FilesDigest does not cover these files, so a session start or end never makes the
-// proxy look outdated.
+// Per-session hosts (D-182): the allow_llm and allow_dev of a repo's [repo] table reach that repo's sessions alone.
+// Squid tells container sessions apart by source address, so each live container session that has such hosts gets an
+// allow rule for its own subnet and a host list of its own; a macOS VM session gets them on its VM slot's listeners
+// (slothosts.go, D-188). They live in the sessions directory beside the rendered files, which compose.yaml mounts whole
+// at sessionsMount: sessions.conf, which squid.conf includes, a <name>.txt list per entry, and sessions.json, the
+// state they are rendered from. A change is applied with `squid -k reconfigure`, not by recreating the proxy, and
+// FilesDigest does not cover these files, so a session start or end never makes the proxy look outdated.
 const (
 	sessionsDir   = "sessions"
 	sessionsConf  = "sessions.conf"
@@ -37,35 +37,54 @@ const (
 // sessionsDirOf is the sessions directory under the proxy's rendered files in proxyDir.
 func sessionsDirOf(proxyDir string) string { return filepath.Join(proxyDir, sessionsDir) }
 
-// sessionEntry is one live session's hosts and the subnet Squid allows them from.
+// sessionEntry is one live session's hosts and where Squid allows them from: a container session's subnet, or the
+// listeners of the VM slot a macOS VM session holds (Slot set, Subnet zero).
 type sessionEntry struct {
-	Subnet netip.Prefix `json:"subnet"`
+	Subnet netip.Prefix `json:"subnet,omitzero"`
+	Slot   *int         `json:"slot,omitempty"`
 	Hosts  []Host       `json:"hosts"`
 }
 
-// sessionState is every session that has repo hosts, by its network's name.
+// sameFrom reports whether e and o are allowed from the same subnet or slot.
+func (e sessionEntry) sameFrom(o sessionEntry) bool {
+	if (e.Slot == nil) != (o.Slot == nil) || e.Slot != nil && *e.Slot != *o.Slot {
+		return false
+	}
+	return e.Subnet == o.Subnet
+}
+
+// sessionState is every session that has repo hosts: a container session by its network's name, a VM slot's by
+// slotKey.
 type sessionState map[string]sessionEntry
 
 // sessionNetName is the shape of a Docker network name, which also names the session's host list file.
 var sessionNetName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// renderSessions is the sessions directory's rendered files by name: sessions.conf, with three lines per session (its
-// subnet, its host list, and the allow rule joining them, which ends in the private-address ACLs like every allow
-// rule), and each session's host list. With no session the conf holds only its header, which Squid includes as
-// nothing.
+// renderSessions is the sessions directory's rendered files by name: sessions.conf, with three lines per entry (where
+// it is allowed from: a container session's subnet, or every listener of a VM slot; its host list; and the allow rule
+// joining them, which ends in the private-address ACLs like every allow rule), and each entry's host list. With no
+// entry the conf holds only its header, which Squid includes as nothing.
 func renderSessions(st sessionState) map[string]string {
 	files := map[string]string{}
 	var b strings.Builder
-	b.WriteString("# Per-session hosts (D-182): each container session's repo allow_llm / allow_dev, allowed from that session's\n" +
-		"# subnet only. emu writes this file at session start and end and applies it with squid -k reconfigure.\n")
+	b.WriteString("# Per-session hosts (D-182): each session's repo allow_llm / allow_dev, allowed from a container session's\n" +
+		"# subnet or on a macOS VM slot's listeners only (D-188). emu writes this file at session start and end and\n" +
+		"# applies it with squid -k reconfigure.\n")
 	for i, name := range slices.Sorted(maps.Keys(st)) {
 		e := st[name]
 		list := name + ".txt"
-		files[list], _ = hostList("# The repo hosts of the session on network "+name+"; emu writes this file.\n", e.Hosts)
 		acl := fmt.Sprintf("session_%d", i)
-		fmt.Fprintf(&b, "acl %s_src src %s\n", acl, e.Subnet)
+		from := acl + "_src"
+		if e.Slot != nil {
+			files[list], _ = hostList(fmt.Sprintf("# The repo hosts of the macOS VM session in slot %d; emu writes this file.\n", *e.Slot), e.Hosts)
+			from = acl + "_on"
+			fmt.Fprintf(&b, "acl %s myportname %s\n", from, strings.Join(vmSlotNames(*e.Slot), " "))
+		} else {
+			files[list], _ = hostList("# The repo hosts of the session on network "+name+"; emu writes this file.\n", e.Hosts)
+			fmt.Fprintf(&b, "acl %s src %s\n", from, e.Subnet)
+		}
 		fmt.Fprintf(&b, "acl %s_hosts dstdomain -n \"%s/%s\"\n", acl, sessionsMount, list)
-		b.WriteString(allowLine(acl+"_src", acl+"_hosts") + "\n")
+		b.WriteString(allowLine(from, acl+"_hosts") + "\n")
 	}
 	files[sessionsConf] = b.String()
 	return files
@@ -111,52 +130,72 @@ func readSessionState(dir string) (sessionState, error) {
 	return st, nil
 }
 
-// sameSessions reports whether a and b hold the same sessions, subnets and hosts.
+// sameSessions reports whether a and b hold the same sessions, subnets or slots, and hosts.
 func sameSessions(a, b sessionState) bool {
-	return maps.EqualFunc(a, b, func(x, y sessionEntry) bool { return x.Subnet == y.Subnet && slices.Equal(x.Hosts, y.Hosts) })
+	return maps.EqualFunc(a, b, func(x, y sessionEntry) bool { return x.sameFrom(y) && slices.Equal(x.Hosts, y.Hosts) })
 }
 
 // applySessions changes the state in dir with change and applies the result: it writes the host lists and
 // sessions.conf, has the running proxy reread its configuration (reconfigure), then records the state and removes
-// the lists of sessions that are gone. Nothing is written and reconfigure is not called when neither the state nor
-// sessions.conf would change, which is every session start and end where no session has repo hosts. When
-// reconfigure fails, sessions.conf is put back and the state is left as it was, so the next change tries again.
+// the lists of sessions that are gone. Nothing is written and reconfigure is not called when the state would not
+// change and every rendered file is already on disk, which is every session start and end where no session has repo
+// hosts. A slot's list keeps its name from holder to holder, so a list a failed or killed apply left behind differs
+// from the state; comparing the files catches it. When reconfigure fails, the old state's files are put back and the
+// state is left as it was, so the next change tries again.
 func applySessions(ctx context.Context, dir string, change func(sessionState) sessionState, reconfigure func(context.Context) error) error {
 	old, err := readSessionState(dir)
 	if err != nil {
 		return err
 	}
 	next := change(old)
-	if err := checkSessionNames(next); err != nil {
+	if err := checkSessionEntries(next); err != nil {
 		return err
 	}
 	files := renderSessions(next)
-	confPath := filepath.Join(dir, sessionsConf)
-	cur, err := os.ReadFile(confPath)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if sameSessions(old, next) && string(cur) == files[sessionsConf] {
-		return nil
+	if sameSessions(old, next) {
+		onDisk, err := filesOnDisk(dir, files)
+		if err != nil || onDisk {
+			return err
+		}
 	}
 	if err := writeSessionFiles(dir, files); err != nil {
 		return err
 	}
 	if err := reconfigure(ctx); err != nil {
-		if cur == nil {
-			cur = []byte(renderSessions(nil)[sessionsConf])
-		}
-		_ = config.WriteAtomic(confPath, cur, 0o644)
+		_ = writeSessionFiles(dir, renderSessions(old))
 		return err
 	}
 	return recordSessions(dir, old, next)
 }
 
-// checkSessionNames refuses a session network name in st that is not a Docker network name: it also names a file.
-func checkSessionNames(st sessionState) error {
-	for name := range st {
-		if !sessionNetName.MatchString(name) {
+// filesOnDisk reports whether every one of files is in dir with exactly its content.
+func filesOnDisk(dir string, files map[string]string) (bool, error) {
+	for name, want := range files {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if string(b) != want {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// checkSessionEntries refuses an entry of st that cannot be rendered: a name that is not a Docker network name (it
+// also names a file), a slot entry whose slot is not the one its name gives, or a container entry without a subnet.
+func checkSessionEntries(st sessionState) error {
+	for name, e := range st {
+		switch {
+		case !sessionNetName.MatchString(name):
 			return sys.Errorf("session network %q is not a Docker network name", name)
+		case e.Slot != nil && (*e.Slot < 0 || *e.Slot >= VMSlots || name != slotKey(*e.Slot)):
+			return sys.Errorf("session entry %q names VM slot %d", name, *e.Slot)
+		case e.Slot == nil && !e.Subnet.IsValid():
+			return sys.Errorf("session entry %q has no subnet", name)
 		}
 	}
 	return nil
@@ -204,8 +243,9 @@ func reconfigureArgs() []string {
 	return []string{"exec", ProxyContainer(), "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1"}
 }
 
-// reconfigureProxy runs reconfigureArgs. ctx is the trace parent of its docker run.
-func reconfigureProxy(ctx context.Context) error {
+// Reconfigure has the running proxy reread its configuration (reconfigureArgs), which applies a change to the
+// per-session hosts. ctx is the trace parent of its docker run.
+func Reconfigure(ctx context.Context) error {
 	out, err := sys.CombinedOutputCmd(ctx, docker.Docker(reconfigureArgs()...))
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -222,7 +262,7 @@ func lockedSessions(ctx context.Context, c *config.Config, change func(sessionSt
 		return err
 	}
 	defer release()
-	return applySessions(ctx, sessionsDirOf(ProxyDir(c)), change, reconfigureProxy)
+	return applySessions(ctx, sessionsDirOf(ProxyDir(c)), change, Reconfigure)
 }
 
 // StartSessionHosts gives the container session on network, whose subnet is subnet, its repo's hosts, and drops the

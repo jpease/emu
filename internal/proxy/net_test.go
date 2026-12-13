@@ -20,15 +20,18 @@ func TestParseNetProfile(t *testing.T) {
 	}
 }
 
-// compose.yaml publishes the keys and VM listeners at their default host ports and probes the llm listener; the
-// ports must be the constants, and the variables those setPortEnv sets.
+// compose.yaml publishes the keys listener and each VM slot's listeners at their default host ports and probes the
+// llm listener; the ports must be the constants, and the variables those setPortEnv sets.
 func TestListenerPortsPinned(t *testing.T) {
 	h := PortsAt(DefaultPortBase)
 	wants := []string{
 		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortKeysEnv, h.Of(ListenerKeys), SquidPortKeys),
-		fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, ProxyPortVMFirstEnv, h.Of(Listener{Port: vmFirstPort}),
-			ProxyPortVMLastEnv, h.Of(Listener{Port: vmLastPort}), vmFirstPort, vmLastPort),
 		fmt.Sprintf("/dev/tcp/127.0.0.1/%d", SquidPortLLM),
+	}
+	for s := range VMSlots {
+		first, last := vmPortEnvs(s)
+		wants = append(wants, fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, first, h.Of(Listener{Port: vmSlotFirst[s]}),
+			last, h.Of(Listener{Port: vmSlotLast(s)}), vmSlotFirst[s], vmSlotLast(s)))
 	}
 	b, err := os.ReadFile("../../compose.yaml")
 	if err != nil {

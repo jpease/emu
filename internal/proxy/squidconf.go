@@ -38,9 +38,11 @@ func RenderSquidConf(tmpl string, ps Pools, extraLLM, mcp bool) (string, error) 
 
 func squidListenerLines() string {
 	ls := []Listener{listenerLLM, listenerDev, ListenerKeys, ListenerMCP, listenerGoProxy}
-	for _, p := range vmProfiles {
-		for _, c := range classes {
-			ls = append(ls, VMListener(p, c))
+	for s := range VMSlots {
+		for _, p := range vmProfiles {
+			for _, c := range classes {
+				ls = append(ls, VMListener(s, p, c))
+			}
 		}
 	}
 	var b strings.Builder
@@ -53,13 +55,15 @@ func squidListenerLines() string {
 	return b.String()
 }
 
-// vmNames are the names of the VM listeners of every profile in ps and every class for which keep holds.
+// vmNames are the names of the VM listeners of every slot, every profile in ps and every class for which keep holds.
 func vmNames(ps []NetProfile, keep func(Class) bool) string {
 	var names []string
-	for _, p := range ps {
-		for _, c := range classes {
-			if keep(c) {
-				names = append(names, VMListener(p, c).Name)
+	for s := range VMSlots {
+		for _, p := range ps {
+			for _, c := range classes {
+				if keep(c) {
+					names = append(names, VMListener(s, p, c).Name)
+				}
 			}
 		}
 	}

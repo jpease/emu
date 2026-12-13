@@ -14,7 +14,8 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// sessionRules reads a rendered sessions.conf and its lists back into what Squid allows: each subnet's hosts.
+// sessionRules reads a rendered sessions.conf and its lists back into what Squid allows: each subnet's hosts, and the
+// hosts on each set of listeners (their names, space-separated).
 func sessionRules(t *testing.T, files map[string]string) map[string][]string {
 	t.Helper()
 	acls := map[string]string{}
@@ -24,6 +25,8 @@ func sessionRules(t *testing.T, files map[string]string) map[string][]string {
 		switch {
 		case len(f) == 4 && f[0] == "acl" && f[2] == "src":
 			acls[f[1]] = f[3]
+		case len(f) > 3 && f[0] == "acl" && f[2] == "myportname":
+			acls[f[1]] = strings.Join(f[3:], " ")
 		case len(f) == 5 && f[0] == "acl" && f[2] == "dstdomain" && f[3] == "-n":
 			acls[f[1]] = strings.TrimPrefix(strings.Trim(f[4], `"`), sessionsMount+"/")
 		case len(f) > 0 && f[0] == "http_access":

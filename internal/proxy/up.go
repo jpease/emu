@@ -14,7 +14,6 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/docker"
-	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -22,11 +21,11 @@ import (
 // distance from SquidPortLLM.
 const portBaseEnv = "EMU_PORT_BASE"
 
-// The port bases portBaseEnv accepts: no privileged port, and room above the base for the highest published port, the
-// Go module proxy's.
+// The port bases portBaseEnv accepts: no privileged port, and room above the base for the highest published port
+// (portSpan).
 const minPortBase = 1024
 
-var maxPortBase = 65535 - (goproxy.Port - SquidPortLLM)
+var maxPortBase = 65535 - portSpan
 
 // parsePortBase accepts a decimal port base in [minPortBase, maxPortBase] without leading zeros.
 func parsePortBase(s string) (int, error) {
@@ -56,13 +55,16 @@ func HostPortsFromEnv(getenv func(string) string) (HostPorts, error) {
 
 // portEnv are the compose.yaml variables for the published ports h.
 func portEnv(h HostPorts) map[string]int {
-	return map[string]int{
+	env := map[string]int{
 		ProxyPortKeysEnv:    h.Of(ListenerKeys),
 		ProxyPortMCPEnv:     h.Of(ListenerMCP),
-		ProxyPortVMFirstEnv: h.Of(Listener{Port: vmFirstPort}),
-		ProxyPortVMLastEnv:  h.Of(Listener{Port: vmLastPort}),
 		ProxyPortGoProxyEnv: h.GoProxy(),
 	}
+	for s := range VMSlots {
+		first, last := vmPortEnvs(s)
+		env[first], env[last] = h.Of(Listener{Port: vmSlotFirst[s]}), h.Of(Listener{Port: vmSlotLast(s)})
+	}
+	return env
 }
 
 // setComposeEnv sets the variables compose.yaml reads before `docker compose up` runs: the instance's

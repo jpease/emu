@@ -133,6 +133,7 @@ type rig struct {
 	tunnelProc      *fakeProc // the last tunnel the fake started
 	onTool          func(*fakeProc)
 	onClone         func()
+	proxyConfs      []string          // the proxy's sessions.conf as each fake reconfigure found it (D-188)
 	onPF            func(verb string) // runs while the fake `sudo vm-pf VERB` runs
 	remotes         []string          // every guest command line, in order
 	stdins          map[string]string // what each labelled guest command read on stdin, the last one per label
@@ -212,6 +213,14 @@ func newRig(t *testing.T) *rig {
 	r.slug = slug
 	r.d = &Driver{c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
 		assets: func() (string, error) { return testAssets, nil }, ensureProxy: func(context.Context, *config.Config) error { return nil },
+		reconfigure: func(context.Context) error {
+			conf, _ := os.ReadFile(filepath.Join(proxy.ProxyDir(c), "sessions", "sessions.conf"))
+			r.mu.Lock()
+			r.proxyConfs = append(r.proxyConfs, string(conf))
+			r.mu.Unlock()
+			r.event("proxy reconfigure")
+			return nil
+		},
 		vmTool: func(context.Context, string) []string { return nil },
 		fx: effects{r: r, start: r, clk: r.clk, tty: func() bool { return false },
 			leases: func() ([]byte, error) {

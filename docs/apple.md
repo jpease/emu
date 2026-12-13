@@ -222,7 +222,8 @@ delete the clone when it ends, however it ends.
 
 The proxy listens on these local ports:
 
-- `127.0.0.1:3132`-`3149`: one listener per profile, tool and key state. The sessions' tunnels reach them here.
+- `127.0.0.1:3132`-`3149` and `3152`-`3169`: one listener per VM slot, profile, tool and key state, the first range for
+  slot 0 and the second for slot 1. The sessions' tunnels reach them here.
 - `127.0.0.1:3130`: the `keys` listener. The host key forwarder sends its traffic out through it
   (see [Customising the allowlist](reference.md#customising-the-allowlist)).
 - `127.0.0.1:3150`: emu's Go module proxy. A `dev` session's tunnel forwards the guest's `127.0.0.1:3131` to it, as
@@ -292,13 +293,13 @@ by `/etc/emu/admin-password-kept`: a base image whose password `admin-setup.sh` 
 
 #### Egress
 
-The session's only way out is an `ssh -R` tunnel to the proxy listener of its `--net` profile. On `dev`, it also
-has a tunnel to the Go module proxy.
+The session's only way out is an `ssh -R` tunnel to its VM slot's proxy listener for its `--net` profile. On `dev`,
+it also has a tunnel to the Go module proxy.
 
-Every VM session of one profile and class shares that listener, so the proxy cannot give hosts to one session only.
-Repo hosts are not supported on this route yet; a follow-up issue will cover it.
-A session that would get its repo's own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo))
-is refused when its session is planned, before the clone boots, naming the hosts and `emu run --force-linux` (D-182).
+Each of the two VM slots has its own listeners, so the proxy tells the two VMs that may run at once apart. A session
+whose repo has its own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo)) gets them on
+its slot's listeners only, before its tunnel opens. Another repo's VM in the other slot does not reach them, and a
+session that takes the slot after a killed one never gets the killed session's hosts (D-188).
 
 A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
 guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct

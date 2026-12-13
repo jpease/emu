@@ -124,7 +124,7 @@ func TestSessionOrder(t *testing.T) {
 		}
 	}
 	if tun := r.starts[1]; !slices.Contains(tun.args, "127.0.0.1:3128:127.0.0.1:3141") {
-		t.Errorf("dev tunnel %q; want the vm-dev-claude listener (3141)", tun.args)
+		t.Errorf("dev tunnel %q; want the vm0-dev-claude listener (3141)", tun.args)
 	}
 	if !slices.Contains(r.toolArg, "-T") || slices.Contains(r.toolArg, "-tt") || !strings.Contains(r.toolArg[len(r.toolArg)-1], "claude") {
 		t.Errorf("tool without a terminal: %q", r.toolArg)
@@ -757,8 +757,8 @@ func TestNoBuiltInVMSize(t *testing.T) {
 	}
 }
 
-// Each profile and class has its own published VM listener; EMU_PORT_BASE moves them all; the keys listener sits at
-// base+2.
+// Each VM slot, profile and class has its own published VM listener (D-188); EMU_PORT_BASE moves them all; the keys
+// listener sits at base+2.
 func TestTunnelPort(t *testing.T) {
 	env := map[string]string{}
 	get := func(k string) string { return env[k] }
@@ -780,8 +780,12 @@ func TestTunnelPort(t *testing.T) {
 			env["EMU_PORT_BASE"] = strconv.Itoa(3128 + base)
 		}
 		for _, tc := range cases {
-			if got, err := tunnelPort(tc.net, tc.c, get); err != nil || got != tc.want+base {
-				t.Errorf("base +%d %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+base)
+			if got, err := tunnelPort(0, tc.net, tc.c, get); err != nil || got != tc.want+base {
+				t.Errorf("base +%d slot 0 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+base)
+			}
+			// Slot 1's listeners follow the Go module proxy's ports, 20 above slot 0's.
+			if got, err := tunnelPort(1, tc.net, tc.c, get); err != nil || got != tc.want+20+base {
+				t.Errorf("base +%d slot 1 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+20+base)
 			}
 		}
 		if got, err := keysPort(get); err != nil || got != 3130+base {
@@ -789,7 +793,7 @@ func TestTunnelPort(t *testing.T) {
 		}
 	}
 	env["EMU_PORT_BASE"] = "x"
-	if _, err := tunnelPort(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), get); err == nil {
+	if _, err := tunnelPort(0, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), get); err == nil {
 		t.Error("bad port base accepted")
 	}
 }
@@ -1175,28 +1179,121 @@ func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
 	}
 }
 
-// The macOS VM route cannot give a repo's own hosts to one session (D-182): a session that would get some is refused
-// before anything starts, naming them and the container route; an llm session of a repo with only allow_dev runs.
-func TestSessionPlanRefusesRepoHosts(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		o        driver.RunOptions
-		refusing bool
-	}{
-		{"none", driver.RunOptions{Net: proxy.NetDev}, false},
-		{"allow_llm on llm", driver.RunOptions{Net: proxy.NetLLM, RepoAllowLLM: []proxy.Host{"hub.example"}}, true},
-		{"allow_dev on dev", driver.RunOptions{Net: proxy.NetDev, RepoAllowDev: []proxy.Host{"cdn.example"}}, true},
-		{"allow_dev on llm", driver.RunOptions{Net: proxy.NetLLM, RepoAllowDev: []proxy.Host{"cdn.example"}}, false},
-	} {
-		err := refuseRepoHosts(&tc.o)
-		var r sys.Refusal
-		switch {
-		case !tc.refusing && err != nil:
-			t.Errorf("%s: refused: %v", tc.name, err)
-		case tc.refusing && (!errors.As(err, &r) || !strings.Contains(err.Error(), "does not support yet") || r.Try != "emu run --force-linux"):
-			t.Errorf("%s: err %v; want a refusal saying the route does not support it yet, naming emu run --force-linux", tc.name, err)
-		case tc.refusing && !strings.Contains(err.Error(), ".example"):
-			t.Errorf("%s: the refusal does not name the hosts: %v", tc.name, err)
+// hostsLease is the lease of slot's repo hosts in the proxy's sessions directory (D-188).
+func (r *rig) hostsLease(slot int) string {
+	return filepath.Join(proxy.ProxyDir(r.c), "sessions", "vm-slot-"+strconv.Itoa(slot)+".lease")
+}
+
+// tunnelArgs are the arguments of the last tunnel the session started.
+func (r *rig) tunnelArgs() []string {
+	for i := len(r.starts) - 1; i >= 0; i-- {
+		if slices.Contains(r.starts[i].args, "-N") {
+			return r.starts[i].args
 		}
+	}
+	return nil
+}
+
+// A session of a repo with its own hosts (D-182) runs on the macOS VM route (D-188): the hosts reach the proxy on its
+// VM slot's listeners, and no other slot's, before its tunnel opens; the tunnel reaches that slot's listener; the
+// session record names the slot; the slot's lease lasts while the tool runs, and the end drops the hosts and the lease
+// once the tunnel is closed.
+func TestSessionRepoHostsOnItsSlot(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	other, err := takeSlot(r.c.StateDir, "another VM") // slot 0
+	if err != nil || other.n != 0 {
+		t.Fatalf("slot %d: %v", other.n, err)
+	}
+	defer other.release()
+	list := filepath.Join(proxy.ProxyDir(r.c), "sessions", "vm-slot-1.txt")
+	r.onTool = func(*fakeProc) {
+		if !exists(r.hostsLease(1)) {
+			t.Error("slot 1 has no lease while the tool runs")
+		}
+		if b, _ := os.ReadFile(list); !strings.Contains(string(b), "hub.example\n") {
+			t.Errorf("slot 1's host list while the tool runs: %q", b)
+		}
+	}
+	o := r.opts()
+	o.RepoAllowDev = []proxy.Host{"hub.example"}
+	var started driver.SessionStart
+	notes := &driver.SessionNotes{OnStart: func(s driver.SessionStart) { started = s }}
+	if rc, err := r.d.Run(context.Background(), r.idle(), driver.Session{Opts: o, Slug: r.slug, Notes: notes}); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	log := r.log()
+	var at []int
+	for i, e := range log {
+		if e == "proxy reconfigure" {
+			at = append(at, i)
+		}
+	}
+	if tunnel, closed := slices.Index(log, "start ssh tunnel"), slices.Index(log, "signal tunnel TERM"); len(at) != 2 || at[0] > tunnel || at[1] < closed {
+		t.Errorf("events %q; want the hosts applied before the tunnel opens and dropped after it closes", log)
+	}
+	if len(r.proxyConfs) != 2 || !strings.Contains(r.proxyConfs[0], " myportname vm1-llm-claude vm1-llm-claude-held ") ||
+		!strings.Contains(r.proxyConfs[0], " vm1-dev-shell\n") || !strings.Contains(r.proxyConfs[0], "/vm-slot-1.txt\"") ||
+		strings.Contains(r.proxyConfs[0], "vm0-") {
+		t.Errorf("the proxy's sessions.conf at each reconfigure: %q; want slot 1's listeners and list, then none", r.proxyConfs)
+	} else if strings.Contains(r.proxyConfs[1], "myportname") {
+		t.Errorf("after the session the proxy still allows: %q", r.proxyConfs[1])
+	}
+	if !slices.Contains(r.tunnelArgs(), "127.0.0.1:3128:127.0.0.1:3161") {
+		t.Errorf("tunnel %q; want slot 1's vm1-dev-claude listener (3161)", r.tunnelArgs())
+	}
+	if started.VMSlot == nil || *started.VMSlot != 1 {
+		t.Errorf("the session record's slot: %v, want 1", started.VMSlot)
+	}
+	if exists(r.hostsLease(1)) {
+		t.Error("slot 1's lease outlived the session")
+	}
+}
+
+// A session whose slot's last session was killed while it held repo hosts drops them before its tunnel opens, though
+// its own repo has none, and leaves the slot without a lease (D-188): it never reaches the killed session's hosts.
+func TestSessionDropsStaleSlotHosts(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	killed := proxy.SlotLease{Slot: 0, Session: "other-99.bundle", Slug: "other", PID: 99}
+	if err := proxy.StartSlotHosts(context.Background(), r.c, killed, []proxy.Host{"old.example"}, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	log := r.log()
+	if n, at, tunnel := len(r.proxyConfs), slices.Index(log, "proxy reconfigure"), slices.Index(log, "start ssh tunnel"); n != 1 || at < 0 || at > tunnel {
+		t.Errorf("events %q; want one reconfigure, before the tunnel opens", log)
+	}
+	if len(r.proxyConfs) == 1 && strings.Contains(r.proxyConfs[0], "myportname") {
+		t.Errorf("the killed session's hosts are still on the proxy when the tunnel opens: %q", r.proxyConfs[0])
+	}
+	if exists(r.hostsLease(0)) {
+		t.Error("the killed session's lease is still there")
+	}
+}
+
+// emu reap drops the repo hosts and the lease a killed session left on a slot no emu VM holds, and keeps a held slot's
+// (D-188).
+func TestReapDropsStaleSlotHosts(t *testing.T) {
+	r := newRig(t)
+	r.looked()
+	held, err := takeSlot(r.c.StateDir, "a live session") // slot 0
+	if err != nil || held.n != 0 {
+		t.Fatalf("slot %d: %v", held.n, err)
+	}
+	defer held.release()
+	for _, l := range []proxy.SlotLease{{Slot: 0, Session: "live-1.bundle", Slug: "live", PID: 1}, {Slot: 1, Session: "dead-2.bundle", Slug: "dead", PID: 2}} {
+		if err := proxy.StartSlotHosts(context.Background(), r.c, l, []proxy.Host{proxy.Host(l.Slug + ".example")}, func(context.Context) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.reap()
+	if !exists(r.hostsLease(0)) || exists(r.hostsLease(1)) {
+		t.Errorf("leases after the reap: slot 0 %v, slot 1 %v; want the held slot's kept and the free slot's dropped", exists(r.hostsLease(0)), exists(r.hostsLease(1)))
+	}
+	if len(r.proxyConfs) != 1 || !strings.Contains(r.proxyConfs[0], "vm0-") || strings.Contains(r.proxyConfs[0], "vm1-") {
+		t.Errorf("the proxy's sessions.conf at the reap: %q; want slot 0's rule alone", r.proxyConfs)
 	}
 }

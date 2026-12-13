@@ -67,10 +67,11 @@ type sessionPlan struct {
 	keys     tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
 	creds    []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
 	net      proxy.NetProfile
-	class    proxy.Class // the tool's egress, held or not: which VM listener the tunnel reaches
-	port     int         // the host listener the tunnel forwards to
-	keysPort int         // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
-	goproxy  int         // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
+	class    proxy.Class     // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
+	ports    proxy.HostPorts // the proxy's published ports, the tunnel's slot listener among them (proxyPort)
+	hosts    []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); nil for none
+	keysPort int             // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
+	goproxy  int             // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
 	// registryOnly makes the tunnel forward guestGoProxy alone, with no proxy listener: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
@@ -127,12 +128,13 @@ func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, e
 	return p, checkSessionIDGolden(p.golden)
 }
 
-// planEgress sets the plan's egress class from its tool and held keys, the VM listener its tunnel reaches, with a held
-// key or credential the keys listener its forwarder leaves through (#186), and on dev the Go module proxy's port (#237).
+// planEgress sets the plan's egress class from its tool and held keys, the published ports among which its slot's VM
+// listener is the one its tunnel reaches, with a held key or credential the keys listener its forwarder leaves through
+// (#186), and on dev the Go module proxy's port (#237).
 func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) error {
 	p.class = proxy.ClassFor(t, p.keys.Providers())
 	var err error
-	if p.port, err = tunnelPort(n, p.class, d.getenv); err != nil {
+	if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
 		return err
 	}
 	if n == proxy.NetDev {
@@ -146,29 +148,9 @@ func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) err
 	return err
 }
 
-// refuseRepoHosts refuses a session that would get its repo's own hosts (D-182): the VM listeners are per profile and
-// class, so every VM session of that profile and class shares one and the proxy cannot give the hosts to this
-// session alone. An llm session of a repo that has only allow_dev gets none and runs.
-func refuseRepoHosts(o *driver.RunOptions) error {
-	hosts := o.RepoHosts()
-	if len(hosts) == 0 {
-		return nil
-	}
-	names := make([]string, len(hosts))
-	for i, h := range hosts {
-		names[i] = string(h)
-	}
-	// Per-session hosts on this route are not supported yet (#17, D-182); a follow-up issue covers per-slot listeners.
-	return sys.Refuse(fmt.Sprintf("the repo's policy table allows %s to its own sessions (allow_llm / allow_dev), which the macOS VM route does not support yet: its sessions share the proxy's listeners; run it in a container, or move the hosts to the global allow_llm / allow_dev",
-		strings.Join(names, ", ")), "emu run --force-linux")
-}
-
 // sessionPlan resolves an emu run session. Seed recorded the repo; the size comes from the flags or policy.
 func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan, error) {
 	o := s.Opts
-	if err := refuseRepoHosts(o); err != nil {
-		return sessionPlan{}, err
-	}
 	m, err := d.ws(s.Slug).readMeta()
 	if err != nil {
 		return sessionPlan{}, err
@@ -206,6 +188,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
+	p.hosts = o.RepoHosts()
 	if err := d.planMCP(&p, s.MCP); err != nil {
 		return sessionPlan{}, err
 	}
@@ -317,6 +300,7 @@ type session struct {
 
 	slot    slot
 	hasSlot bool
+	leased  bool // the session wrote its slot's repo-hosts lease (slotHosts, proxy.SlotLease): teardown drops it
 	clone   string
 	vm      *vmProc
 	pfUp    bool
@@ -425,11 +409,12 @@ func (s *session) handleSignals() {
 // unexported (recoverClone, as emu import does) or refuse; take a slot (or refuse, or queue with --wait); clone the
 // golden with the slot's MAC; start emu-vm run (own process group, the slot's descriptor, --deadline at the timeout
 // plus exportGrace, --min-free, the session identity's share); once it runs, vm-pf up; wait for the lease and ssh as
-// agent; check the session identity (#187); open the tunnel; the self-check; push the workspace in; run the tool.
-// Then close the tunnel, end the agent's processes, export into the store, stop the VM (SIGTERM twice, expecting
-// status 5), vm-pf down (or check while another emu VM runs), delete the clone and release the slot. A clone whose
-// export did not finish is kept for recovery, unless it never got its workspace (see start). The tool never starts
-// in a guest an earlier session ran in (#202): that session's agent left its files and processes there.
+// agent; check the session identity (#187); the repo's hosts on the slot's listeners (D-188); open the tunnel; the
+// self-check; push the workspace in; run the tool. Then close the tunnel, end the agent's processes, export into the
+// store, drop the slot's hosts, stop the VM (SIGTERM twice, expecting status 5), vm-pf down (or check while another
+// emu VM runs), delete the clone and release the slot. A clone whose export did not finish is kept for recovery,
+// unless it never got its workspace (see start). The tool never starts in a guest an earlier session ran in (#202):
+// that session's agent left its files and processes there.
 func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
@@ -451,7 +436,8 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if b := p.publish.Banner(); b != "" {
 		sys.Info("%s", b)
 	}
-	p.notes.Started(driver.SessionStart{ID: filepath.Base(s.clone), Addr: s.g.host, Image: filepath.Base(p.golden)})
+	slotN := s.slot.n
+	p.notes.Started(driver.SessionStart{ID: filepath.Base(s.clone), Addr: s.g.host, Image: filepath.Base(p.golden), VMSlot: &slotN})
 	rc := s.runTool(s.ctx)
 	// session.end's span, with the session's cancellation.
 	end := sys.WithSpanOf(s.ctx, driver.ToolExited(s.ctx))
@@ -479,6 +465,9 @@ func (s *session) start(ctx context.Context) error {
 		return err
 	}
 	s.warmXcrun(ctx)
+	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
+		return err
+	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
 	}
@@ -706,12 +695,38 @@ func (s *session) stopEgressWatch() {
 	}
 }
 
-// openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's profile and class on
-// the host, and nothing else out (design 5.2, #186): the guest cannot change the profile or class, and egress ends
-// with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket, and on dev the
-// guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in, from its host
-// address only (#108), so they close with it at the session's end. A verify run's tunnel (registryOnly) forwards the
-// guest's guestGoProxy alone: its guestPort leads nowhere.
+// slotHosts gives the session its repo's own hosts on its slot's listeners, and drops what an earlier holder of the
+// slot left there, before the tunnel opens (D-188): a session whose emu run was killed keeps its hosts on the slot
+// until then. A failure refuses the session.
+func (s *session) slotHosts(ctx context.Context) error {
+	lease := proxy.SlotLease{Slot: s.slot.n, Session: filepath.Base(s.clone), Slug: s.p.slug.String(), PID: s.d.pid}
+	s.leased = len(s.p.hosts) > 0
+	return proxy.StartSlotHosts(ctx, s.d.c, lease, s.p.hosts, s.d.reconfigure)
+}
+
+// endSlotHosts drops the session's hosts from its slot and then its lease, once its tunnel is closed and before it
+// releases the slot. A failure is reported: the slot's next session or emu reap drops them.
+func (s *session) endSlotHosts(ctx context.Context) {
+	if !s.leased {
+		return
+	}
+	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.n, s.d.reconfigure); err != nil {
+		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+	}
+}
+
+// proxyPort is the host port of the listener the session's tunnel reaches: its slot's VM listener for its profile
+// and class.
+func (s *session) proxyPort() int {
+	return s.p.ports.Of(proxy.VMListener(s.slot.n, s.p.net, s.p.class))
+}
+
+// openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's slot, profile and class
+// on the host, and nothing else out (design 5.2, #186, D-188): the guest cannot change the slot, profile or class,
+// and egress ends with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket,
+// and on dev the guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in,
+// from its host address only (#108), so they close with it at the session's end. A verify run's tunnel (registryOnly)
+// forwards the guest's guestGoProxy alone: its guestPort leads nowhere.
 func (s *session) openTunnel(ctx context.Context) error {
 	m := s.tunnelMode()
 	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
@@ -730,7 +745,7 @@ func (s *session) tunnelMode() sshMode {
 	if s.p.registryOnly {
 		return sshMode{forward: goproxyForward(s.p.goproxy)}
 	}
-	m := sshMode{forward: tunnelForward(s.p.port), publish: publishForwards(s.p.publish)}
+	m := sshMode{forward: tunnelForward(s.proxyPort()), publish: publishForwards(s.p.publish)}
 	if s.keys != nil {
 		m.keys = keyForward(s.keys.sock)
 	}
@@ -1125,6 +1140,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	ctx, span := sys.StartSpan(ctx, "teardown")
 	defer span.End(nil) // failures are reported, not returned
 	s.closeTunnel()
+	s.endSlotHosts(ctx)
 	s.stopKeys()
 	s.stopMCP()
 	s.stopFloorWatch()

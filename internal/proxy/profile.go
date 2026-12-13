@@ -16,7 +16,7 @@ type Match struct {
 }
 
 // Extras are the policy's hosts on top of the shipped lists: the global allow_llm and allow_dev, and the allow_llm and
-// allow_dev of one repo's table, which reach that repo's container sessions alone (D-182).
+// allow_dev of one repo's table, which reach that repo's sessions alone (D-182, D-188).
 type Extras struct {
 	LLM, Dev         []Host
 	RepoLLM, RepoDev []Host

@@ -210,10 +210,10 @@ func TestSessionHoldsKey(t *testing.T) {
 		strings.Contains(strings.Join(kp.args, " "), fakeKey) {
 		t.Errorf("forwarder %+v", kp)
 	}
-	held := proxy.PortsAt(proxy.DefaultPortBase).Of(proxy.VMListener(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)))
+	held := proxy.PortsAt(proxy.DefaultPortBase).Of(proxy.VMListener(0, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)))
 	fwd := "127.0.0.1:3128:127.0.0.1:" + strconv.Itoa(held)
 	if !slices.ContainsFunc(r.starts, func(s procSpec) bool { return slices.Contains(s.args, fwd) }) {
-		t.Errorf("no tunnel forwards %s (the vm-dev-claude-held listener)", fwd)
+		t.Errorf("no tunnel forwards %s (the vm0-dev-claude-held listener)", fwd)
 	}
 	if filepath.Dir(filepath.Dir(sock)) != r.c.TmpDir || dirMode != 0o700 {
 		t.Errorf("socket %s: its directory, mode %v during the session, is not a 0700 one in EMU_TMP %s", sock, dirMode, r.c.TmpDir)

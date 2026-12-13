@@ -3,6 +3,8 @@
 package proxy
 
 import (
+	"strconv"
+
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -34,12 +36,12 @@ const (
 	SquidPortDev     = 3129
 	SquidPortKeys    = 3130
 	SquidPortMCP     = 3131
-	SquidPortGoProxy = 3151 // after the VM listeners and the Go module proxy's own port; never published
+	SquidPortGoProxy = 3151 // after slot 0's VM listeners and the Go module proxy's own port; never published
 )
 
 // HostPorts are the 127.0.0.1 ports the proxy's compose project publishes for the macOS VM route and the host: the
-// keys and mcp listeners, every VM listener and the Go module proxy (goproxy.Port), each at the port base plus its
-// container port's distance from SquidPortLLM. The default base publishes each on its own number.
+// keys and mcp listeners, every VM slot's VM listeners and the Go module proxy (goproxy.Port), each at the port base
+// plus its container port's distance from SquidPortLLM. The default base publishes each on its own number.
 type HostPorts struct{ base int }
 
 const DefaultPortBase = SquidPortLLM
@@ -52,12 +54,16 @@ func (h HostPorts) Of(l Listener) int { return h.base + l.Port - SquidPortLLM }
 // GoProxy is the host port of the Go module proxy, which the macOS VM route's tunnel forwards a dev guest's port to.
 func (h HostPorts) GoProxy() int { return h.base + goproxy.Port - SquidPortLLM }
 
-// proxyPortEnv names the compose.yaml variables holding the published ports: the keys and mcp listeners', the first
-// and last of the VM listeners' range, and the Go module proxy's.
+// proxyPortEnv names the compose.yaml variables holding the published ports: the keys and mcp listeners', and the Go
+// module proxy's. vmPortEnvs names those of each VM slot's range.
 const (
 	ProxyPortKeysEnv    = "EMU_PORT_KEYS"
 	ProxyPortMCPEnv     = "EMU_PORT_MCP"
-	ProxyPortVMFirstEnv = "EMU_PORT_VM_FIRST"
-	ProxyPortVMLastEnv  = "EMU_PORT_VM_LAST"
 	ProxyPortGoProxyEnv = "EMU_PORT_GOPROXY"
 )
+
+// vmPortEnvs names the compose.yaml variables holding the first and last published port of slot's VM listeners.
+func vmPortEnvs(slot int) (first, last string) {
+	n := strconv.Itoa(slot)
+	return "EMU_PORT_VM" + n + "_FIRST", "EMU_PORT_VM" + n + "_LAST"
+}

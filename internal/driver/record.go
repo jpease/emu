@@ -33,6 +33,9 @@ type SessionStart struct {
 	ID    string // the container's or VM clone's name
 	Addr  string // the session's subnet (container route) or the guest's address (macOS VM route)
 	Image string // the image id (container route) or the golden (macOS VM route)
+	// VMSlot is the macOS VM's slot, whose proxy listeners the session's tunnel reaches (D-188); nil on the container
+	// route.
+	VMSlot *int
 }
 
 // SessionNotes takes what a backend learns about a session for the host's session record. A nil *SessionNotes

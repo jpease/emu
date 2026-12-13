@@ -51,7 +51,7 @@ type policySettings struct {
 	Tool        *string  `toml:"tool"`
 	Shm         *string  `toml:"shm"`
 	// AllowDev and AllowLLM: extra allowlist hosts. Global ones reach every session of the profile; a repo table's reach
-	// that repo's container sessions alone (D-182).
+	// that repo's sessions alone (D-182, D-188).
 	AllowDev []string `toml:"allow_dev"`
 	AllowLLM []string `toml:"allow_llm"`
 	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
@@ -430,7 +430,7 @@ func resolveRepoHosts(key string, entries []string, check func(key string, err e
 }
 
 // RepoAllow is the allow_llm and allow_dev of the [repo] table that applies to root, the repo's resolved root: hosts
-// the proxy allows to that repo's container sessions alone (D-182). Both are nil when no table sets them.
+// the proxy allows to that repo's sessions alone (D-182, D-188). Both are nil when no table sets them.
 func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 	t := p.table(root)
 	return t.allowLLM, t.allowDev

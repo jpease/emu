@@ -996,7 +996,7 @@ func TestProvisionWithoutPackagesOpensNoTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &env{}
-	ports, err := e.packagePorts(tools)
+	ports, err := e.packagePorts(tools, 0)
 	if err != nil || ports != (provisionPorts{}) {
 		t.Fatalf("ports %+v, %v; want none", ports, err)
 	}

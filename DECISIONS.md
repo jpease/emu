@@ -26,7 +26,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
@@ -35,12 +35,12 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -793,6 +793,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - One `keys` listener per provider: three more ports, no gain while the forwarder's upstream is fixed.
   - Keeping the union of the vendor lists for `shell` or `dev` (owner decisions above).
   - An empty-file ACL for an empty `allow_llm`: Squid warns about an empty ACL, so the rules are left out instead.
+- **Amended (#25):** on the macOS VM route each of the two VM slots has its own listener per profile and class:
+  slot 0's at 3132-3149, slot 1's at 3152-3169 (D-188).
 
 ### Gemini folder trust is off in every sandboxed session (#164) {#D-028}
 
@@ -1034,6 +1036,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   the repo-only `task_yolo` key, default true, which no caller can set (D-139).
 - **Amended (#17):** `allow_dev` and `allow_llm` are now allowed in a `[repo]` table too, for that repo's container
   sessions alone, applied per session with `squid -k reconfigure` instead of a reload (D-182).
+- **Amended (#25):** they reach that repo's macOS VM sessions too, on their VM slot's listeners (D-188).
 
 ## Operations
 
@@ -5422,6 +5425,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     which is believed to leave Squid enough time; nothing waits for it explicitly.
   - Upgrading changes `squid.conf.in` and `compose.yaml`, so the first start after it recreates the proxy, or is
     refused while sessions are live, as for any `squid.conf.in` change.
+- **Amended (#25):** the macOS VM route supports repo hosts (D-188). Each VM slot has its own listeners, and a VM
+  session's hosts are allowed on its slot's listeners alone. The refusal, and its `emu run --force-linux` advice, are
+  gone.
 
 ### Container sessions are pinned to a CPU set the size of `--cpus` (#18) {#D-183}
 
@@ -5675,3 +5681,58 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** the file records that this Docker engine passed `just integration` for these assets, and the default
     instance's `emu run` reads it to note an engine that has not; written into the scratch state it would be lost.
   - **Rejected:** the instance's own state (deleted with the run, so the note would show forever).
+
+### A repo's own hosts reach its macOS VM sessions on their VM slot's listeners (#25) {#D-188}
+
+- **Decision (owner):** the macOS VM route supports a `[repo]` table's `allow_dev` and `allow_llm` (D-182). Each of
+  the two VM slots has its own listener per profile and class, published on `127.0.0.1` and moved by `EMU_PORT_BASE`
+  like the others. A session's tunnel reaches its slot's listener, and the slot's rule holds that repo's hosts.
+- **Decision (implementer):** slot 0's listeners keep ports 3132-3149; slot 1's take 3152-3169, after the Go module
+  proxy's port (3150) and Squid's `goproxy` listener (3151). The listeners are named `vm<slot>-<profile>-<class>`.
+  Every class rule names both slots' listeners, so the class rules stay in `squid.conf` and are the same for each
+  slot; only a repo's hosts are per slot.
+  - **Reason:** no port that was already published moves, the Go module proxy's included.
+  - **Consequence:** 18 more published ports. The highest is slot 1's last listener, at the base plus 41, so
+    `EMU_PORT_BASE` accepts 1024 to 65494 (65513 before). A named instance (D-187) must keep clear of the default
+    instance's 3128-3169; the suggested base 4128 publishes 4130-4169, and the integration tests' instance still fits.
+  - **Rejected:** one listener per slot that carries the class in its rule, the issue's other option: every VM start
+    and end would rewrite and reconfigure its slot's rule, sessions without repo hosts included, and that rule would
+    copy each class rule and name ACLs such as `extra_llm_hosts` that `squid.conf` defines only while the global list
+    has hosts, so a reload could leave Squid unable to parse `sessions.conf`. Per-slot copies for sessions with repo
+    hosts only, beside the shared listeners: 36 more ports, and `emu denied` still could not tell the other VM
+    sessions apart.
+- **Decision (implementer):** a slot's rule is an entry of the per-session state (D-182) named `vm-slot-N`: a
+  `myportname` ACL on the slot's 18 listeners, a `dstdomain -n` ACL on its own `vm-slot-N.txt`, and the allow rule.
+  Each slot also has a lease, `vm-slot-N.lease` in the same directory, naming the VM clone, the repo's slug and
+  `emu run`'s pid. Only the session that holds the slot (its slot lock) writes the lease, under the sessions lock and
+  before the entry; the entry is removed before the lease. So a slot has an entry only while it has a lease.
+  - Once a session's clone has booted, and before its tunnel opens, the session sets its slot's entry: its repo's
+    hosts, or none. That replaces whatever a killed session left on the slot. A slot without a lease costs no lock and
+    no docker call, so a session of a repo without hosts pays nothing unless a killed session left one.
+  - The session's end drops the entry and then the lease, once its tunnel is closed and before it releases the slot.
+    When the reconfigure fails, the lease stays and the failure is printed.
+  - `emu reap` drops the entry and the lease of a slot no process holds. It probes the slot under the sessions lock,
+    so a session that takes the slot meanwhile writes its own lease after the drop.
+  - `emu vm golden provision` drops a stale entry of its slot before its tunnel to the slot's `dev` shell listener.
+  - **Reason:** the slot lock already says whether a VM runs in the slot: `emu-vm` inherits it and holds it until the
+    VM stops, even when `emu run` dies. A lease whose slot is free is stale, with no pid check. Writing the lease
+    first means a crash between the two steps leaves a lease that the slot's next holder or the reap acts on.
+  - **Rejected:** a pid check on the lease (a pid comes round again); dropping a stale entry only at the slot's next
+    start (a killed session's hosts would stay in Squid while no VM uses the slot).
+- **Decision (implementer):** `emu denied` and `emu allowed` attribute a VM request to the session that held the slot
+  whose listener it came in on. The access log uses Squid's native format with the listener's port (`%>lp`) added at
+  the end (`logformat emu`), and a VM session's `start` line records its slot (`vm_slot`).
+  - **Reason:** every VM request comes from the egress network's gateway, so with two VM sessions running the one
+    that started last took both sessions' requests.
+  - **Consequence:** lines logged before this, and requests on the `keys` and `mcp` listeners, are attributed as
+    before, to the macOS session that started last. The `--json` output is unchanged.
+- **Consequence:**
+  - The container route is unchanged (D-182).
+  - A slot change runs `squid -k reconfigure` like a container session's, with the same open risk: Squid reopens its
+    listening ports, so another session's new connection at that moment may be refused once. The session's own
+    self-check retries its first CONNECT while its tunnel comes up.
+  - Upgrading changes `squid.conf.in` and `compose.yaml`, so the first start after it recreates the proxy, or is
+    refused while sessions are live.
+  - Not run: `TestSlotHostsPerSlot` (integration tag, a throwaway Squid) and `TestVMRepoHostsPerSlot` (`-tags vm`,
+    real VMs), which check two concurrent VM sessions of different repos and a session after a killed one in the same
+    slot.

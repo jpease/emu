@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -40,11 +41,16 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		return out
 	}
 	both := func(is ...int) string { return strings.Join(append(slices(llm, is...), slices(dev, is...)...), " ") }
+	// The VM listeners named for slot 0 and then the same for slot 1.
+	vmSlots := func(names string) string {
+		return strings.ReplaceAll(names, "vm-", "vm0-") + " " + strings.ReplaceAll(names, "vm-", "vm1-")
+	}
 	for _, want := range []string{
-		"http_port 3128 name=llm", "http_port 3129 name=dev", "http_port 3130 name=keys",
-		"http_port 3132 name=vm-llm-claude", "http_port 3133 name=vm-llm-claude-held",
-		"http_port 3138 name=vm-llm-omp-codex", "http_port 3139 name=vm-llm-omp-claude-codex", "http_port 3140 name=vm-llm-shell",
-		"http_port 3141 name=vm-dev-claude", "http_port 3149 name=vm-dev-shell",
+		"http_port 3128 name=llm", "http_port 3129 name=dev", "http_port 3130 name=keys", "http_port 3151 name=goproxy",
+		"http_port 3132 name=vm0-llm-claude", "http_port 3133 name=vm0-llm-claude-held",
+		"http_port 3138 name=vm0-llm-omp-codex", "http_port 3139 name=vm0-llm-omp-claude-codex", "http_port 3140 name=vm0-llm-shell",
+		"http_port 3141 name=vm0-dev-claude", "http_port 3149 name=vm0-dev-shell",
+		"http_port 3152 name=vm1-llm-claude", "http_port 3160 name=vm1-llm-shell", "http_port 3169 name=vm1-dev-shell",
 		"acl net_pools src 10.1.0.0/16 10.2.0.0/16",
 		"acl net_llm src " + strings.Join(slices(llm, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
 		"acl net_dev src " + strings.Join(slices(dev, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
@@ -54,9 +60,9 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"acl net_openai_held src " + both(3),
 		"acl net_gemini_held src " + both(5),
 		"acl net_chatgpt_held src " + both(6, 7),
-		"acl on_vm_codex myportname vm-llm-codex vm-llm-codex-held vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-codex vm-dev-codex-held vm-dev-omp-codex vm-dev-omp-claude-codex",
-		"acl on_vm_gemini_held myportname vm-llm-gemini-held vm-dev-gemini-held",
-		"acl on_vm_chatgpt_held myportname vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-omp-codex vm-dev-omp-claude-codex",
+		"acl on_vm_codex myportname " + vmSlots("vm-llm-codex vm-llm-codex-held vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-codex vm-dev-codex-held vm-dev-omp-codex vm-dev-omp-claude-codex"),
+		"acl on_vm_gemini_held myportname " + vmSlots("vm-llm-gemini-held vm-dev-gemini-held"),
+		"acl on_vm_chatgpt_held myportname " + vmSlots("vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-omp-codex vm-dev-omp-claude-codex"),
 		`acl claude_hosts dstdomain -n "/etc/squid/allow-llm-claude.txt"`,
 		"acl anthropic_api dstdomain -n api.anthropic.com",
 		"acl openai_api dstdomain -n api.openai.com",
@@ -143,26 +149,42 @@ func TestRenderSquidConfPlaceholders(t *testing.T) {
 	}
 }
 
-// Every class has its own VM listener on each profile, the ports are consecutive from vmFirstPort, and none is one of
-// the fixed listeners or the MCP gateway's 3131.
+// Every VM slot has its own VM listener for each profile and class (D-188): each slot's ports are consecutive from
+// its first, VMSlotOf gives the slot back from each, and none is another listener's, a fixed listener's, the MCP
+// gateway's 3131 or the Go module proxy's own port, which is published beside them.
 func TestVMListeners(t *testing.T) {
-	seen := map[int]string{SquidPortLLM: "llm", SquidPortDev: "dev", SquidPortKeys: "keys", 3131: "mcp"}
-	for _, p := range vmProfiles {
-		for _, c := range classes {
-			l := VMListener(p, c)
-			if other, dup := seen[l.Port]; dup {
-				t.Errorf("%s shares port %d with %s", l.Name, l.Port, other)
-			}
-			seen[l.Port] = l.Name
-			if l.Port < vmFirstPort || l.Port > vmLastPort {
-				t.Errorf("%s at %d is outside %d-%d", l.Name, l.Port, vmFirstPort, vmLastPort)
+	seen := map[int]string{SquidPortLLM: "llm", SquidPortDev: "dev", SquidPortKeys: "keys", SquidPortMCP: "mcp",
+		SquidPortGoProxy: "goproxy", goproxy.Port: "the Go module proxy"}
+	fixed := len(seen)
+	for s := range VMSlots {
+		for _, p := range vmProfiles {
+			for _, c := range classes {
+				l := VMListener(s, p, c)
+				if other, dup := seen[l.Port]; dup {
+					t.Errorf("%s shares port %d with %s", l.Name, l.Port, other)
+				}
+				seen[l.Port] = l.Name
+				if l.Port < vmSlotFirst[s] || l.Port > vmSlotLast(s) {
+					t.Errorf("%s at %d is outside %d-%d", l.Name, l.Port, vmSlotFirst[s], vmSlotLast(s))
+				}
+				if got, ok := VMSlotOf(l.Port); !ok || got != s {
+					t.Errorf("VMSlotOf(%d) = %d, %v; want slot %d", l.Port, got, ok, s)
+				}
 			}
 		}
+		if n := vmSlotLast(s) - vmSlotFirst[s] + 1; n != vmSlotListeners {
+			t.Errorf("slot %d: %d ports for %d listeners", s, n, vmSlotListeners)
+		}
 	}
-	if got := len(seen) - 4; got != vmLastPort-vmFirstPort+1 {
-		t.Errorf("%d VM listeners for %d ports", got, vmLastPort-vmFirstPort+1)
+	if got := len(seen) - fixed; got != VMSlots*vmSlotListeners {
+		t.Errorf("%d VM listeners, want %d", got, VMSlots*vmSlotListeners)
 	}
-	if l := VMListener(NetDev, ClassOf(tool.ToolGemini, true)); l.Name != "vm-dev-gemini-held" {
+	for _, port := range []int{SquidPortKeys, SquidPortMCP, goproxy.Port, SquidPortGoProxy, vmSlotLast(VMSlots-1) + 1} {
+		if s, ok := VMSlotOf(port); ok {
+			t.Errorf("VMSlotOf(%d) = slot %d; it is no VM listener's", port, s)
+		}
+	}
+	if l := VMListener(1, NetDev, ClassOf(tool.ToolGemini, true)); l.Name != "vm1-dev-gemini-held" {
 		t.Errorf("listener name %q", l.Name)
 	}
 }
@@ -241,7 +263,31 @@ func TestSquidConfRotatesToOneLog(t *testing.T) {
 	if !slices.Equal(rotate, []string{"logfile_rotate 1"}) {
 		t.Errorf("logfile_rotate lines = %q, want one: logfile_rotate 1", rotate)
 	}
-	if !strings.Contains(conf, "access_log stdio:"+accessLogDir+"/access.log\n") {
-		t.Errorf("access_log is not in %s", accessLogDir)
+	if !strings.Contains(conf, "access_log stdio:"+accessLogDir+"/access.log logformat=emu\n") {
+		t.Errorf("access_log is not in %s, in the emu format", accessLogDir)
+	}
+}
+
+// The access log's format puts the fields ParseLog reads where it reads them, the listener's port as the eleventh: emu
+// denied tells the macOS VM slots' requests apart by it (D-188).
+func TestSquidConfLogsTheListenerPort(t *testing.T) {
+	tmpl, err := os.ReadFile("../../proxy/squid.conf.in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var format []string
+	for _, l := range strings.Split(string(tmpl), "\n") {
+		if f := strings.Fields(l); len(f) > 2 && f[0] == "logformat" && f[1] == "emu" {
+			format = f[2:]
+		}
+	}
+	for i, code := range map[int]string{0: "%ts.%03tu", 2: "%>a", 3: "%Ss/%03>Hs", 4: "%<st", 5: "%rm", 6: "%ru", 10: "%>lp"} {
+		if len(format) != 11 || format[i] != code {
+			t.Errorf("logformat emu = %q; want 11 fields, field %d %s", format, i+1, code)
+		}
+	}
+	e := ParseLog("1700000000.123 5 172.20.0.1 TCP_DENIED/403 3920 CONNECT a.example:443 - HIER_NONE/- text/html 3152\n", 1)
+	if len(e) != 1 || e[0].Port != 3152 || e[0].URL != "a.example:443" {
+		t.Errorf("a line in the emu format parses as %+v", e)
 	}
 }

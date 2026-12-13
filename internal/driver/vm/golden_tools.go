@@ -245,18 +245,22 @@ func needsProxy(tools []policy.VMTool) bool {
 // the registry proxy's (guestGoProxy). The zero value is no tunnel.
 type provisionPorts struct{ proxy, registry int }
 
-// packagePorts are the provisioning tunnel's host ports, with the proxy and the registry proxy started (EnsureProxy
-// starts both, one compose project): the dev profile's VM listener for a tool-less (shell) session, which reaches the
-// dev hosts and no registry or vendor host, and the registry proxy, as a dev session's tunnel has them. None when the
-// tool set installs no package.
-func (e *env) packagePorts(tools []policy.VMTool) (provisionPorts, error) {
+// packagePorts are the provisioning tunnel's host ports from VM slot slot, which the caller holds, with the proxy and
+// the registry proxy started (EnsureProxy starts both, one compose project): the slot's dev profile VM listener for a
+// tool-less (shell) session, which reaches the dev hosts and no registry or vendor host, and the registry proxy, as a
+// dev session's tunnel has them. A repo's hosts that a killed session left on the slot's listeners are dropped first
+// (D-188). None when the tool set installs no package.
+func (e *env) packagePorts(tools []policy.VMTool, slot int) (provisionPorts, error) {
 	if !needsProxy(tools) {
 		return provisionPorts{}, nil
 	}
 	if err := dockerdriver.EnsureProxy(context.Background(), e.c, dockerdriver.CountLive(New(e.c).LiveSessions)); err != nil {
 		return provisionPorts{}, err
 	}
-	web, err := tunnelPort(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), os.Getenv)
+	if err := proxy.EndSlotHosts(context.Background(), e.c, slot, proxy.Reconfigure); err != nil {
+		return provisionPorts{}, err
+	}
+	web, err := tunnelPort(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), os.Getenv)
 	if err != nil {
 		return provisionPorts{}, err
 	}
