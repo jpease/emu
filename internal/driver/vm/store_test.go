@@ -320,13 +320,13 @@ func TestReap(t *testing.T) {
 	if got := r.log(); !reflect.DeepEqual(got, []string{"vm-pf check", "vm-pf down"}) {
 		t.Errorf("events %q", got)
 	}
-	if exists(pfMarker(r.c.StateDir)) {
+	if exists(pfMarker(r.c.VMStateDir)) {
 		t.Error("the marker outlived the down that unloaded the rules")
 	}
 
 	r.events = nil
 	r.markPF()
-	s, err := takeSlot(r.c.StateDir, "session")
+	s, err := takeSlot(r.c.VMStateDir, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestReapLeavesSlotsToStartingSessions(t *testing.T) {
 	r.pfRC["check"] = 0
 	var took []string
 	r.onPF = func(verb string) {
-		s, err := takeSlot(r.c.StateDir, "starting")
+		s, err := takeSlot(r.c.VMStateDir, "starting")
 		if err != nil {
 			t.Errorf("a session starting during vm-pf %s: %v", verb, err)
 			return

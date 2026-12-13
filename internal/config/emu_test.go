@@ -6,19 +6,21 @@ import (
 	"testing"
 )
 
-// The default instance keeps today's defaults; a named one defaults to directories and an image of its own, and an
-// explicit setting wins in both.
+// The default instance keeps today's defaults; a named one defaults to directories and an image of its own but shares
+// the host's VM state directory, and an explicit setting wins in both.
 func TestEmuEnvInstance(t *testing.T) {
 	env := func(vars map[string]string) map[string]string {
 		return EmuEnv("/h", func(k string) string { return vars[k] })
 	}
 	if got, want := env(nil), map[string]string{
 		"EMU_IMAGE": "emu:latest", "EMU_CONFIG": "/h/.config/emu", "EMU_TMP": "/h/.cache/emu", "EMU_STATE": "/h/.local/state/emu",
+		"EMU_VM_STATE": "/h/.local/state/emu-vm-host",
 	}; !maps.Equal(got, want) {
 		t.Errorf("default instance: %v, want %v", got, want)
 	}
 	if got, want := env(map[string]string{"EMU_INSTANCE": "it"}), map[string]string{
 		"EMU_IMAGE": "emu-it.emu:latest", "EMU_CONFIG": "/h/.config/emu-it", "EMU_TMP": "/h/.cache/emu-it", "EMU_STATE": "/h/.local/state/emu-it",
+		"EMU_VM_STATE": "/h/.local/state/emu-vm-host",
 	}; !maps.Equal(got, want) {
 		t.Errorf("named instance: %v, want %v", got, want)
 	}

@@ -349,8 +349,8 @@ path (owner decision 2).
       export, stop, delete), or refuse and name `emu import` (#202). A session never starts in a guest an earlier
       session ran in.
    1. **Take a slot** (4.5), or refuse.
-   2. **Load the pf rules.** Run `sudo -n vm-pf up` under a host-wide `flock`, so it never runs at the same time as
-      `down` (5.3).
+   2. **Load the pf rules.** Run `sudo -n vm-pf up` under a host-wide `flock` (`$EMU_VM_STATE/vm-pf.lock`, shared by
+      every emu instance, D-189), so it never runs at the same time as `down` (5.3).
    3. **Clone and boot.** Clone the golden to `vm_dir/sessions/<slug>-<pid>.bundle` with the slot's MAC. Start
       `emu-vm run` with `--cpus`, `--mem-gb`, the deadline plus an export grace, the floor, and
       `--share emu-id=DIR:ro`. DIR is a new 0700 directory under `$EMU_TMP` that holds this boot's 32 random bytes
@@ -494,10 +494,12 @@ Virtualization.framework allows at most two macOS VMs to run at once on a host. 
 VMs that emu does not manage count against the limit, and so does golden provisioning. Whether Docker Desktop's Linux
 VM counts was not isolated [#62].
 
-- **Slots** are `~/.local/state/emu/vm/slots/{0,1}`, each taken with a non-blocking `flock`. The holder writes its
-  slug, purpose (session, provision, recovery) and pid into the file for messages. `emu run` passes the descriptor to
-  `emu-vm`, so a slot stays taken until the VM process exits, not just until `emu run` does. Without this, a new
-  session could start while a killed one is still shutting down, and fail with Code=6.
+- **Slots** are `$EMU_VM_STATE/slots/{0,1}` (default `~/.local/state/emu-vm-host`), each taken with a non-blocking
+  `flock`. Every emu instance (`EMU_INSTANCE`) shares them, since the limit and the slots' MACs are the host's (D-189).
+  The holder writes its slug, purpose (session, provision, recovery), pid and, for a named instance, the instance into
+  the file for messages. `emu run` passes the descriptor to `emu-vm`, so a slot stays taken until the VM process
+  exits, not just until `emu run` does. Without this, a new session could start while a killed one is still shutting
+  down, and fail with Code=6.
 - **A third session** is refused or queued with a clear message (owner decision 6). There is no fallback to another
   route. The default is to refuse and name the holders:
   ```
@@ -574,12 +576,12 @@ This section covers what happens to a VM session that ends without a clean stop.
   the pf `flock`, so after the `down`.
 
   To keep an idle host from running sudo every 10 s, reap asks only while a file this user can read says the rules
-  may be loaded. That file is the marker `$EMU_STATE/vm/pf.loaded`, or vm-pf's own `/var/run/emu-vm-pf.token`
+  may be loaded. That file is the marker `$EMU_VM_STATE/pf.loaded`, or vm-pf's own `/var/run/emu-vm-pf.token`
   (owned by root, mode 0600, in a directory anyone may search, so `stat` works without privileges).
   - `up` writes the marker under the pf `flock` before it runs vm-pf, since a failed `up` rolls nothing back.
   - Under the same `flock`, `end` removes the marker after a `down` that worked. `reap` removes it after a `check`
     that found nothing loaded or a `down` that worked.
-  - Once a day (`$EMU_STATE/vm/pf.checked` dates it), a `check` runs without either file. This catches an anchor
+  - Once a day (`$EMU_VM_STATE/pf.checked` dates it), a `check` runs without either file. This catches an anchor
     loaded by hand or by an emu that wrote no marker.
 
   None of this changes vm-pf, so an installed copy needs no new `emu vm install`.
@@ -971,7 +973,7 @@ sections 2 to 5.
    - **`vm_dir`** is a global-only `policy.toml` key, an absolute path with no default; `emu policy show` prints it.
      The commands and `doctor` refuse while it is unset, missing or not APFS. The VMs they boot take the global `mem`
      and `cpus` (rounded up to whole GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
-     `~/.local/state/emu/vm/slots/{0,1}`), passed to `emu-vm run` as `--slot-fd`; a clone boots with its slot's MAC.
+     `$EMU_VM_STATE/slots/{0,1}`), passed to `emu-vm run` as `--slot-fd`; a clone boots with its slot's MAC.
    - **Layout.** `emu vm golden create [IPSW]` installs into `vm_dir/base.partial.bundle` and renames it
      `base.bundle` once the owner's step is done; a run that stopped after the install resumes without IPSW. IPSW is
      a file or an https URL, downloaded with `curl --continue-at -` into `vm_dir/ipsw/`. Goldens are

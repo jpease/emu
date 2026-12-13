@@ -75,7 +75,7 @@ type Tracker struct {
 
 // StdHost is this process's host: the user's home, its scheduler, the terminal, and git for the repo. It refuses
 // where StdAgents does.
-func StdHost(stateDir, configDir string) (Host, error) {
+func StdHost(stateDir, configDir, vmStateDir string) (Host, error) {
 	agents, err := StdAgents()
 	if err != nil {
 		return Host{}, err
@@ -120,7 +120,9 @@ func StdHost(stateDir, configDir string) (Host, error) {
 			}
 			return t, nil
 		},
-		MachineSlot: func(root, name string) (func(), error) { return takeMachineSlot(stateDir, configDir, root, name) },
+		MachineSlot: func(root, name string) (func(), error) {
+			return takeMachineSlot(stateDir, configDir, vmStateDir, root, name)
+		},
 	}, nil
 }
 
@@ -612,7 +614,7 @@ func endReason(c *config.Config, root string, since time.Time) (string, error) {
 
 // takeMachineSlot takes a slot of the machine cap (machinecap.Take) for a tick of schedule name on the repo at root,
 // labelled with the repo's slug, which a macOS VM session of the tick's emu run writes into its VM slot too.
-func takeMachineSlot(stateDir, configDir, root, name string) (func(), error) {
+func takeMachineSlot(stateDir, configDir, vmStateDir, root, name string) (func(), error) {
 	r, err := repo.ResolveRepo(context.Background(), root)
 	if err != nil {
 		return nil, err
@@ -625,7 +627,7 @@ func takeMachineSlot(stateDir, configDir, root, name string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	vms, err := vm.HeldSlots(stateDir)
+	vms, err := vm.HeldSlots(vmStateDir)
 	if err != nil {
 		return nil, err
 	}

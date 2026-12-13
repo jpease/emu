@@ -175,7 +175,7 @@ func TestDoctorCloneWaitsForTheFilter(t *testing.T) {
 func TestProvisionBootDoesNotWaitForTheFilter(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.StateDir, "golden provision")
+	s, err := takeSlot(r.c.VMStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}

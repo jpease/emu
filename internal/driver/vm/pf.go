@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/sys"
@@ -42,8 +43,26 @@ func pfGrants(ctx context.Context, r runner) (string, error) {
 	return b.String(), nil
 }
 
-// lock serialises vm-pf up against down host-wide (design 5.3).
-func (p pfCtl) lock() (func(), error) { return p.c.LockFile("vm-pf") }
+// pfLockPath is the lock that serialises vm-pf up against down host-wide (design 5.3), in the VM state directory
+// every instance shares: the anchor is the host's.
+func pfLockPath(vmState string) string { return filepath.Join(vmState, "vm-pf.lock") }
+
+// lock takes the pf lock, waiting for it.
+func (p pfCtl) lock() (func(), error) {
+	if err := os.MkdirAll(p.c.VMStateDir, 0o700); err != nil {
+		return nil, err
+	}
+	path := pfLockPath(p.c.VMStateDir)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() { _ = f.Close() }, nil
+}
 
 // up loads the anchor. It needs the vmnet bridge, which exists once a VM runs, so it comes after emu-vm has
 // started and before the first ssh. The marker is written before vm-pf runs, under the pf lock: a failed up rolls
@@ -58,7 +77,7 @@ func (p pfCtl) up(ctx context.Context) (err error) {
 		return err
 	}
 	defer release()
-	if err := markPF(p.c.StateDir); err != nil {
+	if err := markPF(p.c.VMStateDir); err != nil {
 		return sys.Errorf("cannot record that the vm-pf rules may be loaded, so emu reap would not unload them: %v", err)
 	}
 	if rc, out := p.run(ctx, "up"); rc != 0 {
@@ -77,7 +96,7 @@ func (p pfCtl) end(ctx context.Context, mine int) {
 		return
 	}
 	defer release()
-	idle, err := othersIdle(p.c.StateDir, mine)
+	idle, err := othersIdle(p.c.VMStateDir, mine)
 	if err != nil {
 		_, _ = fmt.Fprintf(sys.Stderr(), "emu: vm-pf: %v\n", err)
 		return
@@ -91,7 +110,7 @@ func (p pfCtl) end(ctx context.Context, mine int) {
 	case rc != 0:
 		_, _ = fmt.Fprintf(sys.Stderr(), "emu: sudo -n %s %s exited %d: %s\n", p.helper, verb, rc, strings.TrimSpace(out))
 	case verb == "down":
-		if err := unmarkPF(p.c.StateDir); err != nil {
+		if err := unmarkPF(p.c.VMStateDir); err != nil {
 			_, _ = fmt.Fprintf(sys.Stderr(), "emu: vm-pf: %v\n", err)
 		}
 	}
@@ -100,21 +119,21 @@ func (p pfCtl) end(ctx context.Context, mine int) {
 // pfMarker is the owner-readable file that says vm-pf's rules may be loaded. up writes it before it runs vm-pf, and
 // a down that succeeded, or a check that found nothing loaded, removes it, all under the pf lock, which up holds
 // until vm-pf returns. So a reap that finds neither the marker nor vm-pf's token may skip asking vm-pf.
-func pfMarker(stateDir string) string { return filepath.Join(stateDir, "vm", "pf.loaded") }
+func pfMarker(vmState string) string { return filepath.Join(vmState, "pf.loaded") }
 
 // pfStamp is dated by the last reap that asked vm-pf (reapPF). A day later it asks again, marker or not.
-func pfStamp(stateDir string) string { return filepath.Join(stateDir, "vm", "pf.checked") }
+func pfStamp(vmState string) string { return filepath.Join(vmState, "pf.checked") }
 
-func markPF(stateDir string) error {
-	path := pfMarker(stateDir)
+func markPF(vmState string) error {
+	path := pfMarker(vmState)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	return os.WriteFile(path, nil, 0o600)
 }
 
-func unmarkPF(stateDir string) error {
-	if err := os.Remove(pfMarker(stateDir)); !errors.Is(err, fs.ErrNotExist) {
+func unmarkPF(vmState string) error {
+	if err := os.Remove(pfMarker(vmState)); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
