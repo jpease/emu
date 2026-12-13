@@ -129,6 +129,11 @@ More than one of these repos needs `just`, `cargo-nextest`, `cargo-deny`, `gitle
 `cargo-audit`, `cargo-machete` and `lsof`, so they are in the base image (D-053, D-119). A Go repo's lint gate,
 emu's own included, needs no extension.
 
+`semgrep` is in the base image too, pinned by hash in `image/semgrep-requirements.txt`. Its image size is not
+measured yet. Metrics and the version check are off. Local rule files (`semgrep --config rules/`) work. Registry rules
+(`--config auto`, `p/...`) need semgrep.dev, which is not on the allowlist. `semgrep mcp` can run as a repo's
+`.mcp.json` stdio server.
+
 A tool moves to the base image once a second template would need it. A repo that needs another version of one can
 still install it in its extension: `/usr/local/bin` is the extension's to overwrite.
 

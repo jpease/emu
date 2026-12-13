@@ -2357,7 +2357,8 @@ The base image is `image/Dockerfile`, which every repo's sessions share. A langu
 that more than one extension would carry, goes there (D-119). To add one:
 
 1. Add it in a stage, as an `apt-get install` line, or as a release binary checked by sha256 (like `just`,
-   `cargo-nextest`, `cargo-deny`, `gitleaks`, `shellcheck`, `golangci-lint`, `cargo-audit` and `cargo-machete`).
+   `cargo-nextest`, `cargo-deny`, `gitleaks`, `shellcheck`, `golangci-lint`, `cargo-audit` and `cargo-machete`). `semgrep`
+   is a hashed requirements file in a uv venv (`image/semgrep-requirements.txt`).
 2. `COPY` it into the final stage.
 3. Add its registry hosts to `allow_dev` in `policy.toml`.
 4. Run `emu build refresh`.
@@ -2781,7 +2782,7 @@ MCP (Model Context Protocol) servers give an agent extra tools. Two kinds reach 
 
 The tool inside the session reads `.mcp.json`, so a server it declares runs in the session, not on the host. It works there only when all of these hold:
 
-- Its program is in the session: in the base image (Node with `npx`, Python 3 with `pip`, `uv`), in the repo's image extension (`image`, see `emu build NAME`), or, on the macOS VM route, in the golden's `vm_tools`.
+- Its program is in the session: in the base image (Node with `npx`, Python 3 with `pip`, `uv`, `semgrep`), in the repo's image extension (`image`, see `emu build NAME`), or, on the macOS VM route, in the golden's `vm_tools`.
 - It needs no credential. No API key, OAuth login or token reaches a session except the tool's own provider keys.
 - Every host it contacts is on the allowlist of the session's `--net` profile. A package registry for `npx -y` or `uvx` is reached through emu's registry proxy on `dev`, and not at all on `llm`.
 
@@ -3548,7 +3549,7 @@ These steps move emu's pinned versions forward. What is pinned:
 
 Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are apt packages and an extension's npm packages (see `image/extensions/README.md`).
 
-1. **Find what is behind.** `just pins` queries the registries, npm and GitHub (it builds nothing). It lists each pin that is behind: the base images, `uv`, the agent CLIs and Bun packages (read from `image/clis/package.json`), Hex and rebar3. It exits non-zero when any pin is behind.
+1. **Find what is behind.** `just pins` queries the registries, npm and GitHub (it builds nothing). It lists each pin that is behind: the base images, `uv`, the agent CLIs and Bun packages (read from `image/clis/package.json`), Hex, rebar3 and `semgrep` (from `image/semgrep-requirements.txt`). It exits non-zero when any pin is behind.
    - **Cooldown:** a pin counts as behind only when a release at least 7 days old is newer (`PINS_COOLDOWN_DAYS` changes the window). A newer release or image digest inside the window is noted as "under N days old" and is not a reason to bump.
    - The Go toolchain and the release binaries listed below are outside `just pins`.
    - `just audit` scans go.mod and the lockfiles (`image/clis`' among them). It then runs `osv-scanner scan image` on the built emu image and the Squid image, covering the Debian packages, npm trees and toolchains in the image. An image that is not built or pulled is skipped with a note.

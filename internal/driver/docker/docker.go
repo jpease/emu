@@ -55,6 +55,7 @@ var imageInputs = []string{
 	"Dockerfile",
 	"clis/package.json",
 	"clis/package-lock.json",
+	"semgrep-requirements.txt",
 	"emu-entrypoint.sh",
 	"gemini-held-key.json",
 	"omp-settings.yml",

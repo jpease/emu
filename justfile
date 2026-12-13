@@ -264,6 +264,9 @@ pins:
     done
     report hex "$(sed -n 's/^ARG HEX_VERSION=//p' image/Dockerfile)" "$(gh_eligible hexpm/hex)" "$(gh api repos/hexpm/hex/releases/latest -q .tag_name)"
     report rebar3 "$(sed -n 's/^ARG EMU_REBAR3_VERSION=//p' image/Dockerfile)" "$(gh_eligible erlang/rebar3)" "$(gh api repos/erlang/rebar3/releases/latest -q .tag_name)"
+    report semgrep "$(sed -n 's/^semgrep==\([0-9.]*\) .*/\1/p' image/semgrep-requirements.txt)" \
+      "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r --arg c "$cutoff" '[.releases | to_entries[] | select((.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.value | length) > 0 and .value[0].upload_time_iso_8601 < $c)] | map(.key) | sort_by(split(".") | map(tonumber)) | last')" \
+      "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r .info.version)"
     exit $rc
 
 # Report known advisories in what emu ships, not only in go.mod: the Go module graph and every lockfile under the repo

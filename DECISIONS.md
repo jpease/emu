@@ -3402,6 +3402,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The templates' recorded sizes predate the move.
   - `emu build` takes as long as the defined extensions take to build. Moving a directory out of `images/` leaves
     that extension out. An owner's copy of `go-dev` under `~/.config/emu/images/` still builds until removed.
+- **Amended (#21):** `semgrep` joins the shared tools in the base image (D-053's rule: gates and `semgrep mcp` in
+  `.mcp.json` need it on PATH in more than one repo).
+  - It is a uv venv at `/opt/semgrep` installed from `image/semgrep-requirements.txt` (`--require-hashes --no-deps`),
+    the pattern of the `python-dev` template; `just pins` reads its version from that file.
+  - `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0` are set in the image.
+  - Registry rules (`--config auto`, `p/...`) need semgrep.dev, which stays off the allowlist; local rule files work.
+  - Rejected: a template (a repo can select only one image, so a second template would carry it again); `pipx` or
+    `pip install` into the system Python (no hash check on the dependency tree).
+  - The image size delta is not yet measured.
 - **Rejected:**
   - One combined image (D-053): per-repo pins such as Playwright's conflict.
   - `--image all` with the default unchanged: stale extensions would stay the default.

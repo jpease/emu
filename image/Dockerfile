@@ -1,6 +1,6 @@
 # Agent sandbox image: Rust, Go, Node/TypeScript, Elixir/Erlang, Python (uv) + claude/codex/gemini CLIs, and the tools
 # several repos' gates share (just, cargo-nextest, cargo-deny, gitleaks, shellcheck, golangci-lint, cargo-audit,
-# cargo-machete, lsof). Per-repo tool sets go in an image extension built on this image (image/extensions/README.md).
+# cargo-machete, lsof, semgrep). Per-repo tool sets go in an image extension built on this image (image/extensions/README.md).
 # Linux only. Apple-platform Swift is intentionally not handled here.
 # Base images are pinned by digest, the agent CLIs by a lockfile (image/clis), Hex, rebar3 and the shared tools by
 # version and sha256; bump with `just pins`, docs/reference.md "Updating pins".
@@ -129,6 +129,22 @@ RUN set -eu; cd /opt/emu-clis; \
     case "$(dpkg --print-architecture)" in arm64) bun=bun-linux-aarch64 ;; amd64) bun=bun-linux-x64 ;; *) exit 1 ;; esac; \
     ln -s "/opt/emu-clis/node_modules/@oven/$bun/bin/bun" /usr/local/bin/bun; \
     claude --version; codex --version; gemini --version; bun --version; omp --version
+
+# semgrep: a uv venv under /opt from semgrep-requirements.txt, whose wheels are all checked by sha256 (python-dev's
+# pattern). `just pins` compares the version with PyPI's. Metrics and the version check are off: the first would be
+# refused by the egress proxy anyway, and the second is a request nobody reads. Registry rules (`--config auto`,
+# `p/...`) need semgrep.dev, which is not on the allowlist; local rule files work.
+COPY semgrep-requirements.txt /tmp/semgrep-requirements.txt
+# HOME is /root: nothing here may write into /home/agent, which would seed root-owned files into every session HOME.
+RUN set -eu; export HOME=/root UV_CACHE_DIR=/tmp/uv-cache; \
+    uv venv --python python3 /opt/semgrep; \
+    uv pip install --python /opt/semgrep/bin/python --require-hashes --no-deps -r /tmp/semgrep-requirements.txt; \
+    ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
+    rm -rf /tmp/semgrep-requirements.txt /tmp/uv-cache /root/.cache; \
+    chmod -R a+rX /opt/semgrep; \
+    semgrep --version
+ENV SEMGREP_SEND_METRICS=off \
+    SEMGREP_ENABLE_VERSION_CHECK=0
 
 RUN useradd -m -u 1000 -s /bin/bash agent \
  && mkdir -p /work && chown agent:agent /work \
