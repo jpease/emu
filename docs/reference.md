@@ -1001,8 +1001,8 @@ The session watcher and the published ports' listeners run in the background for
 in `waits_on`.
 
 On the container route `plan` holds `plan.env` (the provider environment, and any key commands it runs),
-`plan.siblings`, `plan.credentials` (the host credentials' key commands), `plan.key-image`, `plan.mcp`,
-`plan.hooks`, `plan.precheck` and `plan.container`.
+`plan.siblings`, `plan.credentials` (the host credentials' key commands), `plan.key-image`, `plan.cpuset` (the VM's
+core count and the running sessions' CPU sets), `plan.mcp`, `plan.hooks`, `plan.precheck` and `plan.container`.
 
 - A key command is a child named `exec other`: neither its command line nor its output is recorded.
 - `work.check` and the sidecar and network teardown steps nest under their phase. The image-extension inspect nests
@@ -2813,7 +2813,14 @@ Every container session sets these variables. Neither the host environment nor p
 
 `EMU_CONTEXT` is always set, since every session gets the guide there (`emu-guide.md`). `EMU_PRECHECK` is set only when the session has the helper ([Import pre-check in the session](#import-pre-check-in-the-session)).
 
-`/proc/meminfo` and `nproc` report the Docker VM, not the session's caps. To size parallel work, read `EMU_CPUS`, `EMU_MEM_BYTES` or the cgroup files (`/sys/fs/cgroup/memory.max`, `cpu.max`).
+A container session is pinned to as many of the Docker VM's cores as `--cpus` rounded up (`--cpuset-cpus`), next to its `--cpus` quota. Tools that read the CPU affinity report that count: `nproc`, Python's `os.process_cpu_count()` and `len(os.sched_getaffinity(0))`, Node's `os.availableParallelism()`, Rust's `available_parallelism()`. With `--cpus 3` they report 3. With `--cpus 2.5` they report 3, and the quota still holds the session to 2.5 CPUs.
+
+- emu reads the VM's core count (`docker info`) and the sets of the running emu containers (label `emu.cpuset`) at each start, and picks the cores they use least, lowest first. Two concurrent sessions get different cores while the VM has enough. When it runs out, sessions share the least-used cores, and each session's quota still bounds its use.
+- Task sessions and the verify container of `emu import` get a set the same way. Helper containers do not.
+- When `--cpus` rounded up is the VM's core count or more, the session gets no set and `nproc` reports all the VM's cores. emu prints a note saying so.
+- Python's `os.cpu_count()`, Node's `os.cpus()` and psutil's `cpu_count()` ignore the set and report the VM's cores. pytest-xdist's `-n auto` uses psutil when psutil is installed. Give such tools the count from `EMU_CPUS` instead, for example `pytest -n "$EMU_CPUS"` (round it down first when `--cpus` is fractional).
+
+`/proc/meminfo` reports the Docker VM, not the session's memory cap. To size parallel work, read `EMU_CPUS`, `EMU_MEM_BYTES` or the cgroup files (`/sys/fs/cgroup/memory.max`, `cpu.max`).
 
 A macOS VM session sets the same variables after the repo's policy `env`, with `EMU_ROUTE=vm` and the VM's vCPUs and memory. There `sysctl hw.ncpu` and `hw.memsize` report the same values. `--shm` does not apply to it.
 
@@ -3209,7 +3216,7 @@ verify = "just check-repo"
 **Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` key is set, else the base image.
 
 - emu runs `docker run --rm` with the export container's hardening (`--cap-drop ALL`, `no-new-privileges`, read-only root, `--user 1000:1000`), on a network of its own (below).
-- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run also gets `--pids-limit 2048` and a 30-minute limit, after which emu stops it.
+- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](#session-environment-and-resources)). It also gets `--pids-limit 2048` and a 30-minute limit, after which emu stops it.
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
 - There are no provider keys, no HOME volume (HOME is an empty 1 GiB tmpfs) and no workspace volume. `/work` is an anonymous volume removed with the container.
 - emu starts the proxy first, as `emu run` does. When it can't (or it refuses to restart while sessions are live), the run does not happen and the report says why.

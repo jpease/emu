@@ -28,7 +28,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -5399,3 +5399,34 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     which is believed to leave Squid enough time; nothing waits for it explicitly.
   - Upgrading changes `squid.conf.in` and `compose.yaml`, so the first start after it recreates the proxy, or is
     refused while sessions are live, as for any `squid.conf.in` change.
+
+### Container sessions are pinned to a CPU set the size of `--cpus` (#18) {#D-183}
+
+- **Decision (owner):** a container session gets `--cpuset-cpus` with ceil(N) cores next to its `--cpus N` quota, so
+  `nproc` and everything else that reads the CPU affinity (Python's `os.process_cpu_count()`, Node's
+  `os.availableParallelism()`, Rust's `available_parallelism`) reports the cap instead of the Docker VM's cores.
+  Task sessions and the `emu import` verify container get a set the same way.
+- **Decision (implementer):** at each start emu reads the VM's core count (`docker info` NCPU, once per start through
+  the start's daemon facts) and the label `emu.cpuset` of every running container that has one, and takes the
+  ceil(N) cores those sets use least, the lowest index first on a tie. The label holds the same comma list as
+  `--cpuset-cpus`; a value that is not such a list of cores the VM has is ignored whole.
+  - **Reason:** the running containers are the state, so there is no host file to lock, repair or reap. Least-used
+    gives two concurrent sessions different cores while the VM has enough, and spreads the overlap when it does not.
+  - **Rejected:** round-robin from a stored cursor (a state file that drifts from what runs); refusing to start when
+    the cores run out (the quota already bounds each session, and sharing a core only shares its time).
+- **Decision (implementer):** a fractional N takes ceil(N) cores (2.5 gets 3) and keeps the quota of N. When ceil(N)
+  is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
+  cores.
+  - **Reason:** fewer cores than the quota would cap the session below N; a set of every core changes nothing.
+- **Decision (implementer):** helper containers, the key forwarder and the MCP gateway get no set.
+  - **Reason:** they run git, `df` or a small proxy, never a test runner sized by `nproc`, and a set would cost each
+    helper a `docker info` and a `docker ps`.
+- **Consequence:**
+  - Every container session and verify run costs one `docker info` and one `docker ps` at start (span
+    `plan.cpuset` for a session).
+  - Two sessions that start at once can pick the same cores: each reads the labels before the other's container
+    exists. They overlap, and their quotas still bound them.
+  - All emu instances on one engine count each other's sets, since they share its cores.
+  - Python's `os.cpu_count()`, Node's `os.cpus()` and psutil's `cpu_count()` (pytest-xdist's `-n auto` when psutil
+    is installed) ignore the set. The docs and the session guide point such tools at `EMU_CPUS`.
+  - The macOS VM route is unchanged: its VM has exactly the vCPUs of its cap.

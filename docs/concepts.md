@@ -182,7 +182,8 @@ The session container runs with:
 
 - a read-only root filesystem, `--cap-drop ALL`, `no-new-privileges`, uid 1000;
 - `/tmp` as a 1g tmpfs;
-- `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`.
+- `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
+- `--cpuset-cpus` with 3 of the Docker VM's cores, the ones the running sessions use least, so `nproc` reports 3.
 
 **Helper containers** (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest)
 have no network and the same hardening. They run with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and

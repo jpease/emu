@@ -71,6 +71,7 @@ const (
 	spanPlanSiblings    sys.SpanName = "plan.siblings"
 	spanPlanCredentials sys.SpanName = "plan.credentials"
 	spanPlanKeyImage    sys.SpanName = "plan.key-image"
+	spanPlanCPUSet      sys.SpanName = "plan.cpuset"
 	spanPlanMCP         sys.SpanName = "plan.mcp"
 	spanPlanHooks       sys.SpanName = "plan.hooks"
 	spanPlanPrecheck    sys.SpanName = "plan.precheck"
@@ -360,8 +361,8 @@ func startKeysOnNet(ctx context.Context, p containerPlan, h containerHost, s dri
 }
 
 // planHost reads what the plan needs from the host before anything is staged: the provider environment, the
-// sibling mounts, the host credentials and, when a forwarder will hold keys, its image. ctx is the trace parent of
-// each step.
+// sibling mounts, the host credentials, when a forwarder will hold keys, its image, and the cores the session is
+// pinned to. ctx is the trace parent of each step.
 func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, error) {
 	o := s.Opts
 	sctx, span := sys.StartSpan(ctx, spanPlanEnv)
@@ -392,7 +393,10 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 			return h, sys.Errorf("key forwarder image: %v", err)
 		}
 	}
-	return h, nil
+	sctx, span = sys.StartSpan(ctx, spanPlanCPUSet)
+	h.cpuset, err = cpusetFor(sctx, o.CPUs)
+	span.End(err)
+	return h, err
 }
 
 // planRun reads what the session's plan needs from the host and plans it; with held keys, it also stages the files

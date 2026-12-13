@@ -22,15 +22,16 @@ import (
 )
 
 // verifyArgs is the `docker run` of one verify job in image, named name, on network (createVerifyNet), with deadline
-// as its reap label. It is export's profile (hardenArgs) with a session's caps and the inputs a session gets from host
-// policy: its policy env, a dev session's registry settings for the Go module proxy (driver.VerifyRegistryEnv; the
-// network's only other member), its /dev/shm, and mounts (verifyMounts), the include copy and the siblings. Nothing
-// else of the host: no HOME or workspace volume, no provider keys, no web proxy. /work is an anonymous volume,
-// removed with the container; HOME is a tmpfs.
-func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, mounts []string) []string {
+// as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (hardenArgs) with a
+// session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
+// for the Go module proxy (driver.VerifyRegistryEnv; the network's only other member), its /dev/shm, and mounts
+// (verifyMounts), the include copy and the siblings. Nothing else of the host: no HOME or workspace volume, no
+// provider keys, no web proxy. /work is an anonymous volume, removed with the container; HOME is a tmpfs.
+func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpuset string, mounts []string) []string {
 	mem := job.Mem.Docker()
 	a := []string{"run", "--rm", "-i", "--init", "--name", name, "--network", network,
 		"--cpus", job.CPUs, "--memory", mem, "--memory-swap", mem, "--pids-limit", "2048", "--ulimit", "nofile=8192:8192"}
+	a = append(a, cpusetArgs(cpuset)...)
 	a = append(a, shmArgs(job.Shm)...)
 	a = append(a, hardenArgs()...)
 	a = append(a, "--mount", "type=volume,destination=/work", "--tmpfs", "/home/agent:size=1g,mode=1777,exec",
@@ -196,9 +197,13 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
+	cpuset, err := cpusetFor(ctx, job.CPUs)
+	if err != nil {
+		return job.NotRun(err.Error())
+	}
 	job.Starting("a container whose only network reaches emu's registry proxy")
 	start := time.Now()
-	run := dockercli.DockerContext(ctx, verifyArgs(job, name, image, network, deadline, mounts)...)
+	run := dockercli.DockerContext(ctx, verifyArgs(job, name, image, network, deadline, cpuset, mounts)...)
 	r := driver.RunVerify(job, image, "docker run", run, func() error { return dockercli.DockerQuiet(context.Background(), "stop", "-t", "5", name) })
 	if r.Executed() && (r.Exit != 0 || r.TimedOut) {
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
