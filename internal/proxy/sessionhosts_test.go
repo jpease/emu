@@ -117,7 +117,8 @@ func TestSessionHostsReconfigureNotRecreate(t *testing.T) {
 	}
 	dir := sessionsDirOf(proxyDir)
 	reconfigures := 0
-	reconfigure := func(context.Context) error { reconfigures++; return nil }
+	var reconfigureErr error // stays nil: every step here reconfigures successfully
+	reconfigure := func(context.Context) error { reconfigures++; return reconfigureErr }
 	apply := func(change func(sessionState) sessionState) {
 		t.Helper()
 		if err := applySessions(context.Background(), dir, change, reconfigure); err != nil {
