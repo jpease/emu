@@ -37,6 +37,7 @@ type Driver struct {
 	pfToken     string                                            // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
 	pfPoll      time.Duration                                     // the session's vm-pf check interval; zero is 5 s
 	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
+	verifyLimit time.Duration                                     // a verify command's time limit; zero is driver.VerifyTimeout
 	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
 	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems
 	getenv      func(key string) string                           // the proxy's host-port variables EnsureProxy set
@@ -426,12 +427,18 @@ func (d *Driver) queueTar(ctx context.Context, w wsDir, root repo.Path, paths []
 		return err
 	}
 	tmp := w.pending(name + ".tmp")
-	args := append([]string{"--no-xattrs", "-C", root.String(), "-cf", tmp, "--"}, repo.IncludeArgs(paths)...)
-	if err := d.fx.r.run(ctx, "/usr/bin/env", append([]string{"COPYFILE_DISABLE=1", "/usr/bin/tar"}, args...), cmdIO{}); err != nil {
+	if err := d.tarFiles(ctx, root.String(), repo.IncludeArgs(paths), tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, w.pending(name))
+}
+
+// tarFiles writes the tar of names, relative to dir, to file with the system's tar, without extended attributes or
+// AppleDouble files.
+func (d *Driver) tarFiles(ctx context.Context, dir string, names []string, file string) error {
+	args := append([]string{"--no-xattrs", "-C", dir, "-cf", file, "--"}, names...)
+	return d.fx.r.run(ctx, "/usr/bin/env", append([]string{"COPYFILE_DISABLE=1", "/usr/bin/tar"}, args...), cmdIO{})
 }
 
 // queueContext queues the refresh of the policy's context paths (#94) for the session's start: their tar and their
@@ -591,12 +598,6 @@ func lfsFromRepoTar(r io.Reader, oids []string, w io.Writer) error {
 		}
 	}
 	return tw.Close()
-}
-
-// Verify does not run the repo's verify command: emu starts no VM for it, and the command never runs
-// on the host.
-func (*Driver) Verify(_ context.Context, job importer.VerifyJob) importer.VerifyResult {
-	return job.NotRun("the macOS VM route does not run it (container route only)")
 }
 
 // copyCapped copies src to dst, stopping once more than limit bytes would be written; over reports that.

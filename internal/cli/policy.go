@@ -104,7 +104,7 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
-  verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (docker route)
+  verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   commit_hook = "just lint"            # git's pre-commit hook in the session (both routes); advice, not a gate
   commit_msg_hook = 'check-msg "$1"'   # git's commit-msg hook in the session; $1 is the message file
@@ -150,11 +150,12 @@ NAME; the repo's container sessions run it instead of the base image, and refuse
 publish ports (1-65535) are each published at the same port of the session's own loopback address; --publish adds
 to them.
 verify is one command line (no newline or control characters) that emu import runs with bash -c against a checkout of
-each imported branch, in a fresh container from the repo's session image with no
-network, no HOME or workspace of the session's and no provider keys, as the agent user, capped at the repo's cpus and
-mem, 2048 processes and 30 minutes. A failure, a timeout or a run that could not start flags the branch in the import
-summary and emu review; it never blocks the import. The container route only; the macOS VM route reports it as not
-run. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
+each imported branch, in a fresh container from the repo's session image whose only network reaches emu's read-only
+registry proxy, with no HOME or workspace of the session's and no provider keys, as the agent user, capped at the
+repo's cpus and mem, 2048 processes and 30 minutes. On the macOS VM route it runs in a throwaway clone of the newest
+golden, in a VM slot of its own (no free slot: not run, never waited for), reaching the registry proxy alone; its 30
+minutes start once the VM is up. A failure, a timeout or a run that could not start flags the branch in the import
+summary and emu review; it never blocks the import. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
 it on a clean clone of HEAD as feedback. Only import's run counts.
 verify_report (repo-only, needs verify) is FORMAT:PATH: the test report the verify command writes, PATH relative to
 the checkout and inside it. The one format is junit (JUnit XML); other formats can be added. With it, emu import

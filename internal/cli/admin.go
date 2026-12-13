@@ -131,17 +131,18 @@ Fetches the host's branch into refs/host/ in the repo's workspace. Refused while
                    verify result: state (passed, failed, timed_out or could_not_start), exit (the command's own
                    status, null when it did not run), duration_ms, the whole kept output, the base's result
 
-Runs the repo's policy verify command exactly as emu import does: a container from the repo's session image with no
-network, a writable copy of the commit, 2048 processes and a 30-minute limit. It gets what a session of the repo gets from
+Runs the repo's policy verify command exactly as emu import does: a container from the repo's session image whose only
+network reaches emu's registry proxy, a writable copy of the commit, 2048 processes and a 30-minute limit; on the macOS VM
+route a throwaway clone of the newest golden in a VM slot of its own, refused while both slots are in use. It gets what a session of the repo gets from
 the host's policy: include paths, the [repo.env] table, siblings, the base branch as origin/<base> and shm. Uncommitted
 changes are not in it.
 Prints the result and all the kept output (the last 8 KiB), and records it in $EMU_STATE/verify/<slug>.json as a
 manual run, which emu review shows for that commit and an import does not reuse. A run that flags the commit (the
-command failed or timed out, or it could not start: docker did not start the container, or a step of emu's own failed) exits
+command failed or timed out, or it could not start: docker or ssh did not start the run, or a step of emu's own failed) exits
 1, whatever the command's own exit status was: the result shows that status (exit in --json), so it cannot be taken for emu's
 own exit 1 (refused) or 2 (usage). It exits 0 when the result is not flagged. During a long run emu says on stderr once a
 minute that it is still running. Refused when the policy sets no verify key, Docker is not running or the image extension is not built; on the
-macOS VM route it is not run.
+macOS VM route when the route is not set up, both VM slots are in use, or the VM does not come up.
 
 It also shows the same command's result on the commit's base, for comparison only: a failing commit stays flagged
 whatever the base did. The base is the merge base with the host's HEAD for --branch, and with the policy base branch
@@ -287,9 +288,9 @@ key, Xcode and runtime exists. Takes a VM slot.
 
 List the golden images in vm_dir, oldest first: name, publication time (UTC), the digest of what provisioning put in
 them, and state; then the trial goldens (emu vm golden provision --trial). The newest golden is the one every session
-clones; an older one is deleted by the next provision. Then the scratch bundles of a provision or doctor
-(provision-PID.bundle, doctor-PID.bundle): one whose process is gone and whose lock is free is marked stray, and the
-next emu vm golden provision or emu vm doctor deletes it. Boots nothing.
+clones; an older one is deleted by the next provision. Then the scratch bundles of a provision, doctor or verify run
+(provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle): one whose process is gone and whose lock is free is marked
+stray, and the next emu reap, emu vm golden provision or emu vm doctor deletes it. Boots nothing.
 `
 	vmGoldenRmUsage = `usage: emu vm golden rm NAME
 

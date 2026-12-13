@@ -176,7 +176,7 @@ func TestManualVerifyHeadBase(t *testing.T) {
 // A branch the backend did not run has no base run either.
 func TestVerifyBaseSkippedWhenBranchNotRun(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)
-	f := &fakeVerifier{notRun: "the macOS VM route does not run it"}
+	f := &fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use"}
 	importWith(t, host, bundle, verification(t, f))
 	if len(f.jobs) != 1 {
 		t.Errorf("jobs = %+v", f.jobs)

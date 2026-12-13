@@ -191,14 +191,32 @@ throwaway clone. Below the floor, `emu-vm` stops the VM and provision deletes it
 
 ### Leftover scratch bundles
 
-A provision or `emu vm doctor` that is killed outright (`SIGKILL`, a reboot) leaves its scratch bundle behind:
-`vm_dir/provision-PID.bundle` or `vm_dir/doctor-PID.bundle`. A provision's bundle grows toward the size of a golden.
+A provision, `emu vm doctor` or verify run that is killed outright (`SIGKILL`, a reboot) leaves its scratch bundle
+behind: `vm_dir/provision-PID.bundle`, `vm_dir/doctor-PID.bundle` or `vm_dir/verify-PID.bundle`. A provision's bundle
+grows toward the size of a golden.
 
 - `emu vm golden ls` lists these bundles last. It marks one `stray` once the process named in the bundle's name is
   gone and its VM's lock is free.
 - `emu ls` names their paths among the VM route's other storage.
-- The next `emu vm golden provision` or `emu vm doctor` deletes every stray bundle before it starts. A bundle whose
-  process runs, or whose VM still holds its lock, stays.
+- `emu reap` deletes every stray bundle, and so do the next `emu vm golden provision` and `emu vm doctor` before they
+  start. A bundle whose process runs, or whose VM still holds its lock, stays.
+
+### Verify runs
+
+A repo's `verify` command runs on this route too (see
+[Verifying imported branches](reference.md#verifying-imported-branches)). `emu import` and `emu verify` boot a fresh
+clone of the newest golden for each run, `vm_dir/verify-PID.bundle`, run the command there as `agent`, and stop and
+delete the clone when it ends, however it ends.
+
+- The run takes a VM slot. With both slots in use it is not run and says so, naming the holders; `emu import` never
+  waits for one. It counts against `machine_cap` while it runs.
+- Its tunnel forwards only the guest's `127.0.0.1:3131`, to emu's registry proxy (see [Egress](#egress)).
+- The command has 30 minutes from its start. The boot before it has its own limit of 15 minutes.
+- The base commit's run boots its own clone, once per base commit; its result is cached as on the container route.
+- `xcodebuild` writes an `.xcresult` bundle, and `verify_report` reads JUnit only. Have the command convert it (see
+  [Comparing with the base's report](reference.md#comparing-with-the-bases-report)).
+- SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach. Vendor them, or keep
+  them in the checkout with `include`.
 
 ### Ports
 
@@ -208,7 +226,7 @@ The proxy listens on these local ports:
 - `127.0.0.1:3130`: the `keys` listener. The host key forwarder sends its traffic out through it
   (see [Customising the allowlist](reference.md#customising-the-allowlist)).
 - `127.0.0.1:3150`: emu's Go module proxy. A `dev` session's tunnel forwards the guest's `127.0.0.1:3131` to it, as
-  its `GOPROXY`.
+  its `GOPROXY`. A verify run's tunnel forwards that port and nothing else.
 
 If those ports clash with something on your Mac, set `EMU_PORT_BASE=N` in `emu`'s environment. It moves them all by
 N-3128.
@@ -221,7 +239,7 @@ N-3128.
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace) and below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions and verify runs alike. A third session is refused, naming both holders; `emu run --wait` queues it until either slot frees. A verify run is not run. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 The first three layers are described below.
@@ -282,12 +300,16 @@ Repo hosts are not supported on this route yet; a follow-up issue will cover it.
 A session that would get its repo's own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo))
 is refused when its session is planned, before the clone boots, naming the hosts and `emu run --force-linux` (D-182).
 
+A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
+guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct
+connection, host ssh, DNS and proxy port, and an answering registry proxy.
+
 When `emu vm golden provision`'s guest installs npm or pip packages, it gets the same kind of tunnel, opened once the
 guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shell session and to emu's registry proxy,
 through which its npm and pip reach npm and PyPI.
 
 The vm-pf anchor blocks every other packet from the VMs' subnet, the host's own services included. It is loaded only
-while an emu VM runs (sessions, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
+while an emu VM runs (sessions, verify runs, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
 
 The anchor does not see traffic between two guests, which crosses the bridge at layer 2. Each guest's own pf filter
 covers that:

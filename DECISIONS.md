@@ -26,21 +26,21 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159
@@ -1574,6 +1574,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#15):** `--network none` is replaced. The verify container runs on a network of its own whose only other
   member is emu's read-only registry proxy, with a dev session's registry settings, so dependencies no longer have to
   be in the image or vendored (D-181). The integration test is now `TestContainerVerifyReachesOnlyTheRegistryProxy`.
+- **Amended (#16):** the macOS VM driver no longer reports verify as not run. It runs the command in a throwaway clone
+  of the newest golden, in a VM slot of its own, with the registry proxy as its only network, and deletes the clone
+  after the run (D-186). It is not run only when no slot is free or the VM cannot start.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -5528,3 +5531,64 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** a tar beside the export bundle chosen by the workspace (the host would read whatever the session
     chose to send, and the container export has one output); the JSON document's schema gaining an `lfs` field (a
     public format change this issue does not need).
+
+### Verify runs on the macOS VM route in a throwaway clone of the golden (#16) {#D-186}
+
+- **Decision (owner):** on the macOS VM route, each verify run (an import's, `emu verify`'s and a base commit's) boots
+  a fresh clone of the newest golden, applies the branch as the container route does (the seed's history plus the
+  branch's thin bundle), runs the command as `agent` with only emu's read-only registry proxy reachable (D-181), returns
+  the result and deletes the clone. It replaces D-056's "the macOS VM driver reports it as not run".
+  - **The run.** The same `VerifyScript`, its `/work`, `/in` and `/seed` moved to `~/work`, `~/.emu/in` and
+    `~/.emu/seed` in the guest, over ssh as the agent. The include tar, the commit's Git LFS objects (D-185), the
+    siblings (installed root-owned through the admin's sudo, at a session's guest paths, `~/work/NAME` included) and
+    the seed go in first; `~/work` is made as the agent before the siblings, so a sibling there never leaves it
+    root-owned. The policy env and a dev session's registry
+    settings point at the guest's `127.0.0.1:3131`. Nothing of a workspace goes in or out: no `home.tar`, no store.
+  - **The egress.** The tunnel forwards the guest's `127.0.0.1:3131` to the registry proxy alone: no proxy listener,
+    key forwarder or MCP gateway. A self-check over the admin's login (the session's, with a CONNECT to the guest's
+    proxy port that must get no answer) and the `vm-pf` and tunnel watch run as for a session.
+  - **The classes.** `driver.RunVerifyClient` is the container route's code with the client as a function, so the
+    status channel, the report and the classes are the same. A runner's exit status counts as the client's, so
+    ssh's 255 before the start is `could_not_start`.
+- **Reason:** Swift and Xcode repos had no import-time check beyond gitleaks, so a branch could be landed before
+  anything had built it. A per-run clone keeps the container route's guarantees: nothing of the session's, nothing
+  left behind, and egress that only reaches the registries.
+- **Consequence:**
+  - A run holds a VM slot for its boot and command, and a branch whose base is not cached takes two runs in turn.
+  - SwiftPM, CocoaPods and Carthage fetch dependencies from git hosts, which the run can't reach: they must be
+    vendored or included.
+  - `fetch_errors` is not counted on this route (below).
+- **Decision (implementer):** with no free VM slot the run is not run, with the reason `no VM slot` naming the holders
+  and the `emu verify` command that runs it again. Import never waits and nothing is queued. `emu verify` has no
+  `--wait`, so it refuses the same way. The slot counts against `machine_cap` like a session's, through the slot holder
+  line (`<slug> verify, pid N`); a run does not check the cap itself, as `emu run` does not.
+  - **Reason:** an import must not stall behind a long session, and a not-run result is run again by the next import.
+    A queue would need state that outlives the import.
+  - **Rejected:** waiting for a slot (an import could block for hours); a persistent queue.
+- **Decision (implementer):** the command keeps the 30-minute `VerifyTimeout`, counted from its client's start, so
+  the clone and boot are not part of it. Everything before the command (clone, boot, identity check, tunnel,
+  self-check, inputs) has its own fixed limit of 15 minutes. At the limit emu ends the agent's processes in the guest,
+  as `docker stop` does in a container. emu-vm's own deadline is both limits plus the export grace.
+  - **Reason:** a boot costs minutes the container route does not pay, and a cold Xcode build may need all 30.
+    Two fixed limits keep the run bounded without a policy key.
+  - **Rejected:** a per-route `VerifyTimeout` (the command's budget would depend on boot time); a `verify_timeout`
+    policy key (D-056 turned it down until a repo needs it).
+- **Decision (implementer):** a failure before the command (route not set up, golden refused, VM not booting, failed
+  self-check, an input that can't be sent) is `not run`, with the reason and `emu vm doctor` to try, as the container
+  route's network and mount failures are. A run the floor, a lost confinement, an interrupt or a stopped VM ended is
+  `not run` too: its status is not the command's.
+  - **Reason:** none of those says anything about the branch, and a not-run result is run again.
+- **Decision (implementer):** the clone is a scratch bundle, `vm_dir/verify-PID.bundle`, not a workspace clone under
+  `vm_dir/sessions/`. `emu reap` now runs the scratch sweep, which deletes a scratch bundle whose process is gone and
+  whose lock is free (provision's and doctor's too).
+  - **Reason:** the scratch sweep already tells a live owner from a gone one by pid and lock. A clone under
+    `sessions/` would read as an unstarted session clone, which a concurrent `emu run` of the repo deletes.
+  - **Rejected:** a clone under `sessions/` (the race above, and `emu ls` would count a run as the repo's session).
+- **Decision (implementer):** `verify_report` stays JUnit only. A command on Xcode converts its `.xcresult` itself (a
+  repo script on `xcrun xcresulttool`, or `swift test --xunit-output`).
+  - **Reason:** the report is the command's own content either way, and a second parser of a format Apple changes
+    between Xcode releases is more host code reading untrusted data.
+  - **Rejected:** parsing `.xcresult` in emu.
+- **Decision (implementer):** `fetch_errors` is not counted on this route. The registry proxy logs the host as the
+  client of every VM's tunnel, so a run's 5xx answers can't be told from a session's.
+  - **Rejected:** counting every 5xx during the run (a session's failed fetches would count as the run's).

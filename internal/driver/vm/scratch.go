@@ -9,11 +9,12 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// scratchPattern matches images.scratch's output: provision-PID.bundle or doctor-PID.bundle.
-var scratchPattern = regexp.MustCompile(`^(?:provision|doctor)-([1-9][0-9]{0,8})\.bundle$`)
+// scratchPattern matches images.scratchOf's output: provision-PID.bundle, doctor-PID.bundle or verify-PID.bundle (a
+// verify run's clone, verify.go).
+var scratchPattern = regexp.MustCompile(`^(?:provision|doctor|verify)-([1-9][0-9]{0,8})\.bundle$`)
 
 // scratches lists the scratch bundles in vm_dir by name. Only the process that made one deletes it, so one left by a
-// provision or doctor that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.
+// provision, doctor or verify run that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.
 func (m images) scratches() ([]string, error) { return m.bundles(scratchPattern) }
 
 // scratchOwner is the pid in a scratch bundle's name.
@@ -50,7 +51,7 @@ func scratchStatus(m images, name string, alive func(pid int) (bool, error), hel
 	case on:
 		return false, fmt.Sprintf("pid %d is gone but its VM still runs", pid)
 	}
-	return true, fmt.Sprintf("stray: pid %d is gone; the next provision or doctor deletes it", pid)
+	return true, fmt.Sprintf("stray: pid %d is gone; the next emu reap, provision or doctor deletes it", pid)
 }
 
 // sweepScratch deletes the scratch bundles scratchStatus finds stray, saying what it did. A failure is reported, not

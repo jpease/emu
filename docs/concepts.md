@@ -453,7 +453,7 @@ emu runs some checks on imported commits, in three places. Some checks it does n
 **On the host, reading data only:** the risky-path assessment and the `gitleaks` secret scan. They execute nothing from
 the repo.
 
-**In a container, executing the repo's code:** the repo's `verify` policy key, for example
+**In a container or a throwaway VM, executing the repo's code:** the repo's `verify` policy key, for example
 `verify = "just check-repo"`. It is set in the host policy file and never read from the repo.
 
 - After the refs are written, `emu import` runs it with `bash -c` against a checkout of each branch tip.
@@ -468,10 +468,12 @@ the repo.
 A failure or timeout flags the branch in the import summary and in `emu review` (text and `--json`, with the exit
 status, duration and the last 8 KiB of output). It never blocks the import or changes which refs are written.
 
-The untrusted code runs only inside that container. Its result is only as good as the files it runs: a branch can change
+The untrusted code runs only inside that container or VM. Its result is only as good as the files it runs: a branch can change
 the scripts the command calls, which the import lists under "review before building".
 
-- It runs on the container route. On the macOS VM route the summary says it was not run.
+- On the macOS VM route it runs in a fresh clone of the golden, booted for the run and deleted after it, with the same
+  inputs and the registry proxy as its only network (D-186). It needs a free VM slot; without one the summary says
+  it was not run.
 - Dependencies come from the committed lockfile through the registry proxy: npm, PyPI, crates.io, Hex, Go modules and
   rustup toolchains. A git dependency, or anything else the proxy does not serve, must be in the image (an `image`
   extension) or vendored. A registry outage fails the run, and the report names the failed fetch.
@@ -700,7 +702,7 @@ host.
 - risky-path acceptance (D-054);
 - host-brokered GitHub context (D-055), implemented on the container and macOS VM routes;
 - checks on imported commits (D-056). The gitleaks scan at import is implemented, and so is the `verify` policy key on
-  the container route; see [From session to push](#from-session-to-push).
+  both routes (D-186 for the macOS VM route); see [From session to push](#from-session-to-push).
 - `omp` stays on the host and sessions run claude, codex and gemini (D-057). Owner config reaches a session through
   `home_seed`; see [Owner config in HOME](reference.md#owner-config-in-home) and
   [MCP servers in a session](reference.md#mcp-servers-in-a-session).

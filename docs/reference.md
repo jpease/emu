@@ -899,6 +899,8 @@ A watcher still listed after its session's container is gone is a bug; check `em
 - It removes any orphan key forwarder: an `emu.session` container whose session container is gone or has ended.
 - It removes a verify run's sibling stage (`$EMU_STATE/siblings/emu-verify-…`) whose container is gone, as a killed
   `emu verify` leaves. A stage under ten minutes old, or whose container exists, is kept.
+- On the macOS VM route it deletes a stray scratch bundle in `vm_dir` (`verify-PID.bundle`, `provision-PID.bundle`,
+  `doctor-PID.bundle`) once the process named in it is gone and its VM's lock is free.
 
 ## Implementation and environment
 
@@ -1340,9 +1342,9 @@ work, move the repo back, run `emu import`, then `emu rm`.
 A workspace whose session left its clone unexported shows as `unknown (a session left its clone unexported; emu import recovers it)`.
 
 `ls` lists volumes not named `emu-ws-<slug>` or `emu-home-<slug>` separately; remove them with `docker volume rm`. On
-the macOS VM route these entries are paths: stray session clones, scratch bundles from a provision or doctor, and other
-files in `vm_dir` or the workspace store. No emu command removes them, so delete the directory once no emu VM is
-running. `emu ls --json` lists both kinds in `other_volumes`.
+the macOS VM route these entries are paths: stray session clones, scratch bundles from a provision, doctor or verify
+run, and other files in `vm_dir` or the workspace store. `emu reap` deletes a scratch bundle once its process is gone;
+no emu command removes the others, so delete the directory once no emu VM is running. `emu ls --json` lists both kinds in `other_volumes`.
 
 ## Session record and quarantine
 
@@ -2581,7 +2583,7 @@ allow_public_tracker = true              # a --yolo or scheduled run may stage a
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
 image = "web-test"                       # sessions run emu-web-test:latest; repo only, container route
 publish = [3000]                         # like --publish, at every run; repo only
-verify = "just check-repo"               # emu import runs it on each imported branch, registry proxy only; repo only, docker route
+verify = "just check-repo"               # emu import runs it on each imported branch, registry proxy only; repo only, both routes
 verify_report = "junit:build/junit.xml"  # the test report verify writes; import flags only failures new against the base; repo only, needs verify
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
@@ -2652,7 +2654,7 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
   - Pin it to `container` and every command (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`) takes that route, so the repo's workspace never splits across routes.
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
-- `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
+- `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
@@ -3291,7 +3293,7 @@ verify = "just check-repo"
 
 An include path or sibling the host refuses (it is missing, or holds credentials) is a run that did not happen, with the reason. The command is a host-authored `bash -c` line, so a repo whose image holds its environment links it in the command itself: `verify = "ln -s /opt/venv .venv && just check"` (see the image extension notes).
 
-**Its network** (D-181). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy, no GitHub and no key forwarder on it.
+**Its network** (D-181; on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy, no GitHub and no key forwarder on it.
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
 - The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](#npm-pypi-and-cratesio) and [Go modules](#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. The repo's `[repo.env]` table overrides any of them.
@@ -3299,6 +3301,16 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 - The package managers' caches and a pinned toolchain land in HOME, the 1 GiB tmpfs, which counts against the run's memory. A repo whose toolchain and caches outgrow it keeps them in an image extension.
 - uv has no mirror setting (D-118): `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's own checkout, which is thrown away. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and its 8 concurrent downloads with the sessions.
+
+**Where it runs (macOS VM route)** (D-186). A repo on the macOS VM route runs the same command in a throwaway clone of the newest golden, booted for the run and deleted after it.
+
+- The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it when the run ends, whether the command passed, failed, timed out or could not start. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](apple.md#leftover-scratch-bundles)).
+- It takes one of the two VM slots and counts against `machine_cap` like a session. With both slots in use the run is not run, `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. `emu import` never waits for a slot.
+- The VM gets the repo's `mem` and `cpus`, as its sessions do, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume. The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, the same seed and bundle, the same Git LFS objects, and the same `include` paths, `[repo.env]`, `siblings` (at a session's guest paths, `~/work/NAME` beside the repo included) and `base`. There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
+- Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway. Before anything is sent in, a self-check over the guest admin's login confirms that: the guest's pf filter is loaded, direct internet, the host's ssh and DNS and the proxy port fail, and the registry proxy answers. `emu run`'s watch of `vm-pf` and of the tunnel runs too. A run whose confinement is lost is not run.
+- The 30-minute limit starts when the command's ssh starts. Cloning, booting, the identity check and sending the inputs in have a separate limit of 15 minutes; a VM that does not come up within it is not run, with the reason. At the time limit emu ends the agent's processes in the guest, as `docker stop` does in a container.
+- A run that fails because of emu, before the command (the golden missing, the VM not booting, a failed self-check), is `not run`, with the reason and `emu vm doctor` to try. A failure inside the script (bundle, fetch, checkout, include copy) is `could_not_start`, as in a container.
+- The registry proxy sees every VM's tunnel as the host, so a failed dependency fetch is not counted (`fetch_errors` stays 0).
 
 **How the branch gets there.**
 
@@ -3339,18 +3351,18 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 - Uncommitted changes are not in it.
 - It prints the result with all the kept output. It exits 1 when the result flags the commit (the command failed or timed out, or the run could not start), whatever the command's own status was. That status is in the output (`exit N`) and in `--json`. With `--json` it prints one document instead (see [Exit codes](#exit-codes)).
 - The result goes to the same `$EMU_STATE/verify/<slug>.json`, marked `"manual": true` (`emu review --json` shows `manual`; the text says `manual run`). It replaces the earlier result for that commit and leaves the other results. An import never reuses it.
-- With no `verify` key, Docker not running or the image extension not built, it stops with `error:` and `try:` lines. On the macOS VM route it prints `verify not run` with the reason and exits non-zero.
+- With no `verify` key, Docker not running or the image extension not built, it stops with `error:` and `try:` lines. On the macOS VM route it does the same when the route is not set up, both VM slots are in use or the VM does not come up: `verify not run: ...` and a `try:` line.
 
 **The base commit.** Next to each result that ran, emu shows the same command's result on the branch's base, so a failure that was already there is not mistaken for a regression: `base 3a06cefbe3dc: exit 1 too (3.2s; information only, the branch stays flagged)`.
 
 - This is information only unless the repo sets `verify_report` (see [Comparing with the base's report](#comparing-with-the-bases-report)). Without it, a branch that fails or times out stays flagged whatever the base did, and a base that fails never turns a failing branch into "not new".
 - The base of an imported branch (at import, in `emu review` and with `emu verify --branch`) is its merge base with the host's HEAD when the result was produced.
 - The base of `emu verify` on HEAD is HEAD's merge base with the repo's policy `base` branch (a host branch), or, with no `base` key, with `origin/HEAD`. With neither, or when HEAD is already in that branch, the base is "not run" with the reason. A branch with no common history with HEAD has no base either.
-- The base runs the same job as the branch (same image, caps, registry proxy only), fetched through the branch's ref, so its history is the same.
+- The base runs the same job as the branch (same image, caps, registry proxy only), fetched through the branch's ref, so its history is the same. On the macOS VM route it boots a clone of its own, so a branch with an uncached base takes two VMs in turn.
 - It runs once per base commit, command and image. The result is cached in `$EMU_STATE/verify/base/<slug>.json` (the latest 64 runs) and reused by later imports, `emu verify` and other branches on the same base. A changed `verify` command or `image` key runs it again; a rebuilt image does not. A base that did not run, or whose dependency fetches failed, is not cached.
 - The text reports show the base's exit status and duration. `emu review --json` carries its output too (`verify.base`).
 
-**When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, with Docker not running or the image not built (`emu build refresh`, `emu build NAME`), or with a workspace on the macOS VM route. The import asks the backend it exported from, and the VM driver reports the command as not run.
+**When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with Docker not running or the image not built (`emu build refresh`, `emu build NAME`). On the macOS VM route it happens when the route is not set up, both VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
 
 **Comparing with the base's failures** (D-148): see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
 
@@ -3359,7 +3371,8 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 - The container reaches only the registry proxy and has a fresh HOME with nothing of the session's. What the proxy does not serve must be in the image (an image extension) or vendored: git dependencies (mix `github:` and `git:` deps, Cargo git sources, npm git URLs), Go modules `proxy.golang.org` lacks (`GOPROXY`'s `direct` needs GitHub), private registries and private Hex organizations, and any other download (a Playwright browser, a build script's fetch).
 - A registry outage fails the run (named as above). Branch code can encode data in the package names it asks for, which reach the upstream registries; a `dev` session can do the same, and the run holds nothing a session of the repo does not.
 - The command runs agent-written files: a branch can change the scripts it calls. The import lists such changes under `REVIEW BEFORE BUILDING`.
-- A docker failure to start the container (exit 125) shows as `could not start`, with the client's message in the output.
+- A docker failure to start the container (exit 125) shows as `could not start`, with the client's message in the output. On the macOS VM route an ssh that cannot reach the guest (exit 255) before the command starts does the same.
+- On the macOS VM route SwiftPM, CocoaPods and Carthage fetch their dependencies from git hosts, which the run can't reach. A package with dependencies must vendor them or keep them in the checkout through `include`. A cold Xcode build counts against the 30 minutes; the boot does not.
 - The integration test `TestContainerVerifyReachesOnlyTheRegistryProxy` (`go test -tags integration ./internal/driver/docker`) covers the run's network (the registry proxy answers; a direct connection, the egress proxy, GitHub and DNS for an outside name do not) and the flag.
 
 **In the session** (D-145). When the repo sets `verify`, the session has `$EMU_CONTEXT/emu-verify` (`/emu-context/emu-verify`, or `/private/var/emu-context/emu-verify` on the macOS VM route), read-only and executable. Run it inside the repo's work tree.
@@ -3383,6 +3396,7 @@ verify_report = "junit:build/junit.xml"
 ```
 
 - **The key** is `FORMAT:PATH`: the test report the command writes. PATH is relative to the checkout's root (`/work/repo`) and names a file inside the checkout (no `..`, not absolute). `junit` is the only format. Only this configured format is parsed, never anything else the command prints.
+- **Xcode's results.** `xcodebuild test` writes an `.xcresult` bundle, which emu does not parse. The command converts it to JUnit itself, for example with a repo script built on `xcrun xcresulttool`: `verify = "xcodebuild test -scheme App -resultBundlePath build/r.xcresult; s=$?; scripts/xcresult-junit build/r.xcresult > build/junit.xml; exit $s"`. `swift test --xunit-output build/junit.xml` writes a JUnit-style file directly. Keep the command's own exit status, as here, so the conversion can't turn a failure into a pass.
 - **Getting the file out.** The container's stdout is the status channel (see Classes above).
   - With a report named, `VerifyScript` runs the command as a child with the channel closed, instead of `exec`ing it.
   - After the command exits, the script writes a marker line and the first 4 MiB + 1 byte of the file to the channel, when it is a regular file (not a symlink).

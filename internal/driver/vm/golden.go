@@ -37,8 +37,11 @@ func (m images) partial() string           { return filepath.Join(m.dir, partial
 func (m images) golden(name string) string { return filepath.Join(m.dir, name) }
 
 // scratch is a clone this process boots and deletes (provisioning, doctor), named so no two runs collide.
-func (m images) scratch(what string) string {
-	return filepath.Join(m.dir, fmt.Sprintf("%s-%d.bundle", what, os.Getpid()))
+func (m images) scratch(what string) string { return m.scratchOf(what, os.Getpid()) }
+
+// scratchOf is the scratch bundle what-PID.bundle of the process pid (a verify run's, verify.go).
+func (m images) scratchOf(what string, pid int) string {
+	return filepath.Join(m.dir, fmt.Sprintf("%s-%d.bundle", what, pid))
 }
 
 // goldenName names a golden by its publication time (UTC) and the digest of its inputs.
@@ -120,7 +123,7 @@ func withDigest(goldens []string, digest string) string {
 }
 
 // listGoldens writes `emu vm golden ls`: each golden in m, oldest first, then the trial goldens, then the scratch
-// bundles a provision or doctor made, with its publication (scratch: start) time and age, the guest's macOS, the
+// bundles a provision, doctor or verify run made, with its publication (scratch: start) time and age, the guest's macOS, the
 // digest of its inputs and its state. The newest golden is the one sessions clone; held reports a bundle's emu-vm lock
 // (lockHeld) and alive whether a pid runs (pidAlive).
 func listGoldens(w io.Writer, m images, now time.Time, held func(bundle string) (bool, error), alive func(pid int) (bool, error)) error {

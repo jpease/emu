@@ -107,7 +107,7 @@ func TestImportBundleVerify(t *testing.T) {
 		{"timed out", "VERIFY TIMED OUT after 3s", "timed_out", &fakeVerifier{exit: 137, timedOut: true}},
 		{"command not found", "     hint: exit 127 usually means a program the command calls is missing or not executable; `emu verify` runs it again to check\n", "failed", &fakeVerifier{exit: 127}},
 		{"could not start", "VERIFY COULD NOT START (`just check-repo` on ", "could_not_start", &fakeVerifier{exit: 125, notStarted: true}},
-		{"other route", "verify not run: the macOS VM route does not run it", "not_run", &fakeVerifier{notRun: "the macOS VM route does not run it (container route only)"}},
+		{"no VM slot", "verify not run: no VM slot", "not_run", &fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use (a session, pid 1; b session, pid 2)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, _, bundle, sha := agentWork(t)
@@ -192,7 +192,7 @@ func TestImportBundleVerifyAnnouncesOnlyARun(t *testing.T) {
 	for _, tc := range []struct {
 		f   *fakeVerifier
 		ran bool
-	}{{&fakeVerifier{}, true}, {&fakeVerifier{notRun: "the macOS VM route does not run it"}, false}} {
+	}{{&fakeVerifier{}, true}, {&fakeVerifier{notRun: "no VM slot: both macOS VM slots are in use"}, false}} {
 		host, _, bundle, sha := agentWork(t)
 		var out string
 		log := captureStderr(t, func() { out = importWith(t, host, bundle, verification(t, tc.f)) })

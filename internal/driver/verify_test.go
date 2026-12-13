@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,12 @@ func verifyJob() importer.VerifyJob {
 	return importer.VerifyJob{Repo: "/host/repo", Slug: repo.SlugFor("/host/repo"), Ref: "refs/agent/s/feat", Branch: "feat",
 		Commit: strings.Repeat("c", 40), Command: "just check-repo", Image: "web-test", CPUs: "2", Mem: sys.Mem(4 * sys.GiB)}
 }
+
+// testExit is an exit status that is not an *exec.ExitError, as a backend's own runner reports one (the VM route's).
+type testExit int
+
+func (e testExit) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e testExit) ExitCode() int { return int(e) }
 
 func TestVerifyScriptChecksOutTheCommit(t *testing.T) {
 	if !strings.Contains(VerifyScript, `git checkout -q -B "$branch" "$commit"`) || !strings.Contains(VerifyScript, `exec bash -c "$4"`) {
@@ -79,6 +86,7 @@ func TestVerifyOutcome(t *testing.T) {
 		{"stopped before the start", exit("3"), false, true, func(r importer.VerifyResult) bool {
 			return r.NotStarted && r.Flags() && strings.Contains(r.Reason, "time limit")
 		}},
+		{"an exit status that is not an exec.ExitError", testExit(255), false, false, func(r importer.VerifyResult) bool { return r.NotStarted && r.Exit == 255 && r.Flags() }},
 		{"client missing", errors.New("exec: docker: not found"), false, false, func(r importer.VerifyResult) bool {
 			return r.NotStarted && r.Exit == -1 && strings.Contains(r.Reason, "docker run failed") && r.Flags()
 		}},
