@@ -174,7 +174,7 @@ func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
 	check := `echo "allowed=$(curl -sS -m 20 -o /dev/null -w "%{http_code}" https://example.com 2>/dev/null)"; ` +
 		`if curl -sS -m 10 -o /dev/null https://github.com 2>/dev/null; then echo github=open; else echo github=none; fi; ` +
 		`if curl -sS -m 5 --noproxy "*" -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
-		`echo "registry=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/sumdb/sum.golang.org/supported" 2>/dev/null)"`
+		`echo "registry=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/sumdb/sum.golang.org/supported" 2>/dev/null)"; exit 3` // a failed run prints its output
 	cfg := t.TempDir()
 	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\nverify_allow = [\"example.com\"]\n", repo, check)
 	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
@@ -186,7 +186,7 @@ func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
 	if imp.rc != 0 {
 		t.Fatalf("import failed (%d)\n%s", imp.rc, imp.out)
 	}
-	for _, want := range []string{"verify: passed", "also reaching example.com", "| allowed=200", "| github=none", "| net=none", "| registry=200"} {
+	for _, want := range []string{"VERIFY FAILED", "exit 3", "also reaching example.com", "| allowed=200", "| github=none", "| net=none", "| registry=200"} {
 		if !strings.Contains(imp.out, want) {
 			t.Errorf("import summary lacks %q\n%s", want, imp.out)
 		}
