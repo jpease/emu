@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -6245,3 +6245,29 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task restart` verb (a new verb for what `start` of the same name already means to a
   caller); retrying inside the runner (it would hide a failure that is not transient, such as a refused policy);
   marking every `ended` task retryable (a session that ran may have left work).
+
+### A task start refused by the repo's old workspace record names emu rm of that workspace (#72) {#D-250}
+
+- **Decision:** `workspace.OpenTask` keeps refusing a new task while the repo's own workspace record names another
+  repository (other root commits, D-094), but with a refusal of its own (`wsRecord.refuseOtherRepo`). It says the task
+  was not started, that the old workspace was seeded from another repository (a new clone at the path, or history
+  rewritten since) and that its record blocks every task of the repo, and its `try:` is `emu rm <repo slug>`, which
+  removes that workspace and its tasks. Admit's refusal (`repo.CheckIdentity`), which `emu run`, `import` and `sync`
+  still give, is unchanged. OpenTask now reads the record once for the quarantine mark and the identity, and the
+  root commits once.
+- **Reason:** the start gave Admit's message, which names `emu run --fresh`. That re-clones the repo's own workspace
+  in an attended session, which a host agent starting a task neither runs nor asked for, and the message did not
+  say why a task with a workspace of its own was refused.
+- **Consequence:**
+  - A rewritten history blocks every new task until the owner removes the old workspace. `emu rm` asks first, needs
+    `--force` for the old workspace's unimported commits and still refuses an old task's unimported work (D-156), which
+    `emu import --task` cannot bring back while that task's record names the old root commits;
+    `emu rm --force <task workspace>` discards one.
+  - `emu run --fresh` also takes the record over and so unblocks task starts, but the refusal does not name it.
+  - A used task name is still returned as it stands before the identity is compared, as before.
+- **Rejected:**
+  - Checking only the task's own workspace identity: the repo's tasks are keyed under its slug, and `emu rm` and
+    `emu quarantine` of that slug cover them, so the old repository's tasks and the new one's would mix under one
+    slug and one removal.
+  - A one-step archive (`emu rm --archive DIR`) that saves the old workspace's commits before removing it: an export
+    path to a host directory on both routes, larger than this fix; left for a separate issue.

@@ -477,6 +477,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     It takes a slot as a new start does (refused on a full machine, queued with `--wait`); `--base` with another
     branch is refused. A cancelled task, and one whose session ran, still need another name.
   - NAME is 1 to 32 lowercase letters, digits and single hyphens.
+  - If the repo's own workspace was seeded from a different repository (a new clone at the path, or history rewritten
+    since; see [Workspace identity](#workspace-identity)), a new task is refused, though it would get a workspace of
+    its own: that workspace's record blocks every task of the repo. The refusal names `emu rm <slug>` of the old
+    workspace, which removes it and its tasks; start the task again after it.
 - **Tool and model:** the repo-only policy key `task_tools` lists the tools a task may run and, for each, its allowed
   models. The owner writes it; nothing a session writes reaches it.
   - Form: `[repo."/abs/path".task_tools]` with `claude = ["opus", "sonnet"]` and `codex = ["gpt-5.2"]`, and
@@ -1484,7 +1488,9 @@ collision. The message is:
 
 `workspace <slug> was seeded from <repo>; this is a different repository (emu rm <slug> deletes the old workspace, emu run --fresh re-clones)`
 
-`emu rm <slug>` still works, and so does `--fresh`, which clones again. When the host record names another repository
+`emu rm <slug>` still works, and so does `--fresh`, which clones again. `emu task start` is refused too, with its own
+message: the old record blocks every task of the repo, and the step that unblocks it is `emu rm <slug>`, which also
+removes the repo's tasks (D-250). When the host record names another repository
 than the one at the path, `--fresh` also discards that workspace's HOME, as `emu clean --home` does: its logins, tool
 settings and caches belong to the other repository. The question it asks before deleting anything says so. Only once
 the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed

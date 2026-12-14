@@ -152,6 +152,66 @@ func TestOpenTaskRefusals(t *testing.T) {
 	}
 }
 
+// A repo whose history was rewritten after its own workspace was seeded has other root commits, so that workspace's
+// record names another repository. It blocks a new task, though the task would have a workspace of its own: the
+// refusal says the old record blocks every task and names emu rm of that workspace, not emu run --fresh. A task of
+// a used name is still returned as it stands. Once emu rm has removed the old workspace and its tasks, the start
+// goes ahead and the new task's workspace belongs to the rewritten repo.
+func TestOpenTaskAfterRewrittenHistoryNamesTheStepThatUnblocksIt(t *testing.T) {
+	c := taskConfig(t)
+	root := initRepo(t, t.TempDir()+"/app", "init")
+	parent, _ := repo.SlugOf(root)
+	if err := Admit(context.Background(), c, parent, root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := mustOpen(t, c, root, "old")
+	before := git(t, root.String(), "rev-list", "--max-parents=0", "HEAD")
+	git(t, root.String(), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--amend", "--allow-empty", "-m", "init, rewritten")
+	if after := git(t, root.String(), "rev-list", "--max-parents=0", "HEAD"); after == before {
+		t.Fatal("the rewrite kept the root commit")
+	}
+
+	_, _, err := OpenTask(c, root, mustTaskName(t, "new"), nil)
+	var r sys.Refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("a task of the rewritten repo: %v; want a refusal", err)
+	}
+	for _, want := range []string{"task new was not started", "workspace " + parent.String() + " was seeded from " + root.String(),
+		"blocks every task of the repo", "emu rm " + parent.String() + " deletes that workspace and its tasks"} {
+		if !strings.Contains(r.What, want) {
+			t.Errorf("refusal %q lacks %q", r.What, want)
+		}
+	}
+	if strings.Contains(r.What, "--fresh") || r.Try != "emu rm "+parent.String() {
+		t.Errorf("refusal %q, try %q; want the try emu rm %s and no --fresh", r.What, r.Try, parent)
+	}
+	if _, ok := FindTask(c, parent, mustTaskName(t, "new")); ok {
+		t.Error("a refused open recorded a task")
+	}
+	if tk, made := mustOpen(t, c, root, "old"); made || tk.Slug != old.Slug {
+		t.Errorf("a used name after the rewrite: %+v, made %v; want the task as it stands", tk, made)
+	}
+
+	// emu rm of the old workspace: its tasks go, then its records.
+	plan, err := PlanTaskRemoval(c, parent, newFakeBackends())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rm := range plan.Remove() {
+		if rm.Err != nil {
+			t.Fatal(rm.Err)
+		}
+	}
+	DropRecords(c, parent)
+	tk, made := mustOpen(t, c, root, "new")
+	if !made {
+		t.Fatal("the start after emu rm returned an old task")
+	}
+	if err := Admit(context.Background(), c, tk.Slug, root, false, false); err != nil {
+		t.Errorf("the new task's workspace is refused for the rewritten repo: %v", err)
+	}
+}
+
 // snapshot is every path under dir, .git included, with its size, mode and modification time.
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()

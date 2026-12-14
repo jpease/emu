@@ -338,8 +338,8 @@ func lockFile(path string, wait bool) (*os.File, error) {
 // and base is not looked at. A new task gets a new workspace slug, so a new clone, a new empty HOME and a new ref
 // namespace, even when an earlier task of that name was removed; it is seeded from base (nil: the branch HEAD is on),
 // which must be a branch of the host repo, by the first session as emu run --branch seeds. OpenTask writes the task's
-// records under $EMU_STATE and nothing in the host repo. A quarantined repo opens no task, and a repo whose record
-// names another repository at root is refused as Admit refuses it.
+// records under $EMU_STATE and nothing in the host repo. A quarantined repo opens no task, and neither does a repo
+// whose own workspace's record names another repository at root (refuseOtherRepo).
 func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.BranchName) (t Task, made bool, err error) {
 	parent, err := repo.SlugOf(root)
 	if err != nil {
@@ -350,18 +350,21 @@ func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.B
 		return Task{}, false, err
 	}
 	defer l.release()
-	if err := RefuseQuarantined(c, parent); err != nil {
+	prev, have := LoadRecords(c)[parent]
+	if err := prev.refuseQuarantined(parent); err != nil {
 		return Task{}, false, err
 	}
 	if t, ok := FindTask(c, parent, name); ok {
 		return t, false, nil
 	}
-	if err := CheckRecorded(c, parent, root); err != nil {
-		return Task{}, false, err
-	}
 	roots, err := repo.RootCommits(context.Background(), root.String())
 	if err != nil {
 		return Task{}, false, err
+	}
+	if have {
+		if err := prev.refuseOtherRepo(parent, name, roots); err != nil {
+			return Task{}, false, err
+		}
 	}
 	src, err := repo.ResolveSeedSource(context.Background(), root.String(), base)
 	if err != nil {
@@ -386,6 +389,21 @@ func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.B
 		return Task{}, false, err
 	}
 	return t, true, nil
+}
+
+// refuseOtherRepo refuses to open task name when r, the record of the repo's own workspace parent, names another
+// repository than the one whose root commits are roots: a new clone at the path, or the same repo with its history
+// rewritten since that workspace was seeded. The task would get a workspace of its own, but the repo's tasks are
+// keyed under parent, and emu rm and emu quarantine of parent cover them, so the old repository's record goes first.
+// The refusal says so and names emu rm of that workspace, the step that unblocks the start; emu run --fresh, which
+// Admit's refusal names, starts a session in the repo's own workspace that a task start does not ask for (D-250).
+func (r wsRecord) refuseOtherRepo(parent repo.Slug, name repo.TaskName, roots string) error {
+	if _, err := repo.CheckIdentity(parent, r.Repo, r.Roots, roots); err == nil {
+		return nil
+	}
+	return sys.Refuse(fmt.Sprintf("task %s was not started: the repo's own workspace %s was seeded from %s, a different repository "+
+		"(a new clone at the path, or history rewritten since), and its record blocks every task of the repo; emu rm %s deletes "+
+		"that workspace and its tasks, then start the task again", name, parent, r.Repo, parent), "emu rm "+parent.String())
 }
 
 // newTaskSlug draws a task workspace slug that nothing on the host has used: no record, no outbox, reviewed or HOME

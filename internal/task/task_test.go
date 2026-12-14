@@ -375,6 +375,35 @@ func TestStartRefusesAFullMachine(t *testing.T) {
 	}
 }
 
+// emu task start in a repo whose history was rewritten after its own workspace was seeded is refused before a runner
+// starts, and the refusal's try is the step that unblocks it: emu rm of that old workspace, not emu run --fresh.
+func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
+	f := newFixture(t, 1)
+	root := repo.Path{Root: f.root}
+	parent, _ := repo.SlugOf(root)
+	if err := workspace.Admit(context.Background(), f.c, parent, root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.root, "commit", "-q", "--amend", "--allow-empty", "-m", "init, rewritten")
+	h := testHost(f.c)
+	spawned := false
+	h.Spawn = func(sys.Detached) (int, error) { spawned = true; return 0, errors.New("unexpected") }
+	err := Start(h, StartOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "fix the login"})
+	var r sys.Refusal
+	if !errors.As(err, &r) || r.Try != "emu rm "+parent.String() || !strings.Contains(r.What, "blocks every task of the repo") ||
+		strings.Contains(r.What, "--fresh") {
+		t.Fatalf("start after a rewrite: %v; want a refusal whose try is emu rm %s", err, parent)
+	}
+	if spawned || f.hasTask(t, "fix-login") {
+		t.Fatal("a refused start started or opened something")
+	}
+	if slot, err := machinecap.Take(f.c.HostStateDir, 1, "next", nil); err != nil {
+		t.Errorf("the refused start kept its slot: %v", err)
+	} else {
+		slot.Release()
+	}
+}
+
 // Through start a caller gets neither another repo's workspace nor a flag: the name opens a task of the repo start
 // resolved, the runner it spawns is told only the task, its repo and the prompt, and a prompt that is a flag or
 // holds a secret starts nothing.
