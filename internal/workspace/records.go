@@ -279,6 +279,12 @@ func ReviewedRecordPath(c *config.Config, s repo.Slug) string {
 	return filepath.Join(c.StateDir, "reviewed", s.String()+".json")
 }
 
+// PublishedRecordPath is where emu land --push records, per imported branch of slug, the commit it pushed and where
+// (importer's published record): the branch state published comes from it (D-194).
+func PublishedRecordPath(c *config.Config, s repo.Slug) string {
+	return filepath.Join(c.StateDir, "published", s.String()+".json")
+}
+
 // LandedCachePath is the host's cache of the landed check of slug's imported branch tips (D-158).
 func LandedCachePath(c *config.Config, s repo.Slug) string {
 	if c.StateDir == "" {
@@ -313,8 +319,8 @@ func HomeManifestPath(c *config.Config, s repo.Slug) string {
 // outbox's filed record (drafts lived in the HOME that went with the workspace, so the record guards nothing and
 // could refuse a new, identical draft), the reviewed-commit record, the HOME manifest, the review analysis cache and
 // the landed and conflict caches (derived data: the next review or check makes them again), and the MCP queue and filed record (as for drafts). The verify
-// record and the MCP audit log stay: the one describes refs/agent/<slug>/* that survive rm, the other is kept for its
-// retention. For a task workspace it deletes the task's record too, which frees
+// record, the published record and the MCP audit log stay: the first two describe refs/agent/<slug>/* that survive rm,
+// the other is kept for its retention. For a task workspace it deletes the task's record too, which frees
 // the name, and keeps the reviewed-commit record while a commit in it is not landed (D-131): the task's refs survive,
 // and the review is what a landing of them shows. A missing file is fine; any other failure warns.
 func DropRecords(c *config.Config, s repo.Slug) {

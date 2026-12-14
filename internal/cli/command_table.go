@@ -116,12 +116,13 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	},
 	{
-		name: "land", summary: "bring reviewed commits into the checked-out branch after the owner's confirmation", usage: importer.LandUsage,
+		name: "land", summary: "bring reviewed commits into the checked-out branch, or push one, after the owner's confirmation", usage: importer.LandUsage,
 		parse: parseLandCommand, operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--branch", text("NAME"), "an imported branch whose reviewed tip lands; repeat it to land a series behind one confirmation"},
 			{"--task", text("NAME"), "the --branch after it is one of the repo's task NAME instead of the repo's own"},
 			{"--apply", valueHint{}, "stage the commit's changes for you to commit instead of merging it"},
+			{"--push", valueHint{}, "push the commit to a branch emu names on the policy's push_remote instead of landing it"},
 			{"--abort", valueHint{}, "undo a landing that was interrupted"},
 			{"--json", valueHint{}, "print what landed as one JSON object instead of text"},
 		},

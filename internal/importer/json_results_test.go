@@ -217,7 +217,7 @@ func TestLandDoc(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
 		var out bytes.Buffer
-		doc, err := LandTo(&out, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID}, f.journal, noCheck, func(LandJournal) {})
+		doc, err := LandTo(&out, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, f.journal, noCheck, func(LandJournal) {})
 		if err != nil || out.Len() == 0 {
 			t.Fatalf("err %v, text %q (the text goes to the writer given)", err, out.String())
 		}
@@ -236,7 +236,7 @@ func TestLandDoc(t *testing.T) {
 	t.Run("apply", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, true)
-		doc, err := LandTo(&bytes.Buffer{}, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedPassword}, f.journal, noCheck, func(LandJournal) {})
+		doc, err := LandTo(&bytes.Buffer{}, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedPassword, Target: TargetLocal}, f.journal, noCheck, func(LandJournal) {})
 		if err != nil || len(doc.Landed) != 1 || doc.Landed[0].Mode != workspace.LandApply || doc.Landed[0].Result != nil {
 			t.Fatalf("doc = %+v, err %v", doc, err)
 		}
@@ -247,7 +247,7 @@ func TestLandDoc(t *testing.T) {
 		gitT(t, s.agent, "checkout", "-q", "b")
 		writeFile(t, s.agent, "later.txt")
 		s.agentCommit(t, "b")
-		doc, err := LandTo(&bytes.Buffer{}, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID}, s.journal, noCheck, func(LandJournal) {})
+		doc, err := LandTo(&bytes.Buffer{}, p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, s.journal, noCheck, func(LandJournal) {})
 		if err == nil {
 			t.Fatal("the series did not stop")
 		}

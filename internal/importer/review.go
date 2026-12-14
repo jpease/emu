@@ -123,7 +123,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 	cur := currentBranch(repo)
 	rec := loadReviewed(v.Reviewed)
 	sc := taskScope(o.Task)
-	sc.landed = loadLanded(v.Landed)
+	sc.records(v)
 	heads = withStatus(repo, heads, rec, sc)
 	if o.Branch == nil {
 		if o.JSON {

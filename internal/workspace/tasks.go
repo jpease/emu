@@ -402,7 +402,7 @@ func newTaskSlug(c *config.Config, root repo.Path, parent repo.Slug, name repo.T
 
 // slugUsed reports whether the host keeps any record for slug.
 func slugUsed(c *config.Config, slug repo.Slug) bool {
-	for _, p := range []string{recordPath(c, slug), OutboxRecordPath(c, slug), ReviewedRecordPath(c, slug), HomeManifestPath(c, slug)} {
+	for _, p := range []string{recordPath(c, slug), OutboxRecordPath(c, slug), ReviewedRecordPath(c, slug), PublishedRecordPath(c, slug), HomeManifestPath(c, slug)} {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			return true
 		}

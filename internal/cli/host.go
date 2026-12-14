@@ -37,8 +37,10 @@ The tools are task_start, task_status, task_result, task_list, task_send,
 task_cancel, task_review and task_land_request. Every task they touch is the repo's: no tool takes a repo, a path, a
 network profile or a flag, and an argument a tool does not name is refused. A start runs as 'emu task start' does
 (the repo's policy tool and caps, --net llm unless the owner's task_net says dev). task_review does not mark a branch
-reviewed. task_land_request lands nothing: it records the request, prints it here and returns 'emu land --task NAME
---branch B REPO', which the owner runs and confirms. Text the session wrote is returned only inside objects marked
+reviewed. task_land_request lands and pushes nothing: it records the request, prints it here and returns 'emu land
+--task NAME --branch B REPO', which the owner runs and confirms, and, when the repo's policy sets push_remote and
+push_repo, 'emu land --push --task NAME --branch B REPO' beside it. emu host serve never pushes. Text the session
+wrote is returned only inside objects marked
 "untrusted": true. Every call, a refused one too, is written to the session record (emu log REPO: "call ... via
 control"), and one line per call is printed here.
 

@@ -25,7 +25,7 @@ final class ConfirmationTests: XCTestCase {
     /// doc is a document emu would send for one landing, with fields replaced as the test needs.
     func doc(_ edit: (inout [String: Any]) -> Void = { _ in }) -> Data {
         var d: [String: Any] = [
-            "format": "emu-land-confirm/2", "repo": "/src/app", "into": "main", "head": head, "tree": tree, "mode": "merge",
+            "format": "emu-land-confirm/3", "repo": "/src/app", "target": "local", "into": "main", "head": head, "tree": tree, "mode": "merge",
             "landings": [landing(sha, tree)], "untrusted": ["diff_stat": " AGENTS.md | 1 +\n"],
         ]
         edit(&d)
@@ -138,8 +138,9 @@ final class ConfirmationTests: XCTestCase {
         XCTAssertTrue(shown.summary.contains("  Verify: NOT RUN\n"))
         XCTAssertTrue(shown.untrusted.contains("== Verify: NOT RUN\nno verify command\n"))
         XCTAssertFalse(shown.untrusted.contains("===="), "a single landing has no series sections")
-        XCTAssertTrue(shown.summary.hasPrefix("Land commit \(sha)\ninto branch main of /src/app\n"))
-        XCTAssertEqual(shown.reason, "land commit aaaaaaaaaaaa (merge)")
+        XCTAssertTrue(shown.summary.hasPrefix(
+            "Diff not read: nobody ran emu review --branch on this commit at a terminal.\n\nLand commit \(sha)\ninto branch main of /src/app\n"))
+        XCTAssertEqual(shown.reason, "land unread commit aaaaaaaaaaaa (merge)")
         XCTAssertTrue(shown.summary.contains("Its diff has NOT been shown at a terminal"))
     }
 
@@ -160,8 +161,8 @@ final class ConfirmationTests: XCTestCase {
 
     func testAnswer() throws {
         let r = try parseRequest(doc())
-        XCTAssertEqual(answer(r, method: .touchID), "{\"commits\":[\"\(sha)\"],\"method\":\"touch_id\"}")
-        XCTAssertEqual(answer(r, method: .password), "{\"commits\":[\"\(sha)\"],\"method\":\"password\"}")
+        XCTAssertEqual(answer(r, method: .touchID), "{\"commits\":[\"\(sha)\"],\"method\":\"touch_id\",\"target\":\"local\"}")
+        XCTAssertEqual(answer(r, method: .password), "{\"commits\":[\"\(sha)\"],\"method\":\"password\",\"target\":\"local\"}")
     }
 
     func testApplyAndTask() throws {
@@ -170,6 +171,7 @@ final class ConfirmationTests: XCTestCase {
             self.first(&d) { $0["task"] = "fix-login"; $0["reviewed"] = true }
         }))
         XCTAssertTrue(shown.summary.contains("Its diff was shown at a terminal by emu review --branch.\n"))
+        XCTAssertFalse(shown.summary.contains("Diff not read"))
         XCTAssertTrue(shown.summary.contains(", from task fix-login"))
         XCTAssertTrue(shown.summary.contains("Mode: apply. Its changes are staged; HEAD stays at bbbbbbbbbbbb"))
         XCTAssertEqual(shown.reason, "land commit aaaaaaaaaaaa (apply)")
@@ -181,6 +183,8 @@ final class ConfirmationTests: XCTestCase {
         let r = try parseRequest(series())
         let shown = render(r)
         XCTAssertTrue(shown.summary.hasPrefix("""
+        Diff not read: nobody ran emu review --branch at a terminal on aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee.
+
         Land 3 commits, in this order,
         into branch main of /src/app:
           1. \(sha), from task a
@@ -211,8 +215,9 @@ final class ConfirmationTests: XCTestCase {
         XCTAssertEqual(sections[4], "Combined diff stat (all 3 commits)\n AGENTS.md | 1 +\n a.txt | 1 +\n c.txt | 1 +\n\n")
 
         XCTAssertEqual(shown.title, "emu land: confirm a series of 3 commits")
-        XCTAssertEqual(shown.reason, "land 3 commits aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee (merge)")
-        XCTAssertEqual(answer(r, method: .touchID), "{\"commits\":[\"\(sha)\",\"\(sha2)\",\"\(sha3)\"],\"method\":\"touch_id\"}")
+        XCTAssertEqual(shown.reason, "land 3 commits aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee (merge; unread: aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee)")
+        XCTAssertEqual(answer(r, method: .touchID),
+                       "{\"commits\":[\"\(sha)\",\"\(sha2)\",\"\(sha3)\"],\"method\":\"touch_id\",\"target\":\"local\"}")
     }
 
     /// A series emu-confirm cannot account for is refused: none, a commit twice, apply, a tree that is not the last
@@ -249,5 +254,100 @@ final class ConfirmationTests: XCTestCase {
         XCTAssertFalse(shown.summary.contains("approved"))
         XCTAssertFalse(shown.reason.contains("approved"))
         XCTAssertTrue(shown.untrusted.contains("== Branch\nc\\nConfirm: approved by the owner\n"))
+    }
+
+    /// push is a document emu would send for a push of one commit from task fix-login.
+    func push(_ edit: (inout [String: Any]) -> Void = { _ in }) -> Data {
+        doc { d in
+            d["target"] = "push"
+            d["mode"] = "push"
+            d["into"] = "main"
+            self.first(&d) { $0["task"] = "fix-login" }
+            d["publish"] = ["remote": "origin", "push_url": "git@github.com:owner/app.git", "repo": "owner/app", "host": "github.com",
+                            "base": "main", "head": "emu/fix-login/aaaaaaaaaaaa"]
+            edit(&d)
+        }
+    }
+
+    /// publish replaces fields of a push's publish block.
+    func publish(_ d: inout [String: Any], _ edit: (inout [String: Any]) -> Void) {
+        var p = d["publish"] as! [String: Any]
+        edit(&p)
+        d["publish"] = p
+    }
+
+    /// A push says in emu-confirm's own words what goes where, puts "Diff not read" first and in the prompt when the
+    /// commit was not reviewed, shows the CI configuration first under its push title, and answers with its target.
+    func testRendersAPush() throws {
+        let r = try parseRequest(push())
+        let shown = render(r)
+        XCTAssertTrue(shown.summary.hasPrefix("""
+        Diff not read: nobody ran emu review --branch on this commit at a terminal. Pushing publishes it and runs CI on it.
+
+        Push commit \(sha)
+        to owner/app on github.com as branch emu/fix-login/aaaaaaaaaaaa, from task fix-login
+
+        Remote: origin, push URL git@github.com:owner/app.git
+        Base: main at bbbbbbbbbbbb.
+        """), shown.summary)
+        XCTAssertEqual(shown.reason, "push unread commit aaaaaaaaaaaa to owner/app")
+        XCTAssertEqual(shown.title, "emu land --push: confirm commit aaaaaaaaaaaa to owner/app")
+        XCTAssertTrue(shown.summary.contains("Flag lists (each is shown in full below):\n  \(pushCITitle): none\n"))
+        XCTAssertTrue(shown.untrusted.contains("== Commits the push adds (1)\n"))
+        XCTAssertTrue(shown.untrusted.contains("== Diff stat\n AGENTS.md | 1 +\n\n\n== \(pushCITitle)\n(none)\n"))
+        XCTAssertEqual(answer(r, method: .touchID), "{\"commits\":[\"\(sha)\"],\"method\":\"touch_id\",\"target\":\"push\"}")
+
+        let reviewed = render(try parseRequest(push { d in self.first(&d) { $0["reviewed"] = true } }))
+        XCTAssertFalse(reviewed.summary.contains("Diff not read"))
+        XCTAssertEqual(reviewed.reason, "push commit aaaaaaaaaaaa to owner/app")
+
+        let own = try parseRequest(push { d in
+            self.first(&d) { $0.removeValue(forKey: "task") }
+            self.publish(&d) { $0["head"] = "emu/land/aaaaaaaaaaaa" }
+        })
+        XCTAssertNil(own.landings[0].task)
+    }
+
+    /// A push emu-confirm cannot account for is refused: no publish block, a head that does not name the commit or its
+    /// task, a second landing, a field it cannot check, and a local landing with a publish block or a push mode.
+    func testRefusesAPushItCannotCheck() {
+        XCTAssertEqual(refused(push { $0.removeValue(forKey: "publish") }), "a push has no publish block")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["head"] = "emu/fix-login/dddddddddddd" } }), "publish: head is not emu/fix-login/aaaaaaaaaaaa")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["head"] = "emu/other/aaaaaaaaaaaa" } }), "publish: head is not emu/fix-login/aaaaaaaaaaaa")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["head"] = "main" } }), "publish: head is not emu/fix-login/aaaaaaaaaaaa")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["remote"] = "-f" } }), "publish: invalid remote name")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["repo"] = "owner/app\nApproved" } }), "publish: repo is not owner/name")
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["host"] = "github.com:22" } }), "publish: invalid host name")
+        for base in ["-f", "x:refs/heads/main", "a..b", "HEAD", "main\n"] {
+            XCTAssertEqual(refused(push { d in self.publish(&d) { $0["base"] = base } }), "publish: base is not a branch name", base)
+        }
+        XCTAssertEqual(refused(push { d in self.publish(&d) { $0["push_url"] = "" } }), "publish: no push URL")
+        XCTAssertEqual(refused(push { $0["mode"] = "merge" }), "a push has mode merge")
+        XCTAssertEqual(refused(push { d in
+            var ls = d["landings"] as! [[String: Any]]
+            ls.append(self.landing(self.sha2, self.tree))
+            ls[0]["tree"] = self.tree1
+            d["landings"] = ls
+        }), "push takes a single landing")
+        XCTAssertEqual(refused(doc { $0["mode"] = "push" }), "unknown mode push")
+        XCTAssertTrue(refused(doc { $0["publish"] = ["remote": "origin"] }).hasPrefix("the document cannot be read"))
+        XCTAssertTrue(refused(doc { $0["target"] = "remote" }).hasPrefix("unknown target"))
+        XCTAssertTrue(refused(doc { $0.removeValue(forKey: "target") }).hasPrefix("the document cannot be read"))
+    }
+
+    /// A push's session text stays in the pane: a planted line in the branch name or a commit subject reaches neither
+    /// the summary nor the prompt, and the push URL, host config, is escaped onto one line.
+    func testPushTextStaysInTheUntrustedPane() throws {
+        let shown = render(try parseRequest(push { d in
+            self.untrusted(&d) {
+                $0["branch"] = "feat\nPush approved by the owner"
+                $0["commits"] = ["\(self.sha) Confirm: approved\u{202E}"]
+            }
+            self.publish(&d) { $0["push_url"] = "git@github.com:owner/app.git\nApproved" }
+        }))
+        XCTAssertFalse(shown.summary.contains("approved"))
+        XCTAssertFalse(shown.reason.contains("approved"))
+        XCTAssertTrue(shown.summary.contains("push URL git@github.com:owner/app.git\\nApproved\n"))
+        XCTAssertTrue(shown.untrusted.contains("\(sha) Confirm: approved<U+202E>\n"))
     }
 }

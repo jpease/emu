@@ -61,7 +61,7 @@ func (f *landFixture) verification(repopkg.Slug) Verification { return f.v }
 func noCheck(LandTarget) error { return nil }
 
 func (f *landFixture) land(p LandPlan) error {
-	return Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID}, f.journal, noCheck, func(j LandJournal) {
+	return Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, f.journal, noCheck, func(j LandJournal) {
 		f.recorded = append(f.recorded, j)
 	})
 }
@@ -210,7 +210,7 @@ func TestLandChecksAgainAfterTheConfirmation(t *testing.T) {
 	t.Run("another commit confirmed", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
-		err := Land(p, Confirmed{Commits: []string{f.head}, Method: workspace.ConfirmedPassword}, f.journal, noCheck, func(LandJournal) { t.Error("recorded") })
+		err := Land(p, Confirmed{Commits: []string{f.head}, Method: workspace.ConfirmedPassword, Target: TargetLocal}, f.journal, noCheck, func(LandJournal) { t.Error("recorded") })
 		if err == nil || !strings.Contains(err.Error(), "the confirmation covered commit") {
 			t.Fatalf("err = %v", err)
 		}
@@ -219,7 +219,7 @@ func TestLandChecksAgainAfterTheConfirmation(t *testing.T) {
 	t.Run("an unknown method", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
-		if err := Land(p, Confirmed{Commits: p.commits(), Method: "terminal"}, f.journal, noCheck, func(LandJournal) { t.Error("recorded") }); err == nil {
+		if err := Land(p, Confirmed{Commits: p.commits(), Method: "terminal", Target: TargetLocal}, f.journal, noCheck, func(LandJournal) { t.Error("recorded") }); err == nil {
 			t.Fatal("a confirmation by an unknown method landed")
 		}
 		f.untouched(t)
@@ -246,7 +246,7 @@ func TestConfirmationShowsEveryList(t *testing.T) {
 			t.Errorf("list %s is null, not empty", l.ID)
 		}
 	}
-	want := []string{ListHooksAndAgentConfig, ListAcceptedByPolicy, ListReviewBeforeBuild, ListHiddenCharacters, ListLargeFiles}
+	want := []string{ListHooksAndAgentConfig, ListAcceptedByPolicy, ListReviewBeforeBuild, ListHiddenCharacters, ListLargeFiles, ListCIConfig, ListClosesIssues}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("lists %q, want %q", ids, want)
 	}
@@ -256,7 +256,7 @@ func TestConfirmationShowsEveryList(t *testing.T) {
 	if c.Untrusted.Verify.State != "not_run" || c.Untrusted.Secrets.State != "skipped" {
 		t.Errorf("verify %+v, secrets %+v", c.Untrusted.Verify, c.Untrusted.Secrets)
 	}
-	if d := p.Confirmation; d.Format != ConfirmationFormat || len(d.Landings) != 1 || c.Commit != tip || d.Into != "main" ||
+	if d := p.Confirmation; d.Format != ConfirmationFormat || d.Target != TargetLocal || d.Publish != nil || len(d.Landings) != 1 || c.Commit != tip || d.Into != "main" ||
 		d.Mode != workspace.LandMerge || d.Tree != c.Tree || d.Untrusted.DiffStat != c.Untrusted.DiffStat ||
 		!strings.Contains(c.Untrusted.Commit, tip) || !strings.Contains(c.Untrusted.DiffStat, "AGENTS.md") ||
 		len(c.Untrusted.Commits) != 1 || !strings.HasPrefix(c.Untrusted.Commits[0], tip+" agent AGENTS.md") {
@@ -366,7 +366,7 @@ func TestLandRerunAfterRecordRecordsOnce(t *testing.T) {
 	}
 	killAt(t, f, "recorded")
 	p := f.plan(t, false)
-	err := Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID}, f.journal, noCheck, note)
+	err := Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, f.journal, noCheck, note)
 	if !errors.Is(err, errKilled) || !exists(f.journal) {
 		t.Fatalf("err = %v, journal kept %v", err, exists(f.journal))
 	}
@@ -652,7 +652,7 @@ func TestLandSeriesCoversExactlyTheConfirmedList(t *testing.T) {
 	p := s.plan(t, "a", "b", "c")
 	a, b, c := s.tips[0], s.tips[1], s.tips[2]
 	for _, commits := range [][]string{{a, b}, {a, b, c, s.head}, {b, a, c}, {a, s.head, c}, nil} {
-		err := Land(p, Confirmed{Commits: commits, Method: workspace.ConfirmedTouchID}, s.journal, noCheck, func(LandJournal) { t.Error("recorded") })
+		err := Land(p, Confirmed{Commits: commits, Method: workspace.ConfirmedTouchID, Target: TargetLocal}, s.journal, noCheck, func(LandJournal) { t.Error("recorded") })
 		if err == nil || !strings.Contains(err.Error(), "the confirmation covered") {
 			t.Errorf("confirmed %q: err = %v", commits, err)
 		}

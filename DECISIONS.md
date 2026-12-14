@@ -33,11 +33,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -1196,6 +1196,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Read-only `gh`, or a token with `api.github.com` allowlisted: the allowlist works per hostname, so the token could
     be sent out of the session.
 - **Reopened (#259):** This stands. emu lands at most into the checked-out branch, and the owner pushes (D-128).
+- **Amended (#43, owner):** emu pushes in one place only, `emu land --push`, after the owner confirms in emu-confirm.
+  It pushes one confirmed commit, by object name, to `refs/heads/emu/<task>/<sha12>` (`emu/land/<sha12>` for the
+  repo's own workspace) of the remote the repo's host policy names (`push_remote`), when the effective fetch and push
+  URLs name the policy's repository (`push_repo`), and when, after a fresh fetch of the base, the push adds no commit
+  that a host ref outside `refs/agent/` holds. It pushes with the owner's git credentials on the host, with hooks off
+  and without force; it never pushes or deletes another ref and opens no pull request. There is still no `emu push`
+  command, a session still has no remote, token or `gh`, and the decision's rejections stand. The repo's pre-push
+  hook does not run on this push; CI on the remote is the gate after the confirmation. (D-194.)
 
 ### Docker-dependent operations are host-only; no supervised service containers (#78) {#D-046}
 
@@ -3640,6 +3648,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   injected commit with no step after it.
 - **Consequence:** the delegated flow ends at "landed". The branch state of #267 shows "pushed" from the upstream. A
   pull-request landing is deferred (#275).
+- **Amended (#43, owner):** the delegated flow may end at "published": the confirmed commit on `emu/<task>/<sha12>`
+  of the owner's remote (D-045's amendment). A host agent still cannot push: `task_land_request` returns the owner
+  step, and the push happens only behind emu-confirm. Rule R7 of docs/design-host-tasks.md section 3 reads: "Pushing
+  is the owner's `git push`, or `emu land --push` behind the owner's confirmation." The pull-request landing (#275 in
+  section 14) is reduced to opening the pull request (`emu land --pr`). (D-194.)
 
 ### D-054 stands; the landing confirmation shows every accepted path (#259, #270, #281) {#D-129}
 
@@ -4263,6 +4276,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   AppleScript dialog (clickable by another process); the host tool's approval dialog (shows the agent's arguments,
   not a diff); requiring the reviewed record before landing (a terminal check, see Reason); a positional BRANCH (a
   session's branch name could be read as a flag).
+- **Amended (#43, owner):** the document is `emu-land-confirm/3` (D-194): it adds a target (`local` or `push`), a
+  push's publish block, and the lists `ci_config` and `closes_issues` to every landing. When `emu review --branch` did
+  not show a commit at a terminal, the window's first line says "Diff not read" and the authentication prompt reads
+  `land unread commit <sha12> (<mode>)` (`push unread commit <sha12> to <owner/name>` for a push). It still warns and
+  never refuses, for the Reason above. The answer carries the target, and emu acts only on an answer whose target is
+  the one it asked.
 
 ### A landing is journaled, holds the import lock, and is undone by `emu land --abort` or a rerun (#259, #270) {#D-150}
 
@@ -4317,6 +4336,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     FUSE and network mounts) counts as success. EIO and every other errno are returned.
   - Rejected: syncing the directory only for the records whose loss is not self-healing (a second write path and a
     list of which records qualify), and never syncing it (the rename of the sending mark can be lost).
+- **Amended (#43):** `emu land --push` uses the same journal path, one pending landing of either kind per work tree,
+  with mode `push`, the steps `started` and `pushed`, and a publish block validated on read like the other fields. A
+  rerun asks the remote instead of the work tree; `--abort` drops a push's journal and changes nothing (D-194).
 
 ### `emu task send` resumes the tool's conversation by id; a question leaves the task waiting, holding nothing (#259, #262, #271) {#D-151}
 
@@ -5999,3 +6021,83 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** the reconcile step in a session (the owner's decision: deferred, #277); a tool of its own on the
   control surface (the summary in `task_list` and `task_result` answers the orchestrator's question); a non-zero exit
   on a conflict (a conflict is a finding, not a failure of the command).
+
+### `emu land --push` pushes one confirmed commit to an emu-named branch for a pull request (#43) {#D-194}
+
+- **Decision (owner):** the first cut of docs/design-pr-landing.md, "confirm, then push only" (section 6), with every
+  recommendation of its section 8.2: the flag is `--push` (`--pr` later means push and open, and never changes
+  meaning); CI configuration is refused unless the repo allows it; "Diff not read" is said, never enforced, for local
+  landings too; the keys are repo-only `push_remote` and `push_repo`; LFS pointers are refused; the base is the
+  checked-out branch's upstream on `push_remote`; the import lock is held during the push; the window lists closing
+  keywords. D-045 and D-128 carry the amendment text of section 8.4.
+- **Decision (implementer):**
+  - **Command.** `emu land --push [--task NAME] --branch B [repo]`. `--push` with `--apply`, a second `--branch` or
+    `--abort` is a usage error; a series stays local (D-157). The branch stays a flag (D-149).
+  - **Policy.** `push_remote` (a git remote name), `push_repo` (owner/name), `push_allow_ci_changes` (default false)
+    and `ci_paths` (literal paths, as `block_paths`) are repo-only. `--push` refuses unless both of the first two are
+    set, naming the policy file. `gh_host` (global) is the host the URLs must name. `emu policy show` lists them.
+  - **Names.** The source is the confirmed commit's full object name; the destination `refs/heads/emu/<task>/<sha12>`,
+    `emu/land/<sha12>` for the repo's own workspace. The session's branch name reaches no argument, ref or URL.
+  - **URLs.** `git remote get-url --all` and `--push --all` must each return exactly one URL, in the form
+    `https://`, `ssh://git@` or `git@HOST:` that names `push_repo` on `gh_host` (`ghctx.ParseRepoURL`, compared as
+    `Repo.Same`). A URL with credentials in it is refused, and none is printed (`ghctx.ShowURL`).
+  - **Only the session's commits.** The base is fetched alone (`fetch --no-tags`, hooks off) before planning and
+    again under the lock after the window. R (`rev-list <commit> ^refs/remotes/<remote>/<base>`) must equal S (the same
+    `--not` every host ref outside `refs/agent/` and `refs/remotes/<remote>/emu/`); the refusal names the commits in R
+    alone and the local landing. After the second fetch R must be the list the window showed. The tracking refs of
+    the remote's `emu/` branches are left out: git push leaves one per push, holding only what a confirmed push
+    published, and it outlives the remote branch, so it would refuse a new push of a tip whose branch the owner
+    deleted.
+  - **CI and LFS.** A path under `.github/workflows`, `.github/actions` or `ci_paths`, changed by the push's net diff
+    from the merge base or by one of its non-merge commits, refuses without `push_allow_ci_changes`; with it the
+    window shows the list first, as "Runs in CI with the repository's secrets when pushed". A new LFS pointer among
+    the push's blobs refuses.
+  - **`emu-land-confirm/3`.** The document gains `target` (`local`, or `push` with mode `push`), `publish` (remote,
+    push URL, repo, host, base, head) for a push, and two lists on every landing: `ci_config` and `closes_issues`
+    (each issue reference after a closing keyword in the commits' messages, with the keyword and the commit).
+    emu-confirm refuses a push with more than one landing, a head that is not `emu/<task or land>/<sha12 of its
+    commit>`, or a publish field it cannot check, and a local landing with a publish block. It writes the push's
+    wording and prompt reason (`push [unread ]commit <sha12> to <owner/name>`) itself. Its answer adds `target`; emu
+    pushes only for an answer naming exactly the planned commit with target `push`, and lands only for target
+    `local`.
+  - **The push.** `git -c core.hooksPath=/dev/null -c core.fsmonitor=false push --no-verify --porcelain
+    --recurse-submodules=no --no-follow-tags <remote> <commit>:refs/heads/emu/...`, with the owner's credential
+    helper or ssh agent. The quarantine (D-104) is checked before planning and again under the lock immediately
+    before the push. The host tree is neither read nor written, so a dirty tree does not refuse.
+  - **Journal and rerun.** The land journal (D-150) with mode `push`, steps `started` and `pushed`, and a publish
+    block. A rerun first checks that the remote's effective URLs still name the repository and that the push URL is
+    the journaled one, else it refuses, keeps the journal and asks nothing: the question runs with the owner's
+    credentials. It then asks `git ls-remote <remote> refs/heads/<head>`: the commit there is recorded once (by
+    `land_id`) with no window; no ref drops the journal and the push goes ahead only behind a new confirmation;
+    another commit refuses naming `--abort`; an unreachable remote refuses and keeps the journal. `--abort` drops the
+    journal and prints the remote branch if it exists (when the URL check passes), changing nothing on the remote. A
+    push that fails is asked about the same way: the journal goes only when the remote says the commit is not there.
+  - **Record and state.** A `land` line with mode `push`, `push_repo` and `remote_ref` (`workspace.NoteTaskPush`),
+    and an entry in `$EMU_STATE/published/<slug>.json`, kept by `emu rm` as the verify record is. The branch state
+    `published` comes from that entry for the exact tip, between `reviewed` and `landed`, and still offers a local
+    `land`; once the owner merges on GitHub and fetches, `pushed` applies (D-158). A later `emu land --push` of a
+    published tip that `ls-remote` confirms, after the same URL checks as a push, prints the push again without a
+    window.
+  - **Output.** The remote branch and commit, the compare URL (`https://<host>/<owner>/<name>/compare/<base>...<head>
+    ?expand=1`, each path segment percent-encoded) and that `gh pr merge --match-head-commit <commit>` merges only the
+    confirmed head. `--json` adds `pushed`.
+  - **Control surface.** `task_land_request` returns `owner_step_push` beside `owner_step` when both keys are set; its
+    note says the owner chooses. `emu host serve` never pushes; the host-agent guide says the agent never pushes and
+    may offer the step.
+- **Reason:** the push has the same gate as a local landing (R6): a window no other process can answer, covering
+  exactly what is published, with every value that reaches git chosen by emu or host policy. Hooks stay off because
+  the repo's pre-push hook would run scripts the branch may have changed, on the host, with the owner's credentials;
+  CI is the gate after the confirmation. Refusing commits the owner holds keeps the push from publishing unpushed host
+  work. Refusing CI changes keeps the owner's `branches-ignore` and environment rules in force, since an `on: push`
+  workflow comes from the pushed commit. Holding the lock keeps an import from moving the refs the push checked.
+- **Consequence:**
+  - What a pushed branch gets from CI is decided by the owner's GitHub settings, which emu cannot see; the reference
+    lists the advice of docs/design-pr-landing.md section 3.5.
+  - A commit stacked on an earlier push's commit can be pushed: the earlier commits are in R and the window, and the
+    tracking ref of the earlier `emu/` branch does not refuse them. A commit on another remote's branch still does.
+  - Left to the owner's live check (section 10 of the design): GitHub's behaviour for pushed branches and closing
+    keywords, the compare URL, and that the `/3` window opens and authenticates as `/2` did.
+- **Rejected:** `--pr` now (it would change meaning later); flagging CI changes only (the branch could name any secret
+  or drop `branches-ignore`); refusing an unread commit (an agent in a pseudo-terminal passes a terminal step, D-149);
+  a `push_base` key (the upstream is the branch a local landing lands into); `git lfs push` without its hook (not yet
+  checked live); releasing the lock during the network push.

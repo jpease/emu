@@ -278,6 +278,9 @@ func taskSummary(e workspace.SessionEvent) string {
 	}
 	if e.Action == workspace.ActionLand {
 		f = append(f, e.Mode, "confirmed "+sys.SanitizeLine(e.Confirmed))
+		if e.PushRepo != "" {
+			f = append(f, "to "+sys.SanitizeLine(e.PushRepo)+" "+sys.SanitizeLine(strings.TrimPrefix(e.RemoteRef, "refs/heads/")))
+		}
 		if len(e.Series) > 0 {
 			s := make([]string, len(e.Series))
 			for i, c := range e.Series {

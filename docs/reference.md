@@ -191,10 +191,13 @@ The shapes:
   - `branch` is the imported branch (`imported` true) or the host's branch (`detached` when HEAD is).
   - `allowed_actions` are the branch's next steps as `emu review --json` lists them (`[]` for HEAD).
   - A command that was not run at all is a refusal, with no document.
-- **`emu land --json`:** `{"repo", "into", "landed", "stopped", "recovery", "allowed_actions", "untrusted"}`.
+- **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "allowed_actions", "untrusted"}`.
   - `landed` lists each commit that landed, in order: `{"branch", "task", "commit", "mode", "result", "untrusted"}`.
     `mode` is `merge` or `apply`. `result` is the checked-out branch's commit after a merge, and `null` for
     `--apply`, which stages the changes and leaves HEAD.
+  - `pushed` is `null` unless `emu land --push` pushed the commit (or found it pushed already). Then it is
+    `{"remote", "repo", "host", "branch", "base", "commit", "compare_url"}`: `branch` is `emu/<task>/<sha12>`, and
+    `compare_url` opens the pull request.
   - `stopped` is `null` unless a series stopped. Then it is `{"branch", "commit", "position", "of", "not_attempted": [{"branch", "commit"}], "untrusted"}`:
     the commit it stopped at (1-based `position` of `of`) and the ones not tried. emu then exits 1 with the reason
     on stderr.
@@ -667,8 +670,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - None when `imported`.
   - Each branch lists `emu review --task NAME --branch BRANCH REPO` while it is `imported`. The `task_review` tool
     runs it, so it is not marked.
-  - Each branch lists `emu land --task NAME --branch BRANCH REPO` while it is `imported` or `reviewed` and its
-    verify result does not flag the tip. It is marked `"owner_step": true`, as is a listed `emu import` or
+  - Each branch lists `emu land --task NAME --branch BRANCH REPO` while it is `imported`, `reviewed` or `published`
+    and its verify result does not flag the tip. It is marked `"owner_step": true`, as is a listed `emu import` or
     `emu verify` of a branch: `task_land_request` only asks the owner to land.
   - No override is ever listed (`--accept-risky` stays a person's step), and no verify run, which has no `--task`
     yet.
@@ -1273,6 +1276,8 @@ emu computes each branch's state on the host from refs and its own records, neve
 - `state` is one of:
   - `imported`: `emu review --branch` has not shown the tip.
   - `reviewed`: that command showed this exact tip. A tip that moves afterwards is `imported` again.
+  - `published`: `emu land --push` pushed this exact tip, and the remote branch held it then. It comes from emu's
+    record (`$EMU_STATE/published/<slug>.json`), never from GitHub. A tip that moves afterwards is not published.
   - `landed`: the repo's checked-out branch holds the tip. The tip is an ancestor, or merging it would change nothing,
     as after a cherry-pick or after you commit an `emu land --apply`.
   - `pushed`: that branch's upstream holds the tip the same way. A branch with no upstream configured is never
@@ -1289,8 +1294,8 @@ emu computes each branch's state on the host from refs and its own records, neve
 - `allowed_actions` lists the next valid step for the `state`, and never an override:
   - `imported` lists `review` (`emu review --branch BRANCH REPO`). It adds `verify`
     (`emu verify --branch BRANCH REPO`) when the policy sets a verify command and the tip has no result that ran.
-  - `imported` and `reviewed` list `land` (`emu land --branch BRANCH REPO`, which still asks for the owner's
-    confirmation), unless the verify result flags the tip.
+  - `imported`, `reviewed` and `published` list `land` (`emu land --branch BRANCH REPO`, which still asks for the
+    owner's confirmation), unless the verify result flags the tip.
   - `landed` and `pushed` list none.
   - A task workspace's branches carry `--task NAME`: `review` is `emu review --task NAME --branch BRANCH REPO`,
     `verify` is `emu verify --task NAME --branch BRANCH REPO` (same rule as above),
@@ -2748,6 +2753,10 @@ allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessi
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
+push_remote = "origin"                   # the remote emu land --push pushes to; needs push_repo too; repo only
+push_repo = "owner/app"                  # the GitHub repository that remote's effective URLs must name, on gh_host; repo only
+push_allow_ci_changes = true             # emu land --push may push CI configuration changes; default false; repo only
+ci_paths = [".gitlab-ci.yml"]            # CI configuration besides .github/workflows and .github/actions; repo only
 # [repo."/abs/path/to/repo".task_tools]  # the tools, and per tool the models, a task may pick; repo only
 # claude = ["opus", "sonnet"]
 
@@ -2782,7 +2791,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 ### Repo-only keys
 
-These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `verify_timeout`, `verify_allow`, `commit_hook`, `commit_msg_hook`, `route`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo` and `task_tools`. Like any key of the table, each must come before the table's `.env` sub-table.
+These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `verify_timeout`, `verify_allow`, `commit_hook`, `commit_msg_hook`, `route`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo`, `task_tools`, `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths`. Like any key of the table, each must come before the table's `.env` sub-table.
 
 - `env` passes literal, non-secret `NAME = "value"` pairs into that repo's sessions and no other repo's. It exists only as a `[repo."ABS PATH".env]` table, never global. `emu policy show` lists the pairs as `env.NAME`. An entry is refused when:
   - the name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` (any case);
@@ -2805,6 +2814,9 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
   - A change there blocks with the reason `block_paths <entry>`. An `accept_risky_paths` entry deeper than the block entry still accepts a path below it. `emu policy show` lists the key.
   - The built-in lists already include agent config (`.omp/`, `.opencode/`, `opencode.json`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.continue/`, `.roo/`, `.aider.conf.yml`, `AGENTS.override.md` and `.github/copilot-instructions.md`) and editor config (`.zed/`, `.idea/` and `.devcontainer/`). A root `.env` or `.env.*` blocks as an environment file that host tools load; `.envrc` is only listed for review.
 - `issues_repo` is the GitHub repository, as `owner/name`, that `emu run --issue`, `--pr`, `--issues` and `emu outbox --file` use with the host's `gh`. It may differ from the code's repository. `allow_public_tracker` defaults to `false`. Both are described under [GitHub issues and the outbox](#github-issues-and-the-outbox).
+- `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths` are the keys of `emu land --push`; see [Pushing a commit for a pull request](#pushing-a-commit-for-a-pull-request).
+  - `push_remote` is a git remote of the host repo (letters, digits, `.`, `_`, `-`); `push_repo` is `owner/name`. `--push` refuses unless both are set, and `task_land_request` offers the push step only then.
+  - `ci_paths` entries are literal root-relative paths checked as `block_paths` entries are, each covering itself and everything below it. `push_allow_ci_changes` defaults to `false`.
 - `image` names an image extension built with `emu build NAME`; see [Adding a toolchain](#customising-the-allowlist) above.
 - `publish` lists ports (1-65535, each once) that the repo's sessions publish as `--publish` does; see [Previewing a session's port](#previewing-a-sessions-port). Policy may set it, unlike `--yolo` (which policy sets only for tasks, through `task_yolo`): publishing is inbound only and grants the agent nothing.
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
@@ -2886,6 +2898,7 @@ Each of these is an error inside a `[repo]` table.
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
 - the detected build-output patterns (`build_output ... # default`);
 - the repo's `accept_risky_paths` and `verify`, when set;
+- the repo's `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`, when set;
 - the route (`route container # policy [repo]`; `# flag` under `--force-linux`; `# default` when detected);
 - the repo's own `allow_llm` and `allow_dev`, when set (`allow_dev repo.maven.apache.org # policy [repo]`);
 - then the global extra allowlist hosts.
@@ -3406,8 +3419,8 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 - On the document: `import` (`emu import REPO`, to bring back later work).
 - On each branch, the next step for its `state`:
   - `review` (`emu review --branch BRANCH REPO`, with BRANCH and REPO shell-quoted) while it is `imported`;
-  - then `verify` when the tip has no verify result that ran, while it is `imported` or `reviewed`;
-  - and `land` (`emu land --branch BRANCH REPO`, with `--task NAME` for a task's branch) for an `imported` or `reviewed` branch, unless its verify result flags the tip. `emu land` still asks the owner's confirmation;
+  - then `verify` when the tip has no verify result that ran, while it is `imported`, `reviewed` or `published`;
+  - and `land` (`emu land --branch BRANCH REPO`, with `--task NAME` for a task's branch) for an `imported`, `reviewed` or `published` branch, unless its verify result flags the tip. `emu land` still asks the owner's confirmation;
   - none once it is `landed` or `pushed`.
 
 A branch that blocks an import lists no override: `--accept-risky` is never listed.
@@ -3647,13 +3660,14 @@ emu land --branch feat ~/src/app                    # merge the tip of refs/agen
 emu land --branch feat --apply ~/src/app            # stage its changes instead; you commit (and sign) them
 emu land --task fix-login --branch feat ~/src/app   # a task's branch, refs/agent/<task workspace>/feat
 emu land --task a --branch a --task b --branch b ~/src/app  # a series: a, then b, behind one confirmation
+emu land --push --task fix-login --branch feat ~/src/app   # push it as emu/fix-login/<sha12> instead (see below)
 emu land --abort ~/src/app                          # undo a landing that was killed
 ```
 
 - **The confirmation.** emu runs `emu-confirm` with a JSON document on its stdin. `just install` installs it beside emu; it is built from `vm/` and signed ad hoc by `just build`.
   - The window shows the repo, the branch the commit lands into, the mode, the full commit, the commits it brings, and the diff stat of the landing (from HEAD to the tree the landing leaves).
-  - It also shows every list of the import report: hooks and agent config, accepted by host policy (so an accepted `AGENTS.md` is listed by path), review before building, hidden or bidi characters, large files, the secret scan and the verify state (`NOT RUN` when it did not run).
-  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff.
+  - It also shows every list of the import report: hooks and agent config, accepted by host policy (so an accepted `AGENTS.md` is listed by path), review before building, hidden or bidi characters, large files, CI configuration (`.github/workflows`, `.github/actions` and the repo's `ci_paths`), the issues the commits' messages close when merged (a reference after `fixes`, `closes`, `resolves` and their forms), the secret scan and the verify state (`NOT RUN` when it did not run).
+  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff. When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse (D-149, D-194).
   - Everything the session wrote is shown escaped, under a heading that marks it untrusted. None of it is used in the window's own words or in the authentication prompt.
   - The Confirm button asks LocalAuthentication for Touch ID, or for the login password when Touch ID is unavailable or the owner picks the password.
   - Cancel, closing the window, or no answer within 15 minutes lands nothing.
@@ -3696,7 +3710,39 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - Some journal files hold no landing: empty (as a power loss can leave one), not JSON, or with a ref that is not a branch, an id that is not 40 or 64 hex digits, or a path outside the work tree. `emu land` and `--abort` alike remove such a file with a note, and `emu land` goes ahead.
   - In a series, the journal is the commit being landed. `--abort` and a rerun deal with that commit alone, and say which commits of the series landed and which need a new `emu land`.
 - **Lock.** While it works out the landing and while it does it, `emu land` holds the lock every import into the repo's git directory takes, without waiting: `error: an import or a landing into <repo> is running; run emu land again once it has finished`. The lock is not held while the window waits for the owner.
-- **Not done.** emu never pushes. `git push` stays the owner's, so the repo's pre-push gate runs on the host. A host agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](#the-host-tools-lock-down-profile), D-123, D-147).
+- **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A host agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](#the-host-tools-lock-down-profile), D-123, D-147).
+
+### Pushing a commit for a pull request
+
+`emu land --push [--task NAME] --branch B [repo]` (D-194; [design-pr-landing.md](design-pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
+
+```toml
+[repo."/Users/me/src/app"]
+push_remote = "origin"      # a remote in the host repo's .git/config
+push_repo = "me/app"        # the GitHub repository it must reach, on gh_host (github.com by default)
+```
+
+- **Off unless set.** With `push_remote` or `push_repo` unset, `--push` refuses and names the policy file, and `task_land_request` returns only the local `owner_step`. With both, it also returns `owner_step_push`, `emu land --push --task NAME --branch B REPO`. You choose; the window says which it is. `emu host serve` never pushes.
+- **Names.** The commit is pushed by its full object name to `refs/heads/emu/<task>/<sha12>` (`emu/land/<sha12>` for the repo's own workspace). The session's branch name reaches no argument, ref or URL.
+- **The base** is the checked-out branch's upstream, which must be on `push_remote` (`branch.<name>.remote` and `.merge`). emu fetches it alone (`git fetch --no-tags <remote> +refs/heads/<base>:refs/remotes/<remote>/<base>`, hooks off) and measures the push against it.
+- **Refusals before the window.** Nothing is pushed and no window opens when:
+  - the remote's effective fetch or push URL (`git remote get-url --all` and `--push --all`, after `insteadOf` and `pushInsteadOf`) is not exactly one URL, or does not name `push_repo` on `gh_host` as `https://<host>/<owner>/<name>[.git]`, `ssh://git@<host>/<owner>/<name>[.git]` or `git@<host>:<owner>/<name>[.git]`;
+  - the push would add a commit that a ref of yours outside `refs/agent/` holds (a branch, a tag, another remote-tracking ref, the stash) and the remote base lacks: push the base first, or land locally. The tracking refs git push leaves for the remote's `emu/` branches do not count: they hold only what an earlier confirmed push published, so a commit stacked on an earlier push, or the same tip after you deleted its remote branch, can be pushed;
+  - a commit changes CI configuration (`.github/workflows`, `.github/actions` or a `ci_paths` path) and the repo does not set `push_allow_ci_changes = true`: an `on: push` workflow comes from the pushed commit;
+  - a commit adds a Git LFS pointer: git-lfs uploads objects from its pre-push hook, which does not run;
+  - the commit is already in the base, the branch is not imported, or the repo or task is quarantined.
+- **The window** says, in emu-confirm's own words, `Push commit <sha> to <owner/name> on <host> as branch emu/...`, with the remote, its push URL and the base. It lists every commit the push adds, the diff stat from the merge base, and every flag list, with the CI configuration first under `Runs in CI with the repository's secrets when pushed`. When the diff was not read, its first line says so and that pushing publishes the commit and runs CI on it; the prompt reads `push unread commit <sha12> to <owner/name>`.
+- **After the window,** under the import lock, emu checks again the quarantine, the imported tip, the URLs and the base, fetches again, and refuses unless the commits the push adds are exactly the ones shown. Then it runs `git -c core.hooksPath=/dev/null -c core.fsmonitor=false push --no-verify --porcelain --recurse-submodules=no --no-follow-tags <remote> <commit>:refs/heads/emu/<task>/<sha12>`, with your credential helper or ssh agent. It never forces, never pushes the base or another branch, and never deletes a remote branch. The repo's pre-push hook does not run: it would run scripts the branch may have changed. CI on the remote is the gate after your confirmation; to keep the local gate, land locally and push yourself.
+- **Output.** emu prints the remote branch and the commit, the compare URL `https://<host>/<owner>/<name>/compare/<base>...emu/<task>/<sha12>?expand=1`, and that `gh pr merge NUMBER --match-head-commit <commit>` merges only if the pull request's head is still that commit. `--json` adds `pushed` ([JSON output](#json-output)).
+- **Record and state.** The push is a `land` line with mode `push`, `push_repo` and `remote_ref` (`emu log`: `land via terminal branch feat 0123456789ab push confirmed touch_id to me/app emu/land/0123456789ab`). The branch reads `published` until you merge on GitHub and fetch, then `pushed`. A later `emu land --push` of the same tip checks the remote's URLs as a push does, then prints the push again without a window while the remote branch still holds it; if the branch is gone, it is a new push behind a new confirmation.
+- **Journal.** The push uses the landing journal, with mode `push` and the steps `started` and `pushed`. A rerun after a kill first checks the remote's URLs as a push does, and that the push URL is the one the push went to; if not, it refuses and keeps the journal without asking the remote, since the question runs with your credentials. Then it asks the remote (`git ls-remote <remote> refs/heads/emu/...`): a branch holding the commit is recorded with no new window; no branch drops the journal and the push needs a new confirmation; another commit there refuses and names `emu land --abort`; a remote that cannot be asked refuses and keeps the journal. `emu land --abort` drops the journal and prints the remote branch if it exists (asking the remote only when the URL check passes). It changes nothing on the remote: removing a published branch is yours.
+- **What a pushed branch gets.** Every workflow that runs branch code hands it what the job has, before any merge. emu cannot see your GitHub settings. Advice it cannot check:
+  - Keep deployment and cloud secrets in environments with required reviewers and deployment branch rules that exclude `emu/**`.
+  - Give `emu/**` branches no secrets: `branches-ignore: ['emu/**']` on `on: push` workflows that use any (this holds while the branch cannot edit workflows, which `push_allow_ci_changes` decides).
+  - Make the default workflow token read-only, set `permissions:` per workflow, and use `persist-credentials: false` with `actions/checkout`.
+  - Never interpolate event text (commit messages, author names, branch names, pull request titles and bodies) into `run:`; pass it through `env:`.
+  - Do not use `pull_request_target` to check out or run a head's code.
+  - Add a ruleset on `emu/**` that lets only you create and update those branches and keeps workflow tokens from pushing to them; delete head branches automatically after merge.
 
 ## Upgrading
 

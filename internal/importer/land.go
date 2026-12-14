@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	repopkg "github.com/jpease/emu/internal/repo"
@@ -13,6 +15,7 @@ import (
 )
 
 const LandUsage = `usage: emu land [--json] [--task NAME] --branch NAME [[--task NAME] --branch NAME ...] [--apply] [repo]
+       emu land [--json] --push [--task NAME] --branch NAME [repo]
        emu land --abort [repo]
 
   repo           the git repository (default: the one containing the current directory)
@@ -22,22 +25,28 @@ const LandUsage = `usage: emu land [--json] [--task NAME] --branch NAME [[--task
                  the repo's own workspace; with a single --branch it may also come after it
   --apply        put the commit's changes in the index and work tree as staged changes, for you to commit (and
                  sign); without it the commit is merged with hooks off. Takes a single --branch
-  --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back
+  --push         push the commit to the remote the repo's policy names (push_remote, reaching push_repo) as branch
+                 emu/<task>/<sha12> (emu/land/<sha12> for the repo's own workspace), with hooks off and no force,
+                 instead of landing it; the host tree is not touched. Takes a single --branch, not --apply
+  --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back; for an
+                 interrupted push, forget it (the remote is left as it is)
   --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
-                 commit, mode, result}], "stopped", "recovery", "allowed_actions", "untrusted"}. It is printed when a
-                 commit landed (also in a series that then stopped, with "stopped" saying where) or an interrupted
-                 landing was dealt with ("recovery"); a refusal prints only its message on stderr. The owner's
-                 confirmation is asked as always. Exit status: 0 landed, 1 refused or failed, 2 usage
+                 commit, mode, result}], "pushed", "stopped", "recovery", "allowed_actions", "untrusted"}. It is
+                 printed when a commit landed (also in a series that then stopped, with "stopped" saying where), was
+                 pushed ("pushed": {remote, repo, host, branch, base, commit, compare_url}) or an interrupted landing
+                 was dealt with ("recovery"); a refusal prints only its message on stderr. The owner's confirmation is
+                 asked as always. Exit status: 0 landed or pushed, 1 refused or failed, 2 usage
 
 Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
 (emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
 full commit, the commits it brings, its diff stat and every list of its import report (hooks and agent config,
-accepted by host policy, review before building, hidden characters, large files, the secret scan and the verify
-state, "not run" when it did not run), and whether emu review --branch showed its diff at a terminal; for a series,
-also the combined diff stat. Everything the session wrote is marked as untrusted there. Its Confirm button asks for
-Touch ID or the login password. That confirmation is the review a landing needs, and nothing skips it: no flag, no
-answer at a terminal, no setting, no --no-input. To read a whole diff first, run emu review --branch NAME (with
---task NAME for a task's branch).
+accepted by host policy, review before building, hidden characters, large files, CI configuration, issues its
+messages close when merged, the secret scan and the verify state, "not run" when it did not run). When emu review
+--branch did not show a commit's diff at a terminal, the window's first line says the diff was not read, and so does
+the authentication prompt. For a series, it also shows the combined diff stat. Everything the session wrote is
+marked as untrusted there. Its Confirm button asks for Touch ID or the login password. That confirmation is the
+review a landing needs, and nothing skips it: no flag, no answer at a terminal, no setting, no --no-input. To read a
+whole diff first, run emu review --branch NAME (with --task NAME for a task's branch).
 
 A series, such as emu land --task a --branch a --task b --branch b, lands each commit in order with every check
 below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
@@ -67,7 +76,20 @@ you have committed on top of) or undoes one that had not before it lands again (
 branch is neither where the landing began nor where it ended, nothing can be put back: a rerun refuses, and emu land
 --abort drops the journal after printing what it drops, and changes nothing else. A journal file that holds no
 landing (an empty one, say) is removed. In a series that is the one commit being landed: the ones before it stay, and
-the ones after it need a new emu land. Nothing is pushed: git push stays yours.
+the ones after it need a new emu land. Without --push nothing is pushed: git push stays yours.
+
+--push needs push_remote and push_repo in the repo's [repo] table of policy.toml. The base is the checked-out
+branch's upstream, which must be on push_remote. emu fetches it (refs/remotes/<remote>/<base>), and refuses unless
+the remote's effective fetch and push URLs (git remote get-url --all, and --push --all) are one each and name
+push_repo on gh_host; unless every commit the push adds to the base is one only refs/agent/ holds (none of yours
+the remote lacks); unless no commit changes .github/workflows, .github/actions or a ci_paths path (or
+push_allow_ci_changes = true); and unless no commit adds a Git LFS pointer (git-lfs's upload hook does not run). The
+window says where the commit goes and lists every commit the push adds. Under the lock emu fetches and checks all of
+it again, then runs git push --no-verify with hooks off and no force, by commit name, and prints the URL that opens
+the pull request. The repo's pre-push hook does not run: CI on the remote is the gate after your confirmation. A
+killed push is journaled too: a rerun asks the remote (git ls-remote) and records the push if the branch holds the
+commit, or forgets it and asks a new confirmation if the branch is not there; emu land --abort forgets it. emu never
+force-pushes, deletes a remote branch or opens the pull request.
 `
 
 // LandOptions is the parsed emu land command line.
@@ -75,6 +97,7 @@ type LandOptions struct {
 	RepoArg  string
 	Branches []LandBranch // the branches to land, in order; none with --abort
 	Apply    bool         // --apply: staged changes instead of a merge
+	Push     bool         // --push: push the commit to the policy's remote instead of landing it (land_push.go)
 	Abort    bool         // --abort: undo an interrupted landing
 	JSON     bool         // --json: write a LandDoc instead of text
 }
@@ -85,9 +108,10 @@ type LandBranch struct {
 	Branch repopkg.BranchName
 }
 
-// ParseLand parses `emu land [--task NAME] --branch NAME ... [--apply] [repo]` and `emu land --abort [repo]`, flags
-// in any position. A --task names the task of the --branch after it; with a single --branch it may come after it
-// too. The branch is a flag, never an operand, so no name a session chose is read as a flag.
+// ParseLand parses `emu land [--task NAME] --branch NAME ... [--apply] [repo]`, `emu land --push [--task NAME]
+// --branch NAME [repo]` and `emu land --abort [repo]`, flags in any position. A --task names the task of the --branch
+// after it; with a single --branch it may come after it too. The branch is a flag, never an operand, so no name a
+// session chose is read as a flag.
 func ParseLand(args []string) (LandOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	o := LandOptions{RepoArg: ".", JSON: asJSON}
@@ -105,6 +129,8 @@ func ParseLand(args []string) (LandOptions, error) {
 			}
 		case a == "--apply":
 			o.Apply = true
+		case a == "--push":
+			o.Push = true
 		case a == "--abort":
 			o.Abort = true
 		case a == "-h" || a == "--help":
@@ -143,19 +169,40 @@ func (o *LandOptions) trailingTask(task *repopkg.TaskName) error {
 // check refuses a combination of options emu land does not take.
 func (o LandOptions) check() error {
 	switch {
-	case o.Abort && (len(o.Branches) > 0 || o.Apply):
+	case o.Abort && (len(o.Branches) > 0 || o.Apply || o.Push):
 		return sys.UsageError{Msg: "--abort takes no other option"}
 	case !o.Abort && len(o.Branches) == 0:
 		return sys.UsageError{Msg: "--branch NAME is required"}
+	case o.Push:
+		return o.checkPush()
 	case o.Apply && len(o.Branches) > 1:
 		return sys.UsageError{Msg: "--apply takes a single --branch: what it stages is yours to commit before the next landing"}
 	}
+	return o.checkRepeats()
+}
+
+// checkRepeats refuses a --branch given twice for the same workspace.
+func (o LandOptions) checkRepeats() error {
 	for i, b := range o.Branches {
-		for _, c := range o.Branches[:i] {
-			if c.Branch == b.Branch && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task) {
-				return sys.UsageError{Msg: "--branch " + b.Branch.String() + " is given twice"}
-			}
+		if slices.ContainsFunc(o.Branches[:i], b.same) {
+			return sys.UsageError{Msg: "--branch " + b.Branch.String() + " is given twice"}
 		}
+	}
+	return nil
+}
+
+// same reports whether c names the same branch of the same workspace (the repo's own, or the same task's) as b.
+func (b LandBranch) same(c LandBranch) bool {
+	return c.Branch == b.Branch && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task)
+}
+
+// checkPush refuses what --push does not take with it: --apply, or a second --branch.
+func (o LandOptions) checkPush() error {
+	switch {
+	case o.Apply:
+		return sys.UsageError{Msg: "--push takes no --apply: it pushes the commit itself and changes nothing in the host tree"}
+	case len(o.Branches) > 1:
+		return sys.UsageError{Msg: "--push takes a single --branch: a series lands locally"}
 	}
 	return nil
 }
@@ -188,40 +235,70 @@ type Confirmer interface {
 	ConfirmLanding(Confirmation) (Confirmed, error)
 }
 
-// Confirmed is the confirmer's answer: the commits the confirmation covered, in order, and how the owner
-// authenticated (workspace.ConfirmedTouchID or ConfirmedPassword).
+// Confirmed is the confirmer's answer: the commits the confirmation covered, in order, how the owner authenticated
+// (workspace.ConfirmedTouchID or ConfirmedPassword), and the document's target (TargetLocal or TargetPush).
 type Confirmed struct {
 	Commits []string `json:"commits"`
 	Method  string   `json:"method"`
+	Target  string   `json:"target"`
 }
 
-// ConfirmationFormat names the document emu-confirm reads; it changes when the document's meaning does.
-const ConfirmationFormat = "emu-land-confirm/2"
+// ConfirmationFormat names the document emu-confirm reads; it changes when the document's meaning does. /3 adds the
+// target, the publish block of a push and the ci_config and closes_issues lists (#43, D-194).
+const ConfirmationFormat = "emu-land-confirm/3"
+
+// The targets of a Confirmation: a landing into the checked-out branch (what /2 meant), or a push to the remote the
+// repo's policy names (land_push.go).
+const (
+	TargetLocal = "local"
+	TargetPush  = "push"
+)
 
 // The ids of the import report's lists in a Confirmation. emu-confirm refuses a document without each of them,
-// so no list can be left out of the window.
+// so no list can be left out of the window. ci_config is every changed path that is CI configuration (.github/workflows,
+// .github/actions and the repo's ci_paths); closes_issues is every issue reference after a closing keyword in the
+// messages of the commits the landing brings.
 const (
 	ListHooksAndAgentConfig = "hooks_and_agent_config"
 	ListAcceptedByPolicy    = "accepted_by_host_policy"
 	ListReviewBeforeBuild   = "review_before_building"
 	ListHiddenCharacters    = "hidden_characters"
 	ListLargeFiles          = "large_files"
+	ListCIConfig            = "ci_config"
+	ListClosesIssues        = "closes_issues"
 )
 
 // Confirmation is what the owner's confirmation shows, as emu-confirm reads it on stdin: one landing, or a series of
-// them in the order they land. The fields outside an Untrusted are the host's and emu's own: the repo, the branch
-// checked out there, commit and tree names emu resolved, the mode and the task names emu validated. Everything the
-// session wrote is under an Untrusted, which emu-confirm shows only as marked, escaped display text and never uses in
-// its own wording.
+// them in the order they land, or one push. The fields outside an Untrusted are the host's and emu's own: the repo,
+// the branch checked out there, commit and tree names emu resolved, the mode and the task names emu validated, and a
+// push's remote, URL, repository, base and branch. Everything the session wrote is under an Untrusted, which
+// emu-confirm shows only as marked, escaped display text and never uses in its own wording.
 type Confirmation struct {
-	Format    string           `json:"format"`
-	Repo      string           `json:"repo"`
-	Into      string           `json:"into"`     // the checked-out branch the commits land in
-	Head      string           `json:"head"`     // its commit when the confirmation was made
-	Tree      string           `json:"tree"`     // the tree the last landing leaves
-	Mode      string           `json:"mode"`     // workspace.LandMerge, or LandApply for a single landing
-	Landings  []ConfirmLanding `json:"landings"` // in the order they land
+	Format string `json:"format"`
+	Repo   string `json:"repo"`
+	Target string `json:"target"` // TargetLocal or TargetPush
+	// Into is the checked-out branch the commits land in, and Head its commit when the confirmation was made; for a
+	// push, the remote base branch and the commit refs/remotes/<remote>/<base> held after the fetch.
+	Into      string           `json:"into"`
+	Head      string           `json:"head"`
+	Tree      string           `json:"tree"`     // the tree the last landing leaves; a push's commit's tree
+	Mode      string           `json:"mode"`     // workspace.LandMerge, or LandApply for a single landing; LandPush with TargetPush
+	Publish   *ConfirmPublish  `json:"publish"`  // TargetPush only: where the commit goes
+	Landings  []ConfirmLanding `json:"landings"` // in the order they land; a push has one
 	Untrusted ConfirmSeries    `json:"untrusted"`
+}
+
+// ConfirmPublish is where a push sends its commit, every field the host's or emu's own: Remote is the policy's
+// push_remote, PushURL its effective push URL (git remote get-url --push --all), Repo the policy's push_repo, Host the
+// policy's gh_host (github.com when unset), Base the remote branch the push is measured against, and Head the branch
+// emu names, emu/<task>/<sha12> or emu/land/<sha12>.
+type ConfirmPublish struct {
+	Remote  string `json:"remote"`
+	PushURL string `json:"push_url"`
+	Repo    string `json:"repo"`
+	Host    string `json:"host"`
+	Base    string `json:"base"`
+	Head    string `json:"head"`
 }
 
 // ConfirmLanding is one commit of a Confirmation: the commit, the tree the checked-out branch has once it landed on
@@ -352,7 +429,7 @@ func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) 
 		return LandPlan{}, err
 	}
 	into := strings.TrimPrefix(ref, "refs/heads/")
-	p := LandPlan{Ref: ref, Head: cur, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Into: into, Head: cur, Mode: ts[0].mode()}}
+	p := LandPlan{Ref: ref, Head: cur, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Target: TargetLocal, Into: into, Head: cur, Mode: ts[0].mode()}}
 	base := cur
 	for i, t := range ts {
 		if i > 0 {
@@ -410,7 +487,11 @@ func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into str
 	if err := checkAddedFree(repo, added); err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
-	text, err := confirmationText(repo, h, base, tree, into, a)
+	r, err := readBranch(repo, h, into, a)
+	if err != nil {
+		return LandStep{}, ConfirmLanding{}, err
+	}
+	text, err := confirmationText(repo, h, r, base, base, tree, ciEntries(paths, a.CIPaths))
 	if err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
@@ -449,12 +530,13 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 			return head{}, false, sys.Errorf("unexpected commit name %q for %s", h.sha, sys.SanitizeLine(t.Branch))
 		}
 		h = withVerify([]head{h}, v)[0]
-		st := statusOf(t.Root, h, loadReviewed(v.Reviewed), resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), scope{})
+		rec := loadReviewed(v.Reviewed)
+		st := statusOf(t.Root, h, rec, resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), scope{})
 		if st.State == StateLanded || st.State == StatePushed {
 			return head{}, false, sys.RefuseNoTry(fmt.Sprintf("%s (%s) is already in the checked-out branch of %s; nothing to land",
 				sys.SanitizeLine(t.Branch), short12(h.sha), t.Root))
 		}
-		return h, st.State == StateReviewed, nil
+		return h, rec.reviewedSHA(h.branch) == h.sha, nil
 	}
 	list := "emu review" + repoSuffix(t.RepoArg)
 	if t.Task != "" {
@@ -556,22 +638,23 @@ func checkAddedFree(repo string, added []string) error {
 	return nil
 }
 
-// confirmationText is the session's text the confirmation shows for h landing on cur as tree: the full commit, the
-// commits it brings, the diff stat of the landing, and every list of h's import report.
-func confirmationText(repo string, h head, cur, tree, into string, a Acceptance) (ConfirmationText, error) {
-	r, err := readBranch(repo, h, into, a)
-	if err != nil {
-		return ConfirmationText{}, err
-	}
+// confirmationText is the session's text the confirmation shows for h, whose import report r already is: the full
+// commit, the commits it brings (from..h), the diff stat from statFrom to tree, and every list of the report, with
+// ci (the changed paths that are CI configuration, ciEntries) and the issues the brought commits' messages close.
+func confirmationText(repo string, h head, r branchReport, from, statFrom, tree string, ci []string) (ConfirmationText, error) {
 	show, err := reviewOutput(repo, "show", "-s", "--no-show-signature", "--format=fuller", h.sha)
 	if err != nil {
 		return ConfirmationText{}, sys.Errorf("git show %s: %v", short12(h.sha), err)
 	}
-	log, err := reviewOutput(repo, "log", "--no-decorate", "--format=%H %s", cur+".."+h.sha)
+	log, err := reviewOutput(repo, "log", "--no-decorate", "--format=%H %s", from+".."+h.sha)
 	if err != nil {
 		return ConfirmationText{}, sys.Errorf("git log %s: %v", short12(h.sha), err)
 	}
-	stat, err := diffStat(repo, cur, tree)
+	stat, err := diffStat(repo, statFrom, tree)
+	if err != nil {
+		return ConfirmationText{}, err
+	}
+	closes, err := closedIssues(repo, from+".."+h.sha)
 	if err != nil {
 		return ConfirmationText{}, err
 	}
@@ -582,7 +665,7 @@ func confirmationText(repo string, h head, cur, tree, into string, a Acceptance)
 		}
 	}
 	return ConfirmationText{Branch: sys.SanitizeLine(h.branch), Commit: sys.Sanitize(string(show)), Commits: commits,
-		DiffStat: stat, Lists: confirmLists(r), Secrets: confirmSecrets(r.secrets), Verify: confirmVerify(h.verify)}, nil
+		DiffStat: stat, Lists: confirmLists(r, ci, closes), Secrets: confirmSecrets(r.secrets), Verify: confirmVerify(h.verify)}, nil
 }
 
 // diffStat is the diff stat from cur to tree, sanitized.
@@ -594,8 +677,9 @@ func diffStat(repo, cur, tree string) (string, error) {
 	return sys.Sanitize(string(stat)), nil
 }
 
-// confirmLists is every flag list of r, empty ones included, complete.
-func confirmLists(r branchReport) []ConfirmList {
+// confirmLists is every flag list of r, empty ones included, complete, then ci and closes (ListCIConfig and
+// ListClosesIssues).
+func confirmLists(r branchReport, ci, closes []string) []ConfirmList {
 	entries := func(fs []flag) []string {
 		out := []string{}
 		for _, f := range fs {
@@ -616,7 +700,65 @@ func confirmLists(r branchReport) []ConfirmList {
 		{ListReviewBeforeBuild, entries(r.v.review)},
 		{ListHiddenCharacters, hidden},
 		{ListLargeFiles, large},
+		{ListCIConfig, append([]string{}, ci...)},
+		{ListClosesIssues, append([]string{}, closes...)},
 	}
+}
+
+// ciConfigPaths are the paths that are CI configuration whatever the repo's ci_paths add: GitHub's workflows, which
+// an on: push run takes from the pushed commit, and the local actions they call.
+var ciConfigPaths = []string{".github/workflows", ".github/actions"}
+
+// isCIConfig reports whether path is CI configuration: one of ciConfigPaths or extra (the repo's ci_paths, literal
+// paths without a trailing slash), or below one.
+func isCIConfig(path string, extra []string) bool {
+	for _, p := range slices.Concat(ciConfigPaths, extra) {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ciEntries is the ListCIConfig entries of paths, once each, in order.
+func ciEntries(paths, extra []string) []string {
+	out := []string{}
+	for _, p := range paths {
+		if e := sys.SanitizeLine(p) + "  (CI configuration)"; isCIConfig(p, extra) && !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// closingKeyword finds an issue reference after one of GitHub's closing keywords, as a commit message closes an issue
+// with once the commit reaches the default branch: #N, OWNER/NAME#N or an issue URL.
+var closingKeyword = regexp.MustCompile(`(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+((?:[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)?#[0-9]+|https?://[^\s/]+/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/issues/[0-9]+)`)
+
+// closedIssues is the ListClosesIssues entries of the commits revs names: each issue reference after a closing
+// keyword in their messages, with the keyword and the commit, once each.
+func closedIssues(repo, revs string) ([]string, error) {
+	out, err := reviewOutput(repo, "log", "--no-decorate", "--format=%H%x00%B%x00", revs)
+	if err != nil {
+		return nil, sys.Errorf("git log %s: %v", revs, err)
+	}
+	return closingRefs(string(out)), nil
+}
+
+// closingRefs reads `git log --format=%H%x00%B%x00` output into closedIssues' entries.
+func closingRefs(log string) []string {
+	entries := []string{}
+	f := strings.Split(log, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		commit := short12(strings.TrimSpace(f[i]))
+		for _, m := range closingKeyword.FindAllStringSubmatch(f[i+1], -1) {
+			e := sys.SanitizeLine(m[2]) + "  (" + sys.SanitizeLine(m[1]) + ", commit " + commit + ")"
+			if !slices.Contains(entries, e) {
+				entries = append(entries, e)
+			}
+		}
+	}
+	return entries
 }
 
 func confirmSecrets(s secretScan) ConfirmSecrets {

@@ -54,7 +54,7 @@ func stageVerify(dir string, o *driver.RunOptions) error {
 func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug) importer.Verification {
 	keys := p.Repo(root)
 	v := importer.Verification{Command: keys.Verify, Image: p.RepoImage(root), Store: importer.VerifyStore(c.StateDir, slug),
-		BaseStore: importer.VerifyBaseStore(c.StateDir, slug), Reviewed: workspace.ReviewedRecordPath(c, slug),
+		BaseStore: importer.VerifyBaseStore(c.StateDir, slug), Reviewed: workspace.ReviewedRecordPath(c, slug), Published: workspace.PublishedRecordPath(c, slug),
 		Landed: workspace.LandedCachePath(c, slug), Analyses: workspace.AnalysisCachePath(c, slug)}
 	v.Report = keys.VerifyReport
 	v.Timeout = keys.VerifyTimeout.Duration()

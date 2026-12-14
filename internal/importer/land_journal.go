@@ -26,28 +26,32 @@ import (
 const (
 	landStarted = "started" // written before the index, the work tree or the branch changes
 	landLanded  = "landed"  // the commit is in place; the record is still to be written
+	landPushed  = "pushed"  // a push: the remote branch holds the commit; the record is still to be written
 )
 
 // LandJournal is an emu land in progress, written to $EMU_STATE/land/ before the landing changes anything and removed
 // once it is recorded: what emu land --abort and a rerun need to finish it or put everything back.
 type LandJournal struct {
-	ID      string    `json:"id"` // names the landing: its record line carries it, so a rerun records it once
-	Root    string    `json:"root"`
-	Parent  string    `json:"parent"`           // the repo's slug
-	Slug    string    `json:"slug"`             // the workspace the branch was imported from
-	Task    string    `json:"task,omitempty"`   // the task's name; "" for the repo's own workspace
-	Branch  string    `json:"branch"`           // the imported branch (the session's name)
-	Ref     string    `json:"ref"`              // the checked-out branch landed into
-	Head    string    `json:"head"`             // its commit before the landing: what an abort puts back
-	Commit  string    `json:"commit"`           // the commit landed
-	Tree    string    `json:"tree"`             // the tree the landing leaves
-	Mode    string    `json:"mode"`             // workspace.LandMerge or LandApply
-	Paths   []string  `json:"paths"`            // every path the landing changes: what an abort restores
-	Method  string    `json:"confirmed"`        // how the owner confirmed (workspace.Confirmed*)
-	Series  []string  `json:"series,omitempty"` // a series: every commit its confirmation covered, in order
-	Step    string    `json:"step"`
-	Result  string    `json:"result,omitempty"` // merge: the branch's commit once landed
-	Started time.Time `json:"started"`
+	ID     string   `json:"id"` // names the landing: its record line carries it, so a rerun records it once
+	Root   string   `json:"root"`
+	Parent string   `json:"parent"`           // the repo's slug
+	Slug   string   `json:"slug"`             // the workspace the branch was imported from
+	Task   string   `json:"task,omitempty"`   // the task's name; "" for the repo's own workspace
+	Branch string   `json:"branch"`           // the imported branch (the session's name)
+	Ref    string   `json:"ref"`              // the checked-out branch landed into
+	Head   string   `json:"head"`             // its commit before the landing: what an abort puts back
+	Commit string   `json:"commit"`           // the commit landed
+	Tree   string   `json:"tree"`             // the tree the landing leaves
+	Mode   string   `json:"mode"`             // workspace.LandMerge, LandApply or LandPush
+	Paths  []string `json:"paths"`            // every path the landing changes: what an abort restores; none for a push
+	Method string   `json:"confirmed"`        // how the owner confirmed (workspace.Confirmed*)
+	Series []string `json:"series,omitempty"` // a series: every commit its confirmation covered, in order
+	Step   string   `json:"step"`
+	Result string   `json:"result,omitempty"` // merge: the branch's commit once landed
+	// Publish is where a push (mode LandPush) sends the commit, as its confirmation showed; Ref is then the
+	// checked-out branch whose upstream is the base, Head the base's commit after the fetch, and Tree the commit's.
+	Publish *ConfirmPublish `json:"publish,omitempty"`
+	Started time.Time       `json:"started"`
 }
 
 // LandJournalPath is the journal of a landing into the work tree at root: one per work tree, so a linked worktree has
@@ -177,10 +181,11 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	return j, nil
 }
 
-// checkCovered refuses p unless ok covered exactly p's commits, in order, by a known method.
+// checkCovered refuses p unless ok covered exactly p's commits, in order, as a local landing, by a known method.
 func checkCovered(p LandPlan, ok Confirmed) error {
-	if want := p.commits(); !slices.Equal(ok.Commits, want) {
-		return sys.RefuseNoTry(fmt.Sprintf("the confirmation covered %s, not %s; nothing landed", shortList(ok.Commits), shortList(want)))
+	if want := p.commits(); !slices.Equal(ok.Commits, want) || ok.Target != TargetLocal {
+		return sys.RefuseNoTry(fmt.Sprintf("the confirmation covered %s (target %q), not a landing of %s; nothing landed", shortList(ok.Commits),
+			sys.SanitizeLine(ok.Target), shortList(want)))
 	}
 	if ok.Method != workspace.ConfirmedTouchID && ok.Method != workspace.ConfirmedPassword {
 		return sys.Errorf("the confirmation reported an unknown method %q; nothing landed", sys.SanitizeLine(ok.Method))
@@ -385,7 +390,17 @@ func (j LandJournal) validate() error {
 			return fmt.Errorf("its path %q is not inside the work tree", p)
 		}
 	}
-	return nil
+	switch {
+	case j.Mode != workspace.LandPush && j.Publish != nil:
+		return fmt.Errorf("a %s landing has a publish block", j.Mode)
+	case j.Mode != workspace.LandPush:
+		return nil
+	case j.Publish == nil:
+		return errors.New("a push has no publish block")
+	case len(j.Paths) > 0:
+		return errors.New("a push lists paths")
+	}
+	return j.Publish.check(j.Task, j.Commit)
 }
 
 // readJournal is the journal at path, nil when there is none. A file that holds no landing emu can act on (empty, not
@@ -451,9 +466,19 @@ func ResumeLandTo(w io.Writer, path, repo string, abort bool, record func(LandJo
 		}
 	}
 	j, done, err := pendingLanding(path, repo, abort, say)
-	if j == nil {
-		return done, rec, err
+	switch {
+	case j == nil:
+	case j.Mode == workspace.LandPush:
+		done, err = resumePush(path, repo, *j, abort, record, say)
+	default:
+		done, err = resumeLanding(path, repo, j, abort, record, say)
 	}
+	return done, rec, err
+}
+
+// resumeLanding is ResumeLandTo for j, a local landing: it records j when it is in place, and otherwise puts it back
+// or, with the branch elsewhere, refuses or (abort) drops the journal.
+func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(LandJournal), say func(string, *LandJournal, string)) (bool, error) {
 	branch := strings.TrimPrefix(j.Ref, "refs/heads/")
 	tip, built := builtOn(*j)
 	if !abort && (built || landComplete(*j)) {
@@ -462,7 +487,7 @@ func ResumeLandTo(w io.Writer, path, repo string, abort bool, record func(LandJo
 		}
 		record(*j)
 		if err := removeJournal(path); err != nil {
-			return true, rec, err
+			return true, err
 		}
 		if built {
 			say("recorded", j, fmt.Sprintf("The interrupted landing of %s into %s had completed, and %s has moved on to %s since; it is now recorded.\n%s%s",
@@ -470,36 +495,36 @@ func ResumeLandTo(w io.Writer, path, repo string, abort bool, record func(LandJo
 		} else {
 			say("recorded", j, "An interrupted landing had completed; it is now recorded.\n"+landedText(*j)+seriesNote(*j, true)+notPushed)
 		}
-		return true, rec, nil
+		return true, nil
 	}
 	if err := rollBack(*j); err != nil {
 		var moved branchMoved
 		if !errors.As(err, &moved) {
-			return true, rec, err
+			return true, err
 		}
 		switch {
 		case built:
-			return true, rec, sys.Refuse(fmt.Sprintf("%s moved on to %s since the landing of %s, which is in place; nothing undone, and a later commit is never thrown away. "+
+			return true, sys.Refuse(fmt.Sprintf("%s moved on to %s since the landing of %s, which is in place; nothing undone, and a later commit is never thrown away. "+
 				"emu land records the landing and clears its journal", branch, short12(tip), short12(j.Commit)),
 				"emu land "+LandTarget{Task: j.Task, Branch: j.Branch}.landArgs()+repoSuffix(repo))
 		case !abort:
-			return true, rec, sys.Refuse(moved.what+"; nothing undone. emu land --abort drops this landing's journal without touching the work tree",
+			return true, sys.Refuse(moved.what+"; nothing undone. emu land --abort drops this landing's journal without touching the work tree",
 				"emu land --abort"+repoSuffix(repo))
 		}
 		if err := removeJournal(path); err != nil {
-			return true, rec, err
+			return true, err
 		}
 		say("dropped", j, fmt.Sprintf("Dropped the journal of the interrupted landing of %s into %s (%s, stopped at %s, begun %s): %s; nothing was undone, "+
 			"and files the landing wrote may still be in the work tree (git -C %s status).\n%s", short12(j.Commit), branch, j.Mode, j.Step,
 			j.Started.Format(time.RFC3339), moved.what, sys.ShellQuote(repo), seriesNote(*j, false)))
-		return true, rec, nil
+		return true, nil
 	}
 	if err := removeJournal(path); err != nil {
-		return true, rec, err
+		return true, err
 	}
 	say("undone", j, fmt.Sprintf("Undid the interrupted landing of %s: %s is back at %s with a clean tree.\n%s", short12(j.Commit),
 		branch, short12(j.Head), seriesNote(*j, false)))
-	return abort, rec, nil
+	return abort, nil
 }
 
 // fillResult sets the merge result of a landing that is complete, from a journal killed before it reached landed

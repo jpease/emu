@@ -78,10 +78,12 @@ type SessionEvent struct {
 	Call       string   `json:"call,omitempty"`       // call: the tool called, e.g. task_start
 	Branch     string   `json:"branch,omitempty"`     // call: the branch a review or land request named (the session's name, a validated ref)
 	Commit     string   `json:"commit,omitempty"`     // land: the commit landed; call: that branch's tip
-	Mode       string   `json:"mode,omitempty"`       // land: LandMerge or LandApply
+	Mode       string   `json:"mode,omitempty"`       // land: LandMerge, LandApply or LandPush
 	Confirmed  string   `json:"confirmed,omitempty"`  // land: how the owner confirmed
 	LandID     string   `json:"land_id,omitempty"`    // land: the landing's id (its journal's), so a rerun records it once
 	Series     []string `json:"series,omitempty"`     // land: every commit one confirmation covered, in order, when it covered a series
+	PushRepo   string   `json:"push_repo,omitempty"`  // land, mode push: the GitHub repository (owner/name) the commit was pushed to
+	RemoteRef  string   `json:"remote_ref,omitempty"` // land, mode push: the branch it was pushed as, refs/heads/emu/<task>/<sha12>
 	SendBytes  *int     `json:"send_bytes,omitempty"` // send: byte length of the text, never the text
 	SendSHA256 string   `json:"send_sha256,omitempty"`
 }

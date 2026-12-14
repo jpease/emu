@@ -114,9 +114,11 @@ func tools() []tool {
 		},
 		{
 			name: "task_land_request",
-			desc: "Ask the owner to land an imported branch of a task of the bound repo. Lands nothing: emu records the " +
-				"request and returns the command the owner runs, emu land, which shows emu's own confirmation (the " +
-				"commit, the diff stat and every flag list) and lands only what the owner confirms.",
+			desc: "Ask the owner to land an imported branch of a task of the bound repo. Lands and pushes nothing: emu " +
+				"records the request and returns the command the owner runs, emu land, which shows emu's own confirmation " +
+				"(the commit, the diff stat and every flag list) and lands only what the owner confirms. When the repo's " +
+				"policy enables it, the result also carries owner_step_push, emu land --push, which pushes the commit to " +
+				"a branch emu names on the owner's remote behind the same kind of confirmation; the owner chooses.",
 			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", true}},
 			run:  (*Server).landRequest,
 		},
@@ -599,13 +601,16 @@ type landDoc struct {
 	Task      string                `json:"task"`
 	Branch    importer.BranchStatus `json:"branch"`
 	OwnerStep sys.Action            `json:"owner_step"`
-	Note      string                `json:"note"`
-	Untrusted bool                  `json:"untrusted"`
+	// OwnerStepPush is emu land --push for the branch, when the repo's policy sets push_remote and push_repo (D-194);
+	// absent otherwise.
+	OwnerStepPush *sys.Action `json:"owner_step_push,omitempty"`
+	Note          string      `json:"note"`
+	Untrusted     bool        `json:"untrusted"`
 }
 
 // landRequest records that the host agent asks the owner to land an imported branch, and returns the command the
-// owner runs. It lands nothing and runs nothing: emu land shows emu's own confirmation and lands only what the
-// owner confirms there (rule R6).
+// owner runs, and emu land --push beside it when the repo's policy enables pushing. It lands, pushes and runs
+// nothing: emu land shows emu's own confirmation and acts only on what the owner confirms there (rule R6).
 func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) {
 	t, err := s.existing(a, rec)
 	if err != nil {
@@ -629,9 +634,24 @@ func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) 
 	if st.State == importer.StateLanded || st.State == importer.StatePushed {
 		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is already %s", b, t.Name, st.State))
 	}
+	p, err := s.host.Policy()
+	if err != nil {
+		return nil, err
+	}
 	step := sys.NewAction("land", "emu", "land", "--task", t.Name.String(), "--branch", b.String(), s.root.String())
-	s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s", t.Name, b, st.Commit, step.Command)
-	return landDoc{Requested: true, Task: t.Name.String(), Branch: st, OwnerStep: step, Untrusted: true,
+	doc := landDoc{Requested: true, Task: t.Name.String(), Branch: st, OwnerStep: step, Untrusted: true,
 		Note: "Nothing was landed. The request is in emu's record and on the owner's emu host serve output; the owner runs " +
-			"owner_step, which shows emu's own confirmation and lands only the commit it showed."}, nil
+			"owner_step, which shows emu's own confirmation and lands only the commit it showed."}
+	if k := p.Repo(s.root.String()); k.PushRemote != "" && !k.PushRepo.IsZero() {
+		push := sys.NewAction("land", "emu", "land", "--push", "--task", t.Name.String(), "--branch", b.String(), s.root.String())
+		doc.OwnerStepPush = &push
+		doc.Note = "Nothing was landed or pushed. The request is in emu's record and on the owner's emu host serve output. The owner " +
+			"chooses: owner_step lands the commit in the checked-out branch; owner_step_push pushes it to a branch emu names on " +
+			"the owner's remote, where CI runs on it and the owner opens the pull request. Either shows emu's own confirmation, " +
+			"which states which it is, and acts only on the commit it showed."
+		s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s, or pushes it with: %s", t.Name, b, st.Commit, step.Command, push.Command)
+		return doc, nil
+	}
+	s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s", t.Name, b, st.Commit, step.Command)
+	return doc, nil
 }

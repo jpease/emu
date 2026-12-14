@@ -425,6 +425,33 @@ func TestParseRepo(t *testing.T) {
 	}
 }
 
+// ParseRepoURL takes the three URL forms that reach a GitHub repository and nothing else; ShowURL never prints a URL's
+// credentials.
+func TestParseRepoURL(t *testing.T) {
+	for _, s := range []string{"https://github.com/Owner/app", "https://github.com/Owner/app.git", "ssh://git@github.com/Owner/app.git",
+		"git@GitHub.com:Owner/app.git", "git@github.com:Owner/app"} {
+		host, r, err := ParseRepoURL(s)
+		if err != nil || host != "github.com" || !r.Same(Repo{"owner", "APP"}) {
+			t.Errorf("ParseRepoURL(%q) = %q %v %v", s, host, r, err)
+		}
+	}
+	for _, s := range []string{"", "/srv/app.git", "file:///srv/app.git", "http://github.com/o/app", "https://github.com:443/o/app",
+		"https://user:tok@github.com/o/app", "ssh://github.com/o/app", "ssh://git@github.com:22/o/app", "ext::sh -c x", "git@github.com:o/app/extra",
+		"git@github.com:o", "https://github.com/o/app?x=1", "git@localhost:o/app", "github.com:o/app", "git@github.com:-o/app", "git@github.com:o/.."} {
+		if _, _, err := ParseRepoURL(s); err == nil {
+			t.Errorf("ParseRepoURL(%q) accepted", s)
+		}
+	}
+	for in, want := range map[string]string{
+		"https://user:tok@github.com/o/app": "https://***@github.com/o/app", "https://tok@github.com/o/app": "https://***@github.com/o/app",
+		"ssh://git@github.com/o/app": "ssh://git@github.com/o/app", "git@github.com:o/app": "git@github.com:o/app", "x\ny": "x\\ny",
+	} {
+		if got := ShowURL(in); got != want {
+			t.Errorf("ShowURL(%q) = %q; want %q", in, got, want)
+		}
+	}
+}
+
 func TestParseDraftOps(t *testing.T) {
 	old := draft(t, "old.md", "title: t\nlabels: a")
 	if old.Op != Create || old.Issue != 0 || old.Subject() != `"t"` {

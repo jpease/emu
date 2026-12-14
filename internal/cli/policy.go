@@ -117,6 +117,10 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   credentials = ["github"]             # narrows the [credential] tables (default all; [] none); credential_paths narrows paths
   task_net = "dev"                     # the profile the repo's tasks (emu task start) run on; default llm
   task_yolo = false                    # the repo's tasks run the tool without its no-prompt mode; default true
+  push_remote = "origin"               # the remote emu land --push pushes to (with push_repo; --push is off unless both are set)
+  push_repo = "owner/name"             # the GitHub repository (on gh_host) that remote's effective fetch and push URLs must name
+  push_allow_ci_changes = true         # emu land --push may push changes to .github/workflows, .github/actions and ci_paths
+  ci_paths = [".gitlab-ci.yml"]        # more CI configuration paths for that check and the window's CI list
   [repo."/abs/path/to/repo".task_tools]  # the tools and models emu task start --tool/--model may pick
   claude = ["opus", "sonnet"]          # a tool with [] runs only on its default model
 
@@ -125,7 +129,7 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
 
 env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
 verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, provider_tools, allow_betas, mcp, mcp_dev,
-mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools:
+mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote, push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table. env names containing KEY, TOKEN, SECRET, PASSWORD or
 CREDENTIAL, GIT_CONFIG_* names (git's configuration channel, which emu uses for its hooks), token-shaped values,
 and names emu sets or provider keys are refused. accept_risky_paths entries are
@@ -139,6 +143,10 @@ siblings (repo-only) lists directories relative to the repo root that resolve ou
 into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
 sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.
 issues_repo is owner/name and may differ from the code's repo; emu never derives it from the repo.
+push_remote and push_repo (repo-only) enable emu land --push: the remote must exist in the host repo's .git/config and
+its effective fetch and push URLs (after insteadOf and pushInsteadOf; exactly one each) must name push_repo on gh_host.
+ci_paths entries are literal paths like block_paths; a commit changing one of them or .github/workflows or
+.github/actions refuses emu land --push unless push_allow_ci_changes = true.
 allow_dev and allow_llm in a [repo] table reach that repo's sessions alone (allow_llm on both profiles, allow_dev on
 dev): each session gets an allow rule when it starts, for its own subnet in a container or its VM slot's listeners in
 a macOS VM, applied with squid -k reconfigure, so no emu reload is needed. A registry host the read-only registry
@@ -276,6 +284,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		v = v.with(settingsItem(policy.Effective{Key: "build_output", Value: strings.Join(pats, " "), Source: policy.FromDefault}))
 	}
 	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
+		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
 		settingsItem(p.VMSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...), settingsItem(p.UnattendedSetting(dir)...))
 }
