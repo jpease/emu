@@ -43,8 +43,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250, D-260
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250, D-260, D-270
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -6304,3 +6304,42 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   ran out from a refusal); one status for a wait that ran out and one with nothing to wait on (a loop that calls again
   on it would spin); keeping the 120 s cap on the CLI (nothing shared to protect, and a cap forces the loop the issue
   removes); Go's `time.ParseDuration` syntax (emu's other duration options take `90m`, `8h`, seconds).
+
+### `emu doctor --task REPO` and a checklist say what a repo's tasks need before the first one (#73) {#D-270}
+
+- **Decision (implementer):** what a repo's tasks need from the owner is one checklist, "Running tasks for a repo" in
+  docs/reference.md, and one check, `emu doctor --task REPO`. The check adds a `tasks` group to `emu doctor`'s report:
+  - `task start` runs `emu.TaskOptions`, the policy checks of `emu task start`, on a probe prompt without starting
+    anything. It is ok when a start would run the policy `tool`, or, with no usable `tool`, when a start naming a
+    tool from `task_tools` would. Otherwise it is missing with the refusal's text and the `tool` line to add. It is
+    the group's only required check, so `emu doctor --task` exits 1 when no task of the repo can start.
+  - `worker network` names `task_net` and its source, and one line per language the repo's tracked files show
+    (`repo.DetectLangs`: go, node, python, rust, elixir, swift) says how a `dev` worker reaches that registry, or, on
+    `llm`, that it reaches none, with `task_net = "dev"` as the fix.
+  - `caps` (the repo's `mem`, `cpus`, `timeout`, `min_free` and the global `machine_cap`, with sources), `verify`
+    (missing when unset) and `proxy` (missing when the running proxy serves an older allowlist than this emu and
+    policy render, fix `emu reload`; `policy.StaleProxyWarning`) are advice and never change the exit status.
+  - The host-agent guide gets a section naming the same keys. A confined host agent relays what emu itself says
+    about a repo's task setup (a `task_start` refusal and its `try:` line, or `emu doctor --task` output the owner
+    shows it), and only that; it never recommends widening `task_net`.
+- **Reason:** dogfooding #38 found each first-run step only by failing: a start refused for a missing `tool` or
+  `task_tools`, a Go repo's task on the default `llm` that had no `GOPROXY` and found out only inside the worker, a
+  stale proxy after an upgrade refusing starts while other tasks ran, and an unbuilt image. Running the start's own
+  policy checks, rather than a copy of them, keeps the check from drifting from what `emu task start` refuses. Detecting
+  the languages from tracked files (as build-output detection already does) is what lets the check say "go test
+  cannot fetch modules" before a task runs, not after.
+- **Consequence:**
+  - `emu doctor` without `--task` is unchanged. With it, the host checks run as before and the group follows them;
+    `--json` carries the group's checks with route `tasks`.
+  - The check reads the policy and the repo's tracked files; it starts no session and changes nothing. The proxy line
+    asks Docker for the running proxy's digest label only.
+  - The advice lines use the `missing` state with `required` false, as the macOS checks do, so a reader sees a fix
+    for each without the exit status changing.
+  - The guide's "never suggest a widened network profile" stays. The agent may relay what an emu refusal or doctor
+    line says, including the key it names, but a handoff note, verify output or other task output never triggers
+    naming a key: that text is session-authored, and a prompt-injected task could otherwise steer the agent toward
+    recommending `dev` and its GitHub egress (review of #73).
+- **Rejected:** a line in `emu policy show` (its settings are key, value and source; "can a task start" and "what does
+  the worker reach for Go" are derived answers with a fix, which is doctor's shape); defaulting `task_net` to `dev` for
+  repos whose languages need a registry (widening a task's egress stays the owner's explicit choice, D-137); a
+  separate `emu task check` command (a second place for host-readiness checks beside `emu doctor`).

@@ -1,0 +1,195 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// doctorTasks groups the checks of `emu doctor --task REPO` (DECISIONS D-270).
+const doctorTasks = "tasks"
+
+// taskDoctor is what `emu doctor --task` reads about one repo, so a test can set each part in turn: the repo's root,
+// the host policy, the settings emu run would apply to it (policy.Apply with the route's defaults), the languages its
+// tracked files show (repo.DetectLangs) and the shared proxy's state.
+type taskDoctor struct {
+	root     string
+	policy   *policy.Policy
+	settings []policy.Effective
+	langs    []repo.Lang
+	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
+	// policy.StaleProxyWarning's text ("" when current).
+	proxy func() (up bool, stale string, err error)
+}
+
+// langReach says, for each language a repo's tracked files show, what a task's worker on the dev profile gets to
+// fetch its dependencies (docs/reference.md, "Go modules" and "npm, PyPI and crates.io"). On llm it gets none of it.
+var langReach = map[repo.Lang]struct{ name, dev string }{
+	repo.LangGo:     {"go modules", "GOPROXY is emu's module proxy"},
+	repo.LangNode:   {"npm packages", "npm, pnpm, yarn and bun use emu's registry proxy"},
+	repo.LangPython: {"python packages", "pip and uv use emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX)"},
+	repo.LangRust:   {"rust crates", "cargo uses emu's registry proxy; rustup reaches static.rust-lang.org"},
+	repo.LangElixir: {"hex packages", "mix reaches hex.pm and repo.hex.pm"},
+	repo.LangSwift:  {"swift packages", "SwiftPM reaches GitHub, and CocoaPods its CDN on the macOS VM route"},
+}
+
+// taskChecks are the checks of `emu doctor --task`: whether a task of the repo can start, what its worker reaches for
+// each language the repo uses, the caps it runs under, whether the import verifies its branches, and whether the
+// proxy serves the current allowlist. Only the first is required: the others are advice an orchestrator reads before
+// its first task, each with the policy line or command that changes it.
+func taskChecks(t taskDoctor) []doctorCheck {
+	table := fmt.Sprintf("[repo.%q] of policy.toml", t.root)
+	check := func(name string, state checkState, detail, fix string) doctorCheck {
+		return doctorCheck{Route: doctorTasks, Name: name, State: state, Detail: detail, Fix: fix}
+	}
+	start := taskStartCheck(t, table)
+	out := []doctorCheck{start}
+
+	net := t.policy.TaskNet(t.root)
+	netSrc := "default"
+	if e, ok := effectiveOf(t.policy.TaskSettings(t.root), "task_net"); ok {
+		netSrc = string(e.Source)
+	}
+	if net == proxy.NetDev {
+		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net dev (%s): the model API, GitHub, emu's registry proxy and the allow_dev hosts", netSrc), ""))
+	} else {
+		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net llm (%s): the model API and the allow_llm hosts only; no GitHub and no package registry", netSrc), ""))
+	}
+	for _, l := range t.langs {
+		r, ok := langReach[l]
+		if !ok {
+			continue
+		}
+		if net == proxy.NetDev {
+			out = append(out, check(r.name, checkOK, r.dev, ""))
+			continue
+		}
+		out = append(out, check(r.name, checkMissing,
+			"llm gives a worker no registry, so it cannot fetch what the workspace does not already hold (vendored dependencies still work)",
+			`task_net = "dev" in `+table))
+	}
+
+	caps := make([]string, 0, 5)
+	for _, k := range []string{"mem", "cpus", "timeout", "min_free"} {
+		if e, ok := effectiveOf(t.settings, k); ok {
+			caps = append(caps, fmt.Sprintf("%s %s (%s)", k, e.Value, e.Source))
+		}
+	}
+	if e, ok := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap"); ok {
+		caps = append(caps, fmt.Sprintf("machine_cap %s (%s)", e.Value, e.Source))
+	}
+	out = append(out, check("caps", checkOK, strings.Join(caps, ", ")+"; idle_timeout 20m (off for claude, which prints only at the end of its turn)", ""))
+
+	if v := t.policy.VerifySetting(t.root); len(v) > 0 {
+		limit, _ := effectiveOf(v, "verify_timeout")
+		out = append(out, check("verify", checkOK, fmt.Sprintf("%q, verify_timeout %s (%s): the import runs it on each branch, with emu's registry proxy as its only network",
+			v[0].Value, limit.Value, limit.Source), ""))
+	} else {
+		out = append(out, check("verify", checkMissing, "not set: the import does not check a task's branches",
+			`verify = "<the repo's test command>" in `+table))
+	}
+	return append(out, proxyCheck(t.proxy))
+}
+
+// taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) without starting anything. A repo
+// whose policy tool cannot run a task can still start one that names a tool from its task_tools, so that case passes
+// with a detail saying so.
+func taskStartCheck(t taskDoctor, table string) doctorCheck {
+	c := doctorCheck{Route: doctorTasks, Name: "task start", Required: true}
+	listed, hasList := effectiveOf(t.policy.TaskSettings(t.root), "task_tools")
+	const probe = "emu doctor --task"
+	_, err := emu.TaskOptions(t.policy, t.root, probe, "", "")
+	if err == nil {
+		e, _ := effectiveOf(t.settings, "tool")
+		c.Detail = fmt.Sprintf("runs %s (%s) on its default model; ", e.Value, e.Source)
+		if hasList {
+			c.Detail += "--tool and --model may pick from task_tools (" + listed.Value + ")"
+		} else {
+			c.Detail += "no task_tools, so --tool and --model are refused"
+		}
+		return c
+	}
+	for _, name := range t.policy.TaskToolNames(t.root) {
+		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tool.Tool(name), ""); perr == nil {
+			c.Detail = sys.RefusalOf(err.Error()).What + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
+			return c
+		}
+	}
+	c.State = checkMissing
+	c.Detail = sys.RefusalOf(err.Error()).What
+	c.Fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `; task_tools = { claude = [] } there lets a start pick the tool`
+	return c
+}
+
+// proxyCheck reports the shared proxy: a proxy that serves an older allowlist than the policy renders (after an emu
+// upgrade, or a global allow_* edit) is replaced by the next session start only while no session runs; while one
+// does, every start is refused until emu reload.
+func proxyCheck(state func() (bool, string, error)) doctorCheck {
+	c := doctorCheck{Route: doctorTasks, Name: "proxy"}
+	up, stale, err := state()
+	switch {
+	case err != nil:
+		c.State, c.Detail = checkSkipped, "cannot compare the running proxy with the policy: "+firstLine(err.Error())
+	case !up:
+		c.State, c.Detail = checkSkipped, "not running; the next session starts it"
+	case stale != "":
+		c.State = checkMissing
+		c.Detail = "the running proxy serves an older allowlist than this emu and policy render (after an upgrade or a global allow_* edit); a start is refused while any session runs"
+		c.Fix = "emu reload (sessions already running lose their open connections while it restarts)"
+	default:
+		c.Detail = "serves the current allowlist"
+	}
+	return c
+}
+
+// effectiveOf is the setting named key in es.
+func effectiveOf(es []policy.Effective, key string) (policy.Effective, bool) {
+	for _, e := range es {
+		if e.Key == key {
+			return e, true
+		}
+	}
+	return policy.Effective{}, false
+}
+
+// hostTaskDoctor reads what `emu doctor --task` reports about the repo at arg from the host: its root, the policy, the
+// settings emu run would apply on its route, the languages its tracked files show and the running proxy.
+func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoctor, error) {
+	root, err := repo.ResolveRepo(ctx, arg)
+	if err != nil {
+		return taskDoctor{}, err
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return taskDoctor{}, err
+	}
+	opts, _, err := emu.ScanRunArgs(nil)
+	if err != nil {
+		return taskDoctor{}, err
+	}
+	def := driver.Defaults{}
+	if d, err := emu.Drivers(c).For(ctx, root, false); err == nil {
+		def = d.Defaults()
+	}
+	dir := root.String()
+	return taskDoctor{
+		root:     dir,
+		policy:   p,
+		settings: p.Apply(&opts, dir, def),
+		langs:    repo.BuildOf(ctx, dir, nil).Langs,
+		proxy: func() (bool, string, error) {
+			digest, up := proxy.RunningDigest(ctx)
+			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })
+			return up, stale, err
+		},
+	}, nil
+}

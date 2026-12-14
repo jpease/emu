@@ -70,6 +70,11 @@ func (p *Policy) TaskYolo(root string) bool {
 	return true
 }
 
+// TaskToolNames are the tools the repo at root's task_tools lists, sorted; none when it sets no task_tools.
+func (p *Policy) TaskToolNames(root string) []string {
+	return slices.Sorted(maps.Keys(p.table(root).taskTools))
+}
+
 // TaskSettings are task_net, task_yolo and machine_cap as `emu policy show` prints them for the repo at root.
 func (p *Policy) TaskSettings(root string) []Effective {
 	t := p.table(root)

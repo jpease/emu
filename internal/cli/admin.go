@@ -62,7 +62,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   mcp drop ID [repo]   delete one queued MCP call without running it
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
-  doctor [--json]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; exits 1 when a required check is missing
+  doctor [--json] [--task REPO]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)
   version          print the version, commit and embedded asset digest
   policy init      write a starter policy.toml in the config directory, every default commented out; refuses to overwrite a file (see emu policy init --help)
@@ -217,11 +217,12 @@ BYTES (0: no floor), polling once a second; then removes the containers labelled
 network. Exits at once if the container ends first. One watcher per session.
 `
 
-	doctorUsage = `usage: emu doctor [--json]
+	doctorUsage = `usage: emu doctor [--json] [--task REPO]
 
-  --json  print one JSON object instead of the report: {"ok", "failed", "checks": [{route, name, state, detail, fix,
-          required}]}, the checks in report order. state is ok, missing or skipped; fix is "" unless the check is
-          missing; ok is false (and failed counts them) when a required check is missing. Exit status as below.
+  --json       print one JSON object instead of the report: {"ok", "failed", "checks": [{route, name, state, detail,
+               fix, required}]}, the checks in report order. state is ok, missing or skipped; fix is "" unless the check
+               is missing; ok is false (and failed counts them) when a required check is missing. Exit status as below.
+  --task REPO  also check what the tasks of REPO (emu task start) need, from the policy and the repo's tracked files.
 
 Check what this host has of what emu needs, and print the command that fixes each missing piece. It changes nothing.
 
@@ -230,9 +231,15 @@ container route (every platform): the docker CLI, the daemon, docker buildx (Bui
 macOS only: Xcode and Swift 6 (build emu-vm), emu-vm beside emu and signed, vm-pf and its sudoers rule against the copy
   this binary ships (emu vm install), srt for emu host, and the com.emu.reap LaunchAgent (emu install). The golden
   image is not checked here: emu vm doctor boots a clone of it.
+tasks (--task): whether emu task start can start a task of REPO (the policy tool, else task_tools; required), what its
+  worker reaches on task_net (llm: the model API only; dev: GitHub and emu's registry proxy), with one line per
+  language the repo uses (go modules, npm, python, rust, hex and swift packages): its registry on dev, none on llm,
+  the caps it runs under (mem, cpus, timeout, min_free, machine_cap), whether verify checks its imported branches, and
+  whether the running proxy serves the current allowlist (a stale one refuses every start while a session runs). Each
+  missing line names the policy key or command that changes it.
 
-Exits 1 when a container route check fails (a required check is missing); the macOS checks are reported but do not
-decide the exit status.
+Exits 1 when a container route check, or with --task the task start check, fails (a required check is missing); the
+other checks are reported but do not decide the exit status.
 `
 
 	vmUsage = `usage: emu vm <install|uninstall|doctor|golden>

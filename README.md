@@ -165,6 +165,7 @@ under `srt`'s sandbox, and emu's task tools are the only way it changes anything
 
 ```sh
 npm install -g @anthropic-ai/sandbox-runtime    # once: srt
+emu doctor --task ~/src/app                     # can the repo's tasks start, and what can they reach (policy: tool, task_net, verify)
 emu host setup claude ~/src/app                 # write the lock-down profile and the agent's guide (claude | codex | omp)
 emu host check ~/src/app                        # does the profile match, does anything run unconfined
 emu host run claude ~/src/app                   # start the control surface and claude under srt
@@ -181,7 +182,9 @@ is not.
 
 Without an agent, the same verbs work from your terminal: `emu task start fix-login --prompt "Fix the login redirect"
 ~/src/app`, then `emu task send fix-login --text "Use postgres" ~/src/app` to answer a question it left. A task starts
-from committed work, runs on `--net llm` and is imported by the same checks as `emu import`.
+from committed work, runs on `--net llm` unless the repo's `task_net` is `dev`, and is imported by the same checks as
+`emu import`. [Running tasks for a repo](docs/reference.md#running-tasks-for-a-repo) lists the policy a repo needs
+before its first task.
 
 ## Upgrading
 
