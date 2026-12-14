@@ -69,10 +69,10 @@ type sessionPlan struct {
 	net      proxy.NetProfile
 	class    proxy.Class     // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
 	ports    proxy.HostPorts // the proxy's published ports, the tunnel's slot listener among them (proxyPort)
-	hosts    []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); nil for none
+	hosts    []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
 	keysPort int             // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
 	goproxy  int             // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
-	// registryOnly makes the tunnel forward guestGoProxy alone, with no proxy listener: a verify run's (verify.go).
+	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
 	mcpPort      int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
@@ -697,9 +697,10 @@ func (s *session) stopEgressWatch() {
 
 // slotHosts gives the session its repo's own hosts on its slot's listeners, and drops what an earlier holder of the
 // slot left there, before the tunnel opens (D-188): a session whose emu run was killed keeps its hosts on the slot
-// until then. A failure refuses the session.
+// until then. A verify run's (registryOnly) hosts are its verify_allow, on the slot's verify listener alone (D-191). A
+// failure refuses the session.
 func (s *session) slotHosts(ctx context.Context) error {
-	lease := proxy.SlotLease{Slot: s.slot.n, Session: filepath.Base(s.clone), Slug: s.p.slug.String(), PID: s.d.pid}
+	lease := proxy.SlotLease{Slot: s.slot.n, Session: filepath.Base(s.clone), Slug: s.p.slug.String(), PID: s.d.pid, Verify: s.p.registryOnly}
 	s.leased = len(s.p.hosts) > 0
 	return proxy.StartSlotHosts(ctx, s.d.c, lease, s.p.hosts, s.d.reconfigure)
 }
@@ -726,7 +727,8 @@ func (s *session) proxyPort() int {
 // and egress ends with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket,
 // and on dev the guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in,
 // from its host address only (#108), so they close with it at the session's end. A verify run's tunnel (registryOnly)
-// forwards the guest's guestGoProxy alone: its guestPort leads nowhere.
+// forwards the guest's guestGoProxy and, when the run has verify_allow hosts (D-191), its guestPort to the slot's
+// verify listener; without them its guestPort leads nowhere.
 func (s *session) openTunnel(ctx context.Context) error {
 	m := s.tunnelMode()
 	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
@@ -742,6 +744,9 @@ func (s *session) openTunnel(ctx context.Context) error {
 
 // tunnelMode is what openTunnel's ssh forwards.
 func (s *session) tunnelMode() sshMode {
+	if s.p.registryOnly && len(s.p.hosts) > 0 {
+		return sshMode{forward: tunnelForward(s.p.ports.Of(proxy.VMVerifyListener(s.slot.n))), goproxy: goproxyForward(s.p.goproxy)}
+	}
 	if s.p.registryOnly {
 		return sshMode{forward: goproxyForward(s.p.goproxy)}
 	}

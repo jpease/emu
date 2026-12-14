@@ -37,7 +37,7 @@ type Driver struct {
 	pfToken     string                                            // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
 	pfPoll      time.Duration                                     // the session's vm-pf check interval; zero is 5 s
 	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
-	verifyLimit time.Duration                                     // a verify command's time limit; zero is driver.VerifyTimeout
+	verifyLimit time.Duration                                     // a verify command's time limit; zero is the job's driver.VerifyLimit
 	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
 	reconfigure func(ctx context.Context) error                   // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
 	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems

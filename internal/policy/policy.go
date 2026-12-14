@@ -75,6 +75,9 @@ type policySettings struct {
 	Verify *string `toml:"verify"` // the command emu import runs against each imported branch (policy_verify.go)
 	// VerifyReport: FORMAT:PATH of the test report verify writes, compared with the base's (policy_verify.go).
 	VerifyReport *string `toml:"verify_report"`
+	// VerifyTimeout and VerifyAllow: verify's time limit, and the hosts it reaches through the proxy (policy_verify.go).
+	VerifyTimeout *string  `toml:"verify_timeout"`
+	VerifyAllow   []string `toml:"verify_allow"`
 
 	// CommitHook and CommitMsgHook: the commands emu's git hooks run in the session at pre-commit and commit-msg
 	// (policy_commithook.go).
@@ -117,7 +120,8 @@ func repoOnlyKeys(s policySettings) []string {
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
-		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
+		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
+		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
@@ -197,6 +201,8 @@ type settings struct {
 	publish       []int                          // ports to publish, checked
 	verify        string                         // "" when unset
 	verifyReport  importer.ReportSpec            // verify_report; zero when unset
+	verifyTimeout sys.Timeout                    // verify_timeout; 0 when unset (driver.VerifyTimeout)
+	verifyAllow   []proxy.Host                   // verify_allow, checked; nil when unset
 	commitHook    string                         // commit_hook; "" when unset
 	commitMsgHook string                         // commit_msg_hook; "" when unset
 	route         *repo.Route                    // nil: detect from the repo
@@ -446,6 +452,8 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	r.publish = resolvePublish(s.Publish, check)
 	r.verify = resolveVerify(s.Verify, check)
 	r.verifyReport = resolveVerifyReport(s.VerifyReport, s.Verify != nil, check)
+	r.verifyTimeout = resolveVerifyTimeout(s.VerifyTimeout, s.Verify != nil, check)
+	r.verifyAllow = resolveVerifyAllow(s.VerifyAllow, s.Verify != nil, check)
 	resolveCommitHooks(s, r, check)
 	r.route = resolveRoute(s.Route, check)
 	r.siblings = resolveSiblings(s.Siblings, check)
@@ -796,7 +804,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.Siblings = table.siblings
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
-	o.Verify = table.verify
+	o.Verify, o.VerifyTimeout = table.verify, table.verifyTimeout.Duration()
 	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
 	return applyEnv(o, table.env)
 }
@@ -840,13 +848,15 @@ type RepoKeys struct {
 	PublicTracker    bool // allow_public_tracker
 	Verify           string
 	VerifyReport     importer.ReportSpec
+	VerifyTimeout    sys.Timeout  // verify_timeout; 0 when unset (driver.VerifyTimeout)
+	VerifyAllow      []proxy.Host // verify_allow: the hosts verify reaches through the proxy; nil for none
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport}
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow}
 }
 
 // VMDirSetting is vm_dir as `emu policy show` prints it. It has no built-in default: the macOS VM commands refuse

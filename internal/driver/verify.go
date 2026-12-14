@@ -14,15 +14,50 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/wsscript"
 )
 
-// VerifyTimeout is the wall clock one verify run's command gets on every backend that runs it. RunVerify stops the run
+// VerifyTimeout is the wall clock one verify run's command gets on every backend that runs it, unless the repo's policy
+// verify_timeout sets another (VerifyLimit, D-191), from VerifyTimeoutMin to VerifyTimeoutMax. RunVerify stops the run
 // then; the backend's reap removes a run whose emu import is gone. It counts from the client's start, so on the macOS VM
 // route the clone and boot before it are not part of it (DECISIONS D-186).
 const VerifyTimeout = 30 * time.Minute
+
+// The bounds of policy verify_timeout (D-191).
+const (
+	VerifyTimeoutMin = 5 * time.Minute
+	VerifyTimeoutMax = 4 * time.Hour
+)
+
+// VerifyLimit is the time limit of job's command: its policy verify_timeout, else VerifyTimeout.
+func VerifyLimit(job importer.VerifyJob) time.Duration {
+	if job.Timeout > 0 {
+		return job.Timeout
+	}
+	return VerifyTimeout
+}
+
+// VerifyHosts are job's policy verify_allow hosts (D-191), which the policy checked, as the proxy takes them; nil for
+// none.
+func VerifyHosts(job importer.VerifyJob) []proxy.Host {
+	var out []proxy.Host
+	for _, h := range job.Hosts {
+		out = append(out, proxy.Host(h))
+	}
+	return out
+}
+
+// VerifyReach names what job's run reaches, for the line that announces it: emu's registry proxy, and through emu's
+// proxy the policy's verify_allow hosts when it has any.
+func VerifyReach(job importer.VerifyJob) string {
+	if len(job.Hosts) == 0 {
+		return "emu's registry proxy"
+	}
+	return "emu's registry proxy and, through emu's proxy, the policy's verify_allow hosts " + sys.SanitizeLine(strings.Join(job.Hosts, " "))
+}
 
 // verifyOutputCap is how many bytes of the end of a verify run's output are kept; the rest is counted and dropped.
 const verifyOutputCap = 8 << 10
@@ -126,9 +161,9 @@ func verifyBundleNeeded(job importer.VerifyJob) bool {
 }
 
 // RunVerify runs job through run, a host process (what: "docker run") that runs VerifyScript inside the backend's
-// boundary with VerifyScriptArgs, as RunVerifyClient does with VerifyTimeout.
+// boundary with VerifyScriptArgs, as RunVerifyClient does with job's VerifyLimit.
 func RunVerify(job importer.VerifyJob, image, what string, run *exec.Cmd, stop func() error) importer.VerifyResult {
-	return RunVerifyClient(job, image, what, VerifyTimeout, func(stdin io.Reader, stdout, stderr io.Writer) error {
+	return RunVerifyClient(job, image, what, VerifyLimit(job), func(stdin io.Reader, stdout, stderr io.Writer) error {
 		run.Stdin, run.Stdout, run.Stderr = stdin, stdout, stderr
 		return run.Run()
 	}, stop)

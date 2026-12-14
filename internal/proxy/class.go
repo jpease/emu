@@ -240,10 +240,22 @@ func VMListener(slot int, p NetProfile, c Class) Listener {
 // vmSlotLast is the container port of slot's last VM listener.
 func vmSlotLast(slot int) int { return vmSlotFirst[slot] + vmSlotListeners - 1 }
 
-// VMSlotOf is the VM slot whose listener has container port port; ok is false for a port no VM listener has.
+// vmVerifyFirst is the container port of slot 0's verify listener, after the last slot's VM listeners; each slot's
+// follows the one before.
+var vmVerifyFirst = vmSlotLast(VMSlots-1) + 1
+
+// VMVerifyListener is the listener a macOS VM verify run's tunnel reaches from VM slot slot when the repo's policy sets
+// verify_allow (D-191). No class rule names it: it allows only the slot's own entry of per-session hosts, which a
+// verify run sets to its verify_allow hosts.
+func VMVerifyListener(slot int) Listener {
+	return Listener{"vm" + strconv.Itoa(slot) + "-verify", vmVerifyFirst + slot}
+}
+
+// VMSlotOf is the VM slot whose listener, a session's or a verify run's, has container port port; ok is false for a
+// port no VM listener has.
 func VMSlotOf(port int) (slot int, ok bool) {
 	for s := range VMSlots {
-		if port >= vmSlotFirst[s] && port <= vmSlotLast(s) {
+		if port >= vmSlotFirst[s] && port <= vmSlotLast(s) || port == VMVerifyListener(s).Port {
 			return s, true
 		}
 	}

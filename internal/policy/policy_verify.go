@@ -2,10 +2,14 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // resolveVerify checks verify, the repo-only command emu import runs with `bash -c` against each imported branch,
@@ -47,13 +51,54 @@ func resolveVerifyReport(v *string, hasVerify bool, check func(key string, err e
 	return spec
 }
 
-// VerifySetting is root's verify and verify_report as `emu policy show` prints them, or nothing when the repo's table
-// sets neither.
+// resolveVerifyTimeout checks verify_timeout, the repo-only limit of a verify run's command (D-191): a duration from
+// driver.VerifyTimeoutMin to driver.VerifyTimeoutMax. Like verify_report it needs a verify command. Unset is 0, the
+// default driver.VerifyTimeout.
+func resolveVerifyTimeout(v *string, hasVerify bool, check func(key string, err error)) sys.Timeout {
+	if v == nil {
+		return 0
+	}
+	if !hasVerify {
+		check("verify_timeout", errors.New("needs a verify command: set verify in the same [repo] table"))
+		return 0
+	}
+	t, err := sys.ParseTimeout(*v)
+	switch {
+	case err != nil:
+		check("verify_timeout", err)
+	case t.Duration() < driver.VerifyTimeoutMin || t.Duration() > driver.VerifyTimeoutMax:
+		check("verify_timeout", fmt.Errorf("%s is out of range: from %s to %s", t, sys.Timeout(driver.VerifyTimeoutMin), sys.Timeout(driver.VerifyTimeoutMax)))
+	}
+	return t
+}
+
+// resolveVerifyAllow checks verify_allow, the repo-only hosts a verify run reaches through emu's proxy besides the
+// registry proxy (D-191), as a [repo] table's allow_dev is checked (resolveRepoHosts): a registry host D-117 took off
+// the dev list is refused. It needs a verify command. Unset or empty is none, the default.
+func resolveVerifyAllow(entries []string, hasVerify bool, check func(key string, err error)) []proxy.Host {
+	hosts := resolveRepoHosts("verify_allow", entries, check)
+	if len(hosts) > 0 && !hasVerify {
+		check("verify_allow", errors.New("needs a verify command: set verify in the same [repo] table"))
+		return nil
+	}
+	return hosts
+}
+
+// VerifySetting is root's verify, verify_timeout, verify_allow and verify_report as `emu policy show` prints them, or
+// nothing when the repo's table sets no verify. The time limit is shown with its default.
 func (p *Policy) VerifySetting(root string) []Effective {
 	t := p.table(root)
-	var out []Effective
-	if t.verify != "" {
-		out = append(out, Effective{"verify", t.verify, FromRepo})
+	if t.verify == "" {
+		return nil
+	}
+	out := []Effective{{"verify", t.verify, FromRepo}}
+	if t.verifyTimeout != 0 {
+		out = append(out, Effective{"verify_timeout", t.verifyTimeout.String(), FromRepo})
+	} else {
+		out = append(out, Effective{"verify_timeout", sys.Timeout(driver.VerifyTimeout).String(), FromDefault})
+	}
+	if len(t.verifyAllow) > 0 {
+		out = append(out, Effective{"verify_allow", strings.Join(hostNames(t.verifyAllow), " "), FromRepo})
 	}
 	if !t.verifyReport.IsZero() {
 		out = append(out, Effective{"verify_report", t.verifyReport.String(), FromRepo})

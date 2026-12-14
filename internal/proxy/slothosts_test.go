@@ -89,8 +89,8 @@ func names(hs []Host) []string {
 // on no other listener, beside a container session's on its subnet, and every rule ends in the private-address ACLs.
 func TestRenderSessionsSlots(t *testing.T) {
 	subnet := netip.MustParsePrefix("172.30.64.16/28")
-	st := setSlot(setSlot(sessionState{"emu-c-1-net": {Subnet: subnet, Hosts: []Host{"c.example"}}}, 0, []Host{"a.example"}),
-		1, []Host{"b.example", "b2.example"})
+	st := setSlot(setSlot(sessionState{"emu-c-1-net": {Subnet: subnet, Hosts: []Host{"c.example"}}}, 0, []Host{"a.example"}, false),
+		1, []Host{"b.example", "b2.example"}, false)
 	got := sessionRules(t, renderSessions(st))
 	want := map[string][]string{subnet.String(): {"c.example"}, on(0): {"a.example"}, on(1): {"b.example", "b2.example"}}
 	if len(got) != len(want) {
@@ -109,6 +109,26 @@ func TestRenderSessionsSlots(t *testing.T) {
 	// A container session's start on another subnet leaves the slots' entries alone.
 	if next := startSession(st, "emu-d-2-net", netip.MustParsePrefix("172.30.64.32/28"), nil); len(next) != 3 {
 		t.Errorf("a container start dropped a slot's entry: %v", next)
+	}
+}
+
+// A macOS VM verify run's verify_allow hosts (D-191) are allowed on its slot's verify listener alone, never on the
+// slot's session listeners, and a session that later takes the slot replaces them with its own on those.
+func TestRenderSessionsVerifySlot(t *testing.T) {
+	st := setSlot(nil, 1, []Host{"v.example"}, true)
+	got := sessionRules(t, renderSessions(st))
+	if len(got) != 1 || !slices.Equal(got[VMVerifyListener(1).Name], []string{"v.example"}) {
+		t.Fatalf("a verify run's rules %v; want v.example on %s alone", got, VMVerifyListener(1).Name)
+	}
+	if err := checkSessionEntries(st); err != nil {
+		t.Errorf("the verify run's entry: %v", err)
+	}
+	got = sessionRules(t, renderSessions(setSlot(st, 1, []Host{"s.example"}, false)))
+	if len(got) != 1 || !slices.Equal(got[on(1)], []string{"s.example"}) {
+		t.Errorf("after a session took the slot: %v", got)
+	}
+	if a, b := (sessionEntry{Slot: new(1), Hosts: []Host{"x.example"}}), (sessionEntry{Slot: new(1), Verify: true, Hosts: []Host{"x.example"}}); a.sameFrom(b) {
+		t.Error("a session's and a verify run's entry on one slot count as the same rule")
 	}
 }
 
@@ -317,7 +337,7 @@ func TestCheckSessionEntries(t *testing.T) {
 			t.Errorf("%v accepted", st)
 		}
 	}
-	if err := checkSessionEntries(setSlot(nil, 1, []Host{"a.example"})); err != nil {
+	if err := checkSessionEntries(setSlot(nil, 1, []Host{"a.example"}, false)); err != nil {
 		t.Errorf("slot 1's entry: %v", err)
 	}
 }

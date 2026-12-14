@@ -1,10 +1,12 @@
 package wsscript
 
 // The files emu stages in a session's $EMU_CONTEXT when the repo's policy sets verify (#249, DECISIONS D-145): the
-// script, the command it runs, and the policy's include paths and base it gives the clone as emu import's run has them.
+// script, the command it runs and its time limit, and the policy's include paths and base it gives the clone as emu
+// import's run has them.
 const (
 	VerifyExe         = "emu-verify"
 	VerifyCommandFile = "verify-command" // the policy verify command line
+	VerifyTimeoutFile = "verify-timeout" // the command's time limit in whole seconds: verify_timeout or the default (D-191)
 	VerifyIncludeFile = "verify-include" // the include paths, NUL-terminated; absent when there are none
 	VerifyBaseFile    = "verify-base"    // the policy base branch; absent when unset
 )
@@ -22,10 +24,16 @@ const (
 // import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's own store (lfs.storage,
 // D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
 // under the session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming
-// the holder's pid) allows one run at a time. Its status is the command's; 2 is a usage error and 125 means it could
-// not start the command (no staged command, not in a repo, another run holds the lock, a step of the clone failed).
-// Before and after the command it says that it is advisory and how it differs from emu import's run: the session's
-// network stays reachable. It runs under the macOS guest's bash 3.2 too.
+// the holder's pid) allows one run at a time. The command runs in a process group of its own (job control), so that at
+// the time limit beside the script (VerifyTimeoutFile, D-191) the script stops all of it, with SIGTERM and SIGKILL ten
+// seconds later, as emu import's run is stopped at that limit. A watcher in a group of its own sleeps the limit, then
+// creates .emu-verify.stopped beside the lock just before the SIGTERM; that marker, not the time taken, is what reports
+// the run as stopped, so a command that ends just inside the limit keeps its own status. Whatever the command leaves
+// running in its group is killed when it ends, with the watcher, before the clone goes. Its status is the command's;
+// 124 means it was stopped at the time limit,
+// 2 is a usage error and 125 means it could not start the command (no staged command or limit, not in a repo, another
+// run holds the lock, a step of the clone failed). Before and after the command it says that it is advisory and how it
+// differs from emu import's run: the session's network stays reachable. It runs under the macOS guest's bash 3.2 too.
 const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -39,6 +47,9 @@ if [ $# -ne 0 ]; then
 fi
 [ -f "$dir/verify-command" ] || nostart "no verify command beside $0"
 cmd=$(<"$dir/verify-command") || nostart "cannot read $dir/verify-command"
+[ -f "$dir/verify-timeout" ] || nostart "no time limit beside $0"
+limit=$(<"$dir/verify-timeout") || nostart "cannot read $dir/verify-timeout"
+case $limit in ''|0*|*[!0-9]*) nostart "the time limit beside $0 is not a number of seconds: $limit" ;; esac
 top=$(git rev-parse --show-toplevel 2>/dev/null) || nostart "run it inside the repo's work tree"
 head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}') || nostart "$top has no commit to verify"
 branch=$(git -C "$top" symbolic-ref -q --short HEAD) || branch=
@@ -52,8 +63,10 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
   rm -f "$lock"
   ln -s "$$" "$lock" 2>/dev/null || nostart "cannot take the lock $lock"
 fi
-scrub() { chmod -R u+w "$clone" "$home" 2>/dev/null; rm -rf "$clone" "$home"; }
-trap 'scrub; rm -f "$lock"' EXIT
+stopped=$parent/.emu-verify.stopped
+scrub() { chmod -R u+w "$clone" "$home" 2>/dev/null; rm -rf "$clone" "$home"; rm -f "$stopped"; }
+pid= watch=
+trap '[ -z "$pid" ] || kill -KILL -- "-$pid" 2>/dev/null; [ -z "$watch" ] || kill -- "-$watch" 2>/dev/null; scrub; rm -f "$lock"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 scrub
@@ -89,11 +102,27 @@ if [ -f "$dir/verify-include" ]; then
     fi
   done <"$dir/verify-include"
 fi
-say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME: $cmd"
+say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME, stopped after ${limit}s: $cmd"
 say "$differs"
-HOME=$home EMU_VERIFY=1 bash -c "$cmd" </dev/null
+set -m
+HOME=$home EMU_VERIFY=1 bash -c "$cmd" </dev/null &
+pid=$!
+( sleep "$limit"
+  : >"$stopped"
+  kill -TERM -- "-$pid"
+  sleep 10
+  kill -KILL -- "-$pid" ) </dev/null >/dev/null 2>&1 &
+watch=$!
+set +m
+wait "$pid"
 rc=$?
-if [ "$rc" -eq 0 ]; then
+kill -- "-$watch" 2>/dev/null
+kill -KILL -- "-$pid" 2>/dev/null
+pid= watch=
+if [ -e "$stopped" ]; then
+  say "stopped at the time limit of ${limit}s on HEAD $head (exit 124; the command's own status was $rc); emu import's run stops it at the same limit"
+  rc=124
+elif [ "$rc" -eq 0 ]; then
   say "passed (exit 0) on HEAD $head"
 else
   say "failed (exit $rc) on HEAD $head; a file the command needs that is not committed is not in the clone"

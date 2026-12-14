@@ -388,3 +388,43 @@ type bufferedConn struct {
 }
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// A macOS VM verify run's verify_allow hosts (D-191) reach its slot's verify listener alone: the listed host passes
+// there, an unlisted one (GitHub, which every dev listener allows) is refused there, and the slot's session listeners do
+// not get the listed host. Without an entry the verify listener allows nothing.
+func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
+	shell := ClassOf(tool.ToolShell, false)
+	name, dir, ports := startTestSquidAt(t, nil, nil, VMVerifyListener(0).Port, VMListener(0, NetDev, shell).Port)
+	connectCode := func(port, host string) string {
+		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
+		return strings.TrimSpace(string(out))
+	}
+	if got := connectCode(ports[1], "github.com"); got != "200" {
+		t.Skipf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
+	}
+	if got := connectCode(ports[0], "github.com"); got != "403" {
+		t.Errorf("the verify listener without an entry: CONNECT github.com got %q, want 403", got)
+	}
+	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
+		reconfigure: func(ctx context.Context) error {
+			out, err := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1").CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("%v: %s", err, out)
+			}
+			return nil
+		}}
+	if err := h.start(context.Background(), SlotLease{Slot: 0, Session: "verify-1.bundle", Slug: "a", Verify: true}, []Host{"example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ port, host, want string }{
+		{ports[0], "example.com", "200"}, {ports[0], "github.com", "403"}, {ports[1], "example.com", "403"},
+	} {
+		got := connectCode(tc.port, tc.host)
+		for deadline := time.Now().Add(20 * time.Second); got != tc.want && time.Now().Before(deadline); got = connectCode(tc.port, tc.host) {
+			time.Sleep(500 * time.Millisecond)
+		}
+		if got != tc.want {
+			t.Errorf("port %s: CONNECT %s got %q, want %s", tc.port, tc.host, got, tc.want)
+		}
+	}
+}

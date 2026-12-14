@@ -45,6 +45,9 @@ func squidListenerLines() string {
 			}
 		}
 	}
+	for s := range VMSlots {
+		ls = append(ls, VMVerifyListener(s))
+	}
 	var b strings.Builder
 	for i, l := range ls {
 		if i > 0 {
@@ -96,6 +99,8 @@ func squidSourceLines(ps Pools, extraLLM, mcp bool) string {
 		"acl net_llm src " + sessionSlices(ps, []NetProfile{NetLLM}, all),
 		"acl net_dev src " + sessionSlices(ps, []NetProfile{NetDev}, all),
 		"acl net_mcp src " + ps.MCP.String(),
+		"acl net_verify src " + ps.Verify().String(),
+		"acl on_vm_verify myportname " + vmVerifyNames(),
 		"acl on_" + listenerGoProxy.Name + " myportname " + listenerGoProxy.Name,
 		"acl net_goproxy src " + ps.GoProxy().String(),
 	}
@@ -126,14 +131,17 @@ func squidSourceLines(ps Pools, extraLLM, mcp bool) string {
 	return strings.Join(l, "\n")
 }
 
-// squidBindLines refuse each listener to the sources it does not serve: llm and dev serve only their own profile's
-// sessions; keys serves the key forwarders' slices and the host, never a session; mcp serves the MCP gateways' pool
-// and the host, never a session or a key forwarder, and a gateway's network reaches no other listener; goproxy serves
-// the Go module proxy's network alone, which reaches no other listener; the VM listeners serve only the host.
+// squidBindLines refuse each listener to the sources it does not serve: llm serves only its own profile's sessions,
+// and dev its own and the verify runs' networks (D-191), which reach no other listener; keys serves the key forwarders'
+// slices and the host, never a session; mcp serves the MCP gateways' pool and the host, never a session or a key
+// forwarder, and a gateway's network reaches no other listener; goproxy serves the Go module proxy's network alone,
+// which reaches no other listener; the VM listeners, the verify runs' among them, serve only the host. No class rule
+// names the verify runs' networks or the VM verify listeners: they reach only their own per-session hosts.
 func squidBindLines() string {
 	return strings.Join([]string{
 		"http_access deny on_llm !net_llm",
-		"http_access deny on_dev !net_dev",
+		"http_access deny on_dev !net_dev !net_verify",
+		"http_access deny net_verify !on_dev",
 		"http_access deny on_keys net_llm",
 		"http_access deny on_keys net_dev",
 		"http_access deny on_mcp net_pools",
@@ -142,7 +150,17 @@ func squidBindLines() string {
 		"http_access deny net_goproxy !on_goproxy",
 		"http_access deny on_vm_llm net_pools",
 		"http_access deny on_vm_dev net_pools",
+		"http_access deny on_vm_verify net_pools",
 	}, "\n")
+}
+
+// vmVerifyNames are the names of every VM slot's verify listener.
+func vmVerifyNames() string {
+	names := make([]string, VMSlots)
+	for s := range VMSlots {
+		names[s] = VMVerifyListener(s).Name
+	}
+	return strings.Join(names, " ")
 }
 
 // heldProviders are the providers some class holds, in keyproxy.Providers order: each gets its own held-source ACLs.

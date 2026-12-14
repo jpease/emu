@@ -146,8 +146,8 @@ Notes on the table:
 
 `emu verify` never exits with the verify command's own status. That status is `verify.exit` in `--json` (`exit N`
 in text), so a command that exits 1 or 2 cannot be mistaken for emu's refusal or usage error. While the command
-runs (at most 30 minutes), an import's verify run and `emu verify` print `==> verify BRANCH: still running ...` on
-stderr every minute, so a caller can tell a slow run from a hang.
+runs (at most 30 minutes, or the repo's `verify_timeout`), an import's verify run and `emu verify` print
+`==> verify BRANCH: still running ...` on stderr every minute, so a caller can tell a slow run from a hang.
 
 With `--json` the same codes apply. Stdout holds a document only when the command got far enough to have a result.
 No command prints an error as JSON (D-109): a refusal or failure leaves stdout empty and puts its `error:` text on
@@ -963,7 +963,7 @@ them as instance `it`). With it unset, every name and default below stays what i
   instance's VM takes one of the host's two slots, its tasks and ticks count against every instance's machine cap, and
   no instance unloads the rules while any instance's VM runs (D-189).
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
-  are set and clear of the default instance's ports (3128-3169) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  are set and clear of the default instance's ports (3128-3171) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
   pools in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
@@ -2146,6 +2146,8 @@ allow_llm = ["huggingface.co"]
 - emu applies each change with `squid -k reconfigure` ([Reloading the proxy](#reloading-the-proxy)), so no
   `emu reload` is needed and other sessions keep their connections.
 - Each session gets the table's hosts as they were when it started. An edit reaches the repo's next session.
+- A verify run does not get them. The table's `verify_allow` is its own list, reached the same way (D-191; see
+  [Verifying imported branches](#verifying-imported-branches)).
 
 ### Checking a host
 
@@ -2331,8 +2333,9 @@ is on no session network, so `emu reload` then joins it to every live container 
 
 - the proxy to each `<session>-net`, and under the aliases `emu-proxy-keys` and `emu-proxy-mcp` to
   `<session>-keysnet` and `<session>-mcpnet`.
-- the Go module proxy to each dev `<session>-net`, and to each running verify's network (`emu-verify-...-vnet`), which
-  never gets the proxy.
+- the Go module proxy to each dev `<session>-net`, and to each running verify's network (`emu-verify-...-vnet` or,
+  for a run with `verify_allow` hosts, `emu-verify-...-vhnet`), and the proxy to a `-vhnet` network too; a `-vnet`
+  network never gets the proxy.
 
 A running session's network is back once `emu reload` returns, and it then reaches the hosts of the new allowlist.
 
@@ -2403,7 +2406,8 @@ Each session network is a /28 from a per-profile pool, by default `172.30.64.0/1
 - in the dev pool, the second-to-last, which holds the Go module proxy's own network (`emu-goproxy-net`, its first
   /28: `172.30.184.0/28` by default). Squid serves it the `goproxy` listener only.
 - in the dev pool, the third-to-last (`172.30.180.0/22` by default), from which each verify run's network comes (see
-  [Verifying imported branches](#verifying-imported-branches)). Squid is never on those networks.
+  [Verifying imported branches](#verifying-imported-branches)). Squid is on such a network only for a run with
+  `verify_allow` hosts, and serves the slice its `dev` listener alone, with no host but the run's own (D-191).
 
 The slices between are unused. Squid serves each slice its own hosts. A third pool, `172.30.192.0/18` by default, holds
 the MCP gateways' egress networks (see [MCP servers in a session](#mcp-servers-in-a-session)); Squid serves it the `mcp`
@@ -2429,9 +2433,11 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
   `vm0-dev-shell` 3149) and slot 1's at 3152-3169 (`vm1-llm-claude` 3152, ... `vm1-dev-shell` 3169). A session's
   tunnel reaches the one for its slot, profile, tool and key state. Slot N is the VM slot the session took (at most
   two macOS VMs run at once), so Squid tells the two VMs apart by listener (D-188).
+- one verify listener per VM slot: `vm0-verify` at 3170 and `vm1-verify` at 3171. A macOS VM verify run whose repo sets
+  `verify_allow` reaches its slot's, which allows those hosts alone (D-191).
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65494). A named instance (`EMU_INSTANCE`) must
+3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65492). A named instance (`EMU_INSTANCE`) must
 set it, and the pools, clear of the default instance's.
 
 ### Adding a toolchain
@@ -2666,6 +2672,8 @@ image = "web-test"                       # sessions run emu-web-test:latest; rep
 publish = [3000]                         # like --publish, at every run; repo only
 verify = "just check-repo"               # emu import runs it on each imported branch, registry proxy only; repo only, both routes
 verify_report = "junit:build/junit.xml"  # the test report verify writes; import flags only failures new against the base; repo only, needs verify
+verify_timeout = "2h"                    # verify's time limit, 5m to 4h, default 30m; repo only, needs verify, both routes
+verify_allow = ["cdn.example.com"]       # hosts verify also reaches through the proxy; default none; repo only, needs verify
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
 route = "container"                      # container | macos: replaces Apple-repo detection, for a mixed repo; repo only
@@ -2707,7 +2715,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 ### Repo-only keys
 
-These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `commit_hook`, `commit_msg_hook`, `route`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo` and `task_tools`. Like any key of the table, each must come before the table's `.env` sub-table.
+These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `verify_timeout`, `verify_allow`, `commit_hook`, `commit_msg_hook`, `route`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo` and `task_tools`. Like any key of the table, each must come before the table's `.env` sub-table.
 
 - `env` passes literal, non-secret `NAME = "value"` pairs into that repo's sessions and no other repo's. It exists only as a `[repo."ABS PATH".env]` table, never global. `emu policy show` lists the pairs as `env.NAME`. An entry is refused when:
   - the name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` (any case);
@@ -2737,6 +2745,8 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
+- `verify_timeout` (needs `verify`) is the verify command's time limit, from `5m` to `4h` (`90m`, `2h`, or seconds), instead of 30 minutes. It applies to `emu import`'s run, `emu verify` and the session's `emu-verify`, on both routes; see [Verifying imported branches](#verifying-imported-branches). `emu policy show` lists it with the default when unset.
+- `verify_allow` (needs `verify`) lists hosts the verify run also reaches, through emu's proxy, beside the registry proxy. It is checked like a `[repo]` table's `allow_dev`: exact host names, and the registry hosts the registry proxy serves are refused. Unset or empty, the run reaches the registry proxy alone. See [Verifying imported branches](#verifying-imported-branches).
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
 
@@ -3314,13 +3324,14 @@ emu keeps the analysis of a branch in `$EMU_STATE/analysis/<slug>.gob` (D-171): 
 
 Every `untrusted` is true: branch names, paths, authors, subjects and verify output are the session's text. The output carries per-file line counts, not the patch, and never a secret value. Nothing imported is an error, as in text mode.
 
-`"verify"` is `{"state": "passed|failed|timed_out|could_not_start|not_run", "reason", "hint", "command", "commit", "image", "exit", "duration_ms", "timed_out", "output", "output_dropped", "untrusted", "fetch_errors", "base"}`:
+`"verify"` is `{"state": "passed|failed|timed_out|could_not_start|not_run", "reason", "hint", "command", "commit", "image", "exit", "duration_ms", "timed_out", "output", "output_dropped", "untrusted", "fetch_errors", "hosts", "base"}`:
 
 - `exit` and `duration_ms` are null when the command was not run (`not_run`).
 - `reason` says why. For `could_not_start` it names what stopped the run, and `exit` is then the client's status, `-1` when it never ran.
 - `hint` is the one line for a failed command that exited 126 or 127.
 - `output` is the sanitized tail of its output, and `output_dropped` the bytes before that tail that were not kept.
 - `fetch_errors`, present only above 0, is how many of a `failed` or `timed_out` run's requests the registry proxy answered with a 5xx (see [Verifying imported branches](#verifying-imported-branches)).
+- `hosts`, present only for a run with the repo's `verify_allow`, are the hosts it reached through emu's proxy.
 - `base` is the same object for the same command on the commit's base; its `commit` is the base commit, not the branch tip (see [Verifying imported branches](#verifying-imported-branches)). It is null when no base was looked up (a result stored before emu ran bases). It is information only and never changes `state`.
 
 `emu review --json` also carries `"allowed_actions"` at two levels:
@@ -3355,7 +3366,7 @@ verify = "just check-repo"
 **Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` key is set, else the base image.
 
 - emu runs `docker run --rm` with the export container's hardening (`--cap-drop ALL`, `no-new-privileges`, read-only root, `--user 1000:1000`), on a network of its own (below).
-- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](#session-environment-and-resources)). It also gets `--pids-limit 2048` and a 30-minute limit, after which emu stops it.
+- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](#session-environment-and-resources)). It also gets `--pids-limit 2048` and a time limit, after which emu stops it: 30 minutes, or the repo's `verify_timeout` (`5m` to `4h`, D-191).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
 - There are no provider keys, no HOME volume (HOME is an empty 1 GiB tmpfs) and no workspace volume. `/work` is an anonymous volume removed with the container.
 - emu starts the proxy first, as `emu run` does. When it can't (or it refuses to restart while sessions are live), the run does not happen and the report says why.
@@ -3383,13 +3394,28 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 - uv has no mirror setting (D-118): `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's own checkout, which is thrown away. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and its 8 concurrent downloads with the sessions.
 
+**Hosts for the run** (D-191). A repo's `verify_allow` lists other hosts the run may reach, such as the CDN a test suite downloads a browser from. It is off by default.
+
+```toml
+[repo."/abs/path/to/repo"]
+verify = "just check-repo"
+verify_allow = ["cdn.example.com"]
+```
+
+- The run's network is then `emu-verify-...-vhnet`, and emu's proxy (Squid) joins it beside `emu-goproxy`. The run gets a `dev` session's proxy settings (`HTTPS_PROXY=http://emu-proxy:3129` and the rest, with `NO_PROXY` naming both proxies).
+- The proxy serves the verify runs' slice of the `dev` pool on its `dev` listener alone, and no class rule names it. The run's subnet gets those hosts as a session's subnet gets its repo's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)): from when the network exists until the run ends, applied with `squid -k reconfigure`. So the run reaches the listed hosts and the registry proxy, and nothing else: no host of `allow-dev.txt`, no GitHub unless listed, no key forwarder. A host not listed fails as without the key.
+- A listed host is reached under the same rules as any allowlisted host: port 443, by name, never a private address.
+- The hosts are part of the run key, and the import summary, `emu review` and `emu review --json` (`hosts`) name them for each run.
+- A listed host is one the branch's code can send data to. GitHub, listed, is one it could push to with a token it finds; the run holds none of a session's.
+
 **Where it runs (macOS VM route)** (D-186). A repo on the macOS VM route runs the same command in a throwaway clone of the newest golden, booted for the run and deleted after it.
 
 - The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it when the run ends, whether the command passed, failed, timed out or could not start. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](apple.md#leftover-scratch-bundles)).
 - It takes one of the two VM slots and counts against `machine_cap` like a session. With both slots in use the run is not run, `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. `emu import` never waits for a slot.
 - The VM gets the repo's `mem` and `cpus`, as its sessions do, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume. The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, the same seed and bundle, the same Git LFS objects, and the same `include` paths, `[repo.env]`, `siblings` (at a session's guest paths, `~/work/NAME` beside the repo included) and `base`. There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
 - Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway. Before anything is sent in, a self-check over the guest admin's login confirms that: the guest's pf filter is loaded, direct internet, the host's ssh and DNS and the proxy port fail, and the registry proxy answers. `emu run`'s watch of `vm-pf` and of the tunnel runs too. A run whose confinement is lost is not run.
-- The 30-minute limit starts when the command's ssh starts. Cloning, booting, the identity check and sending the inputs in have a separate limit of 15 minutes; a VM that does not come up within it is not run, with the reason. At the time limit emu ends the agent's processes in the guest, as `docker stop` does in a container.
+- With `verify_allow`, the tunnel also forwards the guest's proxy port, `127.0.0.1:3128`, to its VM slot's verify listener (`vm0-verify` at 3170 or `vm1-verify` at 3171), which allows those hosts alone; the slot's entry is set before the tunnel opens and dropped after it closes, as a session's repo hosts are (D-188). The self-check then requires a host off the list (`github.com`, or `example.invalid` when `github.com` is listed) to be refused there.
+- The time limit (30 minutes, or `verify_timeout`) starts when the command's ssh starts. Cloning, booting, the identity check and sending the inputs in have a separate limit of 15 minutes; a VM that does not come up within it is not run, with the reason. At the time limit emu ends the agent's processes in the guest, as `docker stop` does in a container.
 - A run that fails because of emu, before the command (the golden missing, the VM not booting, a failed self-check), is `not run`, with the reason and `emu vm doctor` to try. A failure inside the script (bundle, fetch, checkout, include copy) is `could_not_start`, as in a container.
 - The registry proxy sees every VM's tunnel as the host, so a failed dependency fetch is not counted (`fetch_errors` stays 0).
 
@@ -3421,11 +3447,11 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 - Importing a branch whose tip already has a result for the same command reuses it ("kept from an earlier import"), unless its dependency fetches failed.
 - So does a tip with the tree of a commit that has one, such as the same change signed again or committed after `emu land --apply`, since the command sees only the checked-out tree. The report says "kept from an earlier import of a commit with the same tree". `emu review` shows it as run `on <commit12> (same tree)`, and `--json` names that commit in the verify object's `from`.
 - A moved branch, an earlier "not run" or "could not start", or a changed run key runs again.
-- The run key is the `verify` value, the `image` key and the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. A result stored by an emu whose verify had no network runs again once.
+- The run key is the `verify` value, the `image` key and the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results; raising the limit runs a timed-out commit again.
 - The file is rewritten at each import to hold only the current branch tips. `emu review` shows a result only for the commit the branch points at, or one with its tree, and the current run key; otherwise it says there is none.
 - The base commit's results (below) are kept under the same key.
 
-**Without an import.** `emu verify [--json] [--task NAME] [--branch NAME] [repo]` runs the same command through the same code path: the same `VerifyJob`, so the same `docker run` argv (image, caps, registry proxy only, writable copy, 2048 processes, 30 minutes).
+**Without an import.** `emu verify [--json] [--task NAME] [--branch NAME] [repo]` runs the same command through the same code path: the same `VerifyJob`, so the same `docker run` argv (image, caps, network and hosts, writable copy, 2048 processes, time limit).
 
 - It runs against the commit HEAD points at. With `--branch`, it runs against the imported branch `refs/agent/<slug>/NAME`.
 - With `--task NAME` (which needs `--branch`), it runs against the branch imported from that task's workspace, `refs/agent/<task slug>/NAME`. The result is stored under the task's slug, so `emu task result` and `emu review --task` show it.
@@ -3449,21 +3475,22 @@ An include path or sibling the host refuses (it is missing, or holds credentials
 
 **Limits.**
 
-- The container reaches only the registry proxy and has a fresh HOME with nothing of the session's. What the proxy does not serve must be in the image (an image extension) or vendored: git dependencies (mix `github:` and `git:` deps, Cargo git sources, npm git URLs), Go modules `proxy.golang.org` lacks (`GOPROXY`'s `direct` needs GitHub), private registries and private Hex organizations, and any other download (a Playwright browser, a build script's fetch).
+- The container reaches only the registry proxy, and the `verify_allow` hosts when set, and has a fresh HOME with nothing of the session's. What those do not serve must be in the image (an image extension) or vendored: git dependencies (mix `github:` and `git:` deps, Cargo git sources, npm git URLs), Go modules `proxy.golang.org` lacks (`GOPROXY`'s `direct` needs GitHub), private registries and private Hex organizations, and any other download (a Playwright browser, a build script's fetch) whose host is not listed.
 - A registry outage fails the run (named as above). Branch code can encode data in the package names it asks for, which reach the upstream registries; a `dev` session can do the same, and the run holds nothing a session of the repo does not.
 - The command runs agent-written files: a branch can change the scripts it calls. The import lists such changes under `REVIEW BEFORE BUILDING`.
 - A docker failure to start the container (exit 125) shows as `could not start`, with the client's message in the output. On the macOS VM route an ssh that cannot reach the guest (exit 255) before the command starts does the same.
-- On the macOS VM route SwiftPM, CocoaPods and Carthage fetch their dependencies from git hosts, which the run can't reach. A package with dependencies must vendor them or keep them in the checkout through `include`. A cold Xcode build counts against the 30 minutes; the boot does not.
-- The integration test `TestContainerVerifyReachesOnlyTheRegistryProxy` (`go test -tags integration ./internal/driver/docker`) covers the run's network (the registry proxy answers; a direct connection, the egress proxy, GitHub and DNS for an outside name do not) and the flag.
+- On the macOS VM route SwiftPM, CocoaPods and Carthage fetch their dependencies from git hosts, which the run can't reach unless `verify_allow` lists them. A package with dependencies must vendor them or keep them in the checkout through `include`. A cold Xcode build counts against the time limit; the boot does not.
+- The integration test `TestContainerVerifyReachesOnlyTheRegistryProxy` (`go test -tags integration ./internal/driver/docker`) covers the run's network (the registry proxy answers; a direct connection, the egress proxy, GitHub and DNS for an outside name do not) and the flag. `TestContainerVerifyReachesItsAllowedHosts` covers `verify_allow`: the listed host answers through the proxy, GitHub and a direct connection do not, and the report names the host.
 
 **In the session** (D-145). When the repo sets `verify`, the session has `$EMU_CONTEXT/emu-verify` (`/emu-context/emu-verify`, or `/private/var/emu-context/emu-verify` on the macOS VM route), read-only and executable. Run it inside the repo's work tree.
 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
-- It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps.
+- It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
+- It stops the command at the import run's time limit (30 minutes, or `verify_timeout`, staged beside it as `verify-timeout`): `SIGTERM` to the command's process group, `SIGKILL` ten seconds later. Whatever the command leaves running in its group is ended when it ends.
 - It removes the clone and the HOME when it ends. It allows one run at a time (a lock names the holder).
 - Uncommitted changes are not in it.
 - Unlike import's run, the session's network stays reachable, the include paths are the session's copies, and nothing is stored or reviewed.
-- Its status is the command's. 125 means it could not start the command (no verify command, not in a repo, another run holds the lock, a clone step failed), and 2 is a usage error.
+- Its status is the command's. 124 means it was stopped at the time limit, 125 that it could not start the command (no verify command or time limit, not in a repo, another run holds the lock, a clone step failed), and 2 is a usage error.
 - In-session checks are feedback; `emu import`'s run is the gate.
 
 ### Comparing with the base's report

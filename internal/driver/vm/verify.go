@@ -22,15 +22,17 @@ import (
 // A verify run on the macOS VM route (#16, DECISIONS D-186) boots a throwaway clone of the newest golden, a scratch
 // bundle (verify-PID.bundle in vm_dir, which emu reap deletes once its process is gone), in a VM slot of its own. It
 // runs driver.VerifyScript there over ssh as the agent, with the container's paths moved into the guest's, and its
-// only way out is the tunnel's forward of the guest's guestGoProxy to emu's registry proxy: no proxy listener, no key
-// forwarder, no MCP gateway. Nothing of a workspace goes in: the store is neither read nor written.
+// only way out is the tunnel's forward of the guest's guestGoProxy to emu's registry proxy: no key forwarder, no MCP
+// gateway, and a proxy listener only when the repo's policy sets verify_allow (D-191): then the guest's guestPort leads
+// to its slot's verify listener, which allows those hosts alone. Nothing of a workspace goes in: the store is neither
+// read nor written.
 
 // verifyPurpose names a verify run in its slot's holder line and its scratch bundle.
 const verifyPurpose = "verify"
 
 // verifyStartLimit bounds what comes before the command: the clone, the boot, the identity check, the tunnel, the
-// self-check and the inputs. driver.VerifyTimeout counts from the command's client, so a slow boot does not eat into
-// a cold build.
+// self-check and the inputs. The command's limit (driver.VerifyLimit) counts from its client, so a slow boot does not
+// eat into a cold build.
 const verifyStartLimit = 15 * time.Minute
 
 // verifyStopWait bounds the ssh that ends the agent's processes at the time limit.
@@ -50,26 +52,38 @@ var verifyScript = verifyPaths.Replace(driver.VerifyScript)
 // which may land in it (~/work/NAME), so the siblings' install as root never creates it root-owned.
 var verifyWorkCommand = bashScript(nil, `/bin/mkdir -p "$1"`, guestWork)
 
-// verifySelfCheck is the verify guest's self-check (selfCheckScript), over the admin's login: the guest's own filter
-// is loaded, direct internet and the host's ssh and DNS are unreachable, the guest's proxy port leads nowhere (a
-// CONNECT gets no answer), and emu's registry proxy answers.
-var verifySelfCheck = bashScript(nil, selfCheckScript, proxy.GoProxyCheck(proxy.NetDev, goproxyURL), "github.com=")
+// verifySelfCheck is the self-check (selfCheckScript) of a verify guest whose run reaches hosts, the policy's
+// verify_allow (D-191; none for most runs), over the admin's login: the guest's own filter is loaded, direct internet
+// and the host's ssh and DNS are unreachable, and emu's registry proxy answers. Without hosts the guest's proxy port
+// leads nowhere (a CONNECT gets no answer); with them it leads to the slot's verify listener, which refuses a host off
+// the list: github.com, or example.invalid when the list names github.com.
+func verifySelfCheck(hosts []proxy.Host) string {
+	probe := "github.com="
+	if len(hosts) > 0 {
+		probe = "github.com=403"
+		if slices.Contains(hosts, "github.com") {
+			probe = "example.invalid=403"
+		}
+	}
+	return bashScript(nil, selfCheckScript, proxy.GoProxyCheck(proxy.NetDev, goproxyURL), probe)
+}
 
-// verifyLimitOr is the command's time limit: driver.VerifyTimeout unless the tests set a shorter one.
-func (d *Driver) verifyLimitOr() time.Duration {
+// verifyLimitOr is job's command's time limit: driver.VerifyLimit unless the tests set a shorter one.
+func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 	if d.verifyLimit > 0 {
 		return d.verifyLimit
 	}
-	return driver.VerifyTimeout
+	return driver.VerifyLimit(job)
 }
 
 // Verify runs job on the macOS VM route. It refuses (job.NotRun, with a command to try) when the route is not set up,
 // the base branch is missing, the registry proxy does not start, both VM slots are taken (it never waits for one), an
-// input cannot be made, or the VM does not come up within verifyStartLimit. Otherwise the result is
-// driver.RunVerifyClient's over ssh, classed as on the container route, with the command stopped at
-// driver.VerifyTimeout. A run the VM's floor, its egress confinement or an interrupt ended is not a result of the
-// command and is reported as not run. The clone is stopped and deleted however the run ends; emu reap deletes one a
-// killed emu left. A failed dependency fetch is not counted: the registry proxy sees every VM's tunnel as the host.
+// input cannot be made, the proxy does not take the policy's verify_allow hosts, or the VM does not come up within
+// verifyStartLimit. Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
+// the command stopped at driver.VerifyLimit. A run the VM's floor, its egress confinement or an interrupt ended is not
+// a result of the command and is reported as not run. The clone is stopped and deleted however the run ends; emu reap
+// deletes one a killed emu left. A failed dependency fetch is not counted: the registry proxy sees every VM's tunnel as
+// the host.
 func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult {
 	p, err := d.verifyPlan(job)
 	if err != nil {
@@ -109,7 +123,8 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 }
 
 // verifyPlan is the boot of job's run: the newest golden (with the identity daemon, as a session's fresh clone needs),
-// the repo's VM size from policy, the free-space floor's default, and emu-vm's deadline past both limits.
+// the repo's VM size from policy, the free-space floor's default, emu-vm's deadline past both limits, and the policy's
+// verify_allow hosts with the published ports their slot's verify listener is among.
 func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
@@ -131,8 +146,13 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
+	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 {
+		if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
+			return sessionPlan{}, err
+		}
+	}
 	p.registryOnly, p.floor = true, sys.DefaultMinFree
-	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr())
+	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil
 }
 
@@ -252,9 +272,9 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 		}
 		return verifyNotRun(job, "the verify run's macOS VM did not start: ", err)
 	}
-	job.Starting("a throwaway clone of " + filepath.Base(s.p.golden) + " whose only network reaches emu's registry proxy")
+	job.Starting("a throwaway clone of " + filepath.Base(s.p.golden) + " whose only network reaches " + driver.VerifyReach(job))
 	remote := bashScript(verifyEnv(job), verifyScript, driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0
-	r := driver.RunVerifyClient(job, filepath.Base(s.p.golden), "ssh", s.d.verifyLimitOr(),
+	r := driver.RunVerifyClient(job, filepath.Base(s.p.golden), "ssh", s.d.verifyLimitOr(job),
 		func(stdin io.Reader, stdout, stderr io.Writer) error {
 			return s.g.ssh(s.ctx, s.d.agent(), remote, cmdIO{stdin: stdin, stdout: stdout, stderr: stderr})
 		},
@@ -298,11 +318,15 @@ func verifyNotRun(job importer.VerifyJob, what string, err error) importer.Verif
 	return job.NotRun(r.Error())
 }
 
-// startVerify boots the fresh clone in the slot the caller took, opens the tunnel to the registry proxy alone,
-// watches the confinement as a session does, runs the self-check and sends the inputs in.
+// startVerify boots the fresh clone in the slot the caller took, gives the slot's verify listener the policy's
+// verify_allow hosts (none drops what a killed holder of the slot left), opens the tunnel to the registry proxy and,
+// with hosts, to that listener, watches the confinement as a session does, runs the self-check and sends the inputs in.
 func (s *session) startVerify(ctx context.Context, in verifyInputs) error {
 	if err := s.boot(ctx, "", verifyPurpose, false); err != nil {
 		return err
+	}
+	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
+		return sys.Errorf("the proxy did not take the policy's verify_allow hosts: %v", err)
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
@@ -316,8 +340,12 @@ func (s *session) startVerify(ctx context.Context, in verifyInputs) error {
 
 // verifyCheck runs verifySelfCheck. Its return ends the tunnel's span, as selfCheck's does.
 func (s *session) verifyCheck(ctx context.Context) error {
-	sys.Info("checking the verify guest's egress: emu's registry proxy only")
-	err := s.g.ssh(ctx, s.p.admin, verifySelfCheck, cmdIO{})
+	if len(s.p.hosts) > 0 {
+		sys.Info("checking the verify guest's egress: emu's registry proxy and the policy's verify_allow hosts only")
+	} else {
+		sys.Info("checking the verify guest's egress: emu's registry proxy only")
+	}
+	err := s.g.ssh(ctx, s.p.admin, verifySelfCheck(s.p.hosts), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}

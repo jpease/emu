@@ -461,11 +461,13 @@ the repo.
 `verify = "just check-repo"`. It is set in the host policy file and never read from the repo.
 
 - After the refs are written, `emu import` runs it with `bash -c` against a checkout of each branch tip.
-- It runs as the agent user with the repo's `cpus` and `mem`, a 2048-process cap and a 30-minute limit.
+- It runs as the agent user with the repo's `cpus` and `mem`, a 2048-process cap and a 30-minute limit, which the
+  repo's `verify_timeout` can set from 5 minutes to 4 hours (D-191).
 - It has no provider keys and no host path. It runs in a fresh container from the repo's session image, with the
   export container's hardening, and with no HOME or workspace volume.
 - Its only network reaches emu's read-only registry proxy (`emu-goproxy`), with a `dev` session's registry settings
-  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder (D-181).
+  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder (D-181), unless the repo's
+  `verify_allow` lists hosts: the run then reaches those alone through emu's proxy (D-191).
 - The branch's own commits arrive as a thin git bundle on stdin, on top of a read-only copy of the history of the host's
   HEAD and base branch.
 

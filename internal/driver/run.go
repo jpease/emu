@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/guide"
@@ -106,8 +107,10 @@ type RunOptions struct {
 	CommitHook    string
 	CommitMsgHook string
 	// Verify is the repo's policy verify command, which the session's emu-verify runs on a clean clone of HEAD
-	// (D-145); "" when unset.
-	Verify string
+	// (D-145); "" when unset. VerifyTimeout is its policy verify_timeout, the limit emu-verify stops it at (D-191);
+	// 0 when unset, which is VerifyTimeout's default.
+	Verify        string
+	VerifyTimeout time.Duration
 	// RepoAllowLLM and RepoAllowDev are the repo's policy allow_llm and allow_dev: hosts the proxy allows to this
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host

@@ -25,13 +25,15 @@ services:
           - emu-proxy-goproxy
     ports:
       # Host-side listeners: keys (the macOS VM route's host key forwarder's egress), mcp (the macOS VM route's host
-      # MCP gateway's egress, and the host's own MCP client for emu mcp tools and emu mcp file) and one per VM slot,
-      # profile and class for the VM tunnels (D-188). emu sets the host ports from EMU_PORT_BASE (default 3128: ports
-      # 3130, 3131, 3132-3149 for slot 0 and 3152-3169 for slot 1).
+      # MCP gateway's egress, and the host's own MCP client for emu mcp tools and emu mcp file), one per VM slot,
+      # profile and class for the VM tunnels (D-188) and one per VM slot for a verify run's verify_allow hosts (D-191).
+      # emu sets the host ports from EMU_PORT_BASE (default 3128: ports 3130, 3131, 3132-3149 for slot 0, 3152-3169 for
+      # slot 1 and 3170-3171 for the slots' verify runs).
       - "127.0.0.1:${EMU_PORT_KEYS:-3130}:3130"
       - "127.0.0.1:${EMU_PORT_MCP:-3131}:3131"
       - "127.0.0.1:${EMU_PORT_VM0_FIRST:-3132}-${EMU_PORT_VM0_LAST:-3149}:3132-3149"
       - "127.0.0.1:${EMU_PORT_VM1_FIRST:-3152}-${EMU_PORT_VM1_LAST:-3169}:3152-3169"
+      - "127.0.0.1:${EMU_PORT_VMVERIFY_FIRST:-3170}-${EMU_PORT_VMVERIFY_LAST:-3171}:3170-3171"
     volumes:
       - ${EMU_PROXY_DIR:-./proxy}/squid.conf:/etc/squid/squid.conf:ro
       - ${EMU_PROXY_DIR:-./proxy}/allow-llm-claude.txt:/etc/squid/allow-llm-claude.txt:ro

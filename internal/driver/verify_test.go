@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -274,6 +277,11 @@ func TestRunVerifyWithPolicyInputs(t *testing.T) {
 // temporary directory and the client a local bash standing in for docker run, so the status channel, the output and
 // the exit status travel the way a container's do.
 func localVerify(t *testing.T, job importer.VerifyJob) importer.VerifyResult {
+	return localVerifyStop(t, job, func() error { return nil })
+}
+
+// localVerifyStop is localVerify with stop as the run's stop at its time limit.
+func localVerifyStop(t *testing.T, job importer.VerifyJob, stop func() error) importer.VerifyResult {
 	t.Helper()
 	tmp := t.TempDir()
 	work, in := filepath.Join(tmp, "work"), filepath.Join(tmp, "in")
@@ -286,7 +294,45 @@ func localVerify(t *testing.T, job importer.VerifyJob) importer.VerifyResult {
 	script := strings.NewReplacer("/work", work, "/in/", in+"/", "/seed", seed).Replace(VerifyScript)
 	cl := exec.Command("bash", append([]string{"-c", script}, VerifyScriptArgs(job)...)...)
 	cl.Env = append(os.Environ(), "HOME="+tmp, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-	return RunVerify(job, "local", "bash", cl, func() error { return nil })
+	return RunVerify(job, "local", "bash", cl, stop)
+}
+
+// The policy's verify_timeout is the run's time limit (D-191), scaled down here: a command that sleeps past it is
+// stopped there and timed out, and the same command passes once the limit is raised above its run time. Without the
+// key the limit is VerifyTimeout.
+func TestRunVerifyStopsAtThePolicyLimit(t *testing.T) {
+	if got := VerifyLimit(importer.VerifyJob{}); got != VerifyTimeout {
+		t.Errorf("the limit without verify_timeout is %s, want %s", got, VerifyTimeout)
+	}
+	for _, tc := range []struct {
+		limit    time.Duration
+		timedOut bool
+	}{{time.Second, true}, {time.Minute, false}} {
+		pidFile := filepath.Join(t.TempDir(), "pid")
+		job := localVerifyJob(t, "echo $$ > "+pidFile+"; exec sleep 3")
+		job.Timeout = tc.limit
+		var stops atomic.Int32
+		start := time.Now()
+		r := localVerifyStop(t, job, func() error {
+			stops.Add(1)
+			b, err := os.ReadFile(pidFile)
+			if err != nil {
+				return err
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				return err
+			}
+			return syscall.Kill(pid, syscall.SIGTERM)
+		})
+		took := time.Since(start)
+		switch {
+		case tc.timedOut && (!r.Executed() || !r.TimedOut || !r.Flags() || stops.Load() == 0 || took >= 3*time.Second):
+			t.Errorf("limit %s: %+v after %s with %d stops; want stopped at the limit and timed out", tc.limit, r, took, stops.Load())
+		case !tc.timedOut && (!r.Executed() || r.TimedOut || r.Exit != 0 || r.Flags() || stops.Load() != 0):
+			t.Errorf("limit %s: %+v with %d stops; want passed", tc.limit, r, stops.Load())
+		}
+	}
 }
 
 // localVerifyJob is a job for a host repo with one commit on refs/agent/s/feat running command.

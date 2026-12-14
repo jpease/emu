@@ -26,21 +26,21 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -1580,6 +1580,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#16):** the macOS VM driver no longer reports verify as not run. It runs the command in a throwaway clone
   of the newest golden, in a VM slot of its own, with the registry proxy as its only network, and deletes the clone
   after the run (D-186). It is not run only when no slot is free or the VM cannot start.
+- **Amended (#41):** the 30-minute limit is the default. A repo's `verify_timeout` sets it from 5 minutes to 4 hours,
+  and its `verify_allow` lists hosts the run also reaches through emu's proxy (D-191).
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -4088,6 +4090,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a host-run container on the agent's request through the gateway (above); the script in the image
   (D-121); reading the command from an environment variable or a repo file (the agent could choose its own check);
   the scratch under `/tmp` (a 1 GiB tmpfs) or in HOME (exported with the agent's files on the macOS route).
+- **Amended (#41):** the run is no longer bounded by the session alone. emu-verify stops the command at the import
+  run's limit (30 minutes, or the repo's `verify_timeout`), staged beside it as `verify-timeout`, and exits 124 (D-191).
 
 ### The task control surface is `emu host serve` behind one owner-only socket, with the thin MCP front `emu-taskctl` (#259, #261, #268) {#D-146}
 
@@ -5364,6 +5368,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** uv keeps D-118's limit. With no mirror setting, `uv sync` against `UV_DEFAULT_INDEX`
   rewrites `uv.lock` in the run's checkout, which is thrown away. A verify command uses `uv sync`, not `--locked` or
   `--frozen`.
+- **Amended (#41):** "nothing else" is the default. A repo's `verify_allow` lists hosts the run also reaches through
+  emu's proxy: on the container route Squid joins the run's network (`-vhnet`) and allows those hosts to its subnet
+  alone, on the macOS VM route the slot's verify listener does. GitHub stays out unless the owner lists it (D-191).
 
 ### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
 
@@ -5606,6 +5613,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** `fetch_errors` is not counted on this route. The registry proxy logs the host as the
   client of every VM's tunnel, so a run's 5xx answers can't be told from a session's.
   - **Rejected:** counting every 5xx during the run (a session's failed fetches would count as the run's).
+- **Amended (#41):** the command's limit is the repo's `verify_timeout` when set, from 5 minutes to 4 hours, which this
+  entry rejected as a policy key; the boot's 15 minutes stay fixed. With `verify_allow` the tunnel also forwards the
+  guest's 3128 to the slot's verify listener (D-191).
 
 ### `EMU_INSTANCE` runs a second, isolated emu on the same Docker daemon (#27) {#D-187}
 
@@ -5738,6 +5748,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Not run: `TestSlotHostsPerSlot` (integration tag, a throwaway Squid) and `TestVMRepoHostsPerSlot` (`-tags vm`,
     real VMs), which check two concurrent VM sessions of different repos and a session after a killed one in the same
     slot.
+- **Amended (#41):** each slot also has a verify listener, `vm0-verify` (3170) and `vm1-verify` (3171), for a verify
+  run's `verify_allow` hosts, an entry of the same state on that listener alone. The highest published port is the base
+  plus 43, so `EMU_PORT_BASE` accepts 1024 to 65492 and a named instance keeps clear of 3128-3171 (D-191).
 
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
@@ -5804,3 +5817,58 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   task's); a separate `task_wait` tool (two new tools where one answers both questions, against D-168's reason); a
   JSON array for `names` (every argument of the surface is a string, which keeps the argument checks one rule); a
   wait for every selected task to finish (the caller wants to act on the first that does, and can call again).
+### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
+
+- **Decision (owner):** two repo-only policy keys, each needing `verify`, change the run D-056, D-145, D-181 and D-186
+  fixed.
+  - `verify_timeout` is the command's time limit, from 5 minutes to 4 hours (`driver.VerifyTimeoutMin`,
+    `driver.VerifyTimeoutMax`); unset is the 30 minutes before (`driver.VerifyTimeout`). It applies to emu import's
+    run, `emu verify` and the session's `emu-verify`, on both routes. On the macOS VM route the boot's 15 minutes stay
+    apart and fixed.
+  - `verify_allow` lists hosts the run also reaches, through emu's proxy, as a `[repo]` table's `allow_dev` reaches a
+    session (D-182, D-188). It is off by default, so a repo without it gets D-181's network unchanged. The record of
+    the run names them: `hosts` in the stored result and in `emu review --json`, and the import summary and `emu
+    review` text.
+- **Reason:** a long integration suite could not pass in 30 minutes, and a suite that downloads a browser or fetches
+  from another host failed unless that was baked into an image.
+- **Decision (implementer):** `verify_allow` is checked like a `[repo]` table's `allow_dev` (`resolveRepoHosts`): exact
+  names, and the registry hosts D-117 took off the dev list are refused. GitHub is not refused.
+  - **Reason:** the run holds none of a session's tokens, and listing GitHub is the owner's explicit choice for that
+    repo; D-181 kept GitHub out by default, which stands.
+- **Decision (implementer):** on the container route a run with hosts gets a network named `<container>-vhnet` (not
+  `-vnet`), which Squid joins beside `emu-goproxy`, and a dev session's web proxy settings for Squid's `dev` listener.
+  Its subnet gets the hosts through the per-session state (`proxy.StartSessionHosts`, D-182) once the network exists,
+  and loses them before the network goes. `squid.conf` names the dev pool's verify slice (`net_verify`) only to bind it:
+  the `dev` listener serves it, it reaches no other listener, and no class rule names it, so its only allow rule is
+  its own entry. `emu reload` rejoins Squid to a `-vhnet` network, never to a `-vnet` one.
+  - **Reason:** the per-session state already allows hosts to one subnet with a reconfigure, not a proxy recreate; the
+    slice is no session's, so no class's hosts (`allow-dev.txt`, a vendor's, the owner's `allow_llm`) leak to it.
+  - **Rejected:** the dev listener's class rules (every `allow-dev.txt` host, GitHub among them); a listener of its own
+    for container runs (a fixed listener per run would need the same per-subnet rule anyway).
+- **Decision (implementer):** on the macOS VM route each VM slot gets a verify listener, `vm0-verify` (3170) and
+  `vm1-verify` (3171), published after slot 1's listeners. A verify run with hosts sets its slot's entry of the
+  per-session state on that listener alone (a lease marked `verify`), before its tunnel opens, and drops it after the
+  tunnel closes, as a session does (D-188). Its tunnel then forwards the guest's 3128 to that listener beside the
+  registry proxy's 3131; the golden's proxy settings already point at 3128. The self-check wants a host off the list
+  (`github.com`, or `example.invalid` when GitHub is listed) refused there. `emu denied` attributes a request on a
+  verify listener to its slot, where no session runs while the verify run holds it.
+  - **Reason:** every VM listener of a slot carries a class's rules (the owner's `allow_llm` on every `llm` listener,
+    `allow-dev.txt` and Swift's on every `dev` one), so none allows a slot's hosts alone.
+  - **Consequence:** two more published ports. The highest is the base plus 43, so `EMU_PORT_BASE` accepts 1024 to
+    65492, and a named instance must keep clear of the default instance's 3128-3171.
+- **Decision (implementer):** `verify_timeout` and `verify_allow` join the run key, left out when unset, so a repo with
+  neither keeps its stored results, and raising the limit runs a timed-out commit again.
+- **Decision (implementer):** the session's `emu-verify` reads the limit from `verify-timeout` (whole seconds) staged
+  beside it, and runs the command in a process group of its own (`set -m`). A watcher in a group of its own sleeps the
+  limit, creates `.emu-verify.stopped` beside the lock, then sends the command's group SIGTERM, and SIGKILL after ten
+  seconds; the marker alone makes the run exit 124, so a command that ends just inside the limit keeps its status.
+  When the command ends, emu-verify kills the watcher and what the command left in its group before removing the
+  clone. The watcher is plain bash 3.2, as the macOS guest has no `timeout`.
+  - **Reason:** D-145 left the in-session run with no limit but the session's, so a run past the import's limit passed
+    there and timed out at import.
+- **Consequence:**
+  - Upgrading changes `squid.conf.in` and `compose.yaml`, so the first start after it recreates the proxy, or is
+    refused while sessions are live (as D-188's upgrade).
+  - A listed host is a channel for branch code to send data out, as a session's repo hosts are.
+  - Not run here: `TestContainerVerifyReachesItsAllowedHosts` (integration tag, Docker) and the VM route's real verify
+    run with hosts (`-tags vm`).

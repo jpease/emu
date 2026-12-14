@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -103,6 +104,11 @@ func TestVerificationCarriesSessionInputs(t *testing.T) {
 			t.Errorf("%s: the key did not change", name)
 		}
 	}
+	// verify_timeout and verify_allow (D-191) reach the run and key it.
+	allow := verificationOf(c, load("include = [\"vendor\"]\nverify_timeout = \"90m\"\nverify_allow = [\"cdn.example.com\"]\n"), repoDir, slug)
+	if allow.Timeout != 90*time.Minute || !slices.Equal(allow.Hosts, []string{"cdn.example.com"}) || allow.Key() == v.Key() {
+		t.Errorf("verify_timeout and verify_allow: %v %q, key changed %v", allow.Timeout, allow.Hosts, allow.Key() != v.Key())
+	}
 
 	missing := load("include = [\"nowhere\"]\n")
 	u, err := importVerification(c, missing, repoDir, slug, d)
@@ -112,8 +118,8 @@ func TestVerificationCarriesSessionInputs(t *testing.T) {
 }
 
 // A session of a repo whose policy sets verify gets emu-verify in its context directory, executable, with the command,
-// the policy include paths (not --include, which emu import's run lacks) and the base read-only beside it; one
-// without verify gets none of them.
+// its time limit in seconds (the default without verify_timeout, D-191), the policy include paths (not --include,
+// which emu import's run lacks) and the base read-only beside it; one without verify gets none of them.
 func TestStageVerify(t *testing.T) {
 	dir := t.TempDir()
 	if err := stageVerify(dir, &driver.RunOptions{RepoInclude: []string{"x"}}); err != nil {
@@ -132,6 +138,7 @@ func TestStageVerify(t *testing.T) {
 		mode os.FileMode
 	}{
 		wsscript.VerifyExe: {wsscript.VerifySessionScript, 0o555}, wsscript.VerifyCommandFile: {"just test", 0o444},
+		wsscript.VerifyTimeoutFile: {"1800", 0o444},
 		wsscript.VerifyIncludeFile: {"vendor\x00a b\x00", 0o444}, wsscript.VerifyBaseFile: {"main", 0o444},
 	} {
 		p := filepath.Join(dir, name)
@@ -140,5 +147,12 @@ func TestStageVerify(t *testing.T) {
 		if err != nil || serr != nil || string(got) != want.body || st.Mode().Perm() != want.mode {
 			t.Errorf("%s: %v %v %q %v", name, err, serr, got, st)
 		}
+	}
+	raised := t.TempDir()
+	if err := stageVerify(raised, &driver.RunOptions{Verify: "just test", VerifyTimeout: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(raised, wsscript.VerifyTimeoutFile)); err != nil || string(got) != "7200" {
+		t.Errorf("with verify_timeout 2h: %q, %v", got, err)
 	}
 }

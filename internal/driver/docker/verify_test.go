@@ -106,6 +106,30 @@ func TestVerifyArgsPolicyEnvWins(t *testing.T) {
 	}
 }
 
+// A job with verify_allow hosts (D-191) also gets a dev session's web proxy settings, naming the proxy on its network's
+// dev listener, with the registry proxy and the proxy itself reached directly; the registry settings are unchanged.
+func TestVerifyArgsWithHosts(t *testing.T) {
+	job := verifyJob()
+	job.Hosts = []string{"cdn.example.com"}
+	args := verifyArgs(job, "emu-verify-x", "emu:latest", "emu-verify-x-vhnet", Deadline(1795000000), "", nil)
+	var env []string
+	for i, a := range args {
+		if a == "-e" {
+			env = append(env, args[i+1])
+		}
+	}
+	for _, want := range []string{"HTTPS_PROXY=http://emu-proxy:3129", "https_proxy=http://emu-proxy:3129", "HTTP_PROXY=http://emu-proxy:3129",
+		"ALL_PROXY=http://emu-proxy:3129", "NO_PROXY=localhost,127.0.0.1,::1,emu-proxy,emu-goproxy", "NODE_USE_ENV_PROXY=1",
+		"GOPROXY=http://emu-goproxy:3150,direct", "HEX_MIRROR=http://emu-goproxy:3150/hex"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("verify environment lacks %q: %q", want, env)
+		}
+	}
+	if !slices.Contains(args, "emu-verify-x-vhnet") {
+		t.Errorf("verify container is not on its network: %q", args)
+	}
+}
+
 // A failed verify run's dependency fetches are counted from the registry proxy's log: only the 5xx answers to a
 // client on the run's own network, whatever any other client got.
 func TestCountFetchErrors(t *testing.T) {
