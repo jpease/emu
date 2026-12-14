@@ -19,19 +19,19 @@ without its caller, and imports its own work when it ends cleanly. 'emu task <co
 `
 	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [repo]
 
-List every task of the repo, by name: its state (running, waiting, ended, imported or refused), when it started and,
-while it runs, when its session's deadline ends it, how many branches were imported from its workspace and their
-verify result taken together (flagged when any branch is, passed when all are, not run otherwise).
+List every task of the repo, by name: its state (queued, running, waiting, ended, imported or refused), when it
+started and, while it runs, when its session's deadline ends it, how many branches were imported from its workspace
+and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise).
 
   --json         print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
                  (null unless running), branches (a count; null when unreadable), verify (null with no branch),
                  notes}] and untrusted. detail is the session's text (an import refusal can quote paths it wrote);
                  the object is marked "untrusted": true. Without --json, the details are printed between BEGIN
                  and END lines when stdout is not a terminal.
-  --state STATE  list only the tasks in STATE: running, waiting, ended, imported or refused
+  --state STATE  list only the tasks in STATE: queued, running, waiting, ended, imported or refused
   repo           the git repository (default: the one containing the current directory)
 `
-	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]
+	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]
 
 Start task NAME of the repo and return at once with its name and state; the session runs on without the caller,
 detached, its output in ~/Library/Logs/emu-task-<workspace>.log. A task has a workspace of its own (an empty HOME,
@@ -52,18 +52,21 @@ owner's 'emu import --task NAME' succeeds.
   --model MODEL  run the tool on MODEL, passed through the tool's own --model flag; a short identifier (letters,
                  digits and . _ - / :) that task_tools lists for the tool. With no task_tools, --tool and --model
                  are refused and the task runs the policy tool on its default model. The choice is recorded
+  --wait         when the machine cap is full, queue the task instead of refusing the start (see below)
   repo           the git repository (default: the one containing the current directory)
 
 One machine cap counts task sessions, schedule ticks and macOS VMs in use (policy.toml machine_cap, default 2); a
-start beyond it is refused at once, never queued. 'start' notes uncommitted changes in the host tree, which the
-session does not see. The global disk floor (min_free) still ends every session when free space drops below it, so
-one task that fills the disk ends the others.
+start beyond it is refused at once. With --wait it is queued instead: start returns at once with the task queued,
+and its detached runner, holding no slot, starts the session when a slot frees, never passing the cap ('emu task
+cancel NAME' takes it off the queue; a queued task has no time limit and no order among queued tasks). 'start'
+notes uncommitted changes in the host tree, which the session does not see. The global disk floor (min_free) still
+ends every session when free space drops below it, so one task that fills the disk ends the others.
 `
 	taskStatusUsage = `usage: emu task status [--json] NAME [repo]
 
-Say where task NAME stands: its state (running, waiting, ended, imported or refused), the exit status of its
+Say where task NAME stands: its state (queued, running, waiting, ended, imported or refused), the exit status of its
 session once it ran, where each branch imported from its workspace stands (imported, reviewed at the tip, landed,
-pushed; verify passed, flagged or not run) and the next steps emu offers (allowed_actions: cancel while it runs,
+pushed; verify passed, flagged or not run) and the next steps emu offers (allowed_actions: cancel while it is queued or runs,
 'emu import --task NAME' once it ended or its import was refused, 'emu review --task NAME --branch B' for an
 imported branch; never an override).
 
@@ -126,17 +129,18 @@ treated as no note, so a resumed task never shows or waits on stale questions.
 	taskCancelUsage = `usage: emu task cancel NAME [repo]
 
 Stop task NAME's session and keep its workspace: nothing is imported, and 'emu import --task NAME' brings the work
-back later. A waiting task has no session; it is ended. A task that is not running or waiting is left as it is.
+back later. A waiting task has no session; it is ended. A queued task is taken off the queue and ended: its session
+never starts, and it held no machine slot. A task that is not queued, running or waiting is left as it is.
 `
-	taskRunnerUsage = `usage: emu task runner [--slot-fd N] [--tool TOOL] [--model MODEL] [--resume] NAME REPO PROMPT
+	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume] NAME REPO PROMPT
 
 The detached process emu task start leaves running. It is not meant to be run by hand.
 `
 )
 
-// parseTaskStart parses `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]`,
-// options in any position. It knows no other option, so no caller can ask for a wider profile, --yolo or a flag of emu
-// run's; the tool and model are only checked against the owner's task_tools when the task starts.
+// parseTaskStart parses `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait]
+// [repo]`, options in any position. It knows no other option, so no caller can ask for a wider profile, --yolo or a
+// flag of emu run's; the tool and model are only checked against the owner's task_tools when the task starts.
 func parseTaskStart(args []string) (Command, error) {
 	var o task.StartOptions
 	prompted := false
@@ -146,6 +150,8 @@ func parseTaskStart(args []string) (Command, error) {
 		switch {
 		case sys.IsHelp(a):
 			return nil, sys.UsageError{Help: true}
+		case a == "--wait":
+			o.Wait = true
 		case a == "--prompt" || a == "--base" || a == "--tool" || a == "--model":
 			if i+1 >= len(args) {
 				return nil, sys.UsageError{Msg: a + " needs a value"}
@@ -243,7 +249,7 @@ func parseTaskLs(args []string) (Command, error) {
 			i++
 			st, err := task.ParseState(rest[i])
 			if err != nil || st == "" {
-				return nil, sys.UsageError{Msg: "--state takes running, waiting, ended, imported or refused"}
+				return nil, sys.UsageError{Msg: "--state takes queued, running, waiting, ended, imported or refused"}
 			}
 			o.State = st
 		case strings.HasPrefix(a, "-"):

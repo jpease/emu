@@ -329,10 +329,15 @@ func TestTaskStatus(t *testing.T) {
 	}
 }
 
-// A waiting task reads as ended once it has waited past WaitingCap, and a task a send moved to running gets a minute
-// to record its runner; both are readings, so the record itself is never rewritten by looking at it.
+// A waiting task reads as ended once it has waited past WaitingCap, and a task a send moved to running, or a start
+// queued, gets a minute to record its runner; a queued task waits as long as its runner lives. All are readings, so
+// the record itself is never rewritten by looking at it.
 func TestTaskStatusCurrentAt(t *testing.T) {
 	now := time.Now()
+	self, ok, err := sys.StartOf(os.Getpid())
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		s    TaskStatus
@@ -343,6 +348,10 @@ func TestTaskStatusCurrentAt(t *testing.T) {
 		{"waiting with no time recorded", TaskStatus{State: TaskWaiting}, TaskEnded},
 		{"resumed, runner not yet recorded", TaskStatus{State: TaskRunning, Updated: now.Add(-resumeGrace + time.Second)}, TaskRunning},
 		{"resumed, runner never recorded", TaskStatus{State: TaskRunning, Updated: now.Add(-resumeGrace - time.Second)}, TaskEnded},
+		{"queued, runner not yet recorded", TaskStatus{State: TaskQueued, Updated: now.Add(-resumeGrace + time.Second)}, TaskQueued},
+		{"queued, runner never recorded", TaskStatus{State: TaskQueued, Updated: now.Add(-resumeGrace - time.Second)}, TaskEnded},
+		{"queued for a day, runner alive", TaskStatus{State: TaskQueued, PID: os.Getpid(), PIDStart: self, Updated: now.Add(-24 * time.Hour)}, TaskQueued},
+		{"queued, runner gone", TaskStatus{State: TaskQueued, PID: os.Getpid(), PIDStart: self + 1, Updated: now}, TaskEnded},
 		{"imported long ago", TaskStatus{State: TaskImported, Updated: now.Add(-100 * WaitingCap)}, TaskImported},
 	} {
 		if got := tc.s.CurrentAt(now); got.State != tc.want || (got.State == TaskEnded && got.Detail == "") {

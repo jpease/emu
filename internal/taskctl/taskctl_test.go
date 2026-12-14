@@ -401,7 +401,7 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 			t.Errorf("%s: schema allows properties it does not name", tl.Name)
 		}
 		for p := range tl.InputSchema["properties"].(map[string]any) {
-			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names"}, p) {
+			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names", "wait"}, p) {
 				t.Errorf("%s takes %q", tl.Name, p)
 			}
 		}

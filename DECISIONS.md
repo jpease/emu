@@ -36,8 +36,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -3628,6 +3628,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A bounded wait at start: stale work, and a start that blocks.
   - A per-task disk limit: the owner chose to keep the global floor and document it.
+- **Amended (#40):** a caller may now queue a start on a full cap with `emu task start --wait` (`task_start` with `wait`
+  `"true"`): the start still returns at once, with the task `queued`, and its detached runner takes a slot when one
+  frees. Without `--wait` a full cap still refuses. A send is never queued (D-192).
 
 ### D-045 stands: no `emu push`, and pushing stays the owner's (#259) {#D-128}
 
@@ -3861,6 +3864,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A daemon or a queue (D-044, D-127).
   - Keeping the prompt under `$EMU_STATE`: records hold no prompts (docs/design-host-tasks.md section 7).
 - **Superseded in part:** a task runs in the tool's no-prompt mode unless the repo's `task_yolo` is false (D-139).
+- **Amended (#40):** a start may queue on a full cap (D-192). There is still no daemon: the queue is the task records
+  and each queued task's own detached runner, which waits for a slot instead of being handed one.
 
 ### Task actions are recorded; `send` text as its length and SHA-256 only (#259, #266) {#D-138}
 
@@ -3938,6 +3943,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A state field derived from the log or the note.
   - A separate flag-list type for results.
   - Failing `result` when the outbox cannot be read.
+- **Amended (#40):** a sixth state, `queued`, for a start that waits for a slot of the machine cap (D-192). `cancel`
+  is offered while it is queued.
 
 ### The handoff note is `~/emu-handoff.md`, read through a helper as the outbox is, at most 16 KiB (#259, #265) {#D-141}
 
@@ -4976,6 +4983,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   tools act on them); a wait with no cap (a stuck call with no way out).
 - **Amended (#39):** an eighth tool, `task_list`, lists the repo's tasks and carries the wait on several tasks, with the
   same `wait_seconds`, cap and poll (D-190). The single-task wait stays on `task_status` and `task_result`.
+- **Amended (#40):** the wait also waits out `queued` (D-192): it ends when the task is neither queued nor running.
 
 ### `emu reap` looks only where a file says something may exist (#396) {#D-169}
 
@@ -5817,6 +5825,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   task's); a separate `task_wait` tool (two new tools where one answers both questions, against D-168's reason); a
   JSON array for `names` (every argument of the surface is a string, which keeps the argument checks one rule); a
   wait for every selected task to finish (the caller wants to act on the first that does, and can call again).
+- **Amended (#40):** the wait watches the selected tasks that were `queued` or `running` when the call began, and
+  `finished` names one once it is neither (D-192). `state` also takes `queued`.
+
 ### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
 
 - **Decision (owner):** two repo-only policy keys, each needing `verify`, change the run D-056, D-145, D-181 and D-186
@@ -5872,3 +5883,57 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A listed host is a channel for branch code to send data out, as a session's repo hosts are.
   - Not run here: `TestContainerVerifyReachesItsAllowedHosts` (integration tag, Docker) and the VM route's real verify
     run with hosts (`-tags vm`).
+
+### `emu task start --wait` queues a start at a full machine cap (#40, amends D-127) {#D-192}
+
+- **Decision (owner):** a start that finds the machine cap full may be queued instead of refused, when the caller
+  asks: `emu task start --wait`, or `task_start` with `wait` `"true"` (every argument of the surface is a string,
+  D-146). The start records the task `queued` and returns at once; a detached runner takes a slot of the cap when one
+  frees and the task goes on as any task. `emu task ls`, `task_list`, `emu task status` and `task_status` show
+  `queued`, and `cancel` takes a queued task off the queue and leaves no runner. Without `--wait` a full cap still
+  refuses at once (D-127).
+- **Reason:** an orchestrator starting more tasks than the cap had to catch each refusal and retry on its own. The
+  queue in emu survives the orchestrator, and the cap stays the one count.
+- **Decision (implementer):**
+  - **Start.** A start with `--wait` tries the slot as any start does (`machinecap.Take`). With a free slot it runs as
+    without `--wait`. On a full cap it opens the task, records it `queued` (`workspace.TaskQueued`) under the repo's
+    tasks lock, and starts the runner detached (`emu --no-input task runner --wait NAME REPO PROMPT`, in place of
+    `--slot-fd 3`), handing it no slot. It records the runner's pid as for a running task and prints
+    `task NAME: queued` with the cap's holders and the cancel command.
+  - **Runner.** It records itself as the queued task's runner, then calls `machinecap.Take` every 2 seconds plus up to
+    1 at random, reading the policy again at each look so a raised `machine_cap` applies. Before each look it reads
+    the task's record and leaves, holding nothing, once the task is not queued. Once it holds a slot it claims the
+    task (`running`) under the tasks lock, as every runner does, and runs it.
+  - **Cancel.** It records a queued task `ended` (`cancelled (emu task cancel) while queued for a machine slot; its
+    session never started`) under the tasks lock, then sends the runner SIGTERM and waits for it to exit. A runner
+    that took a slot just before cannot claim an ended task and releases the slot; one that claimed first leaves the
+    task running, and cancel then cancels it as a running task.
+  - **Reading.** A queued record with a live runner reads as `queued`, with no time limit. One whose runner is gone
+    reads as `ended`; one whose runner start has not recorded yet gets the minute a resumed task gets. Every wait
+    (`task_status`, `task_result`, `task_list`) treats `queued` as not finished. `allowed_actions` offer `cancel`.
+  - **Send** is not queued: a send on a full cap is refused as before.
+- **Reason (implementer):**
+  - A queued runner holds no slot, and takes one only through `machinecap.Take`, the call every start and tick makes.
+    So the slot files stay the one count, the queue can never pass the cap (`TestQueuedRunnersNeverPassTheCap` races
+    eight queued runners and outside takers on a cap of 2), and a queued task counts against nothing.
+  - The queue is the task records and one detached runner per queued task, as a running task is a record and its
+    runner: no daemon, and a crash leaves nothing to repair. The claim under the tasks lock is what makes cancel and
+    a slot that frees at the same moment come out one way or the other, never both.
+  - Cancel ends the task rather than removing its record: the task record and the session record keep the start and
+    the cancel for the owner (D-138), as for every cancelled task.
+  - Polling, not a wake-up: the slots are locks whose release no other process sees, and a look every 2 to 3 seconds
+    costs a few file opens.
+- **Consequence:**
+  - Queued tasks start in no set order, and a start without `--wait` or a tick can take a freed slot first.
+  - A queued task waits without a time limit and starts from its base branch as committed when its session starts.
+    The caller cancels a task it no longer wants.
+  - The queue survives the caller but not a reboot or a killed runner: such a task reads as `ended`, and a new start
+    takes a new name.
+  - There are six task states. The `wait` argument joins the property names a tool may take.
+- **Rejected:**
+  - A start that blocks until a slot frees (the issue's option 2): it ties up the caller and breaks the start's
+    two-second promise.
+  - A runner that holds a slot while it waits, or a count of queued tasks in the cap: either would let waiting work
+    refuse running work.
+  - A queue daemon or a FIFO across instances: a second process to keep alive, for an order the owner did not ask for.
+  - Removing a cancelled queued task's record: it would drop the audit trail of a start a host agent made.

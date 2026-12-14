@@ -20,9 +20,9 @@ type ListOptions struct {
 }
 
 // states are the states a reader sees (view), in the order docs/design-host-tasks.md section 4.4 gives them.
-var states = []string{workspace.TaskRunning, workspace.TaskWaiting, workspace.TaskEnded, workspace.TaskImported, workspace.TaskRefused}
+var states = []string{workspace.TaskQueued, workspace.TaskRunning, workspace.TaskWaiting, workspace.TaskEnded, workspace.TaskImported, workspace.TaskRefused}
 
-// ParseState checks a state filter: "" (every state) or one of the five states.
+// ParseState checks a state filter: "" (every state) or one of the six states.
 func ParseState(s string) (string, error) {
 	if s != "" && !slices.Contains(states, s) {
 		return "", sys.Errorf("unknown task state %q: one of %s", clipArg(s), strings.Join(states, ", "))

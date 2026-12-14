@@ -442,7 +442,7 @@ emu schedule rm deps
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168 and D-190 in [DECISIONS.md](../DECISIONS.md).
+D-127, D-135 to D-152, D-168, D-190 and D-192 in [DECISIONS.md](../DECISIONS.md).
 
 ```sh
 emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/src/app
@@ -456,12 +456,13 @@ emu import --task fix-login ~/src/app
 emu land --task fix-login --branch fix-login ~/src/app   # after your confirmation: see Landing a commit
 ```
 
-- **start:** `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]` opens task
+- **start:** `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]` opens task
   NAME's workspace: its own slug, clone and empty HOME, with nothing in the host repo (see
   [Workspaces](#workspaces)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on).
   - It takes a slot of the machine cap, starts the task's runner, prints `task NAME: running` and returns in well
     under two seconds.
-  - If the repo already has a task of that name, it prints that task's state (`running`, `ended`, `imported`,
+  - On a full machine cap it is refused, or with `--wait` queued (see **Queue** below).
+  - If the repo already has a task of that name, it prints that task's state (`queued`, `running`, `ended`, `imported`,
     `refused`) and starts nothing, even on a full machine. A second line says `task NAME already exists (STATE): no new session was started and the prompt was not used`,
     and, for a task that ended or was refused, that a new attempt needs another name.
   - NAME is 1 to 32 lowercase letters, digits and single hyphens.
@@ -503,11 +504,25 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   committed and does not see them` when the host tree differs from HEAD.
 - **Runner:** the runner is emu itself (`emu --no-input task runner ...`, hidden). It starts in its own session like
   the session watcher, so it outlives the caller, its terminal and its process group. It:
-  - holds the machine slot `start` handed it;
+  - holds the machine slot `start` handed it, or for a queued task the slot it waits for;
   - records itself in the task's record `$EMU_STATE/tasks/<repo slug>/<name>.json` (0600, written by emu only:
     state, detail, the runner's pid);
   - runs the session, and logs it with the session's output (text the session wrote) to
     `~/Library/Logs/emu-task-<task workspace>.log`.
+- **Queue:** `emu task start --wait` (the control surface's `task_start` with `wait` `"true"`) queues a start that
+  finds the machine cap full, instead of refusing it (D-192).
+  - It records the task `queued`, starts the task's runner holding no slot, prints `task NAME: queued` and a line
+    naming the cap's holders and the `emu task cancel` that takes it off the queue, and returns in well under two
+    seconds. A start with a free slot runs as without `--wait`.
+  - The runner looks for a free slot every 2 to 3 seconds and takes one the way every start and tick does, so the
+    cap is never passed. It reads `machine_cap` again at each look, so raising it starts queued tasks. Once it holds
+    a slot, the task is `running` and goes on as any task.
+  - A queued task holds no slot, so it counts against nothing. Queued tasks start in no set order, and a start or
+    tick without `--wait` can take a slot that frees first.
+  - A queued task has no time limit. It survives its caller, but not a reboot or a killed runner: a queued task whose
+    runner is gone reads as `ended` (`detail`: `the task's runner exited while it was queued for a machine slot`).
+  - Its session starts from BRANCH as committed when the session starts, not when it was queued.
+  - `emu task send` is never queued: a send on a full cap is refused.
 - **End:** how a session ends decides the task's state.
   - Exit 0: the session is imported as `emu import --task NAME` would, with no override (rule R8). The task is
     `imported`, its branches under `refs/agent/<task workspace>/`.
@@ -524,13 +539,17 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   session as for a schedule's tick. It waits up to 90 seconds for the runner, then prints
   `task NAME: ended; its workspace is kept: emu import --task NAME REPO`.
   - Nothing is imported; the workspace and HOME stay.
-  - A task that is not running or waiting is left alone (`nothing to stop`).
+  - A task that is not queued, running or waiting is left alone (`nothing to stop`).
   - A runner already importing finishes its import.
   - A waiting task has no session or runner, so cancel ends it at once, keeping its workspace.
+  - A queued task is ended (`detail`: `cancelled (emu task cancel) while queued for a machine slot; its session never
+    started`) before its runner can take a slot, and its runner is stopped and waited for. It held no slot, so none
+    frees, and nothing ran. Cancel prints `task NAME: ended; taken off the queue before its session started: nothing
+    ran and no machine slot was held`. A runner that took its slot a moment before is cancelled as a running task.
 - **send:** `emu task send NAME --text TEXT [repo]` answers a `waiting` task or follows up an `imported` one (design
   sections 5.4 and 13, D-151). It delivers TEXT by resuming the tool's conversation, by the id the first session
   printed, in a new session on the task's own workspace.
-  - Like `start`, it takes a slot of the machine cap (refused when full, never queued), starts a runner
+  - Like `start`, it takes a slot of the machine cap (refused when full, never queued: send has no `--wait`), starts a runner
     (`emu task runner --resume`) and returns at once with `task NAME: running`.
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
@@ -574,14 +593,14 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `branches` counts the branches imported from the task's workspace, `null` when they could not be read (`notes`
     says why). `verify` takes their verify results together: `flagged` when any branch's tip is flagged, `passed`
     when every one passed, `not_run` otherwise, and `null` for a task with no branch.
-  - `--state STATE` keeps the tasks in that state (`running`, `waiting`, `ended`, `imported` or `refused`).
+  - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
   - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal.
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
   `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "allowed_actions", "untrusted", "notes"}`.
-  - `state` is one of `running`, `waiting` (a session that ended its turn to ask a question, see **Questions and
-    waiting**), `ended`, `imported` or `refused`. A task whose runner died, that was opened and never started, or
-    that waited past the cap, reads as `ended`.
+  - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
+    session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
+    A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
   - `exit_status` is the tool's exit status once its session ran, `null` while it runs and for a session that
     never started.
   - `end_reason` is why emu or the backend ended the session, with the same strings `emu log` shows: `deadline`
@@ -645,15 +664,16 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   shown as empty.
 - **Machine cap:** the global policy key `machine_cap` (1 to 16, default 2) limits how much work runs at once. It
   counts task runners, schedule ticks and the macOS VM slots in use; a task's or tick's own VM counts once.
-  - A start beyond the cap is refused at once with `error: the machine cap of N is reached (<holders>)` and a `try:`
-    line to start again later. A tick skips. Nothing is queued (D-127).
+  - A start beyond the cap is refused at once with `error: the machine cap of N is reached (<holders>); the start is
+    refused (emu task start --wait queues it instead)` and a `try:` line to start again later. With `--wait` it is
+    queued instead (see **Queue**, D-192). A tick skips. A send is refused, never queued.
   - The cap never refuses an interactive `emu run`, but its macOS VM counts.
   - The slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runner or tick while it runs, so a
     crash frees its slot.
 - **Disk:** there is no per-task disk limit. The global floor (`--min-free`, policy `min_free`) still ends a session
   when free space on its disk drops below it. Every container session shares Docker's disk, so one task that fills
   it ends every session, including the other tasks and any interactive one (D-127).
-- **Cleanup:** task cleanup keeps a task whose runner is running, as it keeps one in use.
+- **Cleanup:** task cleanup keeps a task whose runner is running or queued, as it keeps one in use.
 
 ### The task control surface (`emu host serve`)
 
@@ -692,13 +712,15 @@ emu host serve ~/src/app
   - A start runs as `emu task start` does (the repo's policy tool and caps, `--net llm` unless the owner's
     `task_net` says `dev`, D-127, D-137).
 - **Tools:**
-  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`);
+  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, and `wait`:
+    `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything else
+    refuses the call);
   - `task_status` (`name`, optional `wait_seconds`);
   - `task_result` (`name`, optional `wait_seconds`);
   - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;
   - `task_send` (`name`, `text`), which is `emu task send`: it answers a waiting task or follows up an imported
     one;
-  - `task_cancel` (`name`);
+  - `task_cancel` (`name`), which also takes a queued task off the queue;
   - `task_review` (`name`, optional `branch`);
   - `task_land_request` (`name`, `branch`).
 - **What the tools return:**
@@ -711,16 +733,16 @@ emu host serve ~/src/app
     `emu review --task NAME --branch B` prints (report, commits, diff, at most 256 KiB). It runs no repo code and
     does not mark the branch reviewed; that stays a person's step at a terminal.
 - **Waiting:** `wait_seconds` (whole seconds as a string, default 0, capped at 120) makes `task_status` or
-  `task_result` block until the task leaves `running` (it is `waiting`, `ended`, `imported` or `refused`) or the
-  wait is up. It then answers with the current state. A task that is not running answers at once. A value that is
+  `task_result` block until the task is neither `queued` nor `running` (it is `waiting`, `ended`, `imported` or
+  `refused`) or the wait is up. It then answers with the current state. A task that is not queued or running answers at once. A value that is
   not a whole number of seconds, 0 or more, refuses the call. The host profile gives the agent no shell, so this is
   how it waits (D-168).
 - **Waiting on several tasks:** `task_list` takes `names`, task names separated by commas or spaces (default: every
   task of the repo), and `state`, which filters the answer as `--state` does. A name the repo lacks when the call
   begins refuses the call.
-  - With `wait_seconds` (as above, capped at 120) it blocks until one of the tasks `names` selects that was running
-    when the call began is no longer running, or the wait is up. A call whose selected tasks are none of them
-    running answers at once.
+  - With `wait_seconds` (as above, capped at 120) it blocks until one of the tasks `names` selects that was queued or
+    running when the call began is neither, or the wait is up. A call whose selected tasks are none of them queued
+    or running answers at once.
   - `finished` names each such task, by name; it is empty without a wait and when the wait ran out. A task that
     finished is named even when `state` leaves it out of `tasks`. A task whose record is removed during the wait
     counts as finished and is left out of `tasks`, with or without `names`.
@@ -1458,8 +1480,8 @@ Each event adds its own fields:
     `task_review` or `task_land_request` named, and its tip); and `error` (why it was refused). A call that acts adds
     the verb's own line as well (`start via control`).
 
-  `emu task start` and `emu task cancel` write their own lines. A cancel of a task that is not running is not an
-  action. The land and send verbs write theirs through the same record API.
+  `emu task start` and `emu task cancel` write their own lines. A cancel of a task that is not queued, running or
+  waiting is not an action. The land and send verbs write theirs through the same record API.
 
 Sessions and imports in a task workspace carry the task's name in `emu log`.
 
@@ -2771,7 +2793,7 @@ Each of these is an error inside a `[repo]` table.
 
 ### Tasks and unattended runs
 
-- `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and macOS VMs in use run at once. A task start beyond it is refused, and a tick skips.
+- `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and macOS VMs in use run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
 - `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it (D-139).
 - `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can (D-154). See [Delegated tasks](#delegated-tasks).

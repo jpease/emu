@@ -37,6 +37,7 @@ const (
 	emuTestDirs    = "EMU_TASK_TEST_DIRS" // state, tmp, config and log directories, joined by the list separator
 	emuTestSession = "EMU_TASK_TEST_SESSION"
 	emuTestArgs    = "EMU_TASK_TEST_ARGS" // start's name, repo and prompt, joined by the list separator
+	emuTestWait    = "EMU_TASK_TEST_WAIT" // "1": start with --wait
 )
 
 func TestMain(m *testing.M) {
@@ -50,9 +51,9 @@ func TestMain(m *testing.M) {
 	testgit.Main(m)
 }
 
-// envHost is the Host the subprocess roles share: the directories from the environment, no gitleaks, no VMs, and a
-// session that waits for the test (a "go" file under the state directory) or for SIGTERM, as emu run ends a
-// session on SIGTERM.
+// envHost is the Host the subprocess roles share: the directories from the environment, no gitleaks, no VMs, sleeps of
+// at most 50 ms (a queued runner looks for a slot that often), and a session that waits for the test (a "go" file
+// under the state directory) or for SIGTERM, as emu run ends a session on SIGTERM.
 func envHost() Host {
 	d := filepath.SplitList(os.Getenv(emuTestDirs))
 	c := &config.Config{StateDir: d[0], TmpDir: d[1], ConfigDir: d[2], HostStateDir: filepath.Join(d[0], "host")}
@@ -60,6 +61,7 @@ func envHost() Host {
 	h.Out = os.Stdout
 	h.LogDir = d[3]
 	h.Spawn = sys.Detached.Start
+	h.Sleep = func(d time.Duration) { time.Sleep(min(d, 50*time.Millisecond)) }
 	h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) {
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGTERM)
@@ -96,7 +98,7 @@ func fakeStart() int {
 	a := filepath.SplitList(os.Getenv(emuTestArgs))
 	name, err := repo.ParseTaskName(a[0])
 	if err == nil {
-		err = Start(envHost(), StartOptions{Name: name, RepoArg: a[1], Prompt: a[2]})
+		err = Start(envHost(), StartOptions{Name: name, RepoArg: a[1], Prompt: a[2], Wait: os.Getenv(emuTestWait) == "1"})
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -203,8 +205,18 @@ func (f fixture) hasTask(t *testing.T, name string) bool {
 // and how long it took to exit.
 func (f fixture) startCaller(t *testing.T, name, prompt, session string) (string, time.Duration) {
 	t.Helper()
+	return f.startCallerWait(t, name, prompt, session, false)
+}
+
+// startCallerWait is startCaller, with --wait when wait is set.
+func (f fixture) startCallerWait(t *testing.T, name, prompt, session string, wait bool) (string, time.Duration) {
+	t.Helper()
+	w := "0"
+	if wait {
+		w = "1"
+	}
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), emuTestRole+"=start", emuTestSession+"="+session,
+	cmd.Env = append(os.Environ(), emuTestRole+"=start", emuTestSession+"="+session, emuTestWait+"="+w,
 		emuTestDirs+"="+strings.Join([]string{f.c.StateDir, f.c.TmpDir, f.c.ConfigDir, f.log}, string(os.PathListSeparator)),
 		emuTestArgs+"="+strings.Join([]string{name, f.root, prompt}, string(os.PathListSeparator)))
 	began := time.Now()

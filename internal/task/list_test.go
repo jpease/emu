@@ -134,7 +134,7 @@ func TestListText(t *testing.T) {
 }
 
 func TestParseState(t *testing.T) {
-	for _, s := range []string{"", "running", "waiting", "ended", "imported", "refused"} {
+	for _, s := range []string{"", "queued", "running", "waiting", "ended", "imported", "refused"} {
 		if got, err := ParseState(s); err != nil || got != s {
 			t.Errorf("ParseState(%q) = %q, %v", s, got, err)
 		}

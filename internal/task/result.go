@@ -31,7 +31,7 @@ const startingGrace = time.Minute
 type StatusDoc struct {
 	Name  string `json:"name"`
 	Repo  string `json:"repo"`
-	State string `json:"state"` // running, waiting, ended, imported or refused
+	State string `json:"state"` // queued, running, waiting, ended, imported or refused
 	// Detail says why the task is in State, as the runner recorded it; "" when there is nothing to add.
 	Detail string `json:"detail"`
 	// ExitStatus is the tool's exit status once its session ran; null while it runs, and for a session that never
@@ -51,7 +51,7 @@ type StatusDoc struct {
 	DeadlineAt *time.Time `json:"deadline_at"`
 	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates).
 	Branches []importer.BranchStatus `json:"branches"`
-	// AllowedActions are the commands next valid for the task: cancel while it runs or waits, import once it ended
+	// AllowedActions are the commands next valid for the task: cancel while it is queued, runs or waits, import once it ended
 	// or was refused; never an override. The branch entries carry their own.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 	Untrusted      bool         `json:"untrusted"`
@@ -99,7 +99,7 @@ func (h Host) findTask(repoArg string, name repo.TaskName) (repo.Path, workspace
 	return root, t, nil
 }
 
-// view is task t as a reader should take it: its state (one of the five), the detail, the exit status and the end
+// view is task t as a reader should take it: its state (one of the six), the detail, the exit status and the end
 // reason (nil for none).
 func view(t workspace.Task, now time.Time) (state, detail string, exit *int, reason *string) {
 	s := t.Status.CurrentAt(now)
@@ -121,13 +121,19 @@ func StateAt(t workspace.Task, now time.Time) string {
 	return state
 }
 
-// actions are the commands next valid for a task in state: cancel while it runs or waits, send to answer a waiting task
+// Active reports whether a task in state has not finished: it is queued for a slot of the machine cap or running.
+// A wait (task_status, task_result, task_list) waits out both (D-192).
+func Active(state string) bool {
+	return state == workspace.TaskQueued || state == workspace.TaskRunning
+}
+
+// actions are the commands next valid for a task in state: cancel while it is queued, runs or waits, send to answer a waiting task
 // (the text is a placeholder), import of its workspace once it ended or the automatic import refused. They come from the state emu recorded and nothing else; none carries an
 // override (rule R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked
 // OwnerStep: no tool runs it, so the host agent shows it to the owner and, to try again, starts a task of another name.
 func actions(state, name, root string) []sys.Action {
 	switch state {
-	case workspace.TaskRunning:
+	case workspace.TaskQueued, workspace.TaskRunning:
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root)}
 	case workspace.TaskWaiting:
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root),
