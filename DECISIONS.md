@@ -7,16 +7,23 @@ down where the repo records them. Where no reason is recorded, the entry says so
 
 Every `###` heading in this file is an entry, and each ends in a stable anchor `{#D-NNN}`.
 
-- IDs run `D-001`, `D-002`, ... in file order at the time each was assigned.
-- A new entry takes the next number after the highest one, wherever it sits in the file.
-- An ID is never reused or renumbered. A retired entry keeps its heading, its ID and a note saying what replaced it.
+- IDs are unique and increase in file order. They need not be contiguous: a gap is an ID handed out and not used,
+  or not used yet.
+- A new entry goes at the end of the file and takes a number above the highest one.
+- Parallel branches take their IDs from blocks: whoever starts them (an orchestrator, or the owner) hands each
+  branch its own block above the highest ID in use and above every block already handed out, and the branch uses
+  its block in order. A branch that lands after one holding a higher ID keeps its numbers: its entries move up to sit
+  before the first entry with a higher ID, and its IDs go into each topic line in numeric order. That is also how the
+  merge conflict of two branches appending at the end resolves.
+- An ID is never reused or renumbered, and an unused ID of a block stays unused. A retired entry keeps its heading,
+  its ID and a note saying what replaced it.
 - Code comments and docs cite an entry by its ID (`DECISIONS D-042`, with the issue number beside it where that
   helps), not by its title or a line number.
 
 `TestDecisionsIDs` (`decisions_test.go`, run by `just check`) fails on:
 
 - a heading without an ID;
-- a repeated or non-sequential ID;
+- a repeated ID, or an ID lower than the one before it in file order (a gap passes);
 - an ID missing from the index below, or an index entry for an ID that does not exist;
 - a `D-NNN` cited anywhere in the repo that does not exist.
 
@@ -37,8 +44,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194
-- **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200
+- **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
@@ -6101,3 +6108,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   or drop `branches-ignore`); refusing an unread commit (an agent in a pseudo-terminal passes a terminal step, D-149);
   a `push_base` key (the upstream is the branch a local landing lands into); `git lfs push` without its hook (not yet
   checked live); releasing the lock during the network push.
+
+### Decision IDs increase in file order and may have gaps, so parallel branches take ID blocks (#74) {#D-200}
+
+- **Decision (owner):** option 1 of the issue. Decision IDs must be unique and increase in file order; they need not
+  be contiguous. Whoever starts parallel branches hands each branch its own block of IDs.
+- **Decision (implementer):**
+  - `checkDecisions` (`decisions_test.go`) reports a repeated ID and an ID lower than the one before it in file
+    order, and accepts a gap. The index check still covers every ID up to the highest, so an entry after a gap that
+    the index leaves out still fails.
+  - A branch that lands after one holding a higher ID keeps its numbers: its entries move up before the first entry
+    with a higher ID, and its IDs go into each topic line in numeric order (the rules under "IDs and index").
+  - An unused ID of a block stays unused; IDs are still never reused or renumbered.
+- **Reason:** with contiguous IDs, a branch could take an ID only once every branch holding a lower one had landed.
+  Two parallel branches that both took the next ID collided, and the one landing second had to be renumbered by
+  hand, citations included. With blocks, each branch's IDs are fixed when it starts and stay valid in any landing
+  order, while the test still catches a duplicate.
+- **Consequence:**
+  - Gaps in the sequence are normal and say nothing about a retired entry; a retired entry keeps its heading (D-001
+    to D-194 are contiguous because they were assigned one at a time).
+  - Landing parallel branches can still conflict textually at the end of the file and on the topic lines; the
+    resolution keeps both sides in ID order and changes no number.
+- **Rejected:** a placeholder ID (`D-NEW-<branch>`) renumbered by a merge step (a helper script and a step every
+  landing must run, and citations that are not stable until then); keeping IDs contiguous and having orchestrators
+  assign them to stacked branches (branches could no longer land in any order).
