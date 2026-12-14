@@ -39,7 +39,7 @@ func TestTaskActionsAreRecordedAndReadWithTheirSessions(t *testing.T) {
 	NoteTaskStart(c, a, "claude", "opus", true)
 	NoteSession(c, SessionEvent{Event: EventStart, Session: "emu-s1", Repo: "/r/proj", Slug: tslug.String()})
 	NoteSession(c, SessionEvent{Event: EventStart, Session: "emu-other", Repo: "/r/other", Slug: "other-ffffff"})
-	NoteTaskSend(c, a, secret)
+	NoteTaskSend(c, a, secret, "main")
 	NoteSession(c, SessionEvent{Event: EventEnd, Session: "emu-s1", Repo: "/r/proj", Slug: tslug.String()})
 	a.Surface = ""
 	NoteTaskLand(c, a, "id-1", "feat", "0123456789abcdef", LandMerge, "local-authentication", nil)
@@ -58,7 +58,7 @@ func TestTaskActionsAreRecordedAndReadWithTheirSessions(t *testing.T) {
 		t.Fatalf("events\n got %v\nwant %s", got, want)
 	}
 	send, land := evs[2], evs[4]
-	if send.SendBytes == nil || *send.SendBytes != len(secret) || len(send.SendSHA256) != 64 || send.Workspace != tslug.String() {
+	if send.SendBytes == nil || *send.SendBytes != len(secret) || len(send.SendSHA256) != 64 || send.Workspace != tslug.String() || send.Base != "main" {
 		t.Errorf("send: %+v", send)
 	}
 	if land.Commit != "0123456789abcdef" || land.Mode != LandMerge || land.Confirmed != "local-authentication" {

@@ -214,7 +214,7 @@ func TestSessionFromStoreAppliesQueuedSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src); err != nil {
+	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src, ""); err != nil {
 		t.Fatal(err)
 	}
 	w := r.d.ws(r.slug)
@@ -1295,5 +1295,34 @@ func TestReapDropsStaleSlotHosts(t *testing.T) {
 	}
 	if len(r.proxyConfs) != 1 || !strings.Contains(r.proxyConfs[0], "vm0-") || strings.Contains(r.proxyConfs[0], "vm1-") {
 		t.Errorf("the proxy's sessions.conf at the reap: %q; want slot 0's rule alone", r.proxyConfs)
+	}
+}
+
+// A sync queued with a reset (emu task send --base) carries the commit to the guest's sync script; a reset file that
+// names no commit is refused rather than passed on.
+func TestQueuedSyncCarriesItsReset(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	src, err := repo.ResolveSeedSource(context.Background(), r.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.Repeat("ab", 20)
+	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src, commit); err != nil {
+		t.Fatal(err)
+	}
+	w := r.d.ws(r.slug)
+	ss, err := w.syncs()
+	if err != nil || len(ss) != 1 || ss[0].reset != commit || !strings.Contains(syncCommand(ss[0]), "RESET="+commit) {
+		t.Fatalf("queued syncs %+v, %v; want one resetting to %s", ss, err, commit)
+	}
+	if err := os.WriteFile(syncReset(ss[0].bundle), []byte("main; rm -rf ~\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.syncs(); err == nil || !strings.Contains(err.Error(), "want the commit to reset to") {
+		t.Errorf("a reset file naming no commit: %v", err)
 	}
 }

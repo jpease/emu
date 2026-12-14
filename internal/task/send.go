@@ -20,6 +20,9 @@ type SendOptions struct {
 	Name    repo.TaskName
 	RepoArg string
 	Text    string
+	// Base, when set, is the host branch the task's workspace is reset to before the session resumes (#71, D-300): its
+	// checked-out branch then continues from the host's version of the work, after a rebase or squash on the host.
+	Base    *repo.BranchName
 	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
 }
 
@@ -35,7 +38,8 @@ type SendOptions struct {
 // (D-231); a task on gemini or shell, or one that printed no conversation id; text that is empty, over 64 KiB, a flag or
 // in which gitleaks finds a secret (rule R10); and a full machine cap. A task whose resumed session never started is
 // sent text again (D-231). The record keeps the text's byte length and SHA-256, never the text
-// (workspace.NoteTaskSend).
+// (workspace.NoteTaskSend). With o.Base the runner first resets the workspace's checked-out branch to that host branch;
+// checkBase narrows the tasks checkSendable lets through to an imported one (D-300).
 func Send(h Host, o SendOptions) error {
 	root, t, p, err := h.checkSend(o)
 	if err != nil {
@@ -84,6 +88,9 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 	if err := checkSendable(t, root, time.Now()); err != nil {
 		return root, t, nil, err
 	}
+	if err := checkBase(t, root, o.Base, time.Now()); err != nil {
+		return root, t, nil, err
+	}
 	if _, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text); err != nil {
 		return root, t, nil, err
 	}
@@ -114,7 +121,7 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string) (works
 // resume starts the runner of task t, which beginResume moved to running (prev: where it stood), handing it slot, and
 // records the send. A runner that cannot start leaves the task as it was, with the time it had.
 func (h Host) resume(t workspace.Task, prev workspace.TaskStatus, root repo.Path, o SendOptions, slot machinecap.Slot) error {
-	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Text, Resume: true}), Log: h.logPath(t), LogStdout: true,
+	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Text, Resume: true, Base: o.Base}), Log: h.logPath(t), LogStdout: true,
 		Extra: []*os.File{slot.File()}})
 	if err != nil {
 		// Nothing was sent, so a failed send does not extend the waiting cap.
@@ -133,7 +140,11 @@ func (h Host) resume(t workspace.Task, prev workspace.TaskStatus, root repo.Path
 	}); err != nil {
 		return err
 	}
-	workspace.NoteTaskSend(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, o.Text)
+	base := ""
+	if o.Base != nil {
+		base = o.Base.Name
+	}
+	workspace.NoteTaskSend(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, o.Text, base)
 	h.report(t)
 	return nil
 }
@@ -180,4 +191,30 @@ func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 		return sys.Refuse(fmt.Sprintf("task %s's recorded conversation id is not one: %v", t.Name, err), status)
 	}
 	return nil
+}
+
+// checkBase refuses a reset to base (nil: none) that send must not begin, for a task checkSendable let through: base
+// must name a branch of the host repo, and the task must be imported at now, so that every commit its workspace holds
+// came back before the reset moves its branch away from them (D-300). Of the other tasks send takes, none is: a waiting
+// task's work is not imported yet, a session that exited non-zero imported nothing (retryResume, D-280), and a resumed
+// session that never started (retrySend, D-231) may have followed a waiting one. The owner's emu import --task imports
+// such a task's work, and the task is then imported; a send without --base continues it on its own work.
+func checkBase(t workspace.Task, root repo.Path, base *repo.BranchName, now time.Time) error {
+	if base == nil {
+		return nil
+	}
+	if branchCommit(root, base.Name) == "" {
+		return sys.RefuseNoTry(fmt.Sprintf("%s has no branch %s to reset task %s's workspace to; nothing sent", root, base.Name, t.Name))
+	}
+	state := t.Status.CurrentAt(now)
+	why := fmt.Sprintf("task %s is %s", t.Name, stateWord(state))
+	switch {
+	case state.State == workspace.TaskImported:
+		return nil
+	case retryOf(t, now) == retryResume:
+		why = fmt.Sprintf("task %s's session exited %d, so nothing of it was imported", t.Name, *state.Exit)
+	}
+	return sys.Refuse(why+": --base resets its workspace's branch, which would leave behind work that was not imported; "+
+		"send without --base, or have the owner import the task first; nothing sent",
+		"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 }

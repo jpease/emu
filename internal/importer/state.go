@@ -167,9 +167,10 @@ func isAncestor(repo, sha, tip string) bool {
 	return err == nil
 }
 
-// inBranch reports whether tip holds sha: sha is an ancestor of tip, or merging sha into tip with drivers off
+// inBranch reports whether tip holds sha: sha is an ancestor of tip, merging sha into tip with drivers off
 // (hostDrivers) would change nothing (git merge-tree leaves tip's own tree), as after an `emu land --apply` the owner
-// committed, a cherry-pick or a squash. False when tip is "" or the merge conflicts.
+// committed, a cherry-pick or a squash, or tip holds sha's commits or their squash under the same patch ids
+// (PatchesHeld, #71): a rebase or squash that later commits of tip changed again. False when tip is "".
 func inBranch(repo, sha, tip string, c *landedCache) bool {
 	if tip == "" {
 		return false
@@ -182,8 +183,8 @@ func inBranch(repo, sha, tip string, c *landedCache) bool {
 	return held
 }
 
-// inBranchNow is inBranch computed: git merge-tree costs a process and a merge per branch, seconds in all on a
-// large repo with many imported branches (docs/design-host-tasks.md section 4.5).
+// inBranchNow is inBranch computed: git merge-tree and the patch ids cost processes and a merge per branch, seconds
+// in all on a large repo with many imported branches (docs/design-host-tasks.md section 4.5).
 func inBranchNow(repo, sha, tip string) bool {
 	if isAncestor(repo, sha, tip) {
 		return true
@@ -192,8 +193,10 @@ func inBranchNow(repo, sha, tip string) bool {
 	if err != nil {
 		return false
 	}
-	m, err := mergeTree(repo, drivers, tip, sha)
-	return err == nil && !m.conflicted && m.tree == treeOf(repo, tip)
+	if m, err := mergeTree(repo, drivers, tip, sha); err == nil && !m.conflicted && m.tree == treeOf(repo, tip) {
+		return true
+	}
+	return PatchesHeld(repo, sha, tip)
 }
 
 // pairCache is answers about pairs of commits, kept in a file under $EMU_STATE. An answer is a function of the two
@@ -285,8 +288,8 @@ func (c *pairCache[V]) write(answers map[string]V) {
 type landedCache = pairCache[bool]
 
 // landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
-// answers, kept before drivers were turned off.
-const landedVersion = 2
+// answers, kept before drivers were turned off, and version 2 had no patch-id rule (#71).
+const landedVersion = 3
 
 // loadLanded reads the landed cache at path; "" keeps none (nil).
 func loadLanded(path string) *landedCache {

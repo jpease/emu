@@ -54,7 +54,10 @@ type Host struct {
 	Spawn   func(d sys.Detached) (int, error)
 	Session func(t workspace.Task, o *driver.RunOptions) (int, string, error) // the exit status and the backend's end reason
 	Import  func(t workspace.Task) error
-	Sleep   func(time.Duration)
+	// Reset resets the checked-out branch of task t's workspace to host branch base, before a resumed session (emu task
+	// send --base, D-300), and returns the commit base named.
+	Reset func(t workspace.Task, base repo.BranchName) (string, error)
+	Sleep func(time.Duration)
 	// What status and result read about a task: the state of each branch imported from its workspace, the import
 	// report of each, the outbox's draft count and the raw handoff note (at most ghctx.MaxHandoffBytes+1 bytes).
 	Branches func(t workspace.Task) ([]importer.BranchStatus, error)
@@ -84,6 +87,7 @@ func StdHost(c *config.Config) (Host, error) {
 			return emu.RunTask(context.Background(), c, t, o)
 		},
 		Import:   func(t workspace.Task) error { return emu.ImportTask(c, t) },
+		Reset:    func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
 		Sleep:    time.Sleep,
 		Branches: func(t workspace.Task) ([]importer.BranchStatus, error) { return emu.TaskBranches(c, t) },
 		Report:   func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
@@ -507,9 +511,9 @@ const slotFD = 3
 
 // RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--tool T] [--model M] NAME REPO
 // PROMPT`, with o.Wait (a start queued at a full machine cap, D-192) `--wait` in place of `--slot-fd 3`, or with
-// o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 --resume NAME REPO TEXT`. Only
-// o.Prompt (the start prompt or the text), o.Wait, o.Resume, o.Tool and o.Model are read; a resumed session takes its
-// tool and model from the task's record.
+// o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 --resume [--base BRANCH] NAME REPO
+// TEXT`. Only o.Prompt (the start prompt or the text), o.Wait, o.Resume, o.Base, o.Tool and o.Model are read; a
+// resumed session takes its tool and model from the task's record.
 func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 	a := []string{"--no-input", "task", "runner", "--slot-fd", strconv.Itoa(slotFD)}
 	if o.Wait {
@@ -523,6 +527,9 @@ func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 	}
 	if o.Resume {
 		a = append(a, "--resume")
+		if o.Base != nil {
+			a = append(a, "--base", o.Base.Name)
+		}
 	}
 	return append(a, t.Name.String(), t.Repo, o.Prompt)
 }
@@ -532,6 +539,7 @@ type RunnerOptions struct {
 	SlotFD  int  // 0: take a slot
 	Wait    bool // the task is queued: wait for a slot of the machine cap instead of refusing a full one (D-192)
 	Resume  bool
+	Base    *repo.BranchName // with Resume: the host branch the workspace is reset to first (emu task send --base, D-300)
 	Name    repo.TaskName
 	RepoArg string
 	Prompt  string    // the start prompt, or with Resume the text sent
@@ -539,7 +547,8 @@ type RunnerOptions struct {
 	Model   string    // likewise ("": the tool's default model)
 }
 
-// ParseRunner parses `emu task runner [--slot-fd N | --wait] [--tool T] [--model M] [--resume] NAME REPO PROMPT`.
+// ParseRunner parses `emu task runner [--slot-fd N | --wait] [--tool T] [--model M] [--resume [--base BRANCH]] NAME
+// REPO PROMPT`.
 func ParseRunner(args []string) (RunnerOptions, error) {
 	o, args, err := parseRunnerOptions(args)
 	if err != nil {
@@ -577,9 +586,23 @@ func parseRunnerOptions(args []string) (o RunnerOptions, rest []string, err erro
 		if o.Tool != "" || o.Model != "" || o.Wait {
 			return o, nil, sys.UsageError{Msg: "--resume takes its tool and model from the task's record and a slot from the send"}
 		}
-		o.Resume, args = true, args[1:]
+		o.Resume = true
+		return parseRunnerBase(o, args[1:])
 	}
 	return o, args, nil
+}
+
+// parseRunnerBase reads a resuming runner's optional `--base BRANCH` into o and returns the rest.
+func parseRunnerBase(o RunnerOptions, args []string) (RunnerOptions, []string, error) {
+	if len(args) < 2 || args[0] != "--base" {
+		return o, args, nil
+	}
+	b, err := repo.ParseBranchName(args[1])
+	if err != nil {
+		return o, nil, sys.UsageError{Msg: err.Error()}
+	}
+	o.Base = &b
+	return o, args[2:], nil
 }
 
 // parseRunnerSlot reads where the runner's machine slot comes from: `--slot-fd N` (handed down), `--wait` (a queued
@@ -633,6 +656,9 @@ func Runner(h Host, o RunnerOptions) error {
 		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
 	}
+	if err := h.resetFor(t, o); err != nil {
+		return err
+	}
 	capture := tool.NewCapture(opts.Tool, h.Out)
 	opts.Stdout = capture
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
@@ -671,6 +697,27 @@ func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task,
 		return nil, err
 	}
 	return opts, nil
+}
+
+// resetFor resets the checked-out branch of task t's workspace to host branch o.Base (h.Reset) before the session a
+// send with --base resumes (nothing without one), and records the branch and the commit it named in the task's record
+// (ResetBase, ResetSeed), so that a branch still at that commit reads as unchanged (D-300). A reset that fails leaves
+// the task imported: only an imported task is reset (checkBase), and its imported commits are as they were.
+func (h Host) resetFor(t workspace.Task, o RunnerOptions) error {
+	if !o.Resume || o.Base == nil {
+		return nil
+	}
+	base := o.Base.Name
+	h.log(t, "resetting the workspace's checked-out branch to host branch "+base)
+	commit, err := h.Reset(t, *o.Base)
+	if err == nil {
+		_, err = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.ResetBase, cur.ResetSeed = base, commit })
+	}
+	if err != nil {
+		err = fmt.Errorf("cannot reset the workspace to host branch %s: %w", base, err)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskImported, Detail: "the text sent was not delivered: " + err.Error()})
+	}
+	return err
 }
 
 // branchCommit is the commit host branch names in the repo at root; "" when it names none.

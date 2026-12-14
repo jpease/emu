@@ -294,7 +294,7 @@ func TestVMSyncQueuedAndApplied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = x.d.Sync(context.Background(), workspace.Idle{Slug: slug}, root, src)
+	err = x.d.Sync(context.Background(), workspace.Idle{Slug: slug}, root, src, "")
 	lock.Release()
 	if err != nil {
 		t.Fatal(err)

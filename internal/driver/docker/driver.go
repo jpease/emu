@@ -232,10 +232,10 @@ func ensureHome(ctx context.Context, c *config.Config, home string, s driver.See
 	return homeseed.WriteRecord(homeSeedRecord(c, s.Slug), nil)
 }
 
-func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource) error {
+func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource, reset string) error {
 	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
-	return sys.InterruptOr(ctx, syncVolume(d.Config, ctx, repo.String(), src, idle))
+	return sys.InterruptOr(ctx, syncVolume(d.Config, ctx, repo.String(), src, reset, idle))
 }
 
 // Run starts the session's container on its own network, stopping it at --timeout and killing it when Docker's

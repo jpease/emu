@@ -462,6 +462,14 @@ func TestTaskRecordKeepsItsSeeds(t *testing.T) {
 		got.AtSeed("3333333333333333333333333333333333333333") || got.AtSeed("") {
 		t.Errorf("record %+v; want both seeds kept, and only they at the seed", got)
 	}
+	const reset = "4444444444444444444444444444444444444444"
+	if _, err := UpdateTask(c, got, func(cur *Task) { cur.ResetBase, cur.ResetSeed = "rebased/39", reset }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = FindTask(c, parent, tk.Name)
+	if got.ResetBase != "rebased/39" || got.ResetSeed != reset || !got.AtSeed(reset) || !got.AtSeed(seed) {
+		t.Errorf("record %+v; want the reset kept beside the seeds, and its commit at a seed", got)
+	}
 }
 
 // Cleanup removes a task workspace only when it is idle and its work is in the host repo: one with unimported work,
@@ -587,6 +595,8 @@ func TestMalformedTaskRecordsAreIgnored(t *testing.T) {
 		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"-x"}`,
 		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","seed":"main"}`,
 		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","trunk_seed":"HEAD~1"}`,
+		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","reset_seed":"main"}`,
+		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","reset_base":"-x"}`,
 		`not json`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, "fix.json"), []byte(rec), 0o600); err != nil {

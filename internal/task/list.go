@@ -65,9 +65,12 @@ type ListEntry struct {
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
 	// Branches counts the branches imported from the task's workspace but those still at one of the task's seed
-	// commits, which Unchanged counts (D-220); both null when they could not be read.
-	Branches  *int `json:"branches"`
-	Unchanged *int `json:"unchanged"`
+	// commits, which Unchanged counts (D-220), and those another finished task's branch holds, which Superseded
+	// counts (#71, D-301); the first two null when they could not be read, Superseded null too while the task is
+	// queued or running.
+	Branches   *int `json:"branches"`
+	Unchanged  *int `json:"unchanged"`
+	Superseded *int `json:"superseded"`
 	// Verify is the verify result of the task's branches taken together: flagged when any branch's tip is flagged,
 	// passed when every branch's tip passed, not_run otherwise. null when the task has no branch or its branches
 	// could not be read.
@@ -151,7 +154,12 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		if bs, err := branches(t); err != nil {
 			e.Notes = append(e.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
 		} else {
-			work, unchanged := splitSeeded(t, bs, func(b importer.BranchStatus) (string, string) { return b.Branch, b.Commit })
+			work, unchanged := splitSeeded(t, bs, statusBranch)
+			if sup := scan.supersededOf(e.Name); sup != nil {
+				work = splitSuperseded(work, sup, statusBranch)
+				s := len(sup)
+				e.Superseded = &s
+			}
 			n, u := len(work), len(unchanged)
 			e.Branches, e.Unchanged, e.Verify = &n, &u, verifyOf(work)
 		}
@@ -190,28 +198,7 @@ func (d ListDoc) text() string {
 	}
 	var out, details strings.Builder
 	for _, e := range d.Tasks {
-		fmt.Fprintf(&out, "task %s: %s", e.Name, e.State)
-		if e.Cause != nil {
-			fmt.Fprintf(&out, " (%s)", causeLabel(*e.Cause, e.RetryAt))
-		}
-		fmt.Fprintf(&out, ", started %s", e.StartedAt.Format(time.RFC3339))
-		if e.DeadlineAt != nil {
-			fmt.Fprintf(&out, ", deadline %s", e.DeadlineAt.Format(time.RFC3339))
-		}
-		switch {
-		case e.Branches == nil:
-		case e.Verify == nil:
-			fmt.Fprintf(&out, ", %s", branchCount(*e.Branches))
-		default:
-			fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), strings.ReplaceAll(*e.Verify, "_", " "))
-		}
-		if e.Unchanged != nil && *e.Unchanged > 0 {
-			fmt.Fprintf(&out, ", %d unchanged", *e.Unchanged)
-		}
-		if e.Conflicts != nil && *e.Conflicts > 0 {
-			fmt.Fprintf(&out, ", %s", conflictCount(*e.Conflicts))
-		}
-		out.WriteString("\n")
+		out.WriteString(e.line())
 		if e.Detail != "" {
 			fmt.Fprintf(&details, "task %s: %s\n", e.Name, e.Detail)
 		}
@@ -223,6 +210,37 @@ func (d ListDoc) text() string {
 		}
 	}
 	out.WriteString(notesText(d.Notes))
+	return out.String()
+}
+
+// line is entry e's line of the text form: its state with the provider's cause, times and counts; no session text.
+func (e ListEntry) line() string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "task %s: %s", e.Name, e.State)
+	if e.Cause != nil {
+		fmt.Fprintf(&out, " (%s)", causeLabel(*e.Cause, e.RetryAt))
+	}
+	fmt.Fprintf(&out, ", started %s", e.StartedAt.Format(time.RFC3339))
+	if e.DeadlineAt != nil {
+		fmt.Fprintf(&out, ", deadline %s", e.DeadlineAt.Format(time.RFC3339))
+	}
+	switch {
+	case e.Branches == nil:
+	case e.Verify == nil:
+		fmt.Fprintf(&out, ", %s", branchCount(*e.Branches))
+	default:
+		fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), strings.ReplaceAll(*e.Verify, "_", " "))
+	}
+	if e.Unchanged != nil && *e.Unchanged > 0 {
+		fmt.Fprintf(&out, ", %d unchanged", *e.Unchanged)
+	}
+	if e.Superseded != nil && *e.Superseded > 0 {
+		fmt.Fprintf(&out, ", %d superseded", *e.Superseded)
+	}
+	if e.Conflicts != nil && *e.Conflicts > 0 {
+		fmt.Fprintf(&out, ", %s", conflictCount(*e.Conflicts))
+	}
+	out.WriteString("\n")
 	return out.String()
 }
 

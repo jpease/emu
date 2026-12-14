@@ -117,9 +117,11 @@ func seedCommand(s seedInfo, lfs bool) string {
 		inGuest(wsscript.SeedScript))
 }
 
-// syncCommand fetches the pushed sync bundle; guestLFS holds its Git LFS objects when ps has them.
+// syncCommand fetches the pushed sync bundle, then resets the checked-out branch to the commit ps names, if any;
+// guestLFS holds its Git LFS objects when ps has them.
 func syncCommand(ps pendingSync) string {
-	return bashScript(append([]string{"REFSPEC=" + ps.refspec, "BASE_REFSPEC=" + ps.baseRefspec}, lfsEnv(ps.lfs != "")...), inGuest(wsscript.SyncScript))
+	return bashScript(append([]string{"REFSPEC=" + ps.refspec, "BASE_REFSPEC=" + ps.baseRefspec, "RESET=" + ps.reset}, lfsEnv(ps.lfs != "")...),
+		inGuest(wsscript.SyncScript))
 }
 
 // lfsEnv points the workspace script at guestLFS when lfs is set.

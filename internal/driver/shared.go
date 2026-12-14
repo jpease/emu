@@ -78,9 +78,13 @@ func ParseKiB(out string) (sys.Size, error) {
 	return sys.Size(n) * 1024, nil
 }
 
-// SyncedMessage tells the owner where the host's commits landed, since nothing in the workspace moves.
-func SyncedMessage(src repo.SeedSource) string {
+// SyncedMessage tells the owner where the host's commits landed: nothing in the workspace moves, unless the sync reset
+// the checked-out branch to commit reset ("" for none).
+func SyncedMessage(src repo.SeedSource, reset string) string {
 	m := "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace; the agent merges it with: git merge " + src.HostRef()
+	if reset != "" {
+		m = "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace and reset its checked-out branch to " + reset
+	}
 	if src.Base() != "" {
 		m += "; base refs/heads/" + src.Base() + " refreshed as " + src.BaseRef()
 	}

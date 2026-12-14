@@ -375,7 +375,8 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{
 			name: "send", summary: "answer a waiting task, or follow up on an imported one, by resuming its conversation", usage: taskSendUsage,
 			parse: parseTaskSend, operands: []valueHint{text("NAME"), dir("repo")},
-			flags: []flagSpec{{"--text", text("TEXT"), "what to send to the task's agent (required)"}},
+			flags: []flagSpec{{"--text", text("TEXT"), "what to send to the task's agent (required)"},
+				{"--base", text("BRANCH"), "reset the task workspace's checked-out branch to this host branch first"}},
 		},
 		{
 			name: "cancel", summary: "stop a task's session and keep its workspace", usage: taskCancelUsage,

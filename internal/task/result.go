@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,11 +57,15 @@ type StatusDoc struct {
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
 	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates), but those in
-	// Unchanged.
+	// Unchanged and Superseded.
 	Branches []importer.BranchStatus `json:"branches"`
 	// Unchanged are the branches imported from the task's workspace whose tip is still a commit the task was seeded
 	// with (workspace.Task.AtSeed, D-220): the base branch or the trunk as it came in, none of the task's work.
 	Unchanged []UnchangedBranch `json:"unchanged"`
+	// Superseded are the task's branches whose work another finished task's branch holds under the same patch ids,
+	// as emu task conflicts leaves them out (#71, D-301); null while the task is queued or running, and when its
+	// branches could not be read.
+	Superseded []Superseded `json:"superseded"`
 	// AllowedActions are the commands next valid for the task: cancel while it is queued, runs or waits, import once it ended
 	// or was refused; never an override. The branch entries carry their own.
 	AllowedActions []sys.Action `json:"allowed_actions"`
@@ -81,8 +86,9 @@ type ResultDoc struct {
 	EndReason  *string              `json:"end_reason"` // as StatusDoc's
 	Cause      *string              `json:"cause"`      // as StatusDoc's
 	RetryAt    *time.Time           `json:"retry_at"`   // as StatusDoc's
-	Branches   []importer.BranchDoc `json:"branches"`   // as StatusDoc's: those in Unchanged left out
+	Branches   []importer.BranchDoc `json:"branches"`   // as StatusDoc's: those in Unchanged and Superseded left out
 	Unchanged  []UnchangedBranch    `json:"unchanged"`  // as StatusDoc's
+	Superseded []Superseded         `json:"superseded"` // as StatusDoc's
 	// Conflicts is each conflict emu task conflicts reports for the task's branches; null while the task is queued or
 	// running, and when its branches could not be read or no merge could be worked out.
 	Conflicts    []Conflict  `json:"conflicts"`
@@ -190,11 +196,23 @@ func Status(h Host, o ShowOptions) error {
 	if s.State == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
 	}
-	switch bs, err := h.Branches(t); {
-	case err != nil:
+	branches := h.branchReader()
+	bs, err := branches(t)
+	if err != nil {
 		d.Notes = append(d.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
-	case bs != nil:
-		d.Branches, d.Unchanged = splitSeeded(t, bs, func(b importer.BranchStatus) (string, string) { return b.Branch, b.Commit })
+	} else if bs != nil {
+		d.Branches, d.Unchanged = splitSeeded(t, bs, statusBranch)
+	}
+	switch {
+	case Active(s.State) || err != nil:
+	case len(d.Branches) == 0:
+		// Only a branch of the task's work can be superseded: with none, the other tasks' branches are not read.
+		d.Superseded = []Superseded{}
+	default:
+		scan := h.scanSides(root, t.Parent, now, branches)
+		d.Superseded = scan.supersededOf(d.Name)
+		d.Branches = splitSuperseded(d.Branches, d.Superseded, statusBranch)
+		d.Notes = append(d.Notes, scan.notes[d.Name]...)
 	}
 	if o.JSON {
 		return sys.WriteJSON(h.Out, d)
@@ -235,7 +253,8 @@ func Result(h Host, o ShowOptions) error {
 	}
 	if !Active(state) {
 		scan := h.scanConflicts(root, t.Parent, now, h.branchReader(), d.Name)
-		d.Conflicts = scan.of(d.Name)
+		d.Conflicts, d.Superseded = scan.of(d.Name), scan.supersededOf(d.Name)
+		d.Branches = splitSuperseded(d.Branches, d.Superseded, docBranch)
 		d.Notes = append(append(d.Notes, scan.repo...), scan.notes[d.Name]...)
 	}
 	if n, err := h.Drafts(t); err != nil {
@@ -342,6 +361,7 @@ func (d StatusDoc) text() string {
 		fmt.Fprintf(&branches, "branch %s: %s, verify %s\n", sys.SanitizeLine(b.Branch), b.State, strings.ReplaceAll(b.Verify, "_", " "))
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
+	branches.WriteString(supersededLines(d.Superseded))
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
@@ -368,6 +388,7 @@ func (d ResultDoc) text() string {
 			len(b.Blocking), len(b.Accepted), len(b.Review), len(b.Hidden), len(b.LargeFiles), b.Secrets.State)
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
+	branches.WriteString(supersededLines(d.Superseded))
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
@@ -423,6 +444,9 @@ func ReviewOf(t workspace.Task, rep importer.ReviewDoc) TaskReview {
 // docBranch is the sanitized name and tip of an import report's branch, for splitSeeded.
 func docBranch(b importer.BranchDoc) (string, string) { return b.Branch, b.Commit }
 
+// statusBranch is the sanitized name and tip of a branch's status, for splitSeeded.
+func statusBranch(b importer.BranchStatus) (string, string) { return b.Branch, b.Commit }
+
 // splitSeeded splits the branches bs imported from task t's workspace, whose sanitized name and tip of reads, into the
 // task's work and the branches still at one of its seed commits, keeping their order. Neither result is nil.
 func splitSeeded[B any](t workspace.Task, bs []B, of func(B) (branch, commit string)) (work []B, unchanged []UnchangedBranch) {
@@ -437,6 +461,22 @@ func splitSeeded[B any](t workspace.Task, bs []B, of func(B) (branch, commit str
 	return work, unchanged
 }
 
+// splitSuperseded is work, the branches of a task whose sanitized name and tip of reads, without those in sup, keeping
+// their order.
+func splitSuperseded[B any](work []B, sup []Superseded, of func(B) (branch, commit string)) []B {
+	if len(sup) == 0 {
+		return work
+	}
+	kept := make([]B, 0, len(work))
+	for _, b := range work {
+		branch, commit := of(b)
+		if !slices.ContainsFunc(sup, func(s Superseded) bool { return s.Branch == branch && s.Commit == commit }) {
+			kept = append(kept, b)
+		}
+	}
+	return kept
+}
+
 // unchangedLine names the unchanged branches in one line of session text; "" for none.
 func unchangedLine(us []UnchangedBranch) string {
 	if len(us) == 0 {
@@ -447,4 +487,15 @@ func unchangedLine(us []UnchangedBranch) string {
 		names[i] = sys.SanitizeLine(u.Branch) + " at " + shortSHA(u.Commit)
 	}
 	return "unchanged since the task's seed (none of its work): " + strings.Join(names, ", ") + "\n"
+}
+
+// supersededLines names each superseded branch and the branch that holds its work, a line each of session text; ""
+// for none.
+func supersededLines(sup []Superseded) string {
+	var b strings.Builder
+	for _, s := range sup {
+		fmt.Fprintf(&b, "superseded (another task's branch holds its work): %s at %s, held by task %s branch %s at %s\n",
+			sys.SanitizeLine(s.Branch), shortSHA(s.Commit), s.By.Task, sys.SanitizeLine(s.By.Branch), shortSHA(s.By.Commit))
+	}
+	return b.String()
 }

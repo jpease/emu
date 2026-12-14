@@ -157,7 +157,7 @@ func TestSyncWithoutWorkspaceRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src); err == nil || !strings.Contains(err.Error(), "try: emu run") {
+	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src, ""); err == nil || !strings.Contains(err.Error(), "try: emu run") {
 		t.Errorf("err %v", err)
 	}
 }

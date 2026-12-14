@@ -75,9 +75,11 @@ func NoteTaskStart(c *config.Config, a TaskAction, tool, model string, yolo bool
 func NoteTaskCancel(c *config.Config, a TaskAction) { NoteSession(c, a.event(ActionCancel)) }
 
 // NoteTaskSend records that text was sent to task a.Task: its byte length and SHA-256, never the text (owner
-// decision, #266), so the record holds no prompts and still proves what was sent.
-func NoteTaskSend(c *config.Config, a TaskAction, text string) {
+// decision, #266), so the record holds no prompts and still proves what was sent; and base, the host branch the send
+// resets the task's workspace to ("" for none, D-300).
+func NoteTaskSend(c *config.Config, a TaskAction, text, base string) {
 	e := a.event(ActionSend)
+	e.Base = base
 	n := len(text)
 	sum := sha256.Sum256([]byte(text))
 	e.SendBytes, e.SendSHA256 = &n, hex.EncodeToString(sum[:])

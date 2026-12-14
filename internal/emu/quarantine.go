@@ -292,6 +292,9 @@ func taskSummary(e workspace.SessionEvent) string {
 	if e.SendBytes != nil {
 		f = append(f, strconv.Itoa(*e.SendBytes)+" bytes", "sha256 "+e.SendSHA256)
 	}
+	if e.Base != "" {
+		f = append(f, "--base "+sys.SanitizeLine(e.Base))
+	}
 	return strings.Join(f, " ")
 }
 

@@ -108,7 +108,7 @@ func TestBaseSeededAndSynced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.d.Sync(context.Background(), r.idle(), root, src); err != nil {
+	if err := r.d.Sync(context.Background(), r.idle(), root, src, ""); err != nil {
 		t.Fatal(err)
 	}
 	ss, err := r.d.ws(r.slug).syncs()

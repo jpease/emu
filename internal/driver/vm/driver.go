@@ -479,8 +479,9 @@ func (d *Driver) queueContext(ctx context.Context, w wsDir, root repo.Path, path
 }
 
 // Sync queues a bundle of src for the next session, which fetches it into refs/host/ before the tool starts (design
-// 4.4): the clone does not exist between sessions.
-func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, src repo.SeedSource) error {
+// 4.4): the clone does not exist between sessions. With reset (a commit src's bundle holds, "" for none) that session
+// also resets the clone's checked-out branch to it (wsscript.SyncScript).
+func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, src repo.SeedSource, reset string) error {
 	w := d.ws(idle.Slug)
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
@@ -508,11 +509,21 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 	if err := config.WriteAtomic(spec, []byte(specs), 0o600); err != nil {
 		return err
 	}
+	if reset != "" {
+		if err := config.WriteAtomic(syncReset(w.pending(name)), []byte(reset+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(tmp, w.pending(name)); err != nil {
 		return err
 	}
-	sys.Info("queued %s for the next session of %s: it is fetched into %s before the tool starts; the agent merges it with: git merge %s",
-		src.BundleRef(), idle.Slug, src.HostRef(), src.HostRef())
+	if reset != "" {
+		sys.Info("queued %s for the next session of %s: it is fetched into %s and the checked-out branch is reset to %s before the tool starts",
+			src.BundleRef(), idle.Slug, src.HostRef(), reset)
+	} else {
+		sys.Info("queued %s for the next session of %s: it is fetched into %s before the tool starts; the agent merges it with: git merge %s",
+			src.BundleRef(), idle.Slug, src.HostRef(), src.HostRef())
+	}
 	if src.Base() != "" {
 		sys.Info("the base refs/heads/%s is refreshed as %s with it", src.Base(), src.BaseRef())
 	}
