@@ -33,7 +33,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
@@ -6177,3 +6177,32 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** leaving unchanged branches out of the import itself (the bundle's branch list is the import's unit:
   its checks, records and ref deletions would each need the task's seeds, for no gain to a reader of `task result`);
   matching a seed by branch name as well as commit (a branch of any name at a seed commit holds no work).
+
+### One emu at a time brings the proxy up: a host lock around the render, compose run and health wait (#78) {#D-230}
+
+- **Decision (implementer):**
+  - Every emu process of an instance takes an exclusive `flock` on `$EMU_TMP/locks/proxy-up` (`proxy.lockUp`) before
+    it touches the proxy's compose project, and holds it to the end: `proxy.Up` (every session start, `emu up`, a
+    verify run, the VM route's proxy start) from rendering the proxy's files through the digest check, the compose
+    runs and their health wait; `proxy.Recreate` (`emu reload`) from the render through its `--wait`;
+    `proxy.DockerCompose` (`emu down`). The render moved under the lock: `proxy.Up` and `proxy.Recreate` take it as a
+    function (`policy.RenderProxyConfig`).
+  - A process that finds the lock held says `emu: another emu is starting or replacing the proxy; waiting for it` on
+    stderr and waits. Once it holds the lock it plans afresh: it reads the running proxy's digest and health again,
+    finds the proxy the first process brought up current, and pays only the quick check (`started` false), instead of
+    running its own recreate on a plan made before the first one's.
+  - The lock is per instance, as the proxy project is (`$EMU_TMP` is the instance's).
+- **Reason:** two task starts at the same second after an upgrade both saw a proxy to recreate and both ran
+  `docker compose up` on it. One lost the container name ("is already in use"), the other's run failed under it, and
+  both sessions ended "did not start" while the proxy itself came up healthy. Taking turns makes the second start a
+  no-op, which is what it would have been a moment later. The render is inside because it rewrites the files a
+  proxy that is starting reads.
+- **Consequence:**
+  - A start waits for another emu's proxy start or recreate, which lasts a compose run and its health wait (seconds),
+    or a whole `emu reload`. A start that finds the proxy up and current holds the lock only for the quick check.
+  - The lock does not cover the Go module proxy's image build (`SetGoProxyImage`) or the rejoin of live session
+    networks (`ReconnectProxy`), which tolerates a join that already exists.
+  - `TestConcurrentUpsRecreateOnce` races two starts through a fake compose project that fails overlapping runs, as
+    compose does; both start and the proxy is recreated once. The real two-start race is left to the integration run.
+- **Rejected:** retrying a failed compose run (it still races, and a second recreate drops the first start's
+  network); a lock around the whole session start (it would serialize every session's start, not only the proxy's).

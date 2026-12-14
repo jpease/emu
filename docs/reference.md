@@ -2432,6 +2432,12 @@ A running session's network is back once `emu reload` returns, and it then reach
 `emu down` stops both containers and drops live sessions' network until `emu up` (or the next `emu run`) starts the
 proxy again, which joins it to the live sessions' networks the same way.
 
+Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
+verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
+the proxy's files and run `docker compose` on it, through its health wait (D-230). A second one prints
+`emu: another emu is starting or replacing the proxy; waiting for it` and waits; it then checks the proxy again, so
+two sessions started at once after an upgrade both start, and the proxy is recreated once.
+
 Removing a host from `allow_dev` takes effect for new sessions without remembering it. `emu policy check` still answers
 from the files on disk.
 

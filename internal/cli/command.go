@@ -451,14 +451,11 @@ func (reloadCommand) Exec(c *config.Config) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
-	if err := policy.RenderProxyConfig(c); err != nil {
-		return err
-	}
 	if err := dockerdriver.SetGoProxyImage(context.Background()); err != nil {
 		return err
 	}
 	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "reload", "restarts")
-	if err := proxy.Recreate(c); err != nil {
+	if err := proxy.Recreate(c, func() error { return policy.RenderProxyConfig(c) }); err != nil {
 		return err
 	}
 	return dockerdriver.ReconnectProxy(context.Background())

@@ -86,13 +86,11 @@ func StaleProxyWarning(c *config.Config, running func() (digest string, up bool)
 	return "warning: the running proxy serves an older allowlist than this policy renders, so a host reported allowed here may still be denied to sessions; `emu reload` restarts it (sessions already running lose their open connections and cannot reach the proxy while it restarts)", nil
 }
 
-// EnsureProxy renders the proxy's files from the policy and starts the shared egress proxy (proxy.Up). It lives here,
-// not in proxy, because the rendering reads the policy. live counts the sessions, container and VM, that restarting
-// the proxy would cut off (driver/docker CountLive); the callers know which backends there are, proxy and policy do
-// not. ctx is the trace parent of its docker runs.
+// EnsureProxy renders the proxy's files from the policy and starts the shared egress proxy (proxy.Up, which renders
+// under the proxy lock so a starting proxy never reads a half-written file). It lives here, not in proxy, because the
+// rendering reads the policy. live counts the sessions, container and VM, that restarting the proxy would cut off
+// (driver/docker CountLive); the callers know which backends there are, proxy and policy do not. ctx is the trace
+// parent of its docker runs.
 func EnsureProxy(ctx context.Context, c *config.Config, live func(context.Context) (int, error)) (started bool, err error) {
-	if err := RenderProxyConfig(c); err != nil {
-		return false, err
-	}
-	return proxy.Up(ctx, c, live)
+	return proxy.Up(ctx, c, func() error { return RenderProxyConfig(c) }, live)
 }
