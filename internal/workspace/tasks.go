@@ -40,9 +40,17 @@ type Task struct {
 	// for the tool's default. Later sessions resume on the same model.
 	Model string
 	// Seed is the commit Base named on the host when the task's first session started, which seeds its workspace (a
-	// resumed session keeps the clone); "" before then, and for a task started before emu recorded it. A branch the
-	// task's import brings back at this commit is the seed unchanged, not the task's work (D-193).
-	Seed string
+	// resumed session keeps the clone); "" before then, and for a task started before emu recorded it. TrunkSeed is the
+	// commit the repo's policy base (the trunk, seeded beside Base as refs/remotes/origin/<base>) named then; "" when the
+	// policy sets no base, and for a task started before emu recorded it. A branch the task's import brings back at
+	// either commit is a seed unchanged, not the task's work (D-193, D-220): AtSeed.
+	Seed, TrunkSeed string
+}
+
+// AtSeed reports whether commit is one the task's workspace was seeded with (Seed or TrunkSeed): a branch at it holds
+// none of the task's work, whatever its name. A task with no recorded seed has none, and no commit is at it.
+func (t Task) AtSeed(commit string) bool {
+	return commit != "" && (commit == t.Seed || commit == t.TrunkSeed)
 }
 
 // RefPrefix is where emu import writes the task's branches: refs/agent/<Slug>/. Two tasks, a task and its repo's own
@@ -128,12 +136,13 @@ type taskRecord struct {
 	Base    string      `json:"base"`
 	Created time.Time   `json:"created"`
 	Status  *TaskStatus `json:"status,omitempty"`
-	// Tool, Session and StaleNote are Task's fields of the same names.
+	// Tool, Session, StaleNote, Model, Seed and TrunkSeed are Task's fields of the same names.
 	Tool      string `json:"tool,omitempty"`
 	Session   string `json:"session,omitempty"`
 	StaleNote string `json:"stale_note,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Seed      string `json:"seed,omitempty"`
+	TrunkSeed string `json:"trunk_seed,omitempty"`
 }
 
 func tasksDir(c *config.Config) string { return filepath.Join(c.StateDir, "tasks") }
@@ -157,11 +166,13 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 	if _, err := repo.ParseBranchName(r.Base); err != nil {
 		return Task{}, bad
 	}
-	if r.Seed != "" && !repo.ObjectID.MatchString(r.Seed) {
-		return Task{}, bad
+	for _, s := range []string{r.Seed, r.TrunkSeed} {
+		if s != "" && !repo.ObjectID.MatchString(s) {
+			return Task{}, bad
+		}
 	}
 	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created,
-		Tool: r.Tool, Session: r.Session, StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed}
+		Tool: r.Tool, Session: r.Session, StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed, TrunkSeed: r.TrunkSeed}
 	if r.Status != nil {
 		switch r.Status.State {
 		case "", TaskQueued, TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
@@ -175,7 +186,7 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 
 func writeTask(c *config.Config, t Task) error {
 	rec := taskRecord{Name: t.Name.String(), Repo: t.Repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Base: t.Base,
-		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed}
+		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed, TrunkSeed: t.TrunkSeed}
 	if t.Status != (TaskStatus{}) {
 		rec.Status = &t.Status
 	}

@@ -469,6 +469,26 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 	if got := gitRun(t, f.root, "rev-parse", "HEAD"); got != head {
 		t.Errorf("HEAD moved from %s to %s: the surface landed something", head, got)
 	}
+	// A branch still at a commit the task was seeded with holds none of its work: result names it as unchanged, and it
+	// cannot be requested for landing.
+	tk, ok := workspace.FindTask(f.c, f.parent, mustName(t, "fix-login"))
+	if !ok {
+		t.Fatal("no task fix-login")
+	}
+	if _, err := workspace.UpdateTask(f.c, tk, func(cur *workspace.Task) { cur.Seed = featTip }); err != nil {
+		t.Fatal(err)
+	}
+	if res := cl.ok("task_result", `{"name":"fix-login"}`); fmt.Sprint(res["branches"]) != "[]" || !strings.Contains(fmt.Sprint(res["unchanged"]), featTip) {
+		t.Errorf("task_result of a task whose branch is at its seed = %v; want no branch and feat unchanged", res)
+	}
+	if rev := cl.ok("task_review", `{"name":"fix-login"}`); fmt.Sprint(rev["branches"]) != "[]" || !strings.Contains(fmt.Sprint(rev["unchanged"]), featTip) {
+		t.Errorf("task_review of a task whose branch is at its seed = %v; want no branch and feat unchanged", rev)
+	}
+	for _, tool := range []string{"task_review", "task_land_request"} {
+		if r := cl.call(tool, `{"name":"fix-login","branch":"feat"}`); !r.isError || !strings.Contains(fmt.Sprint(r.doc["error"]), "seeded with") {
+			t.Errorf("%s of a branch at the task's seed = %+v; want a refusal", tool, r)
+		}
+	}
 	// The fake session printed no conversation id, so even this imported task has nothing to resume.
 	if sent := cl.call("task_send", `{"name":"fix-login","text":"go on"}`); !sent.isError || !strings.Contains(fmt.Sprint(sent.doc["error"]), "no conversation id") {
 		t.Errorf("task_send to a task with no conversation id = %+v; want a refusal", sent)

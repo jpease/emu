@@ -49,8 +49,12 @@ type StatusDoc struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
-	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates).
+	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates), but those in
+	// Unchanged.
 	Branches []importer.BranchStatus `json:"branches"`
+	// Unchanged are the branches imported from the task's workspace whose tip is still a commit the task was seeded
+	// with (workspace.Task.AtSeed, D-220): the base branch or the trunk as it came in, none of the task's work.
+	Unchanged []UnchangedBranch `json:"unchanged"`
 	// AllowedActions are the commands next valid for the task: cancel while it is queued, runs or waits, import once it ended
 	// or was refused; never an override. The branch entries carry their own.
 	AllowedActions []sys.Action `json:"allowed_actions"`
@@ -69,7 +73,8 @@ type ResultDoc struct {
 	Detail     string               `json:"detail"`
 	ExitStatus *int                 `json:"exit_status"`
 	EndReason  *string              `json:"end_reason"` // as StatusDoc's
-	Branches   []importer.BranchDoc `json:"branches"`
+	Branches   []importer.BranchDoc `json:"branches"`   // as StatusDoc's: those in Unchanged left out
+	Unchanged  []UnchangedBranch    `json:"unchanged"`  // as StatusDoc's
 	// Conflicts is each conflict emu task conflicts reports for the task's branches; null while the task is queued or
 	// running, and when its branches could not be read or no merge could be worked out.
 	Conflicts      []Conflict   `json:"conflicts"`
@@ -156,7 +161,8 @@ func Status(h Host, o ShowOptions) error {
 	}
 	state, detail, exit, reason := view(t, time.Now())
 	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
-		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
+		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, Unchanged: []UnchangedBranch{},
+		AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
 	if state == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
 	}
@@ -164,7 +170,7 @@ func Status(h Host, o ShowOptions) error {
 	case err != nil:
 		d.Notes = append(d.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
 	case bs != nil:
-		d.Branches = bs
+		d.Branches, d.Unchanged = splitSeeded(t, bs, func(b importer.BranchStatus) (string, string) { return b.Branch, b.Commit })
 	}
 	if o.JSON {
 		return sys.WriteJSON(h.Out, d)
@@ -192,14 +198,14 @@ func Result(h Host, o ShowOptions) error {
 	now := time.Now()
 	state, detail, exit, reason := view(t, now)
 	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
-		Branches: []importer.BranchDoc{}, AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
+		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
 		d.Notes = append(d.Notes, what+" could not be read: "+sys.SanitizeLine(err.Error()))
 	}
 	if rep, err := h.Report(t); err != nil {
 		note("the task's branches", err)
 	} else if rep.Branches != nil {
-		d.Branches = rep.Branches
+		d.Branches, d.Unchanged = splitSeeded(t, rep.Branches, docBranch)
 	}
 	if !Active(state) {
 		scan := h.scanConflicts(root, t.Parent, now, h.branchReader(), d.Name)
@@ -278,6 +284,7 @@ func (d StatusDoc) text() string {
 	for _, b := range d.Branches {
 		fmt.Fprintf(&branches, "branch %s: %s, verify %s\n", sys.SanitizeLine(b.Branch), b.State, strings.ReplaceAll(b.Verify, "_", " "))
 	}
+	branches.WriteString(unchangedLine(d.Unchanged))
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
@@ -303,6 +310,7 @@ func (d ResultDoc) text() string {
 		fmt.Fprintf(&branches, "  flagged: %d blocking, %d accepted, %d to review before building, %d hidden-character, %d large; secret scan %s\n",
 			len(b.Blocking), len(b.Accepted), len(b.Review), len(b.Hidden), len(b.LargeFiles), b.Secrets.State)
 	}
+	branches.WriteString(unchangedLine(d.Unchanged))
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
@@ -332,3 +340,54 @@ func (d ResultDoc) text() string {
 }
 
 func shortSHA(s string) string { return s[:min(12, len(s))] }
+
+// UnchangedBranch is a branch imported from a task's workspace whose tip is still a commit the task was seeded with
+// (workspace.Task.AtSeed, D-220): emu task ls, status and result leave it out of the task's branches and its land
+// steps, and name it in one line. Branch is the session's name, sanitized.
+type UnchangedBranch struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
+// TaskReview is task_review's import report of a task's branches: emu review --task --json's object with the branches
+// still at a commit the task was seeded with moved to Unchanged, as ResultDoc lists them (D-220).
+type TaskReview struct {
+	importer.ReviewDoc
+	Unchanged []UnchangedBranch `json:"unchanged"`
+}
+
+// ReviewOf is rep, the import report of task t's branches, as task_review returns it.
+func ReviewOf(t workspace.Task, rep importer.ReviewDoc) TaskReview {
+	r := TaskReview{ReviewDoc: rep}
+	r.Branches, r.Unchanged = splitSeeded(t, rep.Branches, docBranch)
+	return r
+}
+
+// docBranch is the sanitized name and tip of an import report's branch, for splitSeeded.
+func docBranch(b importer.BranchDoc) (string, string) { return b.Branch, b.Commit }
+
+// splitSeeded splits the branches bs imported from task t's workspace, whose sanitized name and tip of reads, into the
+// task's work and the branches still at one of its seed commits, keeping their order. Neither result is nil.
+func splitSeeded[B any](t workspace.Task, bs []B, of func(B) (branch, commit string)) (work []B, unchanged []UnchangedBranch) {
+	work, unchanged = make([]B, 0, len(bs)), []UnchangedBranch{}
+	for _, b := range bs {
+		if branch, commit := of(b); t.AtSeed(commit) {
+			unchanged = append(unchanged, UnchangedBranch{Branch: branch, Commit: commit})
+		} else {
+			work = append(work, b)
+		}
+	}
+	return work, unchanged
+}
+
+// unchangedLine names the unchanged branches in one line of session text; "" for none.
+func unchangedLine(us []UnchangedBranch) string {
+	if len(us) == 0 {
+		return ""
+	}
+	names := make([]string, len(us))
+	for i, u := range us {
+		names[i] = sys.SanitizeLine(u.Branch) + " at " + shortSHA(u.Commit)
+	}
+	return "unchanged since the task's seed (none of its work): " + strings.Join(names, ", ") + "\n"
+}

@@ -45,8 +45,8 @@ type ConflictsDoc struct {
 	// branch is merged against it.
 	Host     *ConflictSide  `json:"host"`
 	Branches []ConflictSide `json:"branches"` // every branch checked
-	// Seeds are the branches left out because their tip is still the commit their task was seeded from
-	// (workspace.Task.Seed): the task's base branch as it came in, none of the task's work.
+	// Seeds are the branches left out because their tip is still a commit their task was seeded with
+	// (workspace.Task.AtSeed): the task's base branch or the trunk as it came in, none of the task's work.
 	Seeds     []ConflictSide `json:"seeds"`
 	Conflicts []Conflict     `json:"conflicts"`
 	Untrusted bool           `json:"untrusted"`
@@ -146,7 +146,7 @@ func (s *conflictScan) collect(ts []workspace.Task, now time.Time, branches func
 			side := ConflictSide{Task: name, Branch: b.Branch, Commit: b.Commit}
 			switch {
 			case b.State == importer.StateLanded:
-			case t.Seed != "" && b.Commit == t.Seed:
+			case t.AtSeed(b.Commit):
 				s.doc.Seeds = append(s.doc.Seeds, side)
 			default:
 				sides = append(sides, side)
