@@ -104,6 +104,9 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
+  docker = true                        # a Docker engine for the repo's sessions and tasks; refused until emu has its engine VM
+  verify_docker = true                 # a Docker engine for its verify runs (needs verify, not docker); refused likewise
+  docker_mem = "4g"                    # that engine's memory (default: the sessions' mem; needs docker or verify_docker)
   verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   verify_timeout = "2h"                # verify's time limit, 5m to 4h (default 30m), on both routes and in emu-verify
@@ -128,17 +131,25 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
-verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, provider_tools, allow_betas, mcp, mcp_dev,
-mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote, push_repo, push_allow_ci_changes, ci_paths:
+verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
+provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote,
+push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table. env names containing KEY, TOKEN, SECRET, PASSWORD or
 CREDENTIAL, GIT_CONFIG_* names (git's configuration channel, which emu uses for its hooks), token-shaped values,
-and names emu sets or provider keys are refused. accept_risky_paths entries are
-literal paths relative to the repo root (no globs, . or ..), each covering that path and everything below it; hook
-and agent settings paths below a named directory (.raven/git-hooks/, .claude/hooks/, .claude/settings.json, ...)
-stay blocked unless named themselves.
+and names emu sets or provider keys are refused, and so are names that would point a Docker client at an engine
+(DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG and every TESTCONTAINERS_* name).
+accept_risky_paths entries are literal paths relative to the repo root (no globs, . or ..), each covering that path
+and everything below it; hook and agent settings paths below a named directory (.raven/git-hooks/, .claude/hooks/,
+.claude/settings.json, ...) stay blocked unless named themselves.
 route (repo-only) is container or macos and replaces the detection of Apple-platform repos (Package.swift, Xcode
 projects), for a repo that mixes them with other code; --force-linux still wins for one run. Every command that picks
 a repo's route (run, sync, import, outbox) obeys it.
+docker and verify_docker (repo-only, true or false, default false) ask for a Docker engine of the repo's own: docker
+for its sessions and tasks, verify_docker (needs verify, not docker) for its verify runs. docker_mem (repo-only, a size
+such as 4g, needs one of them on; default the sessions' mem) is that engine's memory. Neither goes with route =
+"macos": the macOS VM route has no Docker engine. Every session and verify run that turns one on is refused until
+emu has its engine VM: an engine would otherwise share Docker Desktop's kernel, and on Linux, where the engine VM does
+not run, the host's own kernel with no reaper to stop it. emu policy show marks them refused.
 siblings (repo-only) lists directories relative to the repo root that resolve outside it. Each is copied read-only
 into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
 sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.
@@ -284,6 +295,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		v = v.with(settingsItem(policy.Effective{Key: "build_output", Value: strings.Join(pats, " "), Source: policy.FromDefault}))
 	}
 	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
+		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem))...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
 		settingsItem(p.VMSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...), settingsItem(p.UnattendedSetting(dir)...))

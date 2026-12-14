@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
@@ -42,7 +42,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
@@ -303,6 +303,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   notes). If the engine moves, Squid moves with it, but its rules do not change (#23). The keys forwarder image and
   sidecar would have to run unchanged on the engine VM, and the crash-gap watcher and reap would have to work on the
   VM's docker context.
+- **Amended (#57):** the repo-only keys `docker` and `verify_docker` (D-360) refuse every session and verify run that
+  turns them on until this engine VM exists, which the owner made in-session Docker's precondition (#44).
 
 ### Container deadline enforced by a LaunchAgent {#D-013}
 
@@ -6759,3 +6761,62 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** blocking these files like hooks (they run only when the owner builds, as other build files do); only
   the four default names (`Dockerfile.*`, `*.Dockerfile` and compose overrides are passed with `-f` in practice and
   run the same way).
+
+### Repo-only `docker`, `verify_docker` and `docker_mem` parse now and refuse until the engine VM exists (#57) {#D-360}
+
+- **Decision (owner, on #44: option (B), the engine VM first):** step C2 of docs/design-docker-tests.md (section 9.1)
+  adds three repo-only policy keys, with the switches and refusals of its section 7.1 and the memory of its decision 5:
+  - `docker = true` gives the repo's sessions and tasks a Docker engine (the design's session sidecar). A task
+    inherits it with the rest of the repo's policy; its caller cannot set or clear it (D-137).
+  - `verify_docker = true` gives the repo's verify runs one (`emu import`, `emu verify`). It needs `verify`, not
+    `docker`.
+  - `docker_mem` (a size) is that engine's memory, by default the `mem` the repo's sessions get. It needs one of the
+    two switches on: with neither, it cannot act, which D-092 makes an error.
+
+  Each is an error at the top level, and a switch that is on goes with no `route = "macos"`. Every session and verify
+  run that turns a switch on is refused (`policy.DockerRefusal`) until emu has its engine VM (D-012; the design's
+  step B4 lifts the refusal on that engine only). `emu run` refuses before anything is copied, so tasks and schedules
+  are refused too; a verify run is left unready, so import and `emu verify` report the branch's verify as not run,
+  with the refusal as the reason, and run nothing (the design's decision 8). The refusal names the open precondition
+  for the case at hand:
+  - the container route on macOS: the engine VM is not built yet, and an engine inside Docker Desktop's VM would share
+    its kernel with every other container;
+  - a Linux host: emu has no isolated engine there (the engine VM is a macOS design, so an engine would run on the
+    host's own kernel) and installs no reaper to stop it at its deadline (the design's section 7.2 and decision 2);
+  - the macOS VM route, detected or pinned: it has no Docker engine at all.
+
+  `emu policy show` lists each switch that is on with `(refused until emu has its engine VM)`, and `docker_mem` when
+  set, or its default (`6g (as mem)`) when a switch is on. `verify_docker` is part of the verify run's key, so a
+  result stored without an engine is never reused for a run that asks for one (the design's D-130 amendment, whose
+  sidecar image digest step C7 adds).
+- **Reason:** a policy that names the keys today keeps working when the engine VM lands, and a typo or misplaced key
+  fails now, as every policy key does (D-039). A session given Docker before the engine VM would hand the agent the
+  relaxed engine of the design's section 5.1 on Docker Desktop's shared kernel, the exposure D-012 describes;
+  refusing names why instead of silently running without Docker.
+- **Consequence:** no session has Docker yet. Step B4 replaces the refusal on the container route when the engine is
+  the VM; on Linux it stays until a scheduled `emu reap` and an isolated engine exist there; the macOS VM route's
+  refusal stays. A refusal has no try line: no command gets past it, only taking the key out of the policy does.
+- **Rejected:** accepting the keys and ignoring them until the backend exists (a session would run without the
+  engine its tests need and fail late, with no reason given); leaving the keys out until B4 (owners could not write the
+  policy for the epic, and C2's checks would land with B4's larger change); a `docker_mem` without a switch, kept for
+  later (D-092).
+
+### A policy `env` table cannot set the names that point a Docker client at an engine (#57) {#D-361}
+
+- **Decision:** a repo's policy `env` table refuses `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and any name
+  starting `TESTCONTAINERS_`, for every repo, with or without `docker`, as D-155 refuses `GIT_CONFIG_*`
+  (docs/design-docker-tests.md, section 7.1). The error names the variable. Other `DOCKER_*` names (`DOCKER_BUILDKIT`,
+  `DOCKER_TLS_VERIFY`) and names that only contain `TESTCONTAINERS` still pass.
+- **Reason:** these choose the engine a Docker client or a Testcontainers library talks to: `DOCKER_HOST` and
+  `DOCKER_CONTEXT` directly, `DOCKER_CONFIG` through the client config's current context, and the Testcontainers
+  libraries through their `TESTCONTAINERS_*` settings (`TESTCONTAINERS_HOST_OVERRIDE`, the socket override, the
+  reaper switches). A session with Docker gets the engine from emu (the design's step C5 sets `DOCKER_HOST` and
+  `TESTCONTAINERS_HOST_OVERRIDE`); a policy that set them would point it elsewhere. The Testcontainers settings are
+  treated as one family, as the `GIT_CONFIG_` prefix is, rather than a list to keep in step with each library.
+  Refusing them now, before any session has an engine, means no policy written today changes meaning when one does.
+- **Consequence:** an owner who wants a Testcontainers setting in sessions puts it in the repo's own
+  `.testcontainers.properties` or its test code. Image extensions are not affected: the names join emu's own session
+  variables (`driver.ReservedEnv`, `imageext.OwnsEnv`) only when step C5 sets them.
+- **Rejected:** a list of single `TESTCONTAINERS_*` names (each library adds its own); reserving the whole `DOCKER_`
+  prefix (it would refuse build switches that choose no engine); refusing the names only while `docker` is on (a
+  policy would change meaning when the switch is turned on).

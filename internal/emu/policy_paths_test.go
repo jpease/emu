@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -453,5 +454,30 @@ func TestPolicyBuildOutputAndNestedCrate(t *testing.T) {
 	}
 	if !exists(agent, "src/output/new.rs") || !exists(agent, "src/output/keep.rs") {
 		t.Error("clean removed source under src/output")
+	}
+}
+
+// A session of a repo whose policy turns docker on is refused before anything is copied, with the refusal naming
+// emu's engine VM (D-360); docker = false runs as before.
+func TestDockerSessionRefused(t *testing.T) {
+	root := hostRepo(t, "go.mod")
+	for _, tc := range []struct {
+		table   string
+		refused bool
+	}{{"docker = true", true}, {"docker = true\ndocker_mem = \"4g\"", true}, {"docker = false", false}} {
+		c := policyFor(t, root, tc.table)
+		o, err := ParseRun([]string{root.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := docker.Driver{Config: c}
+		_, err = resolveRun(context.Background(), c, o, root, d)
+		want := policy.DockerRefusal("docker", d.Kind(), runtime.GOOS)
+		switch {
+		case tc.refused && (err == nil || err.Error() != want.Error()):
+			t.Errorf("%q: %v, want %v", tc.table, err, want)
+		case !tc.refused && err != nil:
+			t.Errorf("%q: %v", tc.table, err)
+		}
 	}
 }

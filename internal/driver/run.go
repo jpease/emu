@@ -81,6 +81,7 @@ type RunOptions struct {
 	Include     []string         // --include paths
 	RepoInclude []string         // the repo's policy include, copied before the --include paths
 	Siblings    []string         // the repo's policy siblings: host directories beside it, copied read-only into the session
+	Docker      bool             // the repo's policy docker: in-session Docker, refused until emu has its engine VM (D-360)
 	Context     []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
 	HomeSeed    []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
 	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>

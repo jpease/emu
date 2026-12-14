@@ -92,6 +92,12 @@ type policySettings struct {
 
 	Route *string `toml:"route"` // container | macos: overrides Apple-repo detection (policy_route.go)
 
+	// Docker, VerifyDocker and DockerMem: in-session Docker for the repo's sessions and its verify runs, and that
+	// engine's memory; refused at run time until emu has its engine VM (policy_docker.go).
+	Docker       *bool   `toml:"docker"`
+	VerifyDocker *bool   `toml:"verify_docker"`
+	DockerMem    *string `toml:"docker_mem"`
+
 	Siblings []string `toml:"siblings"` // host directories beside the repo, copied read-only into the session (policy_siblings.go)
 
 	// Unattended: security-gate overrides allowed without a terminal; values differ per level (policy_unattended.go).
@@ -129,6 +135,7 @@ func repoOnlyKeys(s policySettings) []string {
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
+		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
 		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
@@ -213,6 +220,9 @@ type settings struct {
 	commitHook    string                         // commit_hook; "" when unset
 	commitMsgHook string                         // commit_msg_hook; "" when unset
 	route         *repo.Route                    // nil: detect from the repo
+	docker        bool                           // docker = true (policy_docker.go)
+	verifyDocker  bool                           // verify_docker = true
+	dockerMem     *sys.Mem                       // docker_mem; nil when unset
 	siblings      []string                       // cleaned, relative to the repo root
 	unattended    []string                       // unattended_overrides, checked for the level
 	tools         []keyproxy.ProviderTool        // provider_tools, in vocabulary order
@@ -467,6 +477,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	r.verifyAllow = resolveVerifyAllow(s.VerifyAllow, s.Verify != nil, check)
 	resolveCommitHooks(s, r, check)
 	r.route = resolveRoute(s.Route, check)
+	resolveDocker(s, r, check)
 	r.siblings = resolveSiblings(s.Siblings, check)
 	r.tools = resolveProviderTools(s.ProviderTools, check)
 	r.betas = resolveAllowBetas(s.AllowBetas, check)
@@ -814,6 +825,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.Image = table.image
 	o.RepoPublish = table.publish
 	o.Siblings = table.siblings
+	o.Docker = table.docker
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout = table.verify, table.verifyTimeout.Duration()
@@ -866,13 +878,14 @@ type RepoKeys struct {
 	PushRepo         ghctx.Repo   // push_repo: the GitHub repository that remote must reach; zero when unset
 	PushAllowCI      bool         // push_allow_ci_changes
 	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
+	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (refused for now, D-360)
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow,
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 
@@ -947,6 +960,8 @@ func validateEnv(env map[string]string) error {
 			errs = append(errs, fmt.Errorf("%s is a policy key; it must come before the [..env] table", n))
 		case n == "GIT_CONFIG" || strings.HasPrefix(n, "GIT_CONFIG_"):
 			errs = append(errs, fmt.Errorf("%s is git's configuration channel (GIT_CONFIG_COUNT/KEY_n/VALUE_n, _PARAMETERS, _GLOBAL, _SYSTEM, _NOSYSTEM); emu sets it for its hooks and the registry filter and a policy cannot", n))
+		case dockerClientVar(n):
+			errs = append(errs, fmt.Errorf("%s would point a session's Docker client at an engine (DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, TESTCONTAINERS_*); emu sets the engine for in-session Docker and a policy cannot", n))
 		case driver.ReservedEnv(n):
 			errs = append(errs, fmt.Errorf("%s is set by emu itself or is a provider key and cannot be overridden", n))
 		case slices.ContainsFunc(tool.ToolTable(), func(s tool.ToolSpec) bool { return slices.Contains(s.Keys, n) }):
