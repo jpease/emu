@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -147,11 +148,19 @@ func RunningDigest(ctx context.Context) (digest string, running bool) {
 	return label, state == "true"
 }
 
-// Recreate replaces the proxy and Go module proxy containers so that the proxy starts from the rendered files and
-// carries their digest, and the Go module proxy runs the current image. The new containers are on no session
-// network, so live sessions lose the proxy until the caller joins them again (driver/docker ReconnectProxy, which
-// proxy cannot call).
-func Recreate(c *config.Config) error {
+// Recreate renders the proxy's files (render) and replaces the proxy and Go module proxy containers so that the proxy
+// starts from them and carries their digest, and the Go module proxy runs the current image, holding the proxy lock
+// (lockUp) throughout. The new containers are on no session network, so live sessions lose the proxy until the caller
+// joins them again (driver/docker ReconnectProxy, which proxy cannot call).
+func Recreate(c *config.Config, render func() error) error {
+	unlock, err := lockUp(c)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := render(); err != nil {
+		return err
+	}
 	if err := setComposeEnv(c); err != nil {
 		return err
 	}
@@ -164,44 +173,93 @@ func Recreate(c *config.Config) error {
 	return nil
 }
 
-// Up starts the proxy service from its rendered files and the Go module proxy (a no-op when both are already healthy
-// on the current files and image) and sets the published host-port variables, which the VM route's tunnels read. A
-// proxy running older files is recreated, or the start is refused while sessions are live (planUp); a Go module proxy
-// running an older image is recreated, or kept while sessions are live (keepGoProxy). live counts the sessions a
-// recreate would cut off, container and VM; it is asked only when one of them is out of date, and its failure is the
-// start's. A failed start is run again with compose's output shown, so the reason reaches the user. ctx is the trace
-// parent of its docker runs.
+// upLock is the lock every emu process of the instance holds while it renders the proxy's files and brings the proxy
+// project up, recreates or stops it ($EMU_TMP/locks/proxy-up, D-230). Two `docker compose` runs on the same project at
+// once fight over its containers ("the container name is already in use"), and a render rewrites the files a starting
+// proxy reads.
+const upLock = "proxy-up"
+
+// lockUp takes upLock, waiting for it, and returns its release. A wait is said on stderr: it lasts as long as another
+// process's compose run and health wait.
+func lockUp(c *config.Config) (func(), error) {
+	unlock, err := c.TryLockFile(upLock)
+	if !errors.Is(err, config.ErrLockBusy) {
+		return unlock, err
+	}
+	fmt.Fprintln(os.Stderr, "emu: another emu is starting or replacing the proxy; waiting for it")
+	return c.LockFile(upLock)
+}
+
+// upSteps are Up's docker calls, which the tests replace: the running proxy's digest (RunningDigest), whether to keep an
+// outdated Go module proxy (keepGoProxy), the quick and the full compose run of composeUp, and the log rotation.
+type upSteps struct {
+	digest func(context.Context) (digest string, running bool)
+	keepGo func(context.Context, func(context.Context) (int, error)) (bool, error)
+	quick  func(context.Context, []string) bool
+	run    func(context.Context, []string) error
+	rotate func(context.Context)
+}
+
+var dockerSteps = upSteps{
+	digest: RunningDigest,
+	keepGo: keepGoProxy,
+	quick:  quickUp,
+	run:    func(ctx context.Context, up []string) error { return docker.DockerQuiet(ctx, up...) },
+	rotate: RotateAccessLog,
+}
+
+// Up renders the proxy's files (render), then starts the proxy service from them and the Go module proxy (a no-op
+// when both are already healthy on the current files and image) and sets the published host-port variables, which the
+// VM route's tunnels read. A proxy running older files is recreated, or the start is refused while sessions are live
+// (planUp); a Go module proxy running an older image is recreated, or kept while sessions are live (keepGoProxy). live
+// counts the sessions a recreate would cut off, container and VM; it is asked only when one of them is out of date,
+// and its failure is the start's. A failed start is run again with compose's output shown, so the reason reaches the
+// user. ctx is the trace parent of its docker runs.
+//
+// Up holds the proxy lock (lockUp) from the render through the health wait, so concurrent starts take turns (D-230):
+// one that waited looks at the proxy afresh once it holds the lock, finds it up and current, and pays only the quick
+// check, instead of recreating it again under the first.
 //
 // started reports that compose started or replaced a container, or found one not yet healthy: the case where the
 // containers may be new and on no session network, which compose itself does when compose.yaml changed (the caller
 // joins them to the live sessions again, as after Recreate). It is false when both were already up and unchanged,
 // which costs no docker call beyond the health checks.
-func Up(ctx context.Context, c *config.Config, live func(context.Context) (int, error)) (started bool, err error) {
+func Up(ctx context.Context, c *config.Config, render func() error, live func(context.Context) (int, error)) (started bool, err error) {
+	return up(ctx, c, render, live, dockerSteps)
+}
+
+func up(ctx context.Context, c *config.Config, render func() error, live func(context.Context) (int, error), s upSteps) (started bool, err error) {
+	unlock, err := lockUp(c)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if err := render(); err != nil {
+		return false, err
+	}
 	if err := setComposeEnv(c); err != nil {
 		return false, err
 	}
 	live = countOnce(live)
-	recreate, err := proxyOutdated(ctx, live)
+	recreate, err := proxyOutdated(ctx, live, s.digest)
 	if err != nil {
 		return false, err
 	}
-	keep, err := keepGoProxy(ctx, live)
+	keep, err := s.keepGo(ctx, live)
 	if err != nil {
 		return false, err
 	}
-	return composeUp(ctx, upRuns(ComposeFile(c), recreate, !keep), quickUp, func(ctx context.Context, up []string) error {
-		return docker.DockerQuiet(ctx, up...)
-	}, func() { RotateAccessLog(ctx) })
+	return composeUp(ctx, upRuns(ComposeFile(c), recreate, !keep), s.quick, s.run, func() { s.rotate(ctx) })
 }
 
-// proxyOutdated reports whether the running proxy serves older files than the rendered ones and no session is live
-// (planUp's recreate); with sessions live it is the refusal.
-func proxyOutdated(ctx context.Context, live func(context.Context) (int, error)) (bool, error) {
+// proxyOutdated reports whether the running proxy (digest) serves older files than the rendered ones and no session
+// is live (planUp's recreate); with sessions live it is the refusal.
+func proxyOutdated(ctx context.Context, live func(context.Context) (int, error), digest func(context.Context) (string, bool)) (bool, error) {
 	want := os.Getenv(ProxyDigestEnv)
 	if want == "" {
 		return false, nil
 	}
-	have, running := RunningDigest(ctx)
+	have, running := digest(ctx)
 	liveSessions := 0
 	if running && have != want {
 		n, err := live(ctx)

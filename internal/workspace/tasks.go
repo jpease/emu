@@ -84,6 +84,10 @@ type TaskStatus struct {
 	// Deadline is when the running session's own deadline (--timeout) ends it; zero until the runner has started the
 	// session, and again once the state moves on.
 	Deadline time.Time `json:"deadline,omitzero"`
+	// StartFailed marks an ended task whose session never started for a reason of emu's or the machine's (a proxy that
+	// did not come up, docker refusing the container, a runner that could not start or died while queued), not a
+	// cancel: emu task start may start it again under its name (D-231).
+	StartFailed bool `json:"start_failed,omitempty"`
 }
 
 // runnerAlive reports whether the process at pid is the one started at start.
@@ -118,7 +122,7 @@ func (s TaskStatus) CurrentAt(now time.Time) TaskStatus {
 	case (s.State == TaskRunning || s.State == TaskQueued) && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
 		// moved by a send or queued by a start; its runner has not recorded itself yet
 	case s.State == TaskQueued && !s.Live():
-		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited while it was queued for a machine slot; its session never started", 0, 0
+		s.State, s.Detail, s.PID, s.PIDStart, s.StartFailed = TaskEnded, "the task's runner exited while it was queued for a machine slot; its session never started", 0, 0, true
 	case s.State == TaskRunning && !s.Live():
 		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited without recording an end", 0, 0
 	case s.State == TaskWaiting && now.Sub(s.Updated) > WaitingCap:

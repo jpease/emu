@@ -445,7 +445,7 @@ emu schedule rm deps
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168, D-190, D-192 and D-193 in [DECISIONS.md](../DECISIONS.md).
+D-127, D-135 to D-152, D-168, D-190, D-192, D-193 and D-231 in [DECISIONS.md](../DECISIONS.md).
 
 ```sh
 emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/src/app
@@ -469,6 +469,13 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - If the repo already has a task of that name, it prints that task's state (`queued`, `running`, `ended`, `imported`,
     `refused`) and starts nothing, even on a full machine. A second line says `task NAME already exists (STATE): no new session was started and the prompt was not used`,
     and, for a task that ended or was refused, that a new attempt needs another name.
+  - The exception is a task whose session never started for a reason of emu's or the machine's (D-231): the proxy did
+    not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued, or
+    an error of emu's came before the session. Its record has `start_failed`, and its `detail` starts
+    `the session did not start`. A start of its name starts it again on the same workspace and base branch, with the
+    new prompt, tool and model, after the line `task NAME: its last start's session never started; starting it again under its name`.
+    It takes a slot as a new start does (refused on a full machine, queued with `--wait`); `--base` with another
+    branch is refused. A cancelled task, and one whose session ran, still need another name.
   - NAME is 1 to 32 lowercase letters, digits and single hyphens.
 - **Tool and model:** the repo-only policy key `task_tools` lists the tools a task may run and, for each, its allowed
   models. The owner writes it; nothing a session writes reaches it.
@@ -564,7 +571,9 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 - **What send refuses**, sending and recording nothing:
   - a task whose session still runs;
   - a task that `ended` (cancelled, failed, past the waiting cap) or was `refused` (only the owner's
-    `emu import --task` ends that pause), each with a `try:` line;
+    `emu import --task` ends that pause), each with a `try:` line. A task whose first session never started has no
+    conversation, and its `try:` is `emu task start NAME --prompt '<prompt>' REPO`. A task whose resumed session never
+    started (D-231) is not refused: the send resumes its conversation again;
   - a `gemini` task (its resume flags were never run for lack of a key, design section 13.3) and a `shell` task;
   - a task whose session printed no conversation id (it ended first, or the id was not a UUID);
   - text that is empty, over 64 KiB, not UTF-8, holds a NUL or starts with `-`;
@@ -683,6 +692,9 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   field.
   - `cancel` while the task runs or waits; `send` while it waits.
   - `emu import --task NAME REPO` once it is `ended` or `refused` (marked `"owner_step": true`).
+  - Before that import, for an `ended` task whose session never started (D-231): `start`
+    (`emu task start NAME --prompt '<prompt>' REPO`, the prompt a placeholder) when it has no conversation yet, or
+    `send` when its resumed session never started.
   - None when `imported`.
   - Each branch lists `emu review --task NAME --branch BRANCH REPO` while it is `imported`. The `task_review` tool
     runs it, so it is not marked.
@@ -2431,6 +2443,12 @@ A running session's network is back once `emu reload` returns, and it then reach
 
 `emu down` stops both containers and drops live sessions' network until `emu up` (or the next `emu run`) starts the
 proxy again, which joins it to the live sessions' networks the same way.
+
+Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
+verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
+the proxy's files and run `docker compose` on it, through its health wait (D-230). A second one prints
+`emu: another emu is starting or replacing the proxy; waiting for it` and waits; it then checks the proxy again, so
+two sessions started at once after an upgrade both start, and the proxy is recreated once.
 
 Removing a host from `allow_dev` takes effect for new sessions without remembering it. `emu policy check` still answers
 from the files on disk.

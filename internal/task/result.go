@@ -140,7 +140,9 @@ func Active(state string) bool {
 // (the text is a placeholder), import of its workspace once it ended or the automatic import refused. They come from the state emu recorded and nothing else; none carries an
 // override (rule R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked
 // OwnerStep: no tool runs it, so the host agent shows it to the owner and, to try again, starts a task of another name.
-func actions(state, name, root string) []sys.Action {
+// An ended task whose session never started (again, from retryOf, D-231) lists the start or send that tries it again
+// under its name first.
+func actions(state string, again retry, name, root string) []sys.Action {
 	switch state {
 	case workspace.TaskQueued, workspace.TaskRunning:
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root)}
@@ -148,7 +150,14 @@ func actions(state, name, root string) []sys.Action {
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root),
 			sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root)}
 	case workspace.TaskEnded, workspace.TaskRefused:
-		return []sys.Action{sys.NewOwnerAction("import", "emu", "import", "--task", name, root)}
+		imp := sys.NewOwnerAction("import", "emu", "import", "--task", name, root)
+		switch {
+		case state == workspace.TaskEnded && again == retryStart:
+			return []sys.Action{sys.NewAction("start", "emu", "task", "start", name, "--prompt", "<prompt>", root), imp}
+		case state == workspace.TaskEnded && again == retrySend:
+			return []sys.Action{sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root), imp}
+		}
+		return []sys.Action{imp}
 	}
 	return []sys.Action{}
 }
@@ -159,10 +168,11 @@ func Status(h Host, o ShowOptions) error {
 	if err != nil {
 		return err
 	}
-	state, detail, exit, reason := view(t, time.Now())
+	now := time.Now()
+	state, detail, exit, reason := view(t, now)
 	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
 		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, Unchanged: []UnchangedBranch{},
-		AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
+		AllowedActions: actions(state, retryOf(t, now), t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
 	if state == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
 	}
@@ -198,7 +208,8 @@ func Result(h Host, o ShowOptions) error {
 	now := time.Now()
 	state, detail, exit, reason := view(t, now)
 	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
-		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
+		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(state, retryOf(t, now), t.Name.String(), root.String()),
+		Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
 		d.Notes = append(d.Notes, what+" could not be read: "+sys.SanitizeLine(err.Error()))
 	}
