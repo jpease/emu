@@ -327,6 +327,63 @@ func TestBaseRefIsSeededNeverExported(t *testing.T) {
 	}
 }
 
+// seedSpecDriver records the SeedSpec a session's seed is given.
+type seedSpecDriver struct {
+	driver.Driver
+	spec driver.SeedSpec
+}
+
+func (d *seedSpecDriver) Seed(_ context.Context, _ workspace.Idle, s driver.SeedSpec) error {
+	d.spec = s
+	return nil
+}
+
+// A task's seed bundles its default trunk (D-330) when the policy sets no base, so a session seeded from a task branch
+// the trunk has moved past can rebase it onto origin/<trunk>, which holds the host's trunk; the trunk is no local
+// branch of the clone. A policy base wins over the trunk, and only the trunk's refusal names origin/HEAD.
+func TestTaskSeedCarriesTheTrunkForARebase(t *testing.T) {
+	host, _ := agentClone(t)
+	gitT(t, host, "checkout", "-qb", "fix")
+	writeFile(t, host, "fix.txt")
+	gitT(t, host, "add", "-A")
+	gitT(t, host, "commit", "-qm", "fix work")
+	gitT(t, host, "checkout", "-q", "main")
+	writeFile(t, host, "landed.txt")
+	gitT(t, host, "add", "-A")
+	gitT(t, host, "commit", "-qm", "another branch lands")
+	gitT(t, host, "update-ref", "refs/remotes/origin/main", "main")
+	gitT(t, host, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	ctx := context.Background()
+	fix, release := repo.BranchName{Name: "fix"}, repo.BranchName{Name: "release"}
+	d := &seedSpecDriver{}
+	o := &driver.RunOptions{Branch: &fix, Base: &release, Trunk: repo.DefaultTrunk(ctx, host)}
+	if o.Trunk == nil || o.Trunk.Name != "main" {
+		t.Fatalf("default trunk %v, want main", o.Trunk)
+	}
+	if _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != &release || d.spec.BaseFrom != "" {
+		t.Fatalf("with a policy base the seed bundles %v from %q (%v), want the policy base", d.spec.Base, d.spec.BaseFrom, err)
+	}
+	o.Base = nil
+	if _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != o.Trunk || d.spec.BaseFrom != repo.BaseFromOriginHead {
+		t.Fatalf("a task's seed bundles %v from %q (%v), want its trunk from origin/HEAD", d.spec.Base, d.spec.BaseFrom, err)
+	}
+	src, err := repo.ResolveSeedSource(ctx, host, d.spec.Branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src, err = src.WithBaseFrom(ctx, host, d.spec.Base, d.spec.BaseFrom); err != nil {
+		t.Fatal(err)
+	}
+	clone := seedClone(t, host, src)
+	if got := gitT(t, clone, "for-each-ref", "--format=%(refname)", "refs/heads"); got != "refs/heads/fix" {
+		t.Errorf("local branches = %q, want only fix", got)
+	}
+	gitT(t, clone, "rebase", "-q", "origin/main")
+	if got, want := gitT(t, clone, "rev-parse", "HEAD~1"), gitT(t, host, "rev-parse", "main"); got != want {
+		t.Errorf("fix rebased onto %s, want the host's main %s", got, want)
+	}
+}
+
 // A policy build_output pattern counts in the --max-build measure, is deleted by emu clean, and is neither
 // exported nor unimported work; so is a nested crate's target/ with no policy at all.
 func TestPolicyBuildOutputAndNestedCrate(t *testing.T) {

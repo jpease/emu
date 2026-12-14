@@ -60,7 +60,8 @@ func startTool() tool {
 			"list, neither is accepted).",
 		args: []argSpec{nameArg,
 			{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
-			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out)", false},
+			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out); " +
+				"the seed also holds the repo's trunk as refs/remotes/origin/<trunk>, to rebase onto", false},
 			{"tool", "the tool to run (claude, codex, gemini or omp) instead of the repo's policy tool; it must be on the owner's task_tools list", false},
 			{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false},
 			{"wait", "\"true\" queues the task when the machine cap is full: it is queued at once and starts when a slot frees; " +

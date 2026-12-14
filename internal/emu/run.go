@@ -525,11 +525,14 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 }
 
 // seedSession seeds the workspace for the session and starts measuring its build size in the background; the returned
-// buildSizeWarn prints the warning.
+// buildSizeWarn prints the warning. The seed bundles the policy base, else a task's default trunk (o.Trunk).
 func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (*buildSizeWarn, error) {
 	slug := rp.slug
 	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
 		HomeSeed: rp.homeSeed, Siblings: rp.siblings}
+	if o.Base == nil && o.Trunk != nil {
+		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
+	}
 	if err := sys.InSpan(ctx, spanSeed, func(ctx context.Context) error { return d.Seed(ctx, idle, spec) }); err != nil {
 		return nil, err
 	}

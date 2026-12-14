@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +37,7 @@ type conversation struct {
 
 const convoID = "01a23847-d94f-7631-8ed8-264fea168fcd"
 
-func (cv *conversation) session(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+func (cv *conversation) session(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 	cv.argv, cv.timeout = append(cv.argv, slices.Clone(o.Extra)), o.Timeout
 	var id, text string
 	switch cv.tool {
@@ -253,7 +254,7 @@ func TestAResumedSessionsNoteIsItsOwn(t *testing.T) {
 func TestQuestionsOnATaskThatCannotBeAnsweredAreNotHeld(t *testing.T) {
 	f := newFlow(t, tool.ToolGemini)
 	f.note = "## Questions\n- Which database?\n"
-	f.h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		if !slices.Equal(o.Extra, []string{"-p", "add the table"}) {
 			t.Errorf("gemini ran %q; want its plain prompt arguments", o.Extra)
 		}
@@ -513,8 +514,8 @@ const ompRateLimited = `{"type":"message_end","message":{"role":"assistant","sto
 func TestARateLimitedTaskShowsItsCauseAndSendContinuesIt(t *testing.T) {
 	f := newFlow(t, tool.ToolOmp)
 	first := true
-	f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
-		rc, reason, err := f.cv.session(tk, o)
+	f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+		rc, reason, err := f.cv.session(ctx, tk, o)
 		if first {
 			first = false
 			_, _ = o.Stdout.Write([]byte(ompRateLimited))
@@ -602,9 +603,9 @@ func TestAFailedTaskIsResumableAndItsCauseIsOnlyAProviders(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFlow(t, tool.ToolOmp)
-			f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+			f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
 				if !tc.noID {
-					if _, _, err := f.cv.session(tk, o); err != nil {
+					if _, _, err := f.cv.session(ctx, tk, o); err != nil {
 						return 0, "", err
 					}
 				}
@@ -648,8 +649,8 @@ func TestAFailedTaskIsResumableAndItsCauseIsOnlyAProviders(t *testing.T) {
 // offers at most one of start and send, and send accepts exactly the tasks it is offered for.
 func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testing.T) {
 	ranThenFailed := func(f *flow) {
-		f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
-			if _, _, err := f.cv.session(tk, o); err != nil {
+		f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+			if _, _, err := f.cv.session(ctx, tk, o); err != nil {
 				return 0, "", err
 			}
 			return 1, "", nil
@@ -668,7 +669,7 @@ func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testin
 			if err := f.send(t, "and the index"); err != nil {
 				t.Fatal(err)
 			}
-			f.h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) { return 125, "", nil }
+			f.h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) { return 125, "", nil }
 			if err := f.runResumed(t); err == nil {
 				t.Fatal("the runner of a resume docker refused returned no error")
 			}
@@ -680,8 +681,8 @@ func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testin
 			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
 		}, retryStart, []string{"start", "import"}, "start it again under its name"},
 		{"a session cancelled after it ran", func(t *testing.T, f *flow) {
-			f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
-				if _, _, err := f.cv.session(tk, o); err != nil {
+			f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+				if _, _, err := f.cv.session(ctx, tk, o); err != nil {
 					return 0, "", err
 				}
 				if _, err := workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) { s.Cancel = true }); err != nil {

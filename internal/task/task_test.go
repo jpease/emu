@@ -70,7 +70,7 @@ func envHost() Host {
 		}
 		time.Sleep(min(d, 50*time.Millisecond))
 	}
-	h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) {
+	h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGTERM)
 		_ = os.WriteFile(filepath.Join(c.StateDir, "session-started"), nil, 0o600)
@@ -124,7 +124,7 @@ func testHost(c *config.Config) Host {
 		Scan:    func(string) importer.TextScan { return importer.TextScan{} },
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   func(sys.Detached) (int, error) { return 0, errors.New("no spawn in this test") },
-		Session: func(workspace.Task, *driver.RunOptions) (int, string, error) {
+		Session: func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 			return 0, "", errors.New("no session in this test")
 		},
 		Import:  func(workspace.Task) error { return errors.New("no import in this test") },
@@ -557,7 +557,10 @@ func TestRunnerImportsOrPauses(t *testing.T) {
 			h := testHost(f.c)
 			h.Out = &out
 			var got *driver.RunOptions
-			h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) { got = o; return tc.rc, "", nil }
+			h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
+				got = o
+				return tc.rc, "", nil
+			}
 			imports := 0
 			h.Import = func(workspace.Task) error { imports++; return tc.importErr }
 			_ = Runner(h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "fix it"})
@@ -626,7 +629,7 @@ func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 			}
 			h := testHost(f.c)
 			h.Out = &bytes.Buffer{}
-			h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+			h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 				o.IdleTimeout, o.Mem, o.Timeout, o.MinFree = sys.Timeout(20*time.Minute), &mem, sys.Timeout(8*time.Hour), 10*sys.GiB
 				return tc.rc, tc.reason, nil
 			}
@@ -666,7 +669,7 @@ func TestRunnerRecordsTheSessionDeadlineWhileItRuns(t *testing.T) {
 	var during workspace.TaskStatus
 	var timeout time.Duration
 	before := time.Now()
-	h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+	h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		during, timeout = f.task(t, "fix-login").Status, time.Duration(o.Timeout)
 		return 0, "", nil
 	}

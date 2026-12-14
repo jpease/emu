@@ -489,6 +489,13 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   NAME's workspace: its own slug, clone and empty HOME, with nothing in the host repo (see
   [Workspaces](#workspaces)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on in the
   work tree the command runs in).
+  - The seed also holds the repo's trunk as `refs/remotes/origin/<trunk>`, with no remote and no local branch of it
+    (#88, D-330): the policy `base`, else the branch `origin/HEAD` names when the host repo has a local branch of that
+    name, at the host commit it names when the first session starts. A task started on an older branch can `git
+    rebase origin/<trunk>` onto the host's trunk. The branch the main checkout has checked out never stands in: with
+    neither, the seed holds BRANCH alone. A trunk from `origin/HEAD` that is gone by the seed refuses the session with
+    `origin/HEAD: REPO has no branch "NAME"`. Later sessions keep the trunk the first one seeded; a newer trunk needs
+    a new task.
   - It takes a slot of the machine cap, starts the task's runner, prints `task NAME: running` and returns in well
     under two seconds.
   - On a full machine cap it is refused, or with `--wait` queued (see **Queue** below).
@@ -719,9 +726,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 - **Unchanged branches:** a task's import brings back every branch of its workspace, so the branch the task started
   from comes back too, and so does the trunk when the session made a branch of it, though the task wrote nothing on
   them (#70, D-220). The first session records the commits its workspace is seeded with in the task's record: `seed`,
-  the commit the task's base branch named, and `trunk_seed`, the commit the policy `base` branch named (none without a
-  `base`). A send with `--base` adds `reset_seed`, the commit it reset the workspace to (D-300). A branch whose tip is
-  one of them holds none of the task's work, whatever its name.
+  the commit the task's base branch named, and `trunk_seed`, the commit the task's trunk named (see **start**: the
+  policy `base`, else the repo's default trunk; none when there is none). A send with `--base` adds `reset_seed`, the
+  commit it reset the workspace to (D-300). A branch whose tip is one of them holds none of the task's work, whatever
+  its name.
   - `emu task ls`, `status` and `result` leave such a branch out of `branches`, out of the verify result and out of
     the land steps, and list it in `unchanged`, `{"branch", "commit"}` (`ls` counts them). Without `--json` they are
     one line, `unchanged since the task's seed (none of its work): B at COMMIT, ...`, among the branches between the
@@ -758,7 +766,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     branch states); a `pushed` one (in the upstream) whose merge against the checked-out branch shows that branch holds
     it too; a branch still at the commit its task was seeded from; and a superseded branch (see **Superseded
     branches**).
-  - The seeds are the commits the task's base branch and the policy `base` branch named when its first session
+  - The seeds are the commits the task's base branch and its trunk named when its first session
     started (see **Unchanged branches**). Without them a task stacked on another task's branch would report that
     branch's conflicts as its own. A task started before emu recorded its seeds has none, and its unchanged base
     branch is checked like its work.
@@ -1646,9 +1654,9 @@ A file whose path `.gitattributes` gives `filter=lfs` has its content in the ses
 image and every macOS golden carry git-lfs.
 
 - **Seed, `--fresh` and `emu sync`.** emu reads the Git LFS pointers in the seeded trees on the host: the branch's tip
-  and, with a policy `base`, the base's. It needs no git-lfs on the host. A pointer is a blob of at most 1024 bytes in
-  the spec's v1 format, with a `sha256` oid. emu copies each object they name from the host's `.git/lfs/objects` into
-  the workspace's, checking its size and sha256.
+  and, with a policy `base` (or a task's trunk), the base's. It needs no git-lfs on the host. A pointer is a blob of at
+  most 1024 bytes in the spec's v1 format, with a `sha256` oid. emu copies each object they name from the host's
+  `.git/lfs/objects` into the workspace's, checking its size and sha256.
 - **The clone.** It gets `git lfs install --local --skip-smudge --skip-repo`, `lfs.url` set to
   `http://127.0.0.1:9/emu-lfs-off` (nothing listens there) and `lfs.locksverify=false`. A seed then runs
   `git lfs checkout`. A checkout or merge in the session writes the content of the objects the clone holds and leaves
@@ -3066,7 +3074,7 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
   The rule is `policy.SecretLooking`. It guards against mistakes; it is not a scanner. Real secret files (`.env`, `.env.keys`, decryption keys) stay out of sessions: start from a tracked placeholder file (`cp .env.example .env`) and put only the few non-secret overrides in `env`.
 - A name in an `env` table that equals any policy key (`net`, `verify`, `timeout`, `tool`, `route`, `image`, `base`, …, any case) is refused with `NAME is a policy key; it must come before the [..env] table`. TOML puts every line after the `.env` header into that table.
 - `include`, `context` and `build_output` are described under [Build output and caches](#build-output-and-caches), next to `--include`. `provider_tools` and `allow_betas` are described under [Logging in](#logging-in).
-- `base` is a branch name. The first seed, `--fresh` and `emu sync` bundle that host branch too and write it in the clone as `refs/remotes/origin/<base>`, with no remote configured.
+- `base` is a branch name. The first seed, `--fresh` and `emu sync` bundle that host branch too and write it in the clone as `refs/remotes/origin/<base>`, with no remote configured. Without it, a task's seed bundles the branch `origin/HEAD` names, if any (see `emu task start`, D-330).
   - Export (`--branches`) never carries it, `emu import` writes no ref for it, and `ls`/`rm`/`gc` never count its commits as unimported work.
   - A base the host lacks is an error. A detached seed stays detached.
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config such as `.gitattributes`, `.lfsconfig` and `.gitmodules`, agent config, `.env` files and editor config (see [Reviewing imported work](#reviewing-imported-work)).

@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -33,7 +34,7 @@ func newPickFixture(t *testing.T) *pickFixture {
 	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
 	f.h = testHost(f.c)
 	f.h.Spawn = func(d sys.Detached) (int, error) { f.spawned = append(f.spawned, d); return os.Getpid(), nil }
-	f.h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		f.ran = append(f.ran, o)
 		return 0, "", nil
 	}
@@ -160,7 +161,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 // resume.
 func TestSendResumesOnTheTasksModel(t *testing.T) {
 	f := newListed(t)
-	f.h.Session = func(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		f.ran = append(f.ran, o)
 		_, err := fmt.Fprintf(o.Stdout, "{\"type\":\"result\",\"session_id\":%q}\n", convoID)
 		return 0, "", err
