@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcpstate"
@@ -193,7 +194,8 @@ func buildMCPTestImage(cert string) error {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
 		return err
 	}
-	if out, err := exec.Command("docker", "build", "-q", "--label", "emu.mcptest=1", "-t", mcpTestImage, dir).CombinedOutput(); err != nil {
+	args := append([]string{"build", "-q", "--label", "emu.mcptest=1", "-t", mcpTestImage}, dockercli.BuildLoadArgs()...)
+	if out, err := exec.Command("docker", append(args, dir)...).CombinedOutput(); err != nil {
 		return fmt.Errorf("building the test gateway image: %v\n%s", err, out)
 	}
 	return nil

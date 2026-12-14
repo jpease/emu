@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
@@ -148,7 +149,8 @@ func buildKeyTestImage() error {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
 		return err
 	}
-	if out, err := exec.Command("docker", "build", "-q", "--label", "emu.keytest=1", "-t", keyTestImage, dir).CombinedOutput(); err != nil {
+	args := append([]string{"build", "-q", "--label", "emu.keytest=1", "-t", keyTestImage}, dockercli.BuildLoadArgs()...)
+	if out, err := exec.Command("docker", append(args, dir)...).CombinedOutput(); err != nil {
 		return fmt.Errorf("building the test forwarder image: %v\n%s", err, out)
 	}
 	return nil
