@@ -117,7 +117,7 @@ type RunOptions struct {
 	RepoAllowDev []proxy.Host
 	Extra        []string
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
-	// conversation's id from the tool's structured output (tool.IDCapture), relaying the rest to its log.
+	// conversation's id from the tool's structured output (tool.Capture), relaying the rest to its log.
 	Stdout io.Writer
 	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
 }

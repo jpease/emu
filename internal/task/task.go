@@ -8,7 +8,8 @@
 // emu into the task's record under $EMU_STATE/tasks/ (workspace.UpdateTaskStatus); status and result read it back,
 // with the branches imported from the task's workspace and what its agent left in HOME (result.go). A session that
 // ends its turn with questions in its handoff note leaves the task waiting, holding nothing; send answers it by
-// resuming the tool's conversation in a new session, started by a new runner (send.go).
+// resuming the tool's conversation in a new session, started by a new runner (send.go). send continues a task whose
+// session exited non-zero the same way, on the same workspace (D-280).
 package task
 
 import (
@@ -149,20 +150,24 @@ func Start(h Host, o StartOptions) error {
 	return h.launch(t, r.here, r.root, o, slot, full)
 }
 
-// retry is how a task whose session never started for a reason of emu's or the machine's is tried again under its
-// name (D-231): retryStart for a task with no conversation yet, retrySend for one whose resumed session never started.
+// retry is how a task that ended is tried again under its name: retryStart starts again a task whose session never
+// started and that has no conversation yet, retrySend sends again to one whose resumed session never started (both
+// D-231), and retryResume continues the conversation of one whose session ran and exited non-zero (D-280).
 type retry int
 
 const (
 	retryNone retry = iota
 	retryStart
 	retrySend
+	retryResume
 )
 
-// retryOf is how task t is tried again at now: a task that ended with TaskStatus.StartFailed (its runner recorded a
-// start that failed, or its queued runner died) is started again when it has no conversation and sent text when it
-// has one, and a task that start opened and never left a runner for (no state past startingGrace) is started again.
-// Any other task is not tried again under its name.
+// retryOf is how task t is tried again at now, the one gate start (restart) and send (checkSendable) take an ended task
+// through. A task that ended with TaskStatus.StartFailed (its runner recorded a start that failed, or its queued runner
+// died) is started again when it has no conversation and sent text when it has one, and a task that start opened and
+// never left a runner for (no state past startingGrace) is started again. A task whose session ran and exited
+// non-zero, not by a cancel (TaskStatus.Resumable), is sent text when it has a conversation id. Any other task is not
+// tried again under its name. StartFailed and Resumable exclude each other, so a task takes one way at most.
 func retryOf(t workspace.Task, now time.Time) retry {
 	if t.Status.State == "" {
 		if now.Sub(t.Created) > startingGrace {
@@ -171,12 +176,16 @@ func retryOf(t workspace.Task, now time.Time) retry {
 		return retryNone
 	}
 	switch s := t.Status.CurrentAt(now); {
-	case s.State != workspace.TaskEnded || !s.StartFailed:
+	case s.State != workspace.TaskEnded:
 		return retryNone
-	case t.Session != "":
+	case s.StartFailed && t.Session != "":
 		return retrySend
+	case s.StartFailed:
+		return retryStart
+	case s.Resumable() && t.Session != "":
+		return retryResume
 	}
-	return retryStart
+	return retryNone
 }
 
 // restart starts task t, which a start of its name found, again when its session never started (retryOf: retryStart):
@@ -439,12 +448,13 @@ func (h Host) report(t workspace.Task) {
 
 // reportExisting is what start prints for a name the repo already has: the task as it stands, and that no session was
 // started, with what to do instead. A start does not retry a task, except one whose session never started (restart):
-// a new attempt takes a new name.
+// a new attempt takes a new name, or a send to a task retryOf lets send take.
 func (h Host) reportExisting(t workspace.Task) {
 	h.report(t)
-	state := stateWord(t.Status.Current())
+	now := time.Now()
+	cur := t.Status.CurrentAt(now)
 	var next string
-	switch t.Status.Current().State {
+	switch cur.State {
 	case workspace.TaskRunning, "":
 		next = "it is still running; wait for it instead"
 	case workspace.TaskQueued:
@@ -454,12 +464,16 @@ func (h Host) reportExisting(t workspace.Task) {
 	case workspace.TaskImported:
 		next = "its work is imported; send it a follow-up, or start a task of another name for new work"
 	default:
-		next = "to try again, start a task of another name"
-		if retryOf(t, time.Now()) == retrySend {
+		switch retryOf(t, now) {
+		case retrySend:
 			next = "its last resumed session never started: send it the text again instead"
+		case retryResume:
+			next = fmt.Sprintf("its session exited %d: send it text to continue its conversation on the same workspace, or start a task of another name", *cur.Exit)
+		default:
+			next = "to try again, start a task of another name"
 		}
 	}
-	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, state, next)
+	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, stateWord(cur), next)
 }
 
 func stateWord(s workspace.TaskStatus) string {
@@ -470,11 +484,12 @@ func stateWord(s workspace.TaskStatus) string {
 }
 
 // settle records that task t ended with detail, unless its record already says it did. startFailed marks an end before
-// the session started that a start or send may try again (TaskStatus.StartFailed, D-231).
+// the session started that a start or send may try again (TaskStatus.StartFailed, D-231); a cancel's mark stays and
+// wins over it, so a cancelled task is neither started nor sent again (D-280).
 func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		if s.State == "" || s.State == workspace.TaskRunning || s.State == workspace.TaskQueued {
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail, StartFailed: startFailed}
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail, Cancel: s.Cancel, StartFailed: startFailed && !s.Cancel}
 		}
 	}); err != nil {
 		_, _ = fmt.Fprintf(h.Out, "warning: cannot record the end of task %s: %v\n", t.Name, err)
@@ -609,7 +624,7 @@ func Runner(h Host, o RunnerOptions) error {
 		return err
 	}
 	if t.Status.Cancel {
-		h.finish(t, workspace.TaskEnded, "cancelled (emu task cancel) before its session started", nil)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) before its session started", Cancel: true})
 		return nil
 	}
 	h.log(t, "running the session")
@@ -618,7 +633,7 @@ func Runner(h Host, o RunnerOptions) error {
 		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
 	}
-	capture := tool.NewIDCapture(opts.Tool, h.Out)
+	capture := tool.NewCapture(opts.Tool, h.Out)
 	opts.Stdout = capture
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		s.Deadline = time.Now().UTC().Add(time.Duration(opts.Timeout)).Truncate(time.Second)
@@ -629,7 +644,7 @@ func Runner(h Host, o RunnerOptions) error {
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	h.keepConversation(t, opts.Tool, capture.ID())
-	return h.afterSession(t, root, opts, rc, reason, err)
+	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
 }
 
 // sessionOptions are the options of the session the runner runs: the start prompt on the policy's tool, or with
@@ -779,15 +794,17 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 }
 
 // afterSession settles the task once its session, run on opts, returned rc and the backend's end reason (err: it
-// never ran). A session that never started (err, or driver.SessionStartFailed) is marked so that the task can be
-// tried again under its name (TaskStatus.StartFailed, D-231).
-func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, err error) error {
+// never ran); failure is the provider's error the tool's output ended on. A session that never started (err, or
+// driver.SessionStartFailed) is marked so that the task can be tried again under its name (TaskStatus.StartFailed,
+// D-231) and records no cause; one that ran and exited non-zero records the provider's cause, and send may continue it
+// (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark and is neither.
+func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
 	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 	switch {
 	case !ok || cur.Slug != t.Slug:
 		return sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
 	case cur.Status.Cancel:
-		h.finish(t, workspace.TaskEnded, "cancelled (emu task cancel)", exitOf(rc, err))
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: exitOf(rc, err), Cancel: true})
 		return nil
 	case err != nil:
 		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
@@ -796,7 +813,12 @@ func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOpt
 		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: fmt.Sprintf("the session did not start (exit status %d)", rc), Exit: &rc, StartFailed: true})
 		return sys.ExitError{Code: rc}
 	case rc != 0:
-		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: exitedDetail(rc, reason, opts), Exit: &rc, EndReason: reason})
+		end := workspace.TaskStatus{State: workspace.TaskEnded, Exit: &rc, EndReason: reason}
+		if reason == "" { // a limit of emu's that ended the session is its cause, whatever the tool printed last
+			end.Cause, end.RetryAt = failure.Cause, failure.RetryAt
+		}
+		end.Detail = exitedDetail(rc, reason, opts, end)
+		h.record(t, end)
 		return sys.ExitError{Code: rc}
 	}
 	if h.waits(cur) {
@@ -842,12 +864,15 @@ func (h Host) wait(t workspace.Task, rc int) {
 }
 
 // exitedDetail is the detail of a task whose session exited rc, naming the reason the backend ended it (a driver.End*
-// string) and the limit that applied, so the caller can tell a kill from a failure of the tool. Every reason is one of
-// emu's own, never the session's text.
-func exitedDetail(rc int, reason string, o *driver.RunOptions) string {
+// string) and the limit that applied, so the caller can tell a kill from a failure of the tool, or else the provider's
+// error the tool ended on (end's Cause and RetryAt, D-281). Every reason and cause is one of emu's own words, never the
+// session's text.
+func exitedDetail(rc int, reason string, o *driver.RunOptions, end workspace.TaskStatus) string {
 	why := ""
 	switch reason {
 	case "":
+		why = causeWhy(end.Cause, end.RetryAt)
+		reason = end.Cause
 	case driver.EndDeadline:
 		why = "the session reached its time limit of " + o.Timeout.String() + " (timeout)"
 	case driver.EndIdle:
@@ -878,6 +903,24 @@ func exitedDetail(rc int, reason string, o *driver.RunOptions) string {
 		return fmt.Sprintf("the session exited %d; nothing imported", rc)
 	}
 	return fmt.Sprintf("the session exited %d (%s: %s); nothing imported", rc, reason, why)
+}
+
+// causeWhy says what a provider error cause means, with the retry time when the tool's output gave one; "" for no
+// cause.
+func causeWhy(cause string, retryAt time.Time) string {
+	var why string
+	switch cause {
+	case tool.CauseRateLimit:
+		why = "the model provider refused requests for its rate or usage limit"
+	case tool.CauseProvider:
+		why = "the model provider failed or was overloaded"
+	default:
+		return ""
+	}
+	if !retryAt.IsZero() {
+		why += ", retry after " + retryAt.UTC().Format(time.RFC3339)
+	}
+	return why
 }
 
 // exitOf is the exit status of a session that ran, nil for one that never did (err).
@@ -974,7 +1017,7 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		if s.State == workspace.TaskQueued {
 			run, moved = *s, true
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued for a machine slot; its session never started"}
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued for a machine slot; its session never started", Cancel: true}
 		}
 	}); err != nil {
 		return err
@@ -1004,7 +1047,7 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 func (h Host) cancelWaiting(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		if s.State == workspace.TaskWaiting {
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while waiting for an answer", Exit: s.Exit}
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while waiting for an answer", Exit: s.Exit, Cancel: true}
 		}
 	}); err != nil {
 		return err

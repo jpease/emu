@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"time"
 
 	"github.com/jpease/emu/internal/sys"
 )
 
 // A task's conversation is the tool's own: emu starts the tool once with structured output (PromptArgs), reads the
-// conversation's id from it (IDCapture), keeps it in the task's record, and resumes that conversation by id for each
+// conversation's id from it (Capture), keeps it in the task's record, and resumes that conversation by id for each
 // message sent later (ResumeArgs), as measured per tool (docs/design-host-tasks.md section 13). The id is
 // text the tool printed, so it is checked for its shape before it is stored and again before it is used as an
 // argument: it is never a command, a path or a flag.
@@ -35,7 +36,7 @@ func CanResume(t Tool) bool {
 }
 
 // ResumeArgs are the tool arguments that resume conversation id of t once, without a terminal, on text, with the
-// structured output IDCapture reads, as PromptArgs are for a first run. Each is the form that was run: claude
+// structured output Capture reads, as PromptArgs are for a first run. Each is the form that was run: claude
 // `-p --resume ID TEXT --output-format json`, codex `exec resume ID --json TEXT`, omp `-p --mode json -r ID TEXT`.
 // The text is one argument that must not start with "-", and id must have the shape of ParseSessionID. A model that is
 // not "" is passed as ModelArgs does, before the text (codex takes it after `exec resume`, as its help lists it).
@@ -74,42 +75,53 @@ func NoResume(t Tool) error {
 // holding the whole answer. A longer line is skipped, and then no id is found.
 const maxCaptureLine = 4 << 20
 
-// IDCapture relays the tool's standard output to a writer and reads the conversation id from it. It reads what the
-// tool prints as structured output: claude's `--output-format json` result (its session_id), codex's first event
-// (thread.started, thread_id) and omp's first line (type session, id). The first id of the right shape wins; a line
-// that is not the tool's own event, or an id of another shape, finds none. IDCapture is not safe for concurrent use;
-// exec copies a command's output from one goroutine, and ID is read after the command has ended.
-type IDCapture struct {
-	tool Tool
-	dst  io.Writer
-	line []byte
-	over bool // the current line is past maxCaptureLine
-	id   string
+// Capture relays the tool's standard output to a writer and reads two things from it: the conversation id and the
+// model provider's error the session ended on (Failure, failure.go). It reads what the tool prints as structured
+// output: claude's `--output-format json` result (its session_id), codex's first event (thread.started, thread_id)
+// and omp's first line (type session, id). The first id of the right shape wins; a line that is not the tool's own
+// event, or an id of another shape, finds none. Capture is not safe for concurrent use; exec copies a command's output
+// from one goroutine, and ID and Failure are read after the command has ended.
+type Capture struct {
+	tool    Tool
+	dst     io.Writer
+	line    []byte
+	over    bool // the current line is past maxCaptureLine
+	id      string
+	failure Failure
+	now     func() time.Time // the clock a retry-after wait counts from
 }
 
-// NewIDCapture is a capture of t's output that relays everything to dst (io.Discard when nil).
-func NewIDCapture(t Tool, dst io.Writer) *IDCapture {
+// NewCapture is a capture of t's output that relays everything to dst (io.Discard when nil).
+func NewCapture(t Tool, dst io.Writer) *Capture {
 	if dst == nil {
 		dst = io.Discard
 	}
-	return &IDCapture{tool: t, dst: dst}
+	return &Capture{tool: t, dst: dst, now: time.Now}
 }
 
 // ID is the conversation id found so far, "" when the output held none.
-func (c *IDCapture) ID() string {
-	if len(c.line) > 0 && !c.over { // a last line with no newline
-		c.parse(c.line)
-		c.line = nil
-	}
+func (c *Capture) ID() string {
+	c.flush()
 	return c.id
 }
 
-// Write relays p to the destination, then reads the lines p completes.
-func (c *IDCapture) Write(p []byte) (int, error) {
-	n, err := c.dst.Write(p)
-	if c.id != "" {
-		return n, err
+// Failure is the model provider's error the output ended on so far; the zero Failure when it ended on none.
+func (c *Capture) Failure() Failure {
+	c.flush()
+	return c.failure
+}
+
+// flush parses a last line that has no newline.
+func (c *Capture) flush() {
+	if len(c.line) > 0 && !c.over {
+		c.parse(c.line)
 	}
+	c.line, c.over = c.line[:0], false
+}
+
+// Write relays p to the destination, then reads the lines p completes.
+func (c *Capture) Write(p []byte) (int, error) {
+	n, err := c.dst.Write(p)
 	for rest := p[:n]; len(rest) > 0; {
 		i := bytes.IndexByte(rest, '\n')
 		if i < 0 {
@@ -121,30 +133,35 @@ func (c *IDCapture) Write(p []byte) (int, error) {
 			c.parse(c.line)
 		}
 		c.line, c.over, rest = c.line[:0], false, rest[i+1:]
-		if c.id != "" {
-			break
-		}
 	}
 	return n, err
 }
 
-func (c *IDCapture) keep(b []byte) {
+func (c *Capture) keep(b []byte) {
 	if c.over {
 		return
 	}
 	if len(c.line)+len(b) > maxCaptureLine {
-		c.line, c.over = nil, true
+		c.line, c.over = c.line[:0], true
 		return
 	}
 	c.line = append(c.line, b...)
 }
 
-// parse takes the conversation id from one line of t's output, when it is the line that carries it.
-func (c *IDCapture) parse(line []byte) {
+// parse reads one line of t's output: the conversation id until one is found, and the provider's error.
+func (c *Capture) parse(line []byte) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' && line[0] != '[' {
 		return
 	}
+	if c.id == "" {
+		c.parseID(line)
+	}
+	c.parseFailure(line)
+}
+
+// parseID takes the conversation id from one line of t's output, when it is the line that carries it.
+func (c *Capture) parseID(line []byte) {
 	var id string
 	switch c.tool {
 	case ToolClaude:

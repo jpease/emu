@@ -59,6 +59,8 @@ type ListEntry struct {
 	Repo       string     `json:"repo"`
 	State      string     `json:"state"`
 	Detail     string     `json:"detail"`
+	Cause      *string    `json:"cause"`    // as StatusDoc's
+	RetryAt    *time.Time `json:"retry_at"` // as StatusDoc's
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
@@ -139,9 +141,10 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		d.Notes = append(d.Notes, scan.repo...)
 	}
 	for _, t := range kept {
-		st, detail, _, _ := view(t, now)
-		e := ListEntry{Name: t.Name.String(), Repo: root.String(), State: st, Detail: sys.SanitizeLine(detail),
-			StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Notes: []string{}}
+		s := view(t, now)
+		st := s.State
+		e := ListEntry{Name: t.Name.String(), Repo: root.String(), State: st, Detail: sys.SanitizeLine(s.Detail),
+			Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Notes: []string{}}
 		if st == workspace.TaskRunning {
 			e.DeadlineAt = utcOrNil(t.Status.Deadline)
 		}
@@ -187,7 +190,11 @@ func (d ListDoc) text() string {
 	}
 	var out, details strings.Builder
 	for _, e := range d.Tasks {
-		fmt.Fprintf(&out, "task %s: %s, started %s", e.Name, e.State, e.StartedAt.Format(time.RFC3339))
+		fmt.Fprintf(&out, "task %s: %s", e.Name, e.State)
+		if e.Cause != nil {
+			fmt.Fprintf(&out, " (%s)", causeLabel(*e.Cause, e.RetryAt))
+		}
+		fmt.Fprintf(&out, ", started %s", e.StartedAt.Format(time.RFC3339))
 		if e.DeadlineAt != nil {
 			fmt.Fprintf(&out, ", deadline %s", e.DeadlineAt.Format(time.RFC3339))
 		}

@@ -374,6 +374,7 @@ func TestSendRecordsLengthAndHashOnly(t *testing.T) {
 // Send refuses a task that has nothing to resume, saying why and naming the command that does apply; a spawn that
 // fails leaves the task as it was, with the time it had.
 func TestSendRefusals(t *testing.T) {
+	exit143 := 143
 	f := newFlow(t, tool.ToolClaude)
 	f.note = "## Questions\n- Which key?\n"
 	f.start(t)
@@ -392,6 +393,7 @@ func TestSendRefusals(t *testing.T) {
 		{"running", workspace.TaskStatus{State: workspace.TaskRunning, PID: os.Getpid(), PIDStart: mustStart(t)}, "is running", "emu task status"},
 		{"refused", workspace.TaskStatus{State: workspace.TaskRefused, Updated: time.Now()}, "paused on a refused import", "emu import --task fix-login"},
 		{"ended", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled", Updated: time.Now()}, "ended", "emu import --task fix-login"},
+		{"cancelled after its session exited non-zero", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: &exit143, Cancel: true, Updated: time.Now()}, "ended", "emu import --task fix-login"},
 	} {
 		set(tc.st)
 		err := f.send(t, "go on")
@@ -497,5 +499,244 @@ func TestWaitingOffersSendAndCancel(t *testing.T) {
 	if !strings.Contains(out, "task fix-login: waiting") || !strings.Contains(out, "next (send): emu task send fix-login --text '<text>' "+f.root) ||
 		!strings.Contains(out, "next (cancel): emu task cancel fix-login") || strings.Contains(out, "accept-risky") {
 		t.Errorf("status of a waiting task:\n%s", out)
+	}
+}
+
+// ompRateLimited is what omp prints when a provider's 429 asks for a wait past its retry cap: the failed turn's
+// message, then the end of the retry with the wait the provider asked for (7952 s), and it exits 1.
+const ompRateLimited = `{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"rate limited\"}}"}}
+{"type":"auto_retry_end","success":false,"attempt":0,"finalError":"Provider requested 7952000ms wait, exceeds retry.maxDelayMs (300000ms). Original error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}
+`
+
+// A task a provider's rate limit stopped (#75): its status, result and listing name the cause and when to retry, send
+// is offered and continues the same conversation on the same workspace, and its clean end imports the work.
+func TestARateLimitedTaskShowsItsCauseAndSendContinuesIt(t *testing.T) {
+	f := newFlow(t, tool.ToolOmp)
+	first := true
+	f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+		rc, reason, err := f.cv.session(tk, o)
+		if first {
+			first = false
+			_, _ = o.Stdout.Write([]byte(ompRateLimited))
+			return 1, "", err
+		}
+		return rc, reason, err
+	}
+	before := time.Now()
+	if err := Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"}); err == nil {
+		t.Fatal("the runner of a session that exited 1 returned no error")
+	}
+	s := f.status(t)
+	wantAt := before.Add(7952 * time.Second)
+	if s.State != workspace.TaskEnded || s.Cause != tool.CauseRateLimit || s.RetryAt.Before(wantAt.Truncate(time.Second)) || s.RetryAt.After(time.Now().Add(7953*time.Second)) ||
+		!strings.Contains(s.Detail, "the session exited 1 (rate-limit: the model provider refused requests for its rate or usage limit, retry after "+s.RetryAt.Format(time.RFC3339)+"); nothing imported") ||
+		f.imports != 0 || !s.Resumable() {
+		t.Fatalf("after a rate-limited session: %+v with %d imports; want ended, the cause and retry time recorded, nothing imported", s, f.imports)
+	}
+	retry := s.RetryAt.UTC().Format(time.RFC3339)
+
+	f.out.Reset()
+	if err := Status(f.h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, JSON: true}); err != nil {
+		t.Fatal(err)
+	}
+	var doc StatusDoc
+	if err := json.Unmarshal(f.out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Cause == nil || *doc.Cause != tool.CauseRateLimit || doc.RetryAt == nil || !doc.RetryAt.Equal(s.RetryAt) || doc.EndReason != nil ||
+		len(doc.AllowedActions) != 2 || doc.AllowedActions[0].Action != "send" || doc.AllowedActions[1].Action != "import" {
+		t.Errorf("status of the rate-limited task: %s; want cause rate-limit, retry_at, no end_reason, send then the owner's import", f.out.String())
+	}
+	f.out.Reset()
+	if err := Status(f.h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.out.String(); !strings.Contains(out, "cause: rate limited, retry after "+retry+"\n") ||
+		!strings.Contains(out, "next (send): emu task send fix-login --text '<text>' "+f.root) {
+		t.Errorf("status text of the rate-limited task:\n%s", out)
+	}
+	f.out.Reset()
+	if err := List(f.h, ListOptions{RepoArg: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.out.String(); !strings.Contains(out, "task fix-login: ended (rate limited, retry after "+retry+"), started ") {
+		t.Errorf("task ls of the rate-limited task:\n%s", out)
+	}
+
+	f.out.Reset()
+	if err := f.send(t, "the window passed; go on"); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.out.String(); !strings.Contains(out, "task fix-login: running") || !strings.Contains(out, "lasts until "+retry) {
+		t.Errorf("send printed %q; want the task running and a note on the provider's window", out)
+	}
+	if st := f.status(t); st.State != workspace.TaskRunning || st.Cause != "" || !st.RetryAt.IsZero() {
+		t.Fatalf("after send: %+v; want running, the earlier cause cleared", st)
+	}
+	if err := f.runResumed(t); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-p", "--mode", "json", "-r", convoID, "the window passed; go on"}; !slices.Equal(f.cv.argv[1], want) {
+		t.Errorf("the resumed session ran %q; want %q", f.cv.argv[1], want)
+	}
+	if !slices.Equal(f.cv.turns, []string{"add the table", "the window passed; go on"}) || f.task(t, "fix-login").Session != convoID {
+		t.Errorf("the conversation holds %q; want both turns in the one conversation", f.cv.turns)
+	}
+	if st := f.status(t); st.State != workspace.TaskImported || f.imports != 1 {
+		t.Errorf("after the resumed session: %+v with %d imports; want imported once", st, f.imports)
+	}
+}
+
+// A session that exited non-zero with no provider error is resumable too and records no cause; one a limit of emu's
+// ended records that limit, not what the tool printed last; one that never printed a conversation id is not offered
+// send.
+func TestAFailedTaskIsResumableAndItsCauseIsOnlyAProviders(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, out string
+		noID              bool
+		cause             string
+	}{
+		{"plain failure", "", "", false, ""},
+		{"emu's idle limit after a rate limit", driver.EndIdle, ompRateLimited, false, ""},
+		{"rate limited before any id", "", ompRateLimited, true, tool.CauseRateLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFlow(t, tool.ToolOmp)
+			f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+				if !tc.noID {
+					if _, _, err := f.cv.session(tk, o); err != nil {
+						return 0, "", err
+					}
+				}
+				_, _ = o.Stdout.Write([]byte(tc.out))
+				return 1, tc.reason, nil
+			}
+			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
+			s := f.status(t)
+			if s.State != workspace.TaskEnded || s.Cause != tc.cause || s.EndReason != tc.reason || !s.Resumable() {
+				t.Fatalf("status %+v; want ended, resumable, cause %q, end reason %q", s, tc.cause, tc.reason)
+			}
+			f.out.Reset()
+			if err := Status(f.h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, JSON: true}); err != nil {
+				t.Fatal(err)
+			}
+			var doc StatusDoc
+			if err := json.Unmarshal(f.out.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			offered := slices.ContainsFunc(doc.AllowedActions, func(a sys.Action) bool { return a.Action == "send" })
+			if offered == tc.noID {
+				t.Errorf("allowed_actions %+v; want send offered only when the session printed a conversation id", doc.AllowedActions)
+			}
+			err := f.send(t, "go on")
+			if tc.noID {
+				if err == nil || !strings.Contains(err.Error(), "no conversation id") || len(f.spawned) != 0 {
+					t.Errorf("send to a task with no conversation id: %v; want a refusal, nothing spawned", err)
+				}
+				return
+			}
+			if err != nil || len(f.spawned) != 1 || f.status(t).State != workspace.TaskRunning {
+				t.Errorf("send to a task whose session exited 1: %v, %d runners; want a resuming runner", err, len(f.spawned))
+			}
+		})
+	}
+}
+
+// One gate decides whether an ended task is tried again under its name (#75 with #78): a resumed session docker never
+// started (exit 125, a conversation id) is sent again, never taken for a session that failed; a session that ran and
+// exited 1 is continued; a first session that never started is started, not sent; a cancelled one is neither. Each
+// offers at most one of start and send, and send accepts exactly the tasks it is offered for.
+func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testing.T) {
+	ranThenFailed := func(f *flow) {
+		f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+			if _, _, err := f.cv.session(tk, o); err != nil {
+				return 0, "", err
+			}
+			return 1, "", nil
+		}
+		_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
+	}
+	for _, tc := range []struct {
+		name    string
+		run     func(*testing.T, *flow)
+		again   retry
+		actions []string
+		refusal string // "" for a send that resumes the conversation
+	}{
+		{"a resumed session that never started", func(t *testing.T, f *flow) {
+			f.start(t)
+			if err := f.send(t, "and the index"); err != nil {
+				t.Fatal(err)
+			}
+			f.h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) { return 125, "", nil }
+			if err := f.runResumed(t); err == nil {
+				t.Fatal("the runner of a resume docker refused returned no error")
+			}
+			f.spawned = nil
+		}, retrySend, []string{"send", "import"}, ""},
+		{"a session that ran and failed", func(t *testing.T, f *flow) { ranThenFailed(f) }, retryResume, []string{"send", "import"}, ""},
+		{"a first session that never started", func(t *testing.T, f *flow) {
+			f.h.Session = proxyDown
+			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
+		}, retryStart, []string{"start", "import"}, "start it again under its name"},
+		{"a session cancelled after it ran", func(t *testing.T, f *flow) {
+			f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+				if _, _, err := f.cv.session(tk, o); err != nil {
+					return 0, "", err
+				}
+				if _, err := workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) { s.Cancel = true }); err != nil {
+					t.Fatal(err)
+				}
+				return 1, "", nil
+			}
+			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
+		}, retryNone, []string{"import"}, "continues one whose session exited non-zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFlow(t, tool.ToolClaude)
+			tc.run(t, f)
+			s := f.status(t)
+			if s.State != workspace.TaskEnded || tc.again != retryStart && (s.Exit == nil || *s.Exit == 0) {
+				t.Fatalf("status %+v; want ended, with a non-zero exit status unless its first session never started", s)
+			}
+			if s.StartFailed && s.Resumable() {
+				t.Errorf("status %+v is both start_failed and resumable", s)
+			}
+			if got := retryOf(f.task(t, "fix-login"), time.Now()); got != tc.again {
+				t.Errorf("retryOf = %v, want %v", got, tc.again)
+			}
+			f.out.Reset()
+			if err := Status(f.h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, JSON: true}); err != nil {
+				t.Fatal(err)
+			}
+			var doc StatusDoc
+			if err := json.Unmarshal(f.out.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, a := range doc.AllowedActions {
+				got = append(got, a.Action)
+			}
+			if !slices.Equal(got, tc.actions) || doc.Cause != nil {
+				t.Errorf("allowed_actions %q, cause %v; want %q and no cause", got, doc.Cause, tc.actions)
+			}
+			f.h.Session = f.cv.session
+			err := f.send(t, "go on")
+			if tc.refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refusal) || len(f.spawned) != 0 {
+					t.Errorf("send: %v, %d runners; want refused (%q), nothing spawned", err, len(f.spawned), tc.refusal)
+				}
+				return
+			}
+			if err != nil || len(f.spawned) != 1 {
+				t.Fatalf("send: %v, %d runners; want a resuming runner", err, len(f.spawned))
+			}
+			if err := f.runResumed(t); err != nil {
+				t.Fatal(err)
+			}
+			if st := f.status(t); st.State != workspace.TaskImported || f.cv.turns[len(f.cv.turns)-1] != "go on" || f.cv.turns[0] != "add the table" {
+				t.Errorf("after the send: %+v, turns %q; want the one conversation continued and imported", st, f.cv.turns)
+			}
+		})
 	}
 }

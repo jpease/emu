@@ -9,6 +9,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -41,6 +42,12 @@ type StatusDoc struct {
 	// min_free), oom (the memory cap), signal, egress-lost and vm-exited. Detail names the limit that applied. null when
 	// the tool exited on its own, the task was cancelled, or its session never ran.
 	EndReason *string `json:"end_reason"`
+	// Cause is the model provider's error a session that exited non-zero on its own ended on, as the tool's output
+	// reported it (D-281): rate-limit (the provider's rate or usage limit) or provider-error (it failed or was
+	// overloaded). RetryAt is when that output said the provider takes requests again. Both null otherwise; read from
+	// session text, so they decide nothing.
+	Cause   *string    `json:"cause"`
+	RetryAt *time.Time `json:"retry_at"`
 	// StartedAt is when emu opened the task; UpdatedAt is when emu last recorded a change of its state (null for a task
 	// that was never started); DeadlineAt is when the running session's own deadline (--timeout) ends it, null unless
 	// the task is running and its session has started. With the time of the call they tell a 30-second-old running
@@ -72,6 +79,8 @@ type ResultDoc struct {
 	Detail     string               `json:"detail"`
 	ExitStatus *int                 `json:"exit_status"`
 	EndReason  *string              `json:"end_reason"` // as StatusDoc's
+	Cause      *string              `json:"cause"`      // as StatusDoc's
+	RetryAt    *time.Time           `json:"retry_at"`   // as StatusDoc's
 	Branches   []importer.BranchDoc `json:"branches"`   // as StatusDoc's: those in Unchanged left out
 	Unchanged  []UnchangedBranch    `json:"unchanged"`  // as StatusDoc's
 	// Conflicts is each conflict emu task conflicts reports for the task's branches; null while the task is queued or
@@ -103,26 +112,22 @@ func (h Host) findTaskIn(repoArg string, name repo.TaskName) (located, workspace
 	return r, t, nil
 }
 
-// view is task t as a reader should take it: its state (one of the six), the detail, the exit status and the end
-// reason (nil for none).
-func view(t workspace.Task, now time.Time) (state, detail string, exit *int, reason *string) {
+// view is task t as a reader should take it at now: its state (one of the six), the detail, the exit status, the end
+// reason and the provider's error, as the record holds them.
+func view(t workspace.Task, now time.Time) workspace.TaskStatus {
 	s := t.Status.CurrentAt(now)
 	if s.State == "" {
 		if now.Sub(t.Created) > startingGrace {
-			return workspace.TaskEnded, "the task was opened but its runner never started", nil, nil
+			return workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the task was opened but its runner never started"}
 		}
-		return workspace.TaskRunning, "starting", nil, nil
+		return workspace.TaskStatus{State: workspace.TaskRunning, Detail: "starting"}
 	}
-	if s.EndReason != "" {
-		reason = &s.EndReason
-	}
-	return s.State, s.Detail, s.Exit, reason
+	return s
 }
 
 // StateAt is the state of task t as a reader takes it at now: what Status reports, without reading its branches.
 func StateAt(t workspace.Task, now time.Time) string {
-	state, _, _, _ := view(t, now)
-	return state
+	return view(t, now).State
 }
 
 // Active reports whether a task in state has not finished: it is queued for a slot of the machine cap or running.
@@ -131,26 +136,37 @@ func Active(state string) bool {
 	return state == workspace.TaskQueued || state == workspace.TaskRunning
 }
 
-// actions are the commands next valid for a task in state: cancel while it is queued, runs or waits, send to answer a waiting task
-// (the text is a placeholder), import of its workspace once it ended or the automatic import refused. They come from the state emu recorded and nothing else; none carries an
-// override (rule R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked
-// OwnerStep: no tool runs it, so the host agent shows it to the owner and, to try again, starts a task of another name.
-// An ended task whose session never started (again, from retryOf, D-231) lists the start or send that tries it again
-// under its name first.
-func actions(state string, again retry, name, root string) []sys.Action {
-	switch state {
+// orNil is s, or nil for "".
+func orNil(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// actions are the commands next valid for task t in s, as view reads it at now: cancel while it is queued, runs or
+// waits, send to answer a waiting task (the text is a placeholder), import of its workspace once it ended or the
+// automatic import refused. They come from the state emu recorded and nothing else; none carries an override (rule
+// R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked OwnerStep: no tool
+// runs it, so the host agent shows it to the owner and, to try again, starts a task of another name. An ended task
+// retryOf lets start or send take lists that one first, never both: start for a task whose first session never
+// started (D-231), send for one send accepts (checkSendable: a resumed session that never started, D-231, or a session
+// that exited non-zero, D-280).
+func actions(t workspace.Task, s workspace.TaskStatus, root string, now time.Time) []sys.Action {
+	name := t.Name.String()
+	send := sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root)
+	switch s.State {
 	case workspace.TaskQueued, workspace.TaskRunning:
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root)}
 	case workspace.TaskWaiting:
-		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root),
-			sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root)}
+		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root), send}
 	case workspace.TaskEnded, workspace.TaskRefused:
 		imp := sys.NewOwnerAction("import", "emu", "import", "--task", name, root)
 		switch {
-		case state == workspace.TaskEnded && again == retryStart:
+		case s.State == workspace.TaskEnded && retryOf(t, now) == retryStart:
 			return []sys.Action{sys.NewAction("start", "emu", "task", "start", name, "--prompt", "<prompt>", root), imp}
-		case state == workspace.TaskEnded && again == retrySend:
-			return []sys.Action{sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root), imp}
+		case checkSendable(t, repo.Path{Root: root}, now) == nil:
+			return []sys.Action{send, imp}
 		}
 		return []sys.Action{imp}
 	}
@@ -164,11 +180,12 @@ func Status(h Host, o ShowOptions) error {
 		return err
 	}
 	now := time.Now()
-	state, detail, exit, reason := view(t, now)
-	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
+	s := view(t, now)
+	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: s.State, Detail: sys.SanitizeLine(s.Detail), ExitStatus: s.Exit,
+		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt),
 		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, Unchanged: []UnchangedBranch{},
-		AllowedActions: actions(state, retryOf(t, now), t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
-	if state == workspace.TaskRunning {
+		AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
+	if s.State == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
 	}
 	switch bs, err := h.Branches(t); {
@@ -201,10 +218,11 @@ func Result(h Host, o ShowOptions) error {
 		return err
 	}
 	now := time.Now()
-	state, detail, exit, reason := view(t, now)
-	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
-		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(state, retryOf(t, now), t.Name.String(), root.String()),
-		Untrusted: true, Notes: []string{}}
+	s := view(t, now)
+	state := s.State
+	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(s.Detail), ExitStatus: s.Exit,
+		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt),
+		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
 		d.Notes = append(d.Notes, what+" could not be read: "+sys.SanitizeLine(err.Error()))
 	}
@@ -238,8 +256,9 @@ func Result(h Host, o ShowOptions) error {
 	return err
 }
 
-// head is the lines the text forms share: emu's own words about the task.
-func head(name, state string, exit *int, reason *string, repoRoot string) string {
+// head is the lines the text forms share: emu's own words about the task (a cause is one of emu's words, its time a
+// parsed one).
+func head(name, state string, exit *int, reason, cause *string, retryAt *time.Time, repoRoot string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "task %s: %s\n", name, state)
 	if exit != nil {
@@ -248,8 +267,27 @@ func head(name, state string, exit *int, reason *string, repoRoot string) string
 	if reason != nil {
 		fmt.Fprintf(&b, "end reason: %s\n", *reason)
 	}
+	if cause != nil {
+		fmt.Fprintf(&b, "cause: %s\n", causeLabel(*cause, retryAt))
+	}
 	fmt.Fprintf(&b, "repo: %s\n", repoRoot)
 	return b.String()
+}
+
+// causeLabel is a provider error cause as a reader takes it, with the retry time when known: "rate limited, retry
+// after 2026-12-14T17:24:00Z".
+func causeLabel(cause string, retryAt *time.Time) string {
+	label := cause
+	switch cause {
+	case tool.CauseRateLimit:
+		label = "rate limited"
+	case tool.CauseProvider:
+		label = "provider error"
+	}
+	if retryAt != nil {
+		label += ", retry after " + retryAt.UTC().Format(time.RFC3339)
+	}
+	return label
 }
 
 // sessionText is the part of a report the session wrote (the refusal's detail, branch names, commit subjects),
@@ -292,7 +330,7 @@ func (d StatusDoc) text() string {
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
 	var out strings.Builder
-	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Repo))
+	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
 	for _, b := range d.Branches {
@@ -318,7 +356,7 @@ func (d ResultDoc) text() string {
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
 	var out strings.Builder
-	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Repo))
+	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
 	var conflicts strings.Builder

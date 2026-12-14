@@ -70,7 +70,7 @@ func TestPromptArgsAskForStructuredOutput(t *testing.T) {
 
 // The id is read from each tool's own output (their real shapes), through any chunking of the stream, and the
 // output reaches the destination unchanged.
-func TestIDCaptureReadsEachToolsOutput(t *testing.T) {
+func TestCaptureReadsEachToolsOutput(t *testing.T) {
 	claude := `{"duration_api_ms":1051,"stop_reason":"end_turn","session_id":"` + testID + `","total_cost_usd":0.07,"result":"OK-1"}` + "\n"
 	claudeArray := `[{"type":"system","session_id":"11111111-1111-4111-8111-111111111111"},{"type":"result","session_id":"` + testID + `"}]` + "\n"
 	codex := `{"type":"thread.started","thread_id":"` + testID + `"}` + "\n" + `{"type":"turn.started"}` + "\n"
@@ -94,7 +94,7 @@ func TestIDCaptureReadsEachToolsOutput(t *testing.T) {
 	} {
 		for _, chunk := range []int{len(tc.out) + 1, 7, 1} {
 			var dst bytes.Buffer
-			c := NewIDCapture(tc.tool, &dst)
+			c := NewCapture(tc.tool, &dst)
 			for rest := []byte(tc.out); len(rest) > 0; {
 				n := min(chunk, len(rest))
 				if w, err := c.Write(rest[:n]); err != nil || w != n {
@@ -111,13 +111,13 @@ func TestIDCaptureReadsEachToolsOutput(t *testing.T) {
 
 // The first id wins: a later line that looks like the tool's own event cannot replace it, and a line past the cap is
 // skipped without stopping the lines after it.
-func TestIDCaptureFirstIDWinsAndLongLinesAreSkipped(t *testing.T) {
-	c := NewIDCapture(ToolOmp, nil)
+func TestCaptureFirstIDWinsAndLongLinesAreSkipped(t *testing.T) {
+	c := NewCapture(ToolOmp, nil)
 	_, _ = c.Write([]byte(`{"type":"session","id":"` + testID + `"}` + "\n" + `{"type":"session","id":"22222222-2222-4222-8222-222222222222"}` + "\n"))
 	if c.ID() != testID {
 		t.Errorf("id %q; want the first", c.ID())
 	}
-	long := NewIDCapture(ToolCodex, nil)
+	long := NewCapture(ToolCodex, nil)
 	_, _ = long.Write([]byte(`{"type":"x","pad":"`))
 	_, _ = long.Write(bytes.Repeat([]byte("a"), maxCaptureLine))
 	_, _ = long.Write([]byte("\"}\n" + `{"type":"thread.started","thread_id":"` + testID + `"}` + "\n"))

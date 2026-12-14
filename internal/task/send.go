@@ -24,15 +24,18 @@ type SendOptions struct {
 }
 
 // Send delivers o.Text to task o.Name by resuming the tool's conversation in a new session on the task's own
-// workspace (docs/design-host-tasks.md sections 5.4 and 13, D-151): an answer to a waiting task, or a follow-up to one
-// whose work was imported. It returns once the new session's runner is started, as start does, printing the task's
-// state; the runner imports the work when the session ends cleanly, as the first run's did, and the task waits again
-// when the session asks more.
+// workspace (docs/design-host-tasks.md sections 5.4 and 13, D-151): an answer to a waiting task, a follow-up to one
+// whose work was imported, or the next turn of one whose session exited non-zero (D-280), such as one a provider's rate
+// limit stopped, whose uncommitted work is still in the workspace. It returns once the new session's runner is started,
+// as start does, printing the task's state; the runner imports the work when the session ends cleanly, as the first
+// run's did, and the task waits again when the session asks more.
 //
-// It refuses, sending nothing: a task whose session runs, ended (cancelled, failed, past the waiting cap) or is paused
-// on a refused import; a task on gemini or shell, or one that printed no conversation id; text that is empty, over 64
-// KiB, a flag or in which gitleaks finds a secret (rule R10); and a full machine cap. The record keeps the text's byte
-// length and SHA-256, never the text (workspace.NoteTaskSend).
+// It refuses, sending nothing: a task whose session runs, ended otherwise (cancelled, a runner that died, past the
+// waiting cap) or is paused on a refused import; a task whose first session never started, which start starts again
+// (D-231); a task on gemini or shell, or one that printed no conversation id; text that is empty, over 64 KiB, a flag or
+// in which gitleaks finds a secret (rule R10); and a full machine cap. A task whose resumed session never started is
+// sent text again (D-231). The record keeps the text's byte length and SHA-256, never the text
+// (workspace.NoteTaskSend).
 func Send(h Host, o SendOptions) error {
 	root, t, p, err := h.checkSend(o)
 	if err != nil {
@@ -56,7 +59,14 @@ func Send(h Host, o SendOptions) error {
 	if err != nil {
 		return err
 	}
-	return h.resume(t, prev, root, o, slot)
+	if err := h.resume(t, prev, root, o, slot); err != nil {
+		return err
+	}
+	if prev.Resumable() && prev.RetryAt.After(time.Now()) {
+		_, _ = fmt.Fprintf(h.Out, "note: the provider's limit the last session ended on lasts until %s; a session sent earlier may be refused again\n",
+			prev.RetryAt.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 // checkSend resolves the task and refuses what send must not begin: a send run in a quarantined linked worktree
@@ -80,9 +90,9 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 	return root, t, p, h.scanText("text", "sent", o.Text)
 }
 
-// beginResume moves task t from waiting or imported to running, atomically under the repo's tasks lock, with digest as
-// the version of the note in HOME. It returns the task as written and its status before, and refuses when the task
-// changed since it was checked (another send won).
+// beginResume moves task t from waiting, imported or ended non-zero to running, atomically under the repo's tasks
+// lock, with digest as the version of the note in HOME. It returns the task as written and its status before, and
+// refuses when the task changed since it was checked (another send won).
 func beginResume(h Host, t workspace.Task, root repo.Path, digest string) (workspace.Task, workspace.TaskStatus, error) {
 	prev, moved := t.Status, false
 	now := time.Now().UTC().Truncate(time.Second)
@@ -128,8 +138,11 @@ func (h Host) resume(t workspace.Task, prev workspace.TaskStatus, root repo.Path
 	return nil
 }
 
-// checkSendable refuses a task that send cannot resume at now. A task whose resumed session never started (retryOf:
-// retrySend, D-231) is sent text again; one whose first session never started has no conversation and is started again.
+// checkSendable refuses a task that send cannot resume at now. An ended task goes through retryOf, the gate restart
+// shares: one whose resumed session never started (retrySend, D-231) is sent text again, one whose session ran and
+// exited non-zero, not by a cancel (retryResume, D-280), is continued, and one whose first session never started has
+// no conversation and is started again instead (retryStart). A session that ran and exited non-zero with no
+// conversation to resume is refused below for that.
 func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 	state := t.Status.CurrentAt(now)
 	status := "emu task status " + t.Name.String() + " " + sys.ShellQuote(root.String())
@@ -144,13 +157,15 @@ func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 			"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	default:
 		switch retryOf(t, now) {
-		case retrySend:
+		case retrySend, retryResume:
 		case retryStart:
 			return sys.Refuse(fmt.Sprintf("task %s's session never started (%s), so it has no conversation to resume: start it again under its name",
 				t.Name, sys.SanitizeLine(state.Detail)), "emu task start "+t.Name.String()+" --prompt '<prompt>' "+sys.ShellQuote(root.String()))
 		default:
-			return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task or follows up an imported one",
-				t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+			if !state.Resumable() {
+				return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task, follows up an imported one or continues one whose session exited non-zero",
+					t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+			}
 		}
 	}
 	switch tl := tool.Tool(t.Tool); {

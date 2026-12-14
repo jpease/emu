@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
@@ -314,7 +315,7 @@ func TestEndedAndRefusedTasksOfferTheImportAsTheOwnersStep(t *testing.T) {
 		}
 	}
 	for _, st := range []workspace.TaskStatus{{State: workspace.TaskWaiting}, {State: workspace.TaskImported}} {
-		for _, a := range actions(st.State, retryNone, "fix-login", "/repo") {
+		for _, a := range actions(workspace.Task{Name: taskName(t, "fix-login")}, st, "/repo", time.Now()) {
 			if a.OwnerStep {
 				t.Errorf("%s: action %s is marked owner_step; a tool takes it", st.State, a.Action)
 			}

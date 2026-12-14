@@ -259,7 +259,10 @@ and the JSON (D-140); #271 sets `waiting` (D-151); #40 adds `queued` (D-192).
   A task that `send` resumed is `running` until its new runner records its end. A task whose send found its work
   `imported` goes through the same states again.
 - A session that ends for any reason, `cancel` included, is `ended`, with the end reason the session record holds
-  (D-104).
+  (D-104). A session that exited non-zero by itself also records the provider error its tool's output ended on
+  (`cause`, `retry_at`, D-281). `send` moves an `ended` task whose session ran and exited non-zero, and that was not
+  cancelled, back to `running` on the same workspace and conversation (#75, D-280); a session that never started is
+  marked `start_failed` instead and is started or sent again (D-231), never both.
 - A clean end imports automatically, as a schedule tick does (D-044): `imported` on success, `refused` when the import
   refuses. A refused task stays paused until the owner's `emu import` succeeds.
 
@@ -444,8 +447,12 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
   omp `-p --mode json -r ID TEXT`. The options are the first run's, and the tool is the one the first session ran. The
   runner's stdin is `/dev/null`, as section 13.2 requires for codex.
 - gemini (unverified, section 13.3) and shell are refused with an error and a `try:` line, as is a task with no id.
-- A send is accepted for a `waiting` task (an answer) and an `imported` one (a follow-up on reviewed work). A
-  `running`, `ended` or `refused` task is refused.
+- A send is accepted for a `waiting` task (an answer), an `imported` one (a follow-up on reviewed work) and two `ended`
+  ones: since #78, one whose resumed session never started (`start_failed` with a conversation, D-231), and since #75,
+  one whose session ran and exited non-zero and was not cancelled (a retry after a transient failure such as a
+  provider's rate limit, D-280). One gate (D-280 with D-231) tells them apart by `start_failed`, so docker's 125 or 127
+  is never taken for a session that ran. A `running` or `refused` task, and any other `ended` one, is refused; one
+  whose first session never started is started again instead.
 - No session waits. Section 13.2's findings on the idle timeout and the deadline apply to one turn. The waiting cap of
   section 4.4 limits how long a question stays answerable. No key is held while a task waits, since a wait is not a
   process.

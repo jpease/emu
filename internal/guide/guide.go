@@ -73,6 +73,10 @@ owner imports it. Tell the owner to run, on their machine:
     emu review REPO            # list imported branches, or show one: emu review --branch NAME REPO
     git push                   # the owner pushes; there is no emu push
 
+Commit work in progress at each checkpoint (a step done, tests green), not only at the end; a ` + "`wip:`" + ` commit you
+squash before you finish is fine. A session can stop without warning: a provider's rate limit, a time or memory cap, a
+crash. An import takes commits only, so work left uncommitted stays behind in the workspace when that happens.
+
 ` + "`emu import`" + ` can refuse a branch (hooks, agent-config files, secret findings). Its message names what to look at;
 report it to the owner, never work around it. Do not rewrite commits you have told the owner about or that an import has
 taken; a commit the pre-check blocks is the exception: rewrite it before the session ends.
