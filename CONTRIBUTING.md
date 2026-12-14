@@ -86,12 +86,13 @@ regression seed. A new parser of session bytes gets a target in the same change.
   `-c commit.gpgsign=false` and their own identity instead.
 - The scripts in `vm/host/` stay Bash and must run under the system bash 3.2.
 - Record a design decision, with its reason, in DECISIONS.md:
-  - A new `###` entry ends its heading in `{#D-NNN}` with the next unused number.
+  - A new `###` entry ends its heading in `{#D-NNN}` with a number above the highest one, or the next number of the
+    ID block the branch was given. IDs increase in file order and may have gaps (DECISIONS.md, "IDs and index").
   - It goes into a topic of the index at the top of the file.
   - Code comments and docs cite it by that ID (`DECISIONS D-042`).
   - IDs are never reused or renumbered.
-  - `go test .` (`decisions_test.go`, part of `just check`) fails on a missing or repeated ID, an entry absent from
-    the index, and a cited ID that does not exist.
+  - `go test .` (`decisions_test.go`, part of `just check`) fails on a missing, repeated or decreasing ID, an entry
+    absent from the index, and a cited ID that does not exist.
 - Write prose plainly: no filler, no marketing words, no emojis, no project history. State what the code does and why.
 - Use Conventional Commits for commit messages.
 
