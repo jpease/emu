@@ -158,6 +158,19 @@ func taskRepoPolicy(c *config.Config, t workspace.Task) (string, *policy.Policy,
 	return root.String(), p, err
 }
 
+// FindTask is task name of the repo whose tasks the work tree at root names (its main checkout's from a linked
+// worktree with no [repo] table of its own, D-240), and the root of the repo it belongs to once it is known that the
+// task and that repo are still what the record says: emu outbox --task reads the task's HOME as TaskDrafts does, and
+// files with that repo's policy.
+func FindTask(c *config.Config, root repopkg.Path, name repopkg.TaskName) (workspace.Task, repopkg.Path, error) {
+	t, err := findTask(c, root, name)
+	if err != nil {
+		return workspace.Task{}, repopkg.Path{}, err
+	}
+	r, err := taskRoot(c, t)
+	return t, r, err
+}
+
 // TaskDrafts is how many drafts the agent of task t wrote to its outbox, whether or not emu outbox can file them,
 // across the backends that hold the task's workspace.
 func TaskDrafts(c *config.Config, t workspace.Task) (int, error) {

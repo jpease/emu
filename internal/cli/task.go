@@ -113,8 +113,9 @@ Nothing a session wrote decides which actions are listed.
 Return what task NAME produced, as a subagent returns a message: its state and exit status, each branch imported
 from its workspace with its commits, the import report's flag lists (blocking, accepted, review before building,
 hidden characters, large files, secret scan) and verify state, once it is neither queued nor running the conflicts
-'emu task conflicts' reports for its branches, how many issue drafts its agent left in the outbox (emu outbox shows
-them), and the handoff note.
+'emu task conflicts' reports for its branches, how many issue drafts its agent left in the outbox (with one or
+more, the next steps list 'emu outbox --task NAME REPO', the owner's step, which lists, shows and files them), and
+the handoff note.
 
 The handoff note is the one file ~/emu-handoff.md in the task's HOME, which the agent is told to write at the end of
 its session: what it finished and where, which step needs the host and why. emu reads it through a helper

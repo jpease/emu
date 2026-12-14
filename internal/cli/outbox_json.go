@@ -5,10 +5,11 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// outboxDoc is one route's outbox in `emu outbox --json`. IssuesRepo is "" when unset, Route "" when the repo has
-// state on one route only.
+// outboxDoc is one route's outbox in `emu outbox --json`. Task is "" for the repo's own outbox, IssuesRepo "" when
+// unset, Route "" when the workspace has state on one route only.
 type outboxDoc struct {
 	Repo       string `json:"repo"`
+	Task       string `json:"task"`
 	Route      string `json:"route"`
 	Dir        string `json:"dir"`
 	IssuesRepo string `json:"issues_repo"`
@@ -53,6 +54,9 @@ type refusedDoc struct {
 func (ob outbox) doc() outboxDoc {
 	d := outboxDoc{Repo: ob.root.String(), Route: ob.route, Dir: ob.dir, Drafts: make([]draftDoc, 0, len(ob.drafts)),
 		Refused: make([]refusedDoc, 0, len(ob.refused)), Skipped: ob.skipped, AllowedActions: ob.actions()}
+	if ob.task != nil {
+		d.Task = ob.task.String()
+	}
 	if !ob.target.IsZero() {
 		d.IssuesRepo = ob.target.String()
 		d.Visibility = ob.vis
@@ -83,5 +87,5 @@ func (ob outbox) actions() []sys.Action {
 	if ob.refuseFiling() != nil || len(ob.ready()) == 0 {
 		return []sys.Action{}
 	}
-	return []sys.Action{sys.NewAction("file", "emu", "outbox", "--file", ob.root.String())}
+	return []sys.Action{ob.command("file", "--file")}
 }

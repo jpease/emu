@@ -21,6 +21,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   result (a branch still at the commit the task started from is not the task's work: it is listed in `unchanged`,
   never in `branches`), `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
   checked-out branch or another finished task's branch that conflicts, with the paths), and the agent's handoff note.
+  When the task's agent left issue drafts (`outbox_drafts` above 0), `allowed_actions` lists `outbox`, the owner's
+  step: show the owner the command, which lets them read the drafts and file the ones they choose.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
   count, verify result and `conflicts` count; call it to find your tasks again instead of remembering their names. To
   wait on several queued or running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120):

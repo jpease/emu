@@ -24,9 +24,12 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-const outboxUsage = `usage: emu outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
+const outboxUsage = `usage: emu outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
 
   repo         the git repository (default: the one containing the current directory)
+  --task NAME  the drafts the agent of the repo's task NAME wrote, in that task's own HOME (see emu task start),
+               instead of the repo's own; listing, --show and --file work as for the repo, and the commands it
+               prints carry --task NAME
   --json       list the drafts as a JSON array, one object per route (see below)
   --show NAME  print one draft as it would be sent, with the tracker's visibility and the secret scan's result
   --file       send the ready drafts to the repo's issues_repo with the host's gh, asking for each
@@ -40,9 +43,10 @@ const outboxUsage = `usage: emu outbox [--json | --show NAME | --file [--yes (--
                terminal, whatever policy.toml says). Every draft is scanned with gitleaks before it is offered; a
                finding refuses the draft, naming the rule and line, never the value
 
---json prints [{"repo", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels",
+--json prints [{"repo", "task", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels",
 "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason",
-"untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}]. allowed_actions is file (emu outbox --file REPO)
+"untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}]. task is "" for the repo's own outbox.
+allowed_actions is file (emu outbox --file [--task NAME] REPO)
 while a draft is ready, never an override. secret_scan is clean, flagged, failed or skipped, the scan --file runs. untrusted is
 always true: the file name, title, labels and body were written by the session's agent.
 
@@ -81,6 +85,7 @@ finished session's, and a session that ended without its export is recovered by 
 
 type outboxCommand struct {
 	repo, show      string
+	task            *repo.TaskName // --task: the task whose HOME holds the drafts; nil for the repo's own
 	file, yes, json bool
 	sums            map[string]string // --sum NAME=SHA256
 	digest          string            // --reviewed
@@ -91,11 +96,20 @@ func (o outboxCommand) reviewed() reviewedSet { return reviewedSet{sums: o.sums,
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// setValue records the value of --show, --sum (NAME=SHA256, repeatable) or --reviewed.
+// setValue records the value of --show, --task, --sum (NAME=SHA256, repeatable) or --reviewed.
 func (o *outboxCommand) setValue(flag, v string) error {
 	switch flag {
 	case "--show":
 		o.show = v
+	case "--task":
+		if o.task != nil {
+			return sys.UsageError{Msg: "--task given twice"}
+		}
+		n, err := repo.ParseTaskName(v)
+		if err != nil {
+			return sys.UsageError{Msg: err.Error()}
+		}
+		o.task = &n
 	case "--accept-secret":
 		if ghctx.CheckName(v) != nil {
 			return sys.UsageError{Msg: "--accept-secret takes a draft file name, as emu outbox prints it"}
@@ -134,7 +148,7 @@ func parseOutboxCommand(args []string) (Command, error) {
 	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--show" || a == "--sum" || a == "--reviewed" || a == "--accept-secret":
+		case a == "--show" || a == "--task" || a == "--sum" || a == "--reviewed" || a == "--accept-secret":
 			v, err := val(&i, a)
 			if err == nil {
 				err = o.setValue(a, v)
@@ -178,10 +192,12 @@ func (o outboxCommand) check(pos []string) error {
 	return nil
 }
 
-// outbox is one repo's drafts as read from its HOME volume, with the host's filed record.
+// outbox is one workspace's drafts, the repo's own or one of its tasks', as read from its HOME, with the host's filed
+// record.
 type outbox struct {
 	root    repo.Path
-	target  ghctx.Repo // the repo's issues_repo; zero when unset
+	task    *repo.TaskName // the task whose HOME holds the drafts; nil for the repo's own
+	target  ghctx.Repo     // the repo's issues_repo; zero when unset
 	drafts  []ghctx.Draft
 	refused []ghctx.Refused
 	skipped int
@@ -211,7 +227,7 @@ type outbox struct {
 }
 
 func (o outboxCommand) Exec(c *config.Config) error {
-	obs, err := loadOutboxes(c, cmp.Or(o.repo, "."))
+	obs, err := loadOutboxes(c, cmp.Or(o.repo, "."), o.task)
 	if err != nil {
 		return err
 	}
@@ -270,12 +286,47 @@ func routeName(d driver.Driver) string {
 	return "docker"
 }
 
-func loadOutboxes(c *config.Config, arg string) ([]outbox, error) {
-	root, err := repo.ResolveRepo(context.Background(), arg)
+// homeReader reaches the HOME of a workspace, the repo's own or a task's: the backends that hold it (emu.HomeRoutes)
+// and the raw outbox of one (emu.ReadOutbox), as emu task result counts a task's drafts (emu.TaskDrafts). hostHome is
+// the host's; a test supplies its own.
+type homeReader struct {
+	routes func(ctx context.Context, root repo.Path, slug repo.Slug) ([]driver.Driver, error)
+	read   func(ctx context.Context, d driver.Driver, slug repo.Slug) ([]byte, int, error)
+}
+
+func hostHome(c *config.Config) homeReader {
+	return homeReader{
+		routes: func(ctx context.Context, root repo.Path, slug repo.Slug) ([]driver.Driver, error) {
+			return emu.HomeRoutes(ctx, emu.Drivers(c), root, slug)
+		},
+		read: func(ctx context.Context, d driver.Driver, slug repo.Slug) ([]byte, int, error) {
+			return emu.ReadOutbox(ctx, c, d, slug)
+		},
+	}
+}
+
+// loadOutboxes reads the outbox of the repo at arg, or with task that of its task (D-310), from every route that
+// holds the workspace.
+func loadOutboxes(c *config.Config, arg string, task *repo.TaskName) ([]outbox, error) {
+	return hostHome(c).load(c, arg, task)
+}
+
+// load is loadOutboxes through h. A task's drafts are read from its own workspace's HOME, with its own filed record,
+// lock and quarantine mark; the issues_repo and unattended_overrides are those of the repo it belongs to.
+func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]outbox, error) {
+	ctx := context.Background()
+	root, err := repo.ResolveRepo(ctx, arg)
 	if err != nil {
 		return nil, err
 	}
-	slug, err := repo.SlugOf(root)
+	var slug repo.Slug
+	if task == nil {
+		slug, err = repo.SlugOf(root)
+	} else {
+		var t workspace.Task
+		t, root, err = emu.FindTask(c, root, *task)
+		slug = t.Slug
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -283,18 +334,17 @@ func loadOutboxes(c *config.Config, arg string) ([]outbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
-	routes, err := emu.HomeRoutes(ctx, emu.Drivers(c), root, slug)
+	routes, err := h.routes(ctx, root, slug)
 	if err != nil {
 		return nil, err
 	}
 	var obs []outbox
 	for _, d := range routes {
-		raw, skipped, err := emu.ReadOutbox(ctx, c, d, slug)
+		raw, skipped, err := h.read(ctx, d, slug)
 		if err != nil {
 			return nil, err
 		}
-		ob := outbox{root: root, target: p.Repo(root.String()).IssuesRepo, skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
+		ob := outbox{root: root, task: task, target: p.Repo(root.String()).IssuesRepo, skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
 			quarantined: workspace.RefuseQuarantined(c, slug),
 			unattended:  p.Unattended(root.String(), policy.OverrideOutbox), host: p.GHHost,
 			note: func(filed []workspace.FiledDraft, err error) {
@@ -325,6 +375,23 @@ func loadOutboxes(c *config.Config, arg string) ([]outbox, error) {
 	return obs, nil
 }
 
+// owner names whose drafts these are: the repo, or its task.
+func (ob outbox) owner() string {
+	if ob.task == nil {
+		return ob.root.String()
+	}
+	return "task " + ob.task.String() + " of " + ob.root.String()
+}
+
+// command is the emu outbox command line with args for this outbox: --task NAME for a task's, then the repo.
+func (ob outbox) command(name string, args ...string) sys.Action {
+	words := append([]string{"emu", "outbox"}, args...)
+	if ob.task != nil {
+		words = append(words, "--task", ob.task.String())
+	}
+	return sys.NewAction(name, append(words, ob.root.String())...)
+}
+
 // targetName is the issues_repo for display.
 func (ob outbox) targetName() string {
 	if ob.target.IsZero() {
@@ -338,7 +405,7 @@ func (ob outbox) list(w io.Writer) {
 	if ob.route != "" {
 		via = ", " + ob.route + " route"
 	}
-	_, _ = fmt.Fprintf(w, "# outbox of %s (%s%s), issues_repo %s\n", ob.root, ob.dir, via, ob.targetName())
+	_, _ = fmt.Fprintf(w, "# outbox of %s (%s%s), issues_repo %s\n", ob.owner(), ob.dir, via, ob.targetName())
 	if len(ob.drafts)+len(ob.refused) == 0 {
 		_, _ = fmt.Fprintln(w, "no drafts")
 	}
@@ -430,10 +497,10 @@ func scanLine(s draftScan) string {
 func (ob outbox) review() string {
 	for _, d := range ob.drafts {
 		if ob.filed[d.Sum] == "" {
-			return "emu outbox --show " + sys.ShellQuote(d.File) + " " + sys.ShellQuote(ob.root.String())
+			return ob.command("", "--show", d.File).Command
 		}
 	}
-	return "emu outbox " + sys.ShellQuote(ob.root.String())
+	return ob.command("").Command
 }
 
 // reviewedSet is what the owner read before --file --yes: sums are NAME to SHA-256 pairs (--sum), digest is the
@@ -498,7 +565,7 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 		return err
 	}
 	if len(ob.live) > 0 {
-		fmt.Fprintf(os.Stderr, "note: a session of %s is running; it may add or change drafts after this listing\n", ob.root)
+		fmt.Fprintf(os.Stderr, "note: a session of %s is running; it may add or change drafts after this listing\n", ob.owner())
 	}
 	if con.CanAsk() {
 		// One reader for every question, so a buffered answer is never lost between them.
@@ -567,7 +634,7 @@ func (ob outbox) heldError(out []ghctx.Outcome) error {
 	if held == 0 {
 		return nil
 	}
-	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have created the issue (check %s's issue list, then run emu outbox --file at a terminal to answer)", held, ob.targetName())
+	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have created the issue (check %s's issue list, then run %s at a terminal to answer)", held, ob.targetName(), ob.command("", "--file").Command)
 }
 
 // confirmFiling asks for the owner's go-ahead: --yes needs the unattended override and reviewed drafts, otherwise the

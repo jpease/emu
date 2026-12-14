@@ -421,6 +421,10 @@ Built (D-141): the path is `~/emu-handoff.md` and the limit 16 KiB. The containe
 helper with the HOME volume read-only; the macOS VM route reads it from `home.tar`. Both read it the way they read the
 outbox.
 
+Built (D-310): the drafts the count covers are read, shown and filed from the host with `emu outbox --task NAME REPO`,
+from the task workspace's HOME as the count reads them. While the count is above 0, `allowed_actions` ends with that
+command as the owner's step; no draft's name or text reaches it (R5).
+
 ### 5.4 send
 
 Implemented by #271, on the mechanism the per-tool spike recommends (#262, section 13).

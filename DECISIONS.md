@@ -41,10 +41,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-310
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -6520,3 +6520,36 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     treating those paths as CI configuration: a new YAML dependency or an in-house parser, for part of A2.
   - Refusing a change to any file a workflow runs: every test and build file is one, so nearly every push would
     refuse.
+
+### `emu outbox --task NAME` reads, shows and files a task's drafts, and `task_result` names it (#84) {#D-310}
+
+- **Decision (implementer):** `emu outbox` takes `--task NAME`. It reads the drafts from the HOME of the task's own
+  workspace (`workspace.Task.Slug`), through the same backends and readers `emu task result` counts them with
+  (`emu.HomeRoutes`, `emu.ReadOutbox`, as `emu.TaskDrafts`). `NAME` resolves as `emu import --task` resolves it,
+  including from a linked worktree (D-240), and the task's record must still match its repo.
+  - Listing, `--json`, `--show` and `--file` (with `--yes`, `--sum`, `--reviewed` and `--accept-secret`) behave as for
+    a repo's outbox: the same secret scan, visibility fetch, confirmation, override gate and filed-once record.
+  - The tracker is the repo's `issues_repo`, and `--file --yes` without a terminal needs the repo's
+    `unattended_overrides` to name `outbox`: a task is the repo's work and has no policy table of its own.
+  - The filed record, its lock and the quarantine mark are the task workspace's (`$EMU_STATE/outbox/<task slug>.json`,
+    which `emu rm` of the task already deletes). The session record's `outbox` event carries the task slug, so
+    `emu log` shows it as the task's.
+  - Every command the outbox prints (the review step of a refusal, the held-draft error, `--json`'s `file` action)
+    carries `--task NAME`; the listing's header names the task; `--json` has `"task"` (`""` for the repo's own).
+  - `emu task result` (and `task_result`) appends `outbox`, `emu outbox --task NAME REPO`, marked `"owner_step": true`,
+    to `allowed_actions` while `outbox_drafts` is above 0. No tool of the host agent's surface runs `emu outbox`, so it
+    is the owner's step under D-177's definition.
+- **Reason:** dogfooding #38 found that `emu task result` reported drafts nobody could reach: `emu outbox` read only
+  the repo's own HOME, which a repo driven only by tasks never has, and which holds another session's drafts when it
+  does. Reusing the readers the count already uses keeps the count and the listing from disagreeing.
+- **Consequence:**
+  - R5 (docs/design-host-tasks.md) holds: the draft count decides only whether one fixed command, built from the task's
+    name and the repo, is listed, as `emu outbox --json` lists `file` only while a draft is ready. No draft's name or
+    text reaches an action.
+  - The count includes filed and refused drafts, so the step stays listed after filing; the listing then shows each as
+    `filed` or `refused`.
+  - Byte-identical drafts in the repo's and a task's outbox are recorded separately, so each can be filed once.
+  - The container route's missing-HOME error now says "for this workspace" instead of "for this repo".
+- **Rejected:** a separate `emu task outbox` verb (a second front for one outbox and its gates); reading a task's
+  drafts into the repo's own outbox listing (a repo with several tasks would mix drafts from sessions the owner reviews
+  apart); filing with a task-level `issues_repo` (no such policy scope exists).
