@@ -347,6 +347,11 @@ branch could name any secret or drop the owner's `branches-ignore`. It does not 
 the branch's code (3.3 item 1), which only the owner's GitHub settings limit (3.5). The refusal names the local
 landing, where the owner reads the workflow change before pushing it.
 
+A local action outside `.github/actions` (`uses: ./tools/action`, a root `action.yml`) or a script a workflow
+`run:`s is A2, not A2w: it is a step of a job the base's workflow defines, and gets what that job has, as a changed
+test does. emu does not parse the workflows to find them (#76, D-290); the owner lists those to read before a push in
+`ci_paths`.
+
 When allowed, the window shows the list first, under emu-confirm's own title "Runs in CI with the repository's
 secrets when pushed".
 
