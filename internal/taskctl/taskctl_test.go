@@ -1243,24 +1243,3 @@ func TestTaskListWaitEndsAtItsLimit(t *testing.T) {
 		t.Errorf("a wait on a task that is not running = %v after %v; want it at once", doc, time.Since(start))
 	}
 }
-
-func TestParseNames(t *testing.T) {
-	for raw, want := range map[string][]string{"a": {"a"}, "b,a": {"b", "a"}, " a ,\tb\n a": {"a", "b"}} {
-		got, err := parseNames(map[string]string{"names": raw})
-		var s []string
-		for _, n := range got {
-			s = append(s, n.String())
-		}
-		if err != nil || !slices.Equal(s, want) {
-			t.Errorf("parseNames(%q) = %v, %v; want %v", raw, s, err, want)
-		}
-	}
-	if got, err := parseNames(map[string]string{}); got != nil || err != nil {
-		t.Errorf("no names = %v, %v; want nil for every task", got, err)
-	}
-	for _, raw := range []string{"", " ,, ", "A", "a;b", "../a", "a/b"} {
-		if _, err := parseNames(map[string]string{"names": raw}); err == nil {
-			t.Errorf("parseNames(%q) accepted", raw)
-		}
-	}
-}

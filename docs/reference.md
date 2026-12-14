@@ -132,6 +132,8 @@ Every emu command exits with one of these (`emu run` and `emu task` also pass on
 | 0 | It did what was asked, including a result that is only information. |
 | 1 | A refusal, a failure, a blocked import, a declined confirmation, or a `verify` result that flags the commit. |
 | 2 | A usage error. The usage goes to stderr and nothing runs. |
+| 3 | `emu task ls --wait` only: the wait ran out with every watched task still queued or running. |
+| 4 | `emu task ls --wait` only: none of the selected tasks was queued or running, so there was nothing to wait for. |
 | the tool's status | `emu run` stopped by `--idle-timeout` or `--timeout`. No fixed value. |
 
 Notes on the table:
@@ -141,6 +143,8 @@ Notes on the table:
   unreadable file, a required `doctor` check missing, or a workspace `gc` could not remove. A `verify` result flags
   the commit when its command failed, timed out or could not start.
 - **2:** an unknown command or option, a missing or extra operand, or a value that does not parse.
+- **3 and 4** print the list as 0 does; see **Waiting on tasks from a shell** under
+  [Delegated tasks](#delegated-tasks) (D-260).
 - **The tool's status** is the status of what emu stopped: the docker client's on the container route (the
   container's exit code), ssh's on the macOS VM route.
 
@@ -445,11 +449,12 @@ emu schedule rm deps
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168, D-190, D-192, D-193 and D-231 in [DECISIONS.md](../DECISIONS.md).
+D-127, D-135 to D-152, D-168, D-190, D-192, D-193, D-231 and D-260 in [DECISIONS.md](../DECISIONS.md).
 
 ```sh
 emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/src/app
 emu task ls --json ~/src/app
+emu task ls --wait 30m --names fix-login,add-docs ~/src/app
 emu task conflicts ~/src/app
 emu task status fix-login --json ~/src/app
 emu task result fix-login --json ~/src/app
@@ -602,7 +607,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     as `ended` (`detail`: `no answer came within the waiting cap of 1h0m0s; the workspace is kept`) once it has
     waited longer than 1 hour, well under a session's 8 h default deadline. `send` then refuses, and
     `emu import --task NAME REPO` brings the work back. The cap is a constant of emu, not a policy key.
-- **ls:** `emu task ls [--json] [--state STATE] [repo]` lists every task of the repo, by name, from the records under
+- **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]` lists every task of the repo, by name, from the records under
   `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
   `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "verify", "conflicts", "notes"}`.
@@ -619,9 +624,37 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     The top-level `notes` holds the check's notes that concern every task (a detached HEAD, another task's
     unreadable branches); an entry's `notes` holds those about its own branches.
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
+  - `--names NAMES` keeps the tasks named, separated by commas or spaces; it may be given more than once. A name the
+    repo lacks refuses the command (exit 1) before it prints anything.
+  - `--wait DUR` waits first; see **Waiting on tasks from a shell** below.
   - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with
     unchanged branches has `, N unchanged` on its line, and one with conflicts `, N conflicts`.
+- **Waiting on tasks from a shell:** `--wait DUR` (`90m`, `8h`, `30s` or a number of seconds, more than 0) makes
+  `emu task ls` the wait `task_list` carries on the control surface (#53, D-260), for an orchestrator with a shell.
+  - It blocks until one of the tasks `--names` selects (every task of the repo without it) that was `queued` or
+    `running` when the command began is neither, or `DUR` is up. `--state` filters only what is listed, not what is
+    watched. A record removed during the wait counts as finished.
+  - It then prints the list as `emu task ls` does. `--json` adds `finished`, the names of the tasks that finished
+    (task_list's object); without `--json` a last line says `finished: NAME, ...`, `the wait ran out after DUR: no task
+    finished` or `nothing to wait for: no selected task is queued or running`.
+  - The exit status says which: 0 when a task finished, 3 when the wait ran out, 4 at once when no selected task was
+    queued or running. A refusal is still 1 and a usage error 2.
+  - There is no cap beyond `DUR`: the command holds no connection and no slot, only its own process. emu reads the
+    repo's task records every 250 ms while it waits and the branches once, for the answer.
+  - A loop that blocks on several tasks without polling, until none of them is left queued or running:
+
+    ```sh
+    while :; do
+      emu task ls --json --wait 1h --names fix-login,add-docs ~/src/app >list.json
+      case $? in
+        0) jq -r '.finished[]' list.json ;; # act on the tasks that finished
+        3) ;;                               # the wait ran out: wait again
+        *) break ;;                         # 4: nothing left to wait for; 1 or 2: an error
+      esac
+    done
+    ```
+
 - **Unchanged branches:** a task's import brings back every branch of its workspace, so the branch the task started
   from comes back too, and so does the trunk when the session made a branch of it, though the task wrote nothing on
   them (#70, D-220). The first session records the commits its workspace is seeded with in the task's record: `seed`,
@@ -804,7 +837,7 @@ emu host serve ~/src/app
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
-    tasks**).
+    tasks**); it is the object `emu task ls --json --wait` prints.
   - The conflict check (`emu task conflicts`, D-193) reaches the surface as `task_result`'s `conflicts` and
     `task_list`'s per-task `conflicts` count; it has no tool of its own.
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
@@ -830,6 +863,7 @@ emu host serve ~/src/app
     counts as finished and is left out of `tasks`, with or without `names`.
   - While waiting, the server reads the repo's task records every 250 ms; the branches are read once, for the
     answer (D-190).
+  - `emu task ls --wait` is the same wait from a shell, without the 120 s cap (D-260).
 - **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task,
   not already landed and not still at a commit the task was seeded with (D-220), and records the request. It prints
   `land requested: task NAME branch B at COMMIT; the owner lands it with: emu land --task NAME --branch B REPO` on

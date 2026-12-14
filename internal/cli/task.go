@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
@@ -17,21 +18,26 @@ const (
 Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
 `
-	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [repo]
+	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]
 
 List every task of the repo, by name: its state (queued, running, waiting, ended, imported or refused), when it
 started and, while it runs, when its session's deadline ends it, how many branches were imported from its workspace
 and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise), and,
 once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches.
 
-  --json         print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
-                 (null unless running), branches (a count; null when unreadable), verify (null with no branch),
-                 conflicts (a count; null while queued or running, or when unreadable), notes}], untrusted and
-                 notes. detail is the session's text (an import refusal can quote paths it wrote); the object is
-                 marked "untrusted": true. Without --json, the details are printed between BEGIN and END lines when
-                 stdout is not a terminal.
-  --state STATE  list only the tasks in STATE: queued, running, waiting, ended, imported or refused
-  repo           the git repository (default: the one containing the current directory)
+  --json          print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
+                  (null unless running), branches (a count; null when unreadable), verify (null with no branch),
+                  conflicts (a count; null while queued or running, or when unreadable), notes}], untrusted and
+                  notes; with --wait also finished (the names of the tasks that finished). detail is the session's
+                  text (an import refusal can quote paths it wrote); the object is marked "untrusted": true. Without
+                  --json, the details are printed between BEGIN and END lines when stdout is not a terminal.
+  --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused
+  --names NAMES   list only these tasks: names separated by commas or spaces, each one the repo must have
+  --wait DUR      first wait, up to DUR (90m, 8h, 30s or seconds), until one of the listed tasks (every task without
+                  --names, whatever --state) that was queued or running is neither, then list them and the ones that
+                  finished. Exits 0 when one finished, 3 when the wait ran out first, 4 at once when none was queued
+                  or running (nothing to wait for).
+  repo            the git repository (default: the one containing the current directory)
 `
 	taskConflictsUsage = `usage: emu task conflicts [--json] [repo]
 
@@ -254,7 +260,8 @@ func parseTaskSend(args []string) (Command, error) {
 	return taskSendCommand(o), nil
 }
 
-// parseTaskLs parses `emu task ls [--json] [--state STATE] [repo]`, options in any position.
+// parseTaskLs parses `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]`, options in any
+// position. --names may be given more than once; the names add up, each kept once.
 func parseTaskLs(args []string) (Command, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
 	o := task.ListOptions{JSON: asJSON}
@@ -264,16 +271,14 @@ func parseTaskLs(args []string) (Command, error) {
 		switch {
 		case sys.IsHelp(a):
 			return nil, sys.UsageError{Help: true}
-		case a == "--state":
+		case a == "--state" || a == "--names" || a == "--wait":
 			if i+1 >= len(rest) {
-				return nil, sys.UsageError{Msg: "--state needs a value"}
+				return nil, sys.UsageError{Msg: a + " needs a value"}
 			}
 			i++
-			st, err := task.ParseState(rest[i])
-			if err != nil || st == "" {
-				return nil, sys.UsageError{Msg: "--state takes queued, running, waiting, ended, imported or refused"}
+			if err := setTaskLsOption(&o, a, rest[i]); err != nil {
+				return nil, err
 			}
-			o.State = st
 		case strings.HasPrefix(a, "-"):
 			return nil, sys.UsageError{Msg: "unknown option: " + a}
 		default:
@@ -288,6 +293,35 @@ func parseTaskLs(args []string) (Command, error) {
 		o.RepoArg = pos[0]
 	}
 	return taskLsCommand(o), nil
+}
+
+// setTaskLsOption sets option opt of emu task ls to v, refusing a value that does not parse as a usage error.
+func setTaskLsOption(o *task.ListOptions, opt, v string) error {
+	switch opt {
+	case "--state":
+		st, err := task.ParseState(v)
+		if err != nil || st == "" {
+			return sys.UsageError{Msg: "--state takes queued, running, waiting, ended, imported or refused"}
+		}
+		o.State = st
+	case "--names":
+		names, err := task.ParseNames(v)
+		if err != nil {
+			return sys.UsageError{Msg: "--names: " + err.Error()}
+		}
+		for _, n := range names {
+			if !slices.Contains(o.Names, n) {
+				o.Names = append(o.Names, n)
+			}
+		}
+	case "--wait":
+		d, err := sys.ParseTimeout(v)
+		if err != nil {
+			return sys.UsageError{Msg: "--wait: " + err.Error()}
+		}
+		o.Wait = d
+	}
+	return nil
 }
 
 // parseTaskConflicts parses `emu task conflicts [--json] [repo]`.

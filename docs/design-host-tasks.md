@@ -539,6 +539,8 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
   returns when one of the selected tasks that was running at the call stops running, or at the 120 s cap of
   `task_status`'s wait (D-168), and `finished` names which. A restarted host agent finds its tasks with it instead of
   remembering every name.
+  `emu task ls --wait DUR [--names NAMES]` is the same wait for an orchestrator with a shell (#53, D-260), with no cap
+  but `DUR` and an exit status that says whether a task finished.
 - Every call is a `call` line of the session record with surface `control`, refused calls and unknown tools included.
   These lines sit beside the action lines the verbs write (section 7).
 

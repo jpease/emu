@@ -43,8 +43,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250, D-260
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -5869,6 +5869,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   top-level `notes` for the conflict check's notes that concern every task.
 - **Amended (#70):** `branches` counts only the branches that hold the task's work, and `unchanged` those still at a
   commit the task was seeded with, which `verify` leaves out too (D-220).
+- **Amended (#53):** `emu task ls` takes the wait too, as `--wait DUR` with `--names`, uncapped and with an exit status
+  that says whether a task finished (D-260). The consequence that it takes no wait no longer holds: a shell can loop,
+  but only by polling.
 
 ### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
 
@@ -6271,3 +6274,33 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     slug and one removal.
   - A one-step archive (`emu rm --archive DIR`) that saves the old workspace's commits before removing it: an export
     path to a host directory on both routes, larger than this fix; left for a separate issue.
+
+### `emu task ls --wait` is `task_list`'s wait for a shell, and its exit status says whether a task finished (#53) {#D-260}
+
+- **Decision:** `emu task ls` takes `--wait DUR` and `--names NAMES`, the CLI form of `task_list`'s `wait_seconds` and
+  `names` (D-190, D-192). One wait serves both: `task.Host.ListWait`, which `task_list` now calls too.
+  - `--names` selects tasks by name, separated by commas or spaces, and may repeat; a name the repo lacks when the
+    command begins refuses it. Without `--wait` it only selects.
+  - `--wait DUR` takes what `emu run --timeout` takes (`90m`, `8h`, `30s`, seconds; more than 0). It watches the
+    selected tasks that were `queued` or `running` at the start, whatever `--state` lists, and returns when one is
+    neither or `DUR` is up, polling the records every 250 ms as the surface does. A removed record counts as
+    finished.
+  - It prints the list as `emu task ls` does: `--json` prints `task_list`'s object, with `finished`; text ends in one
+    line saying which tasks finished or why none did. Without `--wait`, `emu task ls --json` has no `finished`.
+  - Exit status: 0 when a task finished, 3 when the wait ran out, 4 at once when no selected task was queued or
+    running. Refusals stay 1 and usage errors 2.
+  - No cap beyond `DUR`.
+- **Reason:** a host orchestrator that is a shell, not an MCP client, had to poll `emu task status --json` per task in
+  a sleep loop. The 120 s cap protects the control surface's one connection (D-168); a CLI wait holds only its own
+  process, which the caller can kill.
+- **Consequence:**
+  - A shell blocks on N tasks with one command per finished task: exit 0 means act on `finished` and call again, 3
+    means call again, 4 means nothing is left to wait for. 4 differs from 3 so that such a loop ends instead of
+    spinning once every task has finished.
+  - The exit table in the reference gains 3 and 4, for this command only.
+  - emu still orchestrates nothing (design section 10.4).
+- **Rejected:** `emu task wait NAME... [--timeout D]` (a second command for what `task ls` and `task_list` already
+  answer, as D-190 turned down a `task_wait` tool); exit 1 when no task finished (a shell could not tell a wait that
+  ran out from a refusal); one status for a wait that ran out and one with nothing to wait on (a loop that calls again
+  on it would spin); keeping the 120 s cap on the CLI (nothing shared to protect, and a cap forces the loop the issue
+  removes); Go's `time.ParseDuration` syntax (emu's other duration options take `90m`, `8h`, seconds).

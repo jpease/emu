@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
@@ -38,9 +37,6 @@ type tool struct {
 // maxWait caps wait_seconds: a longer wait is cut to it, so a call never ties the connection up for long and a host
 // agent that wants more calls again.
 const maxWait = 120 * time.Second
-
-// waitPoll is how often a waiting call reads the task's record again; a state change shows within one poll.
-var waitPoll = 250 * time.Millisecond
 
 var waitArg = argSpec{"wait_seconds", "wait up to this many seconds (a whole number, at most 120; default 0, no wait) and return as soon " +
 	"as the task is no longer queued or running: when it is waiting, ended, imported or refused, or the wait is up, whichever comes first", false}
@@ -323,7 +319,7 @@ func (s *Server) showWaiting(f func(task.Host, task.ShowOptions) error, name rep
 		if !task.Active(task.StateAt(t, time.Now())) || left <= 0 {
 			return s.show(f, name)
 		}
-		time.Sleep(min(waitPoll, left))
+		time.Sleep(min(task.WaitPoll, left))
 	}
 }
 
@@ -399,116 +395,29 @@ func (s *Server) result(a map[string]string, rec *callRecord) (any, error) {
 	return s.showWaiting(task.Result, name, a)
 }
 
-// listDoc is task_list's answer: emu task ls --json's object, and the tasks the wait saw finish.
-type listDoc struct {
-	task.ListDoc
-	// Finished names each selected task that was queued or running when the call began and is neither now, by name;
-	// empty without a wait, when none was queued or running, and when the wait ran out.
-	Finished []string `json:"finished"`
-}
-
 // list is task_list: the bound repo's tasks that names selects (all without it), in state when one is given, after
-// waiting up to wait_seconds for one of them that was queued or running at the call to finish (task.Active). The wait
-// watches every selected task whatever state filters, so a task that finished is named in finished even when the
-// filter leaves it out of the list. Each look reads the repo's task records again; their branches are read once, for
-// the answer. Every name must exist when the call begins; a record removed during the wait counts as finished
-// (finished).
+// waiting up to wait_seconds for one of them that was queued or running at the call to finish (task.Host.ListWait,
+// which emu task ls --wait shares).
 func (s *Server) list(a map[string]string, _ *callRecord) (any, error) {
 	state, err := task.ParseState(a["state"])
 	if err != nil {
 		return nil, err
 	}
-	names, err := parseNames(a)
-	if err != nil {
-		return nil, err
+	var names []repo.TaskName
+	if raw, ok := a["names"]; ok {
+		if names, err = task.ParseNames(raw); err != nil {
+			return nil, err
+		}
 	}
 	wait, err := parseWait(a)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(wait)
-	var watched []repo.TaskName
-	for first := true; ; first = false {
-		now := time.Now()
-		ts, err := s.selected(names, first)
-		if err != nil {
-			return nil, err
-		}
-		if first {
-			watched = active(ts, now)
-		}
-		done := finished(ts, watched, now)
-		left := time.Until(deadline)
-		if len(done) > 0 || len(watched) == 0 || left <= 0 {
-			return listDoc{ListDoc: s.host.Listing(s.root, s.parent, ts, state, now), Finished: done}, nil
-		}
-		time.Sleep(min(waitPoll, left))
+	d, _, err := s.host.ListWait(s.root, s.parent, names, state, wait)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// parseNames reads names: nil when absent (every task), else the task names it lists, separated by commas or white
-// space, each once. A list with no name, or a word that is no task name, is refused.
-func parseNames(a map[string]string) ([]repo.TaskName, error) {
-	raw, ok := a["names"]
-	if !ok {
-		return nil, nil
-	}
-	words := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
-	if len(words) == 0 {
-		return nil, sys.RefuseNoTry("names lists no task: give task names separated by commas or spaces, or leave names out for every task")
-	}
-	var out []repo.TaskName
-	for _, w := range words {
-		n, err := repo.ParseTaskName(w)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	return out, nil
-}
-
-// selected is the bound repo's tasks, by name: every one for nil names, else those names lists. With strict, each
-// listed name must be one the repo has; without it (a later look of a wait) a name whose record was removed since is
-// left out, so finished reports it instead of the call failing.
-func (s *Server) selected(names []repo.TaskName, strict bool) ([]workspace.Task, error) {
-	ts := workspace.TasksOf(s.c, s.parent)
-	if names == nil {
-		return ts, nil
-	}
-	for _, n := range names {
-		if strict && !slices.ContainsFunc(ts, func(t workspace.Task) bool { return t.Name == n }) {
-			return nil, sys.RefuseNoTry(fmt.Sprintf("%s has no task %s", s.root, n))
-		}
-	}
-	return slices.DeleteFunc(ts, func(t workspace.Task) bool { return !slices.Contains(names, t.Name) }), nil
-}
-
-// active is the names of the tasks of ts that are queued or running at now, as a reader takes them.
-func active(ts []workspace.Task, now time.Time) []repo.TaskName {
-	var out []repo.TaskName
-	for _, t := range ts {
-		if task.Active(task.StateAt(t, now)) {
-			out = append(out, t.Name)
-		}
-	}
-	return out
-}
-
-// finished is the names of watched whose task in ts is no longer queued or running at now; a task that is gone from ts
-// (its record was removed during the wait, whether or not names listed it) counts as finished too, so a wait never
-// outlasts what it watches.
-func finished(ts []workspace.Task, watched []repo.TaskName, now time.Time) []string {
-	out := []string{}
-	for _, n := range watched {
-		i := slices.IndexFunc(ts, func(t workspace.Task) bool { return t.Name == n })
-		if i < 0 || !task.Active(task.StateAt(ts[i], now)) {
-			out = append(out, n.String())
-		}
-	}
-	return out
+	return d, nil
 }
 
 func (s *Server) send(a map[string]string, rec *callRecord) (any, error) {
