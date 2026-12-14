@@ -287,6 +287,14 @@ func LandedCachePath(c *config.Config, s repo.Slug) string {
 	return filepath.Join(c.StateDir, "landed", s.String()+".json")
 }
 
+// ConflictsCachePath is the host's cache of the conflict check of the branches of slug's tasks (D-193).
+func ConflictsCachePath(c *config.Config, s repo.Slug) string {
+	if c.StateDir == "" {
+		return "" // a bare config keeps no cache rather than one under the working directory
+	}
+	return filepath.Join(c.StateDir, "conflicts", s.String()+".json")
+}
+
 // AnalysisCachePath is the host's cache of the review analysis of slug's imported branch tips.
 func AnalysisCachePath(c *config.Config, s repo.Slug) string {
 	if c.StateDir == "" {
@@ -304,13 +312,13 @@ func HomeManifestPath(c *config.Config, s repo.Slug) string {
 // DropRecords deletes what the host keeps for a repo whose last workspace is gone: the last-use record, the
 // outbox's filed record (drafts lived in the HOME that went with the workspace, so the record guards nothing and
 // could refuse a new, identical draft), the reviewed-commit record, the HOME manifest, the review analysis cache and
-// the landed cache (derived data: the next review makes them again), and the MCP queue and filed record (as for drafts). The verify
+// the landed and conflict caches (derived data: the next review or check makes them again), and the MCP queue and filed record (as for drafts). The verify
 // record and the MCP audit log stay: the one describes refs/agent/<slug>/* that survive rm, the other is kept for its
 // retention. For a task workspace it deletes the task's record too, which frees
 // the name, and keeps the reviewed-commit record while a commit in it is not landed (D-131): the task's refs survive,
 // and the review is what a landing of them shows. A missing file is fine; any other failure warns.
 func DropRecords(c *config.Config, s repo.Slug) {
-	drop := []string{recordPath(c, s), OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s)}
+	drop := []string{recordPath(c, s), OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s)}
 	t, isTask := TaskOf(c, s)
 	if !isTask || reviewedLanded(c, t) {
 		drop = append(drop, ReviewedRecordPath(c, s))

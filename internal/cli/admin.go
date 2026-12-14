@@ -86,7 +86,9 @@ Delegated tasks (a host agent's sessions; see emu task start --help and docs/des
   task start NAME --prompt TEXT [--base BRANCH] [repo]   start task NAME detached in a workspace of its own on the repo's
                    policy tool and caps and --net llm (task_net in policy.toml may give dev); returns at once with its
                    state; a clean end imports to refs/agent/<task workspace>/*; refused when the machine cap is full
-  task ls [--json] [--state STATE] [repo]   every task of the repo: state, start, deadline, branch count and verify result
+  task ls [--json] [--state STATE] [repo]   every task of the repo: state, start, deadline, branch count, verify result and conflicts
+  task conflicts [--json] [repo]      which finished tasks' branches conflict with the checked-out branch or each other, and on
+                   which paths (git merge-tree as emu land works a merge out; writes no ref or work tree)
   task status [--json] NAME [repo]    where the task stands: state, exit status, each imported branch's state and the next steps
   task result [--json] NAME [repo]    what the task produced: branches, commits, import report flags, verify state, outbox drafts and the
                    agent's handoff note (session text: marked untrusted, fenced when stdout is not a terminal)

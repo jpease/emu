@@ -539,6 +539,10 @@ func TestRunnerImportsOrPauses(t *testing.T) {
 			if s.Exit == nil || *s.Exit != tc.rc {
 				t.Errorf("recorded exit status %v, want %d", s.Exit, tc.rc)
 			}
+			// The first session records the commit its base branch seeds the workspace from (D-193).
+			if head, err := exec.Command("git", "-C", f.root, "rev-parse", "main").Output(); err != nil || f.task(t, "fix-login").Seed != strings.TrimSpace(string(head)) {
+				t.Errorf("recorded seed %q, want main's commit %s (%v)", f.task(t, "fix-login").Seed, head, err)
+			}
 			if tc.importErr != nil && (!strings.Contains(s.Detail, "blocked") || !strings.Contains(out.String(), "emu import --task fix-login")) {
 				t.Errorf("refusal not reported: %+v\n%s", s, out.String())
 			}

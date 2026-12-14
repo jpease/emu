@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -512,23 +511,19 @@ func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, 
 	if err != nil {
 		return "", err
 	}
-	out, err := landOutput(repo, drivers, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", cur, commit)
-	fields := strings.Split(string(out), "\x00")
-	var exit *exec.ExitError
-	switch {
-	case err == nil && repopkg.ObjectID.MatchString(fields[0]):
-		return fields[0], nil
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		var paths []string
-		for _, p := range fields[1:] {
-			if p != "" && len(paths) < 10 {
-				paths = append(paths, sys.SanitizeLine(p))
-			}
-		}
-		return "", sys.RefuseNoTry(fmt.Sprintf("%s (%s) conflicts with the checked-out branch of %s%s in %s; nothing landed",
-			sys.SanitizeLine(t.Branch), short12(commit), repo, after, strings.Join(paths, ", ")))
+	m, err := mergeTree(repo, drivers, cur, commit)
+	if err != nil {
+		return "", sys.Errorf("git merge-tree %s: %v", short12(commit), err)
 	}
-	return "", sys.Errorf("git merge-tree %s: %v", short12(commit), err)
+	if !m.conflicted {
+		return m.tree, nil
+	}
+	var paths []string
+	for _, p := range m.paths[:min(10, len(m.paths))] {
+		paths = append(paths, sys.SanitizeLine(p))
+	}
+	return "", sys.RefuseNoTry(fmt.Sprintf("%s (%s) conflicts with the checked-out branch of %s%s in %s; nothing landed",
+		sys.SanitizeLine(t.Branch), short12(commit), repo, after, strings.Join(paths, ", ")))
 }
 
 // landedPaths is every path whose content differs between cur and tree, and those of them cur does not have. cur may

@@ -288,6 +288,18 @@ The timing test is `TestBranchStatesLargeRepo` (`internal/importer/state_large_t
 `EMU_LARGE_REPO` names such a copy: `EMU_LARGE_REPO=<copy> go test ./internal/importer -run LargeRepo -v`. It writes
 refs under `refs/agent/` in that copy.
 
+Conflicts between task branches (#42, D-193). A batch of tasks gives branches that can conflict with each other or
+with host commits made after they started, and `emu land` finds that only when the owner lands. `emu task conflicts`
+finds it earlier, read-only: it merges each branch of a task that is neither queued nor running, and that the
+checked-out branch does not hold, against the checked-out branch and against each other such branch with `git
+merge-tree` (drivers off, as a landing's merge), and lists the conflicting pairs with their paths. A branch still at
+the commit its task was seeded from (recorded as the task's `seed` when its first session starts) is the base it
+started from, not its work, and is left out and listed. `emu task ls` and `task_list` count each task's
+conflicts, and `emu task result` and `task_result` list them, so a host agent can re-prompt or restart a worker
+before the owner sees anything. The answers are kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of
+commits, as the landed check's are. Reconciling a branch with new host commits in a session stays deferred (#277,
+section 14).
+
 ### 4.6 Where task state lives
 
 Task state lives under `$EMU_STATE/tasks/`, and only emu writes there. A session never does. What the session wrote
@@ -506,8 +518,8 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
 - `task_send` runs `emu task send` (#271, D-151). `task_review` does not mark a branch reviewed. `task_land_request`
   records the request and returns `emu land --task NAME --branch B REPO` for the owner; it lands nothing.
-- `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count and
-  verify result, optionally only some `names` or one `state`. With `wait_seconds` it is the wait on several tasks: it
+- `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count,
+  verify result and conflict count (#42, D-193), optionally only some `names` or one `state`. With `wait_seconds` it is the wait on several tasks: it
   returns when one of the selected tasks that was running at the call stops running, or at the 120 s cap of
   `task_status`'s wait (D-168), and `finished` names which. A restarted host agent finds its tasks with it instead of
   remembering every name.
@@ -1252,7 +1264,8 @@ Each deferred issue states what un-defers it:
 - #276, dependency setup shared read-only: when per-task cold caches or missing dependencies under `--net llm` are
   measured as the cost that matters, and the trust question is settled.
 - #277, reconciling a task branch with new host commits in a session: when parallel tasks conflict often enough, or the
-  first time a host agent under the lock-down profile meets a landing conflict.
+  first time a host agent under the lock-down profile meets a landing conflict. `emu task conflicts` (#42, D-193)
+  reports such conflicts before landing, and is where how often they happen shows.
 - #278, several attempts of one task: when single attempts fail often on a class of task and the machine has the
   capacity.
 

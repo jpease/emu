@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -38,8 +39,13 @@ func newShown(t *testing.T, state workspace.TaskStatus) *shown {
 	sh := &shown{fixture: f, out: &bytes.Buffer{}}
 	h := testHost(f.c)
 	h.Out = sh.out
+	// The branch's commit is the repo's own, so the conflict check of result merges it cleanly with the checked-out branch.
+	head, err := exec.Command("git", "-C", f.root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) {
-		return []importer.BranchStatus{{Branch: "feat", Ref: "feat", Commit: "abc123abc123abc123", State: importer.StateImported, Verify: importer.VerifyNotRun,
+		return []importer.BranchStatus{{Branch: "feat", Ref: "feat", Commit: strings.TrimSpace(string(head)), State: importer.StateImported, Verify: importer.VerifyNotRun,
 			VerifyState: "not_run", AllowedActions: []sys.Action{sys.NewAction("review", "emu", "review", "--task", "fix-login", "--branch", "feat", f.root)},
 			Untrusted: true}}, nil
 	}
@@ -101,7 +107,7 @@ func TestResultReturnsTheNoteAndWhatTheSessionProduced(t *testing.T) {
 	if err := json.Unmarshal(s.out.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"name", "repo", "state", "detail", "exit_status", "branches", "outbox_drafts", "handoff", "allowed_actions", "untrusted", "notes"} {
+	for _, k := range []string{"name", "repo", "state", "detail", "exit_status", "branches", "conflicts", "outbox_drafts", "handoff", "allowed_actions", "untrusted", "notes"} {
 		if _, ok := raw[k]; !ok {
 			t.Errorf("result --json has no %q", k)
 		}

@@ -33,11 +33,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -5827,6 +5827,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   wait for every selected task to finish (the caller wants to act on the first that does, and can call again).
 - **Amended (#40):** the wait watches the selected tasks that were `queued` or `running` when the call began, and
   `finished` names one once it is neither (D-192). `state` also takes `queued`.
+- **Amended (#42):** each entry also has `conflicts`, the count of its branches' conflicts (D-193), and the object a
+  top-level `notes` for the conflict check's notes that concern every task.
 
 ### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
 
@@ -5937,3 +5939,63 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     refuse running work.
   - A queue daemon or a FIFO across instances: a second process to keep alive, for an order the owner did not ask for.
   - Removing a cancelled queued task's record: it would drop the audit trail of a start a host agent made.
+
+### `emu task conflicts` reports conflicts between finished task branches before landing, read-only (#42) {#D-193}
+
+- **Decision (owner):** option 1 of the issue only. `emu task conflicts [--json] [repo]` merges each finished task
+  branch (imported under `refs/agent/<task workspace>/*`) against the host branch it would land on and against each
+  other with `git merge-tree`, and reports the conflicting pairs and paths. A summary goes into `emu task ls` /
+  `task_list` and `task_result`. No session runs, and no ref or work tree is written. The reconcile step (a rebase
+  in a fresh session, the integration flow #277) stays deferred.
+- **Reason:** a series of tasks is worked out in order only when the owner lands it, so a conflict between two
+  workers, or with a host commit made after a task started, surfaced at the owner's landing. Found earlier, the
+  orchestrator can re-prompt or restart a worker before the owner sees anything.
+- **Decision (implementer):**
+  - **What is checked.** Every branch of a task that is neither `queued` nor `running` (`waiting`, `ended`,
+    `imported` and `refused` are finished: their refs no session is moving), as `importer.BranchStates` reads it. The
+    host branch is the checked-out branch, which `emu land` lands into; with HEAD not on a branch no branch is merged
+    against it, a note says so, and the pairs are still checked.
+  - **What is left out.** A branch the checked-out branch holds: a `landed` one, and a `pushed` one (in
+    `@{upstream}`, which says nothing of HEAD) whose merge against the checked-out branch leaves HEAD's tree. A branch
+    that conflicts with one conflicts with the checked-out branch. Also a branch still at its task's seed commit,
+    listed in `seeds`.
+  - **The seed.** A task imports every branch of its workspace, the base branch it was seeded from included, so a
+    task stacked on another task's unlanded branch reported that branch's conflicts as its own (found running the
+    check on real tasks). The runner now records in the task record `seed`, the commit `refs/heads/<base>` names when
+    the first session starts (a resume keeps the clone, so the seed stays); the workspace is seeded from it moments
+    later. A branch whose tip is the seed holds none of the task's work. A commit on the base branch in between
+    seeds the workspace instead; the recorded commit is then an older one of the branch, and a branch at it carries
+    none of the task's work either. A task recorded before has no seed, and nothing of it is left out.
+  - **How.** `importer.Merger` runs the merge `emu land` works out (`git merge-tree --write-tree`, the host's filters
+    and merge drivers off, `hostDrivers`), now shared with the landing's `mergeResult` and the landed check
+    (`mergeTree`). The task branch is merged into the checked-out branch, and a later branch into an earlier one
+    (tasks by name, branches by ref). Commits with no common history are a note, not a conflict.
+  - **Output.** `--json` is `{repo, host, branches, seeds, conflicts, untrusted, notes}`; a side is `{host, task, branch,
+    commit}` and a conflict `{a, b, paths, path_count}`, at most 20 paths (`importer.MaxConflictPaths`). Branch names
+    and paths are session text, so the object is untrusted and the text form fences the conflict lines. The command
+    exits 0 whatever it finds.
+  - **Summary.** `emu task ls` / `task_list` entries get `conflicts`, a count, and `emu task result` / `task_result`
+    gets `conflicts`, the list of the task's own conflicts (the orchestrator needs the paths to re-prompt a worker,
+    and has no shell to run the command). Both are null while the task is queued or running, when its branches could
+    not be read and when none of its merges could be worked out; a single merge that fails is a note. The check runs
+    only when the answer holds a finished task, and `task_result` runs only the merges of its own task's branches
+    (and of other tasks' pushed branches, to know whether HEAD holds them), linear in the branches. There is no tool
+    of its own on the control surface.
+  - **Cache.** Each pair's answer is kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the two commits and
+    versioned by the rule, as D-158's landed check is (the two now share `pairCache`). A failure git reported (no
+    common history) is kept too, so such a pair is not merged again; a timeout is not. A full check keeps only the
+    pairs it asked about; `task_result`'s keeps the others. `emu rm` of the repo deletes the file with the landed
+    cache (D-173).
+- **Reason (implementer):** a call costs one merge per branch and one per pair, quadratic in the branches, and
+  `task_list` and `task_result` run it on every answer; tasks whose branches are never landed stay in the check
+  until they are removed. A merge answer is a function of the two commits under a fixed rule, so a kept answer is
+  never stale.
+- **Consequence:**
+  - Pairs are checked two at a time: branches that merge cleanly pairwise can still conflict when landed one after
+    another, and `emu land` works every merge out again.
+  - `git merge-tree` writes the merged trees into the host repo's object store, as `emu land`'s own check does.
+  - The host guide tells the host agent to tell the owner about a conflict before asking for a landing, and that a
+    follow-up through `task_send` cannot bring host commits into a task's workspace.
+- **Rejected:** the reconcile step in a session (the owner's decision: deferred, #277); a tool of its own on the
+  control surface (the summary in `task_list` and `task_result` answers the orchestrator's question); a non-zero exit
+  on a conflict (a conflict is a finding, not a failure of the command).

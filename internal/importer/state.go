@@ -184,85 +184,105 @@ func inBranchNow(repo, sha, tip string) bool {
 	if err != nil {
 		return false
 	}
-	out, err := landOutput(repo, drivers, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", tip, sha)
-	merged, _, _ := strings.Cut(string(out), "\x00")
-	return err == nil && merged != "" && merged == treeOf(repo, tip)
+	m, err := mergeTree(repo, drivers, tip, sha)
+	return err == nil && !m.conflicted && m.tree == treeOf(repo, tip)
 }
 
-// landedCache is the answers inBranch gave for (branch tip, checked tip) pairs, kept in a file under $EMU_STATE. An
-// answer is a function of the two commits alone (commits are immutable and their trees come with them), so a hit is
-// never stale; a run keeps the pairs it asked about and drops the rest, which bounds the file by the branches
-// and the tips in use. A missing or unreadable file is an empty cache; a file that cannot be written costs only time.
-// The answers also depend on the rule inBranchNow applies (merge drivers off), which a commit pair cannot
-// show, so the file carries landedVersion: a file of another version is an empty cache, and a change to the rule
-// bumps it.
-type landedCache struct {
-	path  string
-	known map[string]bool // the file's answers, then this run's
-	used  map[string]bool // the pairs this run asked about
-	dirty bool            // used differs from the file
+// pairCache is answers about pairs of commits, kept in a file under $EMU_STATE. An answer is a function of the two
+// commits alone (commits are immutable and their trees come with them), so a hit is never stale; a run keeps the
+// pairs it asked about and drops the rest, which bounds the file by the commits in use. A missing or unreadable file
+// is an empty cache; a file that cannot be written costs only time. The answers also depend on the rule the check
+// applies (merge drivers off), which a commit pair cannot show, so the file carries a version: a file of another
+// version is an empty cache, and a change to the rule bumps it. A nil cache keeps nothing.
+type pairCache[V any] struct {
+	path    string
+	version int
+	what    string       // the check, for a warning
+	known   map[string]V // the file's answers, then this run's
+	used    map[string]V // the pairs this run asked about
+	dirty   bool         // used differs from the file
 }
 
-// landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
-// answers, kept before drivers were turned off.
-const landedVersion = 2
-
-// landedFile is the cache's file.
-type landedFile struct {
-	Version int             `json:"version"`
-	Answers map[string]bool `json:"answers"`
+// pairFile is a pair cache's file.
+type pairFile[V any] struct {
+	Version int          `json:"version"`
+	Answers map[string]V `json:"answers"`
 }
 
-func landedKey(sha, tip string) string { return sha + " " + tip }
-
-// loadLanded reads the cache at path; "" keeps none (nil).
-func loadLanded(path string) *landedCache {
+// loadPairs reads the cache of check what at path, keeping answers of version; "" keeps none (nil).
+func loadPairs[V any](path string, version int, what string) *pairCache[V] {
 	if path == "" {
 		return nil
 	}
-	c := &landedCache{path: path, known: map[string]bool{}, used: map[string]bool{}}
+	c := &pairCache[V]{path: path, version: version, what: what, known: map[string]V{}, used: map[string]V{}}
 	if b, err := os.ReadFile(path); err == nil {
-		var f landedFile
-		if json.Unmarshal(b, &f) == nil && f.Version == landedVersion && f.Answers != nil {
+		var f pairFile[V]
+		if json.Unmarshal(b, &f) == nil && f.Version == version && f.Answers != nil {
 			c.known = f.Answers
 		}
 	}
 	return c
 }
 
-func (c *landedCache) get(sha, tip string) (held, ok bool) {
+func pairKey(a, b string) string { return a + " " + b }
+
+func (c *pairCache[V]) get(a, b string) (v V, ok bool) {
 	if c == nil {
-		return false, false
+		return v, false
 	}
-	k := landedKey(sha, tip)
-	held, ok = c.known[k]
+	k := pairKey(a, b)
+	v, ok = c.known[k]
 	if ok {
-		c.used[k] = held
+		c.used[k] = v
 	}
-	return held, ok
+	return v, ok
 }
 
-func (c *landedCache) put(sha, tip string, held bool) {
+func (c *pairCache[V]) put(a, b string, v V) {
 	if c != nil {
-		k := landedKey(sha, tip)
-		c.known[k], c.used[k], c.dirty = held, held, true
+		k := pairKey(a, b)
+		c.known[k], c.used[k], c.dirty = v, v, true
 	}
 }
 
 // save writes the pairs this run asked about when they differ from the file's.
-func (c *landedCache) save() {
+func (c *pairCache[V]) save() {
 	if c == nil || (!c.dirty && len(c.used) == len(c.known)) {
 		return
 	}
-	b, err := json.Marshal(landedFile{landedVersion, c.used})
+	c.write(c.used)
+}
+
+// keep writes the file's answers with this run's when this run added one, dropping none: for a run that asked about
+// only some of the pairs in use.
+func (c *pairCache[V]) keep() {
+	if c != nil && c.dirty {
+		c.write(c.known)
+	}
+}
+
+func (c *pairCache[V]) write(answers map[string]V) {
+	b, err := json.Marshal(pairFile[V]{c.version, answers})
 	if err == nil {
 		if err = os.MkdirAll(filepath.Dir(c.path), 0o700); err == nil {
 			err = config.WriteAtomic(c.path, b, 0o600)
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: cannot keep the landed check: %v\n", err)
+		fmt.Fprintf(os.Stderr, "warning: cannot keep %s: %v\n", c.what, err)
 	}
+}
+
+// landedCache is the answers inBranch gave for (branch tip, checked tip) pairs (D-158).
+type landedCache = pairCache[bool]
+
+// landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
+// answers, kept before drivers were turned off.
+const landedVersion = 2
+
+// loadLanded reads the landed cache at path; "" keeps none (nil).
+func loadLanded(path string) *landedCache {
+	return loadPairs[bool](path, landedVersion, "the landed check")
 }
 
 // verifyClass maps a stored result to the Verify* constant; nil is not run.

@@ -40,8 +40,9 @@ func clipArg(s string) string {
 }
 
 // ListEntry is one task of `emu task ls --json` and of the control surface's task_list (#39): the fields of
-// StatusDoc a caller needs to pick the task to look at, with its branches counted and their verify results folded
-// into one. Detail is session text (StatusDoc's), so the list that holds the entry is marked untrusted.
+// StatusDoc a caller needs to pick the task to look at, with its branches counted, their verify results folded
+// into one and their conflicts counted (#42). Detail is session text (StatusDoc's), so the list that holds the entry
+// is marked untrusted.
 type ListEntry struct {
 	Name       string     `json:"name"`
 	Repo       string     `json:"repo"`
@@ -55,14 +56,19 @@ type ListEntry struct {
 	// Verify is the verify result of the task's branches taken together: flagged when any branch's tip is flagged,
 	// passed when every branch's tip passed, not_run otherwise. null when the task has no branch or its branches
 	// could not be read.
-	Verify *string  `json:"verify"`
-	Notes  []string `json:"notes"`
+	Verify *string `json:"verify"`
+	// Conflicts counts the conflicts emu task conflicts reports for the task's branches: merges with the checked-out
+	// branch or with another finished task's branch that conflict. null while the task is queued or running, and when
+	// its branches could not be read or no merge could be worked out.
+	Conflicts *int     `json:"conflicts"`
+	Notes     []string `json:"notes"`
 }
 
-// ListDoc is `emu task ls --json`: the repo's tasks by name.
+// ListDoc is `emu task ls --json`: the repo's tasks by name, and notes on the conflict check that concern every task.
 type ListDoc struct {
 	Tasks     []ListEntry `json:"tasks"`
 	Untrusted bool        `json:"untrusted"`
+	Notes     []string    `json:"notes"`
 }
 
 // List prints every task of the repo, or those in state o.State.
@@ -71,7 +77,7 @@ func List(h Host, o ListOptions) error {
 	if err != nil {
 		return err
 	}
-	d := h.Listing(root, workspace.TasksOf(h.C, parent), o.State, time.Now())
+	d := h.Listing(root, parent, workspace.TasksOf(h.C, parent), o.State, time.Now())
 	if o.JSON {
 		return sys.WriteJSON(h.Out, d)
 	}
@@ -80,25 +86,43 @@ func List(h Host, o ListOptions) error {
 }
 
 // Listing is the list of tasks ts of the repo at root, keeping only those in state ("": all) as a reader takes them
-// at now. Only the kept tasks' branches are read.
-func (h Host) Listing(root repo.Path, ts []workspace.Task, state string, now time.Time) ListDoc {
-	d := ListDoc{Tasks: []ListEntry{}, Untrusted: true}
+// at now; parent is the repo's slug. When a kept task is finished, the conflict check (scanConflicts) takes every
+// finished task of the repo. Only the kept tasks' branches are read, and those of every finished task for the check;
+// each once.
+func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, state string, now time.Time) ListDoc {
+	d := ListDoc{Tasks: []ListEntry{}, Untrusted: true, Notes: []string{}}
+	var kept []workspace.Task
+	finished := false
 	for _, t := range ts {
-		st, detail, _, _ := view(t, now)
-		if state != "" && st != state {
-			continue
+		if st := StateAt(t, now); state == "" || st == state {
+			kept = append(kept, t)
+			finished = finished || !Active(st)
 		}
+	}
+	branches := h.branchReader()
+	var scan conflictScan
+	if finished {
+		scan = h.scanConflicts(root, parent, now, branches, "")
+		d.Notes = append(d.Notes, scan.repo...)
+	}
+	for _, t := range kept {
+		st, detail, _, _ := view(t, now)
 		e := ListEntry{Name: t.Name.String(), Repo: root.String(), State: st, Detail: sys.SanitizeLine(detail),
 			StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Notes: []string{}}
 		if st == workspace.TaskRunning {
 			e.DeadlineAt = utcOrNil(t.Status.Deadline)
 		}
-		if bs, err := h.Branches(t); err != nil {
+		if bs, err := branches(t); err != nil {
 			e.Notes = append(e.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
 		} else {
 			n := len(bs)
 			e.Branches, e.Verify = &n, verifyOf(bs)
 		}
+		if cs := scan.of(e.Name); cs != nil {
+			n := len(cs)
+			e.Conflicts = &n
+		}
+		e.Notes = append(e.Notes, scan.notes[e.Name]...)
 		d.Tasks = append(d.Tasks, e)
 	}
 	return d
@@ -140,6 +164,9 @@ func (d ListDoc) text() string {
 		default:
 			fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), strings.ReplaceAll(*e.Verify, "_", " "))
 		}
+		if e.Conflicts != nil && *e.Conflicts > 0 {
+			fmt.Fprintf(&out, ", %s", conflictCount(*e.Conflicts))
+		}
 		out.WriteString("\n")
 		if e.Detail != "" {
 			fmt.Fprintf(&details, "task %s: %s\n", e.Name, e.Detail)
@@ -151,7 +178,15 @@ func (d ListDoc) text() string {
 			fmt.Fprintf(&out, "note: task %s: %s\n", e.Name, n)
 		}
 	}
+	out.WriteString(notesText(d.Notes))
 	return out.String()
+}
+
+func conflictCount(n int) string {
+	if n == 1 {
+		return "1 conflict"
+	}
+	return fmt.Sprintf("%d conflicts", n)
 }
 
 func branchCount(n int) string {
