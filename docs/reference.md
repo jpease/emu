@@ -4135,6 +4135,7 @@ Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are ap
    - For an agent CLI, edit `image/clis/package.json`. Regenerate the lock with `npm install --package-lock-only --ignore-scripts --before=<cutoff>` in `image/clis`, where `<cutoff>` is the UTC time the cooldown ago, so the packages the CLIs pull in respect it too. Review the lock diff (new packages, changed `hasInstallScript`).
    - Then capture the CLIs' requests again with `internal/keyproxy/testdata/capture/run.sh` and run `go test ./internal/keyproxy`. A capture the forwarder refuses is a filter to review, not a fixture to edit.
    - For rebar3, replace `REBAR3_SHA512` with `shasum -a 512` of the release's `rebar3` file.
+   - For `semgrep`, regenerate `image/semgrep-requirements.txt` with the command in its header, the old file in place as the `-o` target so uv keeps the other pins. Keep the header's dependency overrides until the new semgrep allows the fixed versions.
    - A new Squid, Node, Go, Elixir or uv release series also needs a new tag.
 3. **Rebuild.** Skim the upstream release notes (Squid is the egress boundary), then run `emu build refresh` and `emu up`.
    - A bumped image pin makes sessions refuse until `emu build refresh` has run.
