@@ -786,8 +786,10 @@ Total under (A): core plus A1 and A2, about five to six weeks.
 ### 9.3 Track (B): the engine VM first
 
 - **B1. Engine VM spike (M).** D-012's spike (#152): a Lima or Colima VM with the VZ backend and no host mounts, a
-  docker context, Squid and the key forwarder running unchanged on it, and section 11's matrix rerun inside it.
-- **B2. Engine VM backend (L).** D-012's backend task (#153): emu's docker calls through the VM's context, the proxy
+  docker context, Squid and the key forwarder running unchanged on it, and section 11's matrix rerun inside it. Done
+  (#58, 2026-12-14, on Lima): it passed and added R6, an AppArmor profile for the sidecar (section 12).
+- **B2. Engine VM backend (L).** D-012's backend task (#153), built by extending `emu-vm` (D-370), not on Lima:
+  emu's docker calls through the VM's context, the proxy
   stack moved, staging by copy instead of host bind mounts, the watcher and reaper working through the context,
   `emu doctor` and the install.
 - **B3. Heavy-workload verification (M).** D-012's verification task (#154) with sessions and a docker-enabled
@@ -926,3 +928,26 @@ inside them, tun/tap and unmasked system paths, on the one kernel shared with Sq
 sessions and the shared host folders. An escape lands where a session escape lands today; what changes is how much
 kernel code agent code can reach on the way. Only a kernel that holds nothing else removes the added blast radius
 (section 8, decision 2 (B)).
+
+## 12. Spike result: the engine VM on Lima (2026-12-14)
+
+Run for #58 on Lima 2.3.1 (VZ, 4 vCPU, 8 GiB, 60 GiB, `mounts: []`), Ubuntu 26.04.1 with kernel 7.0 and Docker Engine
+29.10.2, the sidecar's rootless image pinned by digest. Lima was the quickest way to boot a VZ Linux VM for the test;
+the backend extends `emu-vm` instead (D-370).
+
+- emu's Squid (the running instance's rendered config and allowlists, copied in) and the key forwarder ran unchanged;
+  a request from a session reached the provider through the forwarder and Squid.
+- Each of R1 to R5 is still needed. On Ubuntu's AppArmor, the sidecar also needs R6: a profile that allows user
+  namespaces (docker-default refuses the daemon's mounts; `unconfined` meets
+  `apparmor_restrict_unprivileged_userns=1`). It is no narrower than `unconfined` today.
+- Section 11.4's matrix passed: nested run, BuildKit cache mount, compose with a workspace bind (files owned by uid
+  1000), testcontainers (nginx, postgres module) with Ryuk emptying the nested daemon in about 20 s, and the CLI's
+  `proxies` setting reaching run and compose containers (answering section 10). Nested limits are not enforced.
+- Egress: nested containers had no external DNS and no direct TCP; through Squid, listed hosts got 200 and others 403;
+  Squid saw the sidecar's address. A firewall rule in the VM dropped direct container egress except Squid's, but it
+  was gone after a restart. External DNS still resolved on non-session networks, and the VM itself had open egress.
+- Resources: warm boot to the Docker API 6.4 s; idle about 0.5 % of a core; 2.0 GB resident fresh and 6.7 to 7.2 GB
+  after the matrix (not returned while running); 4.6 GB of disk. The sidecar idled at 88 MiB and was ready in 1.2 to
+  1.5 s.
+- A `-v` bind of a host path gave an empty directory (no host mounts): config is copied in, and emu's proxy compose
+  file needs an equivalent on the VM.
