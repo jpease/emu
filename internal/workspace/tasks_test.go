@@ -192,11 +192,23 @@ func TestOpenTaskAfterRewrittenHistoryNamesTheStepThatUnblocksIt(t *testing.T) {
 		t.Errorf("a used name after the rewrite: %+v, made %v; want the task as it stands", tk, made)
 	}
 
-	// emu rm of the old workspace: its tasks go, then its records.
-	plan, err := PlanTaskRemoval(c, parent, newFakeBackends())
-	if err != nil {
-		t.Fatal(err)
+	// The old task holds work its own record ties to the repository before the rewrite: emu rm refuses it, naming
+	// emu rm --archive, since emu import --task cannot bring it back; with archive, the plan takes it.
+	f := newFakeBackends()
+	f.work[old.Slug] = WorkState{Commits: 3}
+	if _, err := PlanTaskRemoval(c, parent, f, false); !errors.As(err, &r) || !strings.Contains(r.What, "task old") ||
+		!strings.Contains(r.What, "seeded from "+root.String()+", a different repository") ||
+		r.Try != "emu rm --archive '<dir>' "+parent.String() {
+		t.Fatalf("plan of a rewritten repo's task with work = %v", err)
 	}
+	plan, err := PlanTaskRemoval(c, parent, f, true)
+	if err != nil {
+		t.Fatalf("archive plan: %v", err)
+	}
+	if got := plan.Tasks(); len(got) != 1 || got[0].Slug != old.Slug || len(plan.Idles()) != 1 || plan.Idles()[0].Slug != old.Slug {
+		t.Fatalf("archive plan tasks %+v, idles %+v", got, plan.Idles())
+	}
+	// emu rm of the old workspace: its tasks go, then its records.
 	for _, rm := range plan.Remove() {
 		if rm.Err != nil {
 			t.Fatal(rm.Err)
@@ -623,7 +635,7 @@ func TestTaskRemovalIsAllOrNothing(t *testing.T) {
 	f := newFakeBackends()
 	f.work[b.Slug] = WorkState{Commits: 2}
 	var r sys.Refusal
-	if _, err := PlanTaskRemoval(c, parent, f); !errors.As(err, &r) || !strings.Contains(r.What, "task b") || strings.Contains(r.What, "task a") ||
+	if _, err := PlanTaskRemoval(c, parent, f, false); !errors.As(err, &r) || !strings.Contains(r.What, "task b") || strings.Contains(r.What, "task a") ||
 		!strings.Contains(r.Try, "emu import --task b") {
 		t.Fatalf("plan with unimported work = %v", err)
 	}
@@ -636,8 +648,11 @@ func TestTaskRemovalIsAllOrNothing(t *testing.T) {
 	if _, err := UpdateTaskStatus(c, a, func(s *TaskStatus) { *s = TaskStatus{State: TaskRunning, PID: os.Getpid(), PIDStart: start} }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanTaskRemoval(c, parent, f); !errors.As(err, &r) || !strings.Contains(r.What, "task a") || !strings.Contains(r.Try, "emu task cancel a") {
-		t.Fatalf("plan with a running task = %v", err)
+	// An archive (emu rm --archive) does not get past a running task either.
+	for _, archive := range []bool{false, true} {
+		if _, err := PlanTaskRemoval(c, parent, f, archive); !errors.As(err, &r) || !strings.Contains(r.What, "task a") || !strings.Contains(r.Try, "emu task cancel a") {
+			t.Fatalf("plan with a running task (archive %v) = %v", archive, err)
+		}
 	}
 	if len(f.destroyed) != 0 || len(TasksOf(c, parent)) != 2 {
 		t.Fatalf("a refused plan removed something: destroyed %v", f.destroyed)
@@ -646,7 +661,7 @@ func TestTaskRemovalIsAllOrNothing(t *testing.T) {
 	if _, err := UpdateTaskStatus(c, a, func(s *TaskStatus) { s.PIDStart++ }); err != nil {
 		t.Fatal(err)
 	}
-	p, err := PlanTaskRemoval(c, parent, f)
+	p, err := PlanTaskRemoval(c, parent, f, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,10 @@ import (
 
 // Drivers is the host's backends: the docker driver runs the container route, the macOS VM driver Apple-platform
 // repos.
-func Drivers(c *config.Config) driver.Registry {
+func Drivers(c *config.Config) driver.Registry { return hostDrivers(c) }
+
+// hostDrivers makes Drivers' registry; a test of a whole command replaces it with stand-in backends.
+var hostDrivers = func(c *config.Config) driver.Registry {
 	vm := vmdriver.New(c)
 	return driver.Registry{Container: dockerdriver.Driver{Config: c, VM: vm}, MacOS: vm, Pinned: pinnedRoute(c)}
 }

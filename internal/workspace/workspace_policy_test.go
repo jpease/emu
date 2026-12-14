@@ -188,12 +188,15 @@ func TestParseRm(t *testing.T) {
 		{nil, RmOptions{Target: "."}},
 		{[]string{"x-abc123"}, RmOptions{Target: "x-abc123"}},
 		{[]string{"x-abc123", "--force"}, RmOptions{Target: "x-abc123", Force: true}},
+		// --archive takes the next word as its directory, even one starting with -, and implies --force.
+		{[]string{"--archive", "/saved", "x-abc123"}, RmOptions{Target: "x-abc123", Force: true, Archive: "/saved"}},
+		{[]string{"x-abc123", "--archive", "-d"}, RmOptions{Target: "x-abc123", Force: true, Archive: "-d"}},
 	} {
 		if got, err := ParseRm(tc.args); err != nil || got != tc.want {
 			t.Errorf("parseRm(%q) = %+v, %v; want %+v", tc.args, got, err, tc.want)
 		}
 	}
-	for _, bad := range [][]string{{"-f"}, {"a", "b"}} {
+	for _, bad := range [][]string{{"-f"}, {"a", "b"}, {"--archive"}, {"a", "--archive", ""}, {"--archive", "/d", "a", "b"}} {
 		if _, err := ParseRm(bad); err == nil {
 			t.Errorf("parseRm(%q) accepted", bad)
 		}

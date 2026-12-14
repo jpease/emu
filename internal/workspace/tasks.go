@@ -422,15 +422,17 @@ func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.B
 // repository than the one whose root commits are roots: a new clone at the path, or the same repo with its history
 // rewritten since that workspace was seeded. The task would get a workspace of its own, but the repo's tasks are
 // keyed under parent, and emu rm and emu quarantine of parent cover them, so the old repository's record goes first.
-// The refusal says so and names emu rm of that workspace, the step that unblocks the start; emu run --fresh, which
-// Admit's refusal names, starts a session in the repo's own workspace that a task start does not ask for (D-250).
+// The refusal says so and names emu rm of that workspace, the step that unblocks the start, and emu rm --archive,
+// which saves the old workspaces' commits first (D-320); emu run --fresh, which Admit's refusal names, starts a
+// session in the repo's own workspace that a task start does not ask for (D-250).
 func (r wsRecord) refuseOtherRepo(parent repo.Slug, name repo.TaskName, roots string) error {
 	if _, err := repo.CheckIdentity(parent, r.Repo, r.Roots, roots); err == nil {
 		return nil
 	}
 	return sys.Refuse(fmt.Sprintf("task %s was not started: the repo's own workspace %s was seeded from %s, a different repository "+
 		"(a new clone at the path, or history rewritten since), and its record blocks every task of the repo; emu rm %s deletes "+
-		"that workspace and its tasks, then start the task again", name, parent, r.Repo, parent), "emu rm "+parent.String())
+		"that workspace and its tasks (emu rm --archive DIR %s saves their commits as bundles in DIR first), then start the task again",
+		name, parent, r.Repo, parent, parent), "emu rm "+parent.String())
 }
 
 // newTaskSlug draws a task workspace slug that nothing on the host has used: no record, no outbox, reviewed or HOME
@@ -547,8 +549,8 @@ func CleanTasks(c *config.Config, parent repo.Slug, b TaskBackend, force bool) [
 	return out
 }
 
-// TaskRemoval is the removal of every task workspace of one repo, planned: each is proved idle and holding no
-// unimported work, and held (its workspace lock, and the repo's tasks lock) until Remove or Release.
+// TaskRemoval is the removal of every task workspace of one repo, planned: each is proved idle and, unless archived,
+// holding no unimported work, and held (its workspace lock, and the repo's tasks lock) until Remove or Release.
 type TaskRemoval struct {
 	c     *config.Config
 	b     TaskBackend
@@ -561,9 +563,10 @@ type TaskRemoval struct {
 // PlanTaskRemoval is the first half of emu rm of the repo whose slug is parent (D-156): it removes nothing, and
 // refuses, naming every task in the way, when any task is running or in use, or holds work emu import has not brought
 // back or that cannot be measured. A quarantine mark does not stop it: the mark goes with the workspace. The refusal
-// is the same with --force: --force of the repo does not discard a task's work (D-065, D-131). The caller must
-// Release the plan or Remove it.
-func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend) (*TaskRemoval, error) {
+// is the same with --force: --force of the repo does not discard a task's work (D-065, D-131). With archive (emu rm
+// --archive, which saves every planned task's branches before Remove, D-320) the work is not measured and does not
+// refuse. The caller must Release the plan or Remove it.
+func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend, archive bool) (*TaskRemoval, error) {
 	tl, err := lockTasks(c, parent)
 	if err != nil {
 		return nil, err
@@ -572,7 +575,7 @@ func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend) (*TaskRe
 	var what []string
 	try := ""
 	for _, t := range TasksOf(c, parent) {
-		lock, idle, why, cmd, err := planTask(c, t, b)
+		lock, idle, why, cmd, err := planTask(c, t, b, archive)
 		if err != nil {
 			p.Release()
 			return nil, err
@@ -593,8 +596,9 @@ func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend) (*TaskRe
 	return p, nil
 }
 
-// planTask proves t removable and holds its workspace lock, or says why not (why, with the command that helps).
-func planTask(c *config.Config, t Task, b TaskBackend) (lock *Lock, idle Idle, why, try string, err error) {
+// planTask proves t removable and holds its workspace lock, or says why not (why, with the command that helps). With
+// archive, t's work is not measured.
+func planTask(c *config.Config, t Task, b TaskBackend, archive bool) (lock *Lock, idle Idle, why, try string, err error) {
 	cancel := "emu task cancel " + t.Name.String() + " " + sys.ShellQuote(t.Repo)
 	if t.Status.Live() {
 		return nil, Idle{}, "is " + t.Status.State, cancel, nil
@@ -616,19 +620,38 @@ func planTask(c *config.Config, t Task, b TaskBackend) (lock *Lock, idle Idle, w
 		lock.Release()
 		return nil, Idle{}, "is in use", cancel, nil
 	}
+	if archive {
+		return lock, idle, "", "", nil
+	}
 	if st := b.Work(t); !st.Clean() {
 		lock.Release()
-		why = "holds unimported work: " + st.String()
-		if st.Unknown != "" {
-			why = "holds work that cannot be measured: " + st.Unknown
-		}
-		return nil, Idle{}, why, "emu import --task " + t.Name.String() + " " + sys.ShellQuote(t.Repo), nil
+		why, try = unimportedTask(c, t, st)
+		return nil, Idle{}, why, try, nil
 	}
 	return lock, idle, "", "", nil
 }
 
+// unimportedTask is planTask's refusal of t holding work st: emu import --task brings it back, unless t's record names
+// another repository than the one at t.Repo (a new clone at the path, or history rewritten since), which that import
+// refuses; emu rm --archive then saves it before the removal (D-320).
+func unimportedTask(c *config.Config, t Task, st WorkState) (why, try string) {
+	why = "holds unimported work: " + st.String()
+	if st.Unknown != "" {
+		why = "holds work that cannot be measured: " + st.Unknown
+	}
+	if other, err := OtherRepo(c, t.Slug, repo.Path{Root: t.Repo}); err == nil && other != "" {
+		return why + "; it was seeded from " + other + ", a different repository than the one there now, so emu import --task " +
+				"cannot bring it back, and emu rm --archive DIR saves it as a bundle in DIR before removing it",
+			"emu rm --archive '<dir>' " + t.Parent.String()
+	}
+	return why, "emu import --task " + t.Name.String() + " " + sys.ShellQuote(t.Repo)
+}
+
 // Tasks is the tasks Remove will remove.
 func (p *TaskRemoval) Tasks() []Task { return p.tasks }
+
+// Idles is the proof, for each of Tasks in order, that its workspace is idle and held.
+func (p *TaskRemoval) Idles() []Idle { return p.idles }
 
 // Release gives up the locks without removing anything.
 func (p *TaskRemoval) Release() {

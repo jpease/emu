@@ -519,7 +519,8 @@ func mergeCommand(repo, sha string, drivers []string) string {
 }
 
 // ExportJob is one export of a workspace into out/export.bundle, capped at limit bytes. Haves are the host's commit ids
-// the export may leave out of the bundle (wsscript.ExportScript); nothing import checks depends on them.
+// the export may leave out of the bundle (wsscript.ExportScript); nothing import checks depends on them. Archive is
+// the directory emu rm --archive exports into (D-320), "" for an import: it words TooBig.
 type ExportJob struct {
 	Repo     string
 	Slug     repo.Slug
@@ -527,12 +528,17 @@ type ExportJob struct {
 	Patterns []string
 	Haves    []string
 	Limit    sys.Size
+	Archive  string
 }
 
 func (j ExportJob) Bundle() string { return filepath.Join(j.Out, "export.bundle") }
 
 // TooBig is the refusal of an export that grew past Limit; no command gets past it, so it names none.
 func (j ExportJob) TooBig(tmpDir string) error {
+	if j.Archive != "" {
+		return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s, the limit at the current free space (%s must stay free on %s); nothing archived or removed",
+			j.Limit, sys.DefaultMinFree, j.Archive))
+	}
 	return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s, the limit at the current free space (%s must stay free on %s and %s); not importing",
 		j.Limit, sys.DefaultMinFree, tmpDir, j.Repo))
 }

@@ -323,7 +323,10 @@ func lockedTarget(target string, slug repopkg.Slug, fresh workspace.Inventory, h
 
 // Remove deletes every workspace of one repo, on both routes, or nothing: each must be idle and, unless forced,
 // hold no work the host lacks. The repo's task workspaces go with them, their quarantine marks included, but not
-// even --force discards a task's unimported work, and a running task stops the removal (D-156).
+// even --force discards a task's unimported work, and a running task stops the removal (D-156). --archive first
+// writes every one of those workspaces' branches into a directory as bundles, and then removes them as --force does,
+// tasks with work included; a path it is given is not checked against the workspace's recorded identity. Once all is
+// removed it exits ExitArchiveIncomplete when a bundle needs commits it does not hold (D-320).
 func Remove(c *config.Config, o workspace.RmOptions) error {
 	inv := inventory(c, false) // only names the target; the sizes rm prints come from the read under the lock
 	printNotes(inv.Notes)
@@ -331,7 +334,7 @@ func Remove(c *config.Config, o workspace.RmOptions) error {
 	if err != nil {
 		return err
 	}
-	if given != nil {
+	if given != nil && o.Archive == "" {
 		if err := workspace.CheckRecorded(c, slug, *given); err != nil {
 			return err
 		}
@@ -350,20 +353,21 @@ func Remove(c *config.Config, o workspace.RmOptions) error {
 	if err != nil {
 		return err
 	}
-	idle := make([]workspace.Idle, len(mine))
-	for i, w := range mine {
-		if idle[i], err = idleFor(c, w, lock); err != nil {
-			return err
-		}
-		if err := workspace.Removable(w, workOf(context.Background(), c, w, given), o.Force, sys.Rerun("--force")); err != nil {
-			return err
-		}
+	idle, err := removableIdle(c, mine, lock, o.Force, given)
+	if err != nil {
+		return err
 	}
 	plan, err := confirmRemoval(c, o, slug, given, mine)
 	if err != nil {
 		return err
 	}
 	defer plan.Release()
+	var incomplete []string
+	if o.Archive != "" {
+		if incomplete, err = archiveWorkspaces(c, o.Archive, o.Target, mine, idle, plan); err != nil {
+			return err
+		}
+	}
 	if err := removeTasks(plan); err != nil {
 		return err
 	}
@@ -377,13 +381,57 @@ func Remove(c *config.Config, o workspace.RmOptions) error {
 		workspace.DropRecords(c, slug)
 	}
 	fmt.Printf("reclaimed %s\n", workspace.Reclaimed(mine))
-	return nil
+	return archiveIncomplete(incomplete)
 }
 
-// confirmRemoval plans the repo's task workspaces' removal, which refuses while one runs or holds unimported work,
-// and settles the question for them and mine before any of it goes. The caller releases the plan.
+// removableIdle proves each of mine idle under lock and, without force, holding no work the host lacks (rmRemovable).
+func removableIdle(c *config.Config, mine []workspace.Info, lock *workspace.Lock, force bool, given *repopkg.Path) ([]workspace.Idle, error) {
+	idle := make([]workspace.Idle, len(mine))
+	for i, w := range mine {
+		var err error
+		if idle[i], err = idleFor(c, w, lock); err != nil {
+			return nil, err
+		}
+		if force {
+			continue
+		}
+		if err := rmRemovable(c, w, workOf(context.Background(), c, w, given), given); err != nil {
+			return nil, err
+		}
+	}
+	return idle, nil
+}
+
+// rmRemovable is rm's work check of w without --force. Work in a workspace whose record names another repository
+// than the one now at its path cannot be imported, so that refusal names --archive instead of emu import (D-320).
+func rmRemovable(c *config.Config, w workspace.Info, s workspace.WorkState, given *repopkg.Path) error {
+	err := workspace.Removable(w, s, false, sys.Rerun("--force"))
+	if err == nil || s.Unknown != "" {
+		return err
+	}
+	root, why := sourceOf(w, given)
+	if why != "" {
+		return err
+	}
+	other, oerr := workspace.OtherRepo(c, w.Slug, root)
+	if oerr != nil || other == "" {
+		return err
+	}
+	return otherRepoRefusal(w, s, other)
+}
+
+// otherRepoRefusal is rm's refusal of w, which holds work s of the repository at other that emu import cannot bring
+// into the one there now.
+func otherRepoRefusal(w workspace.Info, s workspace.WorkState, other string) error {
+	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the repository it was seeded from at %s, which emu import cannot bring into "+
+		"the different repository there now; --archive DIR saves it as a bundle in DIR before deleting it, --force deletes it", w, s, other),
+		sys.Rerun("--archive", "<dir>"))
+}
+
+// confirmRemoval plans the repo's task workspaces' removal, which refuses while one runs or, unless archived, holds
+// unimported work, and settles the question for them and mine before any of it goes. The caller releases the plan.
 func confirmRemoval(c *config.Config, o workspace.RmOptions, slug repopkg.Slug, given *repopkg.Path, mine []workspace.Info) (*workspace.TaskRemoval, error) {
-	plan, err := workspace.PlanTaskRemoval(c, slug, taskDrivers{c: c, root: givenOrZero(given)})
+	plan, err := workspace.PlanTaskRemoval(c, slug, taskDrivers{c: c, root: givenOrZero(given)}, o.Archive != "")
 	if err != nil {
 		return nil, err
 	}

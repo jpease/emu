@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
@@ -43,8 +43,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-330
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -4570,6 +4570,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   repo the owner had discarded.
 - **Consequence:** the quarantine report says `emu rm --force REPO` discards the tasks too. A repo with only task
   workspaces can be removed by path.
+- **Amended (#83):** `emu rm --archive DIR REPO` saves every task's branches as bundles in DIR and then removes the
+  tasks with their work, so a task's unimported work does not refuse it; a running task still does. A task whose own
+  record names another repository than the one at the path holds work `emu import --task` refuses, so the refusal of
+  that task names `emu rm --archive '<dir>' <repo slug>` instead (D-320).
 
 ### One confirmation covers an ordered series of landings, each landed with every single-landing check (#259, #283) {#D-157}
 
@@ -6354,6 +6358,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     slug and one removal.
   - A one-step archive (`emu rm --archive DIR`) that saves the old workspace's commits before removing it: an export
     path to a host directory on both routes, larger than this fix; left for a separate issue.
+- **Amended (#83):** the refusal also names `emu rm --archive DIR <slug>`, which saves the old workspace's and its
+  tasks' commits as bundles before removing them; the try line stays `emu rm <slug>` (D-320).
 
 ### `emu task ls --wait` is `task_list`'s wait for a shell, and its exit status says whether a task finished (#53) {#D-260}
 
@@ -6672,6 +6678,67 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task outbox` verb (a second front for one outbox and its gates); reading a task's
   drafts into the repo's own outbox listing (a repo with several tasks would mix drafts from sessions the owner reviews
   apart); filing with a task-level `issues_repo` (no such policy scope exists).
+
+### `emu rm --archive DIR` saves each workspace's branches as a bundle in DIR, then removes as `--force` does (#83) {#D-320}
+
+- **Decision (implementer):** `emu rm` takes `--archive DIR`. Before removing anything, it exports every workspace the
+  removal takes into DIR as `<workspace>.<route>.bundle`: the repo's own on each route and each task's. It imports
+  nothing, and then removes the workspaces as `--force` does.
+  - **The export** is `emu import`'s (`Driver.Export`): every branch, plus the commits of uncommitted work, linked
+    worktrees, stashes and loose tags. It is capped at half of DIR's free space above the 10 GiB floor
+    (`ExportJob.Archive` words the refusal).
+  - **Container route:** the job has no haves, so the bundle holds the whole history and names no prerequisite.
+  - **macOS VM route:** the store's bundle was made at session end against the host's haves then, so it names
+    prerequisites. When the repo at the recorded path still holds them, emu fetches the bundle (hooks off, fsck on)
+    into a scratch bare repository whose `objects/info/alternates` is the repo's objects, and writes
+    `git bundle create - --branches` of that, which needs nothing, through a writer cut off at the same limit
+    (measured again after the export), since it can hold the repo's whole history. Otherwise, or when it would be
+    over the limit, the store's bundle is kept as it is.
+  - **Incomplete bundles:** each kept with prerequisites gets a note on stderr when it is placed, and again after the
+    last line of the removal, which then exits 5 (`ExitArchiveIncomplete`): everything was archived and removed, but
+    a script must not take the archive for one `git fetch` reads anywhere.
+  - **All or nothing:** the bundles go into a directory inside DIR. Only once every export succeeded is each flushed
+    to disk (fsync) and given its name by `os.Link`, which never replaces a file (a copy opened with `O_EXCL` and
+    flushed on a volume without hard links), and DIR is flushed after them; only then are the workspaces removed. An
+    existing file of the same name refuses, as does a failed export. A name that cannot be given takes back the
+    bundles placed before it, so a retry is not refused by them. Nothing is removed in any of these. DIR is made when
+    missing.
+  - **Implies `--force`:** no question, and the repo's own unimported work goes. A path is not checked against the
+    workspace's recorded identity (`CheckRecorded`), so it works after a history rewrite or a new clone at the path.
+    `PlanTaskRemoval` does not measure a task's work, but a running or in-use task still refuses.
+  - **Quarantine:** a quarantined workspace refuses the archive, because the export runs git in it (and on the VM
+    route may boot a leftover clone). `emu rm --force` still discards it.
+  - **Refusals name it:** `emu rm` without `--force` of a workspace whose record names another repository than the
+    one at its path (`workspace.OtherRepo`) names `--archive` instead of `emu import`, which would refuse. So does a
+    task's refusal for unimported work when the task's own record names another repository (D-156), and D-250's
+    refusal of a task start.
+- **Reason:** after a history rewrite or a new clone at the path, the old workspace and its tasks record the old root
+  commits. `emu import` and `emu import --task` refuse them (D-094), so their unimported commits could only be
+  discarded: the repo's with `emu rm --force SLUG`, each task's with `emu rm --force TASK-WORKSPACE`, one at a time
+  (D-156). A bundle in a host directory keeps them, without writing another repository's commits into the repo at the
+  path.
+- **Consequence:**
+  - An archive of a large repository holds its whole history on the container route, and on the VM route when the
+    bundle is completed.
+  - The bundle is the session's work, unchecked: no risky-path, secret or verify check runs on it, and nothing reads
+    it until the owner fetches it.
+  - Completing a VM bundle runs git on the host: a fetch of the bundle, as `emu import` does, into a scratch
+    repository, never into the repo.
+  - A workspace with no clone (a HOME only) has nothing to export and is removed with a line saying so.
+  - Not run against Docker or a VM here: the export is each driver's existing `Export`. The host side is unit tested
+    with the export script on scratch repos, and `Remove` end to end with stand-in backends.
+- **Rejected:**
+  - Importing into a separate ref namespace of the repo: the import's checks compare against the repo now at the
+    path, a different repository, and its commits would sit in that repo's object store.
+  - Exporting the VM store's `repo.tar` on the host to build a complete bundle: that runs git on a repository the
+    agent wrote, which emu keeps inside the session boundary.
+  - Booting the stored VM workspace to export it with no haves: a session's boot and slot for a removal.
+  - Leaving each bundle in DIR as soon as it is made: a failure part way would leave a partial archive that blocks
+    the next attempt's names.
+  - Exiting 1 for an incomplete bundle: 1 reads as a refusal, though everything was archived and removed; and 0
+    would let a script take the archive for a complete one.
+  - Refusing the removal when a bundle cannot be completed: the old repository's commits may be gone from every
+    clone, so the workspace would stay until `--force` discarded what the thin bundle still holds.
 
 ### Every task's seed carries the repo's trunk: the policy base, else the branch origin/HEAD names (#88) {#D-330}
 

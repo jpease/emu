@@ -185,7 +185,10 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	{
 		name: "rm", summary: "delete a repo's workspaces and HOMEs", usage: rmUsage, parse: parseRmCommand,
 		operands: []valueHint{dir("repo|workspace")},
-		flags:    []flagSpec{{"--force", valueHint{}, "delete even if unimported work is lost, and do not ask (required without a terminal)"}},
+		flags: []flagSpec{
+			{"--force", valueHint{}, "delete even if unimported work is lost, and do not ask (required without a terminal)"},
+			{"--archive", dir("DIR"), "first save each workspace's branches, its tasks' too, as a git bundle in DIR; then delete as --force does"},
+		},
 	},
 	{
 		name: "gc", summary: "list or delete idle workspaces", usage: gcUsage, parse: parseGCCommand,
