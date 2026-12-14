@@ -19,7 +19,7 @@ func afterSession(c *config.Config, repoArg string, err error, con sys.Console) 
 	if !errors.As(err, &ee) || driver.SessionStartFailed(ee.Code) || !con.CanAsk() || !con.OutTTY {
 		return
 	}
-	obs, lerr := loadOutboxes(c, cmp.Or(repoArg, "."))
+	obs, lerr := loadOutboxes(c, cmp.Or(repoArg, "."), nil)
 	if lerr != nil {
 		fmt.Fprintf(os.Stderr, "note: cannot read the session's outbox: %v\n", lerr)
 		return

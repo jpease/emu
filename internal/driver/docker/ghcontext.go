@@ -44,7 +44,7 @@ func ReadOutbox(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte, 
 	}
 	home := homeVolume(slug)
 	if !dockercli.VolumeExists(ctx, home) {
-		return nil, 0, sys.Errorf("no container HOME %s: no container session has run for this repo", home)
+		return nil, 0, sys.Errorf("no container HOME %s: no container session has run for this workspace", home)
 	}
 	h := newHelper(ctx, outboxArgs(home, c.Image))
 	var stderr bytes.Buffer

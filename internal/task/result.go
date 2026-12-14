@@ -85,9 +85,11 @@ type ResultDoc struct {
 	Unchanged  []UnchangedBranch    `json:"unchanged"`  // as StatusDoc's
 	// Conflicts is each conflict emu task conflicts reports for the task's branches; null while the task is queued or
 	// running, and when its branches could not be read or no merge could be worked out.
-	Conflicts      []Conflict   `json:"conflicts"`
-	OutboxDrafts   *int         `json:"outbox_drafts"` // drafts the agent wrote for emu outbox; null when they could not be read
-	Handoff        *ghctx.Note  `json:"handoff"`       // the agent's note; null when it wrote none or it could not be read
+	Conflicts    []Conflict  `json:"conflicts"`
+	OutboxDrafts *int        `json:"outbox_drafts"` // drafts the agent wrote for emu outbox; null when they could not be read
+	Handoff      *ghctx.Note `json:"handoff"`       // the agent's note; null when it wrote none or it could not be read
+	// AllowedActions are the status's, then outbox (emu outbox --task NAME REPO, the owner's step) while OutboxDrafts
+	// is above 0.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 	Untrusted      bool         `json:"untrusted"`
 	Notes          []string     `json:"notes"`
@@ -240,6 +242,7 @@ func Result(h Host, o ShowOptions) error {
 		note("the task's outbox", err)
 	} else {
 		d.OutboxDrafts = &n
+		d.AllowedActions = append(d.AllowedActions, outboxActions(n, d.Name, root.String())...)
 	}
 	if raw, err := h.Handoff(t); err != nil {
 		note("the task's handoff note", err)
@@ -254,6 +257,16 @@ func Result(h Host, o ShowOptions) error {
 	}
 	_, err = fmt.Fprint(h.Out, d.text())
 	return err
+}
+
+// outboxActions is how the owner reads and files n drafts a task's agent left in its outbox: emu outbox --task NAME
+// REPO, the owner's step, when there is one (D-310). The count decides only whether that fixed command is listed; no
+// draft's name or text reaches it (rule R5).
+func outboxActions(n int, name, root string) []sys.Action {
+	if n == 0 {
+		return nil
+	}
+	return []sys.Action{sys.NewOwnerAction("outbox", "emu", "outbox", "--task", name, root)}
 }
 
 // head is the lines the text forms share: emu's own words about the task (a cause is one of emu's words, its time a

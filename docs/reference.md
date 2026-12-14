@@ -97,7 +97,7 @@ Arguments after `--` go to the tool. For `shell` they are the command to run ins
 as `emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, because a first argument
 starting with `-` cannot be a program; the `try:` line names the right form (D-114).
 
-`emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
+`emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
 
 `-h`/`--help` on any command prints that command's usage and exits 0 before it does anything, with or without
 Docker. An unexpected argument exits 2 with the same usage.
@@ -800,7 +800,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `"conflicts"` lists the conflicts of `emu task conflicts --json` that involve one of the task's branches, `[]`
     for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
     of their merges could be worked out (`notes` says why). Only the merges of the task's own branches run.
-  - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read.
+  - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read. When it
+    is above 0, `allowed_actions` ends with `outbox`: `emu outbox --task NAME REPO`, marked `"owner_step": true`,
+    which lists the task's drafts; `--show` and `--file` work on them as on a repo's outbox (see
+    [A task's drafts](#a-tasks-drafts-emu-outbox---task)). Text output prints it as a `next (outbox, ...)` line.
   - `"handoff"` is `{"text", "truncated", "untrusted": true}`, or `null` when the agent wrote no note.
 
   Without `--json` it prints the same as text, with the session's text between `BEGIN`/`END SESSION-AUTHORED`
@@ -3298,6 +3301,7 @@ emu run --pr 12 --issues claude   # /emu-context/pr-12.md, issues.md and issues.
 emu outbox                        # list the session's drafts
 emu outbox --show issue-a.md      # print one as it would be sent
 emu outbox --file                 # send them, asking for each
+emu outbox --task fix-login       # list the drafts of the repo's task fix-login
 ```
 
 ### The tracker and the host's `gh`
@@ -3441,6 +3445,14 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 - A name that occurs in more than one tar entry is refused for every entry (`duplicate name`). `--show NAME` prints every route that holds the name, labelled.
 - `emu rm` and `emu gc --delete` of a repo's last workspace also delete its record of sent drafts, since the drafts went with the HOME.
 
+### A task's drafts (`emu outbox --task`)
+
+- A task's session has its own HOME (`emu task start`), so its drafts are not in the repo's outbox. `emu outbox --task NAME [--json | --show D | --file ...] REPO` reads them from the task workspace's HOME instead, by the same route and with the same limits; a repo that never ran a session of its own needs none.
+- Everything else is the repo outbox's: the listing, `--show`, the secret scan, the visibility, `--file` asking for each draft, `--yes` with `--sum` or `--reviewed`, `--accept-secret`. The drafts go to the repo's `issues_repo`, and the repo's `unattended_overrides` decides `--yes` without a terminal.
+- The listing's header says `# outbox of task NAME of REPO`, every command emu prints for it carries `--task NAME`, and `--json` has `"task": "NAME"` (`""` for the repo's own).
+- What was sent is recorded per task workspace (`$EMU_STATE/outbox/<task slug>.json`, deleted with the task), and `--file` locks that record. A quarantined task workspace refuses `--file` as a quarantined repo does.
+- `emu task result` lists the command as its `outbox` next step while the task's outbox holds a draft. `NAME` is resolved as `emu import --task` resolves it: in a linked worktree, it is the main checkout's task.
+
 ### Sending drafts (`emu outbox --file`)
 
 The outbox is a way out of a session on every `--net` profile, `llm` included: what a draft says is posted under your login. So `emu outbox --file` checks each ready draft and asks before sending it (`y` or `yes`).
@@ -3489,8 +3501,8 @@ A confirmed draft runs one command:
 
 ### Outbox JSON (`emu outbox --json`)
 
-- `emu outbox --json` lists the drafts instead of the text listing. It prints an array with one object per route: `{"repo", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
-- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` while a draft is `ready`, `issues_repo` is set and the repo is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
+- `emu outbox --json` lists the drafts instead of the text listing. It prints an array with one object per route: `{"repo", "task", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
+- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` before `REPO` for a task's outbox) while a draft is `ready`, `issues_repo` is set and the repo is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
 
 ## Reviewing imported work
 

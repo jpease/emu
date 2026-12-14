@@ -220,12 +220,12 @@ func TestNoFieldOfTheResultChangesTheActions(t *testing.T) {
 		}
 	}
 
-	// What emu lists follows the state it recorded.
+	// What emu lists follows the state it recorded, then the outbox while it holds drafts (newShown's two).
 	want := map[string]string{
 		workspace.TaskWaiting:  "cancel: emu task cancel fix-login ",
 		workspace.TaskEnded:    "import: emu import --task fix-login ",
 		workspace.TaskRefused:  "import: emu import --task fix-login ",
-		workspace.TaskImported: "",
+		workspace.TaskImported: "outbox: emu outbox --task fix-login ",
 	}
 	for state, prefix := range want {
 		got, _ := run(workspace.TaskStatus{State: state}, "")
@@ -320,5 +320,32 @@ func TestEndedAndRefusedTasksOfferTheImportAsTheOwnersStep(t *testing.T) {
 				t.Errorf("%s: action %s is marked owner_step; a tool takes it", st.State, a.Action)
 			}
 		}
+	}
+}
+
+// A task whose agent left drafts lists emu outbox --task as the owner's step, after the state's actions, in JSON and
+// text; one with none lists no outbox step (D-310).
+func TestResultNamesTheTasksOutboxWhenItHoldsDrafts(t *testing.T) {
+	s := newShown(t, workspace.TaskStatus{State: workspace.TaskEnded})
+	d := s.result(t)
+	want := sys.NewOwnerAction("outbox", "emu", "outbox", "--task", "fix-login", s.root)
+	if n := len(d.AllowedActions); n != 2 || d.AllowedActions[0].Action != "import" || d.AllowedActions[1] != want {
+		t.Errorf("allowed_actions = %+v; want the import, then %+v", d.AllowedActions, want)
+	}
+	s.out.Reset()
+	if err := Result(s.h, s.opts(t, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "outbox drafts: 2\n") || !strings.Contains(s.out.String(), "next (outbox, the owner's step at a terminal): "+want.Command+"\n") {
+		t.Errorf("text lacks the outbox step:\n%s", s.out)
+	}
+
+	s.h.Drafts = func(workspace.Task) (int, error) { return 0, nil }
+	if d := s.result(t); len(d.AllowedActions) != 1 || d.AllowedActions[0].Action != "import" {
+		t.Errorf("no drafts: allowed_actions = %+v; want the import alone", d.AllowedActions)
+	}
+	s.h.Drafts = func(workspace.Task) (int, error) { return 0, errors.New("docker is down") }
+	if d := s.result(t); len(d.AllowedActions) != 1 || d.OutboxDrafts != nil {
+		t.Errorf("an unreadable outbox: %+v", d)
 	}
 }
