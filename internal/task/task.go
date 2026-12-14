@@ -109,15 +109,15 @@ type StartOptions struct {
 // It refuses, starting nothing, a prompt that is not one argument a tool can take or in which gitleaks finds a
 // secret, a repo whose policy names no task tool, a tool or model its task_tools does not list, and a full machine
 // cap. With o.Wait a full machine cap queues the task instead: it is recorded queued, and its runner, holding no slot,
-// takes one when a slot frees (D-192). A name the repo already has returns that task as it stands and starts nothing.
+// takes one when a slot frees (D-192). A name the repo already has returns that task as it stands and starts nothing,
+// unless its first session never started for a reason of emu's or the machine's: then it starts again (restart, D-231).
 func Start(h Host, o StartOptions) error {
 	root, parent, p, opts, err := h.checkStart(o)
 	if err != nil {
 		return err
 	}
 	if t, ok := workspace.FindTask(h.C, parent, o.Name); ok {
-		h.reportExisting(t)
-		return nil
+		return h.restart(t, root, o, p, opts)
 	}
 	slot, full, err := h.startSlot(o, root, p)
 	if err != nil {
@@ -132,6 +132,78 @@ func Start(h Host, o StartOptions) error {
 		h.reportExisting(t)
 		return nil
 	}
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	return h.launch(t, root, o, slot, full)
+}
+
+// retry is how a task whose session never started for a reason of emu's or the machine's is tried again under its
+// name (D-231): retryStart for a task with no conversation yet, retrySend for one whose resumed session never started.
+type retry int
+
+const (
+	retryNone retry = iota
+	retryStart
+	retrySend
+)
+
+// retryOf is how task t is tried again at now: a task that ended with TaskStatus.StartFailed (its runner recorded a
+// start that failed, or its queued runner died) is started again when it has no conversation and sent text when it
+// has one, and a task that start opened and never left a runner for (no state past startingGrace) is started again.
+// Any other task is not tried again under its name.
+func retryOf(t workspace.Task, now time.Time) retry {
+	if t.Status.State == "" {
+		if now.Sub(t.Created) > startingGrace {
+			return retryStart
+		}
+		return retryNone
+	}
+	switch s := t.Status.CurrentAt(now); {
+	case s.State != workspace.TaskEnded || !s.StartFailed:
+		return retryNone
+	case t.Session != "":
+		return retrySend
+	}
+	return retryStart
+}
+
+// restart starts task t, which a start of its name found, again when its session never started (retryOf: retryStart):
+// on its own workspace and base, with this start's prompt, tool and model, through the machine cap as a new start
+// goes (a full cap refuses it, or with o.Wait queues it). The task moves to running or queued under the repo's tasks
+// lock, so of two starts at once only one starts it. Any other task is reported as it stands and nothing starts
+// (reportExisting); a --base other than the task's is refused.
+func (h Host) restart(t workspace.Task, root repo.Path, o StartOptions, p *policy.Policy, opts *driver.RunOptions) error {
+	if retryOf(t, time.Now()) != retryStart {
+		h.reportExisting(t)
+		return nil
+	}
+	if o.Base != nil && o.Base.String() != t.Base {
+		return sys.RefuseNoTry(fmt.Sprintf("task %s was opened on branch %s and starts again from it; nothing started (another base takes a task of another name)", t.Name, t.Base))
+	}
+	slot, full, err := h.startSlot(o, root, p)
+	if err != nil {
+		return err
+	}
+	defer slot.Release()
+	moved := false
+	t, err = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+		now := time.Now()
+		if retryOf(*cur, now) != retryStart {
+			return
+		}
+		s := workspace.TaskStatus{State: workspace.TaskRunning, Detail: "starting again: the last start's session never started", Updated: now.UTC().Truncate(time.Second)}
+		if full != nil {
+			s.State, s.Detail = workspace.TaskQueued, queuedDetail(full.Limit)
+		}
+		cur.Status, moved = s, true
+	})
+	if err != nil {
+		return err
+	}
+	if !moved {
+		h.reportExisting(t)
+		return nil
+	}
+	_, _ = fmt.Fprintf(h.Out, "task %s: its last start's session never started; starting it again under its name\n", t.Name)
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
 	return h.launch(t, root, o, slot, full)
 }
@@ -191,9 +263,9 @@ func (h Host) take(holder string, p *policy.Policy) (machinecap.Slot, error) {
 	return machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder, vms)
 }
 
-// launch starts new task t's runner on start options o, notes changes the session will not see, and reports the
-// task. With full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued
-// first and starts a runner that waits for a slot (D-192).
+// launch starts task t's runner on start options o, notes changes the session will not see, and reports the task. With
+// full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued first (a
+// restart has already) and starts a runner that waits for a slot (D-192).
 func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot machinecap.Slot, full *machinecap.Full) error {
 	ro := RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, Model: o.Model}
 	var extra []*os.File
@@ -218,20 +290,10 @@ func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot mach
 	}
 	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, ro), Log: h.logPath(t), LogStdout: true, Extra: extra})
 	if err != nil {
-		h.settle(t, "cannot start the task's runner: "+err.Error())
+		h.settle(t, "cannot start the task's runner: "+err.Error(), true)
 		return fmt.Errorf("cannot start the runner of task %s: %w", t.Name, err)
 	}
-	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
-		// The runner may have recorded itself, or even its end, already.
-		start, ok, err := sys.StartOf(pid)
-		switch {
-		case err != nil || !ok:
-		case s.State == "":
-			*s = workspace.TaskStatus{State: workspace.TaskRunning, PID: pid, PIDStart: start}
-		case s.State == workspace.TaskQueued && s.PID == 0:
-			s.PID, s.PIDStart = pid, start
-		}
-	}); err != nil {
+	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) { recordRunner(s, pid) }); err != nil {
 		return err
 	}
 	h.report(t)
@@ -240,6 +302,19 @@ func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot mach
 			full.Error(), t.Name, t.Name, sys.ShellQuote(root.String()))
 	}
 	return nil
+}
+
+// recordRunner records the runner launch started at pid in s, unless the runner recorded itself, or even its end,
+// already: a task not yet started becomes running, and a queued or restarted one without a runner gets this one.
+func recordRunner(s *workspace.TaskStatus, pid int) {
+	start, ok, err := sys.StartOf(pid)
+	switch {
+	case err != nil || !ok:
+	case s.State == "":
+		*s = workspace.TaskStatus{State: workspace.TaskRunning, PID: pid, PIDStart: start}
+	case (s.State == workspace.TaskQueued || s.State == workspace.TaskRunning) && s.PID == 0:
+		s.PID, s.PIDStart = pid, start
+	}
 }
 
 // queuedDetail is the detail of a task queued at a full machine cap of limit.
@@ -295,7 +370,8 @@ func (h Host) report(t workspace.Task) {
 }
 
 // reportExisting is what start prints for a name the repo already has: the task as it stands, and that no session was
-// started, with what to do instead. A start never retries a task: a new attempt takes a new name.
+// started, with what to do instead. A start does not retry a task, except one whose session never started (restart):
+// a new attempt takes a new name.
 func (h Host) reportExisting(t workspace.Task) {
 	h.report(t)
 	state := stateWord(t.Status.Current())
@@ -311,6 +387,9 @@ func (h Host) reportExisting(t workspace.Task) {
 		next = "its work is imported; send it a follow-up, or start a task of another name for new work"
 	default:
 		next = "to try again, start a task of another name"
+		if retryOf(t, time.Now()) == retrySend {
+			next = "its last resumed session never started: send it the text again instead"
+		}
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, state, next)
 }
@@ -322,11 +401,12 @@ func stateWord(s workspace.TaskStatus) string {
 	return s.State
 }
 
-// settle records that task t ended with detail, unless its record already says it did.
-func (h Host) settle(t workspace.Task, detail string) {
+// settle records that task t ended with detail, unless its record already says it did. startFailed marks an end before
+// the session started that a start or send may try again (TaskStatus.StartFailed, D-231).
+func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		if s.State == "" || s.State == workspace.TaskRunning || s.State == workspace.TaskQueued {
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail}
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail, StartFailed: startFailed}
 		}
 	}); err != nil {
 		_, _ = fmt.Fprintf(h.Out, "warning: cannot record the end of task %s: %v\n", t.Name, err)
@@ -478,7 +558,7 @@ func Runner(h Host, o RunnerOptions) error {
 	h.log(t, "running the session")
 	opts, err := h.sessionOptions(p, root, t, o)
 	if err != nil {
-		h.finish(t, workspace.TaskEnded, "the session did not start: "+err.Error(), nil)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
 	}
 	capture := tool.NewIDCapture(opts.Tool, h.Out)
@@ -590,7 +670,7 @@ func (h Host) waitSlot(p *policy.Policy, t workspace.Task) (slot machinecap.Slot
 			return slot, p, true, nil
 		}
 		if !errors.As(err, &machinecap.Full{}) {
-			h.settle(t, "the queued task could not take a machine slot: "+err.Error())
+			h.settle(t, "the queued task could not take a machine slot: "+err.Error(), true)
 			return slot, p, false, err
 		}
 		h.Sleep(queuePoll + rand.N(queuePoll/2))
@@ -642,7 +722,8 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 }
 
 // afterSession settles the task once its session, run on opts, returned rc and the backend's end reason (err: it
-// never ran).
+// never ran). A session that never started (err, or driver.SessionStartFailed) is marked so that the task can be
+// tried again under its name (TaskStatus.StartFailed, D-231).
 func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, err error) error {
 	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 	switch {
@@ -652,13 +733,13 @@ func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOpt
 		h.finish(t, workspace.TaskEnded, "cancelled (emu task cancel)", exitOf(rc, err))
 		return nil
 	case err != nil:
-		h.finish(t, workspace.TaskEnded, "the session did not start: "+err.Error(), nil)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
 	case driver.SessionStartFailed(rc):
-		h.finish(t, workspace.TaskEnded, fmt.Sprintf("the session did not start (exit status %d)", rc), &rc)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: fmt.Sprintf("the session did not start (exit status %d)", rc), Exit: &rc, StartFailed: true})
 		return sys.ExitError{Code: rc}
 	case rc != 0:
-		h.finishEnd(t, workspace.TaskEnded, exitedDetail(rc, reason, opts), &rc, reason)
+		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: exitedDetail(rc, reason, opts), Exit: &rc, EndReason: reason})
 		return sys.ExitError{Code: rc}
 	}
 	if h.waits(cur) {
@@ -752,16 +833,13 @@ func exitOf(rc int, err error) *int {
 
 // finish records the task's end state with detail and the session's exit status (nil: it never ran), and logs it.
 func (h Host) finish(t workspace.Task, state, detail string, exit *int) {
-	h.finishEnd(t, state, detail, exit, "")
+	h.record(t, workspace.TaskStatus{State: state, Detail: detail, Exit: exit})
 }
 
-// finishEnd is finish for a session the backend ended: reason (a driver.End* reason, "" for none) is kept in the
-// task's status.
-func (h Host) finishEnd(t workspace.Task, state, detail string, exit *int, reason string) {
-	h.log(t, strings.TrimSpace(state+": "+detail))
-	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
-		*s = workspace.TaskStatus{State: state, Detail: detail, Exit: exit, EndReason: reason}
-	}); err != nil {
+// record writes s as the task's status, replacing what it held, and logs its state and detail.
+func (h Host) record(t workspace.Task, s workspace.TaskStatus) {
+	h.log(t, strings.TrimSpace(s.State+": "+s.Detail))
+	if _, err := workspace.UpdateTaskStatus(h.C, t, func(cur *workspace.TaskStatus) { *cur = s }); err != nil {
 		h.log(t, "cannot record the end: "+err.Error())
 	}
 }
@@ -801,7 +879,7 @@ func Cancel(h Host, o CancelOptions) error {
 	}
 	if !t.Status.Live() {
 		if t.Status.State == workspace.TaskRunning || t.Status.State == workspace.TaskQueued {
-			h.settle(t, t.Status.Current().Detail)
+			h.settle(t, t.Status.Current().Detail, t.Status.Current().StartFailed)
 		}
 		t, _ = workspace.FindTask(h.C, parent, o.Name)
 		_, _ = fmt.Fprintf(h.Out, "task %s: %s; nothing to stop\n", t.Name, stateWord(t.Status.Current()))
@@ -823,7 +901,7 @@ func Cancel(h Host, o CancelOptions) error {
 			"emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	}
 	// A runner stopped before its session began dies of the signal without recording why.
-	h.settle(t, "cancelled (emu task cancel)")
+	h.settle(t, "cancelled (emu task cancel)", false)
 	t, _ = workspace.FindTask(h.C, parent, o.Name)
 	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept: %s\n", t.Name, stateWord(t.Status.Current()), importTry)
 	return nil

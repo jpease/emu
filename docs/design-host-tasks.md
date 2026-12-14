@@ -171,7 +171,9 @@ two tasks never write the same ref (section 4.3).
 
 A task name is checked to be a short lowercase slug before it reaches a path, a volume name or a ref. It never carries
 session text, as D-109 requires of commands. The name also identifies the task: starting a task whose name exists
-returns that task and starts nothing. A name reused after its task was removed starts a new task with an empty HOME.
+returns that task and starts nothing, unless its session never started for a reason of emu's or the machine's: then the
+start starts it again on its workspace (D-231). A name reused after its task was removed starts a new task with an
+empty HOME.
 
 ### 4.3 Workspace
 

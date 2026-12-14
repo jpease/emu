@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -3762,6 +3762,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The name is a short lowercase slug (`repo.TaskName`) and the idempotency key: the same name always means the same
     task. `$EMU_STATE/tasks/<repo slug>/<name>.json` maps it to the workspace. Removing the task deletes that record,
     which frees the name.
+  - **Amended (#78):** a start of a name whose task never started its session (D-231) starts that task again, on the
+    same workspace; any other existing task is still returned as it stands.
   - Every `emu import` holds a lock on the repo's common git directory while it writes there.
   - `emu quarantine` marks the repo and each task workspace under a per-repo tasks lock, which opening a task also
     takes.
@@ -5977,6 +5979,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     refuse running work.
   - A queue daemon or a FIFO across instances: a second process to keep alive, for an order the owner did not ask for.
   - Removing a cancelled queued task's record: it would drop the audit trail of a start a host agent made.
+- **Amended (#78):** a queued task whose runner died never started its session, so a start of its name starts it
+  again on its workspace instead of needing a new name (D-231).
 
 ### `emu task conflicts` reports conflicts between finished task branches before landing, read-only (#42) {#D-193}
 
@@ -6206,3 +6210,38 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     compose does; both start and the proxy is recreated once. The real two-start race is left to the integration run.
 - **Rejected:** retrying a failed compose run (it still races, and a second recreate drops the first start's
   network); a lock around the whole session start (it would serialize every session's start, not only the proxy's).
+
+### A task whose session never started is tried again under its name: `start` without a conversation, `send` with one (#78) {#D-231}
+
+- **Decision (implementer):** the issue asked that a task failing before its session starts, for a reason of emu's or
+  the machine's, be retryable with `emu task send` or a restart, without a new name (see #75).
+  - **Marking.** The runner records such an end `ended` with `start_failed` set in the task's record
+    (`workspace.TaskStatus.StartFailed`): an error before the session ran (`emu.RunTask` failed: a proxy that did not
+    come up, docker not answering, the policy refusing the options, a workspace check), docker's 125 or 127
+    (`driver.SessionStartFailed`), a runner start could not spawn, and a queued runner that could not take a slot.
+    A queued task whose runner died reads that way too. A cancel, a session that ran and failed, and a running task
+    whose runner died (its session may have run) are not marked; a task start opened and never left a runner for
+    (no state after a minute) counts as marked.
+  - **Start again.** `emu task start NAME` (and `task_start`) of such a task with no conversation id starts it again
+    instead of returning it: on its own workspace and base branch, with this start's prompt, tool and model, through
+    the machine cap as a new start (refused when full, queued with `--wait`). It moves the task to `running` or
+    `queued` under the repo's tasks lock, so of two starts at once one starts it and the other is told it runs. A
+    `--base` other than the task's is refused. The start is recorded as a `start` action, and the line
+    `task NAME: its last start's session never started; starting it again under its name` comes first.
+  - **Send again.** A task whose resumed session never started keeps the conversation id of its earlier session:
+    `emu task send` resumes it again, and a start of the name says to send instead.
+  - **Offered.** `allowed_actions` of such an `ended` task list `start` (`emu task start NAME --prompt '<prompt>'
+    REPO`) or `send` before the owner's import. A send to a task with no conversation is refused with the start as
+    its `try:`.
+- **Reason:** a start that loses a race on the proxy, or meets docker restarting, did nothing: no session ran and the
+  workspace holds no work of it. Making the caller invent a new name for the same work leaves a dead task beside it
+  and a workspace that is never used. Every other end still needs a new name, because a session that ran may have
+  left work the next prompt would build on without anyone deciding so.
+- **Consequence:**
+  - A start again runs on the workspace the failed start prepared, as a send's session does; the task's branches and
+    refs stay under its slug.
+  - The record keeps the first start's `created` time; `updated_at` and the session record show the start again.
+  - A start that keeps failing can be started again each time; the machine cap and each start's own checks bound it.
+- **Rejected:** a separate `emu task restart` verb (a new verb for what `start` of the same name already means to a
+  caller); retrying inside the runner (it would hide a failure that is not transient, such as a refused policy);
+  marking every `ended` task retryable (a session that ran may have left work).

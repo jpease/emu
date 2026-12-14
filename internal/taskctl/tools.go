@@ -55,7 +55,9 @@ func startTool() tool {
 			"seeded from a host branch, on the repo's policy network profile (llm unless the owner set task_net) and " +
 			"caps, running on prompt and importing its own work when it ends cleanly. Returns at once with the task's " +
 			"status. A name the repo already has returns that task and starts nothing, and says so: that is no retry, " +
-			"so to try again after a task ended or was refused, start one with a new name. When the machine cap is full " +
+			"so to try again after a task ended or was refused, start one with a new name. The exception is a task " +
+			"whose session never started for a reason of emu's (its allowed_actions offer start): a start of its name " +
+			"starts it again on its workspace. When the machine cap is full " +
 			"the start is refused, or with wait \"true\" the task is queued and its session starts on its own when a slot " +
 			"frees (task_cancel takes it off the queue). Refused when gitleaks finds a secret in the prompt, which an " +
 			"untrusted session reads, and when tool or model is not on the owner's task_tools list for the repo (with no " +

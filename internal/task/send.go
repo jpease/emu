@@ -127,7 +127,8 @@ func (h Host) resume(t workspace.Task, prev workspace.TaskStatus, root repo.Path
 	return nil
 }
 
-// checkSendable refuses a task that send cannot resume at now.
+// checkSendable refuses a task that send cannot resume at now. A task whose resumed session never started (retryOf:
+// retrySend, D-231) is sent text again; one whose first session never started has no conversation and is started again.
 func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 	state := t.Status.CurrentAt(now)
 	status := "emu task status " + t.Name.String() + " " + sys.ShellQuote(root.String())
@@ -141,8 +142,15 @@ func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 		return sys.Refuse(fmt.Sprintf("task %s is paused on a refused import: only the owner's import ends the pause, not a send", t.Name),
 			"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	default:
-		return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task or follows up an imported one",
-			t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+		switch retryOf(t, now) {
+		case retrySend:
+		case retryStart:
+			return sys.Refuse(fmt.Sprintf("task %s's session never started (%s), so it has no conversation to resume: start it again under its name",
+				t.Name, sys.SanitizeLine(state.Detail)), "emu task start "+t.Name.String()+" --prompt '<prompt>' "+sys.ShellQuote(root.String()))
+		default:
+			return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task or follows up an imported one",
+				t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+		}
 	}
 	switch tl := tool.Tool(t.Tool); {
 	case t.Tool == "":

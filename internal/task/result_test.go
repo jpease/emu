@@ -314,7 +314,7 @@ func TestEndedAndRefusedTasksOfferTheImportAsTheOwnersStep(t *testing.T) {
 		}
 	}
 	for _, st := range []workspace.TaskStatus{{State: workspace.TaskWaiting}, {State: workspace.TaskImported}} {
-		for _, a := range actions(st.State, "fix-login", "/repo") {
+		for _, a := range actions(st.State, retryNone, "fix-login", "/repo") {
 			if a.OwnerStep {
 				t.Errorf("%s: action %s is marked owner_step; a tool takes it", st.State, a.Action)
 			}
