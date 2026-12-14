@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -400,12 +401,12 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 			t.Errorf("%s: schema allows properties it does not name", tl.Name)
 		}
 		for p := range tl.InputSchema["properties"].(map[string]any) {
-			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds"}, p) {
+			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names"}, p) {
 				t.Errorf("%s takes %q", tl.Name, p)
 			}
 		}
 	}
-	want := []string{"task_start", "task_status", "task_result", "task_send", "task_cancel", "task_review", "task_land_request"}
+	want := []string{"task_start", "task_status", "task_result", "task_list", "task_send", "task_cancel", "task_review", "task_land_request"}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools = %v; want %v", names, want)
 	}
@@ -583,6 +584,14 @@ func TestNoToolCallReachesAnotherRepoOrAWiderProfile(t *testing.T) {
 		{"task_land_request", `{"name":"fix-login","branch":"feat","mode":"apply","yes":"true"}`},
 		{"task_land_request", `{"name":"fix-login"}`},
 		{"shell", `{"command":"git merge"}`},
+		{"task_list", `{"repo":` + q(f.other) + `}`},
+		{"task_list", `{"names":"secret"}`},
+		{"task_list", `{"names":"fix-login,secret"}`},
+		{"task_list", `{"names":"fix-login,../other"}`},
+		{"task_list", `{"names":["fix-login"]}`},
+		{"task_list", `{"names":" , "}`},
+		{"task_list", `{"state":"secret"}`},
+		{"task_list", `{"wait_seconds":"soon"}`},
 		{"task_start_in", `{"repo":` + q(f.other) + `,"name":"x"}`},
 	} {
 		res := cl.call(c.tool, c.args)
@@ -668,6 +677,8 @@ func TestEveryToolCallIsRecorded(t *testing.T) {
 		{"task_land_request", `{"name":"fix-login","branch":"feat"}`, false},
 		{"task_send", `{"name":"fix-login","text":"SEND-MARKER"}`, true},
 		{"task_cancel", `{"name":"fix-login"}`, false},
+		{"task_list", `{"names":"fix-login","wait_seconds":"0"}`, false},
+		{"task_list", `{"names":"nope"}`, true},
 		{"task_status", `{"name":"Bad Name"}`, true},
 		{"task_start", `{"name":"y","prompt":"p","net":"dev"}`, true},
 		{"task_result", `{"name":"nope"}`, true},
@@ -1020,5 +1031,196 @@ func TestAnEndedTaskNamesTheOwnersStepAndAStartOfItsNameSaysNothingStarted(t *te
 	}
 	if n := len(f.runners()); n != 0 {
 		t.Errorf("%d runners spawned for an existing name", n)
+	}
+}
+
+// setState records st as task name's status in the bound repo.
+func (f *fixture) setState(t *testing.T, name string, st workspace.TaskStatus) {
+	t.Helper()
+	tk, ok := workspace.FindTask(f.c, f.parent, mustName(t, name))
+	if !ok {
+		t.Fatalf("no task %s", name)
+	}
+	if _, err := workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) { *s = st }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listed is task_list's answer: the names, states and finished list.
+func listed(doc map[string]any) (names, states, finished []string) {
+	ts, _ := doc["tasks"].([]any)
+	for _, e := range ts {
+		names = append(names, fmt.Sprint(at(e, "name")))
+		states = append(states, fmt.Sprint(at(e, "state")))
+	}
+	fin, _ := doc["finished"].([]any)
+	finished = []string{}
+	for _, n := range fin {
+		finished = append(finished, fmt.Sprint(n))
+	}
+	return names, states, finished
+}
+
+// task_list lists the bound repo's tasks, and no other repo's, with the entries emu task ls --json prints; state and
+// names narrow it.
+func TestTaskListListsTheBoundReposTasksAsTaskLsDoes(t *testing.T) {
+	f := newFixture(t, false)
+	if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.other}, mustName(t, "secret"), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.openRunning(t, "a-run")
+	f.openRunning(t, "b-done")
+	f.openRunning(t, "c-wait")
+	rc := 0
+	f.setState(t, "b-done", workspace.TaskStatus{State: workspace.TaskImported, Exit: &rc})
+	f.setState(t, "c-wait", workspace.TaskStatus{State: workspace.TaskWaiting, Exit: &rc})
+	cl := f.dial(t)
+	cl.initialize()
+
+	doc := cl.ok("task_list", `{}`)
+	names, states, finished := listed(doc)
+	if !slices.Equal(names, []string{"a-run", "b-done", "c-wait"}) || !slices.Equal(states, []string{"running", "imported", "waiting"}) ||
+		len(finished) != 0 || doc["untrusted"] != true {
+		t.Errorf("task_list = %v; want a-run running, b-done imported, c-wait waiting, nothing finished, marked", doc)
+	}
+	if e := at(doc, "tasks").([]any)[0]; at(e, "branches") != float64(1) || at(e, "verify") != importer.VerifyNotRun || at(e, "deadline_at") == nil {
+		t.Errorf("a-run = %v; want 1 branch, verify not_run and a deadline", e)
+	}
+
+	var out bytes.Buffer
+	h := f.h
+	h.Out = &out
+	if err := task.List(h, task.ListOptions{RepoArg: f.root, JSON: true}); err != nil {
+		t.Fatal(err)
+	}
+	var ls map[string]any
+	if err := json.Unmarshal(out.Bytes(), &ls); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ls["tasks"], doc["tasks"]) || ls["untrusted"] != doc["untrusted"] {
+		t.Errorf("task_list's tasks differ from emu task ls --json's:\n%v\n%v", doc["tasks"], ls["tasks"])
+	}
+
+	for args, want := range map[string][]string{
+		`{"state":"waiting"}`:                         {"c-wait"},
+		`{"state":"refused"}`:                         nil,
+		`{"names":"c-wait, a-run"}`:                   {"a-run", "c-wait"},
+		`{"names":"a-run a-run"}`:                     {"a-run"},
+		`{"names":"a-run,b-done","state":"imported"}`: {"b-done"},
+	} {
+		if names, _, _ := listed(cl.ok("task_list", args)); !slices.Equal(names, want) {
+			t.Errorf("task_list %s = %v; want %v", args, names, want)
+		}
+	}
+}
+
+// A wait on two running tasks returns as soon as either stops running, and names it; one without names watches every
+// task running when it began, and not one that had already stopped.
+func TestTaskListWaitReturnsWhenOneOfSeveralStops(t *testing.T) {
+	f := newFixture(t, false)
+	f.openRunning(t, "one")
+	f.openRunning(t, "two")
+	f.openRunning(t, "idle")
+	f.setState(t, "idle", workspace.TaskStatus{State: workspace.TaskEnded})
+	cl := f.dial(t)
+	cl.initialize()
+	end := func(name string) {
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			tk, _ := workspace.FindTask(f.c, f.parent, mustName(t, name))
+			_, _ = workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) {
+				*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "done"}
+			})
+		}()
+	}
+
+	end("two")
+	start := time.Now()
+	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"10"}`)
+	names, states, finished := listed(doc)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the wait took %v after a change at 400ms; want it well before the 10 s cap", took)
+	}
+	if !slices.Equal(finished, []string{"two"}) || !slices.Equal(names, []string{"one", "two"}) || !slices.Equal(states, []string{"running", "ended"}) {
+		t.Errorf("task_list = %v; want two finished and ended, one still running", doc)
+	}
+
+	end("one")
+	start = time.Now()
+	doc = cl.ok("task_list", `{"wait_seconds":"10"}`)
+	if _, _, finished := listed(doc); !slices.Equal(finished, []string{"one"}) || time.Since(start) > 5*time.Second {
+		t.Errorf("a wait on every task = %v after %v; want one finished before the 10 s cap", doc["finished"], time.Since(start))
+	}
+}
+
+// A record removed during a wait that names it counts as finished: the call answers, naming it, and does not fail for
+// a name the repo no longer has.
+func TestTaskListWaitReportsARemovedRecordAsFinished(t *testing.T) {
+	f := newFixture(t, false)
+	f.openRunning(t, "one")
+	f.openRunning(t, "two")
+	cl := f.dial(t)
+	cl.initialize()
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		_ = os.Remove(filepath.Join(f.c.StateDir, "tasks", f.parent.String(), "two.json"))
+	}()
+	start := time.Now()
+	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"10"}`)
+	names, states, finished := listed(doc)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the wait took %v after the removal at 400ms; want it well before the 10 s cap", took)
+	}
+	if !slices.Equal(finished, []string{"two"}) || !slices.Equal(names, []string{"one"}) || !slices.Equal(states, []string{"running"}) {
+		t.Errorf("task_list = %v; want two finished and gone from the list, one still running", doc)
+	}
+	if r := cl.call("task_list", `{"names":"one,two"}`); !r.isError || !strings.Contains(fmt.Sprint(r.doc["error"]), "has no task two") {
+		t.Errorf("a new call naming the removed task = %+v; want a refusal", r)
+	}
+}
+
+// A wait whose tasks keep running returns at its limit with nothing finished; one whose tasks are none of them running
+// returns at once.
+func TestTaskListWaitEndsAtItsLimit(t *testing.T) {
+	f := newFixture(t, false)
+	f.openRunning(t, "one")
+	f.openRunning(t, "two")
+	f.openRunning(t, "idle")
+	f.setState(t, "idle", workspace.TaskStatus{State: workspace.TaskWaiting})
+	cl := f.dial(t)
+	cl.initialize()
+	start := time.Now()
+	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"1"}`)
+	if took := time.Since(start); took < 900*time.Millisecond || took > 2500*time.Millisecond {
+		t.Errorf("wait_seconds 1 took %v", took)
+	}
+	if _, states, finished := listed(doc); len(finished) != 0 || !slices.Equal(states, []string{"running", "running"}) {
+		t.Errorf("task_list at the limit = %v; want both running, nothing finished", doc)
+	}
+	start = time.Now()
+	doc = cl.ok("task_list", `{"names":"idle","wait_seconds":"120"}`)
+	if _, states, finished := listed(doc); time.Since(start) > time.Second || len(finished) != 0 || !slices.Equal(states, []string{"waiting"}) {
+		t.Errorf("a wait on a task that is not running = %v after %v; want it at once", doc, time.Since(start))
+	}
+}
+
+func TestParseNames(t *testing.T) {
+	for raw, want := range map[string][]string{"a": {"a"}, "b,a": {"b", "a"}, " a ,\tb\n a": {"a", "b"}} {
+		got, err := parseNames(map[string]string{"names": raw})
+		var s []string
+		for _, n := range got {
+			s = append(s, n.String())
+		}
+		if err != nil || !slices.Equal(s, want) {
+			t.Errorf("parseNames(%q) = %v, %v; want %v", raw, s, err, want)
+		}
+	}
+	if got, err := parseNames(map[string]string{}); got != nil || err != nil {
+		t.Errorf("no names = %v, %v; want nil for every task", got, err)
+	}
+	for _, raw := range []string{"", " ,, ", "A", "a;b", "../a", "a/b"} {
+		if _, err := parseNames(map[string]string{"names": raw}); err == nil {
+			t.Errorf("parseNames(%q) accepted", raw)
+		}
 	}
 }

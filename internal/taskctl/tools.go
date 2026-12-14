@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
@@ -46,25 +47,30 @@ var waitArg = argSpec{"wait_seconds", "wait up to this many seconds (a whole num
 
 var nameArg = argSpec{"name", "the task's name: 1 to 32 lowercase letters, digits and single hyphens, unique in the repo", true}
 
+// startTool is task_start: emu task start (docs/design-host-tasks.md section 5.1).
+func startTool() tool {
+	return tool{
+		name: "task_start",
+		desc: "Start a task of the bound repo: an emu session of the repo's policy tool, in a workspace of its own " +
+			"seeded from a host branch, on the repo's policy network profile (llm unless the owner set task_net) and " +
+			"caps, running on prompt and importing its own work when it ends cleanly. Returns at once with the task's " +
+			"status. A name the repo already has returns that task and starts nothing, and says so: that is no retry, " +
+			"so to try again after a task ended or was refused, start one with a new name. Refused when the machine cap is " +
+			"full (never queued), when gitleaks finds a secret in the prompt, which an untrusted session reads, and when tool " +
+			"or model is not on the owner's task_tools list for the repo (with no list, neither is accepted).",
+		args: []argSpec{nameArg,
+			{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
+			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out)", false},
+			{"tool", "the tool to run (claude, codex, gemini or omp) instead of the repo's policy tool; it must be on the owner's task_tools list", false},
+			{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false}},
+		run: (*Server).start,
+	}
+}
+
 // tools is the surface: emu's task verbs (docs/design-host-tasks.md section 5) and nothing else.
 func tools() []tool {
 	return []tool{
-		{
-			name: "task_start",
-			desc: "Start a task of the bound repo: an emu session of the repo's policy tool, in a workspace of its own " +
-				"seeded from a host branch, on the repo's policy network profile (llm unless the owner set task_net) and " +
-				"caps, running on prompt and importing its own work when it ends cleanly. Returns at once with the task's " +
-				"status. A name the repo already has returns that task and starts nothing, and says so: that is no retry, " +
-				"so to try again after a task ended or was refused, start one with a new name. Refused when the machine cap is " +
-				"full (never queued), when gitleaks finds a secret in the prompt, which an untrusted session reads, and when tool " +
-				"or model is not on the owner's task_tools list for the repo (with no list, neither is accepted).",
-			args: []argSpec{nameArg,
-				{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
-				{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out)", false},
-				{"tool", "the tool to run (claude, codex, gemini or omp) instead of the repo's policy tool; it must be on the owner's task_tools list", false},
-				{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false}},
-			run: (*Server).start,
-		},
+		startTool(),
 		{
 			name: "task_status",
 			desc: "Where a task of the bound repo stands: its state (running, waiting, ended, imported or refused), its " +
@@ -83,6 +89,7 @@ func tools() []tool {
 			args: []argSpec{nameArg, waitArg},
 			run:  (*Server).result,
 		},
+		listTool(),
 		sendTool(),
 		{
 			name: "task_cancel",
@@ -124,6 +131,28 @@ func sendTool() tool {
 			"text's length and SHA-256, never the text.",
 		args: []argSpec{nameArg, {"text", "the text to send to the task's agent, at most 64 KiB", true}},
 		run:  (*Server).send,
+	}
+}
+
+// listTool is task_list: emu task ls, and a wait on several tasks at once (#39, D-190).
+func listTool() tool {
+	return tool{
+		name: "task_list",
+		desc: "Every task of the bound repo, by name: its state (running, waiting, ended, imported or refused), " +
+			"detail, when it started, was last updated and will hit its deadline, how many branches were imported from " +
+			"it and their verify result taken together. With wait_seconds it blocks, up to 120 s, until one of the " +
+			"listed tasks that was running when the call began is no longer running, and finished names each such " +
+			"task: use it to wait on several tasks at once instead of calling task_status for each.",
+		args: []argSpec{
+			{"state", "list only the tasks in this state: running, waiting, ended, imported or refused (default: every state); " +
+				"a wait still watches every task names selects", false},
+			{"names", "only these tasks of the bound repo: names separated by commas or spaces (default: every task); " +
+				"a name the repo lacks when the call begins refuses it, and one removed during a wait counts as finished", false},
+			{"wait_seconds", "wait up to this many seconds (a whole number, at most 120; default 0, no wait) and return as " +
+				"soon as one of the tasks that names selects, and that was running when the call began, is no longer running; " +
+				"at once when none was running", false},
+		},
+		run: (*Server).list,
 	}
 }
 
@@ -340,6 +369,117 @@ func (s *Server) result(a map[string]string, rec *callRecord) (any, error) {
 		return nil, err
 	}
 	return s.showWaiting(task.Result, name, a)
+}
+
+// listDoc is task_list's answer: emu task ls --json's object, and the tasks the wait saw leave running.
+type listDoc struct {
+	task.ListDoc
+	// Finished names each selected task that was running when the call began and is no longer running, by name;
+	// empty without a wait, when none was running, and when the wait ran out.
+	Finished []string `json:"finished"`
+}
+
+// list is task_list: the bound repo's tasks that names selects (all without it), in state when one is given, after
+// waiting up to wait_seconds for one of them that was running at the call to stop running. The wait watches every
+// selected task whatever state filters, so a task that finished is named in finished even when the filter leaves
+// it out of the list. Each look reads the repo's task records again; their branches are read once, for the answer.
+// Every name must exist when the call begins; a record removed during the wait counts as finished (finished).
+func (s *Server) list(a map[string]string, _ *callRecord) (any, error) {
+	state, err := task.ParseState(a["state"])
+	if err != nil {
+		return nil, err
+	}
+	names, err := parseNames(a)
+	if err != nil {
+		return nil, err
+	}
+	wait, err := parseWait(a)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(wait)
+	var watched []repo.TaskName
+	for first := true; ; first = false {
+		now := time.Now()
+		ts, err := s.selected(names, first)
+		if err != nil {
+			return nil, err
+		}
+		if first {
+			watched = running(ts, now)
+		}
+		done := finished(ts, watched, now)
+		left := time.Until(deadline)
+		if len(done) > 0 || len(watched) == 0 || left <= 0 {
+			return listDoc{ListDoc: s.host.Listing(s.root, ts, state, now), Finished: done}, nil
+		}
+		time.Sleep(min(waitPoll, left))
+	}
+}
+
+// parseNames reads names: nil when absent (every task), else the task names it lists, separated by commas or white
+// space, each once. A list with no name, or a word that is no task name, is refused.
+func parseNames(a map[string]string) ([]repo.TaskName, error) {
+	raw, ok := a["names"]
+	if !ok {
+		return nil, nil
+	}
+	words := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	if len(words) == 0 {
+		return nil, sys.RefuseNoTry("names lists no task: give task names separated by commas or spaces, or leave names out for every task")
+	}
+	var out []repo.TaskName
+	for _, w := range words {
+		n, err := repo.ParseTaskName(w)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// selected is the bound repo's tasks, by name: every one for nil names, else those names lists. With strict, each
+// listed name must be one the repo has; without it (a later look of a wait) a name whose record was removed since is
+// left out, so finished reports it instead of the call failing.
+func (s *Server) selected(names []repo.TaskName, strict bool) ([]workspace.Task, error) {
+	ts := workspace.TasksOf(s.c, s.parent)
+	if names == nil {
+		return ts, nil
+	}
+	for _, n := range names {
+		if strict && !slices.ContainsFunc(ts, func(t workspace.Task) bool { return t.Name == n }) {
+			return nil, sys.RefuseNoTry(fmt.Sprintf("%s has no task %s", s.root, n))
+		}
+	}
+	return slices.DeleteFunc(ts, func(t workspace.Task) bool { return !slices.Contains(names, t.Name) }), nil
+}
+
+// running is the names of the tasks of ts that are running at now, as a reader takes them.
+func running(ts []workspace.Task, now time.Time) []repo.TaskName {
+	var out []repo.TaskName
+	for _, t := range ts {
+		if task.StateAt(t, now) == workspace.TaskRunning {
+			out = append(out, t.Name)
+		}
+	}
+	return out
+}
+
+// finished is the names of watched whose task in ts is no longer running at now; a task that is gone from ts (its
+// record was removed during the wait, whether or not names listed it) counts as finished too, so a wait never
+// outlasts what it watches.
+func finished(ts []workspace.Task, watched []repo.TaskName, now time.Time) []string {
+	out := []string{}
+	for _, n := range watched {
+		i := slices.IndexFunc(ts, func(t workspace.Task) bool { return t.Name == n })
+		if i < 0 || task.StateAt(ts[i], now) != workspace.TaskRunning {
+			out = append(out, n.String())
+		}
+	}
+	return out
 }
 
 func (s *Server) send(a map[string]string, rec *callRecord) (any, error) {

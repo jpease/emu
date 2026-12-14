@@ -12,10 +12,24 @@ import (
 )
 
 const (
-	taskUsage = `usage: emu task <start|status|result|send|cancel>
+	taskUsage = `usage: emu task <start|ls|status|result|send|cancel>
 
 Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
+`
+	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [repo]
+
+List every task of the repo, by name: its state (running, waiting, ended, imported or refused), when it started and,
+while it runs, when its session's deadline ends it, how many branches were imported from its workspace and their
+verify result taken together (flagged when any branch is, passed when all are, not run otherwise).
+
+  --json         print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
+                 (null unless running), branches (a count; null when unreadable), verify (null with no branch),
+                 notes}] and untrusted. detail is the session's text (an import refusal can quote paths it wrote);
+                 the object is marked "untrusted": true. Without --json, the details are printed between BEGIN
+                 and END lines when stdout is not a terminal.
+  --state STATE  list only the tasks in STATE: running, waiting, ended, imported or refused
+  repo           the git repository (default: the one containing the current directory)
 `
 	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [repo]
 
@@ -212,6 +226,42 @@ func parseTaskSend(args []string) (Command, error) {
 	return taskSendCommand(o), nil
 }
 
+// parseTaskLs parses `emu task ls [--json] [--state STATE] [repo]`, options in any position.
+func parseTaskLs(args []string) (Command, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	o := task.ListOptions{JSON: asJSON}
+	var pos []string
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case a == "--state":
+			if i+1 >= len(rest) {
+				return nil, sys.UsageError{Msg: "--state needs a value"}
+			}
+			i++
+			st, err := task.ParseState(rest[i])
+			if err != nil || st == "" {
+				return nil, sys.UsageError{Msg: "--state takes running, waiting, ended, imported or refused"}
+			}
+			o.State = st
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) > 1 {
+		return nil, sys.UsageError{Msg: "unexpected argument: " + pos[1]}
+	}
+	o.RepoArg = "."
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+	}
+	return taskLsCommand(o), nil
+}
+
 // parseTaskShow parses `emu task status|result [--json] NAME [repo]`.
 func parseTaskShow(args []string) (task.ShowOptions, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
@@ -279,6 +329,8 @@ func repoOperand(pos []string) string {
 
 type taskStartCommand task.StartOptions
 
+type taskLsCommand task.ListOptions
+
 type taskStatusCommand task.ShowOptions
 
 type taskResultCommand task.ShowOptions
@@ -295,6 +347,14 @@ func (o taskStartCommand) Exec(c *config.Config) error {
 		return err
 	}
 	return task.Start(h, task.StartOptions(o))
+}
+
+func (o taskLsCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.List(h, task.ListOptions(o))
 }
 
 func (o taskStatusCommand) Exec(c *config.Config) error {

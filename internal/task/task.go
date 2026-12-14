@@ -1,4 +1,4 @@
-// Package task is `emu task start`, `status`, `result`, `send` and `cancel` (docs/design-host-tasks.md sections 4.4,
+// Package task is `emu task start`, `ls`, `status`, `result`, `send` and `cancel` (docs/design-host-tasks.md sections 4.4,
 // 4.7, 5.1 to 5.5): a task session started for a host agent that returns at once, runs on without its caller, and imports
 // itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap (D-127), opens the task's
 // workspace (workspace.OpenTask) and leaves the rest to a runner: emu itself, started detached as emu watch is

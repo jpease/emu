@@ -31,3 +31,26 @@ func TestParseTaskStatusAndResult(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTaskLs(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want Command
+	}{
+		{[]string{"task", "ls"}, taskLsCommand(task.ListOptions{RepoArg: "."})},
+		{[]string{"task", "ls", "--json", "/r"}, taskLsCommand(task.ListOptions{RepoArg: "/r", JSON: true})},
+		{[]string{"task", "ls", "/r", "--state", "waiting", "--json"}, taskLsCommand(task.ListOptions{RepoArg: "/r", State: "waiting", JSON: true})},
+	} {
+		if got, err := ParseCommand(tc.args); err != nil || got != tc.want {
+			t.Errorf("%v = %#v, %v; want %#v", tc.args, got, err, tc.want)
+		}
+	}
+	for _, bad := range [][]string{
+		{"task", "ls", "a", "b"}, {"task", "ls", "--state"}, {"task", "ls", "--state", "done"}, {"task", "ls", "--state", ""},
+		{"task", "ls", "--all"},
+	} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
