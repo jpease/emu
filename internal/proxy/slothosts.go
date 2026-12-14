@@ -24,12 +24,14 @@ import (
 // lease needs nothing done. A lease whose slot no process holds is stale: its emu run died before its end. The slot's
 // next holder replaces or drops the entry before its tunnel opens, and emu reap drops it meanwhile.
 
-// SlotLease names the holder of a macOS VM slot's repo hosts.
+// SlotLease names the holder of a macOS VM slot's repo hosts: a session, or a verify run (Verify, D-191), whose hosts
+// are its verify_allow, on the slot's verify listener alone.
 type SlotLease struct {
 	Slot    int    `json:"slot"`
 	Session string `json:"session"` // the VM clone's name, which the session record names the session by
 	Slug    string `json:"slug"`
-	PID     int    `json:"pid"` // emu run's
+	PID     int    `json:"pid"` // emu run's, or the verify run's emu import or emu verify
+	Verify  bool   `json:"verify,omitempty"`
 }
 
 // slotKey names slot's entry in the sessions state, its host list and its lease.
@@ -60,14 +62,14 @@ func readLease(dir string, slot int) (SlotLease, error) {
 
 // setSlot is st with slot's entry holding hosts, or with none when hosts is empty. The entry the slot had goes either
 // way: it is an earlier holder's.
-func setSlot(st sessionState, slot int, hosts []Host) sessionState {
+func setSlot(st sessionState, slot int, hosts []Host, verify bool) sessionState {
 	next := maps.Clone(st)
 	if next == nil {
 		next = sessionState{}
 	}
 	delete(next, slotKey(slot))
 	if len(hosts) > 0 {
-		next[slotKey(slot)] = sessionEntry{Slot: &slot, Hosts: hosts}
+		next[slotKey(slot)] = sessionEntry{Slot: &slot, Verify: verify, Hosts: hosts}
 	}
 	return next
 }
@@ -105,7 +107,7 @@ func (h slotHosts) start(ctx context.Context, lease SlotLease, hosts []Host) err
 	if err := config.WriteAtomic(leasePath(h.dir, lease.Slot), append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, lease.Slot, hosts) }, h.reconfigure)
+	return applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, lease.Slot, hosts, lease.Verify) }, h.reconfigure)
 }
 
 // end is EndSlotHosts in h.
@@ -123,7 +125,7 @@ func (h slotHosts) end(ctx context.Context, slot int) error {
 
 // drop removes slot's entry and then its lease. The caller holds the lock. A failed reconfigure keeps the lease.
 func (h slotHosts) drop(ctx context.Context, slot int) error {
-	if err := applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, slot, nil) }, h.reconfigure); err != nil {
+	if err := applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, slot, nil, false) }, h.reconfigure); err != nil {
 		return err
 	}
 	if err := os.Remove(leasePath(h.dir, slot)); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -51,6 +51,7 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"http_port 3138 name=vm0-llm-omp-codex", "http_port 3139 name=vm0-llm-omp-claude-codex", "http_port 3140 name=vm0-llm-shell",
 		"http_port 3141 name=vm0-dev-claude", "http_port 3149 name=vm0-dev-shell",
 		"http_port 3152 name=vm1-llm-claude", "http_port 3160 name=vm1-llm-shell", "http_port 3169 name=vm1-dev-shell",
+		"http_port 3170 name=vm0-verify", "http_port 3171 name=vm1-verify",
 		"acl net_pools src 10.1.0.0/16 10.2.0.0/16",
 		"acl net_llm src " + strings.Join(slices(llm, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
 		"acl net_dev src " + strings.Join(slices(dev, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
@@ -68,7 +69,9 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"acl openai_api dstdomain -n api.openai.com",
 		"acl gemini_api dstdomain -n generativelanguage.googleapis.com",
 		"acl chatgpt_api dstdomain -n chatgpt.com",
-		"http_access deny on_llm !net_llm", "http_access deny on_dev !net_dev",
+		"http_access deny on_llm !net_llm", "http_access deny on_dev !net_dev !net_verify",
+		"http_access deny net_verify !on_dev", "http_access deny on_vm_verify net_pools",
+		"acl net_verify src " + dev(verifySlice), "acl on_vm_verify myportname vm0-verify vm1-verify",
 		"http_access deny on_keys net_llm", "http_access deny on_keys net_dev",
 		"http_access deny on_vm_llm net_pools", "http_access deny on_vm_dev net_pools",
 		"http_access deny net_anthropic_held anthropic_api", "http_access deny on_vm_openai_held openai_api",
@@ -80,10 +83,17 @@ func TestRenderSquidConfSlices(t *testing.T) {
 			t.Errorf("squid.conf lacks %q", want)
 		}
 	}
-	// The keys slices (the pools' last sixteenths) and the unused ones serve no session listener and no tool's hosts.
+	// The keys slices (the pools' last sixteenths) and the unused ones serve no session listener and no tool's hosts;
+	// the dev pool's verify slice is named by net_verify alone (D-191), which no allow rule names.
 	for i := 9; i < 16; i++ {
-		if strings.Contains(conf, llm(i)) || strings.Contains(conf, dev(i)) {
+		rest := strings.ReplaceAll(conf, "acl net_verify src "+dev(verifySlice)+"\n", "")
+		if strings.Contains(rest, llm(i)) || strings.Contains(rest, dev(i)) {
 			t.Errorf("slice %d appears in a session ACL:\n%s", i, conf)
+		}
+	}
+	for line := range strings.Lines(conf) {
+		if strings.HasPrefix(line, "http_access allow") && (strings.Contains(line, "net_verify") || strings.Contains(line, "on_vm_verify")) {
+			t.Errorf("a class rule allows the verify runs: %q", line)
 		}
 	}
 	// No shell rule: shell reaches no vendor host.
@@ -179,9 +189,21 @@ func TestVMListeners(t *testing.T) {
 	if got := len(seen) - fixed; got != VMSlots*vmSlotListeners {
 		t.Errorf("%d VM listeners, want %d", got, VMSlots*vmSlotListeners)
 	}
-	for _, port := range []int{SquidPortKeys, SquidPortMCP, goproxy.Port, SquidPortGoProxy, vmSlotLast(VMSlots-1) + 1} {
+	for _, port := range []int{SquidPortKeys, SquidPortMCP, goproxy.Port, SquidPortGoProxy, VMVerifyListener(VMSlots-1).Port + 1} {
 		if s, ok := VMSlotOf(port); ok {
 			t.Errorf("VMSlotOf(%d) = slot %d; it is no VM listener's", port, s)
+		}
+	}
+	// Each slot's verify listener (D-191) follows the last slot's VM listeners, on a port of its own, and VMSlotOf gives
+	// its slot back.
+	for s := range VMSlots {
+		l := VMVerifyListener(s)
+		if other, dup := seen[l.Port]; dup || l.Port <= vmSlotLast(VMSlots-1) {
+			t.Errorf("%s at %d shares its port with %q or is not after the VM listeners", l.Name, l.Port, other)
+		}
+		seen[l.Port] = l.Name
+		if got, ok := VMSlotOf(l.Port); !ok || got != s {
+			t.Errorf("VMSlotOf(%d) = %d, %v; want slot %d", l.Port, got, ok, s)
 		}
 	}
 	if l := VMListener(1, NetDev, ClassOf(tool.ToolGemini, true)); l.Name != "vm1-dev-gemini-held" {

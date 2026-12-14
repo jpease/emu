@@ -24,9 +24,10 @@ import (
 // verifyArgs is the `docker run` of one verify job in image, named name, on network (createVerifyNet), with deadline
 // as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (hardenArgs) with a
 // session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
-// for the Go module proxy (driver.VerifyRegistryEnv; the network's only other member), its /dev/shm, and mounts
-// (verifyMounts), the include copy and the siblings. Nothing else of the host: no HOME or workspace volume, no
-// provider keys, no web proxy. /work is an anonymous volume, removed with the container; HOME is a tmpfs.
+// for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, and mounts (verifyMounts), the include copy and
+// the siblings. Nothing else of the host: no HOME or workspace volume, no provider keys. A job with verify_allow hosts
+// (D-191) also gets a dev session's web proxy settings, for the proxy on its network, which lets it reach those hosts
+// alone; one without gets no web proxy. /work is an anonymous volume, removed with the container; HOME is a tmpfs.
 func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpuset string, mounts []string) []string {
 	mem := job.Mem.Docker()
 	a := []string{"run", "--rm", "-i", "--init", "--name", name, "--network", network,
@@ -38,6 +39,13 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 		"--label", "emu=1", "--label", slugLabel(job.Slug), "--label", deadlineLabel+"="+deadline.String())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-w", "/work", "-e", "LANG=C.UTF-8", "-e", "EMU_VERIFY=1")
+	if len(job.Hosts) > 0 {
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+			a = append(a, "-e", k+"="+ProxyURL(proxy.NetDev))
+		}
+		no := noProxy(proxy.NetDev, nil, nil)
+		a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1")
+	}
 	for _, kv := range slices.Concat(job.Env, driver.VerifyRegistryEnv(job.Env, proxy.GoProxyURL)) {
 		a = append(a, "-e", kv)
 	}
@@ -46,25 +54,40 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 	return append(a, driver.VerifyScriptArgs(job)...)
 }
 
-// verifyNetSuffix ends the name of a verify run's network, which is its container's name and this.
-const verifyNetSuffix = "-vnet"
+// verifyNetSuffix ends the name of a verify run's network, which is its container's name and this; a run with
+// verify_allow hosts (D-191) has verifyHostsNetSuffix instead, which tells ReconnectProxy to join the proxy to it too.
+const (
+	verifyNetSuffix      = "-vnet"
+	verifyHostsNetSuffix = "-vhnet"
+)
 
 // createVerifyNet creates the network of verify container name (D-181): internal, on a free /28 of the dev pool's
 // verify slice (proxy.Pools.Verify), labelled with the run's deadline d so that emu reap removes it if emu import is
-// gone, and with the Go module proxy, which also serves the package registries, joined as its only other member. The
-// proxy (Squid) never joins it, so the run reaches emu's registry proxy and nothing else: no web proxy, no GitHub, no
-// key forwarder. It returns the network's name and subnet.
-func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline) (string, netip.Prefix, error) {
+// gone, and with the Go module proxy, which also serves the package registries, joined to it. Without hosts the proxy
+// (Squid) never joins it, so the run reaches emu's registry proxy and nothing else: no web proxy, no GitHub, no key
+// forwarder. With hosts (verify_allow, D-191) the proxy joins it too; Squid serves the verify slice on the dev listener
+// alone and allows it nothing but the run's own entry of per-session hosts (startVerifyHosts). It returns the
+// network's name and subnet.
+func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline, hosts bool) (string, netip.Prefix, error) {
 	pools, err := proxy.PoolsFromEnv()
 	if err != nil {
 		return "", netip.Prefix{}, err
 	}
 	network := name + verifyNetSuffix
+	if hosts {
+		network = name + verifyHostsNetSuffix
+	}
 	subnet, err := allocNet(ctx, network, pools.Verify(), "verify runs", proxy.PoolDevEnv, s, d, 0)
 	if err != nil {
 		return "", netip.Prefix{}, err
 	}
-	if err := joinGoProxy(ctx, network); err != nil {
+	err = joinGoProxy(ctx, network)
+	if err == nil && hosts {
+		if out, cerr := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(network, proxy.ProxyContainer(), "")...)); cerr != nil {
+			err = sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer(), network, strings.TrimSpace(string(out)))
+		}
+	}
+	if err != nil {
 		_ = removeSessionNet(ctx, network)
 		return "", netip.Prefix{}, err
 	}
@@ -168,10 +191,12 @@ func verifyImageReady(ctx context.Context, c *config.Config, ext imageext.Name) 
 
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only
 // other member is emu's registry proxy (createVerifyNet), with a thin bundle of job.Ref from the host repo on its
-// stdin, and stops it at driver.VerifyTimeout. The container and the network carry that deadline (plus a grace
-// minute) as their reap label, so emu reap stops and removes them if emu import is gone. The proxy is started first,
-// as `emu run` starts it. A run that failed or timed out gets the count of the registry proxy's 5xx answers to it
-// (VerifyResult.FetchErrors), so the report can tell a failed dependency fetch from a failed test.
+// stdin, and stops it at driver.VerifyLimit (the policy's verify_timeout, else driver.VerifyTimeout). The container and
+// the network carry that deadline (plus a grace minute) as their reap label, so emu reap stops and removes them if emu
+// import is gone. With verify_allow hosts (D-191) the proxy joins the network too, and the network's subnet gets those
+// hosts as a session's subnet gets its repo's (proxy.StartSessionHosts) until the run ends. The proxy is started
+// first, as `emu run` starts it. A run that failed or timed out gets the count of the registry proxy's 5xx answers to
+// it (VerifyResult.FetchErrors), so the report can tell a failed dependency fetch from a failed test.
 func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult {
 	if err := verifyImageReady(ctx, d.Config, job.Image); err != nil {
 		return job.NotRun(err.Error())
@@ -196,12 +221,20 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 		return job.NotRun(err.Error())
 	}
 	name := fmt.Sprintf(verifyNamePrefix+"%s-%d-%s", job.Slug, os.Getpid(), job.Commit[:min(12, len(job.Commit))])
-	deadline := deadlineAfter(time.Now(), sys.Timeout(driver.VerifyTimeout+time.Minute))
-	network, subnet, err := createVerifyNet(ctx, name, job.Slug, deadline)
+	deadline := deadlineAfter(time.Now(), sys.Timeout(driver.VerifyLimit(job)+time.Minute))
+	hosts := driver.VerifyHosts(job)
+	network, subnet, err := createVerifyNet(ctx, name, job.Slug, deadline, len(hosts) > 0)
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
 	defer func() { _ = removeSessionNet(context.Background(), network) }()
+	// Before anything runs on the network, as a session's start does; ended before the network goes (defers run in
+	// reverse).
+	endHosts, err := d.startVerifyHosts(ctx, network, subnet, hosts)
+	if err != nil {
+		return job.NotRun("the proxy did not take the policy's verify_allow hosts: " + err.Error())
+	}
+	defer endHosts()
 	mounts, release, err := d.verifyMounts(ctx, job, filepath.Join(d.Config.StateDir, "siblings", name))
 	defer release()
 	if err != nil {
@@ -211,7 +244,7 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
-	job.Starting("a container whose only network reaches emu's registry proxy")
+	job.Starting("a container whose only network reaches " + driver.VerifyReach(job))
 	start := time.Now()
 	run := dockercli.DockerContext(ctx, verifyArgs(job, name, image, network, deadline, cpuset, mounts)...)
 	r := driver.RunVerify(job, image, "docker run", run, func() error { return dockercli.DockerQuiet(context.Background(), "stop", "-t", "5", name) })
@@ -219,4 +252,14 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
 	}
 	return r
+}
+
+// startVerifyHosts allows a verify run's verify_allow hosts (D-191) from its network's subnet, as a session's repo hosts
+// are allowed from its own (startSessionHosts), and returns what drops them again. A run without hosts costs nothing:
+// Squid is not on its network.
+func (d Driver) startVerifyHosts(ctx context.Context, network string, subnet netip.Prefix, hosts []proxy.Host) (end func(), err error) {
+	if len(hosts) == 0 {
+		return func() {}, nil
+	}
+	return d.startSessionHosts(ctx, network, subnet, hosts)
 }

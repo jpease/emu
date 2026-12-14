@@ -97,8 +97,8 @@ func TestGoProxySubnet(t *testing.T) {
 }
 
 // The verify runs' networks come from a slice of the dev pool that no session network, key forwarder network or the
-// Go module proxy's own network can overlap, and that no listener's source ACL names, so a verify run's address is
-// never taken for a session's (D-181).
+// Go module proxy's own network can overlap, and that no listener's source ACL names but net_verify (D-191), which no
+// class rule names, so a verify run's address is never taken for a session's (D-181).
 func TestVerifyPool(t *testing.T) {
 	if len(classes) > verifySlice {
 		t.Fatalf("%d classes reach the verify slice %d", len(classes), verifySlice)
@@ -124,9 +124,9 @@ func TestVerifyPool(t *testing.T) {
 				t.Errorf("verify pool %s overlaps %s", v, p)
 			}
 		}
-		conf := squidSourceLines(ps, true, true)
-		if strings.Contains(conf, v.String()) || strings.Contains(conf, v.Slot(0).String()) {
-			t.Errorf("a source ACL names the verify pool %s:\n%s", v, conf)
+		conf := strings.Replace(squidSourceLines(ps, true, true), "acl net_verify src "+v.String()+"\n", "", 1)
+		if strings.Contains(conf, v.String()) || strings.Contains(conf, v.Slot(0).String()) || strings.Contains(conf, "net_verify") {
+			t.Errorf("a source ACL other than net_verify names the verify pool %s:\n%s", v, conf)
 		}
 	}
 }

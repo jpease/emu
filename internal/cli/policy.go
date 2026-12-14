@@ -106,6 +106,8 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
   verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
+  verify_timeout = "2h"                # verify's time limit, 5m to 4h (default 30m), on both routes and in emu-verify
+  verify_allow = ["cdn.example.com"]   # hosts verify also reaches, through the proxy (default none)
   commit_hook = "just lint"            # git's pre-commit hook in the session (both routes); advice, not a gate
   commit_msg_hook = 'check-msg "$1"'   # git's commit-msg hook in the session; $1 is the message file
   unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
@@ -122,8 +124,8 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
-verify_report, commit_hook, commit_msg_hook, route, siblings, provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths,
-task_net, task_yolo, task_tools:
+verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, provider_tools, allow_betas, mcp, mcp_dev,
+mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools:
 repo-only; must come before a [repo."PATH".env] table. env names containing KEY, TOKEN, SECRET, PASSWORD or
 CREDENTIAL, GIT_CONFIG_* names (git's configuration channel, which emu uses for its hooks), token-shaped values,
 and names emu sets or provider keys are refused. accept_risky_paths entries are
@@ -156,6 +158,11 @@ golden, in a VM slot of its own (no free slot: not run, never waited for), reach
 minutes start once the VM is up. A failure, a timeout or a run that could not start flags the branch in the import
 summary and emu review; it never blocks the import. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
 it on a clean clone of HEAD as feedback. Only import's run counts.
+verify_timeout (repo-only, needs verify) replaces the 30 minutes with a limit from 5m to 4h, for import's run, emu
+verify and the session's emu-verify, on both routes. verify_allow (repo-only, needs verify) lists hosts the run also
+reaches through emu's proxy, as allow_dev hosts reach a session: a container run's own network gets the proxy, a macOS
+VM run its slot's verify listener, and either allows those hosts alone (no GitHub unless listed). The registry hosts
+allow_dev refuses are refused here too. The import summary, emu review and --json name the hosts a run reached.
 verify_report (repo-only, needs verify) is FORMAT:PATH: the test report the verify command writes, PATH relative to
 the checkout and inside it. The one format is junit (JUnit XML); other formats can be added. With it, emu import
 compares the branch's report with the same command's on the branch's base (cached beside the base result) and

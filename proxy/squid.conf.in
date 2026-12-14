@@ -8,6 +8,8 @@
 #        session and no key forwarder may use it, and a gateway's network may use no other listener.
 #   3132-3149 "vm0-<profile>-<class>", 3152-3169 "vm1-<profile>-<class>": the macOS VM route's tunnels, one per VM
 #        slot, profile and class, published only. Each of the two VMs that may run at once has its own (D-188).
+#   3170 "vm0-verify", 3171 "vm1-verify": a macOS VM verify run's tunnel, one per VM slot, published only, for a repo
+#        whose policy sets verify_allow (D-191). No class rule names them: they allow the slot's own verify hosts alone.
 #   3151 "goproxy": emu's Go module proxy (emu-goproxy, #237), from its own network (the first /28 of the dev pool's
 #        second-to-last slice), never published. Its allowlist is proxy.golang.org, sum.golang.org and
 #        storage.googleapis.com (allow-goproxy.txt); no session may use it, and that network may use no other listener.
@@ -19,6 +21,9 @@
 # on dev allow-dev.txt (with allow_dev); the VM dev listeners add allow-swift.txt. A session whose repo's policy table
 # has allow_llm / allow_dev also reaches those hosts: a container session from its own subnet only, a macOS VM session
 # on its VM slot's listeners only (sessions/sessions.conf, included below, D-182, D-188).
+# A verify run with verify_allow hosts (D-191) reaches them the same way, and nothing else: a container run from its
+# network in the dev pool's verify slice, which only the dev listener serves and no class rule names; a macOS VM run on
+# its slot's verify listener.
 # Container sessions each get their own internal network (emu run creates it and joins this proxy to it), a /28 out of
 # the slice of their profile's pool that their class owns; a held-key session's forwarder gets a second one out of the
 # pool's last slice. Squid tells classes apart by source address there, and on the VM route by listener. Listeners are

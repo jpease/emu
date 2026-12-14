@@ -3,9 +3,13 @@ package importer
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -280,8 +284,8 @@ func TestReviewNeverShowsAStaleVerifyResult(t *testing.T) {
 }
 
 // A stored result, branch and base alike, is reused only while every input of the run is unchanged: the command, the
-// image and each policy input (include, env, siblings, base, shm) run it again when changed, and review shows no
-// result for a key it was not run with.
+// image and each policy input (include, env, siblings, base, shm, verify_timeout, verify_allow) run it again when
+// changed, and review shows no result for a key it was not run with.
 func TestVerifyKeyCoversEveryInput(t *testing.T) {
 	host, _, bundle, sha := agentWork(t)
 	f := &fakeVerifier{}
@@ -306,6 +310,8 @@ func TestVerifyKeyCoversEveryInput(t *testing.T) {
 		{"siblings", func(v *Verification) { v.SiblingRels = []string{"../../shared"} }},
 		{"base", func(v *Verification) { v.Trunk = "trunk" }},
 		{"shm", func(v *Verification) { v.Shm = sys.Mem(2 * sys.GiB) }},
+		{"verify_timeout", func(v *Verification) { v.Timeout = 2 * time.Hour }},
+		{"verify_allow", func(v *Verification) { v.Hosts = []string{"cdn.example.com"} }},
 	} {
 		before, beforeBase := runs()
 		tc.change(&v)
@@ -328,8 +334,58 @@ func TestVerifyKeyCoversEveryInput(t *testing.T) {
 		}
 	}
 	last := f.branchJobs()[len(f.branchJobs())-1]
-	if last.Key != v.Key() || last.Shm != v.Shm || last.Base != "trunk" || !reflect.DeepEqual(last.Env, v.Env) {
+	if last.Key != v.Key() || last.Shm != v.Shm || last.Base != "trunk" || !reflect.DeepEqual(last.Env, v.Env) ||
+		last.Timeout != 2*time.Hour || !slices.Equal(last.Hosts, []string{"cdn.example.com"}) {
 		t.Errorf("the job lacks the policy inputs: %+v", last)
+	}
+}
+
+// A repo that sets neither verify_timeout nor verify_allow keeps the run key it had before them (D-191), so its stored
+// results are still reused.
+func TestVerifyKeyWithoutTimeoutOrHostsIsUnchanged(t *testing.T) {
+	v := Verification{Command: "just test", Image: "web-test", Trunk: "main", IncludeRels: []string{"vendor"}, Env: []string{"A=1"},
+		SiblingRels: []string{"../x"}, Shm: sys.Mem(sys.GiB)}
+	b, err := json.Marshal(struct {
+		Command, Image, Base   string
+		Include, Env, Siblings []string
+		Shm                    sys.Mem
+		Report                 string `json:",omitempty"`
+		Net                    string
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, "", verifyNet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	if got, want := v.Key(), hex.EncodeToString(sum[:]); got != want {
+		t.Errorf("key without verify_timeout and verify_allow = %s, want the earlier %s", got, want)
+	}
+}
+
+// A run with verify_allow hosts names them (D-191): the import summary's header and the branch's line, and the
+// result emu review --json shows.
+func TestImportBundleVerifyNamesItsHosts(t *testing.T) {
+	host, _, bundle, _ := agentWork(t)
+	f := &fakeVerifier{}
+	v := verification(t, f)
+	v.Hosts, v.Timeout = []string{"cdn.example.com", "assets.example.com"}, 2*time.Hour
+	out := importWith(t, host, bundle, v)
+	for _, want := range []string{"the policy's verify_allow hosts cdn.example.com assets.example.com", "verify_timeout of 2h",
+		"verify: passed (`just check-repo` on ", ", also reaching cdn.example.com assets.example.com, exit 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("import summary lacks %q:\n%s", want, out)
+		}
+	}
+	heads, err := importedHeads(host, "refs/agent/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Verifier = nil
+	var js bytes.Buffer
+	if err := reviewJSON(&js, host, "main", withVerify(heads, v), Acceptance{}, nil, ownScope); err != nil {
+		t.Fatal(err)
+	}
+	if d := decodeReview(t, js.Bytes()).Branches[0].Verify; !slices.Equal(d.Hosts, v.Hosts) {
+		t.Errorf("json verify hosts = %q, want %q", d.Hosts, v.Hosts)
 	}
 }
 

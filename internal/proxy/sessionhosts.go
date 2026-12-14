@@ -38,19 +38,22 @@ const (
 func sessionsDirOf(proxyDir string) string { return filepath.Join(proxyDir, sessionsDir) }
 
 // sessionEntry is one live session's hosts and where Squid allows them from: a container session's subnet, or the
-// listeners of the VM slot a macOS VM session holds (Slot set, Subnet zero).
+// listeners of the VM slot a macOS VM session holds (Slot set, Subnet zero). A macOS VM verify run's entry (Verify, with
+// its slot) is allowed on the slot's verify listener alone (D-191); a container verify run's is a subnet's like a
+// session's.
 type sessionEntry struct {
 	Subnet netip.Prefix `json:"subnet,omitzero"`
 	Slot   *int         `json:"slot,omitempty"`
+	Verify bool         `json:"verify,omitempty"`
 	Hosts  []Host       `json:"hosts"`
 }
 
-// sameFrom reports whether e and o are allowed from the same subnet or slot.
+// sameFrom reports whether e and o are allowed from the same subnet or slot listeners.
 func (e sessionEntry) sameFrom(o sessionEntry) bool {
 	if (e.Slot == nil) != (o.Slot == nil) || e.Slot != nil && *e.Slot != *o.Slot {
 		return false
 	}
-	return e.Subnet == o.Subnet
+	return e.Subnet == o.Subnet && e.Verify == o.Verify
 }
 
 // sessionState is every session that has repo hosts: a container session by its network's name, a VM slot's by
@@ -75,11 +78,16 @@ func renderSessions(st sessionState) map[string]string {
 		list := name + ".txt"
 		acl := fmt.Sprintf("session_%d", i)
 		from := acl + "_src"
-		if e.Slot != nil {
+		switch {
+		case e.Slot != nil && e.Verify:
+			files[list], _ = hostList(fmt.Sprintf("# The verify_allow hosts of the macOS VM verify run in slot %d; emu writes this file.\n", *e.Slot), e.Hosts)
+			from = acl + "_on"
+			fmt.Fprintf(&b, "acl %s myportname %s\n", from, VMVerifyListener(*e.Slot).Name)
+		case e.Slot != nil:
 			files[list], _ = hostList(fmt.Sprintf("# The repo hosts of the macOS VM session in slot %d; emu writes this file.\n", *e.Slot), e.Hosts)
 			from = acl + "_on"
 			fmt.Fprintf(&b, "acl %s myportname %s\n", from, strings.Join(vmSlotNames(*e.Slot), " "))
-		} else {
+		default:
 			files[list], _ = hostList("# The repo hosts of the session on network "+name+"; emu writes this file.\n", e.Hosts)
 			fmt.Fprintf(&b, "acl %s src %s\n", from, e.Subnet)
 		}

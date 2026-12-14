@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -136,6 +137,69 @@ func TestVerifyRunsInAThrowawayClone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// verifyTestHosts are a verify job's verify_allow hosts in the tests (D-191).
+var verifyTestHosts = []proxy.Host{"assets.example.com"}
+
+// The policy's verify_timeout is the command's limit on this route too: a command that outlives it is stopped there and
+// timed out, with no test override of the limit.
+func TestVerifyStopsAtThePolicyLimit(t *testing.T) {
+	r := newRig(t)
+	r.verifyHangs = true
+	job := r.verifyJob()
+	job.Timeout = 300 * time.Millisecond
+	start := time.Now()
+	v := r.d.Verify(context.Background(), job)
+	if !v.Executed() || !v.TimedOut || !v.Flags() || time.Since(start) > time.Minute {
+		t.Errorf("result %+v after %s; want timed out at the policy's limit", v, time.Since(start))
+	}
+	if !slices.Contains(r.log(), "ssh kill agent") {
+		t.Errorf("events %q; want the agent's processes ended at the limit", r.log())
+	}
+}
+
+// A verify run with verify_allow hosts (D-191) gives them to its slot's verify listener alone before its tunnel opens,
+// forwards the guest's proxy port to that listener beside the registry proxy, checks that a host off the list is
+// refused, and drops the hosts and the slot's lease once the tunnel is closed. Without hosts the tunnel forwards the
+// registry proxy alone (TestVerifyRunsInAThrowawayClone).
+func TestVerifyHostsOnTheSlotsVerifyListener(t *testing.T) {
+	r := newRig(t)
+	job := r.verifyJob()
+	job.Hosts = []string{string(verifyTestHosts[0])}
+	if v := r.d.Verify(context.Background(), job); !v.Executed() || v.Exit != 0 {
+		t.Fatalf("result %+v", v)
+	}
+	log := r.log()
+	var at []int
+	for i, e := range log {
+		if e == "proxy reconfigure" {
+			at = append(at, i)
+		}
+	}
+	if tunnel, closed := slices.Index(log, "start ssh tunnel"), slices.Index(log, "signal tunnel TERM"); len(at) != 2 || at[0] > tunnel || at[1] < closed ||
+		!slices.Contains(log, "ssh self-check verify hosts") {
+		t.Errorf("events %q; want the hosts applied before the tunnel opens, checked, and dropped after it closes", log)
+	}
+	if len(r.proxyConfs) != 2 || !strings.Contains(r.proxyConfs[0], " myportname vm0-verify\n") ||
+		!strings.Contains(r.proxyConfs[0], "/vm-slot-0.txt\"") || strings.Contains(r.proxyConfs[0], "vm0-dev") || strings.Contains(r.proxyConfs[0], "vm0-llm") {
+		t.Errorf("the proxy's sessions.conf at each reconfigure: %q; want slot 0's verify listener alone, then none", r.proxyConfs)
+	} else if strings.Contains(r.proxyConfs[1], "myportname") {
+		t.Errorf("after the run the proxy still allows: %q", r.proxyConfs[1])
+	}
+	var fwd []string
+	for i, a := range r.tunnelArgs() {
+		if a == "-R" || a == "-L" {
+			fwd = append(fwd, a+" "+r.tunnelArgs()[i+1])
+		}
+	}
+	if want := []string{"-R " + guestPort + ":127.0.0.1:3170", "-R " + guestGoProxy + ":127.0.0.1:3150"}; !slices.Equal(slices.Sorted(slices.Values(fwd)), slices.Sorted(slices.Values(want))) {
+		t.Errorf("the tunnel forwards %q, want slot 0's verify listener and the registry proxy %q", fwd, want)
+	}
+	if exists(r.hostsLease(0)) {
+		t.Error("slot 0's lease outlived the verify run")
+	}
+	r.checkCleanedUp()
 }
 
 // With both VM slots held, the run is not run, says so naming both holders and the command that runs it again, and

@@ -41,6 +41,11 @@ type VerifyJob struct {
 	Shm      sys.Mem               // /dev/shm size; 0 is the backend's session default
 	Report   ReportSpec            // policy verify_report: the test report to take out of the container; zero for none
 	Key      string                // Verification.Key: stored with the result, so a changed input runs again
+	// Timeout is policy verify_timeout, the command's time limit; 0 is the backend's default (driver.VerifyLimit).
+	Timeout time.Duration
+	// Hosts is policy verify_allow: the hosts the run reaches through emu's proxy besides the registry proxy (D-191);
+	// nil for none, so the run reaches the registry proxy alone.
+	Hosts []string
 	// Seed is the history the run starts from, prepared once per import: the backend sends the commits of Ref that are
 	// not in Seed.Tips, not the whole history. Zero for a run that is sent the whole history of Ref.
 	Seed VerifySeed
@@ -94,9 +99,12 @@ type VerifyResult struct {
 	// FetchErrors is how many of the run's requests emu's registry proxy answered with a 5xx (an upstream that failed,
 	// or a proxy too busy to fetch), counted from the proxy's own log, never from the output (D-181). Counted only for a
 	// run that failed or timed out; 0 otherwise.
-	FetchErrors int           `json:"fetch_errors,omitempty"`
-	Manual      bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
-	Base        *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
+	FetchErrors int `json:"fetch_errors,omitempty"`
+	// Hosts are the hosts the run reached through emu's proxy besides the registry proxy, policy verify_allow (D-191);
+	// none for a run that reached the registry proxy alone.
+	Hosts  []string      `json:"hosts,omitempty"`
+	Manual bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
+	Base   *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
 	// Report is the test report the command left (policy verify_report): nil when the repo names none, else its tests or
 	// why they are not usable. The only thing besides the exit status that Flags reads, and only to remove a failing
 	// exit's flag or to flag a run that exited 0 (see baseline).
@@ -196,6 +204,9 @@ func (r VerifyResult) own(tailLines int) string {
 		on = r.From[:min(12, len(r.From))] + " (same tree)"
 	}
 	what := fmt.Sprintf("`%s` on %s in %s", sys.SanitizeLine(r.Command), on, sys.SanitizeLine(r.Image))
+	if len(r.Hosts) > 0 {
+		what += ", also reaching " + sys.SanitizeLine(strings.Join(r.Hosts, " "))
+	}
 	took := r.Duration.Round(100 * time.Millisecond)
 	switch r.state() {
 	case "passed":
@@ -257,11 +268,13 @@ type Verification struct {
 
 	// The inputs a session of the repo gets from host policy, as the policy states them (so emu review and emu import
 	// agree on Key without the host checks below):
-	IncludeRels []string   // policy include
-	Env         []string   // [repo.env] as NAME=value, in name order
-	SiblingRels []string   // policy siblings
-	Shm         sys.Mem    // policy shm; 0 is the backend's default
-	Report      ReportSpec // policy verify_report
+	IncludeRels []string      // policy include
+	Env         []string      // [repo.env] as NAME=value, in name order
+	SiblingRels []string      // policy siblings
+	Shm         sys.Mem       // policy shm; 0 is the backend's default
+	Report      ReportSpec    // policy verify_report
+	Timeout     time.Duration // policy verify_timeout; 0 is the default (driver.VerifyTimeout)
+	Hosts       []string      // policy verify_allow: what the run reaches through emu's proxy besides the registry proxy
 	// Host-checked forms of the above, import and emu verify only (Trunk is the base). Unready, when set, is why they
 	// could not be made: the run does not happen and says so.
 	Include  []repopkg.IncludePath
@@ -275,8 +288,9 @@ type Verification struct {
 const verifyNet = "registry-proxy"
 
 // Key is what identifies a run of v's command: the command, the image and every policy input of the run (include
-// paths, env, siblings, base, shm), and what its network reaches, so a stored result is reused only while all of them
-// are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key does not run again.
+// paths, env, siblings, base, shm, time limit), and what its network reaches, so a stored result is reused only while
+// all of them are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key does not
+// run again.
 func (v Verification) Key() string {
 	b, _ := json.Marshal(struct {
 		Command, Image, Base   string
@@ -286,7 +300,11 @@ func (v Verification) Key() string {
 		// Net is what the run reaches: the registry proxy since #15 (D-181), so a result stored from a network-less run
 		// runs again once.
 		Net string
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet})
+		// Timeout and Hosts are verify_timeout and verify_allow (D-191), left out when unset like Report: a raised limit
+		// runs a timed-out commit again, and a changed host list changes what the run reaches.
+		Timeout time.Duration `json:",omitempty"`
+		Hosts   []string      `json:",omitempty"`
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -307,6 +325,9 @@ func (v Verification) run(job VerifyJob) VerifyResult {
 		stop()
 	}
 	r.Key, r.Tree = job.Key, job.Tree
+	if r.Ran {
+		r.Hosts = job.Hosts
+	}
 	return r
 }
 
@@ -339,7 +360,7 @@ func progressEvery(interval time.Duration, say func(elapsed time.Duration)) (sto
 func (v Verification) job(repo string, slug repopkg.Slug, ref, branch, commit string) VerifyJob {
 	return VerifyJob{Repo: repo, Slug: slug, Ref: ref, Branch: branch, Commit: commit, Tree: treeOf(repo, commit), Command: v.Command,
 		Image: v.Image, CPUs: v.CPUs, Mem: v.Mem, Include: v.Include, Env: v.Env, Siblings: v.Siblings, Base: v.Trunk, Shm: v.Shm,
-		Report: v.Report, Key: v.Key()}
+		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts}
 }
 
 // treeOf is commit's tree in repo; "" when git cannot name it.
@@ -467,7 +488,14 @@ func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) st
 		return "verify not run on any branch: " + notConfigured + "\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Verify (policy verify `%s`, run with emu's registry proxy as its only network; a failure, a timeout or a run that could not start flags a branch, never blocks the import):\n", sys.SanitizeLine(v.Command))
+	reach := "emu's registry proxy as its only network"
+	if len(v.Hosts) > 0 {
+		reach = "emu's registry proxy and, through emu's proxy, the policy's verify_allow hosts " + sys.SanitizeLine(strings.Join(v.Hosts, " ")) + " as its only network"
+	}
+	if v.Timeout > 0 {
+		reach += ", stopped at the policy's verify_timeout of " + sys.Timeout(v.Timeout).String()
+	}
+	fmt.Fprintf(&b, "Verify (policy verify `%s`, run with %s; a failure, a timeout or a run that could not start flags a branch, never blocks the import):\n", sys.SanitizeLine(v.Command), reach)
 	for i, h := range heads {
 		fmt.Fprintf(&b, "== %s\n%s", sys.SanitizeLine(h.branch), rs[i].String())
 		if kept[i] && rs[i].From != "" {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -18,14 +20,20 @@ import (
 
 // stageVerify writes the session's emu-verify (DECISIONS D-145) into dir, its context directory, which the
 // session sees read-only at $EMU_CONTEXT: the script, executable, and beside it, read-only, the repo's policy verify
-// command, its policy include paths (NUL-terminated; not --include, which emu import's run lacks too) and its base,
-// the inputs emu import's run takes from host policy. Nothing when the policy sets no verify. The files go with dir.
+// command, its time limit in seconds (verify_timeout or the default, D-191), its policy include paths (NUL-terminated;
+// not --include, which emu import's run lacks too) and its base, the inputs emu import's run takes from host policy.
+// Nothing when the policy sets no verify. The files go with dir.
 func stageVerify(dir string, o *driver.RunOptions) error {
 	if o.Verify == "" {
 		return nil
 	}
+	limit := o.VerifyTimeout
+	if limit <= 0 {
+		limit = driver.VerifyTimeout
+	}
 	files := []driver.HookFile{{Name: wsscript.VerifyExe, Body: wsscript.VerifySessionScript, Mode: 0o555},
-		{Name: wsscript.VerifyCommandFile, Body: o.Verify, Mode: 0o444}}
+		{Name: wsscript.VerifyCommandFile, Body: o.Verify, Mode: 0o444},
+		{Name: wsscript.VerifyTimeoutFile, Body: strconv.FormatInt(int64(limit/time.Second), 10), Mode: 0o444}}
 	if len(o.RepoInclude) > 0 {
 		files = append(files, driver.HookFile{Name: wsscript.VerifyIncludeFile, Body: strings.Join(o.RepoInclude, "\x00") + "\x00", Mode: 0o444})
 	}
@@ -41,14 +49,18 @@ func stageVerify(dir string, o *driver.RunOptions) error {
 }
 
 // verificationOf is root's verify command for emu review: the host policy's verify and image keys, the policy inputs a
-// session of the repo gets (include, env, siblings, base, shm: they key the stored results) and the results file.
-// Nothing is read from the repo.
+// session of the repo gets (include, env, siblings, base, shm: they key the stored results), its verify_timeout and
+// verify_allow (D-191, keyed too) and the results file. Nothing is read from the repo.
 func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug) importer.Verification {
 	keys := p.Repo(root)
 	v := importer.Verification{Command: keys.Verify, Image: p.RepoImage(root), Store: importer.VerifyStore(c.StateDir, slug),
 		BaseStore: importer.VerifyBaseStore(c.StateDir, slug), Reviewed: workspace.ReviewedRecordPath(c, slug),
 		Landed: workspace.LandedCachePath(c, slug), Analyses: workspace.AnalysisCachePath(c, slug)}
 	v.Report = keys.VerifyReport
+	v.Timeout = keys.VerifyTimeout.Duration()
+	for _, h := range keys.VerifyAllow {
+		v.Hosts = append(v.Hosts, string(h))
+	}
 	v.SeedDir = func() (string, error) { return c.MkTemp(config.TempVerifySeed, 0o755) }
 	if keys.Base != nil {
 		v.Trunk = keys.Base.String()

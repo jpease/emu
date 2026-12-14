@@ -64,6 +64,7 @@ func portEnv(h HostPorts) map[string]int {
 		first, last := vmPortEnvs(s)
 		env[first], env[last] = h.Of(Listener{Port: vmSlotFirst[s]}), h.Of(Listener{Port: vmSlotLast(s)})
 	}
+	env[proxyPortVMVerifyFirstEnv], env[proxyPortVMVerifyLastEnv] = h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(VMSlots-1))
 	return env
 }
 

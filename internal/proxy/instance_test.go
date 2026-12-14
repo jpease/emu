@@ -73,8 +73,8 @@ func TestCheckInstance(t *testing.T) {
 		{"nothing set", map[string]string{"EMU_INSTANCE": "it"}, []string{portBaseEnv, PoolLLMEnv, PoolDevEnv, PoolMCPEnv}},
 		{"default ports", with(portBaseEnv, "3128"), []string{portBaseEnv}},
 		{"ports overlapping the default's", with(portBaseEnv, "3140"), []string{portBaseEnv}},
-		{"ports reaching the default's first", with(portBaseEnv, "3087"), []string{portBaseEnv}},
-		{"ports from the default's last", with(portBaseEnv, "3169"), []string{portBaseEnv}},
+		{"ports reaching the default's first", with(portBaseEnv, "3085"), []string{portBaseEnv}},
+		{"ports from the default's last", with(portBaseEnv, "3171"), []string{portBaseEnv}},
 		{"a bad port base", with(portBaseEnv, "80"), []string{portBaseEnv}},
 		{"a pool inside a default one", with(PoolDevEnv, "172.30.128.0/20"), []string{PoolDevEnv}},
 		{"a pool spanning the defaults", with(PoolMCPEnv, "172.30.0.0/16"), []string{PoolMCPEnv}},
@@ -95,7 +95,7 @@ func TestCheckInstance(t *testing.T) {
 			t.Errorf("%s: try %q runs no emu command", tc.name, r.Try)
 		}
 	}
-	for _, base := range []string{"3086", "3170"} {
+	for _, base := range []string{"3084", "3172"} {
 		if err := CheckInstance(envOf(with(portBaseEnv, base))); err != nil {
 			t.Errorf("ports right beside the default's (%s): %v", base, err)
 		}

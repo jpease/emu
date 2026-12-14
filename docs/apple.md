@@ -210,13 +210,17 @@ delete the clone when it ends, however it ends.
 
 - The run takes a VM slot. With both slots in use it is not run and says so, naming the holders; `emu import` never
   waits for one. It counts against `machine_cap` while it runs.
-- Its tunnel forwards only the guest's `127.0.0.1:3131`, to emu's registry proxy (see [Egress](#egress)).
-- The command has 30 minutes from its start. The boot before it has its own limit of 15 minutes.
+- Its tunnel forwards only the guest's `127.0.0.1:3131`, to emu's registry proxy (see [Egress](#egress)), unless the
+  repo's policy sets `verify_allow`: then it also forwards the guest's `127.0.0.1:3128` to the slot's verify listener,
+  which lets through those hosts and nothing else (D-191). The self-check before the command checks that a host off
+  the list (`github.com`, unless listed) is refused there.
+- The command has 30 minutes from its start, or the repo's `verify_timeout` (5 minutes to 4 hours). The boot before
+  it has its own limit of 15 minutes, which the setting does not change.
 - The base commit's run boots its own clone, once per base commit; its result is cached as on the container route.
 - `xcodebuild` writes an `.xcresult` bundle, and `verify_report` reads JUnit only. Have the command convert it (see
   [Comparing with the base's report](reference.md#comparing-with-the-bases-report)).
-- SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach. Vendor them, or keep
-  them in the checkout with `include`.
+- SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach unless `verify_allow`
+  lists them. Vendor them, or keep them in the checkout with `include`.
 
 ### Ports
 
@@ -224,10 +228,11 @@ The proxy listens on these local ports:
 
 - `127.0.0.1:3132`-`3149` and `3152`-`3169`: one listener per VM slot, profile, tool and key state, the first range for
   slot 0 and the second for slot 1. The sessions' tunnels reach them here.
+- `127.0.0.1:3170` and `3171`: one verify listener per VM slot, for a verify run whose repo sets `verify_allow`.
 - `127.0.0.1:3130`: the `keys` listener. The host key forwarder sends its traffic out through it
   (see [Customising the allowlist](reference.md#customising-the-allowlist)).
 - `127.0.0.1:3150`: emu's Go module proxy. A `dev` session's tunnel forwards the guest's `127.0.0.1:3131` to it, as
-  its `GOPROXY`. A verify run's tunnel forwards that port and nothing else.
+  its `GOPROXY`. A verify run's tunnel forwards that port and, with `verify_allow`, its slot's verify listener.
 
 If those ports clash with something on your Mac, set `EMU_PORT_BASE=N` in `emu`'s environment. It moves them all by
 N-3128.
@@ -303,7 +308,9 @@ session that takes the slot after a killed one never gets the killed session's h
 
 A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
 guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct
-connection, host ssh, DNS and proxy port, and an answering registry proxy.
+connection, host ssh, DNS and proxy port, and an answering registry proxy. When the repo's policy sets `verify_allow`
+(D-191), the guest's proxy port leads to its slot's verify listener, which allows those hosts alone, and the self-check
+requires a host off the list to be refused there instead.
 
 When `emu vm golden provision`'s guest installs npm or pip packages, it gets the same kind of tunnel, opened once the
 guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shell session and to emu's registry proxy,

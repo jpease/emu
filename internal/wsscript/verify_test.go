@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/testgit"
 )
@@ -29,7 +31,7 @@ func newVerifyFixture(t *testing.T, cmd string, extra map[string]string) verifyF
 	}
 	f := verifyFixture{ctx: t.TempDir(), work: work}
 	f.repo = filepath.Join(f.work, "repo")
-	files := map[string]string{VerifyCommandFile: cmd}
+	files := map[string]string{VerifyCommandFile: cmd, VerifyTimeoutFile: "1800"}
 	for k, v := range extra {
 		files[k] = v
 	}
@@ -208,5 +210,72 @@ func TestEmuVerifyRunsOneAtATime(t *testing.T) {
 	}
 	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "owner-ran") {
 		t.Errorf("stale lock: rc %d\n%s", rc, out)
+	}
+}
+
+// gone reports whether pid has ended within a few seconds.
+func gone(pid int) bool {
+	for range 50 {
+		if syscall.Kill(pid, 0) != nil {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
+// The command stops at the staged time limit (D-191): a command still running then is ended with everything it
+// started, the status is 124 and the output says so; a command that ends first, even just inside the limit, keeps its
+// own status, and what it left running in the background is ended before the clone and the stop marker go.
+func TestEmuVerifyStopsAtTheTimeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, limit, tail string
+		rc                int
+		said              string
+	}{
+		{"past the limit", "2", "sleep 300", 124, "stopped at the time limit of 2s"},
+		{"just inside the limit", "2", "sleep 1.5; exit 3", 3, "failed (exit 3)"},
+		{"within the limit", "60", "exit 4", 4, "failed (exit 4)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "child.pid")
+			f := newVerifyFixture(t, "sleep 300 & echo $! > "+pidFile+"; "+tc.tail, map[string]string{VerifyTimeoutFile: tc.limit})
+			start := time.Now()
+			out, rc := f.run(t, nil)
+			if rc != tc.rc || !strings.Contains(out, tc.said) || time.Since(start) > 30*time.Second {
+				t.Errorf("rc %d after %s, want %d saying %q\n%s", rc, time.Since(start), tc.rc, tc.said, out)
+			}
+			b, err := os.ReadFile(pidFile)
+			pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil || perr != nil {
+				t.Fatalf("the command's background child: %v %v", err, perr)
+			}
+			if !gone(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				t.Errorf("the command's background child %d outlived emu-verify", pid)
+			}
+			for _, left := range []string{".emu-verify-repo", ".emu-verify.stopped"} {
+				if _, err := os.Lstat(filepath.Join(f.work, left)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s was left behind: %v", left, err)
+				}
+			}
+		})
+	}
+}
+
+// Without a staged time limit, or with one that is not a number of seconds, it does not start the command (125).
+func TestEmuVerifyNeedsItsTimeLimit(t *testing.T) {
+	for name, limit := range map[string]*string{"missing": nil, "not a number": new("30m"), "zero": new("0"), "empty": new("")} {
+		f := newVerifyFixture(t, "echo owner-ran", nil)
+		p := filepath.Join(f.ctx, VerifyTimeoutFile)
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if limit != nil {
+			writeFile(t, p, *limit, 0o444)
+		}
+		if out, rc := f.run(t, nil); rc != 125 || strings.Contains(out, "owner-ran") {
+			t.Errorf("%s: rc %d\n%s", name, rc, out)
+		}
 	}
 }

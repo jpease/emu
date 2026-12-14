@@ -159,3 +159,47 @@ func TestContainerVerifyReportDecidesFlag(t *testing.T) {
 		t.Errorf("a branch with a new failing test is not flagged\n%s", out)
 	}
 }
+
+// verify_allow (D-191): the run reaches the hosts the policy lists through emu's proxy, on the dev listener, beside the
+// registry proxy, and nothing else: an unlisted host (GitHub) is refused by the proxy, a direct connection fails, and
+// the report names the hosts. The run's network and its entry of per-session hosts are gone afterwards.
+func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
+	needDocker(t)
+	repo := newRepo(t, "go.mod")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo agent > from-agent.txt && git add -A && git commit -qm "from agent"`)
+	if r.rc != 0 {
+		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
+	}
+	check := `echo "allowed=$(curl -sS -m 20 -o /dev/null -w "%{http_code}" https://example.com 2>/dev/null)"; ` +
+		`if curl -sS -m 10 -o /dev/null https://github.com 2>/dev/null; then echo github=open; else echo github=none; fi; ` +
+		`if curl -sS -m 5 --noproxy "*" -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
+		`echo "registry=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/sumdb/sum.golang.org/supported" 2>/dev/null)"`
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\nverify_allow = [\"example.com\"]\n", repo, check)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+
+	imp := run(t, repo, "import")
+	if imp.rc != 0 {
+		t.Fatalf("import failed (%d)\n%s", imp.rc, imp.out)
+	}
+	for _, want := range []string{"verify: passed", "also reaching example.com", "| allowed=200", "| github=none", "| net=none", "| registry=200"} {
+		if !strings.Contains(imp.out, want) {
+			t.Errorf("import summary lacks %q\n%s", want, imp.out)
+		}
+	}
+	if strings.Contains(imp.out, "| github=open") || strings.Contains(imp.out, "| net=open") {
+		t.Errorf("the verify command reached more than its allowed hosts and the registry proxy\n%s", imp.out)
+	}
+	left, err := exec.Command("docker", "network", "ls", "--filter", "name=emu-verify-", "--format", "{{.Name}}").Output()
+	if err != nil || strings.TrimSpace(string(left)) != "" {
+		t.Errorf("verify networks left behind: %q, %v", left, err)
+	}
+	js := run(t, repo, "review", "--json")
+	if !strings.Contains(js.out, `"hosts"`) || !strings.Contains(js.out, "example.com") {
+		t.Errorf("review --json does not name the run's hosts\n%s", js.out)
+	}
+}
