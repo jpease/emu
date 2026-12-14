@@ -59,6 +59,19 @@ public func check(_ l: Limits, now: Double, free: UInt64?) -> Trip? {
 
 func gib(_ bytes: UInt64) -> String { String(format: "%.1f GiB", Double(bytes) / Double(1 << 30)) }
 
+/// How a VM's stop began: the guest shut down by itself; emu-vm asked it to (a signal or the parent's exit); emu-vm
+/// forced the stop; a cap paused and stopped it (or a state save took it over); or the VM stopped with an error.
+public enum StopCause: Equatable {
+    case guest, requested, forced, halted, crashed
+}
+
+/// Whether `run` deletes a Linux bundle's NoCloud seed when the VM stops (DECISIONS D-384): only when the seed was
+/// attached and the guest shut down by itself, which the image build's first boot does once provisioning is done.
+/// Any stop emu-vm began or an error keeps it, so an interrupted first boot runs again with its datasource.
+public func removesSeed(seeded: Bool, _ cause: StopCause) -> Bool {
+    seeded && cause == .guest
+}
+
 /// The VM as the controller drives it. VZVirtualMachine in emu-vm, a fake in the tests.
 public protocol Machine: AnyObject {
     var canRequestStop: Bool { get }
@@ -138,6 +151,16 @@ public final class Controller {
                 if let e { log("stop: \(e)") }
                 end(trip.exitCode)
             }
+        }
+    }
+
+    /// How the stop under way began, read when the guest reports its stop (before `guestStopped`).
+    public var stopCause: StopCause {
+        switch phase {
+        case .running: return .guest
+        case .stopping: return .requested
+        case .halting(let code): return code == stopCodes.forced ? .forced : .halted
+        case .done: return .halted
         }
     }
 

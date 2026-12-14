@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -6923,3 +6923,77 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** Lima and Colima (above); revisit only if a Linux guest under `emu-vm` proves impractical.
 - **Consequence:** emu owns new code: a Linux guest image build, first-boot provisioning and the vsock socket path,
   each reviewed as security-relevant. The spike's report and logs are kept outside the repo; its results are on #58.
+
+### A bundle names its guest platform in a `Platform` file; no file means macOS (#107) {#D-380}
+
+- **Decision:** `emu-vm` bundles carry a `Platform` file holding `macos` or `linux`. `install` writes `macos`,
+  `linux-create` writes `linux`, `clone` copies it, and every command branches on it: the configuration `run`
+  builds, the machine identifier `clone` writes (Mac or generic), and the flags `run` accepts. A bundle without the
+  file is macOS; an unknown value is an error.
+- **Reason:** the #106 spike inferred Linux from the presence of `EFIVariableStore`, which ties the platform to a
+  file that exists for another purpose. An explicit marker is read in one place and refuses a bundle it does not
+  know. Reading a missing marker as macOS keeps every golden made before it working, with no migration.
+- **Consequence:** a flag of the other platform is refused with status 2 once the bundle is read, before the lock is
+  taken or the framework is touched: `--share` and `--gui` for Linux, `--console`, `--console-max` and `--balloon`
+  for macOS.
+- **Rejected:** inferring the platform from the bundle's files (the spike); a platform flag on `run` (the caller
+  could disagree with the bundle).
+
+### The balloon target is read from a file on SIGUSR2 (#107) {#D-381}
+
+- **Decision:** a Linux VM always has a traditional virtio balloon. `run --balloon FILE` installs a SIGUSR2 handler
+  that reads a whole number of MiB from FILE and sets the balloon's target to it, kept between the framework's
+  minimum memory and `--mem-gb`, on whole MiB. A missing or unreadable FILE, a bad number, or a VM that is not
+  running leaves the target unchanged, with one log line. The target starts at `--mem-gb`.
+- **Reason:** #62 needs idle memory returned (D-370), and the caller that knows a VM is idle may not be the process
+  that started it. A file plus a signal is idempotent (the same file sets the same target again), carries any value,
+  and needs nothing but the pid from the start line. A second pair of signals for "shrink" and "grow" would be a
+  toggle the caller cannot read back; a command pipe on stdin would end with the parent.
+- **Measured (#107, Debian 13 genericcloud arm64, 2 vCPU, 2 GB, macOS 27.2):** setting 512 MiB made the guest give
+  the balloon about 1.5 GB (`free -m` used rose from 242 to 1716 MB), and setting 2048 MiB returned it. The host did
+  not get the memory back: the framework's VM process grew from 641 MB to 2.15 GB RSS when the balloon first
+  inflated, and its `footprint` stayed about 1.96 GB after a deflate and a second inflate, 30 s later.
+- **Consequence:** the control works from the guest's side, but on this host inflating the balloon makes the VM
+  process hold more memory, not less. emu must not count on it to return idle memory until a later measurement
+  shows the host reclaiming ballooned pages; stopping an idle VM is the dependable way.
+- **Rejected:** a `run` flag for a fixed target (no change while running); a stdin control channel (above).
+
+### The Linux console goes to a file rotated at a cap (#107) {#D-382}
+
+- **Decision:** `run --console FILE` attaches the guest's virtio console (hvc0) for output only, through a pipe that
+  `emu-vm` copies into FILE, created `0600` and appended to. When FILE reaches `--console-max` bytes (default
+  8 MiB), it becomes `FILE.1`, replacing an older one, and a new FILE starts. A write error drops the rest of the
+  console with one log line, so a full volume never stalls the guest.
+- **Reason:** the framework's file attachment appends forever, and a guest that loops on its console would fill
+  `vm_dir`'s volume. One rotation keeps the newest output (what a hang needs) and bounds the console at twice the
+  cap. Without input attached, the guest's login prompt on hvc0 is harmless.
+- **Rejected:** keeping the first N bytes (loses the end of a long run); the framework's file attachment (no cap).
+
+### The start line carries the guest platform; format `emu-vm-start-line/3` (#107) {#D-383}
+
+- **Decision:** `run`'s start line gains `"platform"`: `macos` or `linux`, the bundle's (D-380). `startProtocol` in
+  EmuVMCore and `startLineProtocol` in `internal/driver/vm/stages.go` move to `emu-vm-start-line/3` together.
+- **Reason:** the Linux session driver (#109) needs to know what started without reading the bundle again, and the
+  drift check (doctor) has to name an `emu-vm` that cannot boot Linux bundles.
+- **Consequence:** an `emu-vm` built before this change is reported stale by `emu vm doctor` and a session's doctor,
+  and `just install` rebuilds it. The Go driver reads only the stage durations, so the macOS route is otherwise
+  unchanged.
+
+### A Linux bundle's seed lasts until its guest powers off by itself; busy platform storage is retried (#107) {#D-384}
+
+- **Decision:**
+  - `linux-create --seed ISO` copies the seed into the bundle as `Seed.iso`, which `run` attaches read-only. `run`
+    deletes it only when the guest powers off by itself, with no stop under way (`removesSeed` in EmuVMCore). A stop
+    `run` began (SIGINT, SIGTERM, the parent's exit), a forced stop, a deadline or floor stop, a state save and a
+    VM error all keep it. `clone` never copies it.
+  - A start or a restore that fails because the framework still holds the bundle's platform storage (macOS: the
+    auxiliary storage lock, POSIX EAGAIN; Linux: the EFI variable store "already in use", VZErrorDomain 50002, at
+    any depth of underlying errors) is retried once a second, up to 30 times, then reported.
+- **Reason:** the seed provisions the golden (user, keys, network) and must not reach a session, where cloud-init
+  would see it again. A requested stop can arrive before cloud-init has finished, and deleting the seed then would
+  leave a half-provisioned golden with no datasource; the image build (#108) powers the guest off from cloud-init
+  once provisioning is done, which is the one stop that proves it. The #106 spike met the busy EFI store on a
+  restore right after a save, which cleared within 30 s, and `run` retried only starts, only for the macOS error,
+  for 5 s.
+- **Consequence:** where the seed lives for the image build (L3, #108) is still that issue's choice; `emu-vm` only
+  attaches and drops it. A macOS start now retries for up to 30 s instead of 5 s.

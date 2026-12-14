@@ -1416,9 +1416,9 @@ timestamps. emu places them as child spans on its own clock.
 - `vm.clone` holds `clone.copy`, `clone.identity` and `clone.restrict` from the `emu-vm clone` spawn, read from the
   `clone stages ...` line it prints on stderr.
 - A report whose stages sum to more than the time emu saw the process run is dropped.
-- The start line names its format (`"proto"`). `emu vm doctor` and a session's doctor refuse an `emu-vm` whose
-  binary lacks the format this emu reads (rebuild with `just install`). An old line without durations still starts a
-  session, with no child spans.
+- The start line names its format (`"proto"`) and the bundle's guest platform (`"platform"`: `macos` or `linux`).
+  `emu vm doctor` and a session's doctor refuse an `emu-vm` whose binary lacks the format this emu reads (rebuild
+  with `just install`). An old line without durations still starts a session, with no child spans.
 
 ### CPU profile (`EMU_PPROF`)
 

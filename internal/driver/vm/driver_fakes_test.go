@@ -575,7 +575,7 @@ func (r *rig) start(s procSpec) (proc, error) {
 				p.exit(vmForced)
 			}
 		}
-		_, _ = io.WriteString(s.io.stdout, `{"bundle":"`+s.args[1]+`","mac":"02:65:6d:75:00:01","pid":1,"proto":"`+startLineProtocol+`","stages":{"call_ns":1,"callback_ns":1,"config_ns":1}}`+"\n")
+		_, _ = io.WriteString(s.io.stdout, `{"bundle":"`+s.args[1]+`","mac":"02:65:6d:75:00:01","pid":1,"platform":"macos","proto":"`+startLineProtocol+`","stages":{"call_ns":1,"callback_ns":1,"config_ns":1}}`+"\n")
 	case s.name == r.d.keyproxyExe():
 		p.name = "keyproxy"
 		r.event("start keyproxy")

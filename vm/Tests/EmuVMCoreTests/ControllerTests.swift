@@ -66,6 +66,47 @@ final class ControllerTests: XCTestCase {
                        "the bundle's volume has 1.5 GiB free, below --min-free 10.0 GiB")
     }
 
+    func testRemovesSeedOnlyWhenTheGuestStopsByItself() {
+        XCTAssertTrue(removesSeed(seeded: true, .guest))
+        for cause in [StopCause.requested, .forced, .halted, .crashed] {
+            XCTAssertFalse(removesSeed(seeded: true, cause), "\(cause)")
+        }
+        for cause in [StopCause.guest, .requested, .forced, .halted, .crashed] {
+            XCTAssertFalse(removesSeed(seeded: false, cause), "no seed to remove: \(cause)")
+        }
+    }
+
+    /// The stop cause the guest's own stop report sees, for each way a stop begins.
+    func testStopCause() {
+        XCTAssertEqual(Rig().controller.stopCause, .guest, "nothing under way: the guest powered off by itself")
+
+        let signalled = Rig()
+        signalled.controller.signal("SIGTERM")
+        XCTAssertEqual(signalled.controller.stopCause, .requested)
+
+        let orphaned = Rig()
+        orphaned.machine.hang = true
+        orphaned.controller.parentDied()
+        XCTAssertEqual(orphaned.controller.stopCause, .requested)
+        orphaned.fire()
+        XCTAssertEqual(orphaned.controller.stopCause, .forced, "forced after the grace")
+
+        let twice = Rig()
+        twice.machine.hang = true
+        twice.controller.signal("SIGTERM")
+        twice.controller.signal("SIGTERM")
+        XCTAssertEqual(twice.controller.stopCause, .forced)
+
+        let deadline = Rig()
+        deadline.machine.hang = true
+        deadline.controller.tick(now: 1000, free: nil)
+        XCTAssertEqual(deadline.controller.stopCause, .halted)
+
+        let saved = Rig()
+        XCTAssertTrue(saved.controller.takeOver())
+        XCTAssertEqual(saved.controller.stopCause, .halted)
+    }
+
     func testDeadlinePausesThenStops() {
         let r = Rig()
         r.controller.tick(now: 999, free: 500)

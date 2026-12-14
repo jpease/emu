@@ -41,6 +41,8 @@ final class HostTests: XCTestCase {
     func testLockIsExclusiveUntilClosed() throws {
         let path = dir.appendingPathComponent("lock").path
         let fd = try lockFile(path)
+        let mode = (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as! NSNumber).intValue
+        XCTAssertEqual(mode, 0o600, "the lock is owner-only, as the rest of the bundle")
         XCTAssertThrowsError(try lockFile(path)) { XCTAssertTrue("\($0)".contains("is locked")) }
         close(fd)
         close(try lockFile(path))
@@ -90,15 +92,15 @@ final class HostTests: XCTestCase {
     }
 
     func testStartLine() throws {
-        let line = startLine(pid: 42, mac: "02:00:00:00:00:01", bundle: "/v/s \"x\".bundle")
-        XCTAssertEqual(line, #"{"bundle":"/v/s \"x\".bundle","mac":"02:00:00:00:00:01","pid":42,"proto":"\#(startProtocol)"}"#)
+        let line = startLine(pid: 42, mac: "02:00:00:00:00:01", bundle: "/v/s \"x\".bundle", platform: .linux)
+        XCTAssertEqual(line, #"{"bundle":"/v/s \"x\".bundle","mac":"02:00:00:00:00:01","pid":42,"platform":"linux","proto":"\#(startProtocol)"}"#)
         XCTAssertFalse(line.contains("\n"))
     }
 
     func testStartLineCarriesStageDurations() throws {
-        let line = startLine(pid: 42, mac: "02:00:00:00:00:01", bundle: "/v/s.bundle",
+        let line = startLine(pid: 42, mac: "02:00:00:00:00:01", bundle: "/v/s.bundle", platform: .macOS,
                              stages: RunStages(config: 1_500, call: 20, callback: 3_000_000_000))
-        XCTAssertEqual(line, #"{"bundle":"/v/s.bundle","mac":"02:00:00:00:00:01","pid":42,"proto":"\#(startProtocol)","stages":{"call_ns":20,"callback_ns":3000000000,"config_ns":1500}}"#)
+        XCTAssertEqual(line, #"{"bundle":"/v/s.bundle","mac":"02:00:00:00:00:01","pid":42,"platform":"macos","proto":"\#(startProtocol)","stages":{"call_ns":20,"callback_ns":3000000000,"config_ns":1500}}"#)
         XCTAssertFalse(line.contains("\n"))
     }
 
@@ -198,18 +200,58 @@ final class HostTests: XCTestCase {
     }
 }
 
-final class AuxiliaryStorageBusyTests: XCTestCase {
-    private func vz(under: NSError?) -> NSError {
-        NSError(domain: "VZErrorDomain", code: 2,
+final class StorageBusyTests: XCTestCase {
+    private func vz(_ code: Int = 2, under: NSError?) -> NSError {
+        NSError(domain: "VZErrorDomain", code: code,
                 userInfo: under.map { [NSUnderlyingErrorKey: $0] } ?? [:])
     }
 
-    func testRetriesOnlyTheAuxLockEAGAIN() {
-        XCTAssertTrue(isAuxiliaryStorageBusy(vz(under: NSError(domain: NSPOSIXErrorDomain, code: 35))))
-        XCTAssertFalse(isAuxiliaryStorageBusy(vz(under: NSError(domain: NSPOSIXErrorDomain, code: 13))))
-        XCTAssertFalse(isAuxiliaryStorageBusy(vz(under: nil)))
-        XCTAssertFalse(isAuxiliaryStorageBusy(NSError(domain: NSPOSIXErrorDomain, code: 35)))
-        XCTAssertFalse(isAuxiliaryStorageBusy(NSError(domain: "VZErrorDomain", code: 2, userInfo: [
+    func testRetriesOnlyABusyStorage() {
+        XCTAssertTrue(isStorageBusy(vz(under: NSError(domain: NSPOSIXErrorDomain, code: 35))))
+        // The EFI variable store held by the VM that saved the state, nested one level or deeper.
+        XCTAssertTrue(isStorageBusy(vz(under: vz(50002, under: nil))))
+        XCTAssertTrue(isStorageBusy(vz(under: vz(1, under: vz(50002, under: nil)))))
+        XCTAssertFalse(isStorageBusy(vz(50002, under: nil)), "only an underlying error says why")
+        XCTAssertFalse(isStorageBusy(vz(under: NSError(domain: NSPOSIXErrorDomain, code: 13))))
+        XCTAssertFalse(isStorageBusy(vz(under: vz(50001, under: nil))))
+        XCTAssertFalse(isStorageBusy(vz(under: nil)))
+        XCTAssertFalse(isStorageBusy(NSError(domain: NSPOSIXErrorDomain, code: 35)))
+        XCTAssertFalse(isStorageBusy(NSError(domain: "VZErrorDomain", code: 2, userInfo: [
             NSUnderlyingErrorKey: NSError(domain: NSCocoaErrorDomain, code: 35)])))
+    }
+
+    /// Runs retryWhileBusy over attempts that fail with `errors` in turn, then succeed; the scheduled retries run at
+    /// once. Returns the attempts made, the delays asked for, the final error and the log.
+    private func retry(_ errors: [Error]) -> (attempts: Int, delays: [TimeInterval], result: Error?, logs: [String]) {
+        var attempts = 0, delays: [TimeInterval] = [], logs: [String] = []
+        var result: Error?, finished = 0
+        retryWhileBusy("restore", after: { d, f in delays.append(d); f() }, log: { logs.append($0) }, attempt: { done in
+            attempts += 1
+            done(attempts <= errors.count ? errors[attempts - 1] : nil)
+        }, done: { result = $0; finished += 1 })
+        XCTAssertEqual(finished, 1)
+        return (attempts, delays, result, logs)
+    }
+
+    func testRetryWhileBusy() {
+        let busy = vz(under: vz(50002, under: nil))
+        let r = retry([busy, busy])
+        XCTAssertEqual(r.attempts, 3)
+        XCTAssertEqual(r.delays, [1, 1])
+        XCTAssertNil(r.result)
+        XCTAssertEqual(r.logs, ["restore: the bundle's platform storage is still in use; retrying"])
+
+        let other = retry([busy, Boom()])
+        XCTAssertEqual(other.attempts, 2)
+        XCTAssertTrue(other.result is Boom, "another error ends the retries")
+
+        let ok = retry([])
+        XCTAssertEqual(ok.attempts, 1)
+        XCTAssertEqual(ok.delays, [])
+        XCTAssertEqual(ok.logs, [])
+
+        let stuck = retry(Array(repeating: busy, count: busyRetries + 5))
+        XCTAssertEqual(stuck.attempts, busyRetries + 1)
+        XCTAssertTrue(isStorageBusy(stuck.result!), "the last busy error is reported")
     }
 }

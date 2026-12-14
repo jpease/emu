@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseStartStages(t *testing.T) {
-	st, ok := parseStartStages([]byte(`{"bundle":"/v/s.bundle","mac":"02:00:00:00:00:01","pid":42,"proto":"` + startLineProtocol +
+	st, ok := parseStartStages([]byte(`{"bundle":"/v/s.bundle","mac":"02:00:00:00:00:01","pid":42,"platform":"macos","proto":"` + startLineProtocol +
 		`","stages":{"call_ns":20,"callback_ns":3000000000,"config_ns":1500}}`))
 	if !ok || len(st) != 3 || st[0] != (stage{"vm.config", 1500}) || st[1] != (stage{"vm.start-call", 20}) || st[2] != (stage{"vm.start-callback", 3 * time.Second}) {
 		t.Errorf("stages = %v, %v", st, ok)
@@ -50,13 +50,13 @@ func TestEmuVMStaleNamesAnEmuVMWithoutTheStartLineFormat(t *testing.T) {
 	if err := os.WriteFile(cur, []byte("\x00bin"+startLineProtocol+"\x00"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(old, []byte("\x00bin emu-vm-start-line/1\x00"), 0o755); err != nil {
+	if err := os.WriteFile(old, []byte("\x00bin emu-vm-start-line/2\x00"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := emuVMStale(cur); got != "" {
 		t.Errorf("current emu-vm: %q", got)
 	}
-	if got := emuVMStale(old); !strings.Contains(got, old) || !strings.Contains(got, "just install") {
+	if got := emuVMStale(old); !strings.Contains(got, old) || !strings.Contains(got, startLineProtocol) || !strings.Contains(got, "just install") {
 		t.Errorf("old emu-vm: %q, want it named with the fix", got)
 	}
 }
