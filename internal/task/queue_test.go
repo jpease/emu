@@ -28,6 +28,19 @@ func (f fixture) sessionStarted() bool {
 	return err == nil
 }
 
+// runnerSleeps is the file envHost's Sleep appends a byte to on each call.
+const runnerSleeps = "runner-sleeps"
+
+// fullLooks is how many looks the subprocess queued runner has made that found the cap full: it sleeps once after
+// each (envHost), and nothing else in the subprocess roles sleeps.
+func (f fixture) fullLooks() int64 {
+	fi, err := os.Stat(filepath.Join(f.c.StateDir, runnerSleeps))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
 // With the cap full, start --wait returns at once with the task queued; its detached runner outlives the caller
 // holding no slot, the session starts only once a slot frees, and the runner then holds that slot until it is done.
 func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
@@ -46,7 +59,7 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 	if tk.Status.State != workspace.TaskQueued || !tk.Status.Live() || !strings.Contains(tk.Status.Detail, "machine cap of 1") {
 		t.Fatalf("after the caller exited the task is %+v; want queued with its runner alive", tk.Status)
 	}
-	time.Sleep(300 * time.Millisecond) // several of the runner's looks
+	waitFor(t, "three looks of the runner at the full cap", func() bool { return f.fullLooks() >= 3 })
 	if f.sessionStarted() {
 		t.Fatal("the queued task's session started while the cap was full")
 	}
@@ -83,6 +96,7 @@ func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
 	if run.State != workspace.TaskQueued || !run.Live() {
 		t.Fatalf("task %+v; want queued with a live runner", run)
 	}
+	waitFor(t, "two looks of the runner at the full cap", func() bool { return f.fullLooks() >= 2 })
 	var out bytes.Buffer
 	h := testHost(f.c)
 	h.Out = &out
@@ -104,10 +118,13 @@ func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
 		!slices.ContainsFunc(full.Holders, func(h string) bool { return strings.HasPrefix(h, "emu-other schedule nightly") }) {
 		t.Fatalf("after cancel the cap is %v; want still full, held only by the schedule as before", err)
 	}
+	looks := f.fullLooks()
 	held.Release()
+	// The runner is gone (checked above), so nothing is left to take the freed slot. A backstop spanning several of the
+	// 50 ms poll intervals a live runner would use: no look, no session, the task still ended.
 	time.Sleep(300 * time.Millisecond)
-	if f.sessionStarted() || f.task(t, "fix-login").Status.State != workspace.TaskEnded {
-		t.Error("a cancelled queued task started when the slot freed")
+	if f.sessionStarted() || f.fullLooks() != looks || f.task(t, "fix-login").Status.State != workspace.TaskEnded {
+		t.Error("a cancelled queued task kept looking for a slot or started when the slot freed")
 	}
 	parent, _ := repo.SlugOf(repo.Path{Root: f.root})
 	evs, err := workspace.ReadRepoSessions(f.c, parent)

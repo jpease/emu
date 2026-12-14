@@ -52,8 +52,10 @@ func TestMain(m *testing.M) {
 }
 
 // envHost is the Host the subprocess roles share: the directories from the environment, no gitleaks, no VMs, sleeps of
-// at most 50 ms (a queued runner looks for a slot that often), and a session that waits for the test (a "go" file
-// under the state directory) or for SIGTERM, as emu run ends a session on SIGTERM.
+// at most 50 ms, each counted by a byte appended to runnerSleeps under the state directory (only a queued runner
+// sleeps, once after each look that found the cap full, so the file's size is how many such looks it made), and a
+// session that waits for the test (a "go" file under the state directory) or for SIGTERM, as emu run ends a session
+// on SIGTERM.
 func envHost() Host {
 	d := filepath.SplitList(os.Getenv(emuTestDirs))
 	c := &config.Config{StateDir: d[0], TmpDir: d[1], ConfigDir: d[2], HostStateDir: filepath.Join(d[0], "host")}
@@ -61,7 +63,13 @@ func envHost() Host {
 	h.Out = os.Stdout
 	h.LogDir = d[3]
 	h.Spawn = sys.Detached.Start
-	h.Sleep = func(d time.Duration) { time.Sleep(min(d, 50*time.Millisecond)) }
+	h.Sleep = func(d time.Duration) {
+		if f, err := os.OpenFile(filepath.Join(c.StateDir, runnerSleeps), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+			_, _ = f.Write([]byte{'.'})
+			_ = f.Close()
+		}
+		time.Sleep(min(d, 50*time.Millisecond))
+	}
 	h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) {
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGTERM)
