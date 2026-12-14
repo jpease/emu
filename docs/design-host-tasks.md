@@ -278,7 +278,8 @@ session text. The states:
   D-194; docs/design-pr-landing.md);
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
-  as after a committed `emu land --apply` (#270);
+  as after a committed `emu land --apply` (#270), or the branch's commits are there as other commits with the same
+  patch ids: rebased one by one, or squashed into one, and changed again since (#71, D-301);
 - pushed: the branch's upstream holds the tip in the same way.
 
 A tip that moves drops back to imported. `allowed_actions` lists the next valid step for the state, never an
@@ -310,7 +311,8 @@ finds it earlier, read-only: it merges each branch of a task that is neither que
 checked-out branch does not hold, against the checked-out branch and against each other such branch with `git
 merge-tree` (drivers off, as a landing's merge), and lists the conflicting pairs with their paths. A branch still at
 a commit its task was seeded with (recorded as the task's `seed` and `trunk_seed` when its first session starts) is the
-base it started from, not its work, and is left out and listed. `emu task ls` and `task_list` count each task's
+base it started from, not its work, and is left out and listed, and so is a branch another finished task's branch
+supersedes (below). `emu task ls` and `task_list` count each task's
 conflicts, and `emu task result` and `task_result` list them, so a host agent can re-prompt or restart a worker
 before the owner sees anything. The answers are kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of
 commits, as the landed check's are. Reconciling a branch with new host commits in a session stays deferred (#277,
@@ -321,6 +323,25 @@ was seeded from and a branch the session made of the trunk, untouched. `emu task
 `task_list`, `task_status`, `task_result`) count and list as the task's branches only those whose tip is not one of
 its seed commits, and name the others in `unchanged`, one line in the text form; their land steps go with them.
 `task_review` lists them in `unchanged` as well, and `task_review` with a branch and `task_land_request` refuse them. The import itself still writes every branch's ref.
+
+Rewritten copies (#71, D-300, D-301). A host orchestrator rebases task branches to stack pull requests, and a squash
+merge on GitHub gives the trunk one commit holding a whole branch. The old branch then shares no commit with the
+version that lands, so a merge with it conflicts, and a follow-up resumed on the old workspace history builds on
+commits the host no longer has. Two parts answer it:
+
+- Patch ids. Each branch's commits that the checked-out branch does not reach, and its whole change since their merge
+  base, are reduced to patch ids (`git patch-id --stable` of a diff with no context lines, renames and the host's diff
+  drivers off). A branch whose commits the checked-out branch holds as other commits of the same ids, or whose whole
+  change is one commit there, is landed (a third rule of the landed check, cached with it). A finished task's branch
+  whose ids another finished task's branch holds as other commits is superseded by it: `emu task ls`, `status` and
+  `result` list it in `superseded` with the branch that holds it, out of `branches` and the land steps, and the
+  conflict check leaves it out. A branch the other's tip reaches is stacked on it, not superseded; of two copies of
+  the same work the newer task's (last state recorded) supersedes.
+- `emu task send --base BRANCH` resets the branch the task's workspace has checked out to host branch BRANCH, through
+  the sync path (`emu sync`, a reset added to its script), before the resumed session starts. Only an `imported`
+  task is reset, so no unimported commit is left behind; uncommitted changes and untracked files become a stash entry.
+  The task's record keeps the branch and commit (`reset_base`, `reset_seed`), and a branch still at that commit is
+  unchanged.
 
 ### 4.6 Where task state lives
 
@@ -457,6 +478,11 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
   provider's rate limit, D-280). One gate (D-280 with D-231) tells them apart by `start_failed`, so docker's 125 or 127
   is never taken for a session that ran. A `running` or `refused` task, and any other `ended` one, is refused; one
   whose first session never started is started again instead.
+- `--base BRANCH` (#71, D-300) first resets the workspace's checked-out branch to host branch BRANCH, for an
+  `imported` task only, so the follow-up continues from the host's rebased or squashed version of the work (section
+  4.5, rewritten copies). It is checked after the gate above and only narrows it: a waiting task, and the two `ended`
+  ones it accepts, have work that was not imported (a session that exited non-zero imports nothing), which a reset
+  would leave behind, so `--base` is refused for them and the owner's import comes first.
 - No session waits. Section 13.2's findings on the idle timeout and the deadline apply to one turn. The waiting cap of
   section 4.4 limits how long a question stays answerable. No key is held while a task waits, since a wait is not a
   process.
