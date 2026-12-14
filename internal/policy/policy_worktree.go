@@ -1,21 +1,13 @@
 package policy
 
 import (
-	"bufio"
 	"context"
 	"maps"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
-	"time"
 
-	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/repo"
 )
-
-// worktreeGitTimeout bounds each git command the worktree match runs: two small metadata reads.
-const worktreeGitTimeout = 10 * time.Second
 
 // table is the [repo] table that applies to root, the repo's resolved root; the zero settings when none does.
 func (p *Policy) table(root string) settings {
@@ -43,6 +35,20 @@ func (p *Policy) RepoTable(root string) (path string, ok bool) {
 	return path, ok
 }
 
+// TaskRepo is the repo whose tasks a command run in the work tree at root, the repo's resolved root, names (D-240):
+// root's main checkout (repo.MainCheckout) when root is a linked worktree with no [repo] table of its own, else root.
+// So the table that applies to a task is the same seen from the main checkout or from any worktree that reaches its
+// tasks, and a worktree the owner gave a table of its own keeps its own tasks under that table.
+func (p *Policy) TaskRepo(ctx context.Context, root repo.Path) repo.Path {
+	if _, own := p.repos[filepath.Clean(root.String())]; own {
+		return root
+	}
+	if main, ok := repo.MainCheckout(ctx, root); ok {
+		return main
+	}
+	return root
+}
+
 // worktreeTable is the key of the table whose repo has root as a linked worktree, or "" when there is none. A
 // worktree's .git is a file naming <main>/.git/worktrees/<name>, so a directory could carry a crafted one naming
 // another repo's git directory; the table therefore applies only when root's common git directory is exactly the
@@ -65,22 +71,12 @@ func (p *Policy) worktreeTable(root string) string {
 	return k
 }
 
-// matchWorktree does worktreeTable's work, uncached.
+// matchWorktree does worktreeTable's work, uncached. Its git runs are traced children; with no context to take a
+// parent from (the table lookups are called from everywhere), their spans hang under the run's root.
 func (p *Policy) matchWorktree(root string) string {
-	// Only a linked worktree has a .git file; a main worktree's .git is a directory, so most repos stop here
-	// without running git.
-	if fi, err := os.Lstat(filepath.Join(root, ".git")); err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	out, err := worktreeGit(root, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return ""
-	}
-	common := strings.TrimSuffix(out, "\n")
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(root, common)
-	}
-	if common, err = filepath.EvalSymlinks(common); err != nil {
+	ctx := context.Background()
+	common, ok := repo.LinkedCommonDir(ctx, root)
+	if !ok {
 		return ""
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
@@ -91,39 +87,9 @@ func (p *Policy) matchWorktree(root string) string {
 		if g, err := filepath.EvalSymlinks(filepath.Join(k, ".git")); err != nil || g != common {
 			continue
 		}
-		if listsWorktree(k, realRoot) {
+		if repo.ListsWorktree(ctx, k, realRoot) {
 			return k
 		}
 	}
 	return ""
-}
-
-// listsWorktree reports whether `git worktree list` in main names the worktree at realRoot (symlinks resolved).
-func listsWorktree(main, realRoot string) bool {
-	out, err := worktreeGit(main, "worktree", "list", "--porcelain")
-	if err != nil {
-		return false
-	}
-	sc := bufio.NewScanner(strings.NewReader(out))
-	for sc.Scan() {
-		path, ok := strings.CutPrefix(sc.Text(), "worktree ")
-		if !ok {
-			continue
-		}
-		if r, err := filepath.EvalSymlinks(path); err == nil && r == realRoot {
-			return true
-		}
-	}
-	return false
-}
-
-// worktreeGit runs a read-only git command in dir, bounded, with hooks and fsmonitor off; stderr is dropped, as a
-// failure only means no match. The run is a traced child; with no context to take a parent from (the table lookups
-// are called from everywhere), its span hangs under the run's root.
-func worktreeGit(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), worktreeGitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
-	out, err := sys.OutputCmd(context.Background(), cmd)
-	return string(out), err
 }

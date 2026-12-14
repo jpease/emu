@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-250, D-260, D-270
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -3303,6 +3303,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     one.
 - **Reopened (#259):** this stands for host worktrees. A task workspace is a second workspace, not a worktree, and the
   rejection of a second workspace model no longer holds for tasks (D-132).
+- **Amended (#54):** the git checks of the match moved to `internal/repo/worktree.go` (`LinkedCommonDir`,
+  `ListsWorktree`), which also resolve a task command's linked worktree to its main checkout (D-240).
 
 ### Read-only host credentials held by the key forwarder (#242) {#D-116}
 
@@ -6248,6 +6250,63 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task restart` verb (a new verb for what `start` of the same name already means to a
   caller); retrying inside the runner (it would hide a failure that is not transient, such as a refused policy);
   marking every `ended` task retryable (a session that ran may have left work).
+
+### A task command run in a linked worktree names its main checkout's tasks (#54) {#D-240}
+
+- **Decision:** tasks belong to the repository and are recorded under its main checkout. Every command that names a
+  task by its repo resolves a linked worktree with no `[repo]` table of its own to its main checkout first
+  (`Policy.TaskRepo`): `emu task start`, `ls`, `conflicts`, `status`, `result`, `send`, `cancel` and the runner, the
+  `--task` of `emu import`, `emu review`, `emu verify` and `emu land`, and the control surface (`emu host serve`).
+  - The match is D-115's: the work tree's `.git` is a file, its common git directory is exactly `<main>/.git`, and
+    `git worktree list` in the main checkout names it, with hooks and fsmonitor off and a 10-second limit. The checks
+    live in `internal/repo/worktree.go` (`LinkedCommonDir`, `ListsWorktree`, `MainCheckout`); the policy's worktree
+    match uses the same functions. Anything else keeps its own tasks: a main checkout, a submodule, a worktree of a
+    bare repo, a directory whose `.git` file names a repo that does not list it.
+  - A worktree the owner gave a `[repo]` table of its own keeps its own tasks, under that table (#54 review). Every
+    policy lookup of a task, from its start check through its sessions, sends, import, verify, landing and push, keys
+    by the repo the task is recorded under, and the table that applies to a worktree without one of its own is its
+    main checkout's (D-115). So the table a start is checked against in a worktree (`emu.TaskOptions` on the work
+    tree the start ran in) is the one the task runs on wherever it is looked at from, and a narrower worktree table
+    is never widened to the main checkout's.
+  - A quarantined worktree starts no task and sends no text (`emu task start`, `emu task send`, `task_start`,
+    `task_send`), though the task it would reach is its main checkout's, whose own mark `workspace.OpenTask` and the
+    session check (#54 review). Its read-only task commands and `emu task cancel` still work.
+  - `repo` in the task documents and the repo the allowed actions name are the main checkout, so every next step
+    works from anywhere. `emu task conflicts` merges against the main checkout's checked-out branch.
+  - What stays the work tree's: `emu land --task` run in a worktree lands into the worktree's checked-out branch, as
+    `emu land` lands into the work tree it runs in. `emu task start` run in a worktree seeds the task from the
+    worktree's branch (a branch of the main checkout's repository too) unless `--base` names another, notes
+    uncommitted changes in the worktree, and says the task is recorded under the main checkout. A detached worktree
+    must name `--base`. A control surface started in a worktree listens on the worktree's socket, which its host
+    profile names, and starts tasks as `emu task start` run there does.
+- **Reason:** an orchestrator works in one linked worktree per issue. With the task records keyed by the worktree's
+  own path, `emu task status NAME` there said `<worktree> has no task NAME`, and `emu task ls` an empty list, though
+  the task existed; each command needed the main checkout's path. The branches, the import refs and the import lock
+  are already the repository's, shared by its worktrees; only the record key differed.
+- **Consequence:**
+  - A task record kept under the own slug of a worktree with no table of its own is reached by no task command;
+    `emu ls`, `emu rm` and `emu gc` still list and remove its workspace, and `emu quarantine` of the worktree still
+    marks it.
+  - `emu quarantine` stays per work tree: quarantining the main checkout covers every task of the repo, wherever it was
+    started, and stops new ones; quarantining a worktree marks the worktree's own workspace and stops starts and sends
+    run in it, not the main checkout's running tasks.
+  - Adding or removing a worktree's own `[repo]` table moves which tasks its task commands reach: the worktree's own,
+    or the main checkout's.
+  - A worktree keeps its own workspace, slug, session record and policy lookup (D-115) for `emu run`; the task
+    records are the one exception.
+  - A command run in a worktree runs up to two small git reads to decide; a main checkout's `.git` directory ends
+    the check without git.
+- **Rejected:**
+  - Refusing in a worktree with a message naming the main checkout: every caller in a worktree would still have to
+    pass the main path to every command.
+  - Seeding a task started in a worktree from the main checkout's HEAD: the caller sees the worktree's branch as
+    "the branch HEAD is on", and the start did that before.
+  - Keeping the worktree's own tasks beside the main checkout's: two task lists for one repository, which is what
+    hid the tasks.
+  - Checking a start against the worktree's own table while recording the task under the main checkout: the runner,
+    a send, the import, verify, landing and push all key their policy lookups by the recorded repo, so the session
+    would run on the main checkout's table, not the one the start was checked against. Keying those lookups by a
+    second, recorded work tree would split each of them between two tables.
 
 ### A task start refused by the repo's old workspace record names emu rm of that workspace (#72) {#D-250}
 

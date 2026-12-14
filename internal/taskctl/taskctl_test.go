@@ -1243,3 +1243,78 @@ func TestTaskListWaitEndsAtItsLimit(t *testing.T) {
 		t.Errorf("a wait on a task that is not running = %v after %v; want it at once", doc, time.Since(start))
 	}
 }
+
+// A surface bound to a linked worktree listens on the worktree's socket, reaches the tasks recorded under the main
+// checkout, and starts a new one there from the worktree's branch (D-240).
+func TestASurfaceInALinkedWorktreeReachesTheMainCheckoutsTasks(t *testing.T) {
+	f := newFixture(t, false)
+	f.openRunning(t, "a-run")
+	wt := f.root + "-wt"
+	gitRun(t, f.root, "worktree", "add", "-q", "-b", "wt", wt)
+	srv, err := New(f.c, f.h, nil, wt, &f.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtSlug, err := repo.SlugOf(repo.Path{Root: wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.Root().String() != wt || srv.Slug() != wtSlug {
+		t.Fatalf("surface bound to %s (%s); want the worktree %s (%s)", srv.Root(), srv.Slug(), wt, wtSlug)
+	}
+	ln, err := Listen(f.c, srv.Slug())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() { _ = srv.Serve(ln) }()
+	f.sock = SocketPath(f.c, srv.Slug())
+	cl := f.dial(t)
+	cl.initialize()
+	if names, _, _ := listed(cl.ok("task_list", `{}`)); !slices.Equal(names, []string{"a-run"}) {
+		t.Errorf("task_list in the worktree = %v; want the main checkout's a-run", names)
+	}
+	cl.ok("task_start", `{"name":"from-wt","prompt":"fix it"}`)
+	tk, ok := workspace.FindTask(f.c, f.parent, mustName(t, "from-wt"))
+	if !ok || tk.Repo != f.root || tk.Base != "wt" {
+		t.Errorf("task started in the worktree = %+v, %v; want it under %s, based on wt", tk, ok, f.root)
+	}
+}
+
+// A surface bound to a quarantined linked worktree starts no task and sends no text, though the tasks it reaches are
+// its main checkout's (D-240).
+func TestASurfaceInAQuarantinedWorktreeStartsAndSendsNothing(t *testing.T) {
+	f := newFixture(t, false)
+	rc := 0
+	f.openRunning(t, "done")
+	f.setState(t, "done", workspace.TaskStatus{State: workspace.TaskImported, Exit: &rc})
+	wt := f.root + "-wt"
+	gitRun(t, f.root, "worktree", "add", "-q", "-b", "wt", wt)
+	srv, err := New(f.c, f.h, nil, wt, &f.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.SetQuarantine(f.c, srv.Slug(), srv.Root()); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := Listen(f.c, srv.Slug())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() { _ = srv.Serve(ln) }()
+	f.sock = SocketPath(f.c, srv.Slug())
+	cl := f.dial(t)
+	cl.initialize()
+	for tool, args := range map[string]string{
+		"task_start": `{"name":"from-wt","prompt":"fix it"}`,
+		"task_send":  `{"name":"done","text":"and the docs"}`,
+	} {
+		if r := cl.call(tool, args); !r.isError || !strings.Contains(fmt.Sprint(r.doc["error"]), "is quarantined") {
+			t.Errorf("%s in a quarantined worktree = %v; want a quarantine refusal", tool, r.doc)
+		}
+	}
+	if _, ok := workspace.FindTask(f.c, f.parent, mustName(t, "from-wt")); ok || len(f.runners()) != 0 {
+		t.Errorf("a quarantined worktree's surface started a task or a runner: %v", f.runners())
+	}
+}

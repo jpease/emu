@@ -231,11 +231,11 @@ func (s conflictScan) of(name string) []Conflict {
 // Conflicts prints, for the repo's finished tasks, which of their branches conflict with the checked-out branch or
 // with each other, and on which paths.
 func Conflicts(h Host, o ConflictsOptions) error {
-	root, parent, err := repoOf(o.RepoArg)
+	r, err := h.locate(o.RepoArg)
 	if err != nil {
 		return err
 	}
-	d := h.scanConflicts(root, parent, time.Now(), h.branchReader(), "").doc
+	d := h.scanConflicts(r.root, r.parent, time.Now(), h.branchReader(), "").doc
 	if o.JSON {
 		return sys.WriteJSON(h.Out, d)
 	}

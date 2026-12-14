@@ -185,6 +185,10 @@ Implemented by #263.
   already cover authentication.
 - A task workspace takes the repo's `[repo]` policy table because it belongs to that repo, not through the worktree
   match of D-115 (D-132).
+- The repo of a task is the main checkout. A task command run in a linked worktree of it with no `[repo]` table of its
+  own, or given a path inside one, names the main checkout's tasks; a task started there is recorded under the main
+  checkout and seeded from the worktree's branch. A worktree with a table of its own keeps its own tasks, and a
+  quarantined worktree starts and sends nothing (#54, D-240).
 - `emu quarantine REPO` covers every task workspace of the repo and stops new ones from starting.
 - Imports from several task workspaces into one git directory run one at a time.
 - Cleanup follows D-065 (D-131). A workspace is removed when its work is landed or it is clean. One holding

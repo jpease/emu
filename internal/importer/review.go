@@ -91,9 +91,10 @@ func reviewOutput(repo string, args ...string) ([]byte, error) {
 // Review prints the import report of each imported branch, or, for one branch, its report, commits and diff, of the
 // repo's own workspace or, with o.Task, of that task's. accept gives the host policy's Acceptance for the resolved
 // repo root, so accepted paths show as import showed them; verify gives the repo's verify command and results file,
-// whose result for each branch tip the report shows; taskSlug is the workspace slug of the repo's task name.
+// whose result for each branch tip the report shows; taskSlug is the workspace slug of the task name of the repo whose
+// tasks the work tree at root names.
 func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(root string, slug repopkg.Slug) Verification,
-	taskSlug func(parent repopkg.Slug, name repopkg.TaskName) (repopkg.Slug, error)) error {
+	taskSlug func(root repopkg.Path, name repopkg.TaskName) (repopkg.Slug, error)) error {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
 		return err
@@ -103,7 +104,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 		return err
 	}
 	if o.Task != nil {
-		if slug, err = taskSlug(slug, *o.Task); err != nil {
+		if slug, err = taskSlug(root, *o.Task); err != nil {
 			return err
 		}
 	}

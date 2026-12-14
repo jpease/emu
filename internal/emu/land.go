@@ -184,15 +184,15 @@ func resumeLand(out io.Writer, c *config.Config, root repopkg.Path, journal stri
 }
 
 // landTargets is the branches o names, in order: each the repo's own import, or with its --task the task's, once the
-// task is known to belong to the repo at root.
+// task is known to belong to the repo at root, or, when root is a linked worktree, to its main checkout (D-240).
 func landTargets(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions) ([]importer.LandTarget, error) {
 	ts := make([]importer.LandTarget, 0, len(o.Branches))
 	for _, b := range o.Branches {
 		t := importer.LandTarget{Root: root.String(), Parent: parent, Slug: parent, Branch: b.Branch.String(), RepoArg: o.RepoArg, Apply: o.Apply}
 		if b.Task != nil {
-			task, ok := workspace.FindTask(c, parent, *b.Task)
-			if !ok {
-				return nil, sys.Errorf("%s has no task %s", root, *b.Task)
+			task, err := findTask(c, root, *b.Task)
+			if err != nil {
+				return nil, err
 			}
 			if _, err := taskRoot(c, task); err != nil {
 				return nil, err

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/repo"
 )
 
 // gitIn runs git in dir and fails the test on error.
@@ -110,6 +112,27 @@ func TestWorktreeOfUnconfiguredRepoGetsNoTable(t *testing.T) {
 	for _, root := range []string{main, wt} {
 		if got, ok := p.RepoTable(root); ok {
 			t.Errorf("RepoTable(%s) = %q; want no table", root, got)
+		}
+	}
+}
+
+// A task command run in a linked worktree names its main checkout's tasks when the worktree takes the main checkout's
+// table or none, and its own when the owner gave it a table of its own, so a task's table is the one that applies
+// where the command runs (D-240).
+func TestTaskRepoFollowsTheWorktreesTable(t *testing.T) {
+	main, wt := worktreeFixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, text, root, want string
+	}{
+		{"no table", "", wt, main},
+		{"the main checkout's table", "[repo.\"" + main + "\"]\ntool = \"claude\"\n", wt, main},
+		{"a table of its own", "[repo.\"" + main + "\"]\ntool = \"claude\"\n[repo.\"" + wt + "\"]\ntool = \"codex\"\n", wt, wt},
+		{"the main checkout", "[repo.\"" + wt + "\"]\ntool = \"codex\"\n", main, main},
+	} {
+		p := loadPolicyText(t, tc.text)
+		if got := p.TaskRepo(ctx, repo.Path{Root: tc.root}); got.String() != tc.want {
+			t.Errorf("%s: TaskRepo(%s) = %s; want %s", tc.name, tc.root, got, tc.want)
 		}
 	}
 }

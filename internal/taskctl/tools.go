@@ -370,7 +370,7 @@ func (s *Server) start(a map[string]string, rec *callRecord) (any, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	err = task.Start(s.hostTo(&out), task.StartOptions{Name: name, RepoArg: s.root.String(), Base: base, Prompt: a["prompt"],
+	err = task.Start(s.hostTo(&out), task.StartOptions{Name: name, RepoArg: s.dir.String(), Base: base, Prompt: a["prompt"],
 		Tool: tl, Model: model, Wait: wait, Surface: workspace.SurfaceControl})
 	s.find(rec)
 	if err != nil {
@@ -426,7 +426,7 @@ func (s *Server) send(a map[string]string, rec *callRecord) (any, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	if err := task.Send(s.hostTo(&out), task.SendOptions{Name: name, RepoArg: s.root.String(), Text: a["text"],
+	if err := task.Send(s.hostTo(&out), task.SendOptions{Name: name, RepoArg: s.dir.String(), Text: a["text"],
 		Surface: workspace.SurfaceControl}); err != nil {
 		return nil, err
 	}
