@@ -240,7 +240,13 @@ func TestAnalysisCacheKeyCoversTheInputs(t *testing.T) {
 		{"git config", func(t *testing.T, f *analysisFixture, _ *Acceptance) {
 			gitT(t, f.repo, "config", "diff.renames", "false")
 		}, true},
-		{"git environment", func(t *testing.T, _ *analysisFixture, _ *Acceptance) { t.Setenv("LC_ALL", "C.UTF-8") }, true},
+		{"git environment", func(t *testing.T, _ *analysisFixture, _ *Acceptance) {
+			lc := "C.UTF-8" // a value other than the one the tests run with, which is C.UTF-8 in an emu session (#49)
+			if os.Getenv("LC_ALL") == lc {
+				lc = "C"
+			}
+			t.Setenv("LC_ALL", lc)
+		}, true},
 		{"rule list", func(t *testing.T, _ *analysisFixture, _ *Acceptance) {
 			old := rules
 			t.Cleanup(func() { rules = old })
