@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -305,6 +305,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   VM's docker context.
 - **Amended (#57):** the repo-only keys `docker` and `verify_docker` (D-360) refuse every session and verify run that
   turns them on until this engine VM exists, which the owner made in-session Docker's precondition (#44).
+- **Amended (#58, #62):** un-deferred for Docker-backed tests (#44). The spike (#58) ran the engine VM on Lima and
+  passed; the backend is built by extending emu's own VM driver, `emu-vm`, not on Lima or Colima (D-370).
 
 ### Container deadline enforced by a LaunchAgent {#D-013}
 
@@ -6887,3 +6889,31 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a list of single `TESTCONTAINERS_*` names (each library adds its own); reserving the whole `DOCKER_`
   prefix (it would refuse build switches that choose no engine); refusing the names only while `docker` is on (a
   policy would change meaning when the switch is turned on).
+
+### The engine VM is emu's own: `emu-vm` boots it, not Lima or Colima (#58, #62) {#D-370}
+
+- **Decision (owner, on #62):** the engine VM of D-012 is built by extending `emu-vm`, emu's Virtualization.framework
+  driver for the macOS VM route, to boot a Linux guest that runs Docker Engine. Lima and Colima are not used.
+- **Spike (#58, 2026-12-14):** Lima 2.3.1 booted a VZ Linux VM (4 vCPU, 8 GiB, 60 GiB, no mounts) as the quickest way
+  to test the design. emu's Squid and key forwarder ran unchanged on it, and the rootless sidecar passed the whole
+  compatibility matrix of docs/design-docker-tests.md section 11 (nested run, BuildKit cache, compose with a workspace
+  bind, testcontainers with Ryuk, egress only through Squid). It also found a sixth relaxation, R6: an AppArmor
+  profile that allows user namespaces for the sidecar. Warm boot to the Docker API took 6.4 s; the VM idled at
+  about 0.5 % of a core and held 2 GB fresh, about 7 GB after the matrix.
+- **Reason:** both tools give the same hypervisor boundary and about the same running cost (the guest dominates), but
+  `emu-vm`:
+  - lets the host enforce the engine VM's egress with `vm-pf`, as for macOS VMs; on Lima egress is enforced only
+    inside the guest, which runs untrusted builds;
+  - has nothing to switch off: Lima's defaults (a home mount, guest ports forwarded to the host's localhost, an SSH
+    user with passwordless sudo, a root guest agent) would each have to be overridden and kept so;
+  - carries the Docker API on a dedicated vsock endpoint instead of Lima's general tunnel;
+  - adds no external dependency or second VM manager: the reaper, machine cap, slot locks and session records already
+    cover `emu-vm`, and its code is reviewed and released with emu;
+  - gives direct hooks for returning memory (the VZ balloon device) and stopping the VM when no session needs it.
+- **Requirements for #62:** host pf confines the engine VM's egress to emu's proxy, with the in-guest container
+  firewall kept as defence in depth and applied at every boot; Docker over vsock only; no mounts, port forwarding or
+  SSH; a Linux guest image pinned by digest and released with emu; the R6 profile loaded at every boot; memory returned
+  when idle and the VM stopped when unused; lifecycle under the reaper, machine cap and slot locks.
+- **Rejected:** Lima and Colima (above); revisit only if a Linux guest under `emu-vm` proves impractical.
+- **Consequence:** emu owns new code: a Linux guest image build, first-boot provisioning and the vsock socket path,
+  each reviewed as security-relevant. The spike's report and logs are kept outside the repo; its results are on #58.
