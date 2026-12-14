@@ -13,7 +13,6 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
-	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -110,9 +109,9 @@ func Verify(c *config.Config, o importer.VerifyOptions) error {
 		return err
 	}
 	if o.Task != nil {
-		t, ok := workspace.FindTask(c, slug, *o.Task)
-		if !ok {
-			return sys.Errorf("%s has no task %s", root, *o.Task)
+		t, err := findTask(c, root, *o.Task)
+		if err != nil {
+			return err
 		}
 		if root, err = taskRoot(c, t); err != nil {
 			return err

@@ -111,20 +111,33 @@ type StartOptions struct {
 // cap. With o.Wait a full machine cap queues the task instead: it is recorded queued, and its runner, holding no slot,
 // takes one when a slot frees (D-192). A name the repo already has returns that task as it stands and starts nothing,
 // unless its first session never started for a reason of emu's or the machine's: then it starts again (restart, D-231).
+// Started from a linked worktree with no [repo] table of its own, the task is the main checkout's, and starts from the
+// worktree's branch; a quarantined worktree starts none (D-240).
 func Start(h Host, o StartOptions) error {
-	root, parent, p, opts, err := h.checkStart(o)
+	r, err := h.locate(o.RepoArg)
 	if err != nil {
 		return err
 	}
-	if t, ok := workspace.FindTask(h.C, parent, o.Name); ok {
-		return h.restart(t, root, o, p, opts)
+	if err := h.refuseQuarantinedHere(r); err != nil {
+		return err
 	}
-	slot, full, err := h.startSlot(o, root, p)
+	opts, err := h.checkStart(o, r)
+	if err != nil {
+		return err
+	}
+	if t, ok := workspace.FindTask(h.C, r.parent, o.Name); ok {
+		return h.restart(t, r, o, opts)
+	}
+	base, err := startBase(o, r.here, r.root)
+	if err != nil {
+		return err
+	}
+	slot, full, err := h.startSlot(o, r.root, r.policy)
 	if err != nil {
 		return err
 	}
 	defer slot.Release()
-	t, made, err := workspace.OpenTask(h.C, root, o.Name, o.Base)
+	t, made, err := workspace.OpenTask(h.C, r.root, o.Name, base)
 	if err != nil {
 		return err
 	}
@@ -132,8 +145,8 @@ func Start(h Host, o StartOptions) error {
 		h.reportExisting(t)
 		return nil
 	}
-	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
-	return h.launch(t, root, o, slot, full)
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	return h.launch(t, r.here, r.root, o, slot, full)
 }
 
 // retry is how a task whose session never started for a reason of emu's or the machine's is tried again under its
@@ -171,7 +184,7 @@ func retryOf(t workspace.Task, now time.Time) retry {
 // goes (a full cap refuses it, or with o.Wait queues it). The task moves to running or queued under the repo's tasks
 // lock, so of two starts at once only one starts it. Any other task is reported as it stands and nothing starts
 // (reportExisting); a --base other than the task's is refused.
-func (h Host) restart(t workspace.Task, root repo.Path, o StartOptions, p *policy.Policy, opts *driver.RunOptions) error {
+func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.RunOptions) error {
 	if retryOf(t, time.Now()) != retryStart {
 		h.reportExisting(t)
 		return nil
@@ -179,7 +192,7 @@ func (h Host) restart(t workspace.Task, root repo.Path, o StartOptions, p *polic
 	if o.Base != nil && o.Base.String() != t.Base {
 		return sys.RefuseNoTry(fmt.Sprintf("task %s was opened on branch %s and starts again from it; nothing started (another base takes a task of another name)", t.Name, t.Base))
 	}
-	slot, full, err := h.startSlot(o, root, p)
+	slot, full, err := h.startSlot(o, r.root, r.policy)
 	if err != nil {
 		return err
 	}
@@ -204,30 +217,75 @@ func (h Host) restart(t workspace.Task, root repo.Path, o StartOptions, p *polic
 		return nil
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s: its last start's session never started; starting it again under its name\n", t.Name)
-	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
-	return h.launch(t, root, o, slot, full)
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	return h.launch(t, r.here, r.root, o, slot, full)
 }
 
-// checkStart resolves the repo and refuses what start must not begin: options the policy cannot give and a prompt
-// the scan flags. It returns the repo's root and slug, the policy and the task's run options.
-func (h Host) checkStart(o StartOptions) (repo.Path, repo.Slug, *policy.Policy, *driver.RunOptions, error) {
-	root, err := repo.ResolveRepo(context.Background(), o.RepoArg)
+// located is where a task command runs: the work tree its repo argument names (here), the repo whose tasks that work
+// tree names (root, Policy.TaskRepo: here, or its main checkout when here is a linked worktree with no [repo] table
+// of its own, D-240), root's slug, and the policy that decided.
+type located struct {
+	here, root repo.Path
+	parent     repo.Slug
+	policy     *policy.Policy
+}
+
+// locate resolves the repo argument to where the task command runs.
+func (h Host) locate(repoArg string) (located, error) {
+	ctx := context.Background()
+	here, err := repo.ResolveRepo(ctx, repoArg)
 	if err != nil {
-		return repo.Path{}, repo.Slug{}, nil, nil, err
-	}
-	parent, err := repo.SlugOf(root)
-	if err != nil {
-		return repo.Path{}, repo.Slug{}, nil, nil, err
+		return located{}, err
 	}
 	p, err := h.Policy()
 	if err != nil {
-		return repo.Path{}, repo.Slug{}, nil, nil, err
+		return located{}, err
 	}
-	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model)
+	root := p.TaskRepo(ctx, here)
+	parent, err := repo.SlugOf(root)
+	return located{here: here, root: root, parent: parent, policy: p}, err
+}
+
+// refuseQuarantinedHere refuses a start or a send run in a quarantined linked worktree whose tasks are its main
+// checkout's: the main checkout's mark is checked where the task opens and its session runs, the worktree's only
+// here (D-240).
+func (h Host) refuseQuarantinedHere(r located) error {
+	if r.here == r.root {
+		return nil
+	}
+	slug, err := repo.SlugOf(r.here)
 	if err != nil {
-		return repo.Path{}, repo.Slug{}, nil, nil, err
+		return err
 	}
-	return root, parent, p, opts, h.scanPrompt(o.Prompt)
+	return workspace.RefuseQuarantined(h.C, slug)
+}
+
+// checkStart refuses what start must not begin: options the policy for the work tree the start ran in cannot give
+// (the same table as the task's repo, Policy.TaskRepo) and a prompt the scan flags. It returns the task's run options.
+func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) {
+	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.Model)
+	if err != nil {
+		return nil, err
+	}
+	return opts, h.scanPrompt(o.Prompt)
+}
+
+// startBase is the branch a new task starts from: o.Base, else the branch HEAD is on in the work tree the start ran
+// in. That is root's own HEAD (nil: workspace.OpenTask reads it) unless here is a linked worktree of root, whose
+// branch, a branch of root's too, is then named (D-240).
+func startBase(o StartOptions, here, root repo.Path) (*repo.BranchName, error) {
+	if o.Base != nil || here == root {
+		return o.Base, nil
+	}
+	src, err := repo.ResolveSeedSource(context.Background(), here.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if src.Branch() == "" {
+		return nil, sys.Errorf("%s has a detached HEAD; name the branch task %s starts from", here, o.Name)
+	}
+	b, err := repo.ParseBranchName(src.Branch())
+	return &b, err
 }
 
 // startSlot takes the slot of the machine cap the new task's runner will hold. A full machine refuses the start, or
@@ -263,10 +321,10 @@ func (h Host) take(holder string, p *policy.Policy) (machinecap.Slot, error) {
 	return machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder, vms)
 }
 
-// launch starts task t's runner on start options o, notes changes the session will not see, and reports the task. With
-// full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued first (a
-// restart has already) and starts a runner that waits for a slot (D-192).
-func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot machinecap.Slot, full *machinecap.Full) error {
+// launch starts task t's runner on start options o, notes what the start should know (noteStart), and reports the
+// task. With full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued
+// first (a restart has already) and starts a runner that waits for a slot (D-192).
+func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slot machinecap.Slot, full *machinecap.Full) error {
 	ro := RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, Model: o.Model}
 	var extra []*os.File
 	if full == nil {
@@ -284,10 +342,7 @@ func (h Host) launch(t workspace.Task, root repo.Path, o StartOptions, slot mach
 			return err
 		}
 	}
-	if h.Dirty(root.String()) {
-		_, _ = fmt.Fprintf(h.Out, "note: %s has uncommitted changes; task %s starts from branch %s as committed and does not see them\n",
-			root, t.Name, t.Base)
-	}
+	h.noteStart(t, here, root)
 	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, ro), Log: h.logPath(t), LogStdout: true, Extra: extra})
 	if err != nil {
 		h.settle(t, "cannot start the task's runner: "+err.Error(), true)
@@ -314,6 +369,19 @@ func recordRunner(s *workspace.TaskStatus, pid int) {
 		*s = workspace.TaskStatus{State: workspace.TaskRunning, PID: pid, PIDStart: start}
 	case (s.State == workspace.TaskQueued || s.State == workspace.TaskRunning) && s.PID == 0:
 		s.PID, s.PIDStart = pid, start
+	}
+}
+
+// noteStart says that task t is root's when here, the work tree the start ran in, is a linked worktree of root
+// (D-240), and that here has changes the session will not see.
+func (h Host) noteStart(t workspace.Task, here, root repo.Path) {
+	if here != root {
+		_, _ = fmt.Fprintf(h.Out, "note: %s is a linked worktree; task %s is recorded under its main checkout %s and starts from branch %s\n",
+			here, t.Name, root, t.Base)
+	}
+	if h.Dirty(here.String()) {
+		_, _ = fmt.Fprintf(h.Out, "note: %s has uncommitted changes; task %s starts from branch %s as committed and does not see them\n",
+			here, t.Name, t.Base)
 	}
 }
 
@@ -522,22 +590,11 @@ func parseRunnerSlot(args []string) (o RunnerOptions, rest []string, err error) 
 // it ended and imports nothing. The workspace stays in every case. A queued task that cancel took off the queue
 // returns before it takes a slot.
 func Runner(h Host, o RunnerOptions) error {
-	root, err := repo.ResolveRepo(context.Background(), o.RepoArg)
+	r, t, err := h.findTaskIn(o.RepoArg, o.Name)
 	if err != nil {
 		return err
 	}
-	parent, err := repo.SlugOf(root)
-	if err != nil {
-		return err
-	}
-	t, ok := workspace.FindTask(h.C, parent, o.Name)
-	if !ok {
-		return sys.Errorf("%s has no task %s", root, o.Name)
-	}
-	p, err := h.Policy()
-	if err != nil {
-		return err
-	}
+	root, p := r.root, r.policy
 	var slot machinecap.Slot
 	if o.Wait {
 		var queued bool

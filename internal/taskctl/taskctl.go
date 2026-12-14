@@ -43,35 +43,48 @@ var protocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 // ReviewFunc writes imported branch b of task t as emu review --task --branch shows it (emu.TaskBranchReview).
 type ReviewFunc func(t workspace.Task, b repo.BranchName, w io.Writer) error
 
-// Server is the control surface of one repo.
+// Server is the control surface of one repo: the work tree it serves, whose tasks are its main checkout's when it is a
+// linked worktree with no [repo] table of its own (D-240).
 type Server struct {
 	c      *config.Config
 	host   task.Host
 	review ReviewFunc
-	root   repo.Path
-	parent repo.Slug
+	dir    repo.Path // the work tree served: its slug names the socket; a start or send names it (default base, quarantine)
+	slug   repo.Slug // dir's slug
+	root   repo.Path // the repo whose tasks the tools reach: dir, or its main checkout (Policy.TaskRepo)
+	parent repo.Slug // root's slug
 	log    io.Writer // one line per call, for the owner who started the server
 	logMu  sync.Mutex
 }
 
 // New binds a server to the repo repoArg names; nothing a caller sends changes the binding.
 func New(c *config.Config, h task.Host, review ReviewFunc, repoArg string, log io.Writer) (*Server, error) {
-	root, err := repo.ResolveRepo(context.Background(), repoArg)
+	ctx := context.Background()
+	dir, err := repo.ResolveRepo(ctx, repoArg)
 	if err != nil {
 		return nil, err
 	}
+	slug, err := repo.SlugOf(dir)
+	if err != nil {
+		return nil, err
+	}
+	p, err := h.Policy()
+	if err != nil {
+		return nil, err
+	}
+	root := p.TaskRepo(ctx, dir)
 	parent, err := repo.SlugOf(root)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{c: c, host: h, review: review, root: root, parent: parent, log: log}, nil
+	return &Server{c: c, host: h, review: review, dir: dir, slug: slug, root: root, parent: parent, log: log}, nil
 }
 
-// Root is the repo the server is bound to.
-func (s *Server) Root() repo.Path { return s.root }
+// Root is the work tree the server is bound to.
+func (s *Server) Root() repo.Path { return s.dir }
 
-// Slug is the bound repo's slug, which names its socket (SocketPath).
-func (s *Server) Slug() repo.Slug { return s.parent }
+// Slug is the bound work tree's slug, which names its socket (SocketPath).
+func (s *Server) Slug() repo.Slug { return s.slug }
 
 // Serve answers each connection on ln until ln is closed.
 func (s *Server) Serve(ln net.Listener) error {

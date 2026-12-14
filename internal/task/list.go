@@ -88,11 +88,11 @@ type ListDoc struct {
 // waits up to it for a selected task that was queued or running to finish (ListWait), prints the list with the tasks
 // that finished, and returns ExitWaitOver or ExitNothingToWait as an exit status when none did.
 func List(h Host, o ListOptions) error {
-	root, parent, err := repoOf(o.RepoArg)
+	r, err := h.locate(o.RepoArg)
 	if err != nil {
 		return err
 	}
-	d, watched, err := h.ListWait(root, parent, o.Names, o.State, o.Wait.Duration())
+	d, watched, err := h.ListWait(r.root, r.parent, o.Names, o.State, o.Wait.Duration())
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,8 @@ const (
 
 Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
+Tasks are the repository's: run in a linked worktree with no policy [repo] table of its own, every command names the
+tasks of its main checkout.
 `
 	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]
 
@@ -72,7 +74,8 @@ owner's 'emu import --task NAME' succeeds.
                  task as it stands and starts nothing
   --prompt TEXT  what the agent is asked to do: at most 64 KiB, not starting with "-"; refused when gitleaks finds a
                  secret in it, since an untrusted session reads it
-  --base BRANCH  the host branch the workspace is seeded from (default: the branch HEAD is on)
+  --base BRANCH  the host branch the workspace is seeded from (default: the branch HEAD is on in the work tree the
+                 command runs in, a linked worktree's own; the task is still recorded under the main checkout)
   --tool TOOL    run TOOL (claude, codex, gemini or omp) instead of the policy tool; it must be listed in the repo's
                  policy.toml task_tools, which only the owner writes
   --model MODEL  run the tool on MODEL, passed through the tool's own --model flag; a short identifier (letters,

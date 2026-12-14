@@ -1,7 +1,6 @@
 package task
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -85,27 +84,23 @@ type ResultDoc struct {
 	Notes          []string     `json:"notes"`
 }
 
-// repoOf resolves the repo argument to the repo's root and slug.
-func repoOf(repoArg string) (repo.Path, repo.Slug, error) {
-	root, err := repo.ResolveRepo(context.Background(), repoArg)
-	if err != nil {
-		return repo.Path{}, repo.Slug{}, err
-	}
-	parent, err := repo.SlugOf(root)
-	return root, parent, err
+// findTask resolves the repo argument and task name to the task, and the repo it belongs to.
+func (h Host) findTask(repoArg string, name repo.TaskName) (repo.Path, workspace.Task, error) {
+	r, t, err := h.findTaskIn(repoArg, name)
+	return r.root, t, err
 }
 
-// findTask resolves the repo argument and task name to the task.
-func (h Host) findTask(repoArg string, name repo.TaskName) (repo.Path, workspace.Task, error) {
-	root, parent, err := repoOf(repoArg)
+// findTaskIn is findTask, with where the command ran (locate).
+func (h Host) findTaskIn(repoArg string, name repo.TaskName) (located, workspace.Task, error) {
+	r, err := h.locate(repoArg)
 	if err != nil {
-		return repo.Path{}, workspace.Task{}, err
+		return located{}, workspace.Task{}, err
 	}
-	t, ok := workspace.FindTask(h.C, parent, name)
+	t, ok := workspace.FindTask(h.C, r.parent, name)
 	if !ok {
-		return repo.Path{}, workspace.Task{}, sys.Errorf("%s has no task %s", root, name)
+		return located{}, workspace.Task{}, sys.Errorf("%s has no task %s", r.root, name)
 	}
-	return root, t, nil
+	return r, t, nil
 }
 
 // view is task t as a reader should take it: its state (one of the six), the detail, the exit status and the end

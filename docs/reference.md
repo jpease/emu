@@ -16,7 +16,9 @@ name emu gives a workspace). Imported refs (`refs/agent/<slug>/*`) go to that wo
 - for a submodule, the submodule's repository, never the superproject's.
 
 A linked worktree with no `[repo]` table of its own uses its main repo's (see [Policy file](#policy-file)). So
-`git worktree add ../app-feat feat` gives branch `feat` its own workspace with the repo's image and policy.
+`git worktree add ../app-feat feat` gives branch `feat` its own workspace with the repo's image and policy. Tasks are
+the exception: they are recorded under the main checkout, and a task command run in a linked worktree reaches the main
+checkout's tasks (see [Delegated tasks](#delegated-tasks)).
 
 ### Options
 
@@ -466,9 +468,27 @@ emu import --task fix-login ~/src/app
 emu land --task fix-login --branch fix-login ~/src/app   # after your confirmation: see Landing a commit
 ```
 
+- **Linked worktrees:** a task belongs to the repository, and is recorded under its main checkout (D-240). Every
+  command that names a task by its repo (`emu task`, the `--task` of `emu import`, `emu review`, `emu verify` and
+  `emu land`, and the control surface) reaches the main checkout's tasks when run in a linked worktree, or given a
+  path inside one. The worktree is matched as the policy's worktree match does (see [Policy file](#policy-file)):
+  a directory whose `.git` file names a repo that does not list it keeps its own tasks.
+  - A worktree with a `[repo]` table of its own keeps its own tasks too, under that table: a task always runs on the
+    table that applies where it was started, and its import, verify and landing read the same one.
+  - `repo` in the `--json` objects, and the repo the next steps name, is the main checkout. So is the checked-out
+    branch `emu task conflicts` merges against.
+  - `emu land --task` run in a worktree lands into the worktree's checked-out branch, as `emu land` always lands
+    into the work tree it runs in.
+  - `emu task start` run in a worktree seeds the task from the worktree's branch unless `--base` names another, and
+    says `note: <worktree> is a linked worktree; task NAME is recorded under its main checkout <main> and starts from
+    branch BRANCH`. A detached worktree must name `--base`.
+  - A quarantined worktree starts no task and sends no text (`emu task start`, `emu task send`, `task_start`,
+    `task_send`), as a quarantined main checkout does; its other task commands still work.
+  - The worktree keeps its own workspace, slug and session record for `emu run`; only tasks are the main checkout's.
 - **start:** `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]` opens task
   NAME's workspace: its own slug, clone and empty HOME, with nothing in the host repo (see
-  [Workspaces](#workspaces)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on).
+  [Workspaces](#workspaces)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on in the
+  work tree the command runs in).
   - It takes a slot of the machine cap, starts the task's runner, prints `task NAME: running` and returns in well
     under two seconds.
   - On a full machine cap it is refused, or with `--wait` queued (see **Queue** below).
@@ -879,7 +899,8 @@ emu host serve ~/src/app
   - No tool takes a repo, a path, a network profile or a flag.
   - An argument a tool does not name, a value that is not a string, or a missing required one refuses the call
     before it does anything.
-  - A task name finds only that repo's tasks.
+  - A task name finds only that repo's tasks. A server started in a linked worktree listens on the worktree's
+    socket and reaches its main checkout's tasks, as `emu task` does there (see **Linked worktrees** above).
   - A start runs as `emu task start` does (the repo's policy tool and caps, `--net llm` unless the owner's
     `task_net` says `dev`, D-127, D-137).
 - **Tools:**
@@ -1702,7 +1723,10 @@ they are the guest's own background traffic (see [Customising the allowlist](#cu
 
 `emu quarantine` marks the workspace record (`$EMU_STATE/workspaces/<slug>.json`, `quarantine.since`). A repo with no
 workspace yet gets a record, so its first run is refused too. It marks each task workspace of the repo the same way
-([docs/design-host-tasks.md](design-host-tasks.md) section 4.3), and no new task opens while the repo is marked.
+([docs/design-host-tasks.md](design-host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks
+are recorded under the main checkout (D-240), so `emu quarantine` of the main checkout covers the tasks started in its
+linked worktrees. Run in a linked worktree, it marks that worktree's own workspace, not the main checkout's tasks;
+`emu task start` and `emu task send` in the marked worktree are then refused all the same.
 
 While a workspace is marked:
 

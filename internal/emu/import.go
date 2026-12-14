@@ -35,9 +35,9 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 	if o.Task == nil {
 		return importWorkspace(c, root, slug, o.AcceptRisky, doc)
 	}
-	t, ok := workspace.FindTask(c, slug, *o.Task)
-	if !ok {
-		return sys.Errorf("%s has no task %s", root, *o.Task)
+	t, err := findTask(c, root, *o.Task)
+	if err != nil {
+		return err
 	}
 	if err := importTask(c, t, o.AcceptRisky, doc); err != nil {
 		return err
@@ -82,6 +82,25 @@ func taskRoot(c *config.Config, t workspace.Task) (repopkg.Path, error) {
 		return repopkg.Path{}, sys.Errorf("task %s belongs to workspace %s, and %s is no longer that repo", t.Name, t.Parent, t.Repo)
 	}
 	return root, nil
+}
+
+// findTask is task name of the repo whose tasks the work tree at root names: root's own, or its main checkout's when
+// root is a linked worktree with no [repo] table of its own (Policy.TaskRepo, D-240).
+func findTask(c *config.Config, root repopkg.Path, name repopkg.TaskName) (workspace.Task, error) {
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return workspace.Task{}, err
+	}
+	owner := p.TaskRepo(context.Background(), root)
+	parent, err := repopkg.SlugOf(owner)
+	if err != nil {
+		return workspace.Task{}, err
+	}
+	t, ok := workspace.FindTask(c, parent, name)
+	if !ok {
+		return workspace.Task{}, sys.Errorf("%s has no task %s", owner, name)
+	}
+	return t, nil
 }
 
 // importWorkspace imports slug's workspace, the repo's own or one of its tasks', into the repo at root. It holds the
