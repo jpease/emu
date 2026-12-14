@@ -147,7 +147,7 @@ func listTool() tool {
 			{"state", "list only the tasks in this state: running, waiting, ended, imported or refused (default: every state); " +
 				"a wait still watches every task names selects", false},
 			{"names", "only these tasks of the bound repo: names separated by commas or spaces (default: every task); " +
-				"a name the repo lacks refuses the call", false},
+				"a name the repo lacks when the call begins refuses it, and one removed during a wait counts as finished", false},
 			{"wait_seconds", "wait up to this many seconds (a whole number, at most 120; default 0, no wait) and return as " +
 				"soon as one of the tasks that names selects, and that was running when the call began, is no longer running; " +
 				"at once when none was running", false},
@@ -383,6 +383,7 @@ type listDoc struct {
 // waiting up to wait_seconds for one of them that was running at the call to stop running. The wait watches every
 // selected task whatever state filters, so a task that finished is named in finished even when the filter leaves
 // it out of the list. Each look reads the repo's task records again; their branches are read once, for the answer.
+// Every name must exist when the call begins; a record removed during the wait counts as finished (finished).
 func (s *Server) list(a map[string]string, _ *callRecord) (any, error) {
 	state, err := task.ParseState(a["state"])
 	if err != nil {
@@ -400,7 +401,7 @@ func (s *Server) list(a map[string]string, _ *callRecord) (any, error) {
 	var watched []repo.TaskName
 	for first := true; ; first = false {
 		now := time.Now()
-		ts, err := s.selected(names)
+		ts, err := s.selected(names, first)
 		if err != nil {
 			return nil, err
 		}
@@ -440,15 +441,16 @@ func parseNames(a map[string]string) ([]repo.TaskName, error) {
 	return out, nil
 }
 
-// selected is the bound repo's tasks, by name: every one for nil names, else those names lists, each of which the repo
-// must have.
-func (s *Server) selected(names []repo.TaskName) ([]workspace.Task, error) {
+// selected is the bound repo's tasks, by name: every one for nil names, else those names lists. With strict, each
+// listed name must be one the repo has; without it (a later look of a wait) a name whose record was removed since is
+// left out, so finished reports it instead of the call failing.
+func (s *Server) selected(names []repo.TaskName, strict bool) ([]workspace.Task, error) {
 	ts := workspace.TasksOf(s.c, s.parent)
 	if names == nil {
 		return ts, nil
 	}
 	for _, n := range names {
-		if !slices.ContainsFunc(ts, func(t workspace.Task) bool { return t.Name == n }) {
+		if strict && !slices.ContainsFunc(ts, func(t workspace.Task) bool { return t.Name == n }) {
 			return nil, sys.RefuseNoTry(fmt.Sprintf("%s has no task %s", s.root, n))
 		}
 	}
@@ -467,7 +469,8 @@ func running(ts []workspace.Task, now time.Time) []repo.TaskName {
 }
 
 // finished is the names of watched whose task in ts is no longer running at now; a task that is gone from ts (its
-// record was removed) counts as finished too, so a wait never outlasts what it watches.
+// record was removed during the wait, whether or not names listed it) counts as finished too, so a wait never
+// outlasts what it watches.
 func finished(ts []workspace.Task, watched []repo.TaskName, now time.Time) []string {
 	out := []string{}
 	for _, n := range watched {

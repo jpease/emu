@@ -716,12 +716,14 @@ emu host serve ~/src/app
   not a whole number of seconds, 0 or more, refuses the call. The host profile gives the agent no shell, so this is
   how it waits (D-168).
 - **Waiting on several tasks:** `task_list` takes `names`, task names separated by commas or spaces (default: every
-  task of the repo), and `state`, which filters the answer as `--state` does. A name the repo lacks refuses the call.
+  task of the repo), and `state`, which filters the answer as `--state` does. A name the repo lacks when the call
+  begins refuses the call.
   - With `wait_seconds` (as above, capped at 120) it blocks until one of the tasks `names` selects that was running
     when the call began is no longer running, or the wait is up. A call whose selected tasks are none of them
     running answers at once.
   - `finished` names each such task, by name; it is empty without a wait and when the wait ran out. A task that
-    finished is named even when `state` leaves it out of `tasks`.
+    finished is named even when `state` leaves it out of `tasks`. A task whose record is removed during the wait
+    counts as finished and is left out of `tasks`, with or without `names`.
   - While waiting, the server reads the repo's task records every 250 ms; the branches are read once, for the
     answer (D-190).
 - **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task and

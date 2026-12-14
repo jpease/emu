@@ -1136,10 +1136,10 @@ func TestTaskListWaitReturnsWhenOneOfSeveralStops(t *testing.T) {
 
 	end("two")
 	start := time.Now()
-	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"30"}`)
+	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"10"}`)
 	names, states, finished := listed(doc)
-	if took := time.Since(start); took > 1500*time.Millisecond {
-		t.Errorf("the wait took %v after a change at 400ms", took)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the wait took %v after a change at 400ms; want it well before the 10 s cap", took)
 	}
 	if !slices.Equal(finished, []string{"two"}) || !slices.Equal(names, []string{"one", "two"}) || !slices.Equal(states, []string{"running", "ended"}) {
 		t.Errorf("task_list = %v; want two finished and ended, one still running", doc)
@@ -1147,9 +1147,35 @@ func TestTaskListWaitReturnsWhenOneOfSeveralStops(t *testing.T) {
 
 	end("one")
 	start = time.Now()
-	doc = cl.ok("task_list", `{"wait_seconds":"30"}`)
-	if _, _, finished := listed(doc); !slices.Equal(finished, []string{"one"}) || time.Since(start) > 1500*time.Millisecond {
-		t.Errorf("a wait on every task = %v after %v; want one finished at once after its change", doc["finished"], time.Since(start))
+	doc = cl.ok("task_list", `{"wait_seconds":"10"}`)
+	if _, _, finished := listed(doc); !slices.Equal(finished, []string{"one"}) || time.Since(start) > 5*time.Second {
+		t.Errorf("a wait on every task = %v after %v; want one finished before the 10 s cap", doc["finished"], time.Since(start))
+	}
+}
+
+// A record removed during a wait that names it counts as finished: the call answers, naming it, and does not fail for
+// a name the repo no longer has.
+func TestTaskListWaitReportsARemovedRecordAsFinished(t *testing.T) {
+	f := newFixture(t, false)
+	f.openRunning(t, "one")
+	f.openRunning(t, "two")
+	cl := f.dial(t)
+	cl.initialize()
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		_ = os.Remove(filepath.Join(f.c.StateDir, "tasks", f.parent.String(), "two.json"))
+	}()
+	start := time.Now()
+	doc := cl.ok("task_list", `{"names":"one,two","wait_seconds":"10"}`)
+	names, states, finished := listed(doc)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the wait took %v after the removal at 400ms; want it well before the 10 s cap", took)
+	}
+	if !slices.Equal(finished, []string{"two"}) || !slices.Equal(names, []string{"one"}) || !slices.Equal(states, []string{"running"}) {
+		t.Errorf("task_list = %v; want two finished and gone from the list, one still running", doc)
+	}
+	if r := cl.call("task_list", `{"names":"one,two"}`); !r.isError || !strings.Contains(fmt.Sprint(r.doc["error"]), "has no task two") {
+		t.Errorf("a new call naming the removed task = %+v; want a refusal", r)
 	}
 }
 

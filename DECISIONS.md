@@ -5784,11 +5784,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     together (`flagged` if any is, `passed` if all are, else `not_run`; null with no branch). The object is marked
     untrusted, since `detail` is session text.
   - `state` filters the answer to one of the five states; `names` (task names separated by commas or spaces, every
-    one of which the bound repo must have) selects the tasks. Every argument stays a string (D-146).
+    one of which the bound repo must have when the call begins) selects the tasks. Every argument stays a string
+    (D-146).
   - The wait watches the selected tasks that were running when the call began. It returns when one is no longer
     running, naming each such task in `finished`, or at `wait_seconds`, capped at 120 s and polled every 250 ms as
     D-168's. A call with no selected task running answers at once. Without `names` it watches every running task.
-  - `finished` ignores `state`, so a task that finished is named even when the filter leaves it out of `tasks`.
+  - `finished` ignores `state`, so a task that finished is named even when the filter leaves it out of `tasks`. A
+    record removed during the wait counts as finished, with or without `names`, so a wait never outlasts what it
+    watches.
 - **Reason:** an orchestrator running several tasks had to remember every name and poll each with its own call; a
   restarted one had no way to find its tasks at all. The host profile gives it no shell to read the records with.
 - **Consequence:**
