@@ -208,8 +208,8 @@ out, and no caller can set it. It is the one place policy gives --yolo, and only
 table of tool = [models]) lists the tools, and per tool the models, that emu task start --tool/--model may pick; with
 no list neither is accepted, and the model reaches the tool through its own --model flag. machine_cap (global
 only, 1-16, default 2) is how many task sessions, schedule ticks and macOS VMs (any session's) run at once: a task
-start beyond it is refused and a tick skipped, never queued; interactive emu run is not refused, but its macOS VMs
-count.
+start beyond it is refused (emu task start --wait queues it instead) and a tick skipped, never queued; interactive
+emu run is not refused, but its macOS VMs count.
 Precedence: emu run flag, then the repo's table, then the global keys, then the built-in default.
 `
 )

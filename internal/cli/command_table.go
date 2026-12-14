@@ -342,6 +342,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				{"--tool", choice("tool", string(tool.ToolClaude), string(tool.ToolCodex), string(tool.ToolGemini), string(tool.ToolOmp)),
 					"run this tool, if the repo's task_tools lists it (default: the policy tool)"},
 				{"--model", text("MODEL"), "run the tool on this model, if the repo's task_tools lists it (default: the tool's own)"},
+				{"--wait", valueHint{}, "queue the task while the machine cap is full instead of refusing the start"},
 			},
 		},
 		{
@@ -349,7 +350,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			parse: parseTaskLs, operands: []valueHint{dir("repo")},
 			flags: []flagSpec{
 				{"--json", valueHint{}, "print the list as one JSON object"},
-				{"--state", choice("STATE", "running", "waiting", "ended", "imported", "refused"), "list only the tasks in this state"},
+				{"--state", choice("STATE", "queued", "running", "waiting", "ended", "imported", "refused"), "list only the tasks in this state"},
 			},
 		},
 		{

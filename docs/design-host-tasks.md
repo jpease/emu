@@ -225,10 +225,12 @@ The layout (D-134):
 
 ### 4.4 Task states
 
-A task is in one of five states: `running`, `waiting`, `ended`, `imported` or `refused`. #265 fixed the set and the
-JSON (D-140); #271 sets `waiting` (D-151).
+A task is in one of six states: `queued`, `running`, `waiting`, `ended`, `imported` or `refused`. #265 fixed the set
+and the JSON (D-140); #271 sets `waiting` (D-151); #40 adds `queued` (D-192).
 
-- `start` creates the task in `running`.
+- `start` creates the task in `running`. With `--wait` on a full machine cap it creates it in `queued`: its runner
+  holds no slot and moves it to `running` once it takes one (section 4.7). `cancel` ends a queued task before it
+  takes a slot; a queued task whose runner is gone reads as `ended`.
 - A session that needs an answer ends its turn and writes its questions to the handoff note. The task is then
   `waiting` (#271). `send` moves it back to `running`. A host-side cap shorter than the session deadline ends a
   waiting session and keeps the workspace.
@@ -298,7 +300,8 @@ id (pid). emu writes it under the repo's tasks lock (#264, D-137).
 ### 4.7 The machine cap
 
 Implemented by #264. One cap for the whole machine counts tasks, schedule ticks and macOS VM slots; at most two VMs
-run at once (D-003). A start beyond the cap is refused at once; there is no queue (owner, #264; D-127).
+run at once (D-003). A start beyond the cap is refused at once (owner, #264; D-127), unless the caller asks to queue it
+(`--wait`, #40, D-192).
 
 Disk keeps the global floor: when free space drops below it, every session is ended, so one runaway task ends the
 others. The user docs say so (owner, #264).
@@ -308,6 +311,16 @@ locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by
 VM slot in use counts too, unless its session's workspace is one a slot already counts. A tick on a full machine
 skips. The cap does not refuse an
 interactive `emu run`, but that run's VM counts.
+
+Queue (#40, D-192, amending D-127): `emu task start --wait` and `task_start` with `wait` `"true"` record a start on a
+full cap as `queued` and return at once. The task's runner starts detached as for any start, but holds no slot: it
+records itself in the task's record and calls the same `machinecap.Take` every 2 to 3 seconds until it gets a slot,
+then claims the task (`running`) under the repo's tasks lock and runs it. So the slot files stay the one count and
+the queue can never pass the cap; a queued task counts against nothing while it waits. The queue lives in the task
+records and the detached runners, so it survives the caller, but not a reboot: a queued task whose runner is gone
+reads as `ended`. `cancel` records the queued task `ended` under the same lock, so its runner can no longer claim
+it, then stops the runner. There is no order among queued tasks and no time limit on a queued one. A `send` is
+never queued.
 
 ## 5. Verbs
 
@@ -323,7 +336,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   and state, and the run goes on without the caller. It reuses the runner of `emu schedule` and `emu watch`: a runner
   started detached, as the watcher is, runs the session and then the import, as a tick does (D-137).
 - A caller cannot widen the defaults: `--net llm`, the repo's policy tool and the repo's policy caps. A task takes no
-  flags except `--prompt`, `--base`, `--tool` and `--model`.
+  flags except `--prompt`, `--base`, `--tool`, `--model` and `--wait`, which only queues a start on a full machine
+  (section 4.7) and changes nothing about the session.
 - The repo policy key `task_net` lets the owner give that repo's tasks the `dev` profile (owner, #264). A caller can
   never ask for it.
 - The tool runs once on the prompt, without a terminal. It runs in its no-prompt mode (what `--yolo` maps to) unless
@@ -335,7 +349,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   `allow_public_tracker` says otherwise.
 - A tool and model (`--tool`, `--model`) are accepted only from the repo's owner-written `task_tools` list (#282,
   D-154). Anything else is refused and starts nothing.
-- A full machine refuses the start (section 4.7). A used name returns the existing task (section 4.2).
+- A full machine refuses the start, or with `--wait` queues it (section 4.7). A used name returns the existing task
+  (section 4.2).
 - `start` reports uncommitted changes in the host tree, which the session will not see.
 
 ### 5.2 status
@@ -410,7 +425,8 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
 
 Implemented by #264. `emu task cancel NAME` stops the session and keeps the workspace, which stays importable. A
 cancelled task imports nothing. The owner's `emu import --task NAME` brings its work back, the same way it ends a
-refused task's pause (section 4.4).
+refused task's pause (section 4.4). A queued task is ended before its runner takes a slot, and its runner is stopped
+(section 4.7, D-192).
 
 ### 5.6 land
 
@@ -744,6 +760,8 @@ reason still holds, what changes and the new entry.
 - **Now:** a start beyond the machine cap is refused at once (section 4.7). A task starts on `--net llm`, which a
   caller cannot widen; the owner may give a repo's tasks `dev` in policy (section 5.1).
 - **Entry:** D-127.
+- **Amended (#40):** a caller may ask for a queue with `--wait`: the start returns at once with the task `queued`,
+  and its runner takes a slot when one frees (section 4.7, D-192). Without `--wait` a full machine still refuses.
 
 ### 9.4 D-045: handoff, and no `emu push`
 

@@ -6,13 +6,13 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 
 ## Delegate
 
-- `task_start` (`name`, `prompt`, optional `base`, `tool` and `model`) starts a task. `name` is 1 to 32 lowercase letters, digits and
+- `task_start` (`name`, `prompt`, optional `base`, `tool`, `model` and `wait`) starts a task. `name` is 1 to 32 lowercase letters, digits and
   single hyphens. Write the prompt as a complete brief: the goal, the files or area, how to check the work, what is
   out of scope. The task starts from the committed branch, not from uncommitted changes. Never put a secret in a
   prompt; emu refuses one it finds.
-- `task_status` (`name`, optional `wait_seconds`) says where it stands: `running`, `waiting`, `ended`, `imported` or
-  `refused`. `allowed_actions` lists the next valid steps; offer only those. To wait for a running task, pass
-  `wait_seconds` (up to 120): the call returns as soon as the task stops running, so do not call again and again.
+- `task_status` (`name`, optional `wait_seconds`) says where it stands: `queued`, `running`, `waiting`, `ended`,
+  `imported` or `refused`. `allowed_actions` lists the next valid steps; offer only those. To wait for a queued or
+  running task, pass `wait_seconds` (up to 120): the call returns as soon as the task is neither, so do not call again and again.
   `started_at`, `updated_at` and `deadline_at` say how long it has run and when its session is cut off. An `ended`
   task whose session emu or the machine stopped has an `end_reason` (`deadline`, `idle-timeout`, `disk-floor`, `oom`,
   `signal`, `egress-lost`, `vm-exited`), and `detail` names the limit: report both to the owner; do not guess a cause
@@ -21,14 +21,16 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   result, and the agent's handoff note.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
   count and verify result; call it to find your tasks again instead of remembering their names. To wait on several
-  running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120): the call returns as soon
-  as one of them stops running, and `finished` names which. Without `names` it waits on every running task.
+  queued or running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120): the call returns
+  as soon as one of them is neither, and `finished` names which. Without `names` it waits on every queued or running
+  task.
 - `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
 - `task_send` (`name`, `text`) answers a `waiting` task's questions or gives an `imported` one a follow-up.
-- `task_cancel` (`name`) stops a task.
+- `task_cancel` (`name`) stops a task, or takes a queued one off the queue.
 - Only one task per name; a start for a name that exists reports that task and starts nothing (its output says "no new
-  session was started"). It is not a retry. If emu says the machine is full, tell the owner and try again later;
-  there is no queue.
+  session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again
+  later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when a slot frees.
+  Queued tasks start in no set order and wait without a time limit; cancel the ones you no longer need.
 
 ## When a task ended or was refused
 

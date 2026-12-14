@@ -47,6 +47,7 @@ func (t Task) RefPrefix() string { return "refs/agent/" + t.Slug.String() + "/" 
 
 // The task states of docs/design-host-tasks.md section 4.4.
 const (
+	TaskQueued   = "queued"   // the start found the machine cap full; its runner waits for a slot (emu task start --wait, D-192)
 	TaskRunning  = "running"  // the runner emu task start left behind holds the task
 	TaskWaiting  = "waiting"  // the session ended its turn to ask a question and waits for the answer (emu task send, #271)
 	TaskEnded    = "ended"    // the session ended without an import: a failure, cancel, or a runner that died
@@ -59,7 +60,7 @@ const (
 type TaskStatus struct {
 	State    string        `json:"state,omitempty"` // one of the Task* states; "" for a task never started
 	Detail   string        `json:"detail,omitempty"`
-	PID      int           `json:"pid,omitempty"` // the runner, while running
+	PID      int           `json:"pid,omitempty"` // the runner, while queued or running
 	PIDStart sys.ProcStart `json:"pid_start,omitempty"`
 	Cancel   bool          `json:"cancel,omitempty"` // emu task cancel asked the runner to stop: it imports nothing
 	// Exit is the tool's exit status once its session ran; nil while it runs and for a session that never started.
@@ -79,9 +80,9 @@ func runnerAlive(pid int, start sys.ProcStart) bool {
 	return err == nil && ok && now == start
 }
 
-// Live reports whether s is running and its runner still runs: the same pid with the same start time.
+// Live reports whether s is queued or running and its runner still runs: the same pid with the same start time.
 func (s TaskStatus) Live() bool {
-	return s.State == TaskRunning && s.PID > 0 && runnerAlive(s.PID, s.PIDStart)
+	return (s.State == TaskQueued || s.State == TaskRunning) && s.PID > 0 && runnerAlive(s.PID, s.PIDStart)
 }
 
 // WaitingCap is how long a task waits for an answer: a waiting task whose last word is older than this reads as ended
@@ -90,20 +91,22 @@ func (s TaskStatus) Live() bool {
 // shorter than a session's deadline.
 const WaitingCap = time.Hour
 
-// resumeGrace is how long a task that emu task send moved to running, before its runner recorded itself, still counts
-// as running.
+// resumeGrace is how long a task that emu task send moved to running, or that emu task start queued, before its
+// runner recorded itself, still counts as running or queued.
 const resumeGrace = time.Minute
 
 // Current is s as a reader should take it now (CurrentAt).
 func (s TaskStatus) Current() TaskStatus { return s.CurrentAt(time.Now()) }
 
-// CurrentAt is s as a reader should take it at now: a running task whose runner is gone ended without recording why
-// (a task a send just moved to running has no runner yet, which it gets a minute to record), and a waiting task past
-// WaitingCap ended without an answer.
+// CurrentAt is s as a reader should take it at now: a running or queued task whose runner is gone ended without
+// recording why (a task a send just moved to running, or a start just queued, has no runner yet, which it gets a minute
+// to record), and a waiting task past WaitingCap ended without an answer.
 func (s TaskStatus) CurrentAt(now time.Time) TaskStatus {
 	switch {
-	case s.State == TaskRunning && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
-		// moved by a send; its runner has not recorded itself yet
+	case (s.State == TaskRunning || s.State == TaskQueued) && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
+		// moved by a send or queued by a start; its runner has not recorded itself yet
+	case s.State == TaskQueued && !s.Live():
+		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited while it was queued for a machine slot; its session never started", 0, 0
 	case s.State == TaskRunning && !s.Live():
 		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited without recording an end", 0, 0
 	case s.State == TaskWaiting && now.Sub(s.Updated) > WaitingCap:
@@ -153,7 +156,7 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 		Tool: r.Tool, Session: r.Session, StaleNote: r.StaleNote, Model: r.Model}
 	if r.Status != nil {
 		switch r.Status.State {
-		case "", TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
+		case "", TaskQueued, TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
 			t.Status = *r.Status
 		default:
 			return Task{}, bad
@@ -526,7 +529,7 @@ func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend) (*TaskRe
 func planTask(c *config.Config, t Task, b TaskBackend) (lock *Lock, idle Idle, why, try string, err error) {
 	cancel := "emu task cancel " + t.Name.String() + " " + sys.ShellQuote(t.Repo)
 	if t.Status.Live() {
-		return nil, Idle{}, "is running", cancel, nil
+		return nil, Idle{}, "is " + t.Status.State, cancel, nil
 	}
 	lock, err = LockWorkspace(c, t.Slug)
 	var live LiveError
@@ -586,9 +589,9 @@ func (p *TaskRemoval) Remove() []TaskCleanup {
 
 func cleanTask(c *config.Config, t Task, b TaskBackend, force bool) TaskCleanup {
 	r := TaskCleanup{Task: t}
-	// A task emu task start just left to its runner holds no workspace lock until its session starts.
+	// A task emu task start just left to its runner, or queued, holds no workspace lock until its session starts.
 	if t.Status.Live() {
-		r.Kept = "running"
+		r.Kept = t.Status.State
 		return r
 	}
 	lock, err := LockWorkspace(c, t.Slug)

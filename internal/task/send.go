@@ -135,6 +135,8 @@ func checkSendable(t workspace.Task, root repo.Path, now time.Time) error {
 	case workspace.TaskWaiting, workspace.TaskImported:
 	case workspace.TaskRunning:
 		return sys.Refuse(fmt.Sprintf("task %s is running: its session has not ended, so there is nothing to resume yet", t.Name), status)
+	case workspace.TaskQueued:
+		return sys.Refuse(fmt.Sprintf("task %s is queued for a slot of the machine cap: its session has not started, so there is nothing to resume yet", t.Name), status)
 	case workspace.TaskRefused:
 		return sys.Refuse(fmt.Sprintf("task %s is paused on a refused import: only the owner's import ends the pause, not a send", t.Name),
 			"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))

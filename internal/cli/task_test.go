@@ -19,8 +19,12 @@ func TestParseTaskStart(t *testing.T) {
 		t.Fatalf("got %#v", cmd)
 	}
 	cmd, err = ParseCommand([]string{"task", "start", "fix-login", "--prompt", "x"})
-	if o, ok := cmd.(taskStartCommand); err != nil || !ok || o.RepoArg != "." || o.Base != nil {
+	if o, ok := cmd.(taskStartCommand); err != nil || !ok || o.RepoArg != "." || o.Base != nil || o.Wait {
 		t.Errorf("defaults: %#v, %v", cmd, err)
+	}
+	cmd, err = ParseCommand([]string{"task", "start", "--wait", "fix-login", "--prompt", "x", "/r/app"})
+	if o, ok := cmd.(taskStartCommand); err != nil || !ok || !o.Wait || o.RepoArg != "/r/app" || o.Prompt != "x" {
+		t.Errorf("--wait: %#v, %v", cmd, err)
 	}
 }
 

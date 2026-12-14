@@ -190,17 +190,24 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 	}
 }
 
-// The runner's command line carries a start's choice and parses back to it; a resume carries none.
+// The runner's command line carries a start's choice and parses back to it; a resume carries none. A queued start's
+// runner is told to wait for a slot instead of taking one from a descriptor.
 func TestRunnerArgsCarryTheChoice(t *testing.T) {
 	tk := workspace.Task{Name: taskName(t, "fix-login"), Repo: "/r/app"}
 	o, err := ParseRunner(RunnerArgs(tk, RunnerOptions{Prompt: "p", Tool: tool.ToolCodex, Model: "gpt-5.2"})[3:])
-	if err != nil || o.Tool != tool.ToolCodex || o.Model != "gpt-5.2" || o.Prompt != "p" || o.SlotFD != slotFD {
+	if err != nil || o.Tool != tool.ToolCodex || o.Model != "gpt-5.2" || o.Prompt != "p" || o.SlotFD != slotFD || o.Wait {
 		t.Errorf("parsed %+v, %v", o, err)
+	}
+	o, err = ParseRunner(RunnerArgs(tk, RunnerOptions{Prompt: "p", Wait: true, Model: "gpt-5.2"})[3:])
+	if err != nil || !o.Wait || o.SlotFD != 0 || o.Model != "gpt-5.2" || o.Prompt != "p" {
+		t.Errorf("queued runner parsed %+v, %v", o, err)
 	}
 	for _, args := range [][]string{
 		{"--model", "--yolo", "fix-login", "/r/app", "p"},
 		{"--tool", "vim", "fix-login", "/r/app", "p"},
 		{"--tool", "claude", "--resume", "fix-login", "/r/app", "p"},
+		{"--wait", "--resume", "fix-login", "/r/app", "p"},
+		{"--slot-fd", "3", "--wait", "fix-login", "/r/app", "p"},
 	} {
 		if _, err := ParseRunner(args); err == nil {
 			t.Errorf("runner args %q accepted", args)
