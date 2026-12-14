@@ -73,7 +73,7 @@ func StdHost(c *config.Config) (Host, error) {
 	return Host{
 		C: c, Out: os.Stdout, Exe: exe, LogDir: sys.LogDir(home),
 		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
-		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.VMStateDir) },
+		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.HostStateDir) },
 		Scan:    importer.ScanText,
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   sys.Detached.Start,
@@ -166,7 +166,7 @@ func (h Host) takeSlot(holder string, p *policy.Policy, try string) (machinecap.
 	if err != nil {
 		return machinecap.Slot{}, fmt.Errorf("cannot count the macOS VM slots in use: %w", err)
 	}
-	slot, err := machinecap.Take(h.C.StateDir, p.MachineCap(), holder, vms)
+	slot, err := machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder, vms)
 	if full := (machinecap.Full{}); errors.As(err, &full) {
 		return machinecap.Slot{}, sys.Refuse(full.Error()+"; a task start or send is refused, never queued", try)
 	}
@@ -461,13 +461,13 @@ func (h Host) runnerSlot(o RunnerOptions, p *policy.Policy, t workspace.Task) (m
 			return machinecap.Slot{}, sys.Errorf("no descriptor %d to take the machine slot from", o.SlotFD)
 		}
 		syscall.CloseOnExec(o.SlotFD) // the session's processes must not hold the slot past the runner
-		return machinecap.Adopt(h.C.StateDir, f)
+		return machinecap.Adopt(h.C.HostStateDir, f)
 	}
 	vms, err := h.VMSlots()
 	if err != nil {
 		return machinecap.Slot{}, err
 	}
-	slot, err := machinecap.Take(h.C.StateDir, p.MachineCap(), t.Slug.String()+" task "+t.Name.String(), vms)
+	slot, err := machinecap.Take(h.C.HostStateDir, p.MachineCap(), t.Slug.String()+" task "+t.Name.String(), vms)
 	if full := (machinecap.Full{}); errors.As(err, &full) {
 		return machinecap.Slot{}, sys.RefuseNoTry(full.Error())
 	}

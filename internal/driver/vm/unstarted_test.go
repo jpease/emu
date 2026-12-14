@@ -175,7 +175,7 @@ func TestReapAndDestroyDeleteAnUnstartedClone(t *testing.T) {
 	// A held slot may be a session starting, whose clone has no lock and no record yet: it is left alone.
 	r.events = nil
 	old = r.unstartedClone(997)
-	s, err := takeSlot(r.c.VMStateDir, "session")
+	s, err := takeSlot(r.c.HostStateDir, "session")
 	if err != nil {
 		t.Fatal(err)
 	}

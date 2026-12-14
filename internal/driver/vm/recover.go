@@ -272,10 +272,10 @@ func (d *Driver) Reap(ctx context.Context) error {
 // no VM of this instance can use the slot's listeners meanwhile.
 func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	held := func(n int) (bool, error) {
-		if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
+		if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
 			return false, err
 		}
-		f, free, err := tryLock(slotPath(d.c.VMStateDir, n))
+		f, free, err := tryLock(slotPath(d.c.HostStateDir, n))
 		if err != nil {
 			return false, err
 		}
@@ -300,10 +300,10 @@ func (d *Driver) reapUnstarted(clones []string) error {
 	if len(clones) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
+	if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
 		return err
 	}
-	if idle, err := othersIdle(d.c.VMStateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.HostStateDir, -1); err != nil || !idle {
 		return err
 	}
 	return d.removeUnstarted(clones)
@@ -316,7 +316,7 @@ const pfSweepEvery = 24 * time.Hour
 // pfMayBeLoaded reports whether the files this user can read say that the rules may be loaded: the marker (pfMarker)
 // or vm-pf's enable reference (pfTokenPath) exists, or cannot be told not to.
 func (d *Driver) pfMayBeLoaded() bool {
-	for _, p := range []string{pfMarker(d.c.VMStateDir), d.pfToken} {
+	for _, p := range []string{pfMarker(d.c.HostStateDir), d.pfToken} {
 		if p == "" {
 			continue
 		}
@@ -339,18 +339,18 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		return nil
 	}
 	now := d.fx.clk.now()
-	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.VMStateDir), pfSweepEvery, now) {
+	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.HostStateDir), pfSweepEvery, now) {
 		return nil
 	}
-	if err := os.MkdirAll(slotsDir(d.c.VMStateDir), 0o700); err != nil {
+	if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
 		return err
 	}
-	lf, ok, err := tryLock(pfLockPath(d.c.VMStateDir))
+	lf, ok, err := tryLock(pfLockPath(d.c.HostStateDir))
 	if err != nil || !ok {
 		return err
 	}
 	defer func() { _ = lf.Close() }()
-	if idle, err := othersIdle(d.c.VMStateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.HostStateDir, -1); err != nil || !idle {
 		return err
 	}
 	if rc, _ := d.pfc().run(ctx, "check"); rc != 3 {
@@ -359,5 +359,5 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		}
 		sys.Info("unloaded the vm-pf rules: no emu VM is running")
 	}
-	return errors.Join(unmarkPF(d.c.VMStateDir), driver.Stamp(pfStamp(d.c.VMStateDir), now))
+	return errors.Join(unmarkPF(d.c.HostStateDir), driver.Stamp(pfStamp(d.c.HostStateDir), now))
 }

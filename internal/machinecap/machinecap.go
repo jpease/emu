@@ -1,8 +1,9 @@
 // Package machinecap is the machine cap (docs/design-host-tasks.md section 4.7, D-127, D-136): one limit on how much
 // unattended work the host runs at once, counting task sessions, schedule ticks and the macOS VM slots in use. A task
-// or a tick holds one slot, an flock on a file under $EMU_STATE/machine/slots/, for as long as it runs; the kernel
-// drops the lock when the last process holding the file exits, so a crash never leaks a slot. A full cap refuses at
-// once: there is no queue (D-044).
+// or a tick holds one slot, an flock on a file under $EMU_HOST_STATE/machine/slots/, for as long as it runs; the
+// kernel drops the lock when the last process holding the file exits, so a crash never leaks a slot. A full cap
+// refuses at once: there is no queue (D-044). Every emu instance shares the slots (D-189), each refusing at its own
+// machine_cap.
 package machinecap
 
 import (
@@ -13,9 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/jpease/emu/internal/instance"
 )
 
-func slotsDir(stateDir string) string { return filepath.Join(stateDir, "machine", "slots") }
+// slotsDir is where the slots are under hostState, config.HostStateDir.
+func slotsDir(hostState string) string { return filepath.Join(hostState, "machine", "slots") }
 
 // Slot is a held slot of the cap.
 type Slot struct{ f *os.File }
@@ -42,10 +46,11 @@ func (e Full) Error() string {
 
 // Take takes a slot for holder without waiting, or returns Full. holder's first word is the workspace slug the work
 // runs in; vm is what the holders of the macOS VM slots in use wrote (vm.HeldSlots), whose first word is a session's
-// slug. A VM slot counts against the cap unless its slug is one a slot here already counts, so a task on the macOS VM
-// route counts once. Two Takes racing each count the other, so they may both refuse but never both pass a full cap.
-func Take(stateDir string, limit int, holder string, vm []string) (Slot, error) {
-	dir := slotsDir(stateDir)
+// slug. A VM slot counts against the cap unless its slug and instance are those of a slot here, so a task on the macOS
+// VM route counts once. Two Takes racing each count the other, so they may both refuse but never both pass a full
+// cap.
+func Take(hostState string, limit int, holder string, vm []string) (Slot, error) {
+	dir := slotsDir(hostState)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Slot{}, err
 	}
@@ -71,7 +76,7 @@ func Take(stateDir string, limit int, holder string, vm []string) (Slot, error) 
 			_ = f.Close()
 		}
 	}
-	busy := append(held, extraVMs(held, holder, vm)...)
+	busy := append(held, extraVMs(held, holder+instance.HolderSuffix(), vm)...)
 	if mine == nil || len(busy)+1 > limit {
 		Slot{f: mine}.Release()
 		return Slot{}, Full{Limit: limit, Holders: busy}
@@ -85,22 +90,23 @@ func Take(stateDir string, limit int, holder string, vm []string) (Slot, error) 
 }
 
 // Label replaces what the slot says about its holder, for a holder that learns its workspace slug after taking it.
+// It writes holder with this process's instance.HolderSuffix, since every instance reads the slots.
 func (s Slot) Label(holder string) error {
 	if err := s.f.Truncate(0); err != nil {
 		return err
 	}
-	_, err := s.f.WriteAt([]byte(holder+"\n"), 0)
+	_, err := s.f.WriteAt([]byte(holder+instance.HolderSuffix()+"\n"), 0)
 	return err
 }
 
 // Adopt takes over the slot a parent handed down as f: it must be one of the cap's slot files, and locking it must
 // succeed, which it does for the open file the parent locked and for a free slot, never for one another process holds.
-func Adopt(stateDir string, f *os.File) (Slot, error) {
+func Adopt(hostState string, f *os.File) (Slot, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return Slot{}, fmt.Errorf("the handed-down machine slot: %w", err)
 	}
-	entries, err := os.ReadDir(slotsDir(stateDir))
+	entries, err := os.ReadDir(slotsDir(hostState))
 	if err != nil {
 		return Slot{}, err
 	}
@@ -133,20 +139,23 @@ func slotFiles(dir string, limit int) (int, error) {
 	return n, nil
 }
 
-// extraVMs are the VM slot holders that no machine slot already counts: neither one of held nor holder itself.
+// extraVMs are the VM slot holders that no machine slot already counts: neither one of held nor holder itself. A
+// holder is its workspace slug in its instance: two instances' work on one repo is two holders.
 func extraVMs(held []string, holder string, vm []string) []string {
-	counted := map[string]bool{firstWord(holder): true}
+	counted := map[string]bool{key(holder): true}
 	for _, h := range held {
-		counted[firstWord(h)] = true
+		counted[key(h)] = true
 	}
 	var out []string
 	for _, v := range vm {
-		if w := firstWord(v); w == "" || !counted[w] {
+		if firstWord(v) == "" || !counted[key(v)] {
 			out = append(out, "macOS VM: "+v)
 		}
 	}
 	return out
 }
+
+func key(holder string) string { return firstWord(holder) + " " + instance.OfHolder(holder) }
 
 func firstWord(s string) string {
 	w, _, _ := strings.Cut(strings.TrimSpace(s), " ")

@@ -38,7 +38,7 @@ func (r *rig) runSession(o *driver.RunOptions) (int, error) {
 
 // slotHolder is what the slot file says while the test's session holds it.
 func (r *rig) slotHolder(n int) string {
-	b, _ := os.ReadFile(slotPath(r.c.VMStateDir, n))
+	b, _ := os.ReadFile(slotPath(r.c.HostStateDir, n))
 	return string(b)
 }
 
@@ -87,7 +87,7 @@ func TestSessionOrder(t *testing.T) {
 	if exists(r.clonePath(4242)) {
 		t.Error("the clone was not deleted")
 	}
-	if f, ok, err := tryLock(slotPath(r.c.VMStateDir, 0)); err != nil || !ok {
+	if f, ok, err := tryLock(slotPath(r.c.HostStateDir, 0)); err != nil || !ok {
 		t.Errorf("slot 0 still held after the session: %v", err)
 	} else {
 		_ = f.Close()
@@ -447,12 +447,12 @@ func TestFloorBreachWithASuccessfulToolExits137(t *testing.T) {
 func TestThirdSessionRefusedNamingHolders(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	a, err := takeSlot(r.c.VMStateDir, "app-1a2b3c session")
+	a, err := takeSlot(r.c.HostStateDir, "app-1a2b3c session")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.release()
-	b, err := takeSlot(r.c.VMStateDir, "emu-4d5e6f session")
+	b, err := takeSlot(r.c.HostStateDir, "emu-4d5e6f session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,7 +707,7 @@ func (f runnerFunc) run(ctx context.Context, name string, args []string, c cmdIO
 func TestPFCheckWhileAnotherVMRuns(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	other, err := takeSlot(r.c.VMStateDir, "other session")
+	other, err := takeSlot(r.c.HostStateDir, "other session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1141,7 +1141,7 @@ func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
 	for name, setup := range map[string]func(*rig){
 		"slots busy": func(r *rig) {
 			for _, who := range []string{"a", "b"} {
-				s, err := takeSlot(r.c.VMStateDir, who)
+				s, err := takeSlot(r.c.HostStateDir, who)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1201,7 +1201,7 @@ func (r *rig) tunnelArgs() []string {
 func TestSessionRepoHostsOnItsSlot(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	other, err := takeSlot(r.c.VMStateDir, "another VM") // slot 0
+	other, err := takeSlot(r.c.HostStateDir, "another VM") // slot 0
 	if err != nil || other.n != 0 {
 		t.Fatalf("slot %d: %v", other.n, err)
 	}
@@ -1279,7 +1279,7 @@ func TestSessionDropsStaleSlotHosts(t *testing.T) {
 func TestReapDropsStaleSlotHosts(t *testing.T) {
 	r := newRig(t)
 	r.looked()
-	held, err := takeSlot(r.c.VMStateDir, "a live session") // slot 0
+	held, err := takeSlot(r.c.HostStateDir, "a live session") // slot 0
 	if err != nil || held.n != 0 {
 		t.Fatalf("slot %d: %v", held.n, err)
 	}

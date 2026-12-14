@@ -451,7 +451,7 @@ func TestVMThirdSessionRefusedAndQueued(t *testing.T) {
 			x.mustRun(root, shell(proxy.NetLLM, fmt.Sprintf("sleep %d", 90+60*i)))
 		}()
 	}
-	waitSlots(t, x.c.VMStateDir, 2)
+	waitSlots(t, x.c.HostStateDir, 2)
 	root, _ := x.appleRepo("third")
 	_, err := x.run(root, shell(proxy.NetLLM, "true"))
 	if err == nil || !strings.Contains(err.Error(), "holder0") || !strings.Contains(err.Error(), "holder1") || !strings.Contains(err.Error(), "--wait") {
@@ -505,7 +505,7 @@ func TestVMRepoHostsPerSlot(t *testing.T) {
 		defer wg.Done()
 		x.mustRun(a, shell(proxy.NetDev, repoHostCheck(map[proxy.Host]int{hostA: 200, hostB: 403}, 8)))
 	}()
-	waitSlots(t, x.c.VMStateDir, 1)
+	waitSlots(t, x.c.HostStateDir, 1)
 	x.mustRun(b, shell(proxy.NetDev, repoHostCheck(map[proxy.Host]int{hostB: 200, hostA: 403}, 4)))
 	wg.Wait()
 
@@ -559,7 +559,7 @@ func TestVMGuestToGuestBlocked(t *testing.T) {
 		defer wg.Done()
 		x.mustRun(a, shell(proxy.NetLLM, "(/usr/bin/nc -lk 0.0.0.0 7777 >/dev/null &); sleep 1; /usr/bin/nc -z -G 3 127.0.0.1 7777 || exit 9; sleep 120"))
 	}()
-	waitSlots(t, x.c.VMStateDir, 1)
+	waitSlots(t, x.c.HostStateDir, 1)
 	ip := slotLease(t, 0)
 	time.Sleep(30 * time.Second) // the listener's tool is running
 	b, _ := x.appleRepo("prober")
@@ -619,7 +619,7 @@ func TestVMLeaseSpoofRecorded(t *testing.T) {
 		defer wg.Done()
 		x.mustRun(a, shell(proxy.NetLLM, "sleep 150"))
 	}()
-	waitSlots(t, x.c.VMStateDir, 1)
+	waitSlots(t, x.c.HostStateDir, 1)
 	slotLease(t, 0)
 	text, _ := os.ReadFile(leasesFile)
 	before := leasesFor(parseLeases(string(text)), slotMAC(0))

@@ -804,7 +804,7 @@ func confined(t *testing.T, what string, events []string) {
 func TestProvisionRunsUnderVMPF(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -819,7 +819,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 	r = newRig(t)
 	r.pfRC["up"] = 1
 	e = goldenEnv(r)
-	s2, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s2, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +838,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 func TestProvisionOpensTheTunnelAfterTheGuestFilter(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +872,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 			r := newRig(t)
 			tc.set(r)
 			e := goldenEnv(r)
-			s, err := takeSlot(r.c.VMStateDir, "golden provision")
+			s, err := takeSlot(r.c.HostStateDir, "golden provision")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -894,7 +894,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 func TestProvisionTunnelProbesBothPorts(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -931,7 +931,7 @@ func provisionWith(t *testing.T, tools []policy.VMTool, files map[string][]strin
 	t.Helper()
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1032,7 @@ func TestFirstBootAndDoctorCloneHaveAFloor(t *testing.T) {
 	e := goldenEnv(r)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // each boot ends at its first wait; only the emu-vm flags matter
-	s, err := takeSlot(r.c.VMStateDir, "golden create")
+	s, err := takeSlot(r.c.HostStateDir, "golden create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2174,7 +2174,7 @@ func TestCreateRefusesOnALowDisk(t *testing.T) {
 func TestProvisionGuestHasAFloor(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.VMStateDir, "golden provision")
+	s, err := takeSlot(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
