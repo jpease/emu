@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// The conflict check answers a pair from git merge-tree, then from its cache: a kept answer is used as is, and a
-// save keeps only the pairs asked about since the Merger was made.
-func TestMergerConflictsAndKeepsItsAnswers(t *testing.T) {
+// The conflict check answers a pair from git merge-tree, then from its cache: a kept answer is used as is, a failure
+// git reported is kept too, and a save keeps only the pairs asked about since the Merger was made. A clean merge into
+// a commit that already holds the other is held.
+func TestMergerMergesAndKeepsItsAnswers(t *testing.T) {
 	host, _ := agentClone(t)
 	base := gitT(t, host, "rev-parse", "HEAD")
 	commit := func(name, text string) string {
@@ -22,39 +24,61 @@ func TestMergerConflictsAndKeepsItsAnswers(t *testing.T) {
 		return gitT(t, host, "rev-parse", "HEAD")
 	}
 	a, b, c := commit("f.txt", "a\n"), commit("f.txt", "b\n"), commit("g.txt", "g\n")
+	orphan := gitT(t, host, "commit-tree", "-m", "orphan", gitT(t, host, "rev-parse", c+"^{tree}"))
 	cache := filepath.Join(t.TempDir(), "conflicts", "x.json")
 
 	m, err := NewMerger(host, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths, n, err := m.Conflicts(a, b); err != nil || !slices.Equal(paths, []string{"f.txt"}) || n != 1 {
-		t.Fatalf("Conflicts(a, b) = %q, %d, %v; want f.txt", paths, n, err)
+	if r, err := m.Merge(a, b); err != nil || !r.Conflicted || !slices.Equal(r.Paths, []string{"f.txt"}) || r.Count != 1 || r.Held {
+		t.Fatalf("Merge(a, b) = %+v, %v; want a conflict in f.txt", r, err)
 	}
-	if paths, n, err := m.Conflicts(a, c); err != nil || paths != nil || n != 0 {
-		t.Fatalf("Conflicts(a, c) = %q, %d, %v; want a clean merge", paths, n, err)
+	if r, err := m.Merge(a, c); err != nil || r.Conflicted || r.Held {
+		t.Fatalf("Merge(a, c) = %+v, %v; want a clean merge a does not hold", r, err)
 	}
-	m.Save()
+	if r, err := m.Merge(a, base); err != nil || r.Conflicted || !r.Held {
+		t.Fatalf("Merge(a, base) = %+v, %v; want a held merge", r, err)
+	}
+	if r, err := m.Merge(a, orphan); err == nil || !strings.Contains(r.Failed, "unrelated histories") {
+		t.Fatalf("Merge(a, orphan) = %+v, %v; want git's refusal", r, err)
+	}
+	m.Save(true)
 
-	kept := loadPairs[conflictAnswer](cache, conflictsVersion, "")
-	if r, ok := kept.get(a, b); !ok || !r.Conflicted || r.Count != 1 {
-		t.Fatalf("kept (a, b) = %+v, %v; want the conflict", r, ok)
+	kept := loadPairs[MergeAnswer](cache, conflictsVersion, "")
+	if r, ok := kept.get(a, orphan); !ok || r.Failed == "" {
+		t.Fatalf("kept (a, orphan) = %+v, %v; want the failure kept", r, ok)
 	}
-	kept.put(a, c, conflictAnswer{Conflicted: true, Paths: []string{"kept.txt"}, Count: 3})
+	kept.put(a, c, MergeAnswer{Conflicted: true, Paths: []string{"kept.txt"}, Count: 3})
 	kept.save()
 
 	m, err = NewMerger(host, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths, n, err := m.Conflicts(a, c); err != nil || !slices.Equal(paths, []string{"kept.txt"}) || n != 3 {
-		t.Fatalf("Conflicts(a, c) = %q, %d, %v; want the kept answer", paths, n, err)
+	if r, err := m.Merge(a, c); err != nil || !slices.Equal(r.Paths, []string{"kept.txt"}) || r.Count != 3 {
+		t.Fatalf("Merge(a, c) = %+v, %v; want the kept answer", r, err)
 	}
-	m.Save()
-	if _, ok := loadPairs[conflictAnswer](cache, conflictsVersion, "").get(a, b); ok {
+	if _, err := m.Merge(a, orphan); err == nil || !strings.Contains(err.Error(), "unrelated histories") {
+		t.Fatalf("Merge(a, orphan) from the cache = %v; want the kept failure", err)
+	}
+	m.Save(true)
+	if _, ok := loadPairs[MergeAnswer](cache, conflictsVersion, "").get(a, b); ok {
 		t.Error("a pair not asked about was kept")
 	}
-	if _, _, err := (&Merger{repo: host}).Conflicts(a, "0000000000000000000000000000000000000000"); err == nil {
-		t.Error("a merge with a missing commit answered")
+
+	// A save without pruning, after a run that asked about some pairs only, keeps the rest.
+	if m, err = NewMerger(host, cache); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Merge(b, c); err != nil {
+		t.Fatal(err)
+	}
+	m.Save(false)
+	kept = loadPairs[MergeAnswer](cache, conflictsVersion, "")
+	for _, p := range [][2]string{{a, c}, {a, orphan}, {b, c}} {
+		if _, ok := kept.get(p[0], p[1]); !ok {
+			t.Errorf("a save without pruning dropped %s %s", p[0][:7], p[1][:7])
+		}
 	}
 }

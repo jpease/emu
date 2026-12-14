@@ -36,15 +36,17 @@ once it is neither queued nor running, how many conflicts 'emu task conflicts' r
 	taskConflictsUsage = `usage: emu task conflicts [--json] [repo]
 
 Say which branches imported from the repo's finished tasks (neither queued nor running) would conflict when landed:
-each branch that is not landed or pushed yet is merged against the checked-out branch, which emu land lands into,
-and against each other such branch, with git merge-tree and the host's filters and merge drivers off, as emu land
-works a merge out. Each conflicting pair is listed with the paths it conflicts on. Nothing is landed: no session
-runs, and no ref, index or work tree is written. A pair that merges cleanly here can still conflict when landed after
-another branch; emu land works each merge out again.
+each branch the checked-out branch does not hold yet is merged against the checked-out branch, which emu land lands
+into, and against each other such branch, with git merge-tree and the host's filters and merge drivers off, as emu
+land works a merge out. Each conflicting pair is listed with the paths it conflicts on. A branch still at the commit
+its task was seeded from (the base branch it started from, unchanged) is none of the task's work: it is left out and
+listed. Nothing is landed: no session runs, and no ref, index or work tree is written. A pair that merges cleanly
+here can still conflict when landed after another branch; emu land works each merge out again.
 
   --json    print one JSON object: repo, host {host, task, branch, commit} (the checked-out branch; null when HEAD
-            is not on a branch), branches [{host, task, branch, commit}] (every branch checked), conflicts [{a, b,
-            paths (at most 20), path_count}] (b is the checked-out branch when one side is), untrusted and notes.
+            is not on a branch), branches [{host, task, branch, commit}] (every branch checked), seeds (the branches
+            left out at their task's seed commit, in the same form), conflicts [{a, b, paths (at most 20),
+            path_count}] (b is the checked-out branch when one side is), untrusted and notes.
             Branch names and paths are the sessions' text; the object is marked "untrusted": true. Without --json,
             the conflicts are printed between BEGIN and END lines when stdout is not a terminal.
   repo      the git repository (default: the one containing the current directory)

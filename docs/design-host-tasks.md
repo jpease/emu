@@ -290,9 +290,11 @@ refs under `refs/agent/` in that copy.
 
 Conflicts between task branches (#42, D-193). A batch of tasks gives branches that can conflict with each other or
 with host commits made after they started, and `emu land` finds that only when the owner lands. `emu task conflicts`
-finds it earlier, read-only: it merges each branch of a task that is neither queued nor running, and not landed or
-pushed, against the checked-out branch and against each other such branch with `git merge-tree` (drivers off, as a
-landing's merge), and lists the conflicting pairs with their paths. `emu task ls` and `task_list` count each task's
+finds it earlier, read-only: it merges each branch of a task that is neither queued nor running, and that the
+checked-out branch does not hold, against the checked-out branch and against each other such branch with `git
+merge-tree` (drivers off, as a landing's merge), and lists the conflicting pairs with their paths. A branch still at
+the commit its task was seeded from (recorded as the task's `seed` when its first session starts) is the base it
+started from, not its work, and is left out and listed. `emu task ls` and `task_list` count each task's
 conflicts, and `emu task result` and `task_result` list them, so a host agent can re-prompt or restart a worker
 before the owner sees anything. The answers are kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of
 commits, as the landed check's are. Reconciling a branch with new host commits in a session stays deferred (#277,

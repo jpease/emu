@@ -102,7 +102,7 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 	branches := h.branchReader()
 	var scan conflictScan
 	if finished {
-		scan = h.scanConflicts(root, parent, now, branches)
+		scan = h.scanConflicts(root, parent, now, branches, "")
 		d.Notes = append(d.Notes, scan.repo...)
 	}
 	for _, t := range kept {

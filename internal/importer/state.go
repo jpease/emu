@@ -250,7 +250,19 @@ func (c *pairCache[V]) save() {
 	if c == nil || (!c.dirty && len(c.used) == len(c.known)) {
 		return
 	}
-	b, err := json.Marshal(pairFile[V]{c.version, c.used})
+	c.write(c.used)
+}
+
+// keep writes the file's answers with this run's when this run added one, dropping none: for a run that asked about
+// only some of the pairs in use.
+func (c *pairCache[V]) keep() {
+	if c != nil && c.dirty {
+		c.write(c.known)
+	}
+}
+
+func (c *pairCache[V]) write(answers map[string]V) {
+	b, err := json.Marshal(pairFile[V]{c.version, answers})
 	if err == nil {
 		if err = os.MkdirAll(filepath.Dir(c.path), 0o700); err == nil {
 			err = config.WriteAtomic(c.path, b, 0o600)

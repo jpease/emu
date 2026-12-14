@@ -497,7 +497,10 @@ func Runner(h Host, o RunnerOptions) error {
 
 // sessionOptions are the options of the session the runner runs: the start prompt on the policy's tool, or with
 // o.Resume the sent text on the tool the task's first session ran, resuming the conversation id its record holds. A
-// first session records its tool in the task's record, which a resume reads.
+// first session records its tool in the task's record, which a resume reads, and the seed: the commit the task's base
+// branch names now, which the session's workspace is seeded from moments later (D-193). A commit made on the base
+// branch in between seeds the workspace instead; the record then names an older commit of the branch, and a branch
+// at that commit carries none of the task's work either.
 func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
 	if o.Resume {
 		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt)
@@ -506,7 +509,14 @@ func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Tool, cur.Model = string(opts.Tool), o.Model }); err != nil {
+	seed, _ := repo.Git(context.Background(), root.String(), "rev-parse", "--verify", "-q", "refs/heads/"+t.Base+"^{commit}")
+	seed = strings.TrimSpace(seed)
+	if !repo.ObjectID.MatchString(seed) {
+		seed = ""
+	}
+	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+		cur.Tool, cur.Model, cur.Seed = string(opts.Tool), o.Model, seed
+	}); err != nil {
 		return nil, err
 	}
 	return opts, nil

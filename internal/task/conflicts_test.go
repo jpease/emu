@@ -274,7 +274,127 @@ func TestConflictsCapsThePathsAndNotesAMergeThatCannotRun(t *testing.T) {
 	if err := Conflicts(r.h, ConflictsOptions{RepoArg: r.root}); err != nil || !strings.Contains(r.out.String(), " and 5 more\n") {
 		t.Errorf("task conflicts text = %q, %v; want the paths left out counted", r.out, err)
 	}
-	if e := r.list(t)["orphan"]; count(e) != "0" || len(e.Notes) != 3 {
-		t.Errorf("task ls orphan = %+v; want 0 conflicts and its three merges noted", e)
+	if e := r.list(t)["orphan"]; count(e) != "null" || len(e.Notes) != 3 {
+		t.Errorf("task ls orphan = %+v; want its count unknown (no merge of its branch worked out) and its three merges noted", e)
+	}
+	if e := r.list(t)["alpha"]; count(e) != "1" || len(e.Notes) != 1 {
+		t.Errorf("task ls alpha = %+v; want its one conflict counted beside the failed merge's note", e)
+	}
+	if res := r.result(t, "orphan"); res.Conflicts != nil {
+		t.Errorf("task result orphan conflicts = %+v; want null", res.Conflicts)
+	}
+}
+
+// A stacked task, seeded from another task's branch, brings that branch back unchanged beside its own: the unchanged
+// one is left out and listed as a seed, so the base's conflict with the checked-out branch is reported once, for the
+// task that wrote it, and for the stacked task's own branch that holds it.
+func TestConflictsLeavesOutABranchStillAtItsSeed(t *testing.T) {
+	r := newConflictRepo(t)
+	base41 := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
+	gitRun(t, r.root, "branch", "feat/41", base41) // the host has the branch the stacked task starts from
+	r.task(t, "i41", imported(), map[string]string{"feat/41": base41})
+	own := r.commit(t, base41, map[string]string{"other.txt": "a\nb\nC\n"})
+	tk := r.task(t, "i40", imported(), map[string]string{"feat/41": base41, "feat/40": own})
+	if _, err := workspace.UpdateTask(r.c, tk, func(cur *workspace.Task) { cur.Seed = base41 }); err != nil {
+		t.Fatal(err)
+	}
+	host := r.commit(t, r.base, map[string]string{"shared.txt": "1\ntwo\nthree\nfour\nfive\n"})
+	gitRun(t, r.root, "reset", "-q", "--hard", host)
+
+	d := r.conflicts(t)
+	if len(d.Seeds) != 1 || d.Seeds[0].Task != "i40" || d.Seeds[0].Branch != "feat/41" || d.Seeds[0].Commit != base41 {
+		t.Fatalf("seeds = %+v; want i40's feat/41 at the seed", d.Seeds)
+	}
+	var got []string
+	for _, c := range d.Conflicts {
+		got = append(got, c.A.Task+"/"+c.A.Branch+" "+c.B.Branch)
+	}
+	if want := []string{"i40/feat/40 main", "i41/feat/41 main"}; !slices.Equal(got, want) || len(d.Branches) != 2 {
+		t.Errorf("conflicts = %q of %d branches; want %q of 2: the seed is neither merged nor paired", got, len(d.Branches), want)
+	}
+	r.out.Reset()
+	if err := Conflicts(r.h, ConflictsOptions{RepoArg: r.root}); err != nil ||
+		!strings.Contains(r.out.String(), "left out 1 branch still at the commit their task was seeded from") ||
+		!strings.Contains(r.out.String(), "task i40 branch feat/41 ("+base41[:12]+")\n") {
+		t.Errorf("task conflicts text = %q, %v; want the seed branch named as left out", r.out, err)
+	}
+}
+
+// A pushed branch (in the checked-out branch's upstream) is still merged against the checked-out branch, which may
+// lack it; once the checked-out branch holds it too, it is left out of the pairs.
+func TestConflictsChecksAPushedBranchTheCheckedOutBranchLacks(t *testing.T) {
+	r := newConflictRepo(t)
+	pushed := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nTHREE\nfour\nfive\n"})
+	gitRun(t, r.root, "branch", "up", pushed)
+	gitRun(t, r.root, "config", "branch.main.remote", ".")
+	gitRun(t, r.root, "config", "branch.main.merge", "refs/heads/up")
+	alpha := r.task(t, "alpha", imported(), map[string]string{"fix": pushed})
+	other := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\n3\nfour\nfive\n"})
+	r.task(t, "beta", imported(), map[string]string{"fix": other})
+	host := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nthree!\nfour\nfive\n"})
+	gitRun(t, r.root, "reset", "-q", "--hard", host)
+	if bs, err := r.h.Branches(alpha); err != nil || len(bs) != 1 || bs[0].State != importer.StatePushed {
+		t.Fatalf("alpha's branches = %+v, %v; want fix pushed", bs, err)
+	}
+
+	d := r.conflicts(t)
+	if len(d.Conflicts) != 3 { // alpha and beta each against main, and against each other
+		t.Fatalf("conflicts = %+v; want the pushed branch checked like the others", d.Conflicts)
+	}
+	if c := d.Conflicts[0]; c.A.Task != "alpha" || !c.B.Host {
+		t.Errorf("first conflict = %+v; want alpha's pushed branch against main", c)
+	}
+
+	// The owner merges the upstream: main holds alpha's branch, so it is no longer paired with beta's.
+	gitRun(t, r.root, "merge", "-q", "-s", "ours", "-m", "pull", "up")
+	d = r.conflicts(t)
+	if len(d.Branches) != 1 || d.Branches[0].Task != "beta" || len(d.Conflicts) != 1 || !d.Conflicts[0].B.Host {
+		t.Errorf("after the pull: %+v; want beta alone, against main", d)
+	}
+}
+
+// task result works out only the merges of its own task's branches, and keeps the cached answers of the others.
+func TestResultMergesOnlyItsOwnBranches(t *testing.T) {
+	r := newConflictRepo(t)
+	commits := map[string]string{}
+	for i, name := range []string{"alpha", "beta", "gamma"} {
+		commits[name] = r.commit(t, r.base, map[string]string{fmt.Sprintf("f%d.txt", i): name + "\n"})
+		r.task(t, name, imported(), map[string]string{"fix": commits[name]})
+	}
+	parent, err := repo.SlugOf(repo.Path{Root: r.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := func() []string {
+		b, err := os.ReadFile(workspace.ConflictsCachePath(r.c, parent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f struct{ Answers map[string]json.RawMessage }
+		if err := json.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for k := range f.Answers {
+			out = append(out, k)
+		}
+		return out
+	}
+	if res := r.result(t, "beta"); res.Conflicts == nil || len(res.Conflicts) != 0 {
+		t.Fatalf("task result beta conflicts = %#v; want none", res.Conflicts)
+	}
+	ks := keys()
+	if len(ks) != 3 { // beta against main, alpha and gamma
+		t.Fatalf("merges after task result beta = %q; want beta's three", ks)
+	}
+	for _, k := range ks {
+		if !strings.Contains(k, commits["beta"]) {
+			t.Errorf("task result beta merged %q, which is not one of beta's", k)
+		}
+	}
+	r.conflicts(t) // the full check: 3 against main, 3 pairs
+	r.result(t, "beta")
+	if ks := keys(); len(ks) != 6 {
+		t.Errorf("merges kept after task result = %d; want the full check's 6", len(ks))
 	}
 }

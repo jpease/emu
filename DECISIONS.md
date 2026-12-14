@@ -5952,27 +5952,40 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   orchestrator can re-prompt or restart a worker before the owner sees anything.
 - **Decision (implementer):**
   - **What is checked.** Every branch of a task that is neither `queued` nor `running` (`waiting`, `ended`,
-    `imported` and `refused` are finished: their refs no session is moving), as `importer.BranchStates` reads it,
-    leaving out branches that are `landed` or `pushed`: the checked-out branch already holds them, so a branch that
-    conflicts with one conflicts with the checked-out branch. The host branch is the checked-out branch, which
-    `emu land` lands into; with HEAD not on a branch no branch is merged against it, a note says so, and the pairs
-    are still checked.
+    `imported` and `refused` are finished: their refs no session is moving), as `importer.BranchStates` reads it. The
+    host branch is the checked-out branch, which `emu land` lands into; with HEAD not on a branch no branch is merged
+    against it, a note says so, and the pairs are still checked.
+  - **What is left out.** A branch the checked-out branch holds: a `landed` one, and a `pushed` one (in
+    `@{upstream}`, which says nothing of HEAD) whose merge against the checked-out branch leaves HEAD's tree. A branch
+    that conflicts with one conflicts with the checked-out branch. Also a branch still at its task's seed commit,
+    listed in `seeds`.
+  - **The seed.** A task imports every branch of its workspace, the base branch it was seeded from included, so a
+    task stacked on another task's unlanded branch reported that branch's conflicts as its own (found running the
+    check on real tasks). The runner now records in the task record `seed`, the commit `refs/heads/<base>` names when
+    the first session starts (a resume keeps the clone, so the seed stays); the workspace is seeded from it moments
+    later. A branch whose tip is the seed holds none of the task's work. A commit on the base branch in between
+    seeds the workspace instead; the recorded commit is then an older one of the branch, and a branch at it carries
+    none of the task's work either. A task recorded before has no seed, and nothing of it is left out.
   - **How.** `importer.Merger` runs the merge `emu land` works out (`git merge-tree --write-tree`, the host's filters
     and merge drivers off, `hostDrivers`), now shared with the landing's `mergeResult` and the landed check
     (`mergeTree`). The task branch is merged into the checked-out branch, and a later branch into an earlier one
     (tasks by name, branches by ref). Commits with no common history are a note, not a conflict.
-  - **Output.** `--json` is `{repo, host, branches, conflicts, untrusted, notes}`; a side is `{host, task, branch,
+  - **Output.** `--json` is `{repo, host, branches, seeds, conflicts, untrusted, notes}`; a side is `{host, task, branch,
     commit}` and a conflict `{a, b, paths, path_count}`, at most 20 paths (`importer.MaxConflictPaths`). Branch names
     and paths are session text, so the object is untrusted and the text form fences the conflict lines. The command
     exits 0 whatever it finds.
   - **Summary.** `emu task ls` / `task_list` entries get `conflicts`, a count, and `emu task result` / `task_result`
     gets `conflicts`, the list of the task's own conflicts (the orchestrator needs the paths to re-prompt a worker,
     and has no shell to run the command). Both are null while the task is queued or running, when its branches could
-    not be read and when no merge could be worked out; a single merge that fails is a note. The check runs only when
-    the answer holds a finished task. There is no tool of its own on the control surface.
+    not be read and when none of its merges could be worked out; a single merge that fails is a note. The check runs
+    only when the answer holds a finished task, and `task_result` runs only the merges of its own task's branches
+    (and of other tasks' pushed branches, to know whether HEAD holds them), linear in the branches. There is no tool
+    of its own on the control surface.
   - **Cache.** Each pair's answer is kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the two commits and
-    versioned by the rule, as D-158's landed check is (the two now share `pairCache`); a call keeps only the pairs it
-    asked. `emu rm` of the repo deletes the file with the landed cache (D-173).
+    versioned by the rule, as D-158's landed check is (the two now share `pairCache`). A failure git reported (no
+    common history) is kept too, so such a pair is not merged again; a timeout is not. A full check keeps only the
+    pairs it asked about; `task_result`'s keeps the others. `emu rm` of the repo deletes the file with the landed
+    cache (D-173).
 - **Reason (implementer):** a call costs one merge per branch and one per pair, quadratic in the branches, and
   `task_list` and `task_result` run it on every answer; tasks whose branches are never landed stay in the check
   until they are removed. A merge answer is a function of the two commits under a fixed rule, so a kept answer is

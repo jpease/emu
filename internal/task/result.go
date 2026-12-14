@@ -202,7 +202,7 @@ func Result(h Host, o ShowOptions) error {
 		d.Branches = rep.Branches
 	}
 	if !Active(state) {
-		scan := h.scanConflicts(root, t.Parent, now, h.branchReader())
+		scan := h.scanConflicts(root, t.Parent, now, h.branchReader(), d.Name)
 		d.Conflicts = scan.of(d.Name)
 		d.Notes = append(append(d.Notes, scan.repo...), scan.notes[d.Name]...)
 	}

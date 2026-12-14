@@ -596,7 +596,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     says why). `verify` takes their verify results together: `flagged` when any branch's tip is flagged, `passed`
     when every one passed, `not_run` otherwise, and `null` for a task with no branch.
   - `conflicts` counts the conflicts `emu task conflicts` reports for the task's branches (see **conflicts**), `null`
-    while the task is `queued` or `running` and when its branches could not be read or no merge could be worked out.
+    while the task is `queued` or `running`, when its branches could not be read and when none of their merges could
+    be worked out.
     The top-level `notes` holds the check's notes that concern every task (a detached HEAD, another task's
     unreadable branches); an entry's `notes` holds those about its own branches.
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
@@ -604,28 +605,37 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with
     conflicts has `, N conflicts` on its line.
 - **conflicts:** `emu task conflicts [--json] [repo]` says which tasks' branches would conflict when landed, before
-  the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`,
-  leaving out branches already `landed` or `pushed`, and merges it with `git merge-tree` against the checked-out
-  branch (what `emu land` lands into) and against each other such branch, with the host's filters and merge drivers
-  off, as `emu land` works a merge out.
+  the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`
+  and merges it with `git merge-tree` against the checked-out branch (what `emu land` lands into) and against each
+  other such branch, with the host's filters and merge drivers off, as `emu land` works a merge out.
+  - Left out: a `landed` branch, which the checked-out branch holds; a `pushed` one (in the upstream) whose merge
+    against the checked-out branch shows that branch holds it too; and a branch still at the commit its task was
+    seeded from.
+  - The seed is the commit the task's base branch named when its first session started, recorded in the task's
+    record (`seed`). A task imports every branch of its workspace, the base branch it started from included, so a
+    task stacked on another task's branch would otherwise report that branch's conflicts as its own. A task started
+    before emu recorded the seed has none, and its unchanged base branch is checked like its work.
   - It is read-only: no session runs, and no ref, index or work tree is written. `git merge-tree` adds the merged
     trees to the object store, as `emu land`'s check does.
-  - `--json` prints one object, `{"repo", "host", "branches", "conflicts", "untrusted": true, "notes"}`. `host` and each
-    entry of `branches` are `{"host", "task", "branch", "commit"}`: `host` is the checked-out branch (`"host": true`,
-    `"task": ""`), `null` when HEAD is not on a branch with a commit, and then no branch is merged against it.
-    `branches` lists every branch checked.
+  - `--json` prints one object, `{"repo", "host", "branches", "seeds", "conflicts", "untrusted": true, "notes"}`.
+    `host` and each entry of `branches` and `seeds` are `{"host", "task", "branch", "commit"}`: `host` is the
+    checked-out branch (`"host": true`, `"task": ""`), `null` when HEAD is not on a branch with a commit, and then no
+    branch is merged against it. `branches` lists every branch checked, `seeds` those left out at their task's seed
+    commit; without `--json` the seeds are listed between `BEGIN`/`END SESSION-AUTHORED` lines too.
   - Each conflict is `{"a", "b", "paths", "path_count"}`: two sides as above, `b` being the checked-out branch when
     one side is, at most 20 conflicting paths and how many there are.
   - A merge that cannot be worked out (branches with no common history, which `emu land` refuses too) is a line in
-    `notes`, not a conflict, and the other pairs are still checked.
+    `notes`, not a conflict, and the other pairs are still checked. A task none of whose merges could be worked out
+    has its count (`emu task ls`) and list (`emu task result`) `null`.
   - Pairs are checked two at a time: a branch that merges cleanly with each other one can still conflict when it
     lands after them, and `emu land` works every merge out again.
   - Branch names and paths are session text, so the object is marked `"untrusted": true`, and without `--json` the
     conflict lines are printed between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. The
     command exits 0 whether or not it finds a conflict.
-  - A call runs one merge per branch and one per pair of branches. Each answer is kept in
-    `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of commits, so a later call merges only new pairs;
-    the file keeps only the pairs of the last call, and `emu rm` of the repo deletes it.
+  - A call runs one merge per branch and one per pair of branches; `emu task result` runs only the merges of its own
+    task's branches. Each answer, a failure git reported included, is kept in `$EMU_STATE/conflicts/<repo slug>.json`,
+    keyed by the pair of commits, so a later call merges only new pairs. A full check keeps only the pairs it asked
+    about; `emu task result` keeps the others too. `emu rm` of the repo deletes the file.
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
   `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
@@ -668,8 +678,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
     `verify_result`).
   - `"conflicts"` lists the conflicts of `emu task conflicts --json` that involve one of the task's branches, `[]`
-    for none, and `null` while the task is `queued` or `running` and when its branches could not be read or no merge
-    could be worked out (`notes` says why).
+    for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
+    of their merges could be worked out (`notes` says why). Only the merges of the task's own branches run.
   - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read.
   - `"handoff"` is `{"text", "truncated", "untrusted": true}`, or `null` when the agent wrote no note.
 
