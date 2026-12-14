@@ -141,6 +141,7 @@ func TestParseCommandRejectsExtraOperand(t *testing.T) {
 		{"task", "start", "t", "--prompt", "p", "--", "--yolo"}, {"task", "cancel"}, {"task", "cancel", "t", "a", "b"},
 		{"task", "send", "t"}, {"task", "send", "--text", "hi"}, {"task", "send", "t", "--text"}, {"task", "send", "t", "--text", "hi", "a", "b"},
 		{"task", "send", "t", "--text", "hi", "--net", "dev"}, {"task", "send", "Bad", "--text", "hi"},
+		{"task", "send", "t", "--text", "hi", "--base"}, {"task", "send", "t", "--text", "hi", "--base", "a..b"},
 		{"host", "serve", "a", "b"}, {"host", "serve", "--net", "dev"},
 		{"host", "setup"}, {"host", "setup", "gemini"}, {"host", "setup", "claude", "a", "b"}, {"host", "setup", "claude", "--domain"},
 		{"host", "setup", "claude", "--refresh", "--web"}, {"host", "setup", "claude", "--domain", "bad host"},

@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-310
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -4637,6 +4637,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   An answer depends on the two commits alone, and commits never change, so a kept answer is never stale.
 - **Consequence:** the file is derived data: deleting it only costs time, and an unwritable one is a warning. `emu rm`
   keeps it, as it keeps the verify record, because the refs it describes survive.
+- **Amended (#71):** the checks gain a third rule, patch ids (D-301): a branch whose commits the tip holds as rebased
+  or squashed copies is landed or pushed. The cache's version is 3, so answers kept before are asked again.
 - **Rejected:** a cache keyed only by the branch tip (the checked-out branch moves with every commit); caching in the
   repo's `.git` (emu keeps its own state under `$EMU_STATE`); dropping the content check (a squash or cherry-pick would then
   show as not landed, #270).
@@ -6051,6 +6053,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `git merge-tree` writes the merged trees into the host repo's object store, as `emu land`'s own check does.
   - The host guide tells the host agent to tell the owner about a conflict before asking for a landing, and that a
     follow-up through `task_send` cannot bring host commits into a task's workspace.
+- **Amended (#71):** a branch another finished task's branch holds as rebased or squashed copies is superseded and
+  left out too, listed in `superseded` (D-301); a branch rebased or squashed into the checked-out branch is landed by
+  the patch-id rule. A follow-up through `task_send` with `base` now continues from a host branch (D-300), so the
+  guide names it.
 - **Rejected:** the reconcile step in a session (the owner's decision: deferred, #277); a tool of its own on the
   control surface (the summary in `task_list` and `task_result` answers the orchestrator's question); a non-zero exit
   on a conflict (a conflict is a finding, not a failure of the command).
@@ -6191,6 +6197,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     none of the task's work.
   - The unchanged branches still have refs under `refs/agent/<task workspace>/`, so `emu import`'s verify runs and
     `emu ls` still cover them.
+- **Amended (#71):** a send with `--base` records `reset_seed`, the commit it reset the workspace to, and a branch at
+  it is unchanged too (D-300). Superseded branches (D-301) are left out of `branches` and listed the same way.
 - **Rejected:** leaving unchanged branches out of the import itself (the bundle's branch list is the import's unit:
   its checks, records and ref deletions would each need the task's seeds, for no gain to a reader of `task result`);
   matching a seed by branch name as well as commit (a branch of any name at a seed commit holds no work).
@@ -6444,6 +6452,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   workspace and conversation; only the state gate kept it from applying.
 - **Consequence:** a failed task can be resumed any number of times, each a new session holding a machine slot; a
   task whose failure is not transient fails again. Its clean end imports as any task's does.
+- **Amended (#71):** `send --base` (D-300) takes only an `imported` task, so a send that continues a failed task this
+  way never resets its workspace; the owner imports the task first to continue it from a host branch.
 - **Rejected:** resuming only tasks with a recorded provider error (the cause is session text, D-281, and other
   failures, such as a deadline reached mid-work, are worth continuing too); refusing a send before the recorded retry
   time (session text would then gate an action, R5); resuming cancelled tasks (the owner's cancel would not hold).
@@ -6520,6 +6530,108 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     treating those paths as CI configuration: a new YAML dependency or an in-house parser, for part of A2.
   - Refusing a change to any file a workflow runs: every test and build file is one, so nearly every push would
     refuse.
+
+### `emu task send --base BRANCH` resets a task's workspace branch to a host branch before the resume (#71) {#D-300}
+
+- **Decision (owner):** both options of the issue; this entry is the first, D-301 the second. `emu task send --base
+  BRANCH` resets the task's workspace branch to a host branch before resuming, recorded in the task record.
+- **Decision (implementer):**
+  - **What is reset.** The branch the workspace clone has checked out (or its detached HEAD), to the commit host branch
+    BRANCH names when the resumed session's runner starts: `git reset --hard`, after uncommitted changes to tracked
+    files and untracked files that are not ignored are kept as one stash entry (`git stash push --include-untracked`),
+    so no path the commit tracks overwrites one of them; ignored files stay. The next export carries the entry as
+    `emu-stash/<n>` (D-167). The workspace's other branches are left as they are. The sync script checks `RESET` is a
+    full object name again before it uses it.
+  - **How.** The runner, before the session (`emu task runner --resume --base BRANCH`), runs `emu.ResetTask`: the sync
+    of `emu sync --branch BRANCH` (the policy `base` refreshed with it) under the workspace lock, with the commit passed
+    to the sync script as `RESET` (`driver.Driver.Sync` gained the commit). The container route resets at once in the
+    sync's helper container; the macOS VM route queues it beside the sync bundle (`<sync>.reset`), and the session
+    applies it before the tool starts, as every queued sync.
+  - **Only an imported task.** `send --base` refuses a branch the host repo lacks, and a task that is not `imported`:
+    a waiting task's work is not imported yet, and an ended one's may not be, so the reset would leave commits behind
+    that no export carries. The `try:` is the owner's `emu import --task`, which makes the task `imported`.
+  - **With D-280's gate.** `--base` is a check after `checkSendable` (`checkBase`), never a way past it: a task send
+    refuses is refused with or without `--base`, with the same refusal. Of the `ended` tasks `retryOf` lets send take,
+    neither is `imported`, so `--base` refuses both: a session that ran and exited non-zero (`retryResume`) imported
+    nothing, and its refusal says so (`task NAME's session exited N, so nothing of it was imported`); a resumed session
+    that never started (`retrySend`) may have followed a waiting task. A send without `--base` continues either on its
+    own work, as D-280 and D-231 say; the owner's import first, then `--base`, moves it to the host's version.
+    `allowed_actions` are unchanged: no entry carries `--base`, a `send` listed for a waiting or `ended` task is the
+    one `checkSendable` accepts (D-280) without it, and an `imported` task, the only one `--base` takes, lists none.
+  - **Record.** The task record keeps `reset_base` and `reset_seed` (the branch and the commit); `workspace.Task.AtSeed`
+    counts `reset_seed` beside `seed` and `trunk_seed`, so a branch still at it is listed `unchanged` (D-220). The
+    session record's `send` line keeps `base`; `emu log` shows `--base BRANCH`.
+  - **A failed reset.** One that fails on the host (workspace in use, a sync error) leaves the task `imported`, its
+    `detail` saying the text was not delivered and why, so a send with `--base` can try again. On the macOS VM route a
+    reset that fails in the guest fails the session's start, which a send may retry (D-231); `--base` then needs the
+    owner's import first.
+  - **Surfaces.** The control surface's `task_send` takes `base`; the host-agent guide tells the agent to send with
+    `base` to continue from a host branch that holds the task's work, and to say so in the text.
+- **Reason:** dogfooding #38, an orchestrator rebased task branches on the host to stack pull requests; the next send
+  resumed the worker on the old history, and its follow-up had to be cherry-picked onto the host branch. A squash
+  merge on GitHub leaves every landed task in the same place. The sync path already brings a host branch into a
+  workspace on both routes, so the reset is one step added to it, inside the same network-less helper.
+- **Consequence:**
+  - The resumed conversation still remembers the old history; the caller's text says that the branch was reset.
+  - A reset that kept a stash entry brings it back with the next import, as a branch `emu-stash/<n>` of the task.
+  - An ignored file at a path the commit tracks is overwritten, as `git reset --hard` does; stashing ignored files
+    would take every build output with it.
+  - The old commits stay reachable in the clone's reflog until git prunes them, and on the host under the task's
+    imported refs until the next import moves them.
+  - A later reset replaces `reset_seed`; a branch left at an earlier reset's commit is counted as work again.
+- **Rejected:** a separate `emu task sync` verb (a send is the only point where the workspace's next session starts,
+  and a reset without a session to use it would sit unseen); resetting a waiting task (its work would be lost to the
+  import); checking out a new branch for the host's version (the agent would keep committing on the old one, which
+  the import still brings back).
+
+### A task branch whose commits are rebased or squashed copies reads as landed or superseded (#71) {#D-301}
+
+- **Decision (owner):** patch-id detection: a task branch whose patches are all contained in the host branch (or in
+  another task's newer branch) reads as landed or superseded in `emu task ls` and the conflict check.
+- **Decision (implementer):**
+  - **Patch ids.** `git patch-id --stable` of a diff with no context lines (so an id survives a rebase past nearby
+    edits), renames, external diffs and textconv off and binary changes in full (`importer.Patches`): one per non-merge
+    commit of the branch that the other side does not reach, and one for the branch's whole change since the merge
+    base. A branch's work is held by another line of history when each of its commits' ids is among that side's own
+    commits' ids (a rebase or cherry-pick), or one of them has the whole change's id (a squash). A merge among the
+    branch's commits that differs from each of its parents (in the paths checked: a conflict resolved in it, or the
+    trunk merged in) has a change of its own that no id stands for, so with one only the squash rule applies (review
+    of #71).
+  - **Landed.** The landed and pushed checks (D-158) gain the rule as a third, after ancestry and the merge: it finds a
+    rebased or squash-merged branch that later host commits changed again, which the merge saw as a conflict. Both
+    sides are limited to the paths the branch changes (at most 256; a branch that changes more is compared whole), so
+    a long trunk costs only the commits touching them. The cache version goes to 3. A landed branch is left out of the
+    conflict check, as before.
+  - **Superseded.** Among the branches the conflict check would merge, a branch of one task is superseded by a
+    branch of another whose commits (measured against the checked-out branch) hold its work as other commits: not when
+    that branch's tip reaches it, which is a branch stacked on it with the same commits, as D-220's stacked tasks are.
+    Of two copies that hold each other, the task whose state emu recorded last (then the later name) supersedes. With
+    HEAD not on a branch nothing is superseded; a branch whose ids git cannot work out is a note.
+  - **Reported.** `emu task conflicts` lists `superseded` (each side with `by`) and leaves them out of the merges;
+    `emu task ls` counts `superseded`, and `status` and `result` list them; all three leave them out of `branches`,
+    the verify result and the land steps, as unchanged branches are (D-220). `status` now reads the other finished
+    tasks' branches for it, unless the task has no branch of work left beside its unchanged ones. `task_review`,
+    `task_land_request`, `emu review` and `emu land` are unchanged.
+  - **Cache.** Each branch's patches are kept in `$EMU_STATE/patches/<repo slug>.json`, keyed by the pair
+    (checked-out tip, branch tip) and versioned by the rule (`importer.PatchCache`, a pair cache as D-158's and
+    D-193's); a call keeps the pairs it asked about. `emu rm` of the repo deletes the file with the other caches.
+- **Reason:** the conflict check of #38 reported many pairs that were old and rebased copies of the same work, and a
+  GitHub squash merge gives the trunk one commit whose tree holds a branch but shares no commit with it. The merge
+  rule of D-158 already finds a squash the trunk has not touched since; once a later commit changes the same lines the
+  merge conflicts, while the change itself is still there. Patch ids say that directly. A stacked branch is the same
+  commits, not a copy, and the orchestrator lands it in order, so it stays a branch of its own.
+- **Consequence:**
+  - A branch whose work landed and was reverted since reads as landed, as `git cherry` would; the merge rule alone did
+    not.
+  - A copy that differs in any changed line (a conflict resolved during a rebase, a squash with more in it) is not
+    matched, and the branch stays in the check.
+  - A branch that merged the trunk in is matched only by a squash of its whole change: copies of its other commits
+    leave the merge's own change out, so a rebase that drops the merge is not taken as holding it.
+  - A listing computes the patch ids of a branch the check would merge (a few git processes) once per checked-out
+    tip; the landed rule is cached with the landed check.
+- **Rejected:** comparing trees or combined diffs with context lines (a squash rebased past nearby edits would not
+  match); a patch-id rule only against the checked-out branch (a stacked rebase onto another task's branch is the case
+  #38 hit); superseding by ancestry (stacked branches would vanish from `branches`).
 
 ### `emu outbox --task NAME` reads, shows and files a task's drafts, and `task_result` names it (#84) {#D-310}
 

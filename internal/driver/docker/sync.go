@@ -15,7 +15,9 @@ import (
 	"github.com/jpease/emu/internal/wsscript"
 )
 
-func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.SeedSource, idle workspace.Idle) error {
+// syncVolume fetches src into the workspace's clone and, with reset (a commit src holds; "" for none), resets the
+// clone's checked-out branch to it (wsscript.SyncScript).
+func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.SeedSource, reset string, idle workspace.Idle) error {
 	ws := workspaceVolume(idle.Slug)
 	if !dockercli.VolumeExists(context.Background(), ws) {
 		return sys.Refuse(fmt.Sprintf("no workspace for %s", repo), "emu run")
@@ -45,12 +47,12 @@ func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.
 	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), filepath.Join(dir, "lfs.tar"), ws)
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", "-e", "REFSPEC="+src.Refspec(),
-		"-e", "BASE_REFSPEC="+src.BaseRefspec())
+		"-e", "BASE_REFSPEC="+src.BaseRefspec(), "-e", "RESET="+reset)
 	dargs = append(dargs, lfsTarArgs(lfs)...)
 	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SyncScript)
 	if err := runHelper(ctx, "sync", dargs); err != nil {
 		return err
 	}
-	sys.Info("%s", driver.SyncedMessage(src))
+	sys.Info("%s", driver.SyncedMessage(src, reset))
 	return nil
 }

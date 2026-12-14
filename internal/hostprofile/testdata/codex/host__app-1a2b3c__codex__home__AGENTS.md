@@ -19,21 +19,25 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
 - `task_result` (`name`, optional `wait_seconds`) returns what a subagent would: the task's branches with their review flags and verify
   result (a branch still at the commit the task started from is not the task's work: it is listed in `unchanged`,
-  never in `branches`), `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
+  never in `branches`; a branch whose commits another task's branch holds as rebased or squashed copies is listed in
+  `superseded`, with the branch that holds it, and left out of `conflicts`), `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
   checked-out branch or another finished task's branch that conflicts, with the paths), and the agent's handoff note.
   When the task's agent left issue drafts (`outbox_drafts` above 0), `allowed_actions` lists `outbox`, the owner's
   step: show the owner the command, which lets them read the drafts and file the ones they choose.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
-  count, verify result and `conflicts` count; call it to find your tasks again instead of remembering their names. To
+  count, verify result, `superseded` and `conflicts` counts; call it to find your tasks again instead of remembering their names. To
   wait on several queued or running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120):
   the call returns as soon as one of them is neither, and `finished` names which. Without `names` it waits on every
   queued or running task.
 - A conflict means the branches cannot both land as they are. Tell the owner which tasks and paths conflict before
-  you ask for a landing. A task's session does not see host commits made after it started, so to redo the work on top
-  of a landed branch start a new task; a follow-up with `task_send` can only change the task's own branch.
+  you ask for a landing. A task's session does not see host commits made after it started. To continue an `imported`
+  task from a host branch that now holds its work (the owner rebased or squash-merged it), send with `base` set to that
+  branch: the task's checked-out branch is reset to it first, and your `text` should say so. Otherwise start a new task.
 - `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
   Like `task_result`, it lists a branch still at the commit the task started from in `unchanged`, not `branches`.
-- `task_send` (`name`, `text`) answers a `waiting` task's questions or gives an `imported` one a follow-up.
+- `task_send` (`name`, `text`, optional `base`) answers a `waiting` task's questions, gives an `imported` one a
+  follow-up, or continues an `ended` one whose session exited non-zero (a `cause` of `rate-limit` with `retry_at` says
+  when to); `allowed_actions` lists `send` when it applies. `base` is refused for any task that is not `imported`.
 - `task_cancel` (`name`) stops a task, or takes a queued one off the queue.
 - Only one task per name; a start for a name that exists reports that task and starts nothing (its output says "no new
   session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again

@@ -124,7 +124,10 @@ type Driver interface {
 	Live(ctx context.Context, slug repo.Slug) ([]string, error)
 
 	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) error
-	Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource) error
+	// Sync fetches src into the workspace's clone under refs/host/ (emu sync), or queues it for the next session.
+	// With reset, a commit src holds ("" for none), the clone's checked-out branch is then reset to it (emu task send
+	// --base, D-300).
+	Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource, reset string) error
 
 	// Run runs one session to its end and returns the tool's exit status. err is set only when the tool never
 	// started. The backend enforces the session's caps.

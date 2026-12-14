@@ -6,6 +6,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -53,7 +54,7 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := d.Sync(ctx, idle, root, src); err != nil {
+	if err := d.Sync(ctx, idle, root, src, ""); err != nil {
 		return err
 	}
 	if o.Branch == nil {
@@ -62,4 +63,58 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 		}
 	}
 	return nil
+}
+
+// ResetTask resets the checked-out branch of task t's workspace clone to the commit host branch base names now, before
+// a resumed session starts on it (emu task send --base, #71, D-300), and returns that commit. It syncs base (with the
+// policy base, as emu sync does) into refs/host/ and resets after the fetch, uncommitted changes and untracked files
+// kept as a stash entry (wsscript.SyncScript): at once on the container route, queued for the session's start on the
+// macOS VM route. The workspace must be idle, as for emu sync.
+func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (string, error) {
+	ctx := context.Background()
+	root, err := taskRoot(c, t)
+	if err != nil {
+		return "", err
+	}
+	repo := root.String()
+	src, err := repopkg.ResolveSeedSource(ctx, repo, &base)
+	if err != nil {
+		return "", err
+	}
+	out, err := repopkg.Git(ctx, repo, "rev-parse", "--verify", "-q", src.BundleRef()+"^{commit}")
+	commit := trimNL(out)
+	if err != nil || !repopkg.ObjectID.MatchString(commit) {
+		return "", sys.Errorf("%s has no branch %s to reset task %s's workspace to", repo, base.Name, t.Name)
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return "", err
+	}
+	if src, err = src.WithBase(ctx, repo, p.Repo(repo).Base); err != nil {
+		return "", err
+	}
+	lock, err := workspace.LockWorkspace(c, t.Slug)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Release()
+	if err := workspace.Admit(ctx, c, t.Slug, root, false, false); err != nil {
+		return "", err
+	}
+	d, err := Drivers(c).For(ctx, root, false)
+	if err != nil {
+		return "", err
+	}
+	live, err := d.Live(ctx, t.Slug)
+	if err != nil {
+		return "", err
+	}
+	idle, err := workspace.ProveIdle(lock, live)
+	if err != nil {
+		return "", err
+	}
+	if err := d.Sync(ctx, idle, root, src, commit); err != nil {
+		return "", err
+	}
+	return commit, nil
 }

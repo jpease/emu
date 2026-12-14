@@ -139,14 +139,18 @@ func (w wsDir) readSeed() (seedInfo, error) {
 	return s, json.Unmarshal(b, &s)
 }
 
-// pendingSync is one emu sync waiting for the next session: its refspec and, with a policy base, the base's, and its
-// tar of Git LFS objects ("" for none).
-type pendingSync struct{ bundle, refspec, baseRefspec, lfs string }
+// pendingSync is one emu sync waiting for the next session: its refspec and, with a policy base, the base's, its tar
+// of Git LFS objects ("" for none) and the commit the clone's checked-out branch is reset to after the fetch ("" for
+// none: emu task send --base, D-300).
+type pendingSync struct{ bundle, refspec, baseRefspec, lfs, reset string }
 
 const syncPrefix, syncSuffix = "sync-", ".bundle"
 
 // syncLFS is the tar of Git LFS objects queued beside the sync bundle bundle.
 func syncLFS(bundle string) string { return strings.TrimSuffix(bundle, syncSuffix) + ".lfs.tar" }
+
+// syncReset is the file naming the commit a queued sync resets the checked-out branch to, beside the bundle bundle.
+func syncReset(bundle string) string { return strings.TrimSuffix(bundle, syncSuffix) + ".reset" }
 
 // syncName names a queued sync so that name order is queue order.
 func syncName(t time.Time) string {
@@ -181,6 +185,15 @@ func (w wsDir) syncs() ([]pendingSync, error) {
 		}
 		if l := syncLFS(ps.bundle); w.has(l) {
 			ps.lfs = l
+		}
+		if r := syncReset(ps.bundle); w.has(r) {
+			b, err := os.ReadFile(r)
+			if err != nil {
+				return nil, err
+			}
+			if ps.reset = strings.TrimSpace(string(b)); !repo.ObjectID.MatchString(ps.reset) {
+				return nil, sys.Errorf("%s: want the commit to reset to", filepath.Base(r))
+			}
 		}
 		out = append(out, ps)
 	}

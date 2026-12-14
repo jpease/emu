@@ -45,12 +45,17 @@ type Task struct {
 	// policy sets no base, and for a task started before emu recorded it. A branch the task's import brings back at
 	// either commit is a seed unchanged, not the task's work (D-193, D-220): AtSeed.
 	Seed, TrunkSeed string
+	// ResetBase is the host branch the latest emu task send --base reset the workspace's checked-out branch to, and
+	// ResetSeed the commit it named then (#71, D-300); both "" for a task never reset. A branch at ResetSeed holds none
+	// of the task's work either: AtSeed.
+	ResetBase, ResetSeed string
 }
 
-// AtSeed reports whether commit is one the task's workspace was seeded with (Seed or TrunkSeed): a branch at it holds
-// none of the task's work, whatever its name. A task with no recorded seed has none, and no commit is at it.
+// AtSeed reports whether commit is one the task's workspace was seeded with (Seed or TrunkSeed) or reset to
+// (ResetSeed): a branch at it holds none of the task's work, whatever its name. A task with no recorded seed has none,
+// and no commit is at it.
 func (t Task) AtSeed(commit string) bool {
-	return commit != "" && (commit == t.Seed || commit == t.TrunkSeed)
+	return commit != "" && (commit == t.Seed || commit == t.TrunkSeed || commit == t.ResetSeed)
 }
 
 // RefPrefix is where emu import writes the task's branches: refs/agent/<Slug>/. Two tasks, a task and its repo's own
@@ -156,13 +161,15 @@ type taskRecord struct {
 	Base    string      `json:"base"`
 	Created time.Time   `json:"created"`
 	Status  *TaskStatus `json:"status,omitempty"`
-	// Tool, Session, StaleNote, Model, Seed and TrunkSeed are Task's fields of the same names.
+	// Tool, Session, StaleNote, Model, Seed, TrunkSeed, ResetBase and ResetSeed are Task's fields of the same names.
 	Tool      string `json:"tool,omitempty"`
 	Session   string `json:"session,omitempty"`
 	StaleNote string `json:"stale_note,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Seed      string `json:"seed,omitempty"`
 	TrunkSeed string `json:"trunk_seed,omitempty"`
+	ResetBase string `json:"reset_base,omitempty"`
+	ResetSeed string `json:"reset_seed,omitempty"`
 }
 
 func tasksDir(c *config.Config) string { return filepath.Join(c.StateDir, "tasks") }
@@ -186,13 +193,16 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 	if _, err := repo.ParseBranchName(r.Base); err != nil {
 		return Task{}, bad
 	}
-	for _, s := range []string{r.Seed, r.TrunkSeed} {
+	for _, s := range []string{r.Seed, r.TrunkSeed, r.ResetSeed} {
 		if s != "" && !repo.ObjectID.MatchString(s) {
 			return Task{}, bad
 		}
 	}
-	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created,
-		Tool: r.Tool, Session: r.Session, StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed, TrunkSeed: r.TrunkSeed}
+	if _, err := repo.ParseBranchName(r.ResetBase); r.ResetBase != "" && err != nil {
+		return Task{}, bad
+	}
+	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created, Tool: r.Tool, Session: r.Session,
+		StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed, TrunkSeed: r.TrunkSeed, ResetBase: r.ResetBase, ResetSeed: r.ResetSeed}
 	if r.Status != nil {
 		switch r.Status.State {
 		case "", TaskQueued, TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
@@ -206,7 +216,8 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 
 func writeTask(c *config.Config, t Task) error {
 	rec := taskRecord{Name: t.Name.String(), Repo: t.Repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Base: t.Base,
-		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed, TrunkSeed: t.TrunkSeed}
+		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed, TrunkSeed: t.TrunkSeed,
+		ResetBase: t.ResetBase, ResetSeed: t.ResetSeed}
 	if t.Status != (TaskStatus{}) {
 		rec.Status = &t.Status
 	}

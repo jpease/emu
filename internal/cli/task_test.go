@@ -44,7 +44,7 @@ func TestParseTaskStartToolAndModel(t *testing.T) {
 	}
 }
 
-// task send takes a name, the text and a repo, and nothing else.
+// task send takes a name, the text, optionally a base branch, and a repo, and nothing else.
 func TestParseTaskSend(t *testing.T) {
 	cmd, err := ParseCommand([]string{"task", "send", "--text", "use postgres", "fix-login", "/r/app"})
 	if err != nil {
@@ -55,8 +55,12 @@ func TestParseTaskSend(t *testing.T) {
 		t.Fatalf("got %#v", cmd)
 	}
 	cmd, err = ParseCommand([]string{"task", "send", "fix-login", "--text", ""})
-	if o, ok := cmd.(taskSendCommand); err != nil || !ok || o.RepoArg != "." || o.Text != "" {
+	if o, ok := cmd.(taskSendCommand); err != nil || !ok || o.RepoArg != "." || o.Text != "" || o.Base != nil {
 		t.Errorf("defaults: %#v, %v", cmd, err)
+	}
+	cmd, err = ParseCommand([]string{"task", "send", "fix-login", "--base", "rebased/39", "--text", "go on"})
+	if o, ok := cmd.(taskSendCommand); err != nil || !ok || o.Base == nil || o.Base.Name != "rebased/39" || o.Text != "go on" {
+		t.Errorf("--base: %#v, %v", cmd, err)
 	}
 }
 

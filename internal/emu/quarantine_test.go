@@ -216,6 +216,8 @@ func TestLogLineShowsTaskActions(t *testing.T) {
 		want string
 	}{
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "send", Task: "fix", Surface: workspace.SurfaceControl, SendBytes: &n, SendSHA256: "ab"}, "send fix via control 12 bytes sha256 ab"},
+		{workspace.SessionEvent{Event: workspace.EventTask, Action: "send", Task: "fix", Surface: workspace.SurfaceControl, SendBytes: &n, SendSHA256: "ab",
+			Base: "rebased"}, "send fix via control 12 bytes sha256 ab --base rebased"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "land", Task: "fix", Surface: workspace.SurfaceTerminal, Commit: "0123456789abcdef", Mode: "merge", Confirmed: "touch-id"}, "land fix via terminal 0123456789ab merge confirmed touch-id"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "land", Surface: workspace.SurfaceTerminal, Branch: "feat", Commit: "0123456789abcdef",
 			Mode: "apply", Confirmed: "password"}, "land via terminal branch feat 0123456789ab apply confirmed password"},

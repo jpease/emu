@@ -28,8 +28,9 @@ and their verify result taken together (flagged when any branch is, passed when 
 once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches.
 
   --json          print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
-                  (null unless running), branches (a count; null when unreadable), verify (null with no branch),
-                  conflicts (a count; null while queued or running, or when unreadable), notes}], untrusted and
+                  (null unless running), branches (a count; null when unreadable), unchanged and superseded (counts
+                  of the branches left out of branches), verify (null with no branch), conflicts (a count; null
+                  while queued or running, or when unreadable), notes}], untrusted and
                   notes; with --wait also finished (the names of the tasks that finished). detail is the session's
                   text (an import refusal can quote paths it wrote); the object is marked "untrusted": true. Without
                   --json, the details are printed between BEGIN and END lines when stdout is not a terminal.
@@ -48,12 +49,14 @@ each branch the checked-out branch does not hold yet is merged against the check
 into, and against each other such branch, with git merge-tree and the host's filters and merge drivers off, as emu
 land works a merge out. Each conflicting pair is listed with the paths it conflicts on. A branch still at the commit
 its task was seeded from (the base branch it started from, unchanged) is none of the task's work: it is left out and
-listed. Nothing is landed: no session runs, and no ref, index or work tree is written. A pair that merges cleanly
+listed, as is a branch whose commits another task's branch holds as rebased or squashed copies (superseded, matched
+by patch id against the checked-out branch). Nothing is landed: no session runs, and no ref, index or work tree is written. A pair that merges cleanly
 here can still conflict when landed after another branch; emu land works each merge out again.
 
   --json    print one JSON object: repo, host {host, task, branch, commit} (the checked-out branch; null when HEAD
             is not on a branch), branches [{host, task, branch, commit}] (every branch checked), seeds (the branches
-            left out at their task's seed commit, in the same form), conflicts [{a, b, paths (at most 20),
+            left out at their task's seed commit, in the same form), superseded (the branches left out because
+            another task's branch holds their work, each with by, that branch), conflicts [{a, b, paths (at most 20),
             path_count}] (b is the checked-out branch when one side is), untrusted and notes.
             Branch names and paths are the sessions' text; the object is marked "untrusted": true. Without --json,
             the conflicts are printed between BEGIN and END lines when stdout is not a terminal.
@@ -100,7 +103,8 @@ pushed; verify passed, flagged or not run) and the next steps emu offers (allowe
 imported branch; never an override).
 
   --json    print one JSON object: name, repo, state, detail, exit_status (null until the session ran), branches
-            [{branch, commit, state, verify, verify_state, allowed_actions, untrusted}], allowed_actions
+            [{branch, commit, state, verify, verify_state, allowed_actions, untrusted}], unchanged and superseded
+            (branches left out of branches: still at a seed, or held by another task's branch), allowed_actions
             [{action, command}], untrusted and notes. detail and the branch names are the session's text (an import
             refusal can quote paths it wrote); the object is marked "untrusted": true. Without --json, that text is
             printed between BEGIN and END lines when stdout is not a terminal.
@@ -124,20 +128,22 @@ so), shows control characters dropped and invisible ones as <U+XXXX>, and only d
 allowed_actions or a command.
 
   --json    print one JSON object: name, repo, state, detail, exit_status, branches (the objects emu review --json
-            prints, with allowed_actions), conflicts (as emu task conflicts --json lists them; null while queued or
+            prints, with allowed_actions), unchanged and superseded (as for status), conflicts (as emu task
+            conflicts --json lists them; null while queued or
             running, or when unreadable), outbox_drafts (null when unreadable), handoff {text, truncated,
             untrusted} (null when there is none), allowed_actions, untrusted and notes. Session text carries
             "untrusted": true; without --json it is printed between BEGIN and END lines when stdout is not a
             terminal.
   repo      the git repository (default: the one containing the current directory)
 `
-	taskSendUsage = `usage: emu task send NAME --text TEXT [repo]
+	taskSendUsage = `usage: emu task send NAME --text TEXT [--base BRANCH] [repo]
 
-Send TEXT to task NAME: an answer to a task that is waiting, or a follow-up to one whose work was imported. emu
-resumes the tool's conversation, by the id its first session printed, in a new session on the task's own workspace
-(the same tool, caps, network profile and no-prompt mode as 'emu task start'), and returns at once with the task's
-state, as start does; the new session runs on detached. When it exits 0 its work is imported again, as after the
-first session, or the task waits again if it asked more.
+Send TEXT to task NAME: an answer to a task that is waiting, a follow-up to one whose work was imported, or the next
+turn of one that ended because its session exited non-zero (not by a cancel), such as one a provider's rate limit
+stopped. emu resumes the tool's conversation, by the id its session printed, in a new session on the task's own
+workspace (the same tool, caps, network profile and no-prompt mode as 'emu task start'), where work the session left
+uncommitted still is, and returns at once with the task's state, as start does; the new session runs on detached.
+When it exits 0 its work is imported again, as after the first session, or the task waits again if it asked more.
 
 A session asks by ending its turn after writing ~/emu-handoff.md with a section headed "## Questions" (emu-guide.md
 tells it to; it is told to stop and ask instead of guessing). A session that ended 0 with such a section leaves the
@@ -151,10 +157,18 @@ answer, its workspace kept ('emu import --task NAME' takes the work as it is). '
                since an untrusted session reads it (the scan does not stop source or other host data: what the
                sender may read decides that). The session record keeps the text's byte length and SHA-256,
                never the text
+  --base BRANCH  first reset the branch the task's workspace has checked out to host branch BRANCH (its commit
+               now), so the session continues from the host's version of the work after you rebased or
+               squash-merged it; uncommitted changes and untracked files are kept as a stash entry. Only for an
+               imported task, so no work is left behind: a waiting task, or one whose session exited non-zero,
+               needs 'emu import --task NAME' first. The task's record keeps the branch and commit, and a
+               branch still at that commit counts as unchanged. Say in TEXT that the branch was reset
   repo         the git repository (default: the one containing the current directory)
 
-Refused, sending nothing: a task whose session still runs, one that ended (cancelled, failed, past the waiting cap)
-or whose import was refused (only the owner's 'emu import --task NAME' ends that pause), and a full machine cap.
+Refused, sending nothing: a task whose session still runs, one that ended otherwise (cancelled, past the waiting cap,
+a runner that died) or whose import was refused (only the owner's 'emu import --task NAME' ends that pause), one
+whose first session never started ('emu task start NAME' starts it again), --base for a task that is not imported,
+and a full machine cap.
 The handoff note an earlier session wrote is not carried over: a note the resumed session leaves unchanged is
 treated as no note, so a resumed task never shows or waits on stale questions.
 `
@@ -164,7 +178,7 @@ Stop task NAME's session and keep its workspace: nothing is imported, and 'emu i
 back later. A waiting task has no session; it is ended. A queued task is taken off the queue and ended: its session
 never starts, and it held no machine slot. A task that is not queued, running or waiting is left as it is.
 `
-	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume] NAME REPO PROMPT
+	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume [--base BRANCH]] NAME REPO PROMPT
 
 The detached process emu task start leaves running. It is not meant to be run by hand.
 `
@@ -231,7 +245,7 @@ func parseTaskStartValue(o *task.StartOptions, prompted *bool, a, v string) erro
 	return nil
 }
 
-// parseTaskSend parses `emu task send NAME --text TEXT [repo]`, options in any position.
+// parseTaskSend parses `emu task send NAME --text TEXT [--base BRANCH] [repo]`, options in any position.
 func parseTaskSend(args []string) (Command, error) {
 	var o task.SendOptions
 	texted := false
@@ -241,12 +255,20 @@ func parseTaskSend(args []string) (Command, error) {
 		switch {
 		case sys.IsHelp(a):
 			return nil, sys.UsageError{Help: true}
-		case a == "--text":
+		case a == "--text" || a == "--base":
 			if i+1 >= len(args) {
-				return nil, sys.UsageError{Msg: "--text needs a value"}
+				return nil, sys.UsageError{Msg: a + " needs a value"}
 			}
 			i++
-			o.Text, texted = args[i], true
+			if a == "--text" {
+				o.Text, texted = args[i], true
+				continue
+			}
+			b, err := repo.ParseBranchName(args[i])
+			if err != nil {
+				return nil, sys.UsageError{Msg: err.Error()}
+			}
+			o.Base = &b
 		case strings.HasPrefix(a, "-"):
 			return nil, sys.UsageError{Msg: "unknown option: " + a}
 		default:
