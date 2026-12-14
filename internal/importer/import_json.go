@@ -44,7 +44,7 @@ func importedDoc(repo, ns string, a Acceptance, v Verification) (ImportDoc, erro
 	heads = withVerify(heads, v)
 	rec := loadReviewed(v.Reviewed)
 	sc := scope{commands: true, task: v.Task}
-	sc.landed = loadLanded(v.Landed)
+	sc.records(v)
 	heads = withStatus(repo, heads, rec, sc)
 	d, err := reviewDoc(repo, currentBranch(repo), heads, a, rec, sc)
 	if err != nil {

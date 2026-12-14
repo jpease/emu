@@ -8,13 +8,15 @@ import (
 // LandDoc is `emu land --json`, written when a landing happened or an interrupted one was dealt with, and not for a
 // refusal, which prints only its message on stderr. Landed holds each commit that landed, in order, even when a
 // series then stopped (Stopped says where) and emu land exits 1. Recovery is what emu land did first about a landing
-// an earlier emu land left unfinished. Nothing is pushed, so AllowedActions is [] (git push stays the owner's). Branch
+// an earlier emu land left unfinished. Pushed is what emu land --push pushed. Nothing else is pushed, so
+// AllowedActions is [] (git push stays the owner's, and the pull request is the owner's to open). Branch
 // names and the messages quoting them are the session's: every string passes sys.SanitizeLine and the document is
 // marked "untrusted": true.
 type LandDoc struct {
 	Repo           string       `json:"repo"`
 	Into           string       `json:"into"` // the checked-out branch the commits landed in; "" when only a journal was dealt with
 	Landed         []LandedDoc  `json:"landed"`
+	Pushed         *PushedDoc   `json:"pushed"`  // null unless emu land --push pushed (or found pushed) the commit
 	Stopped        *StoppedDoc  `json:"stopped"` // null unless a series stopped
 	Recovery       *RecoveryDoc `json:"recovery"`
 	AllowedActions []sys.Action `json:"allowed_actions"`

@@ -163,7 +163,7 @@ func TestLandAlwaysAsksTheConfirmation(t *testing.T) {
 				}
 				r.unlanded(t)
 			}
-			f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedPassword}}
+			f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedPassword, Target: importer.TargetLocal}}
 			useConfirmer(t, f)
 			if err := r.land(t); err != nil || len(f.shown) != 1 || len(f.shown[0].Landings) != 1 || f.shown[0].Landings[0].Commit != r.tip {
 				t.Fatalf("confirmed: err %v, shown %+v", err, f.shown)
@@ -188,7 +188,7 @@ func TestLandRefusesAQuarantinedRepo(t *testing.T) {
 	if _, err := workspace.SetQuarantine(r.c, slug, root); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID}}
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
 	useConfirmer(t, f)
 	if err := r.land(t); err == nil || !strings.Contains(err.Error(), "quarantined") || len(f.shown) != 0 {
 		t.Fatalf("err = %v, shown %d", err, len(f.shown))
@@ -275,7 +275,7 @@ func (s *seriesRepo) landed(t *testing.T) ([]workspace.SessionEvent, string) {
 // (b's AGENTS.md at b alone); the record has a land line for each, with the list the confirmation covered.
 func TestLandSeriesOfTasks(t *testing.T) {
 	s := newSeriesRepo(t)
-	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips, Method: workspace.ConfirmedTouchID}}
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
 	useConfirmer(t, f)
 	if err := s.land(t); err != nil {
 		t.Fatal(err)
@@ -306,7 +306,7 @@ func TestLandSeriesOfTasks(t *testing.T) {
 // alone, with the list the confirmation covered.
 func TestLandSeriesStopsAtAMovedTip(t *testing.T) {
 	s := newSeriesRepo(t)
-	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips, Method: workspace.ConfirmedPassword}, during: func() {
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips, Method: workspace.ConfirmedPassword, Target: importer.TargetLocal}, during: func() {
 		gitT(t, s.agent, "checkout", "-q", "b")
 		if err := os.WriteFile(filepath.Join(s.agent, "later.txt"), []byte("later\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -330,7 +330,7 @@ func TestLandSeriesStopsAtAMovedTip(t *testing.T) {
 func TestLandSeriesRefusesACommitNotConfirmed(t *testing.T) {
 	s := newSeriesRepo(t)
 	for _, commits := range [][]string{s.tips[:2], append(slices.Clone(s.tips), s.tip)} {
-		useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: commits, Method: workspace.ConfirmedTouchID}})
+		useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: commits, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
 		if err := s.land(t); err == nil || !strings.Contains(err.Error(), "the confirmation covered") {
 			t.Errorf("confirmed %q: err = %v", commits, err)
 		}
@@ -378,7 +378,7 @@ func TestLandJSON(t *testing.T) {
 	}
 	r.unlanded(t)
 
-	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID}})
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
 	out := stdoutOf(t, func() { lerr = Land(r.c, o) })
 	if lerr != nil {
 		t.Fatal(lerr)

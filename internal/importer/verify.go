@@ -261,6 +261,7 @@ type Verification struct {
 	Trunk     string                 // policy base: the host branch emu verify takes HEAD's base from; "" when the repo's table sets none
 	Landed    string                 // where the landed check of a branch tip is kept (workspace.LandedCachePath)
 	Reviewed  string                 // where emu review --branch records the commit it showed (workspace.ReviewedRecordPath)
+	Published string                 // where emu land --push records the commit it pushed (workspace.PublishedRecordPath)
 	Analyses  string                 // where the review analysis of a branch tip is kept (workspace.AnalysisCachePath)
 	Verifier  Verifier               // import only: the backend the import exported from
 	SeedDir   func() (string, error) // makes the empty directory a run's VerifySeed is built in; nil is a directory in os.TempDir

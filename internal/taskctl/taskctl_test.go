@@ -440,8 +440,28 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 	land := cl.ok("task_land_request", `{"name":"fix-login","branch":"feat"}`)
 	step := "emu land --task fix-login --branch feat " + sys.ShellQuote(f.root)
 	if land["requested"] != true || land["landed"] != false || at(land, "owner_step", "command") != step ||
-		at(land, "branch", "commit") != featTip || land["untrusted"] != true {
-		t.Errorf("task_land_request = %v; want a request for %s", land, step)
+		at(land, "branch", "commit") != featTip || land["untrusted"] != true || land["owner_step_push"] != nil {
+		t.Errorf("task_land_request = %v; want a request for %s and no push step", land, step)
+	}
+	// The push step comes only when the repo's policy sets both push_remote and push_repo; the request is the same.
+	polPath := filepath.Join(f.c.ConfigDir, policy.PolicyFile)
+	pol, err := os.ReadFile(polPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keys := range []string{"push_remote = \"origin\"\n", "push_remote = \"origin\"\npush_repo = \"owner/app\"\n"} {
+		if err := os.WriteFile(polPath, []byte(strings.Replace(string(pol), "tool = \"claude\"\n", "tool = \"claude\"\n"+keys, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		land := cl.ok("task_land_request", `{"name":"fix-login","branch":"feat"}`)
+		push, both := at(land, "owner_step_push", "command"), strings.Contains(keys, "push_repo")
+		if want := "emu land --push --task fix-login --branch feat " + sys.ShellQuote(f.root); both != (push == want) || (!both && land["owner_step_push"] != nil) ||
+			at(land, "owner_step", "command") != step {
+			t.Errorf("with %q: task_land_request = %v; want owner_step_push %v", keys, land, both)
+		}
+	}
+	if err := os.WriteFile(polPath, pol, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(f.log.String(), "land requested: task fix-login branch feat at "+featTip) {
 		t.Errorf("the owner's log lacks the request:\n%s", f.log.String())

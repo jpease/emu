@@ -20,7 +20,7 @@ func TestLandGoesAheadPastAnEmptyJournal(t *testing.T) {
 	if err := os.WriteFile(journal, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID}}
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
 	useConfirmer(t, f)
 	if err := r.land(t); err != nil || len(f.shown) != 1 {
 		t.Fatalf("err = %v, confirmation shown %d times", err, len(f.shown))

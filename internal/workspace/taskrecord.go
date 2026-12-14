@@ -27,10 +27,12 @@ const (
 	ActionCall   = "call"
 )
 
-// The modes of a land (section 5.6): merge the pinned commit with hooks off, or apply its diff as staged changes.
+// The modes of a land (section 5.6): merge the pinned commit with hooks off, or apply its diff as staged changes; or,
+// with emu land --push (D-194), push the pinned commit to the remote host policy names, under a branch emu names.
 const (
 	LandMerge = "merge"
 	LandApply = "apply"
+	LandPush  = "push"
 )
 
 // How the owner confirmed a land: the values of its record's confirmed field. emu-confirm reports one after its
@@ -94,6 +96,17 @@ func NoteTaskLand(c *config.Config, a TaskAction, id, branch, commit, mode, conf
 	}
 	e := a.event(ActionLand)
 	e.Branch, e.Commit, e.Mode, e.Confirmed, e.LandID, e.Series = branch, commit, mode, confirmed, id, series
+	NoteSession(c, e)
+}
+
+// NoteTaskPush records, as NoteTaskLand does with mode LandPush, that commit was pushed to the GitHub repository
+// pushRepo (owner/name) as remoteRef (refs/heads/emu/<task>/<sha12>).
+func NoteTaskPush(c *config.Config, a TaskAction, id, branch, commit, confirmed, pushRepo, remoteRef string) {
+	if landRecorded(c, id) {
+		return
+	}
+	e := a.event(ActionLand)
+	e.Branch, e.Commit, e.Mode, e.Confirmed, e.LandID, e.PushRepo, e.RemoteRef = branch, commit, LandPush, confirmed, id, pushRepo, remoteRef
 	NoteSession(c, e)
 }
 

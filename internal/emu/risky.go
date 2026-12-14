@@ -20,7 +20,7 @@ func acceptanceOf(p *policy.Policy, root string, all bool) importer.Acceptance {
 	for _, pat := range repopkg.ContextPatterns(k.Context) {
 		ctx = append(ctx, strings.TrimPrefix(pat, "/"))
 	}
-	return importer.Acceptance{All: all, Paths: k.AcceptRiskyPaths, Block: k.BlockPaths, Context: ctx}
+	return importer.Acceptance{All: all, Paths: k.AcceptRiskyPaths, Block: k.BlockPaths, Context: ctx, CIPaths: k.CIPaths}
 }
 
 // precheckPolicy is what a session's import pre-check applies: what an import of root lets through without

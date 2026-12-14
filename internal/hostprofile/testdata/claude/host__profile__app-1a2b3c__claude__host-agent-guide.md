@@ -62,8 +62,10 @@ to the owner.
 2. To land a branch, call `task_land_request` (`name`, `branch`). It lands nothing: it records the request and gives
    you the command the owner runs. Tell the owner to run it. The owner confirms the commit and diff in emu's own
    window; you cannot confirm for them, and nothing you do replaces that step.
-3. emu never pushes. After a landing the owner pushes the branch from their own terminal; say that, and do not offer
-   to push.
+3. You never push, and nothing you call pushes. After a landing the owner pushes the branch from their own terminal;
+   say that. When `task_land_request` also returns `owner_step_push`, the repo lets the owner push the commit to a
+   branch emu names instead (`emu land --push`), behind the same kind of confirmation: you may offer that step,
+   say that it publishes the commit and runs CI on it, and leave the choice to the owner.
 
 ## Questions
 

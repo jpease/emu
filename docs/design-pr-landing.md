@@ -4,10 +4,15 @@ This document proposes how a reviewed branch, from a task or from the repo's own
 on the owner's remote, so that CI runs on it before the owner merges. It is part of #38. docs/design-host-tasks.md
 section 10.2 and section 14 record the same feature as deferred (#275 there).
 
-Status: proposal, revised after the owner's decision on #43. The first cut is "confirm, then push only" (section 6):
-after the emu-confirm window, emu pushes the confirmed commit to an emu-named branch and prints the URL where the owner
-opens the pull request. Creating the pull request from emu (`emu land --pr`) is the long-term step built on it
-(section 7). Nothing here is built, and no DECISIONS.md entry is added; section 8 lists what the owner still decides.
+Status: the first cut (section 6, "confirm, then push only") is built as `emu land --push` (#43, DECISIONS D-194;
+D-045 and D-128 carry the amendments of section 8.4). The owner accepted every recommendation of section 8.2:
+`--push` now and `--pr` later; CI configuration refused unless `push_allow_ci_changes = true`; "Diff not read" as the
+window's first line and in the authentication prompt, warning only, for local landings too; the repo-only keys
+`push_remote` and `push_repo`, with exactly one effective URL each way naming that repository; LFS pointers refused;
+the base the checked-out branch's upstream on `push_remote`; the import lock held during the push; and the closing
+keywords listed in the window. `emu-land-confirm/3` adds both lists to every landing, local ones included.
+Creating the pull request from emu (`emu land --pr`, section 7) is not built; section 8.3 is still open. The rest of
+this document is the design as reviewed.
 
 The owner's decision and the design review's summary are the last two comments on #43. They were not staged in this
 session; this revision follows the owner's summary of them.
@@ -317,8 +322,10 @@ push_repo   = "owner/name"    # the GitHub repository that remote must reach (gh
   +refs/heads/<base>:refs/remotes/<push_remote>/<base>`.
 - The push range R is `git rev-list <commit> ^refs/remotes/<push_remote>/<base>`: what the push adds to the base.
 - The session-only part S is `git rev-list <commit> --not refs/remotes/<push_remote>/<base> --exclude='refs/agent/*'
-  --all`: R without every commit any host ref outside `refs/agent/` reaches (branches, tags, other remote-tracking
-  refs, the stash).
+  --exclude='refs/remotes/<push_remote>/emu/*' --all`: R without every commit any host ref outside `refs/agent/`
+  reaches (branches, tags, other remote-tracking refs, the stash). The tracking refs of `push_remote`'s `emu/`
+  branches are left out: git push leaves one per push, it holds only what a confirmed push published, and it outlives
+  the remote branch, so it would refuse a new push of a tip whose branch the owner deleted.
 - R must equal S. A commit in R and not in S is one the owner holds that the remote base lacks; the landing refuses
   and names those commits: the owner pushes the base first, or lands locally. A commit already on another remote
   branch is refused too: safe, and the owner's wording.
@@ -408,7 +415,9 @@ The push uses the land journal path of D-150 (one pending landing of either kind
 the steps `started` (written under the lock before the push) and `pushed`. It holds the commit, the remote, the
 effective push URL, the base, the head and the `land_id`, and is validated on read as D-150's amendment says.
 
-A rerun of `emu land` that finds a push journal asks the remote with `git ls-remote <push_remote>
+A rerun of `emu land` that finds a push journal first checks the remote's effective URLs as section 6.3 does, and
+that the push URL is the journaled one: a remote rewritten since the push refuses, keeps the journal and is not asked,
+since the question runs with the owner's credentials. It then asks the remote with `git ls-remote <push_remote>
 refs/heads/<head>`:
 
 - **The ref holds the commit:** the confirmed push completed. emu records it (once, by `land_id`), prints the URL and
@@ -419,12 +428,14 @@ refs/heads/<head>`:
 - **Another commit:** refuses, naming the remote ref and `--abort`. emu never overwrites it.
 - **The remote unreachable:** refuses; the journal stays.
 
-`emu land --abort` removes the journal and prints the remote branch if it exists. It changes nothing on the remote or
-in the host repo: removing a published branch is the owner's step.
+`emu land --abort` removes the journal and prints the remote branch if it exists (the remote is asked only when the
+URL check passes). It changes nothing on the remote or in the host repo: removing a published branch is the owner's
+step.
 
-A later `emu land --push` for a tip emu's record shows pushed, and `ls-remote` confirms, prints the URL again without
-a window. If the remote ref is gone, it is a new push behind a new confirmation. A tip that moved is a new commit, a new
-`<sha12>` and a new confirmation; the old remote branch stays until the owner removes it.
+A later `emu land --push` for a tip emu's record shows pushed, once the URLs pass section 6.3's check and `ls-remote`
+confirms, prints the URL again without a window. If the remote ref is gone, it is a new push behind a new
+confirmation. A tip that moved is a new commit, a new `<sha12>` and a new confirmation; the old remote branch stays
+until the owner removes it.
 
 ### 6.10 Output
 

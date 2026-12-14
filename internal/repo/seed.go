@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -61,6 +62,23 @@ func ParseBranchName(raw string) (BranchName, error) {
 	}
 	return BranchName{raw}, nil
 }
+
+// RemoteName is a git remote's name as host policy gives it (push_remote): spliced into git arguments and config keys,
+// so it never starts with "-" and holds no "/", "." component, space or control character.
+type RemoteName struct{ Name string }
+
+func (r RemoteName) String() string { return r.Name }
+
+// ParseRemoteName accepts a remote name of letters, digits, ".", "_" and "-", starting with a letter or digit, at most
+// 100 characters, with no ".." and no ".lock" ending.
+func ParseRemoteName(raw string) (RemoteName, error) {
+	if len(raw) == 0 || len(raw) > 100 || !remoteName.MatchString(raw) || strings.Contains(raw, "..") || strings.HasSuffix(raw, ".lock") {
+		return RemoteName{}, sys.Errorf("invalid git remote name: %q", raw)
+	}
+	return RemoteName{raw}, nil
+}
+
+var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // SeedSource is the ref a workspace is seeded from and synced with, and the optional base: the host's trunk
 // (policy key base), bundled alongside it and written in the clone as BaseRef only. The zero value is a detached HEAD

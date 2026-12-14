@@ -26,7 +26,8 @@ notarized. See [Installing](#installing) and [Requirements](#requirements).
 2. When the agent is done, `emu import` brings its commits back to your repo as branches. Nothing is merged.
 3. `emu review` shows you those branches, their diffs and any warnings.
 4. `emu land` merges one after you confirm it in a window with Touch ID or your password.
-5. emu never pushes. Pushing is yours.
+5. emu never pushes on its own. Pushing is yours, or `emu land --push` pushes one confirmed commit to a branch emu
+   names, for a pull request.
 
 Imported work is untrusted code, so review it before you land it.
 
@@ -171,7 +172,7 @@ emu task status fix-login ~/src/app             # from your terminal: where a ta
 emu task result fix-login ~/src/app             # its branches, review flags and handoff note (the agent's words, untrusted)
 emu review --task fix-login --branch fix-login ~/src/app   # read the diff yourself
 emu land --task fix-login --branch fix-login ~/src/app      # confirm in emu's window
-git -C ~/src/app push                           # emu never pushes: this is yours
+git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
 ```
 
 `emu host setup` prints a one-time login command for codex and omp. The agent calls `task_start`, `task_result`,

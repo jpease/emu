@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
@@ -20,6 +21,7 @@ const (
 	StateUnimported = "unimported" // the work is still in the workspace: no imported ref for the branch
 	StateImported   = "imported"   // refs/agent/<slug>/<branch> exists; its tip has not been shown by emu review --branch
 	StateReviewed   = "reviewed"   // emu review --branch showed this exact tip
+	StatePublished  = "published"  // emu land --push pushed this exact tip, and the remote branch held it then (emu's record)
 	StateLanded     = "landed"     // the host's checked-out branch holds the tip, or every change it brings (inBranch)
 	StatePushed     = "pushed"     // that branch's upstream does
 )
@@ -42,9 +44,9 @@ type BranchStatus struct {
 	State       string `json:"state"`
 	Verify      string `json:"verify"`
 	VerifyState string `json:"verify_state"`
-	// AllowedActions is the next valid step for State and never an override. imported and reviewed list land (emu land
-	// --branch, whose confirmation is the owner's review) unless the verify result flags the tip; landed and pushed
-	// list none.
+	// AllowedActions is the next valid step for State and never an override. imported, reviewed and published list
+	// land (emu land --branch, whose confirmation is the owner's review) unless the verify result flags the tip;
+	// landed and pushed list none.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 	Untrusted      bool         `json:"untrusted"` // Branch is the session's name
 }
@@ -52,12 +54,18 @@ type BranchStatus struct {
 // scope says which emu command lines the AllowedActions of a branch status carry: the repo's own (commands without
 // --task), a task's (the same with --task NAME), or none, for a workspace emu has no command for.
 type scope struct {
-	commands bool
-	task     string
-	landed   *landedCache // answers of inBranch kept across runs; nil keeps none
+	commands  bool
+	task      string
+	landed    *landedCache     // answers of inBranch kept across runs; nil keeps none
+	published *publishedRecord // the tips emu land --push pushed; nil: none
 }
 
 var ownScope = scope{commands: true} // the repo's own workspace
+
+// records sets what sc keeps from v's records: the landed cache and the published record.
+func (sc *scope) records(v Verification) {
+	sc.landed, sc.published = loadLanded(v.Landed), loadPublished(v.Published)
+}
 
 // taskScope is the workspace of task name, or the repo's own for nil.
 func taskScope(name *repopkg.TaskName) scope {
@@ -110,7 +118,7 @@ func BranchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Veri
 		s, err := repopkg.SlugOf(repopkg.Path{Root: repo})
 		sc.commands = err == nil && s == slug
 	}
-	sc.landed = loadLanded(v.Landed)
+	sc.records(v)
 	return statuses(repo, withVerify(heads, v), loadReviewed(v.Reviewed), sc), nil
 }
 
@@ -304,6 +312,8 @@ func statusOf(repo string, h head, rec *reviewedRecord, cur, up string, sc scope
 		s.State = StatePushed
 	case inBranch(repo, h.sha, cur, sc.landed):
 		s.State = StateLanded
+	case sc.published.publishedSHA(h.branch) == h.sha:
+		s.State = StatePublished
 	case rec.reviewedSHA(h.branch) == h.sha:
 		s.State = StateReviewed
 	}
@@ -314,14 +324,17 @@ func statusOf(repo string, h head, rec *reviewedRecord, cur, up string, sc scope
 	if s.State == StateImported {
 		s.AllowedActions = append(s.AllowedActions, sc.reviewAction(h.branch, repo))
 	}
+	// Neither landed nor in the upstream: a published tip is on the remote under emu's branch, still for the owner to
+	// land locally or merge there.
+	unlanded := slices.Contains([]string{StateImported, StateReviewed, StatePublished}, s.State)
 	// Run (or run again) the verify command when it is configured and the tip has no result of its own. Never
 	// for a branch that already landed: its verify result no longer decides anything.
-	if (s.State == StateImported || s.State == StateReviewed) && h.verify != nil && h.verify.Command != "" && !h.verify.Executed() {
+	if unlanded && h.verify != nil && h.verify.Command != "" && !h.verify.Executed() {
 		s.AllowedActions = append(s.AllowedActions, sc.verifyAction(h.branch, repo))
 	}
 	// A flagged branch is not offered for landing: its next step is the owner's look at the failure. emu land itself
 	// still lands it after the confirmation, which shows the flag (a verify result flags, never blocks: D-056).
-	if (s.State == StateImported || s.State == StateReviewed) && s.Verify != VerifyFlagged {
+	if unlanded && s.Verify != VerifyFlagged {
 		s.AllowedActions = append(s.AllowedActions, sc.landAction(h.branch, repo))
 	}
 	return s

@@ -46,6 +46,46 @@ func (r Repo) Same(o Repo) bool {
 	return strings.EqualFold(r.Owner, o.Owner) && strings.EqualFold(r.Name, o.Name)
 }
 
+// ParseRepoURL reads a git URL that names a repository on a GitHub host, in one of the forms
+// https://HOST/OWNER/NAME[.git], ssh://git@HOST/OWNER/NAME[.git] or git@HOST:OWNER/NAME[.git], and returns the host
+// (lower case) and the repository. Anything else (another scheme or user, a port, a query, a path of another depth)
+// is refused: emu land --push checks the URL a remote really reaches against the policy's push_repo.
+func ParseRepoURL(s string) (string, Repo, error) {
+	refuse := sys.Errorf("%s is not a GitHub repository URL (https://HOST/OWNER/NAME, ssh://git@HOST/OWNER/NAME or git@HOST:OWNER/NAME)", ShowURL(s))
+	var hostPart, path string
+	switch {
+	case strings.HasPrefix(s, "https://"):
+		hostPart, path, _ = strings.Cut(strings.TrimPrefix(s, "https://"), "/")
+	case strings.HasPrefix(s, "ssh://git@"):
+		hostPart, path, _ = strings.Cut(strings.TrimPrefix(s, "ssh://git@"), "/")
+	case strings.HasPrefix(s, "git@"):
+		hostPart, path, _ = strings.Cut(strings.TrimPrefix(s, "git@"), ":")
+	default:
+		return "", Repo{}, refuse
+	}
+	host, err := ParseHost(hostPart)
+	if err != nil {
+		return "", Repo{}, refuse
+	}
+	r, err := ParseRepo(strings.TrimSuffix(path, ".git"))
+	if err != nil {
+		return "", Repo{}, refuse
+	}
+	return host, r, nil
+}
+
+// ShowURL is a git URL as emu prints it: sanitized to one line, with the user part of a URL with a scheme, other than
+// git, replaced by "***", so a token kept in a remote's URL is not printed.
+func ShowURL(s string) string {
+	if scheme, rest, ok := strings.Cut(s, "://"); ok {
+		auth, _, _ := strings.Cut(rest, "/")
+		if at := strings.LastIndex(auth, "@"); at >= 0 && auth[:at] != "git" {
+			s = scheme + "://***" + rest[at:]
+		}
+	}
+	return sys.SanitizeLine(s)
+}
+
 // ParseNumber reads an issue or pull request number for flag.
 func ParseNumber(flag, v string) (int, error) {
 	n, err := strconv.ParseUint(v, 10, 31)

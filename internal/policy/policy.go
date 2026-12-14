@@ -64,6 +64,12 @@ type policySettings struct {
 	AcceptRisky []string `toml:"accept_risky_paths"` // risky paths whose changes emu import lets through
 	BlockPaths  []string `toml:"block_paths"`        // extra paths whose changes block emu import
 
+	// PushRemote, PushRepo, PushAllowCI and CIPaths: where and what emu land --push may push (policy_push.go).
+	PushRemote  *string  `toml:"push_remote"`
+	PushRepo    *string  `toml:"push_repo"`
+	PushAllowCI *bool    `toml:"push_allow_ci_changes"`
+	CIPaths     []string `toml:"ci_paths"`
+
 	IssuesRepo *string `toml:"issues_repo"` // the GitHub tracker of --issue, --pr, --issues and emu outbox
 	// AllowPublicTracker lets a --yolo or scheduled run stage a public issues_repo's text outside --net llm (#211).
 	AllowPublicTracker *bool `toml:"allow_public_tracker"`
@@ -125,7 +131,8 @@ func repoOnlyKeys(s policySettings) []string {
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
-		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}} {
+		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
+		{"push_allow_ci_changes", s.PushAllowCI != nil}, {"ci_paths", s.CIPaths != nil}} {
 		if k.set {
 			out = append(out, k.name)
 		}
@@ -221,6 +228,10 @@ type settings struct {
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
 	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
+	pushRemote    string                         // push_remote, checked; "" when unset
+	pushRepo      ghctx.Repo                     // push_repo; zero when unset
+	pushAllowCI   bool                           // push_allow_ci_changes
+	ciPaths       []string                       // ci_paths, cleaned
 }
 
 // undecodedKeys are the keys of the file that no field of policyDoc reads, without the entries of a task_tools table:
@@ -464,6 +475,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	r.taskNet = resolveTaskNet(s.TaskNet, check)
 	r.taskYolo = s.TaskYolo
 	r.taskTools = resolveTaskTools(s.TaskTools, check)
+	resolvePush(s, r, check)
 }
 
 // resolveLimits validates the cpus, timeout, size and tool settings, in that order, into r.
@@ -850,13 +862,18 @@ type RepoKeys struct {
 	VerifyReport     importer.ReportSpec
 	VerifyTimeout    sys.Timeout  // verify_timeout; 0 when unset (driver.VerifyTimeout)
 	VerifyAllow      []proxy.Host // verify_allow: the hosts verify reaches through the proxy; nil for none
+	PushRemote       string       // push_remote: the git remote emu land --push pushes to; "" when unset
+	PushRepo         ghctx.Repo   // push_repo: the GitHub repository that remote must reach; zero when unset
+	PushAllowCI      bool         // push_allow_ci_changes
+	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow}
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow,
+		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 
 // VMDirSetting is vm_dir as `emu policy show` prints it. It has no built-in default: the macOS VM commands refuse

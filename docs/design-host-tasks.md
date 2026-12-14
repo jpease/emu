@@ -139,7 +139,8 @@ These rules say what emu trusts. Each later task cites them by number.
   terminal check is not enough, because an agent in a pseudo-terminal passes it. Nor is the host tool's approval
   dialog (section 2.3). The confirmation shows the commit, the diff stat and every flag list, and covers exactly what
   it showed (section 5.6).
-- **R7. Pushing stays the owner's `git push`** (D-045, D-128).
+- **R7. Pushing is the owner's `git push`, or `emu land --push` behind the owner's confirmation** (D-045, D-128,
+  amended by #43; D-194, docs/design-pr-landing.md).
 - **R8. Overrides stay a person's step** (D-066). No task verb and no control-surface tool passes `--accept-risky`,
   `--yes`, `--force` or `denied --allow`. A task's automatic import passes none, just as a schedule tick (one run of
   `emu schedule`) passes none (D-044).
@@ -260,6 +261,8 @@ session text. The states:
 - unimported;
 - imported;
 - reviewed at tip;
+- published: `emu land --push` pushed this exact tip, and the remote branch held it then, from emu's record (#43,
+  D-194; docs/design-pr-landing.md);
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
   as after a committed `emu land --apply` (#270);
@@ -460,7 +463,8 @@ the confirmation is emu's own step.
 - A series (#283): one confirmation shows an ordered list of commits, each with its own flag lists, plus the combined
   diff stat. The commits land in order with the same checks; the first failure stops the series, and a confirmation
   covers exactly the list it showed.
-- Pushing stays the owner's `git push` (R7), so the repo's pre-push gate runs as it does today.
+- Pushing stays the owner's `git push` (R7), so the repo's pre-push gate runs as it does today, or, behind its own
+  confirmation, `emu land --push` to a branch emu names, with hooks off and CI as the gate (#43, D-194).
 
 Built (D-149, D-150): `emu land --branch NAME [--task NAME] [--apply] [repo]` and `emu land --abort [repo]`.
 
@@ -782,6 +786,8 @@ reason still holds, what changes and the new entry.
 - **Now:** emu lands into the checked-out branch at most; the owner runs `git push`, and the repo's pre-push gate runs
   on the host as today.
 - **Entry:** D-128.
+- **Amended (#43):** `emu land --push` pushes one confirmed commit to `emu/<task>/<sha12>` of the remote host policy
+  names (D-194, docs/design-pr-landing.md section 6). There is still no `emu push`, and a host agent still cannot push.
 
 ### 9.5 D-054: accepted risky paths
 
@@ -850,6 +856,9 @@ It would not help goal 1 either: the host agent keeps its host tools unless it i
 ### 10.2 No push by emu
 
 No `emu push` and no push by emu (D-045, D-128). A pull-request landing is deferred (#275).
+
+Amended (#43): the push itself is built as `emu land --push`, behind the owner's confirmation, to a branch emu names
+(D-194; docs/design-pr-landing.md section 6). Opening the pull request from emu (`emu land --pr`) stays deferred.
 
 ### 10.3 No landing without the owner's confirmation
 
@@ -1261,6 +1270,8 @@ Each deferred issue states what un-defers it:
 - #274, whether any landing may skip the owner confirmation: when the confirmation has been in use long enough to show
   it is the bottleneck, and the objections have answers.
 - #275, landing as a pull request: when a repo wants CI as a second gate before merge and the risks have mitigations.
+  Reduced by #43 (D-194): `emu land --push` pushes the confirmed commit and prints the compare URL; what remains is
+  opening the pull request from emu (`emu land --pr`, docs/design-pr-landing.md section 7).
 - #276, dependency setup shared read-only: when per-task cold caches or missing dependencies under `--net llm` are
   measured as the cost that matters, and the trust question is settled.
 - #277, reconciling a task branch with new host commits in a session: when parallel tasks conflict often enough, or the

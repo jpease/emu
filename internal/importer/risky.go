@@ -14,6 +14,7 @@ type Acceptance struct {
 	Paths   []string // the repo's accept_risky_paths: relative, slash-separated, no trailing slash
 	Block   []string // the repo's block_paths: relative, slash-separated, no trailing slash; blocked like agent config
 	Context []string // the repo's context paths: a change to one blocks unless All is set
+	CIPaths []string // the repo's ci_paths: CI configuration a landing's ci_config list shows besides .github/workflows and .github/actions
 	// Override, when set, is asked before All lets a blocked branch through, with the command that reviews it; an
 	// error refuses the import. emu import sets it to the terminal check of --accept-risky (sys.Console.Override).
 	Override func(review string) error

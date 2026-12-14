@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
@@ -19,8 +20,8 @@ import (
 var landConfirmer = platformConfirmer
 
 // Land is emu land: one reviewed commit of the repo's own workspace or of one of its tasks, or an ordered series of
-// them, into the checked-out branch after one confirmation by the owner, or with --abort the undoing of a landing
-// that was killed. An interrupted landing is dealt with first (importer.ResumeLand). The git directory's import lock
+// them, into the checked-out branch after one confirmation by the owner; with --push one such commit pushed to the
+// remote the repo's policy names (landPush); or with --abort the undoing of a landing that was killed. An interrupted landing is dealt with first (importer.ResumeLand). The git directory's import lock
 // is held while anything is checked or written, not while the confirmation waits for the owner; everything the
 // confirmation showed is checked again under it, for each commit as it lands.
 func Land(c *config.Config, o importer.LandOptions) (err error) {
@@ -39,7 +40,7 @@ func Land(c *config.Config, o importer.LandOptions) (err error) {
 		// With --json the document is the result: written when something landed or a journal was dealt with, however
 		// the command then ended. A refusal before that leaves stdout empty (D-109).
 		defer func() {
-			if doc.Recovery == nil && len(doc.Landed) == 0 {
+			if doc.Recovery == nil && len(doc.Landed) == 0 && doc.Pushed == nil {
 				return
 			}
 			if werr := sys.WriteJSON(os.Stdout, doc); err == nil {
@@ -51,6 +52,10 @@ func Land(c *config.Config, o importer.LandOptions) (err error) {
 	done, recovery, err := resumeLand(out, c, root, journal, o.Abort)
 	doc.Recovery = recovery
 	if err != nil || done {
+		return err
+	}
+	if o.Push {
+		doc.Pushed, err = landPush(out, c, root, parent, o, journal)
 		return err
 	}
 	plan, err := planLand(c, root, parent, o)
@@ -71,6 +76,60 @@ func Land(c *config.Config, o importer.LandOptions) (err error) {
 	landed.Recovery = doc.Recovery
 	doc = landed
 	return err
+}
+
+// landPush is emu land --push (D-194): the single branch o names, pushed to the remote the repo's policy names after
+// the owner's confirmation, or printed again when emu's record shows its tip pushed and the remote branch still holds
+// it. The quarantine is checked before planning and again under the lock immediately before the push; the lock is
+// held while the push is worked out and from the answer until the push ends, not while the window waits.
+func landPush(out io.Writer, c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions, journal string) (*importer.PushedDoc, error) {
+	ts, err := landTargets(c, root, parent, o)
+	if err != nil {
+		return nil, err
+	}
+	t := ts[0]
+	if err := refuseQuarantinedLand(c, t); err != nil {
+		return nil, err
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return nil, err
+	}
+	k := p.Repo(root.String())
+	pp := importer.PushPolicy{Remote: k.PushRemote, Repo: k.PushRepo, Host: p.GHHost, AllowCI: k.PushAllowCI, File: filepath.Join(c.ConfigDir, policy.PolicyFile)}
+	if err := pp.CheckEnabled(root.String()); err != nil {
+		return nil, err
+	}
+	v := verificationOf(c, p, root.String(), t.Slug)
+	if d, done, err := importer.Republish(out, t, pp, v); err != nil || done {
+		return d, err
+	}
+	plan, err := preparePush(c, root, t, pp, acceptanceOf(p, root.String(), false), v)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := landConfirmer(c).ConfirmLanding(plan.Confirmation)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := workspace.TryLockGitDir(c, root)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Release()
+	d, err := importer.PushTo(out, plan, ok, journal, pp, func(t importer.LandTarget) error { return refuseQuarantinedLand(c, t) },
+		func(j importer.LandJournal) { noteLand(c, j) })
+	return d.Pushed, err
+}
+
+// preparePush works out the push of t under the git directory's lock, so no import moves the refs it reads.
+func preparePush(c *config.Config, root repopkg.Path, t importer.LandTarget, pp importer.PushPolicy, a importer.Acceptance, v importer.Verification) (importer.PushPlan, error) {
+	lock, err := workspace.TryLockGitDir(c, root)
+	if err != nil {
+		return importer.PushPlan{}, err
+	}
+	defer lock.Release()
+	return importer.PreparePush(t, pp, a, v)
 }
 
 // planLand works out the landing o asks for into the work tree at root: its targets, each checked against the
@@ -156,11 +215,18 @@ func refuseQuarantinedLand(c *config.Config, t importer.LandTarget) error {
 }
 
 // noteLand records j's landing as a task action (docs/design-host-tasks.md section 7): the task's, or for the repo's
-// own workspace one with no task name, which emu log shows by its branch.
+// own workspace one with no task name, which emu log shows by its branch. A push is recorded with where it went, and
+// in the workspace's published record, which the branch state published reads.
 func noteLand(c *config.Config, j importer.LandJournal) {
 	t := workspace.Task{Repo: j.Root, Parent: repopkg.Slug{S: j.Parent}, Slug: repopkg.Slug{S: j.Slug}}
 	if n, err := repopkg.ParseTaskName(j.Task); err == nil {
 		t.Name = n
 	}
-	workspace.NoteTaskLand(c, workspace.TaskAction{Root: repopkg.Path{Root: j.Root}, Task: t}, j.ID, j.Branch, j.Commit, j.Mode, j.Method, j.Series)
+	a := workspace.TaskAction{Root: repopkg.Path{Root: j.Root}, Task: t}
+	if j.Mode == workspace.LandPush && j.Publish != nil {
+		workspace.NoteTaskPush(c, a, j.ID, j.Branch, j.Commit, j.Method, j.Publish.Repo, "refs/heads/"+j.Publish.Head)
+		importer.RecordPublished(workspace.PublishedRecordPath(c, t.Slug), j)
+		return
+	}
+	workspace.NoteTaskLand(c, a, j.ID, j.Branch, j.Commit, j.Mode, j.Method, j.Series)
 }

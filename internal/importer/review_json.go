@@ -346,7 +346,7 @@ func TaskReport(repo string, slug repopkg.Slug, task repopkg.TaskName, a Accepta
 	}
 	rec := loadReviewed(v.Reviewed)
 	sc := taskScope(&task)
-	sc.landed = loadLanded(v.Landed)
+	sc.records(v)
 	a.analyses = loadAnalyses(v.Analyses)
 	defer a.analyses.save()
 	return reviewDoc(repo, currentBranch(repo), withStatus(repo, withVerify(heads, v), rec, sc), a, rec, sc)

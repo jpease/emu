@@ -412,7 +412,10 @@ A session has no remote and no credentials. Work leaves it through `emu import` 
 3. Merge it yourself by the full commit, or let `emu land --branch NAME` do it after you confirm. See
    [Landing](#landing) below.
 4. Push from the host, with the host's credentials. Session commits are unsigned; sign on the host if the repo requires
-   it. emu never pushes.
+   it. emu pushes only through `emu land --push`, which pushes one commit you confirmed in the same window to a branch
+   emu names (`emu/<task>/<sha12>`) on the remote your policy names, with hooks off, and prints the URL that opens the
+   pull request ([Pushing a commit for a pull request](reference.md#pushing-a-commit-for-a-pull-request)). The pushed
+   branch runs CI with what your workflows give it, before any merge.
 
 ### Reviewing
 
@@ -547,7 +550,9 @@ subagent's result ([design-host-tasks.md](design-host-tasks.md), [DECISIONS.md](
    stat and every flag list. Confirm needs Touch ID or the owner's password.
 
 Several requests can be landed as one series, with `--task NAME --branch B` repeated, behind one confirmation that
-shows every commit with its own flag lists. The owner pushes with their own `git push`; there is no `emu push`.
+shows every commit with its own flag lists. The owner pushes with their own `git push`; there is no `emu push`. When
+the repo's policy sets `push_remote` and `push_repo`, `task_land_request` also returns `emu land --push`, which pushes the
+confirmed commit to a branch emu names for a pull request instead; the host agent still cannot push.
 
 The verbs, the trust rules and the shapes are in [Delegated tasks](reference.md#delegated-tasks),
 [The task control surface](reference.md#the-task-control-surface-emu-host-serve) and
