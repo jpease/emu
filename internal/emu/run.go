@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -606,13 +607,17 @@ func refuseShellFlags(o *driver.RunOptions) error {
 		"emu run shell -- bash "+o.Extra[0]+" '<command>'")
 }
 
-// resolveRun applies policy to o and checks the include paths (the policy's, then --include) and context paths
-// against the repo: inside it, not build output, and no path both included and context. It checks the policy's
-// home_seed against the host last, so a refused entry stops the run before anything is seeded or copied.
+// resolveRun applies policy to o, refuses a repo whose policy turns docker on (DECISIONS D-360), and checks the include
+// paths (the policy's, then --include) and context paths against the repo: inside it, not build output, and no path
+// both included and context. It checks the policy's home_seed against the host last, so a refused entry stops the run
+// before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
 		return resolvedRun{}, err
+	}
+	if o.Docker {
+		return resolvedRun{}, policy.DockerRefusal("docker", d.Kind(), runtime.GOOS)
 	}
 	if err := refuseShellFlags(o); err != nil {
 		return resolvedRun{}, err

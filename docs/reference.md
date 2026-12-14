@@ -3021,6 +3021,9 @@ verify_allow = ["cdn.example.com"]       # hosts verify also reaches through the
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
 route = "container"                      # container | macos: replaces Apple-repo detection, for a mixed repo; repo only
+docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; refused until emu has its engine VM
+verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); refused likewise
+docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
 allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
@@ -3063,13 +3066,14 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 ### Repo-only keys
 
-These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `verify_timeout`, `verify_allow`, `commit_hook`, `commit_msg_hook`, `route`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo`, `task_tools`, `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths`. Like any key of the table, each must come before the table's `.env` sub-table.
+These keys are allowed only in a `[repo]` table and are an error at the top level: `env`, `include`, `context`, `siblings`, `base`, `build_output`, `accept_risky_paths`, `block_paths`, `issues_repo`, `allow_public_tracker`, `image`, `publish`, `verify`, `verify_report`, `verify_timeout`, `verify_allow`, `commit_hook`, `commit_msg_hook`, `route`, `docker`, `verify_docker`, `docker_mem`, `provider_tools`, `allow_betas`, `mcp`, `mcp_dev`, `mcp_pins`, `credentials`, `credential_paths`, `task_net`, `task_yolo`, `task_tools`, `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths`. Like any key of the table, each must come before the table's `.env` sub-table.
 
 - `env` passes literal, non-secret `NAME = "value"` pairs into that repo's sessions and no other repo's. It exists only as a `[repo."ABS PATH".env]` table, never global. `emu policy show` lists the pairs as `env.NAME`. An entry is refused when:
   - the name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` (any case);
   - the value looks like a token (`sk-…`, GitHub `ghp_`/`github_pat_`, Slack `xox*-`, AWS `AKIA…`, Google `AIza…`, a JWT, or a PEM private key);
   - the name is not a variable name;
-  - the name is one emu sets itself (`EMU_*`, `TERM`, `LANG`, the proxy variables, `CARGO_BUILD_JOBS`, …) or a provider key.
+  - the name is one emu sets itself (`EMU_*`, `TERM`, `LANG`, the proxy variables, `CARGO_BUILD_JOBS`, …) or a provider key;
+  - the name would point a Docker client or a Testcontainers library at an engine: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, or any name starting `TESTCONTAINERS_`, refused as `GIT_CONFIG_*` is (D-361). Other names such as `DOCKER_BUILDKIT` are allowed.
 
   The rule is `policy.SecretLooking`. It guards against mistakes; it is not a scanner. Real secret files (`.env`, `.env.keys`, decryption keys) stay out of sessions: start from a tracked placeholder file (`cp .env.example .env`) and put only the few non-secret overrides in `env`.
 - A name in an `env` table that equals any policy key (`net`, `verify`, `timeout`, `tool`, `route`, `image`, `base`, …, any case) is refused with `NAME is a policy key; it must come before the [..env] table`. TOML puts every line after the `.env` header into that table.
@@ -3095,6 +3099,10 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
   - Pin it to `container` and every command (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`) takes that route, so the repo's workspace never splits across routes.
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
+- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get (D-360; [design-docker-tests.md](design-docker-tests.md), section 7).
+  - Neither switch goes with `route = "macos"`: the macOS VM route has no Docker engine.
+  - **Until emu has its engine VM (D-012), every session and verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on macOS's container route, the engine VM is not built yet, and an engine in Docker Desktop's VM would share its kernel with every other container; on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
+  - `emu policy show` lists a switch that is on as `true (refused until emu has its engine VM)`, and `docker_mem` when set, or its default (`6g (as mem)`) when a switch is on.
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
 - `verify_timeout` (needs `verify`) is the verify command's time limit, from `5m` to `4h` (`90m`, `2h`, or seconds), instead of 30 minutes. It applies to `emu import`'s run, `emu verify` and the session's `emu-verify`, on both routes; see [Verifying imported branches](#verifying-imported-branches). `emu policy show` lists it with the default when unset.

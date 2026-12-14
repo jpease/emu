@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -154,5 +155,38 @@ func TestStageVerify(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(raised, wsscript.VerifyTimeoutFile)); err != nil || string(got) != "7200" {
 		t.Errorf("with verify_timeout 2h: %q, %v", got, err)
+	}
+}
+
+// verify_docker (D-360) keys the run's stored results and, until emu has its engine VM, leaves the run unready on
+// either route with the refusal naming that precondition: emu import and emu verify report the run as not run and run
+// nothing. A repo without it keeps its key.
+func TestImportVerificationDockerRefused(t *testing.T) {
+	load := func(table string) *policy.Policy {
+		cfg := t.TempDir()
+		if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte("[repo.\"/\"]\nverify = \"just test\"\n"+table), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.LoadPolicy(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	slug := repopkg.Slug{S: "r-1"}
+	plain, withDocker := load(""), load("verify_docker = true\n")
+	for _, d := range []driver.Driver{dockerdriver.Driver{Config: c}, vm.New(c)} {
+		v, err := importVerification(c, withDocker, "/", slug, d)
+		want := policy.DockerRefusal("verify_docker", d.Kind(), runtime.GOOS).Error()
+		if err != nil || !v.Docker || v.Unready != want || !strings.Contains(v.Unready, "engine VM") {
+			t.Errorf("%s: unready %q, docker %v, err %v; want %q", d.Kind(), v.Unready, v.Docker, err, want)
+		}
+		if u, err := importVerification(c, plain, "/", slug, d); err != nil || u.Unready != "" || u.Docker {
+			t.Errorf("%s without verify_docker: unready %q, docker %v, err %v", d.Kind(), u.Unready, u.Docker, err)
+		}
+	}
+	if verificationOf(c, withDocker, "/", slug).Key() == verificationOf(c, plain, "/", slug).Key() {
+		t.Error("verify_docker does not change the key, so a result stored without an engine would be reused")
 	}
 }

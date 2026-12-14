@@ -276,6 +276,7 @@ type Verification struct {
 	Report      ReportSpec    // policy verify_report
 	Timeout     time.Duration // policy verify_timeout; 0 is the default (driver.VerifyTimeout)
 	Hosts       []string      // policy verify_allow: what the run reaches through emu's proxy besides the registry proxy
+	Docker      bool          // policy verify_docker: the run asks for a Docker engine (refused until the engine VM, D-360)
 	// Host-checked forms of the above, import and emu verify only (Trunk is the base). Unready, when set, is why they
 	// could not be made: the run does not happen and says so.
 	Include  []repopkg.IncludePath
@@ -289,9 +290,9 @@ type Verification struct {
 const verifyNet = "registry-proxy"
 
 // Key is what identifies a run of v's command: the command, the image and every policy input of the run (include
-// paths, env, siblings, base, shm, time limit), and what its network reaches, so a stored result is reused only while
-// all of them are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key does not
-// run again.
+// paths, env, siblings, base, shm, time limit, Docker), and what its network reaches, so a stored result is reused only
+// while all of them are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key
+// does not run again.
 func (v Verification) Key() string {
 	b, _ := json.Marshal(struct {
 		Command, Image, Base   string
@@ -305,7 +306,10 @@ func (v Verification) Key() string {
 		// runs a timed-out commit again, and a changed host list changes what the run reaches.
 		Timeout time.Duration `json:",omitempty"`
 		Hosts   []string      `json:",omitempty"`
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts})
+		// Docker is verify_docker (D-360), left out when off like Report: a result stored without an engine is never
+		// reused for a run that asks for one.
+		Docker bool `json:",omitempty"`
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
