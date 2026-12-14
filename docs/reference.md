@@ -136,6 +136,7 @@ Every emu command exits with one of these (`emu run` and `emu task` also pass on
 | 2 | A usage error. The usage goes to stderr and nothing runs. |
 | 3 | `emu task ls --wait` only: the wait ran out with every watched task still queued or running. |
 | 4 | `emu task ls --wait` only: none of the selected tasks was queued or running, so there was nothing to wait for. |
+| 5 | `emu rm --archive` only: every workspace was archived and removed, but a bundle needs commits it does not hold. |
 | the tool's status | `emu run` stopped by `--idle-timeout` or `--timeout`. No fixed value. |
 
 Notes on the table:
@@ -147,6 +148,8 @@ Notes on the table:
 - **2:** an unknown command or option, a missing or extra operand, or a value that does not parse.
 - **3 and 4** print the list as 0 does; see **Waiting on tasks from a shell** under
   [Delegated tasks](#delegated-tasks) (D-260).
+- **5:** the notes on stderr name each such bundle; see
+  [Archiving before removal](#archiving-before-removal---archive) (D-320).
 - **The tool's status** is the status of what emu stopped: the docker client's on the container route (the
   container's exit code), ssh's on the macOS VM route.
 
@@ -248,7 +251,8 @@ anything and never reads stdin, so a scheduled or piped run cannot hang.
 
 - `--yes` answers the confirmations of `emu outbox --file`, `emu denied --allow` and `emu schedule add`.
 - `--force` answers the deletions `emu rm`, `emu gc --delete`, `emu clean` and `emu run --fresh`. On `rm` and
-  `run --fresh` it also discards unimported work. On a terminal the deletions ask `[y/N]` first.
+  `run --fresh` it also discards unimported work. `emu rm --archive DIR` implies `--force` once it has saved that
+  work in DIR. On a terminal the deletions ask `[y/N]` first.
 
 Three flags override a security gate:
 
@@ -516,7 +520,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - If the repo's own workspace was seeded from a different repository (a new clone at the path, or history rewritten
     since; see [Workspace identity](#workspace-identity)), a new task is refused, though it would get a workspace of
     its own: that workspace's record blocks every task of the repo. The refusal names `emu rm <slug>` of the old
-    workspace, which removes it and its tasks; start the task again after it.
+    workspace, which removes it and its tasks, and `emu rm --archive DIR <slug>`, which saves their commits as bundles
+    in DIR first; start the task again after it.
 - **Tool and model:** the repo-only policy key `task_tools` lists the tools a task may run and, for each, its allowed
   models. The owner writes it; nothing a session writes reaches it.
   - Form: `[repo."/abs/path".task_tools]` with `claude = ["opus", "sonnet"]` and `codex = ["gpt-5.2"]`, and
@@ -1485,7 +1490,7 @@ A workspace is the clone a repo's sessions work in. emu keeps it between session
 
 ```sh
 emu ls                                # every workspace on both routes
-emu rm [--force] [repo|workspace]     # one repo's workspaces and HOMEs
+emu rm [--force] [--archive DIR] [repo|workspace]  # one repo's workspaces and HOMEs; --archive saves their commits first
 emu gc --older-than 30d               # list what would go; add --delete to remove it
 ```
 
@@ -1633,7 +1638,44 @@ merged automatically.
 A repo's task workspaces, their quarantine marks included, go in the same removal. Before removing anything, `emu rm`
 refuses while one of them is running (`try: emu task cancel NAME REPO`) or holds work `emu import` has not brought back
 (`try: emu import --task NAME REPO`). `--force` does not override that for a task. `emu rm --force WORKSPACE`, naming
-the task's own workspace, discards it.
+the task's own workspace, discards it. When the task's record names another repository than the one now at its path
+(see [Workspace identity](#workspace-identity)), `emu import --task` refuses that work, so the refusal names
+`emu rm --archive '<dir>' <slug>` instead. So does the refusal of the repo's own workspace without `--force`.
+
+#### Archiving before removal (`--archive`)
+
+`emu rm --archive DIR [repo|workspace]` saves the commits of every workspace the removal takes, then removes them as
+`emu rm --force` does (D-320):
+
+- **What is saved.** Each workspace's branches, the repo's own and every task's, on each route, go into
+  `DIR/<workspace>.<route>.bundle` (for example `app-1a2b3c.container.bundle`). That is what `emu import` would take:
+  every branch, plus the export's commits of uncommitted work, linked worktrees, stashes and tags no branch holds. No
+  import check runs and nothing is written into the repo.
+- **Readable anywhere.** On the container route the export is made with no haves, so the bundle holds the whole
+  history and names no prerequisite. On the macOS VM route the bundle is the one the store kept when the session ended
+  (a clone a session left unexported is booted and exported first, as `emu import` does), made against the host's
+  commits then. emu adds those commits from the repo at the recorded path when it still holds them, fetching the
+  bundle (hooks off, fsck on) into a scratch repository that borrows the repo's objects and bundling that. The
+  completed bundle can hold the repo's whole history, so it is cut off at the same limit as an export (below).
+- **Incomplete bundles.** When the repo lacks those commits, or the completed bundle would be over the limit, the
+  store's bundle is kept as it is: `git fetch` reads it only in a clone that holds them (`git bundle verify` lists
+  them). emu prints a note for each such bundle when it writes it, and again after the last line, and then exits 5
+  (see [Exit codes](#exit-codes)). Everything is still archived and removed.
+- **Reading it back.** `git fetch DIR/<name>.bundle 'refs/heads/*:refs/archive/<name>/*'` in any clone. The bundle is
+  the session's work, untrusted: review it as you would an imported branch.
+- **No identity check.** A repo path is not compared with the workspace's recorded repository, so
+  `emu rm --archive DIR PATH` works after a history rewrite or with a new clone at the path.
+- **Tasks.** A task's unimported work does not refuse the removal: it is in the archive. A running or in-use task
+  still refuses it.
+- **All or nothing.** DIR is made when missing. The bundles are written to a directory inside DIR. Only when every
+  export has succeeded are they flushed to disk and given their names in DIR, by hard link (or, on a volume without
+  them, a copy), which never replaces a file; DIR is flushed too, and the removal starts after that. A bundle already
+  in DIR under a workspace's name, or a failed export, refuses the archive. If a name cannot be given, the bundles
+  already placed are taken back. Either way nothing is removed and DIR is left as it was. Each export is capped at
+  half of DIR's free space above 10 GiB, as an import's is.
+- **Quarantine.** A quarantined workspace refuses the archive: the export runs git in it. Discard it with
+  `emu rm --force`, or lift the mark first.
+- A workspace with no clone (a HOME only) has nothing to save, and emu says so.
 
 ### Importing from a workspace
 
@@ -1716,11 +1758,14 @@ collision. The message is:
 
 `emu rm <slug>` still works, and so does `--fresh`, which clones again. `emu task start` is refused too, with its own
 message: the old record blocks every task of the repo, and the step that unblocks it is `emu rm <slug>`, which also
-removes the repo's tasks (D-250). When the host record names another repository
-than the one at the path, `--fresh` also discards that workspace's HOME, as `emu clean --home` does: its logins, tool
-settings and caches belong to the other repository. The question it asks before deleting anything says so. Only once
-the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed
-record and the tool-config manifest. A `--fresh` that is declined or fails changes nothing.
+removes the repo's tasks (D-250). `emu import` cannot bring back the old workspace's or its tasks' commits, so
+`emu rm --archive DIR <slug>` (or the repo's path) saves them as bundles in DIR before removing the workspaces; the
+refusals name it (see [Archiving before removal](#archiving-before-removal---archive), D-320). When the host record
+names another repository than the one at the path, `--fresh` also discards that workspace's HOME, as
+`emu clean --home` does: its logins, tool settings and caches belong to the other repository. The question it asks
+before deleting anything says so. Only once the deletion is done does the record take the new identity and forget the
+HOME's recorded use, the outbox's filed record and the tool-config manifest. A `--fresh` that is declined or fails
+changes nothing.
 
 Only the host's record is compared, so a workspace whose record was lost keeps its HOME under `--fresh`.
 
@@ -1732,7 +1777,7 @@ A workspace with no recorded identity adopts the current repo's on first use, wi
 ### Moved repos and leftover volumes
 
 A moved repo gets a new slug, so a new workspace. The old one shows as `unknown (repo moved or deleted)`. To keep its
-work, move the repo back, run `emu import`, then `emu rm`.
+work, move the repo back, run `emu import`, then `emu rm`; or save it as bundles with `emu rm --archive DIR <slug>`.
 
 A workspace whose session left its clone unexported shows as `unknown (a session left its clone unexported; emu import recovers it)`.
 
@@ -1846,7 +1891,8 @@ Nothing is deleted. `emu quarantine` then prints:
 `--no-input`: a host agent may quarantine, never lift.
 
 `emu rm --force REPO` discards the workspaces, the task workspaces and every mark. It refuses while a task runs or
-holds unimported work. `emu rm --force WORKSPACE` discards one task workspace.
+holds unimported work. `emu rm --force WORKSPACE` discards one task workspace. `emu rm --archive` refuses a
+quarantined workspace, since its export runs git in it.
 
 ## Build output and caches
 

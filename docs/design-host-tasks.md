@@ -224,7 +224,9 @@ The layout (D-134):
 - **Another repository.** When the repo's own workspace record names other root commits than the repo at the path (a
   new clone, or history rewritten since it was seeded), no new task opens; a used name still returns its task. The
   refusal says that record blocks every task of the repo and names `emu rm <repo slug>`, which removes that
-  workspace and its tasks (D-250).
+  workspace and its tasks (D-250), and `emu rm --archive DIR <repo slug>`, which first saves their branches as bundles
+  in DIR, since `emu import` refuses them (D-320). `emu rm` without `--archive` refuses a task of the old repository
+  holding unimported work, and its refusal names `--archive`.
 - **Cleanup.** "Landed or clean" means the host holds the workspace's work: nothing is left that `emu import` has not
   brought back. Cleanup removes such a task's clone, HOME and records, the task record included. It keeps a task that
   is in use, quarantined, holding unimported work, or whose work cannot be measured. Only the owner's `--force`

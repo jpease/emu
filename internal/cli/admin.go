@@ -159,11 +159,19 @@ whatever the base did. The base is the merge base with the host's HEAD for --bra
 	deniedUsage  = deniedAllowText
 	allowedUsage = "usage: emu allowed [--json] [N]\n\nShow the last N (default 40) allowed proxy requests: time, client address, the session that had the address\n(from the session record; - when unknown), result, url.\n\n  --json  print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method, url,\n          untrusted (always true), session (\"\" when unknown)\n"
 	lsUsage      = "usage: emu ls [--json]\n\nList workspaces on both routes: size, last use, work emu import has not brought back, source repo; then the running\ncontainers and macOS VM sessions.\n\n  --json  print one JSON object instead of text: workspaces [{route, workspace, size_bytes, last_used, unimported {commits, dirty, unknown}, repo,\n          allowed_actions [{action, command}]}], images [{workspace, image, state}], other_volumes, containers [{name, status}],\n          sessions [{route, workspace, name}], complete, notes; size_bytes and last_used are null when unknown; the lists are [] when empty;\n          allowed_actions are the next valid commands (import, review, verify, land), never an override\n"
-	rmUsage      = `usage: emu rm [--force] [repo|workspace]
+	rmUsage      = `usage: emu rm [--force] [--archive DIR] [repo|workspace]
 
 Delete a repo's workspaces and HOMEs (logins, caches) on both routes, after asking. Refused while a session is live,
 and while they hold unimported work unless --force, which also skips the question. Without a terminal, or with
---no-input, it refuses unless --force is given.
+--no-input, it refuses unless --force is given. The repo's task workspaces go too; a task's unimported work refuses
+the removal even with --force.
+
+  --archive DIR  first write each workspace's branches, the repo's own and its tasks', as a git bundle into DIR
+                 (made when missing), <workspace>.<route>.bundle, imported nowhere; then delete them as --force
+                 does, tasks with unimported work included. A repo path is not checked against the workspace's
+                 recorded repository, so it also takes the workspaces of a repo whose history was rewritten.
+                 Exit status 5: all was archived and removed, but a bundle (named in a note) needs commits it
+                 does not hold, so git fetch reads it only in a clone that holds them.
 `
 	logUsage = `usage: emu log [--json] [repo]
 

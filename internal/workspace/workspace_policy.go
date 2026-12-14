@@ -218,16 +218,26 @@ func ParseGC(args []string) (GCOptions, error) {
 type RmOptions struct {
 	Target string // repo path or workspace name
 	Force  bool
+	// Archive is the host directory emu rm --archive writes each workspace's branches into as a bundle before it
+	// removes them; "" without --archive. It sets Force: the workspaces then go as with --force (D-320).
+	Archive string
 }
 
-// ParseRm parses [--force] [repo|workspace], flags in any position.
+// ParseRm parses [--force] [--archive DIR] [repo|workspace], flags in any position.
 func ParseRm(args []string) (RmOptions, error) {
 	o := RmOptions{Target: "."}
 	var pos []string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch {
 		case a == "--force":
 			o.Force = true
+		case a == "--archive":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return RmOptions{}, sys.UsageError{Msg: "--archive needs a value"}
+			}
+			i++
+			o.Archive, o.Force = args[i], true
 		case sys.IsHelp(a):
 			return RmOptions{}, sys.UsageError{Help: true}
 		case strings.HasPrefix(a, "-"):
