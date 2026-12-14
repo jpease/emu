@@ -1,10 +1,16 @@
-# Design: land a reviewed task branch as a pull request (#43)
+# Design: land a reviewed task branch for review on the remote (#43)
 
-This document proposes how a reviewed branch, from a task or from the repo's own workspace, can leave the host as a
-pull request, so that CI runs on it before the owner merges. It is part of #38. docs/design-host-tasks.md section
-10.2 and section 14 record the same feature as deferred (#275 there).
+This document proposes how a reviewed branch, from a task or from the repo's own workspace, leaves the host for review
+on the owner's remote, so that CI runs on it before the owner merges. It is part of #38. docs/design-host-tasks.md
+section 10.2 and section 14 record the same feature as deferred (#275 there).
 
-Status: proposal. Nothing here is built, and no DECISIONS.md entry is added. The owner decides section 7 first.
+Status: proposal, revised after the owner's decision on #43. The first cut is "confirm, then push only" (section 6):
+after the emu-confirm window, emu pushes the confirmed commit to an emu-named branch and prints the URL where the owner
+opens the pull request. Creating the pull request from emu (`emu land --pr`) is the long-term step built on it
+(section 7). Nothing here is built, and no DECISIONS.md entry is added; section 8 lists what the owner still decides.
+
+The owner's decision and the design review's summary are the last two comments on #43. They were not staged in this
+session; this revision follows the owner's summary of them.
 
 Evidence used, all read on 2026-12-14:
 
@@ -13,17 +19,27 @@ Evidence used, all read on 2026-12-14:
 - docs/concepts.md ("From session to push", "GitHub access", "Host agents") and docs/design-host-tasks.md (sections
   2, 3, 4.5, 5.6, 6.1, 9.4, 10.2, 11.1, 12.3 and 14);
 - docs/reference.md ("Landing a commit");
-- the code: `internal/emu/land.go` (`Land`, `planLand`, `landConfirmer`), `internal/importer/land.go`
-  (`ParseLand`, `Confirmation`, `ConfirmationFormat`, `PrepareLand`, `landHead`, `checkHostTree`),
-  `internal/importer/state.go` (`StateLanded`, `StatePushed`), `internal/taskctl/tools.go` (`landRequest`,
-  `landDoc`), `internal/ghctx/gh.go` (`Runner`, `HostGH`, `ghEnv`), `internal/ghctx/scopes.go` (`WideScopes`),
-  `internal/emu/ghcontext.go`, `internal/importer/importer.go` (the path rules), `internal/policy/policy.go`,
-  `internal/workspace/taskrecord.go` (`NoteTaskLand`, `LandMerge`, `LandApply`) and
-  `vm/Sources/EmuConfirmCore/Confirmation.swift` (`documentFormat`, `Request`, the window's `reason`).
+- the code: `internal/emu/land.go` (`Land`, `planLand`, `landConfirmer`, `refuseQuarantinedLand`),
+  `internal/importer/land.go` (`ParseLand`, `Confirmation`, `ConfirmLanding.Reviewed`, `ConfirmationFormat`,
+  `PrepareLand`, `landHead`, `checkHostTree`), `internal/importer/state.go` (`StateLanded`, `StatePushed`),
+  `internal/taskctl/tools.go` (`landRequest`, `landDoc`), `internal/ghctx/gh.go` (`HostGH`, `ghEnv`, `ParseHost`),
+  `internal/ghctx/repo.go` (`ParseRepo`), `internal/ghctx/scopes.go` (`WideScopes`), `internal/importer/importer.go`
+  (the path rules), `internal/workspace/taskrecord.go` (`NoteTaskLand`, `LandMerge`, `LandApply`) and
+  `vm/Sources/EmuConfirmCore/Confirmation.swift` (`documentFormat`, `Request`, `landingSummary`, the window's
+  `reason`).
 
-One thing was run: git 2.47.3 in a scratch directory, against a local bare repository, to check the git behaviour
-section 6.3 relies on (hooks off, no force, a repeated push, `insteadOf`). Statements about GitHub's own behaviour
-were not checked in this session and are marked [INFERENCE]; section 9 lists them for the owner's live check.
+Run in this session, with git 2.47.3 in scratch directories and no network (section 6.7 gives the results):
+
+- a push with `core.hooksPath=/dev/null` past a failing `pre-push` hook; a push without force onto an existing name;
+  the same push repeated;
+- `git remote get-url` and `get-url --push` under `insteadOf`, `pushInsteadOf`, one and two `pushurl`s;
+- the owner-commit check of section 6.4 (`git rev-list ... --exclude='refs/agent/*' --all`);
+- a push, fetch and `ls-remote` to a GitHub-shaped ssh URL served from a local bare repository through
+  `GIT_SSH_COMMAND`, the test transport of section 9.2.
+
+Statements about GitHub's behaviour were not checked in this session; they follow the design review and GitHub's
+documentation as the review summarised it, and are marked [INFERENCE]. Section 10 lists them for the owner's live
+check.
 
 ## 1. Problem and goal
 
@@ -35,44 +51,44 @@ never pushes (D-045, D-128, rule R7). So:
 
 - there is no worker → branch → pull request → CI → owner merges path;
 - CI first runs on a task's work after the owner has merged it locally and pushed the result;
-- a host agent under the lock-down profile (D-147, D-153) cannot end the flow in a pull request at all: it has no
-  shell, and emu offers nothing.
+- a host agent under the lock-down profile (D-147, D-153) cannot end the flow on the remote at all: it has no shell,
+  and emu offers nothing.
 
-### 1.2 Goal
+### 1.2 Goal of the first cut
 
-1. After the same confirmation the local landing needs, a pull request exists on the owner's remote, carrying the
-   reviewed commits and nothing else, with a body that shows the flag lists and the verify result.
-2. Without the confirmation nothing is pushed and nothing is created on GitHub.
-3. The push and the pull request use the owner's own git and `gh` credentials, on the host. No session credential
-   or token is used, and none enters a session.
-4. Nothing a session writes chooses the remote, the repository, the pushed branch name, the base or the pull
-   request's title (rule R2).
-5. The flow adds no host-tree write: the work reaches the host tree only when the owner merges and pulls.
+1. After the same kind of confirmation a local landing needs, the confirmed commit is on the owner's remote under a
+   branch emu names, `emu/<task>/<sha12>`, and emu prints the URL that opens a pull request for it.
+2. Without the confirmation nothing is pushed.
+3. The push uses the owner's own git credentials, on the host. No session credential or token is used, none enters a
+   session, and emu's use of `gh` and its token does not change.
+4. The push adds to the remote only commits the session made: none the owner holds that the remote base lacks.
+5. Nothing a session writes chooses the remote, the URL, the pushed branch name or the base (rule R2).
+6. The host tree is not written: the work reaches it only when the owner merges and pulls.
 
-Not a goal: emu merging a pull request, reading CI results, or pushing to any branch the owner works on.
+### 1.3 Long-term goal
+
+`emu land --pr` (section 7): the same confirmation also opens the pull request with the host's `gh`, with a body
+showing the flag lists and the verify result, and a series of landings may become pull requests behind one window.
+
+Not a goal at any stage: emu merging a pull request, reading CI results, or pushing to a branch the owner works on.
 
 ## 2. Current behaviour, with evidence
 
 | Step | What happens today | Evidence |
 | --- | --- | --- |
 | Import | Branches land under `refs/agent/<slug>/*`; nothing is checked out or merged. | D-030, D-125 |
-| Review | `emu review --branch` at a terminal records the reviewed tip. A task's `task_review` does not. | D-081, D-146 |
+| Review | `emu review --branch` at a terminal records the reviewed tip. `task_review` does not. | D-081, D-146 |
 | Land request | `task_land_request` checks the branch is imported and not landed, records the request and returns `emu land --task NAME --branch B REPO` as `owner_step`. It lands nothing. | `taskctl.(*Server).landRequest`, `landDoc`, D-146 |
 | Confirmation | `emu land` builds an `emu-land-confirm/2` document and runs emu-confirm beside emu; nothing selects another confirmer or skips it. Confirm needs LocalAuthentication. | `emu.Land`, `landConfirmer`, `importer.ConfirmationFormat`, D-149 |
-| Landing | Merge with `core.hooksPath=/dev/null`, or `read-tree` for `--apply`, under the git directory's import lock, journaled. A clean tree is required. | `importer.PrepareLand`, `checkHostTree`, D-150 |
+| "Diff read" | The document's `reviewed` says whether `emu review --branch` showed the commit at a terminal. When false, the window's summary says the diff has NOT been shown, inside the per-landing summary. Not reviewing does not refuse. | `ConfirmLanding.Reviewed`, `landingSummary`, D-149 |
+| Quarantine | A quarantined repo or task workspace refuses a landing, before planning and again under the lock. | `refuseQuarantinedLand`, D-104, D-150 |
+| Landing | Merge with `core.hooksPath=/dev/null`, or `read-tree` for `--apply`, under the git directory's import lock, journaled. A clean tree is required. | `importer.PrepareLand`, `checkHostTree`, D-134, D-150 |
+| Rerun | A rerun records a landing that completed, and undoes one that had not, then lands again only behind a new confirmation. | D-150 |
 | Series | One window covers an ordered list; each commit lands with every single-landing check. | D-157 |
 | Push | The owner's `git push`. The repo's pre-push hook runs on the host, on the landed commit. | D-045, D-128, design-host-tasks 9.4 |
 | Branch state | `landed` when the checked-out branch holds the tip; `pushed` when its upstream does (ancestor, or merging would change nothing). | `importer.StateLanded`, `StatePushed`, D-158 |
-| GitHub from the host | emu already runs the host's `gh` for issue context and the outbox: always `-R <repo>`, in emu's temp directory, with `GH_REPO`, `GH_HOST` and the like dropped and the host pinned. Pull request operations stay host-only. | `ghctx.HostGH`, `ghEnv`, D-055, D-176 |
-| Token scope | emu warns when the host's `gh` token carries `repo` or `workflow`, and asks for a token limited to Issues. | `ghctx.WideScopes`, `internal/emu/ghcontext.go` |
-
-Two facts shape the design:
-
-- The confirmation window shows the commit, the commits it brings, the diff stat and every list of the import report,
-  with the session's text escaped under an untrusted heading (`Confirmation.Untrusted`, D-149). It does not show the
-  handoff note, which is per workspace and may be an earlier session's (D-141).
-- The authentication prompt's reason is written by emu-confirm from checked values only: `land commit <sha12>
-  (<mode>)` (`Confirmation.swift`, `reason`). The mode is one of `merge` and `apply`.
+| GitHub from the host | emu runs the host's `gh` for issue context and the outbox only: always `-R <repo>`, in emu's temp directory, host pinned. Pull request operations stay host-only. | `ghctx.HostGH`, `ghEnv`, D-055, D-176 |
+| Token scope | emu warns when the host's `gh` token carries `repo` or `workflow`, and asks for a token limited to Issues. | `ghctx.WideScopes` |
 
 ## 3. Threat model
 
@@ -80,8 +96,9 @@ Two facts shape the design:
 
 As in design-host-tasks section 2.2:
 
-- **The session** is assumed compromised. It controls the commits (content, messages, author fields, file names), the
-  branch name, the handoff note, verify output and its test report, outbox drafts, and anything else it writes (R1).
+- **The session** is assumed compromised. It controls the commits (content, messages, author and committer names and
+  emails, file names), the branch name, the handoff note, verify output and its test report, and anything else it
+  writes (R1).
 - **The host agent** is honest but acts on session text it reads. Under the profile it has the seven task tools and
   nothing else; unconfined it has the owner's shell and credentials (design-host-tasks 1.2).
 - **The owner** answers emu-confirm and runs `emu land`.
@@ -89,401 +106,533 @@ As in design-host-tasks section 2.2:
 
 New for this feature:
 
-- **CI on the remote** runs whatever workflow files the pushed commit holds, with whatever the remote gives a run of
-  that kind: secrets, a token for the repository, cloud identity [INFERENCE].
-- **The remote's readers**: every person and bot that can see the repository sees the pushed branch and the pull
-  request's title and body.
+- **CI on the remote** runs workflows for the pushed branch, with what the remote gives a run of that kind.
+- **The remote's readers**: every person and bot that can see the repository sees the pushed branch and its commits.
 
 ### 3.2 What crosses to the host, and on to the remote
 
-| Item | Who writes it | Today | Under a pull-request landing |
+| Item | Who writes it | Today | First cut (push only) |
 | --- | --- | --- | --- |
 | Commits under `refs/agent/` | session | host repo only | pushed to the remote, before any merge |
-| Branch name | session | ref name under `refs/agent/<slug>/`, shown escaped | never used as the remote branch name or in the title; shown fenced in the body |
-| Handoff note | session | shown by `emu task result` and `emu run`, never acted on (D-141) | in the pull request body, if the owner chooses (decision 7.5) |
-| Flag lists, verify result | emu, over session-chosen paths and output | window and `emu review` | in the body, in emu's words with the paths fenced |
-| Remote, repository, base | owner policy and host `.git/config` | not used | chooses where the push goes |
-| Credentials | owner | used by the owner's `git push` | used by emu's push and `gh`, on the host |
+| Commit messages, author and committer fields | session | shown escaped in the window and `emu review` | on the remote; in CI event data |
+| Branch name | session | ref name under `refs/agent/<slug>/`, shown escaped | never used on the remote, in an argument or in the printed URL |
+| Handoff note | session | shown, never acted on (D-141) | not used |
+| Remote, URL, repository, base | owner policy and host `.git/config` | not used | choose where the push goes |
+| Credentials | owner | used by the owner's `git push` | used by emu's push, on the host |
 
-### 3.3 What a malicious branch or session text could do
+### 3.3 What a pushed branch gets on the remote
 
-The attacks below assume the session wrote the branch to cause harm, and that the host agent may have been steered by
-it. Each row gives the effect under option 1 (emu pushes after confirmation), option 2 (emu returns a command) and
-option 3 (emu confirms, the owner pushes), defined in section 4.
+These hold for a branch pushed to the repository itself, whoever pushes it [INFERENCE: GitHub's behaviour as the
+design review summarised it; not checked here].
 
-| # | Attack | Option 1 | Option 2 | Option 3 |
-| --- | --- | --- | --- | --- |
-| A1 | A branch name built to read as an option or a refspec (`-f`, `+main`, `x:refs/heads/main`) | No effect: the pushed ref is emu's own name, the source is a checked object name | Same, if the command holds only emu's values | Same as option 1 |
-| A2 | Commits that change CI workflow files, so the push runs them with the repository's secrets, or with a write token that can move the pull request's branch or another branch | The push runs them before any merge. Today they run only after the owner merges and pushes | Same as today: the owner's push | Same as today |
-| A3 | The tip's history carries the owner's own unpushed commits, so the push publishes them | Possible unless emu refuses it (section 6.4) | The owner's command pushes them | Possible unless refused |
-| A4 | Body text acted on by GitHub or bots: closing keywords (`Fixes #12`), mentions, links, hidden HTML comments, bidi text, commands a bot reads | Possible unless emu fences the text (section 6.6) | Same, through the body file emu writes | Same |
-| A5 | Body text interpolated into a workflow's shell by the repository's own CI (`github.event.pull_request.body`) | Possible whatever the rendering; only leaving the note out prevents it (decision 7.5) | Same | Same |
-| A6 | Host data the session was sent (a start prompt, `send` text, R10) copied into the note, then published in the body | gitleaks scan of the body, and the window shows the body in full (section 6.6) | Not scanned unless emu writes the file | As option 1 |
-| A7 | The branch moves on the remote after the confirmation (another push, or a workflow with a write token), so the owner merges commits nobody reviewed | Possible; emu prints the merge command pinned to the confirmed head (section 6.8) | Same | Same |
-| A8 | Text that pushes the owner to confirm quickly ("CI will catch it") | The window is the same gate as today; CI is a second gate, never the first | No window; only the owner's own review | The window |
-| A9 | The host agent alters the command it shows the owner (another commit, another remote) | Not reachable: `emu land --pr` takes no remote, repo or commit | Reachable: the push is a raw `git push` the owner pastes | `emu land --pr` is fixed; the push command it prints comes from emu, on the owner's terminal |
-| A10 | Pre-push hooks that call scripts the branch changed | emu pushes with hooks off, so they do not run | The owner's push runs them, on agent-written code | Same as option 2 |
-| A11 | Repeated requests, so confirmations become a reflex | As today (D-157's reason); each window names the remote it publishes to | n/a | As option 1 |
+1. **Every step that runs branch code gets what its job has.** A workflow that checks out the branch and runs its
+   tests, build scripts, package install scripts or any repo script hands that code the job's environment: the
+   secrets the job passes to the step, the job's `GITHUB_TOKEN` (which `actions/checkout` also leaves in the
+   checkout's git configuration unless told not to), and any cloud identity the job can request. The branch need not
+   touch a workflow file: a changed test or `Makefile` is enough. Refusing workflow edits (section 6.5) narrows what
+   the branch can name, not what existing workflows hand it.
+2. **`on: push` workflows fire on the push itself, before any pull request exists**, and the workflow definitions come
+   from the pushed commit. A branch that edits a workflow can name any repository or organisation secret available to
+   the repository, request wider token permissions, or remove a `branches-ignore` filter the owner set. Without a
+   workflow edit, the definitions are the ones of the commit the session started from, which the owner wrote.
+3. **`pull_request_target` workflows run with secrets and a write token even for a pull request from a fork**,
+   because they run the base branch's workflow. One that checks out or runs the head's code gives it those
+   secrets. Pushing to a fork instead of the repository therefore does not close (1) for a repository with such a
+   workflow.
+4. **Session-controlled commit text reaches workflows.** Commit messages and author and committer names and emails
+   are in the event data (`github.event.head_commit`, `github.event.commits`). A workflow that interpolates them into
+   a `run:` script executes session text as shell. Closing keywords in a commit message (`Fixes #12`) close the issue
+   when the commit reaches the default branch, by a pull request merge or a push. A session-chosen author email can
+   attribute the commit to another account.
+5. **A job token with write access can move branches**, including `emu/<task>/<sha12>` after the owner confirmed it,
+   so the pull request can come to hold commits nobody reviewed (attack A7 below), or push elsewhere when the
+   repository does not protect its branches.
 
-A2 is the largest new exposure. Today an agent-written workflow file also runs in CI, but only after the owner has
-merged the branch locally and chosen to push. A pull-request landing runs it earlier, and invites a lighter review
-because CI follows. Section 6.5 and decision 7.3 address it.
+Most of these happen today too, once the owner has merged a task's work locally and pushed it. What the first cut
+changes: they happen before any merge, on code the owner may have read only as a diff stat, and the owner's local
+pre-push gate does not run first (section 6.7). The owner's GitHub configuration decides how much a pushed branch gets;
+emu cannot see it. Section 3.5 gives the owner's guidance.
 
-### 3.4 Out of scope
+### 3.4 Attacks under each option
+
+The options are defined in section 4: (1) confirm, then push only; (2) `emu land --pr`; (3) emu returns a command;
+(4) emu confirms, the owner pushes.
+
+| # | Attack | (1) push only | (2) `--pr` | (3) command | (4) confirm, owner pushes |
+| --- | --- | --- | --- | --- | --- |
+| A1 | A branch name built to read as an option or a refspec (`-f`, `+main`, `x:refs/heads/main`) | No effect: the pushed ref is emu's own name, the source a checked object name | As (1) | As (1), if the command holds only emu's values | As (1) |
+| A2 | Branch code run by CI with the job's secrets and token (3.3 items 1 to 3) | At push, before any merge | As (1) | At the owner's push, before any merge | As (3) |
+| A2w | A workflow edit naming secrets or widening permissions (3.3 item 2) | Refused unless policy allows (6.5) | As (1) | The owner's push runs it | As (3) |
+| A3 | The tip's history carries the owner's own unpushed commits, so the push publishes them | Refused after a fresh fetch (6.4) | As (1) | The owner's command pushes them | Shown in the window; the owner's push publishes them |
+| A4 | Commit text interpolated into a workflow's shell, or closing an issue on merge (3.3 item 4) | Reaches CI at push; the window shows the full commits | As (1) | As (1) | As (1) |
+| A5 | Pull request body text acted on by GitHub, bots or workflows | No body: not applicable | Body text is session text unless left out (section 7.2) | Through the body file, if any | Through the body file, if any |
+| A6 | Host data the session was sent (a start prompt, `send` text, R10), published | Only in commits, as today; gitleaks scans them at import (D-056) | Also the body, scanned (7.2) | As (2), unscanned | As (2) |
+| A7 | The branch moves on the remote after the confirmation | The window pinned the commit; emu prints the commit to compare before merging (6.10) | emu checks the head at creation; merge pinned with `--match-head-commit` | Unchecked | Unchecked |
+| A8 | Text that pushes the owner to confirm quickly ("CI will catch it") | The window is the gate, and says when the diff was not read (6.6) | As (1) | No window | As (1) for the window |
+| A9 | The host agent alters the command it shows the owner (another commit, another remote) | Not reachable: `emu land --push` takes no remote, URL or commit | As (1) | Reachable: a raw `git push` the owner pastes | The push command is emu's output on the owner's terminal |
+| A10 | Pre-push hooks calling scripts the branch changed | Hooks off: they do not run | As (1) | The owner's push runs them on agent-written code | As (3) |
+| A11 | A remote whose URL, after `insteadOf` or `pushInsteadOf`, is not the repository policy names | Refused on the effective URL (6.3) | As (1) | The owner's git decides | As (3) |
+| A12 | Repeated requests, so confirmations become a reflex | As today (D-157's reason); each window names the remote | As (1) | n/a | As (1) |
+
+A2 is the largest exposure, and emu can only narrow it: the owner's GitHub settings decide it.
+
+### 3.5 Guidance for the owner's GitHub settings
+
+The reference gains this list, as advice emu cannot check [INFERENCE: GitHub's settings as the review summarised
+them]:
+
+- Keep deployment and cloud secrets out of repository- and organisation-level secrets. Put them in environments with
+  required reviewers and deployment branch rules that exclude `emu/**`, so no job on an `emu/` branch gets them
+  without the owner's approval in GitHub.
+- Give `emu/**` branches no secrets: `branches-ignore: ['emu/**']` on `on: push` workflows that use any. This holds
+  only while the branch cannot edit workflows, which is decision 8.2.3.
+- Make the default workflow token read-only, set `permissions:` per workflow, and use `persist-credentials: false`
+  with `actions/checkout`.
+- Never interpolate event text (commit messages, author names, branch names, pull request titles and bodies) into
+  `run:`; pass it through `env:`.
+- Do not use `pull_request_target` to check out or run a head's code.
+- A ruleset on `emu/**` that lets only the owner create and update those branches, and that blocks workflow tokens
+  from pushing to them; delete head branches automatically after merge.
+
+### 3.6 Out of scope
 
 As in design-host-tasks 2.2: a host agent hostile from the start, and any other process running as the owner. Such a
 process can rewrite `.git/config` (and so where a remote points), the policy file, or emu itself. The repository's
-own CI configuration on the base branch (for example a workflow that checks out a pull request's head with secrets)
-is the owner's, and emu cannot see or fix it.
+CI configuration on its own branches and its GitHub settings are the owner's.
 
 ## 4. Options
 
-### 4.1 Option 1: `emu land --pr` pushes and opens the pull request after the confirmation
+### 4.1 Option 1: confirm, then push only (`emu land --push`) — the owner's first cut
 
 **End to end.**
 
-1. The host agent calls `task_land_request`. When the repo's policy enables pull-request landing (section 6.1), the
-   result carries a second owner step: `emu land --pr --task NAME --branch B REPO`.
-2. The owner runs it. emu fetches the base branch from the policy's remote, works out what the push would add to the
-   remote, refuses the cases of sections 6.4 and 6.5, renders the body, scans it, and builds an
-   `emu-land-confirm/3` document with a `publish` block.
-3. emu-confirm shows, in its own words: "Push commit X to `<remote>` as branch `emu/...` and open a pull request on
-   `<owner/name>` into `<base>`". It shows every commit the push adds, the diff stat against the remote base, every
-   flag list, and the body exactly as it will be posted. The authentication reason names the commit and the
-   repository.
-4. Under the import lock emu checks again that the tip and the remote base are what the window showed, journals the
-   step, and pushes the commit by object name with hooks off and no force.
-5. It runs the host's `gh pr create -R <owner/name> --head emu/... --base <base> --body-file -`, checks that the pull
-   request's head is the confirmed commit, records the URL, and prints the pinned merge command for the owner.
-6. CI runs. The owner reads the pull request and merges on GitHub. After the owner's next `git fetch`, the branch
-   state reads `pushed` through the existing check (D-158).
+1. The host agent calls `task_land_request`. When the repo's policy enables pushing (section 6.1), the result carries
+   a second owner step: `emu land --push --task NAME --branch B REPO`.
+2. The owner runs it. emu checks the quarantine, fetches the base from the policy's remote, checks the effective
+   fetch and push URLs, works out what the push would add to the remote, refuses the cases of sections 6.4 and 6.5,
+   and builds an `emu-land-confirm/3` document with target `push`.
+3. emu-confirm shows, in its own words, "Push commit X to `<owner/name>` as branch `emu/...`", the effective push URL,
+   whether the diff was read, every commit the push adds, the diff stat against the remote base and every flag list.
+4. Under the import lock emu checks the quarantine and the tip again, fetches again, checks the commits the push adds
+   are exactly the ones shown, journals, and pushes the commit by object name with hooks off and no force.
+5. It records the push and prints the compare URL that opens a pull request, and the commit the owner should see as
+   the pull request's head.
+6. CI runs on the push if the repository's workflows say so. The owner opens the pull request, reads it, and merges
+   on GitHub. After the owner's next `git fetch`, the branch state reads `pushed` through the existing check (D-158).
 
-**Security.** Gives the push the same gate as a local landing (R6), with emu choosing every name and value that
-reaches git and `gh`. The push runs with hooks off, so no agent-written hook script runs on the host. It needs a
-recorded amendment of D-045 and D-128: emu pushes, though only to an emu-named branch of an owner-named remote, and
-only from `emu land`. The host tree is not touched, so an accepted `AGENTS.md` is not in the host tree until the owner
-merges and pulls (compare D-125's consequence).
+**Security.** The push has the same gate as a local landing (R6), and emu chooses every name and value that reaches
+git. No agent-written hook runs on the host. No `gh` call and no token change. It needs an amendment of D-045 and
+D-128 (section 8.4).
 
-**Cost.** Section 8: about 1,900 lines of code and 800 of tests, across Go and Swift, roughly 6 to 8 working days.
+**Cost.** About 1,000 lines of code and 700 of tests, Go and Swift; 4 to 5 working days (section 9.4).
 
-**Rules out later.** Nothing that options 2 and 3 allow; a repo that never enables it keeps today's flow.
+**Rules out later.** Nothing: option 2 adds to it.
 
-### 4.2 Option 2: `task_land_request` returns a push and `gh pr create` command; emu pushes nothing
+### 4.2 Option 2: `emu land --pr` — the long-term step
 
-**End to end.** `task_land_request` returns, besides `emu land ...`, two commands with emu's values only: `git push
-<remote> <commit>:refs/heads/emu/<task>/<sha12>` and `gh pr create -R <owner/name> --base <base> --head <that branch>
---title <emu's title> --body-file <path>`, with the body written by emu under `$EMU_STATE`. The owner runs them.
+As option 1, then the host's `gh` opens the pull request with emu's title and a body carrying the flag lists and the
+verify result, checks its head, and records it; a series may land as one pull request per landing. Section 7.
 
-**Security.** D-045 and D-128 stand unchanged. But there is no emu-controlled confirmation in front of the push: the
-owner's review is whatever the owner does before pasting. The command reaches the owner through the host agent,
-which can alter it (A9). The owner's push runs the pre-push hook on agent-written code (A10), as today.
+**Cost on top of option 1.** About 900 lines of code and 500 of tests; 3 to 4 working days. It changes the `gh` token
+emu asks for.
 
-**Cost.** Small: about 400 lines (taskctl, a body renderer shared with option 1, docs). No Swift change.
+### 4.3 Option 3: `task_land_request` returns a push and `gh pr create` command; emu pushes nothing
 
-**Rules out later.** Nothing, but it does not meet the acceptance as written ("without the confirmation nothing is
-pushed" holds only in the sense that nothing is pushed until the owner pushes).
+D-045 and D-128 stand unchanged. No emu-controlled confirmation binds the push, the host agent relays (and can alter)
+the command (A9), and the owner's push runs the pre-push hook on agent-written code (A10). About 400 lines. Not
+chosen.
 
-### 4.3 Option 3: `emu land --pr` confirms, then hands the push to the owner
+### 4.4 Option 4: emu confirms, then hands the push to the owner
 
-**End to end.** As option 1 up to the confirmation. Then emu creates a local ref `refs/emu-pr/<slug>/<sha12>` at the
-confirmed commit, writes the body file, records the request, and prints the two commands of option 2 pointing at
-them. The owner runs them at a terminal.
+D-045 and D-128 stand literally, but nothing ties the owner's later `git push` to the confirmation, the pre-push hook
+runs on agent-written code, and two manual commands remain per task. About 1,400 lines. Not chosen.
 
-**Security.** D-045 and D-128 stand literally. The confirmation exists, but nothing ties the owner's later `git push`
-to it: the owner may push anything. The pre-push hook runs on agent-written code (A10). It does not end the delegated
-flow for a host agent under the profile: the owner must still run two commands per task.
+### 4.5 Comparison
 
-**Cost.** About 2,000 lines with tests: most of option 1's planning and Swift work, without the push, the `gh` step
-and their journal steps.
+| | (1) push only | (2) `--pr` | (3) command | (4) confirm, owner pushes |
+| --- | --- | --- | --- | --- |
+| emu-controlled confirmation binds what is published | yes | yes | no | no |
+| Owner steps per task after the request | `emu land --push`, then open the pull request from the URL | `emu land --pr` | two commands | `emu land` and two commands |
+| Agent-written hook scripts run on the host at push | no | no | yes (as today) | yes (as today) |
+| `gh` use or token change | none | yes | owner's | owner's |
+| D-045 / D-128 | amended | amended further | unchanged | unchanged |
+| Size, with tests | about 1,700 lines | about 1,400 more | about 400 lines | about 1,400 lines |
 
-**Rules out later.** Nothing; it can grow into option 1 by adding the push.
+## 5. Decision and recommendation
 
-### 4.4 Comparison
+The owner chose option 1 as the first cut, with option 2 as the long-term step on top of it. Option 1 publishes only
+what the owner confirmed in a window no other process can answer, runs no agent-written hook on the host, and leaves
+emu's GitHub token and `gh` use unchanged. Best long-term: option 2, once option 1 has been used and section 7's
+decisions are made.
 
-| | Option 1 | Option 2 | Option 3 |
-| --- | --- | --- | --- |
-| emu-controlled confirmation before publishing | yes | no | yes, not binding the push |
-| Manual steps per task after the request | one `emu land --pr` | two commands | `emu land --pr` and two commands |
-| Agent-written hook scripts run on the host at push | no | yes (as today) | yes (as today) |
-| D-045 / D-128 | amended | unchanged | unchanged |
-| Works for a host agent under the profile | yes | yes, with owner commands | yes, with owner commands |
-| Size, with tests | about 2,700 lines | about 400 lines | about 2,000 lines |
+## 6. The first cut in detail: confirm, then push only
 
-## 5. Recommendation
-
-Option 1, with the safeguards of section 6. It is the only option where the action that publishes is the action the
-owner confirmed in a window no other process can answer, and it runs no agent-written hook on the host. Options 2
-and 3 keep the letter of D-128 but leave the push unbound to any review, which is the property D-149 was built for.
-
-Best long-term: option 1. Option 2 is a fallback only if the owner declines to amend D-045 and D-128.
-
-## 6. The recommended design in detail
-
-### 6.1 Enabling it: host policy only
-
-Two new repo-only keys in the host policy file, in the repo's `[repo]` table. They are never read from the repo.
-
-```toml
-pr_remote = "origin"          # the git remote emu pushes to; must exist in the host repo's .git/config
-pr_repo   = "owner/name"      # the GitHub repository the pull request is opened on (ghctx.ParseRepo)
-```
-
-- With both unset, `emu land --pr` refuses and names the policy file, as `--issue` does without `issues_repo`
-  (`internal/emu/ghcontext.go`). `task_land_request` then returns only the local owner step.
-- `pr_repo` is separate from `issues_repo`: the tracker may be another repository.
-- emu checks that the remote's configured URL (`git config --get remote.<name>.url`, not `git remote get-url`)
-  names `pr_repo` on the policy's `gh_host`, in the https or ssh form. A remote that names another repository
-  refuses. `pushurl`, when set, must name the same.
-- A caller cannot set or widen either key (R3). `task_land_request` takes no new argument.
-
-### 6.2 What is pushed, and under which name
-
-- The source is the confirmed commit's full object name; the destination is `refs/heads/emu/<task>/<sha12>`, or
-  `refs/heads/emu/land/<sha12>` for the repo's own workspace. `<task>` is the validated task name
-  (`repo.ParseTaskName`). The session's branch name never appears in a ref, a title or an argument.
-- The base is the checked-out branch's upstream on `pr_remote` (`branch.<name>.merge`). A checked-out branch with no
-  upstream there refuses. The base is a host value, checked as a branch name, and shown in the window.
-- The title is emu's: `emu: <task> <sha12>` (or `emu: land <sha12>`). The owner can edit it on GitHub. The
-  commit's subject is in the body, fenced.
-
-### 6.3 The push
+### 6.1 Command and policy
 
 ```text
-git -c core.hooksPath=/dev/null -c core.fsmonitor=false push --no-verify --porcelain \
-    --recurse-submodules=no --no-follow-tags <pr_remote> <commit>:refs/heads/emu/<task>/<sha12>
+emu land --push [--task NAME] --branch B [repo]
 ```
 
-Checked here with git 2.47.3 against a local bare repository:
+- `--push` with `--apply`, with a second `--branch`, or with `--abort` is a usage error. A single landing only; a
+  series stays local (D-157).
+- The branch stays a flag, so a session-chosen name is never read as an option (D-149).
 
-- with `core.hooksPath=/dev/null` a failing `pre-push` hook does not run; without it, the push fails on the hook;
-- pushing another commit to an existing name without force is refused (non-fast-forward);
-- pushing the same commit again reports the ref up to date, so a rerun after a kill is safe;
-- `git remote get-url` applies `url.<base>.insteadOf`, and `git config --get remote.<name>.url` does not. Section 6.1
-  checks the configured value. A test can point an https URL at a local bare repository with `insteadOf` (section
-  8.3).
+Two new repo-only keys in the repo's `[repo]` table of the host policy file, never read from the repo:
 
-It never force-pushes, never pushes the base or any branch the owner works on, and never deletes a remote branch.
-The push uses the owner's git credential helper or ssh agent, from the owner's own environment, at the terminal where
-the owner runs `emu land`. `emu host serve` never pushes: it only returns the owner step.
+```toml
+push_remote = "origin"        # the git remote emu pushes to; must exist in the host repo's .git/config
+push_repo   = "owner/name"    # the GitHub repository that remote must reach (ghctx.ParseRepo), on the policy's gh_host
+```
 
-The repository's pre-push hook does not run. That is deliberate (decision 7.4): it would run scripts the branch may
-have changed, on the host, with the owner's credentials. CI is the gate that replaces it for a pull-request landing.
-An owner who wants the local gate lands locally and pushes as today.
+- With either unset, `emu land --push` refuses and names the policy file, as `--issue` does without `issues_repo`.
+  `task_land_request` then returns only the local owner step.
+- A caller cannot set or widen either key (R3). `task_land_request` takes no new argument.
 
-Git LFS objects are uploaded by git-lfs's pre-push hook, which does not run. A landing whose commits add LFS pointer
-files refuses `--pr` in this version and names the local landing; section 7.8 asks whether to run `git lfs push`
-instead.
+### 6.2 Names
 
-### 6.4 Only the reviewed commits
+- The source of the push is the confirmed commit's full object name. The destination is
+  `refs/heads/emu/<task>/<sha12>`, or `refs/heads/emu/land/<sha12>` for the repo's own workspace. `<task>` is the
+  validated task name (`repo.ParseTaskName`). The session's branch name never appears in a ref, an argument or the
+  printed URL.
+- The base is the checked-out branch's upstream when its remote is `push_remote` (`branch.<name>.remote` and
+  `branch.<name>.merge`). A checked-out branch with no upstream there refuses. The base is a host value, checked as a
+  branch name and shown in the window.
 
-- Before planning, emu fetches the base alone: `git fetch --no-tags <pr_remote> refs/heads/<base>`, with hooks off.
-- "What the push adds" is `git rev-list <commit> --not --remotes=<pr_remote>`. Every commit in it must be one the
-  task's session made: reachable from the imported ref and not from any host branch. A commit the host holds on a
-  local branch but the remote does not (A3) refuses the landing with the commit names: the owner pushes the base
-  first, or lands locally.
-- The window lists exactly those commits, and the diff stat is from the merge base with `<pr_remote>/<base>` to the
-  commit.
-- Under the lock, after the window, emu checks again that the imported tip is the confirmed commit and that the
-  remote-tracking base is where the window saw it. Either moving refuses, as D-149 does for a moved tip.
-- After `gh pr create`, emu reads `gh pr view -R <pr_repo> <number> --json headRefOid,baseRefName,url` and checks the
-  head is the confirmed commit and the base is the shown one. A mismatch is reported as an error with the URL; emu
-  does not close or change the pull request.
+### 6.3 The effective URLs
+
+- emu reads the effective push URL with `git remote get-url --push --all <push_remote>`. It applies `insteadOf` and
+  `pushInsteadOf`, and lists every `pushurl`. Exactly one URL must come back: git pushes to every `pushurl`, and
+  `get-url --push` without `--all` prints only the first.
+- It reads the effective fetch URL with `git remote get-url --all <push_remote>` and requires exactly one. The
+  owner-commit check of 6.4 reads the fetched base, so the fetch must reach the same repository as the push.
+- Each must name `push_repo` on `gh_host`, in one of the forms `https://<host>/<owner>/<name>[.git]`,
+  `ssh://git@<host>/<owner>/<name>[.git]` or `git@<host>:<owner>/<name>[.git]`, compared as `ghctx.Repo.Same` does.
+  Anything else refuses and prints the URL escaped.
+- The window shows the effective push URL (escaped) beside `push_repo`.
+
+### 6.4 Only the session's commits
+
+- Before planning, and again under the lock after the window, emu fetches the base alone:
+  `git -c core.hooksPath=/dev/null fetch --no-tags <push_remote>
+  +refs/heads/<base>:refs/remotes/<push_remote>/<base>`.
+- The push range R is `git rev-list <commit> ^refs/remotes/<push_remote>/<base>`: what the push adds to the base.
+- The session-only part S is `git rev-list <commit> --not refs/remotes/<push_remote>/<base> --exclude='refs/agent/*'
+  --all`: R without every commit any host ref outside `refs/agent/` reaches (branches, tags, other remote-tracking
+  refs, the stash).
+- R must equal S. A commit in R and not in S is one the owner holds that the remote base lacks; the landing refuses
+  and names those commits: the owner pushes the base first, or lands locally. A commit already on another remote
+  branch is refused too: safe, and the owner's wording.
+- The window lists exactly R. After the second fetch, R must be the list the window showed; a change refuses, and the
+  next `emu land --push` asks again.
+- The diff stat is from the merge base of `refs/remotes/<push_remote>/<base>` and the commit, to the commit.
+
+Checked here: with an owner commit on the local branch under a session commit, R listed both and S only the session's.
 
 ### 6.5 CI configuration in the branch
 
-A commit that changes a path matching the CI rule refuses `--pr` unless the repo-only policy key
-`pr_allow_ci_changes = true` is set (decision 7.3). The rule is a new path list, `ci_config`, separate from "review
-before building" (`importer.go`, the `riskReview` rule that already covers `.github/`): `^\.github/workflows/`,
-`^\.github/actions/` and the paths of a repo-only `ci_paths` key for other CI systems.
+A commit that changes a path of a new `ci_config` list refuses `--push` unless the repo-only policy key
+`push_allow_ci_changes = true` is set (decision 8.2.3). The list is `^\.github/workflows/`, `^\.github/actions/` and
+the patterns of a repo-only `ci_paths` key for other CI systems. It is separate from "review before building"
+(`importer.go`'s `riskReview` rule, which already covers `.github/`).
 
-When allowed, the window shows the list under its own emu-written title, "Runs in CI with the repository's secrets
-when pushed", above the other lists. The body repeats it.
+This closes A2w only: an `on: push` workflow comes from the pushed commit (3.3 item 2), so without the refusal the
+branch could name any secret or drop the owner's `branches-ignore`. It does not close A2: existing workflows still run
+the branch's code (3.3 item 1), which only the owner's GitHub settings limit (3.5). The refusal names the local
+landing, where the owner reads the workflow change before pushing it.
 
-The refusal names the local landing, which keeps today's order: the owner merges, reviews the workflow change in the
-host tree, and pushes.
+When allowed, the window shows the list first, under emu-confirm's own title "Runs in CI with the repository's
+secrets when pushed".
 
-### 6.6 The pull request body
+### 6.6 The confirmation: `emu-land-confirm/3`
 
-Rendered by emu, passed to `gh` on stdin (`--body-file -`), at most 64 KiB, and shown in full in the window as it
-will be posted. Its parts:
+`/3` adds to `importer.Confirmation`:
 
-1. emu's own words: the task, the confirmed commit (full name), the base, when and how it was confirmed
-   (`touch_id` or `password`), and that verify is a flag, never an approval (D-130).
-2. The verify state in emu's words (`passed`, `flagged`, `not run`, from `importer.VerifyDoc`), and the base
-   comparison counts when `verify_report` is set (D-148).
-3. Each flag list's title in emu's words with its count; its entries (paths, the session's text) inside a fenced
-   block.
-4. The secret scan's state and finding count, never a finding's text.
-5. Under a heading "Untrusted: written by the session", fenced: the branch name, the commit subjects, and, if decision
-   7.5 says so, the handoff note.
+- `target`: `local` (what `/2` means, with `mode` `merge` or `apply`) or `push`;
+- `publish`, with `push` only: `remote` (the name, checked), `push_url` (host config, shown escaped), `repo` (checked
+  as owner/name), `host` (checked as `ghctx.ParseHost` does), `base` (checked as a branch name) and `head` (checked:
+  `emu/`, a task name or `land`, `/`, then the commit's first 12 hex digits);
+- a sixth flag list, `ci_config` (6.5), required like the others.
 
-Fencing: every block of session text is opened with a fence of tildes one longer than the longest tilde run in it,
-after the sanitizer of D-141 (controls dropped, invisible and bidi characters as `<U+XXXX>`). Inside a fenced block
-GitHub renders no link, mention, image or HTML, and does not act on closing keywords [INFERENCE; section 9].
+emu-confirm refuses `push` with more than one landing, a `head` that does not match its commit, or a missing field.
 
-The rendered body is scanned with gitleaks before the window opens, as `send` text is (D-135). A finding refuses the
-landing and names the scan; nothing is posted.
+**Diff not read.** When `reviewed` is false, the window's first line, above the publishing sentence, reads in
+emu-confirm's own words "Diff not read: nobody ran emu review --branch on this commit at a terminal. Pushing publishes
+it and runs CI on it." The authentication reason becomes `push unread commit <sha12> to <owner/name>`, and
+`push commit <sha12> to <owner/name>` when reviewed. It does not refuse: D-149 rejected requiring the reviewed record,
+because an agent in a pseudo-terminal can write it, and that reason holds. `task_review` does not write the record
+(D-146), so a host agent's review still reads as not read. Recommended for the local landing too (decision 8.2.4).
 
-Fencing does not stop A5: a workflow that interpolates the body into a shell receives the raw text whatever GitHub
-renders. Only leaving session text out of the body prevents it, which is decision 7.5.
+The answer adds `target`; emu pushes only when the answer's commit list is exactly the planned commit and its target
+is `push`, as it checks the list today (D-157).
 
-### 6.7 The confirmation document and emu-confirm
+### 6.7 The push
 
-`emu-land-confirm/3` adds to `importer.Confirmation`:
+```text
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false push --no-verify --porcelain \
+    --recurse-submodules=no --no-follow-tags <push_remote> <commit>:refs/heads/emu/<task>/<sha12>
+```
 
-- `target`: `local` or `pr`. With `local` the document means what `/2` means.
-- `publish` (with `pr` only): `remote` (name, checked), `url` (host config, shown escaped), `repo` (checked as
-  owner/name), `host` (checked as `ghctx.ParseHost` does), `base` (checked as a branch name), `head` (checked:
-  `emu/` plus a task name or `land`, `/`, 12 hex digits matching the commit), `body` (untrusted, shown in full) and
-  `body_sha256`.
+Checked here with git 2.47.3 against local bare repositories:
 
-emu-confirm refuses `pr` with `apply`, a `head` that does not match its commit, or a missing field. Its window opens
-with the publishing sentence of section 4.1, in its own words, and its authentication reason becomes
-`push commit <sha12> and open a pull request on <owner/name>` (both values checked). The answer adds `target` and
-`body_sha256`; emu publishes only when both match what it sent, as it already checks the commit list (D-157).
+- with `core.hooksPath=/dev/null` a failing `pre-push` hook does not run; without it, the push fails on the hook;
+- pushing another commit to an existing name without force is refused (non-fast-forward);
+- pushing the same commit again reports the ref up to date;
+- `git remote get-url` and `get-url --push` both apply `insteadOf`; only `--push` applies `pushInsteadOf`; an
+  explicit `pushurl` is not rewritten by `pushInsteadOf`; with two `pushurl`s, `get-url --push` prints the first and
+  `--push --all` both.
 
-### 6.8 Journal, rerun and record
+It never force-pushes, never pushes the base or any branch the owner works on, and never deletes a remote ref. The
+push uses the owner's credential helper or ssh agent, from the environment of the terminal where the owner runs
+`emu land`. `emu host serve` never pushes; it only returns the owner step.
 
-- A pull-request landing has its own journal beside the land journal (`$EMU_STATE/land/<hash>.pr.json`, 0600, written
-  with `config.WriteAtomic`), with steps `started`, `pushed`, `opened`. It holds the commit, the remote, the repo,
-  the head and base names, the body digest, and the URL once known. It is validated on read as D-150's amendment
-  validates the land journal.
-- A rerun after `started` or `pushed` repeats the push (a no-op when the ref already holds the commit) and, before
-  creating, asks `gh pr list -R <pr_repo> --head <head> --state all --json number,url,headRefOid`. An existing pull
-  request for that head is recorded, not created again, as D-176 avoids a second issue.
-- `--abort` drops the journal and prints the remote branch and any pull request it knows of. It changes nothing on
-  the remote: removing a published branch is the owner's step.
-- The record line is `NoteTaskLand` with mode `pr`, plus the URL. `emu log` shows it.
-- The final output prints the URL and the owner's merge command pinned to the confirmed head:
-  `gh pr merge <number> -R <pr_repo> --match-head-commit <commit>` [INFERENCE: the flag exists in current `gh`; section
-  9]. This addresses A7 for an owner who merges that way; one who merges in the browser is told to check the head.
+The repository's pre-push hook does not run, deliberately: it would run scripts the branch may have changed, on the
+host, with the owner's credentials. CI is the gate after the confirmation. An owner who wants the local gate lands
+locally and pushes as today.
 
-### 6.9 Branch state
+Git LFS objects are uploaded by git-lfs's pre-push hook, which does not run. A landing whose commits add LFS pointer
+files refuses `--push` and names the local landing (decision 8.2.6).
 
-A new state, `proposed`, between `reviewed` (or `imported`) and `pushed`: emu's own pull-request record names the
-tip. It comes from emu's records only (R5), never from GitHub. `allowed_actions` offers nothing new for it; a local
-`land` stays offered, since the owner may close the pull request and land locally. Once the owner has merged on
-GitHub and fetched, `importer.StatePushed` applies as today: the upstream holds the tip, or merging it would change
-nothing, which covers a squash merge (D-158).
+### 6.8 Quarantine and the lock
 
-### 6.10 A series
+- The quarantine (D-104) is checked as `refuseQuarantinedLand` does, for the repo and the task workspace: before
+  planning, and again under the lock immediately before the push. A repo quarantined while the window was open pushes
+  nothing.
+- The import lock of D-134 is taken without waiting (D-150), held while the landing is planned and from the answer
+  until the push ends, not while the window waits. Under it emu checks again the imported tip, the quarantine, the
+  effective URLs and R.
+- The host tree is not read or written, so a dirty tree does not refuse a push (unlike D-150's clean-tree rule).
 
-`emu land --pr` with several `--branch` opens one pull request per landing, each based on the remote base alone,
-behind one confirmation that lists them all (decision 7.6). The first failure stops the series, as D-157 says. A
-combined pull request would need emu to make and push merge commits of its own, under the owner's identity; that is
-left out.
+### 6.9 Journal and rerun
 
-### 6.11 Tokens
+The push uses the land journal path of D-150 (one pending landing of either kind per work tree), with mode `push` and
+the steps `started` (written under the lock before the push) and `pushed`. It holds the commit, the remote, the
+effective push URL, the base, the head and the `land_id`, and is validated on read as D-150's amendment says.
 
-The push uses git's credentials; `gh` needs pull-request write access on `pr_repo`. The `WideScopes` warning stays as
-it is for issue context. The reference gains the narrow token for this: a fine-grained token limited to `pr_repo`
-with Pull requests write and Contents read, and the advice to make the Actions token read-only by default and to
-protect `emu/**` branches with a ruleset that lets only the owner push [INFERENCE on GitHub's settings].
+A rerun of `emu land` that finds a push journal asks the remote with `git ls-remote <push_remote>
+refs/heads/<head>`:
 
-## 7. Owner decisions
+- **The ref holds the commit:** the confirmed push completed. emu records it (once, by `land_id`), prints the URL and
+  removes the journal. No new confirmation: nothing more is published.
+- **No such ref:** the push did not happen. emu removes the journal, and a push goes ahead only behind a new
+  confirmation, with a new fetch and plan. This is D-150's "undoes one that had not, then lands again behind a new
+  confirmation"; there is nothing local to undo.
+- **Another commit:** refuses, naming the remote ref and `--abort`. emu never overwrites it.
+- **The remote unreachable:** refuses; the journal stays.
 
-Each with a recommendation. ★ marks the best long-term option where it differs from or confirms the recommendation.
+`emu land --abort` removes the journal and prints the remote branch if it exists. It changes nothing on the remote or
+in the host repo: removing a published branch is the owner's step.
 
-1. **Which option.** 1, 2 or 3 (section 4). Recommended: option 1. ★ Option 1.
-2. **Amend D-045 and D-128.** Proposed text: "emu pushes only from `emu land --pr`, after emu-confirm, to a branch
-   `emu/...` it names, of the remote that host policy names, by object name, with hooks off and without force. It
-   never pushes the base or any branch the owner works on, and has no `emu push` command." D-045's rejection of `emu
-   push` and of a token in the session stand. Recommended: yes, with this text. ★ Same.
-3. **CI configuration in a pull-request landing** (A2). (a) refuse unless `pr_allow_ci_changes`; (b) flag only;
-   (c) refuse always. Recommended: (a). ★ (a), with `ci_paths` for systems other than GitHub Actions.
-4. **The pre-push hook.** (a) never run it on a pull-request push; (b) run the owner's pre-push hook. Recommended:
-   (a): (b) runs agent-written scripts on the host with the owner's credentials, which `emu land` avoids today.
-   ★ (a).
-5. **The handoff note in the body** (A4 to A6). (a) include it, fenced, sanitized, scanned and shown in the window;
-   (b) leave it out and put only emu's words, the flags and the commit subjects in the body; (c) a policy key choosing
-   per repo. Recommended: (c), default (b), because only leaving the note out closes A5, and a repo's workflows
-   decide whether A5 applies. ★ (c).
-6. **A series.** (a) one pull request per landing; (b) also one combined pull request. Recommended: (a) now. ★ (a); a
-   combined one needs emu-made merge commits pushed under the owner's name, which is a further amendment.
-7. **The owner's unpushed commits in the tip's history** (A3). (a) refuse; (b) show and publish them. Recommended:
-   (a). ★ (a).
-8. **Git LFS.** (a) refuse `--pr` when the commits add LFS pointers; (b) run `git lfs push` for exactly those objects
-   with hooks off. Recommended: (a) now. ★ (b) once the owner's live check shows it works without the hook.
-9. **Push target.** (a) a branch of `pr_repo` itself; (b) also the owner's fork, with `--head owner:branch`. A fork's
-   pull request gets no secrets and a read-only token [INFERENCE], which closes most of A2, but a person cannot fork
-   their own repository into their own account [INFERENCE]. Recommended: (a) now; a fork needs a key naming the
-   fork's repository, since 6.1 refuses a remote that names another one. ★ (b) as an option for repos with secrets in
-   CI.
-10. **Which owner step `task_land_request` returns.** (a) both, `owner_step` (local) and `owner_step_pr`, when
-    policy enables it; (b) only the policy's preferred one. Recommended: (a); the window states which action the owner
-    confirms. ★ (a).
+A later `emu land --push` for a tip emu's record shows pushed, and `ls-remote` confirms, prints the URL again without
+a window. If the remote ref is gone, it is a new push behind a new confirmation. A tip that moved is a new commit, a new
+`<sha12>` and a new confirmation; the old remote branch stays until the owner removes it.
 
-## 8. Implementation plan (option 1)
+### 6.10 Output
 
-### 8.1 Code
+On success emu prints:
+
+- the remote branch and the commit;
+- the compare URL, built from checked values only:
+  `https://<gh_host>/<owner>/<name>/compare/<base>...emu/<task>/<sha12>?expand=1`, each part percent-encoded;
+- that the pull request's head must be that commit before merging, and that `gh pr merge <number> --match-head-commit
+  <commit>` merges only if it is.
+
+With `--json`, the `LandDoc` gains a `pushed` object with the same fields.
+
+### 6.11 Record, state and the control surface
+
+- `NoteTaskLand` records mode `push` (`workspace.LandPush`) and the remote ref; `emu log` shows it.
+- A new branch state, `published`, from emu's record when the remote ref held the commit at the push: between
+  `reviewed` (or `imported`) and `pushed`. It comes from emu's records only (R5), never from GitHub. `allowed_actions`
+  still lists a local `land`. Once the owner has merged on GitHub and fetched, `pushed` applies as today, a squash
+  merge included (D-158).
+- `task_land_request` returns `owner_step` (local) and, when both policy keys are set, `owner_step_push`. The note says
+  that the owner chooses and that the window states which.
+- The host-agent guide says the agent never pushes and may offer the push step.
+
+### 6.12 What the first cut leaves out
+
+No pull request body, no `gh` call, no change to emu's `gh` token or `WideScopes` advice, no series, no fork remote, no
+LFS upload, no reading of CI results.
+
+## 7. Long term: `emu land --pr`, built on the push
+
+`--pr` is `--push` plus the pull request. Each item adds to section 6 and changes none of it.
+
+### 7.1 Opening the pull request
+
+After the push, emu runs the host's `gh pr create -R <push_repo> --head emu/... --base <base> --title <emu's title>
+--body-file -` through `ghctx.HostGH` (in emu's temp directory, host pinned), then `gh pr view --json
+headRefOid,baseRefName,url` and reports a head or base that is not the confirmed one. The title is emu's: `emu:
+<task> <sha12>`. The journal gains the step `opened`; a rerun first asks `gh pr list --head <head> --state all` and
+records an existing pull request rather than opening a second, as D-176 avoids a second issue. The pull request URL
+joins the record, and the state `proposed` follows `published`.
+
+### 7.2 The body
+
+Rendered by emu, at most 64 KiB, shown in full in the window and covered by the answer (`body_sha256`), scanned by
+gitleaks before the window (D-135). In emu's words: the task, the commit, the base, how it was confirmed, the verify
+state and that it is a flag, never an approval (D-130), each flag list's title and count. Paths and other session
+text go in fenced blocks after the sanitizer of D-141.
+
+Fencing stops GitHub rendering links, mentions and HTML [INFERENCE], but a workflow that interpolates the body into a
+shell receives the raw text. So session text (the branch name, commit subjects, the handoff note) is left out unless a
+repo-only key says otherwise (decision 8.3.2).
+
+### 7.3 Series, token and fork
+
+- A series opens one pull request per landing, each against the remote base, behind one window (D-157's rules). A
+  combined pull request would need emu-made merge commits pushed under the owner's name: a further amendment.
+- `gh` needs pull request write access on `push_repo`; `WideScopes` advice gains a fine-grained token limited to that
+  repository with Pull requests write and Contents read.
+- A fork remote (`--head owner:branch`) gives an ordinary `pull_request` workflow no secrets [INFERENCE], but not a
+  `pull_request_target` one (3.3 item 3), and a person cannot fork their own repository into their own account
+  [INFERENCE].
+
+## 8. Owner decisions
+
+### 8.1 Decided on #43
+
+- First cut: confirm, then push only (option 1); `emu land --pr` is the long-term step (option 2).
+- The push: the confirmed commit, to `emu/<task>/<sha12>`, with the host's credentials, no force, hooks off.
+- The effective push URL is checked (`git remote get-url --push`, covering `insteadOf` and `pushInsteadOf`).
+- A push that would publish owner commits not on `refs/remotes/<remote>/<base>` after a fresh fetch refuses.
+- emu prints the compare URL; no pull request body, no `gh` pull request, no `gh` token change.
+- A single landing only; the quarantine is honoured; rerun semantics are stated as D-150 states them (section 6.9).
+
+### 8.2 Open for the first cut
+
+Each has a recommendation; ★ marks the best long-term option.
+
+1. **The D-045 and D-128 amendment text** (section 8.4). Recommended: as written. ★ Same.
+2. **The flag's name.** (a) `--push` now, `--pr` later meaning push and open; (b) `--pr` now, printing the compare URL,
+   later also opening it. Recommended: (a): the flag says what it does, and `--pr` never changes meaning. ★ (a).
+3. **CI configuration in a pushed branch** (A2w, 6.5). (a) refuse unless `push_allow_ci_changes`; (b) flag only;
+   (c) refuse always. Recommended: (a): it keeps the owner's `branches-ignore` and environment references in force,
+   and the refusal points at the local landing. ★ (a), with `ci_paths` for other CI systems.
+4. **"Diff not read" in the window** (6.6). (a) the window's first line and the authentication reason say it when the
+   commit was not reviewed at a terminal, without refusing; (b) refuse a push of an unread commit; (c) leave the
+   window as today. Recommended: (a), for the push and also for the local landing. (b) adds a terminal step an agent
+   in a pseudo-terminal passes (D-149). ★ (a).
+5. **Policy key names and the fetch URL rule** (6.1, 6.3). `push_remote` and `push_repo`, with the fetch URL required
+   to name the same repository. Recommended: yes. ★ Same.
+6. **Git LFS.** (a) refuse `--push` when the commits add LFS pointers; (b) run `git lfs push` for exactly those objects
+   with hooks off. Recommended: (a) now. ★ (b) after a live check that it works without the hook.
+7. **The base.** (a) the checked-out branch's upstream on `push_remote`; (b) a repo-only `push_base` key.
+   Recommended: (a), the branch a local landing would land into. ★ (a).
+8. **The lock during the network push** (6.8). (a) held, so no import moves the ref while the push runs; (b) released
+   after the checks. Recommended: (a); a push is short next to an import. ★ (a).
+9. **Closing keywords in commit messages** (3.3 item 4). (a) a seventh flag list in the window, "closes issues when
+   merged": the issue references after a closing keyword in the commits' messages, found by emu; (b) nothing new.
+   Recommended: (a), cheap and the owner may not notice them otherwise. It also helps the local landing. ★ (a).
+
+### 8.3 Open for `emu land --pr` (later)
+
+1. When to build it: after the first cut has been used on real tasks.
+2. Session text in the body: (a) leave it out, with a repo-only key to include it fenced; (b) include it.
+   Recommended: (a). ★ (a).
+3. Series: one pull request per landing (recommended) or also a combined one. ★ One per landing.
+4. Fork remotes: later, as an option for repositories without `pull_request_target`. ★ Optional.
+
+### 8.4 Proposed amendment text
+
+On D-045, appended:
+
+> **Amended (#43, owner):** emu pushes in one place only, `emu land --push`, after the owner confirms in emu-confirm.
+> It pushes one confirmed commit, by object name, to `refs/heads/emu/<task>/<sha12>` (`emu/land/<sha12>` for the
+> repo's own workspace) of the remote the repo's host policy names (`push_remote`), when the effective fetch and push
+> URLs name the policy's repository (`push_repo`), and when, after a fresh fetch of the base, the push adds no commit
+> that a host ref outside `refs/agent/` holds. It pushes with the owner's git credentials on the host, with hooks off
+> and without force; it never pushes or deletes another ref and opens no pull request. There is still no `emu push`
+> command, a session still has no remote, token or `gh`, and the decision's rejections stand. The repo's pre-push
+> hook does not run on this push; CI on the remote is the gate after the confirmation.
+
+On D-128, appended:
+
+> **Amended (#43, owner):** the delegated flow may end at "published": the confirmed commit on `emu/<task>/<sha12>`
+> of the owner's remote (D-045's amendment). A host agent still cannot push: `task_land_request` returns the owner
+> step, and the push happens only behind emu-confirm. Rule R7 of docs/design-host-tasks.md section 3 reads: "Pushing
+> is the owner's `git push`, or `emu land --push` behind the owner's confirmation." The pull-request landing (#275 in
+> section 14) is reduced to opening the pull request (`emu land --pr`).
+
+A new entry records the push landing itself (sections 6.1 to 6.11 and the answers to 8.2), and one records
+`emu-land-confirm/3`.
+
+## 9. Implementation plan for the first cut
+
+### 9.1 Code
 
 | File | Change | Lines (about) |
 | --- | --- | --- |
-| `internal/importer/land.go` | `--pr` in `ParseLand`; usage errors with `--apply` and `--abort`; `Confirmation` `/3` with `Target` and `Publish`; `Confirmed` gains `Target`, `BodySHA256` | 150 |
-| `internal/importer/land_pr.go` (new) | plan: fetch the base, compute what the push adds, refuse host commits, CI paths and LFS pointers, diff stat against the remote base, the head name | 450 |
-| `internal/importer/pr_body.go` (new) | body rendering, fencing, sanitizing, size cap | 200 |
-| `internal/importer/land_journal.go` | the pull-request journal kind, its steps and validation | 200 |
-| `internal/importer/state.go` | `StateProposed` from emu's pull-request record | 60 |
-| `internal/ghctx/pr.go` (new) | `CreatePR`, `FindPR`, `ViewPR` through `Runner`, `-R`, body on stdin, URL and head checks | 180 |
-| `internal/emu/land.go` | route `--pr`; push under the lock; gitleaks on the body; record; output | 200 |
-| `internal/policy` | `pr_remote`, `pr_repo`, `pr_allow_ci_changes`, `ci_paths`, `pr_body_note` (repo-only); `emu policy show` | 120 |
-| `internal/workspace/taskrecord.go` | `LandPR` mode, URL field | 30 |
-| `internal/taskctl/tools.go` | `owner_step_pr` in `landDoc` when policy enables it | 40 |
-| `vm/Sources/EmuConfirmCore/Confirmation.swift`, `vm/Sources/emu-confirm` | `/3`: `target`, `publish`, checks, wording, reason, answer | 250 |
+| `internal/importer/land.go` | `--push` in `ParseLand` and its usage errors; `Confirmation` `/3` with `Target` and `Publish`; the `ci_config` and closing-keyword lists; `Confirmed.Target` | 140 |
+| `internal/importer/land_push.go` (new) | the effective URL checks and URL parser; the fetches; R and S; refusals for owner commits, CI paths and LFS pointers; diff stat against the merge base; the head name; the compare URL | 380 |
+| `internal/importer/land_journal.go` | mode `push`, its steps, the `ls-remote` rerun, `--abort` | 170 |
+| `internal/emu/land.go` | route `--push`; the quarantine before planning and before the push; the lock; the push; the record; the output | 110 |
+| `internal/policy` | `push_remote`, `push_repo`, `push_allow_ci_changes`, `ci_paths` (repo-only); `emu policy show` | 80 |
+| `internal/importer/state.go` | `StatePublished` from emu's record | 40 |
+| `internal/workspace/taskrecord.go` | `LandPush`, the remote ref field | 20 |
+| `internal/taskctl/tools.go` | `owner_step_push` | 30 |
+| `vm/Sources/EmuConfirmCore/Confirmation.swift`, `vm/Sources/emu-confirm` | `/3`: `target`, `publish`, the new lists, the checks, "Diff not read", the reason, the answer | 160 |
 
-### 8.2 Tests
+About 1,100 lines of code.
 
-All with a local bare repository as the remote and no network:
+### 9.2 Tests
 
-- `internal/emu/land_test.go`, end to end, with `fakeConfirmer` and a stub `gh` script first on `PATH` that records
-  its arguments and stdin and prints a pull request URL:
-  - confirmed: the bare remote holds `refs/heads/emu/<task>/<sha12>` at the confirmed commit and no other new ref;
-    `gh pr create` got `-R pr_repo`, the base, the head and the rendered body; the record line carries mode `pr`;
-  - declined, or the helper missing: the bare remote has no new ref and `gh` was never called;
-  - the tip moved after the window, or the remote base moved: nothing pushed;
-  - the push succeeds and `gh` fails, then a rerun: one pull request, found by `gh pr list`, not two;
-  - a series where the second landing refuses: the first pull request exists, the second branch is not pushed.
-- `internal/importer`: the plan refuses a host-only commit in the tip's history, a CI path without the key, an LFS
-  pointer, a remote URL naming another repository, a checked-out branch with no upstream on the remote; the body's
-  fence is longer than any tilde run in the note; a session branch named `-f` or `x:refs/heads/main` never reaches
-  an argument; the journal resumes from each step.
-- `internal/ghctx`: argument lists, a returned URL for another repository refused, a head mismatch reported.
-- `vm/Tests/EmuConfirmCoreTests`: `/3` documents accepted and refused as section 6.7 says; the reason holds only
-  checked values.
-- `internal/taskctl`: `owner_step_pr` present only with the policy keys.
-- The test uses an https remote URL rewritten to the bare repository by `insteadOf` in the test repo's config, so the
-  URL check of 6.1 runs as it would against GitHub.
+No network. The remote is a local bare repository reached through a GitHub-shaped ssh URL (`git@<gh_host>:o/n.git`):
+the test sets `GIT_SSH_COMMAND` to a script that runs the requested `git-receive-pack` or `git-upload-pack` in a test
+directory. So the effective-URL check runs as it would against GitHub. This transport was run here: push, fetch and
+`ls-remote` all reached the bare repository. A stub `gh` first on `PATH` fails the test if it runs.
 
-No session credential is used by construction: `emu land` runs in the owner's process on the host, and reads from the
-session only the handoff note, through the existing helper of D-141. The stub `gh` records its environment, and the
-end-to-end test checks it is the test process's own (with `ghEnv`'s pins), holding no variable from the task's
-workspace or HOME.
+`internal/emu/land_test.go`, end to end with `fakeConfirmer`:
 
-### 8.3 Documentation and decisions
+- confirmed: the bare repository gains exactly `refs/heads/emu/<task>/<sha12>` at the commit; the output has the
+  compare URL; the record line has mode `push`; `gh` never ran;
+- declined, or the helper missing: the bare repository's refs are unchanged;
+- an owner commit under the session's: refused before the window, nothing pushed, the commit named;
+- the base advanced between window and push so that R changes, or the tip moved: nothing pushed;
+- the repo quarantined while the window was open (`fakeConfirmer.during`): nothing pushed;
+- a `pushInsteadOf` to another URL, two `pushurl`s, a fetch URL naming another repository: refused;
+- a workflow change without `push_allow_ci_changes`, an LFS pointer: refused;
+- `--push` with `--apply`, with two `--branch`, with `--abort`: usage errors;
+- a session branch named `-f` and one named `x:refs/heads/main`: only the emu ref appears in the bare repository;
+- a `pre-push` hook in the host repo that writes a marker: no marker;
+- a kill after the push (journal `started`, the remote holding the commit): the rerun records without calling the
+  confirmer; journal `started` and no remote ref: the rerun calls the confirmer again; the remote holding another
+  commit: refused, naming `--abort`; `--abort`: journal gone, remote unchanged.
 
-- DECISIONS.md: one entry for the pull-request landing (option 1 with decisions 7.3 to 7.10), an `Amended` note on
-  D-045 and on D-128 with decision 7.2's text, one entry for `emu-land-confirm/3`; the topics index.
-- docs/concepts.md: "From session to push", "Landing", "GitHub access" and "What an injected host agent can still do"
-  (a pull-request landing publishes; A2 and A7).
-- docs/reference.md: "Landing a commit" (`--pr`), the policy keys, the token advice of 6.11.
-- docs/design-host-tasks.md: section 10.2 points here; section 14 marks the item done.
-- `internal/hostprofile/host-agent-guide.md`: point 3 ("emu never pushes") changes to say the owner may land as a pull
-  request through the owner step, and that the agent never pushes.
-- The session guide (`internal/guide`) is unchanged: a session still has no remote and no push.
+Also: `internal/importer` (R and S on crafted histories, the URL parser's accepted and refused forms, the compare URL's
+encoding, journal validation), `internal/taskctl` (`owner_step_push` only with both keys),
+`vm/Tests/EmuConfirmCoreTests` (`/3` accepted and refused as 6.6 says; the reason and "Diff not read" hold only
+checked values). About 700 lines.
 
-### 8.4 Size and order
+No session credential is used by construction: `emu land` runs in the owner's process on the host and reads nothing
+from the session's HOME for a push. The push's environment is the owner's.
 
-About 1,900 lines of code and 800 of tests, roughly 6 to 8 working days, in three pieces that each pass `just check`:
+### 9.3 Documentation and decisions
 
-1. policy keys, the plan and the body (no push), with `/3` in Go and Swift and the window: about 3 days;
-2. the push, `gh`, the journal and the record: about 2 to 3 days;
-3. branch state, taskctl, docs and decision entries: about 1 to 2 days.
+- DECISIONS.md: the amendments of section 8.4 on D-045 and D-128, an entry for the push landing, an entry for
+  `emu-land-confirm/3`, the topics index.
+- docs/concepts.md: "From session to push", "Landing" and "What an injected host agent can still do" (a push
+  publishes and runs CI; section 3.3).
+- docs/reference.md: "Landing a commit" (`--push`), the policy keys, the GitHub settings of section 3.5.
+- docs/design-host-tasks.md: R7, section 9.4, section 10.2 and section 14 point here.
+- `internal/hostprofile/host-agent-guide.md`: point 3 says the agent never pushes and may offer `owner_step_push`.
+- The session guide (`internal/guide`) is unchanged: a session still has no remote.
 
-## 9. Not verified here, for the owner's live check
+### 9.4 Size and order
 
-- Whether GitHub acts on closing keywords and mentions inside a fenced block of a pull request body.
-- What a workflow run for a same-repository branch receives (secrets, token permissions), and what a fork's receives.
-- Whether a person can fork their own repository into their own account.
-- That `gh pr merge --match-head-commit` exists in the owner's `gh` and refuses a moved head.
-- That `gh pr create` refuses a second pull request for the same head, and what `gh pr list --head` returns for it.
+About 1,100 lines of code and 700 of tests, 4 to 5 working days, in two pieces that each pass `just check`:
+
+1. policy keys, the URL checks, the fetches, R and S, the refusals, `/3` in Go and Swift with "Diff not read": about
+   3 days;
+2. the push, the journal and rerun, the record, `published`, taskctl, docs and decision entries: about 2 days.
+
+`emu land --pr` (section 7) is about 900 lines of code and 500 of tests on top, 3 to 4 working days.
+
+## 10. Not verified here, for the owner's live check
+
+- What a workflow run for a same-repository branch receives on `on: push`, and that its definitions come from the
+  pushed commit; what `pull_request_target` gives a fork's pull request.
+- That `branches-ignore`, environment branch rules and a ruleset on `emu/**` behave as section 3.5 says.
+- That closing keywords in a commit message close issues once the commit reaches the default branch.
+- The compare URL format, and that `gh pr merge --match-head-commit` refuses a moved head.
 - That emu-confirm's `/3` window opens and authenticates as `/2` does (the same check as #273).
