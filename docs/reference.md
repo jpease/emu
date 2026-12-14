@@ -1816,8 +1816,9 @@ While a workspace is marked:
 - `emu run` (with `--fresh` too), `emu import`, `emu sync` and `emu clean` refuse with `try: emu log REPO`.
 - a schedule's tick skips, with the reason in its log (and a notification when it has `--notify`).
 - `emu gc` and task cleanup pass the workspace over.
-- `emu outbox --file` refuses (`try: emu log REPO`), because the drafts came from the suspect session. `emu outbox` and
-  `--show` still list and print them.
+- `emu outbox --file` refuses (`try: emu log REPO`), because the drafts came from the suspect session; with `--task`,
+  it refuses while the main checkout or the task's workspace is marked. `emu outbox` and `--show` still list and print
+  them.
 
 After marking, for the repo's workspace and each task workspace, `emu quarantine`:
 
@@ -3499,7 +3500,7 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 - A task's session has its own HOME (`emu task start`), so its drafts are not in the repo's outbox. `emu outbox --task NAME [--json | --show D | --file ...] REPO` reads them from the task workspace's HOME instead, by the same route and with the same limits; a repo that never ran a session of its own needs none.
 - Everything else is the repo outbox's: the listing, `--show`, the secret scan, the visibility, `--file` asking for each draft, `--yes` with `--sum` or `--reviewed`, `--accept-secret`. The drafts go to the repo's `issues_repo`, and the repo's `unattended_overrides` decides `--yes` without a terminal.
 - The listing's header says `# outbox of task NAME of REPO`, every command emu prints for it carries `--task NAME`, and `--json` has `"task": "NAME"` (`""` for the repo's own).
-- What was sent is recorded per task workspace (`$EMU_STATE/outbox/<task slug>.json`, deleted with the task), and `--file` locks that record. A quarantined task workspace refuses `--file` as a quarantined repo does.
+- What was sent is recorded per task workspace (`$EMU_STATE/outbox/<task slug>.json`, deleted with the task), and `--file` locks that record. `--file` refuses (`try: emu log REPO`) while the repo's main checkout or the task workspace is quarantined, as for a quarantined repo's own outbox.
 - `emu task result` lists the command as its `outbox` next step while the task's outbox holds a draft. `NAME` is resolved as `emu import --task` resolves it: in a linked worktree, it is the main checkout's task.
 
 ### Sending drafts (`emu outbox --file`)
@@ -3551,7 +3552,7 @@ A confirmed draft runs one command:
 ### Outbox JSON (`emu outbox --json`)
 
 - `emu outbox --json` lists the drafts instead of the text listing. It prints an array with one object per route: `{"repo", "task", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
-- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` before `REPO` for a task's outbox) while a draft is `ready`, `issues_repo` is set and the repo is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
+- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` before `REPO` for a task's outbox) while a draft is `ready`, `issues_repo` is set and the repo (for a task's outbox, also the task workspace) is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
 
 ## Reviewing imported work
 

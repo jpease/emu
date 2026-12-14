@@ -221,8 +221,9 @@ type outbox struct {
 	// lock, when set, takes the exclusive lock every --file of this repo holds while it asks and sends, and returns its
 	// release. All routes of a repo share one filed record, so one lock covers them.
 	lock func() (func(), error)
-	// quarantined is emu quarantine's refusal of the repo, nil when it is not quarantined: the drafts came from the
-	// suspect session, so --file refuses; listing and --show stay allowed.
+	// quarantined is emu quarantine's refusal of the repo, or for a task's outbox of the repo or the task's workspace
+	// (D-340), nil when neither is quarantined: the drafts came from the suspect session, so --file refuses; listing
+	// and --show stay allowed.
 	quarantined error
 }
 
@@ -311,8 +312,9 @@ func loadOutboxes(c *config.Config, arg string, task *repo.TaskName) ([]outbox, 
 	return hostHome(c).load(c, arg, task)
 }
 
-// load is loadOutboxes through h. A task's drafts are read from its own workspace's HOME, with its own filed record,
-// lock and quarantine mark; the issues_repo and unattended_overrides are those of the repo it belongs to.
+// load is loadOutboxes through h. A task's drafts are read from its own workspace's HOME, with its own filed record
+// and lock; the issues_repo and unattended_overrides are those of the repo it belongs to, and its drafts are
+// quarantined when the repo or the task's own workspace is (D-340).
 func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]outbox, error) {
 	ctx := context.Background()
 	root, err := repo.ResolveRepo(ctx, arg)
@@ -320,16 +322,19 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		return nil, err
 	}
 	var slug repo.Slug
+	var marks []repo.Slug // the workspaces whose quarantine refuses --file
 	if task == nil {
 		slug, err = repo.SlugOf(root)
+		marks = []repo.Slug{slug}
 	} else {
 		var t workspace.Task
 		t, root, err = emu.FindTask(c, root, *task)
-		slug = t.Slug
+		slug, marks = t.Slug, []repo.Slug{t.Parent, t.Slug}
 	}
 	if err != nil {
 		return nil, err
 	}
+	quarantined := refuseQuarantinedAny(c, marks)
 	p, err := policy.LoadPolicy(c.ConfigDir)
 	if err != nil {
 		return nil, err
@@ -345,7 +350,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 			return nil, err
 		}
 		ob := outbox{root: root, task: task, target: p.Repo(root.String()).IssuesRepo, skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
-			quarantined: workspace.RefuseQuarantined(c, slug),
+			quarantined: quarantined,
 			unattended:  p.Unattended(root.String(), policy.OverrideOutbox), host: p.GHHost,
 			note: func(filed []workspace.FiledDraft, err error) {
 				e := workspace.SessionEvent{Event: workspace.EventOutbox, Repo: root.String(), Slug: slug.String(), Filed: filed}
@@ -373,6 +378,16 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		obs = append(obs, ob)
 	}
 	return obs, nil
+}
+
+// refuseQuarantinedAny is the quarantine refusal of the first of slugs that is quarantined, nil when none is.
+func refuseQuarantinedAny(c *config.Config, slugs []repo.Slug) error {
+	for _, s := range slugs {
+		if err := workspace.RefuseQuarantined(c, s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // owner names whose drafts these are: the repo, or its task.

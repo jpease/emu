@@ -41,7 +41,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310
@@ -6643,9 +6643,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     a repo's outbox: the same secret scan, visibility fetch, confirmation, override gate and filed-once record.
   - The tracker is the repo's `issues_repo`, and `--file --yes` without a terminal needs the repo's
     `unattended_overrides` to name `outbox`: a task is the repo's work and has no policy table of its own.
-  - The filed record, its lock and the quarantine mark are the task workspace's (`$EMU_STATE/outbox/<task slug>.json`,
-    which `emu rm` of the task already deletes). The session record's `outbox` event carries the task slug, so
-    `emu log` shows it as the task's.
+  - The filed record and its lock are the task workspace's (`$EMU_STATE/outbox/<task slug>.json`, which `emu rm` of
+    the task already deletes). The session record's `outbox` event carries the task slug, so `emu log` shows it as the
+    task's.
+  - **Amended (#93):** `--file` refuses while the task workspace or the repo's main checkout is quarantined (D-340);
+    the task workspace's mark alone left a repo's quarantine short of its tasks.
   - Every command the outbox prints (the review step of a refusal, the held-draft error, `--json`'s `file` action)
     carries `--task NAME`; the listing's header names the task; `--json` has `"task"` (`""` for the repo's own).
   - `emu task result` (and `task_result`) appends `outbox`, `emu outbox --task NAME REPO`, marked `"owner_step": true`,
@@ -6665,3 +6667,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task outbox` verb (a second front for one outbox and its gates); reading a task's
   drafts into the repo's own outbox listing (a repo with several tasks would mix drafts from sessions the owner reviews
   apart); filing with a task-level `issues_repo` (no such policy scope exists).
+
+### A task's drafts are not filed while its repo is quarantined (#93) {#D-340}
+
+- **Decision (implementer):** `emu outbox --task NAME --file` refuses when the repo's main checkout (the task's
+  `Parent`, which `Policy.TaskRepo` resolves, D-240) or the task's own workspace is quarantined, as
+  `emu land --task` refuses (`refuseQuarantinedLand`). The main checkout's mark is checked first. The refusal is
+  `workspace.RefuseQuarantined`'s, with `try: emu log REPO`, as for every other quarantine refusal; with `--yes`,
+  `--sum` or `--reviewed` it refuses before anything is asked or sent. Listing and `--show` still work, and `--json`
+  lists no `file` action while either mark is set.
+- **Reason:** quarantine of the main checkout covers all of the repo's tasks (D-240, docs/reference.md "Quarantine"),
+  so whether a task's drafts may be filed must not depend on the task workspace carrying a mark of its own. #84
+  (D-310) checked only the task workspace's mark.
+- **Rejected:** checking only the main checkout's mark (a task workspace marked on its own would file again).

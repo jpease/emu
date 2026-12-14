@@ -45,10 +45,19 @@ func outboxTar(t *testing.T, drafts map[string]string) []byte {
 	return b.Bytes()
 }
 
-// A task's drafts are read from the task's own HOME, also when the repo never ran an interactive session (its own
-// HOME does not exist): they are listed, shown and filed with the repo's issues_repo, and every command the outbox
-// names carries --task NAME. What was sent goes to the task workspace's record, never the repo's (D-310).
-func TestOutboxOfATaskWhoseRepoNeverRanASession(t *testing.T) {
+// taskOutbox is a repo with no session of its own and one task, rm-archive, whose HOME holds the draft rm-archive.md;
+// the repo files to acme/tracker and allows --yes.
+type taskOutbox struct {
+	c      *config.Config
+	root   string
+	name   repo.TaskName
+	task   workspace.Task
+	parent repo.Slug
+	h      homeReader
+}
+
+func newTaskOutbox(t *testing.T) taskOutbox {
+	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +102,15 @@ func TestOutboxOfATaskWhoseRepoNeverRanASession(t *testing.T) {
 			return outboxTar(t, map[string]string{"rm-archive.md": draft}), 0, nil
 		},
 	}
+	return taskOutbox{c: c, root: root, name: name, task: tk, parent: parent, h: h}
+}
 
+// A task's drafts are read from the task's own HOME, also when the repo never ran an interactive session (its own
+// HOME does not exist): they are listed, shown and filed with the repo's issues_repo, and every command the outbox
+// names carries --task NAME. What was sent goes to the task workspace's record, never the repo's (D-310).
+func TestOutboxOfATaskWhoseRepoNeverRanASession(t *testing.T) {
+	f := newTaskOutbox(t)
+	c, root, name, tk, parent, h := f.c, f.root, f.name, f.task, f.parent, f.h
 	if _, err := h.load(c, root, nil); err == nil || !strings.Contains(err.Error(), "no container HOME emu-home-"+parent.String()) {
 		t.Fatalf("the repo's own outbox: %v; want its missing HOME", err)
 	}
