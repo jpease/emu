@@ -62,6 +62,7 @@ var commandLines = []struct {
 	{[]string{"schedule", "rm"}, "usage: emu schedule rm "},
 	{[]string{"schedule", "resume"}, "usage: emu schedule resume "},
 	{[]string{"task", "start"}, "usage: emu task start "},
+	{[]string{"task", "ls"}, "usage: emu task ls "},
 	{[]string{"task", "status"}, "usage: emu task status "},
 	{[]string{"task", "result"}, "usage: emu task result "},
 	{[]string{"task", "send"}, "usage: emu task send "},

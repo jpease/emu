@@ -36,8 +36,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189
@@ -4970,6 +4970,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a new `task_wait` tool (a second tool to learn for the same answer, and the allow-lists and docs that
   count tools would change); MCP progress or resource notifications (the front end forwards bytes, and not all host
   tools act on them); a wait with no cap (a stuck call with no way out).
+- **Amended (#39):** an eighth tool, `task_list`, lists the repo's tasks and carries the wait on several tasks, with the
+  same `wait_seconds`, cap and poll (D-190). The single-task wait stays on `task_status` and `task_result`.
 
 ### `emu reap` looks only where a file says something may exist (#396) {#D-169}
 
@@ -5771,3 +5773,31 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     documenting a per-instance cap (a test or second instance could double the unattended load on a shared machine).
   - Upgrading: a task or tick that an older emu started holds a slot in the old directory, which this emu does not
     count; upgrade with none running.
+
+### `emu task ls` and `task_list` list a repo's tasks, and `task_list` waits on several (#39) {#D-190}
+
+- **Decision:** `emu task ls [--json] [--state STATE] [repo]` lists every task record of the repo, and the control
+  surface's new `task_list` returns the same object. With `names` and `wait_seconds`, `task_list` is the wait on
+  several tasks.
+  - Each entry: `name`, `repo`, `state`, `detail`, `started_at`, `updated_at`, `deadline_at` (as `emu task status`
+    reports them), `branches` (a count, null when unreadable, with a note) and `verify`: the branches' verify results
+    together (`flagged` if any is, `passed` if all are, else `not_run`; null with no branch). The object is marked
+    untrusted, since `detail` is session text.
+  - `state` filters the answer to one of the five states; `names` (task names separated by commas or spaces, every
+    one of which the bound repo must have) selects the tasks. Every argument stays a string (D-146).
+  - The wait watches the selected tasks that were running when the call began. It returns when one is no longer
+    running, naming each such task in `finished`, or at `wait_seconds`, capped at 120 s and polled every 250 ms as
+    D-168's. A call with no selected task running answers at once. Without `names` it watches every running task.
+  - `finished` ignores `state`, so a task that finished is named even when the filter leaves it out of `tasks`.
+- **Reason:** an orchestrator running several tasks had to remember every name and poll each with its own call; a
+  restarted one had no way to find its tasks at all. The host profile gives it no shell to read the records with.
+- **Consequence:**
+  - There are eight tools; the property names a tool may take now include `state` and `names`. The host-agent guide
+    describes `task_list`.
+  - Each look of a wait reads the repo's task records only; branches are read once, for the answer.
+  - emu still orchestrates nothing (design section 10.4): it lists and waits, and the host agent decides.
+  - `emu task ls` takes no wait: a terminal caller has a shell to loop with.
+- **Rejected:** a list of names on `task_status` (its `name` is a required single string, and its answer is one
+  task's); a separate `task_wait` tool (two new tools where one answers both questions, against D-168's reason); a
+  JSON array for `names` (every argument of the surface is a string, which keeps the argument checks one rule); a
+  wait for every selected task to finish (the caller wants to act on the first that does, and can call again).

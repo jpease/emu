@@ -467,8 +467,8 @@ host tree.
 
 ### 6.1 The control surface
 
-Implemented by #268. The control surface offers the task verbs as typed tools: start, status, result, send, cancel,
-review and land request.
+Implemented by #268. The control surface offers the task verbs as typed tools: start, status, result, list, send,
+cancel, review and land request.
 
 - The surface is bound to one repo when it starts. No tool takes a repo, a path, a network profile or a flag.
 - Tool results carry session text only inside fields marked untrusted (R4).
@@ -481,8 +481,8 @@ review and land request.
 Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher does, outside the host tool's sandbox.
 
 - It binds to the repo when it starts.
-- It serves the tools `task_start`, `task_status`, `task_result`, `task_send`, `task_cancel`, `task_review` and
-  `task_land_request` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
+- It serves the tools `task_start`, `task_status`, `task_result`, `task_list`, `task_send`, `task_cancel`,
+  `task_review` and `task_land_request` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
   `$EMU_STATE/host/<repo slug>.sock`. There is one server per repo, held by a lock beside the socket.
 - The host tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
   It copies bytes between its stdio and the socket and decides nothing.
@@ -490,6 +490,11 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
 - `task_send` runs `emu task send` (#271, D-151). `task_review` does not mark a branch reviewed. `task_land_request`
   records the request and returns `emu land --task NAME --branch B REPO` for the owner; it lands nothing.
+- `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count and
+  verify result, optionally only some `names` or one `state`. With `wait_seconds` it is the wait on several tasks: it
+  returns when one of the selected tasks that was running at the call stops running, or at the 120 s cap of
+  `task_status`'s wait (D-168), and `finished` names which. A restarted host agent finds its tasks with it instead of
+  remembering every name.
 - Every call is a `call` line of the session record with surface `control`, refused calls and unknown tools included.
   These lines sit beside the action lines the verbs write (section 7).
 

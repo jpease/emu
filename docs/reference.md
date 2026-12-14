@@ -442,10 +442,11 @@ emu schedule rm deps
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127 and D-135 to D-152 in [DECISIONS.md](../DECISIONS.md).
+D-127, D-135 to D-152, D-168 and D-190 in [DECISIONS.md](../DECISIONS.md).
 
 ```sh
 emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/src/app
+emu task ls --json ~/src/app
 emu task status fix-login --json ~/src/app
 emu task result fix-login --json ~/src/app
 emu task send fix-login --text "Use postgres" ~/src/app
@@ -565,6 +566,17 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     as `ended` (`detail`: `no answer came within the waiting cap of 1h0m0s; the workspace is kept`) once it has
     waited longer than 1 hour, well under a session's 8 h default deadline. `send` then refuses, and
     `emu import --task NAME REPO` brings the work back. The cap is a constant of emu, not a policy key.
+- **ls:** `emu task ls [--json] [--state STATE] [repo]` lists every task of the repo, by name, from the records under
+  `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true}`, each entry
+  `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "notes"}`.
+  - `state`, `detail` and the three times are the ones `emu task status` reports (see **status**), so a runner that
+    died reads as `ended` here too.
+  - `branches` counts the branches imported from the task's workspace, `null` when they could not be read (`notes`
+    says why). `verify` takes their verify results together: `flagged` when any branch's tip is flagged, `passed`
+    when every one passed, `not_run` otherwise, and `null` for a task with no branch.
+  - `--state STATE` keeps the tasks in that state (`running`, `waiting`, `ended`, `imported` or `refused`).
+  - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
+    and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal.
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
   `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `running`, `waiting` (a session that ended its turn to ask a question, see **Questions and
@@ -683,6 +695,7 @@ emu host serve ~/src/app
   - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`);
   - `task_status` (`name`, optional `wait_seconds`);
   - `task_result` (`name`, optional `wait_seconds`);
+  - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;
   - `task_send` (`name`, `text`), which is `emu task send`: it answers a waiting task or follows up an imported
     one;
   - `task_cancel` (`name`);
@@ -690,6 +703,8 @@ emu host serve ~/src/app
   - `task_land_request` (`name`, `branch`).
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
+    `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
+    tasks**).
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
   - `task_review` returns the `emu review --task --json` object. With `branch` it returns
     `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`: that branch's entry and the text
@@ -700,6 +715,15 @@ emu host serve ~/src/app
   wait is up. It then answers with the current state. A task that is not running answers at once. A value that is
   not a whole number of seconds, 0 or more, refuses the call. The host profile gives the agent no shell, so this is
   how it waits (D-168).
+- **Waiting on several tasks:** `task_list` takes `names`, task names separated by commas or spaces (default: every
+  task of the repo), and `state`, which filters the answer as `--state` does. A name the repo lacks refuses the call.
+  - With `wait_seconds` (as above, capped at 120) it blocks until one of the tasks `names` selects that was running
+    when the call began is no longer running, or the wait is up. A call whose selected tasks are none of them
+    running answers at once.
+  - `finished` names each such task, by name; it is empty without a wait and when the wait ran out. A task that
+    finished is named even when `state` leaves it out of `tasks`.
+  - While waiting, the server reads the repo's task records every 250 ms; the branches are read once, for the
+    answer (D-190).
 - **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task and
   not already landed, and records the request. It prints
   `land requested: task NAME branch B at COMMIT; the owner lands it with: emu land --task NAME --branch B REPO` on

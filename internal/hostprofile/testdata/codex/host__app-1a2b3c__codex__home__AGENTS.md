@@ -19,6 +19,10 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
 - `task_result` (`name`, optional `wait_seconds`) returns what a subagent would: the task's branches with their review flags and verify
   result, and the agent's handoff note.
+- `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
+  count and verify result; call it to find your tasks again instead of remembering their names. To wait on several
+  running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120): the call returns as soon
+  as one of them stops running, and `finished` names which. Without `names` it waits on every running task.
 - `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
 - `task_send` (`name`, `text`) answers a `waiting` task's questions or gives an `imported` one a follow-up.
 - `task_cancel` (`name`) stops a task.

@@ -76,13 +76,19 @@ type ResultDoc struct {
 	Notes          []string             `json:"notes"`
 }
 
-// findTask resolves the repo argument and task name to the task.
-func (h Host) findTask(repoArg string, name repo.TaskName) (repo.Path, workspace.Task, error) {
+// repoOf resolves the repo argument to the repo's root and slug.
+func repoOf(repoArg string) (repo.Path, repo.Slug, error) {
 	root, err := repo.ResolveRepo(context.Background(), repoArg)
 	if err != nil {
-		return repo.Path{}, workspace.Task{}, err
+		return repo.Path{}, repo.Slug{}, err
 	}
 	parent, err := repo.SlugOf(root)
+	return root, parent, err
+}
+
+// findTask resolves the repo argument and task name to the task.
+func (h Host) findTask(repoArg string, name repo.TaskName) (repo.Path, workspace.Task, error) {
+	root, parent, err := repoOf(repoArg)
 	if err != nil {
 		return repo.Path{}, workspace.Task{}, err
 	}

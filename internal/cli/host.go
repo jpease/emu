@@ -33,7 +33,7 @@ for a host agent, on the owner-only Unix socket $EMU_STATE/host/<slug>.sock. Run
 as the owner; the host tool starts the MCP front 'emu-taskctl SOCKET' as an MCP server, and its sandbox profile allows
 that one socket. The front only forwards; every check runs here.
 
-The tools are task_start, task_status, task_result, task_send,
+The tools are task_start, task_status, task_result, task_list, task_send,
 task_cancel, task_review and task_land_request. Every task they touch is the repo's: no tool takes a repo, a path, a
 network profile or a flag, and an argument a tool does not name is refused. A start runs as 'emu task start' does
 (the repo's policy tool and caps, --net llm unless the owner's task_net says dev). task_review does not mark a branch

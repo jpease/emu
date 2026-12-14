@@ -345,6 +345,14 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			},
 		},
 		{
+			name: "ls", summary: "list the repo's tasks: state, times, branch count and verify result", usage: taskLsUsage,
+			parse: parseTaskLs, operands: []valueHint{dir("repo")},
+			flags: []flagSpec{
+				{"--json", valueHint{}, "print the list as one JSON object"},
+				{"--state", choice("STATE", "running", "waiting", "ended", "imported", "refused"), "list only the tasks in this state"},
+			},
+		},
+		{
 			name: "status", summary: "where a task stands: its state, its branches' states and the next steps", usage: taskStatusUsage,
 			parse: parseTaskStatus, operands: []valueHint{text("NAME"), dir("repo")},
 			flags: []flagSpec{{"--json", valueHint{}, "print the status as one JSON object"}},
