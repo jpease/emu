@@ -352,6 +352,8 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			flags: []flagSpec{
 				{"--json", valueHint{}, "print the list as one JSON object"},
 				{"--state", choice("STATE", "queued", "running", "waiting", "ended", "imported", "refused"), "list only the tasks in this state"},
+				{"--names", text("NAMES"), "list only these tasks (names separated by commas or spaces)"},
+				{"--wait", text("DUR"), "first wait up to DUR until one of the listed tasks that was queued or running is neither"},
 			},
 		},
 		{

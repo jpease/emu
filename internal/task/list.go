@@ -12,12 +12,23 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// ListOptions is a parsed emu task ls: the repo, the one state to list ("": every state) and the output form.
+// ListOptions is a parsed emu task ls: the repo, the one state to list ("": every state), the tasks to list (nil:
+// every task), the wait on them (#53, D-260) and the output form.
 type ListOptions struct {
 	RepoArg string
 	State   string
+	Names   []repo.TaskName
+	Wait    sys.Timeout // 0: no wait; else wait up to Wait for a selected task to finish, and exit by the outcome
 	JSON    bool
 }
+
+// The exit statuses of emu task ls --wait that are no failure (D-260): 0 is a selected task finished.
+const (
+	// ExitWaitOver is the wait running out with every watched task still queued or running: call again to go on.
+	ExitWaitOver = 3
+	// ExitNothingToWait is a wait on selected tasks none of which was queued or running: nothing will finish.
+	ExitNothingToWait = 4
+)
 
 // states are the states a reader sees (view), in the order docs/design-host-tasks.md section 4.4 gives them.
 var states = []string{workspace.TaskQueued, workspace.TaskRunning, workspace.TaskWaiting, workspace.TaskEnded, workspace.TaskImported, workspace.TaskRefused}
@@ -73,18 +84,38 @@ type ListDoc struct {
 	Notes     []string    `json:"notes"`
 }
 
-// List prints every task of the repo, or those in state o.State.
+// List prints every task of the repo, or those o.Names selects, or those in state o.State. With o.Wait it first
+// waits up to it for a selected task that was queued or running to finish (ListWait), prints the list with the tasks
+// that finished, and returns ExitWaitOver or ExitNothingToWait as an exit status when none did.
 func List(h Host, o ListOptions) error {
 	root, parent, err := repoOf(o.RepoArg)
 	if err != nil {
 		return err
 	}
-	d := h.Listing(root, parent, workspace.TasksOf(h.C, parent), o.State, time.Now())
-	if o.JSON {
-		return sys.WriteJSON(h.Out, d)
+	d, watched, err := h.ListWait(root, parent, o.Names, o.State, o.Wait.Duration())
+	if err != nil {
+		return err
 	}
-	_, err = fmt.Fprint(h.Out, d.text())
-	return err
+	switch {
+	case o.Wait == 0 && o.JSON:
+		return sys.WriteJSON(h.Out, d.ListDoc)
+	case o.Wait == 0:
+		_, err = fmt.Fprint(h.Out, d.text())
+		return err
+	case o.JSON:
+		err = sys.WriteJSON(h.Out, d)
+	default:
+		_, err = fmt.Fprint(h.Out, d.text()+d.waitText(watched, o.Wait))
+	}
+	switch {
+	case err != nil:
+		return err
+	case len(d.Finished) > 0:
+		return nil
+	case watched == 0:
+		return sys.ExitError{Code: ExitNothingToWait}
+	}
+	return sys.ExitError{Code: ExitWaitOver}
 }
 
 // Listing is the list of tasks ts of the repo at root, keeping only those in state ("": all) as a reader takes them
