@@ -217,6 +217,10 @@ The layout (D-134):
   a per-repo tasks lock, which opening a task also holds, so no task can open unmarked in between. It then stops
   whatever uses each workspace. A marked repo opens no task, not even one with a used name. `--lift` removes every
   mark.
+- **Another repository.** When the repo's own workspace record names other root commits than the repo at the path (a
+  new clone, or history rewritten since it was seeded), no new task opens; a used name still returns its task. The
+  refusal says that record blocks every task of the repo and names `emu rm <repo slug>`, which removes that
+  workspace and its tasks (D-250).
 - **Cleanup.** "Landed or clean" means the host holds the workspace's work: nothing is left that `emu import` has not
   brought back. Cleanup removes such a task's clone, HOME and records, the task record included. It keeps a task that
   is in use, quarantined, holding unimported work, or whose work cannot be measured. Only the owner's `--force`
