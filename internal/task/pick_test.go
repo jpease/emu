@@ -147,7 +147,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 			if f.hasTask(t, "fix-login") || len(f.spawned) > 0 || len(f.ran) > 0 || out.Len() > 0 {
 				t.Errorf("a refused start left task %v, %d runners, %d sessions, output %q", f.hasTask(t, "fix-login"), len(f.spawned), len(f.ran), out.String())
 			}
-			slot, err := machinecap.Take(f.c.StateDir, 1, "other", nil)
+			slot, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 			if err != nil {
 				t.Errorf("a refused start holds the machine slot: %v", err)
 			}

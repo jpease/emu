@@ -23,7 +23,7 @@ func (c *autoClock) advance(d time.Duration) {
 // markPF records, as a session's pf up does, that the vm-pf rules may be loaded.
 func (r *rig) markPF() {
 	r.t.Helper()
-	if err := markPF(r.c.VMStateDir); err != nil {
+	if err := markPF(r.c.HostStateDir); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -31,7 +31,7 @@ func (r *rig) markPF() {
 // looked records that a reap asked vm-pf just now, so the daily backstop is not due.
 func (r *rig) looked() {
 	r.t.Helper()
-	if err := driver.Stamp(pfStamp(r.c.VMStateDir), r.clk.now()); err != nil {
+	if err := driver.Stamp(pfStamp(r.c.HostStateDir), r.clk.now()); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -111,13 +111,13 @@ func TestReapLooksWhenTheTokenExists(t *testing.T) {
 // A marker or token whose state cannot be read counts as present: the gate fails toward looking.
 func TestPFMayBeLoadedWhenTheFilesCannotBeRead(t *testing.T) {
 	base := t.TempDir()
-	blocker := filepath.Join(base, "vmstate")
-	writeFile(t, blocker, "not a directory") // vmstate/pf.loaded is then unreadable (ENOTDIR), not absent
-	d := &Driver{c: &config.Config{VMStateDir: blocker}}
+	blocker := filepath.Join(base, "hoststate")
+	writeFile(t, blocker, "not a directory") // hoststate/vm/pf.loaded is then unreadable (ENOTDIR), not absent
+	d := &Driver{c: &config.Config{HostStateDir: blocker}}
 	if !d.pfMayBeLoaded() {
 		t.Error("an unreadable marker was taken for an absent one")
 	}
-	d = &Driver{c: &config.Config{VMStateDir: filepath.Join(base, "empty")}, pfToken: filepath.Join(base, "none")}
+	d = &Driver{c: &config.Config{HostStateDir: filepath.Join(base, "empty")}, pfToken: filepath.Join(base, "none")}
 	if d.pfMayBeLoaded() {
 		t.Error("absent marker and token were taken for rules that may be loaded")
 	}
@@ -131,7 +131,7 @@ func TestReapUnloadsTheRulesOfAKilledSession(t *testing.T) {
 	var markerAtUp bool
 	r.onPF = func(verb string) {
 		if verb == "up" {
-			markerAtUp = exists(pfMarker(r.c.VMStateDir))
+			markerAtUp = exists(pfMarker(r.c.HostStateDir))
 		}
 	}
 	if err := r.d.pfc().up(context.Background()); err != nil {
@@ -141,7 +141,7 @@ func TestReapUnloadsTheRulesOfAKilledSession(t *testing.T) {
 		t.Error("vm-pf up ran before the marker was written: a reap in between would have looked at nothing")
 	}
 	// emu run is killed: no end. Its VM is still running.
-	vmSlot, err := takeSlot(r.c.VMStateDir, "killed session")
+	vmSlot, err := takeSlot(r.c.HostStateDir, "killed session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestReapUnloadsTheRulesOfAKilledSession(t *testing.T) {
 	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf up"}) {
 		t.Errorf("a VM still runs: %q; want no check or down", got)
 	}
-	if !exists(pfMarker(r.c.VMStateDir)) {
+	if !exists(pfMarker(r.c.HostStateDir)) {
 		t.Fatal("the marker went while a VM ran")
 	}
 
@@ -159,7 +159,7 @@ func TestReapUnloadsTheRulesOfAKilledSession(t *testing.T) {
 	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf up", "vm-pf check", "vm-pf down"}) {
 		t.Errorf("after the VM exited: %q; want the rules unloaded", got)
 	}
-	if exists(pfMarker(r.c.VMStateDir)) {
+	if exists(pfMarker(r.c.HostStateDir)) {
 		t.Error("the marker stayed after the rules were unloaded")
 	}
 	r.events = nil
@@ -177,12 +177,12 @@ func TestReapKeepsTheMarkerUntilVmPfIsDown(t *testing.T) {
 	if err := r.d.Reap(context.Background()); err == nil {
 		t.Fatal("a failed down was not reported")
 	}
-	if !exists(pfMarker(r.c.VMStateDir)) {
+	if !exists(pfMarker(r.c.HostStateDir)) {
 		t.Fatal("the marker went although vm-pf down failed")
 	}
 	r.pfRC["down"] = 0
 	r.reap()
-	if exists(pfMarker(r.c.VMStateDir)) {
+	if exists(pfMarker(r.c.HostStateDir)) {
 		t.Error("the marker stayed after a down that worked")
 	}
 
@@ -190,8 +190,8 @@ func TestReapKeepsTheMarkerUntilVmPfIsDown(t *testing.T) {
 	r.pfRC["check"] = 3
 	r.events = nil
 	r.reap()
-	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || exists(pfMarker(r.c.VMStateDir)) {
-		t.Errorf("events %q, marker present %v; want one check and the marker dropped", got, exists(pfMarker(r.c.VMStateDir)))
+	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || exists(pfMarker(r.c.HostStateDir)) {
+		t.Errorf("events %q, marker present %v; want one check and the marker dropped", got, exists(pfMarker(r.c.HostStateDir)))
 	}
 }
 
@@ -201,12 +201,12 @@ func TestReapKeepsTheMarkerUntilVmPfIsDown(t *testing.T) {
 func TestAnotherInstancesVMKeepsTheRules(t *testing.T) {
 	r := newRig(t)
 	other := newRig(t)
-	other.c.VMStateDir = r.c.VMStateDir // another EMU_STATE and EMU_TMP on the same host
+	other.c.HostStateDir = r.c.HostStateDir // another EMU_STATE and EMU_TMP on the same host
 	ctx := context.Background()
 	if err := other.d.pfc().up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	theirs, err := takeSlot(other.c.VMStateDir, "other instance session")
+	theirs, err := takeSlot(other.c.HostStateDir, "other instance session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,19 +216,19 @@ func TestAnotherInstancesVMKeepsTheRules(t *testing.T) {
 	if got := r.vmPFCalls(); slices.Contains(got, "vm-pf down") {
 		t.Fatalf("reap with another instance's VM running: %q; want no down", got)
 	}
-	mine, err := takeSlot(r.c.VMStateDir, "this instance session")
+	mine, err := takeSlot(r.c.HostStateDir, "this instance session")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mine.release()
-	if _, err := takeSlot(r.c.VMStateDir, "third"); err == nil || !strings.Contains(err.Error(), "other instance session") {
+	if _, err := takeSlot(r.c.HostStateDir, "third"); err == nil || !strings.Contains(err.Error(), "other instance session") {
 		t.Errorf("a third VM across the two instances: %v; want a refusal naming the other instance's", err)
 	}
 	r.events = nil
 	r.d.pfc().end(ctx, mine.n)
-	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || !exists(pfMarker(r.c.VMStateDir)) {
+	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || !exists(pfMarker(r.c.HostStateDir)) {
 		t.Errorf("session end with another instance's VM running: %q, marker %v; want a check and the marker kept",
-			got, exists(pfMarker(r.c.VMStateDir)))
+			got, exists(pfMarker(r.c.HostStateDir)))
 	}
 }
 
@@ -237,25 +237,25 @@ func TestSessionEndRemovesTheMarkerOnlyWithTheDown(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	r.markPF()
-	other, err := takeSlot(r.c.VMStateDir, "other VM")
+	other, err := takeSlot(r.c.HostStateDir, "other VM")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.d.pfc().end(ctx, 1-other.n)
-	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || !exists(pfMarker(r.c.VMStateDir)) {
-		t.Fatalf("with another VM running: %q, marker %v; want a check and the marker kept", got, exists(pfMarker(r.c.VMStateDir)))
+	if got := r.vmPFCalls(); !reflect.DeepEqual(got, []string{"vm-pf check"}) || !exists(pfMarker(r.c.HostStateDir)) {
+		t.Fatalf("with another VM running: %q, marker %v; want a check and the marker kept", got, exists(pfMarker(r.c.HostStateDir)))
 	}
 	other.release()
 
 	r.events = nil
 	r.pfRC["down"] = 1
 	r.d.pfc().end(ctx, 0)
-	if !exists(pfMarker(r.c.VMStateDir)) {
+	if !exists(pfMarker(r.c.HostStateDir)) {
 		t.Fatal("the marker went although the down failed")
 	}
 	r.pfRC["down"] = 0
 	r.d.pfc().end(ctx, 0)
-	if exists(pfMarker(r.c.VMStateDir)) {
+	if exists(pfMarker(r.c.HostStateDir)) {
 		t.Error("the marker stayed after the last VM's down")
 	}
 }
@@ -263,7 +263,7 @@ func TestSessionEndRemovesTheMarkerOnlyWithTheDown(t *testing.T) {
 // With no way to record that rules may be loaded, up loads none: they would outlive a killed emu run unseen.
 func TestPFUpRefusesWhenTheMarkerCannotBeWritten(t *testing.T) {
 	r := newRig(t)
-	if err := os.MkdirAll(pfMarker(r.c.VMStateDir), 0o700); err != nil { // a directory where the marker belongs
+	if err := os.MkdirAll(pfMarker(r.c.HostStateDir), 0o700); err != nil { // a directory where the marker belongs
 		t.Fatal(err)
 	}
 	if err := r.d.pfc().up(context.Background()); err == nil {

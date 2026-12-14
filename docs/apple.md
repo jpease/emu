@@ -357,7 +357,7 @@ note, and `emu import` reads the store without booting it.
 `emu ls` shows each live VM session under `running macOS VM sessions:`.
 
 `emu reap` deletes clones whose export was recorded, and unloads the vm-pf rules when no emu VM runs. It asks vm-pf
-(through sudo) only while `$EMU_VM_STATE/pf.loaded` or vm-pf's token file says the rules may be loaded, and once a
+(through sudo) only while `$EMU_HOST_STATE/vm/pf.loaded` or vm-pf's token file says the rules may be loaded, and once a
 day. So an idle host runs no sudo. A VM of any emu instance on the host keeps the rules loaded.
 
 ### Goldens from before the per-boot identity

@@ -196,7 +196,7 @@ func newRig(t *testing.T) *rig {
 		}
 		return p
 	}
-	c := &config.Config{Root: dir("assets"), ExeDir: dir("bin"), ConfigDir: dir("config"), TmpDir: dir("tmp"), StateDir: dir("state"), VMStateDir: dir("vmstate")}
+	c := &config.Config{Root: dir("assets"), ExeDir: dir("bin"), ConfigDir: dir("config"), TmpDir: dir("tmp"), StateDir: dir("state"), HostStateDir: dir("hoststate")}
 	r := &rig{t: t, c: c, vmDir: dir("vm"), clk: newAutoClock(), helper: filepath.Join(dir("libexec"), "vm-pf"),
 		vmFree: 500 * sys.GiB, pfRC: map[string]int{}, keyLine: make(chan string, 1), keyEOF: make(chan struct{}), mcpIn: make(chan string, 1),
 		verifyKill: make(chan struct{})}

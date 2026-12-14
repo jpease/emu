@@ -496,7 +496,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	defer func() { span.End(err) }()
 	d := s.d
 	if !s.hasSlot {
-		sl, err := sessionSlot(ctx, d.fx.clk, d.c.VMStateDir, s.p.slug.String()+" "+purpose, wait)
+		sl, err := sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait)
 		if err != nil {
 			return blocked(err)
 		}

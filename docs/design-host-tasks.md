@@ -304,8 +304,9 @@ Disk keeps the global floor: when free space drops below it, every session is en
 others. The user docs say so (owner, #264).
 
 Built (D-136): the cap is the global policy key `machine_cap` (default 2). Each task runner and schedule tick holds a
-locked slot file under `$EMU_STATE/machine/slots/` while it runs. A macOS VM slot in use counts too, unless its
-session's workspace is one a slot already counts. A tick on a full machine skips. The cap does not refuse an
+locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by every emu instance (D-189). A macOS
+VM slot in use counts too, unless its session's workspace is one a slot already counts. A tick on a full machine
+skips. The cap does not refuse an
 interactive `emu run`, but that run's VM counts.
 
 ## 5. Verbs

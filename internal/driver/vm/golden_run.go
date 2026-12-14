@@ -94,7 +94,7 @@ func (e *env) create(ctx context.Context, ipsw string) error {
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.VMStateDir, "golden create")
+	s, err := takeSlot(e.c.HostStateDir, "golden create")
 	if err != nil {
 		return err
 	}
@@ -357,7 +357,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}); err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.VMStateDir, "golden provision")
+	s, err := takeSlot(e.c.HostStateDir, "golden provision")
 	if err != nil {
 		return err
 	}
@@ -677,7 +677,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	if err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.VMStateDir, "doctor")
+	s, err := takeSlot(e.c.HostStateDir, "doctor")
 	if err != nil {
 		return err
 	}

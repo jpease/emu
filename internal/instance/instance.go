@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 )
 
 // Env selects the instance: empty for the default one.
@@ -33,6 +34,27 @@ func Check(name string) error {
 // Name is this process's instance, from the environment; "" is the default instance. emu checks it when it loads its
 // configuration.
 func Name() string { return os.Getenv(Env) }
+
+// holderMark starts the suffix HolderSuffix adds.
+const holderMark = ", instance "
+
+// HolderSuffix ends what this process writes into a lock shared by every instance on the host (a macOS VM slot, a
+// machine cap slot): ", instance NAME" for a named instance, nothing for the default one. A refusal that lists the
+// holders then names another instance's work as such.
+func HolderSuffix() string {
+	if name := Name(); name != "" {
+		return holderMark + name
+	}
+	return ""
+}
+
+// OfHolder is the instance a holder text names (HolderSuffix): "" for the default instance.
+func OfHolder(text string) string {
+	if i := strings.LastIndex(text, holderMark); i >= 0 {
+		return strings.TrimSpace(text[i+len(holderMark):])
+	}
+	return ""
+}
 
 // PrefixOf starts the name of every container, network and volume of instance name that another instance could also
 // make: "emu-" for the default instance, "emu-NAME-" for a named one.

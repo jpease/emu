@@ -28,7 +28,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -5740,7 +5740,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
 - **Decision (owner):** every emu instance (D-187) takes its VM slots and its vm-pf lock, and writes and reads the
-  marker that the rules may be loaded, in one directory: `EMU_VM_STATE`, default `~/.local/state/emu-vm-host` for
+  marker that the rules may be loaded, in one directory: `EMU_HOST_STATE` (under `vm/`), default `~/.local/state/emu-host-shared` for
   every instance. Each instance keeps its own goldens, clones, workspace store and proxy.
   - **Reason:** the slots, the pf lock and the marker lived under each instance's `EMU_STATE` and `EMU_TMP`, but what
     they guard is the host's. Virtualization.framework runs two macOS VMs per host, not per instance. Slot N always
@@ -5758,5 +5758,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A slot's repo hosts (D-188) left by a killed session stay in that instance's proxy while another instance's VM
     holds the slot; the reap after it frees drops them. No VM of the first instance can use those listeners meanwhile.
   - Upgrading: an emu from before this locks the old per-instance paths, so upgrade with no macOS VM running. A
-    leftover `$EMU_STATE/vm/pf.loaded` is ignored; the daily `vm-pf check` (now dated by `$EMU_VM_STATE/pf.checked`)
-    still finds rules an old emu left loaded. vm-pf itself is unchanged, so no new `emu vm install` is needed.
+    leftover `$EMU_STATE/vm/pf.loaded` is ignored; the daily `vm-pf check` (now dated by
+    `$EMU_HOST_STATE/vm/pf.checked`) still finds rules an old emu left loaded. vm-pf itself is unchanged, so no new
+    `emu vm install` is needed.
+- **Amended (#36, owner):** the machine cap (D-136) is the host's too: its slots move from `$EMU_STATE/machine/slots/`
+  to `$EMU_HOST_STATE/machine/slots/`, so the design's "one cap for the whole machine" holds across instances. The
+  setting #32 named `EMU_VM_STATE` (default `~/.local/state/emu-vm-host`) is renamed `EMU_HOST_STATE` (default
+  `~/.local/state/emu-host-shared`), with the VM files under `vm/`, before any release shipped the old name.
+  - Each instance refuses at its own `machine_cap`, counting every instance's slots. A named instance's holder ends
+    with `, instance NAME`, and a VM counts once only against a slot of the same slug in the same instance.
+  - **Rejected:** keeping `EMU_VM_STATE` and adding `machine/slots/` under it (a name that says VM for the task cap);
+    documenting a per-instance cap (a test or second instance could double the unattended load on a shared machine).
+  - Upgrading: a task or tick that an older emu started holds a slot in the old directory, which this emu does not
+    count; upgrade with none running.

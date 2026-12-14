@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 // session on SIGTERM.
 func envHost() Host {
 	d := filepath.SplitList(os.Getenv(emuTestDirs))
-	c := &config.Config{StateDir: d[0], TmpDir: d[1], ConfigDir: d[2]}
+	c := &config.Config{StateDir: d[0], TmpDir: d[1], ConfigDir: d[2], HostStateDir: filepath.Join(d[0], "host")}
 	h := testHost(c)
 	h.Out = os.Stdout
 	h.LogDir = d[3]
@@ -140,7 +140,7 @@ func newFixture(t *testing.T, limit int) fixture {
 	gitRun(t, "", "init", "-q", "-b", "main", root)
 	gitRun(t, root, "commit", "-q", "--allow-empty", "-m", "init")
 	f := fixture{c: &config.Config{StateDir: filepath.Join(base, "state"), TmpDir: filepath.Join(base, "tmp"),
-		ConfigDir: filepath.Join(base, "config")}, root: root, log: filepath.Join(base, "logs")}
+		ConfigDir: filepath.Join(base, "config"), HostStateDir: filepath.Join(base, "state", "host")}, root: root, log: filepath.Join(base, "logs")}
 	for _, d := range []string{f.c.StateDir, f.c.TmpDir, f.c.ConfigDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -241,7 +241,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 	if !tk.Status.Live() {
 		t.Fatalf("after the caller exited the task is %+v; want its runner running", tk.Status)
 	}
-	if _, err := machinecap.Take(f.c.StateDir, 1, "emu-other task x", nil); !errors.As(err, &machinecap.Full{}) {
+	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil); !errors.As(err, &machinecap.Full{}) {
 		t.Fatalf("the runner does not hold the machine slot start took: %v", err)
 	}
 	waitFor(t, "the session to start", func() bool {
@@ -259,7 +259,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 		t.Errorf("the runner recorded imported without importing: %v", err)
 	}
 	waitFor(t, "the runner to free its slot", func() bool {
-		s, err := machinecap.Take(f.c.StateDir, 1, "emu-other task x", nil)
+		s, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil)
 		s.Release()
 		return err == nil
 	})
@@ -320,7 +320,7 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 // A start beyond the cap is refused at once and opens no task; a name the repo has returns that task even then.
 func TestStartRefusesAFullMachine(t *testing.T) {
 	f := newFixture(t, 1)
-	held, err := machinecap.Take(f.c.StateDir, 1, "emu-other schedule nightly", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

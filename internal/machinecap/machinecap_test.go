@@ -51,6 +51,25 @@ func TestTakeCountsVMSlotsOnce(t *testing.T) {
 	a.Release()
 }
 
+// Every instance shares the slots (D-189): a named instance's holder says so, a refusal names it, and its VM on a repo
+// the other instance also works on is separate work, counted again.
+func TestTakeAcrossInstances(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("EMU_INSTANCE", "it")
+	theirs := mustTake(t, host, 2, "emu-bbbbbb task a", nil)
+	defer theirs.Release()
+	t.Setenv("EMU_INSTANCE", "")
+	vm := []string{"emu-aaaaaa session, pid 9, instance it"}
+	_, err := Take(host, 2, "emu-aaaaaa task b", vm)
+	if !errors.As(err, &Full{}) || !strings.Contains(err.Error(), "emu-bbbbbb task a, instance it") ||
+		!strings.Contains(err.Error(), "macOS VM: emu-aaaaaa session, pid 9, instance it") {
+		t.Fatalf("the default instance with the other's task and VM on the machine: %v; want Full naming both", err)
+	}
+	own := []string{"emu-aaaaaa session, pid 9"}
+	mine := mustTake(t, host, 2, "emu-aaaaaa task b", own) // its own VM is the same work as its task
+	mine.Release()
+}
+
 // However many starts race, no more than the cap hold a slot.
 func TestTakeNeverExceedsTheCap(t *testing.T) {
 	state := t.TempDir()

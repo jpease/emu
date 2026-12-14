@@ -169,7 +169,7 @@ func TestQuestionWaitingSendAndTheConversationContinues(t *testing.T) {
 				t.Errorf("first session ran %q; want %q", f.cv.argv[0], tc.first)
 			}
 			// A waiting task holds no key: no session runs, and the machine slot is free.
-			slot, err := machinecap.Take(f.c.StateDir, 1, "other", nil)
+			slot, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 			if err != nil {
 				t.Fatalf("a waiting task holds the machine slot: %v", err)
 			}
@@ -432,7 +432,7 @@ func TestSendRefusals(t *testing.T) {
 	}
 
 	// A full machine refuses, never queues.
-	held, err := machinecap.Take(f.c.StateDir, 1, "other", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

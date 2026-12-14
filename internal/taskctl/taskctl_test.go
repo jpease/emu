@@ -105,7 +105,8 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{c: &config.Config{StateDir: filepath.Join(base, "s"), TmpDir: filepath.Join(base, "t"), ConfigDir: filepath.Join(base, "c")},
+	f := &fixture{c: &config.Config{StateDir: filepath.Join(base, "s"), TmpDir: filepath.Join(base, "t"), ConfigDir: filepath.Join(base, "c"),
+		HostStateDir: filepath.Join(base, "s", "host")},
 		root: filepath.Join(base, "app"), other: filepath.Join(base, "other"), liveRunner: liveRunner}
 	for _, d := range []string{f.c.StateDir, f.c.TmpDir, f.c.ConfigDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

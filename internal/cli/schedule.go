@@ -140,7 +140,7 @@ type scheduleResumeCommand struct{ name string }
 type scheduleTickCommand struct{ name string }
 
 func (o scheduleAddCommand) Exec(c *config.Config) error {
-	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.VMStateDir)
+	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.HostStateDir)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (o scheduleAddCommand) Exec(c *config.Config) error {
 }
 
 func (o scheduleLsCommand) Exec(c *config.Config) error {
-	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.VMStateDir)
+	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.HostStateDir)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func (o scheduleLsCommand) Exec(c *config.Config) error {
 }
 
 func (o scheduleRmCommand) Exec(c *config.Config) error {
-	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.VMStateDir)
+	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.HostStateDir)
 	if err != nil {
 		return err
 	}
@@ -164,7 +164,7 @@ func (o scheduleRmCommand) Exec(c *config.Config) error {
 }
 
 func (o scheduleResumeCommand) Exec(c *config.Config) error {
-	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.VMStateDir)
+	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.HostStateDir)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (o scheduleResumeCommand) Exec(c *config.Config) error {
 }
 
 func (o scheduleTickCommand) Exec(c *config.Config) error {
-	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.VMStateDir)
+	h, err := schedule.StdHost(c.StateDir, c.ConfigDir, c.HostStateDir)
 	if err != nil {
 		return err
 	}
