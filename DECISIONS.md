@@ -3457,6 +3457,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Stopping at the first failed extension: one broken definition would block the rest.
 - **Amended by D-120:** bare `emu build` no longer builds anything. `emu build all` does what it did, and
   `emu build refresh` rebuilds only what emu built before and is out of date.
+- **Amended (#55):** `image/semgrep-requirements.txt` overrides semgrep's own pins of `mcp` (1.29.0) and `wcmatch`
+  (8.x) with releases that fix their advisories (1.30.0, 13.0), as no semgrep release allows them.
+  - The file's header lists the overrides and the `uv pip compile` command; the other pins are unchanged.
+  - `--no-deps` installs the venv without checking semgrep's declared ranges. A scan's results, its rule `paths`
+    globs and the `semgrep mcp` tools are unchanged with the overrides.
+  - Each override is dropped once a semgrep release allows a fixed version.
 
 ### `emu build` takes explicit targets: refresh, all, base or extension names (#179, #244) {#D-120}
 
