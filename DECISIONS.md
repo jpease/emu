@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -5865,6 +5865,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `finished` names one once it is neither (D-192). `state` also takes `queued`.
 - **Amended (#42):** each entry also has `conflicts`, the count of its branches' conflicts (D-193), and the object a
   top-level `notes` for the conflict check's notes that concern every task.
+- **Amended (#70):** `branches` counts only the branches that hold the task's work, and `unchanged` those still at a
+  commit the task was seeded with, which `verify` leaves out too (D-220).
 
 ### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
 
@@ -6002,6 +6004,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     later. A branch whose tip is the seed holds none of the task's work. A commit on the base branch in between
     seeds the workspace instead; the recorded commit is then an older one of the branch, and a branch at it carries
     none of the task's work either. A task recorded before has no seed, and nothing of it is left out.
+    **Amended (#70):** the record also keeps `trunk_seed`, the policy `base` branch's commit at the same moment, and
+    a branch at either seed is left out (D-220).
   - **How.** `importer.Merger` runs the merge `emu land` works out (`git merge-tree --write-tree`, the host's filters
     and merge drivers off, `hostDrivers`), now shared with the landing's `mergeResult` and the landed check
     (`mergeTree`). The task branch is merged into the checked-out branch, and a later branch into an earlier one
@@ -6139,3 +6143,37 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a placeholder ID (`D-NEW-<branch>`) renumbered by a merge step (a helper script and a step every
   landing must run, and citations that are not stable until then); keeping IDs contiguous and having orchestrators
   assign them to stacked branches (branches could no longer land in any order).
+
+### A task lists as its branches only those not at a commit it was seeded with (#70) {#D-220}
+
+- **Decision (implementer):** the issue's "at least report" option. A task's import still brings back every branch of
+  its workspace; `emu task ls`, `status` and `result` (and `task_list`, `task_status`, `task_result`) leave out of
+  `branches`, the folded verify result and the land steps each branch whose tip is a commit the task was seeded with,
+  and list those as `unchanged` (`{branch, commit}`; a count in `ls`; one line of session text without `--json`).
+  `task_review` lists them in `unchanged` too and refuses one as its `branch`, and `task_land_request` refuses such a
+  branch. `emu import`, `emu review --task` and `emu land --task` are unchanged.
+  - **The seeds.** The first session records, beside `seed` (D-193), `trunk_seed`: the commit the repo's policy
+    `base` names when the session starts, which the seed bundles and writes as `refs/remotes/origin/<base>`. A session
+    that makes a local branch of it (`git branch main origin/main`) brings that branch back untouched. Those are the
+    only host commits a seed carries as branch tips, so they are the commits a branch can sit at without the task
+    having written anything; a branch at either is unchanged whatever its name (`workspace.Task.AtSeed`).
+  - **Old tasks.** A task recorded before #42 has no seeds and one recorded before #70 no `trunk_seed`; their
+    branches are listed as before, with nothing left out.
+  - **One rule.** The conflict check (D-193) uses the same `AtSeed`, so a branch is a seed there exactly when it is
+    unchanged here.
+- **Reason:** a task stacked on another task's branch, or one whose session checked out the trunk, reported "2
+  branches" for one branch of work, offered land steps for branches it never touched and, before D-193's seed, checked
+  them for conflicts as its own. Filtering what is reported fixes every place the orchestrator reads from, with no
+  change to the import's checks: the import writes, verifies and scans every ref it writes, and an owner reviewing
+  with `emu review --task` still sees all of them.
+- **Consequence:**
+  - A branch the task created and never committed on is unchanged too, and reported so.
+  - A host agent reviews and asks to land only what `task_result` lists; the owner's `emu review --task` shows every
+    imported branch.
+  - A branch the session moved back to a seed commit (a reset of its own work) is reported unchanged, as it holds
+    none of the task's work.
+  - The unchanged branches still have refs under `refs/agent/<task workspace>/`, so `emu import`'s verify runs and
+    `emu ls` still cover them.
+- **Rejected:** leaving unchanged branches out of the import itself (the bundle's branch list is the import's unit:
+  its checks, records and ref deletions would each need the task's seeds, for no gain to a reader of `task result`);
+  matching a seed by branch name as well as commit (a branch of any name at a seed commit holds no work).

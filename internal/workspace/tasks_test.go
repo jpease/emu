@@ -383,6 +383,27 @@ func TestTaskRecordKeepsItsConversation(t *testing.T) {
 	}
 }
 
+// Both seed commits survive the record, and a branch is at the seed when its tip is either; with no seed recorded no
+// tip is, the empty one included.
+func TestTaskRecordKeepsItsSeeds(t *testing.T) {
+	c := taskConfig(t)
+	root := initRepo(t, t.TempDir()+"/app", "init")
+	parent, _ := repo.SlugOf(root)
+	tk, _ := mustOpen(t, c, root, "fix")
+	if tk.AtSeed("") {
+		t.Error("a task with no seed recorded has the empty commit at its seed")
+	}
+	const seed, trunk = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	if _, err := UpdateTask(c, tk, func(cur *Task) { cur.Seed, cur.TrunkSeed = seed, trunk }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := FindTask(c, parent, tk.Name)
+	if got.Seed != seed || got.TrunkSeed != trunk || !got.AtSeed(seed) || !got.AtSeed(trunk) ||
+		got.AtSeed("3333333333333333333333333333333333333333") || got.AtSeed("") {
+		t.Errorf("record %+v; want both seeds kept, and only they at the seed", got)
+	}
+}
+
 // Cleanup removes a task workspace only when it is idle and its work is in the host repo: one with unimported work,
 // with work that cannot be measured, or in use survives with its records, and so does the review of a branch that is
 // not landed. --force removes one with work.
@@ -504,6 +525,8 @@ func TestMalformedTaskRecordsAreIgnored(t *testing.T) {
 		`{"name":"fix","repo":"/r/app","parent":"other-000000","slug":"` + good.String() + `","base":"main"}`,
 		`{"name":"fix","repo":"r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main"}`,
 		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"-x"}`,
+		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","seed":"main"}`,
+		`{"name":"fix","repo":"/r/app","parent":"` + parent.String() + `","slug":"` + good.String() + `","base":"main","trunk_seed":"HEAD~1"}`,
 		`not json`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, "fix.json"), []byte(rec), 0o600); err != nil {

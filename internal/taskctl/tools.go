@@ -107,8 +107,9 @@ func tools() []tool {
 		{
 			name: "task_review",
 			desc: "The import report of each branch imported from a task of the bound repo, as emu review --task --json " +
-				"prints it; with branch, that branch's report, commits and diff as text (at most 256 KiB). Runs no repo " +
-				"code, and does not mark the branch reviewed: that record is the owner's, at a terminal.",
+				"prints it, with the branches still at a commit the task was seeded with (none of its work) moved to " +
+				"unchanged, as task_result lists them; with branch, that branch's report, commits and diff as text (at " +
+				"most 256 KiB). Runs no repo code, and does not mark the branch reviewed: that record is the owner's, at a terminal.",
 			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", false}},
 			run:  (*Server).reviewTask,
 		},
@@ -551,29 +552,32 @@ func (s *Server) reviewTask(a map[string]string, rec *callRecord) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := s.host.Report(t)
+	rep, err := s.host.Report(t)
 	if err != nil {
 		return nil, err
 	}
 	raw, ok := a["branch"]
 	if !ok {
-		return doc, nil
+		return task.ReviewOf(t, rep), nil
 	}
 	b, err := repo.ParseBranchName(raw)
 	if err != nil {
 		return nil, err
 	}
 	rec.branch = b.String()
-	i := slices.IndexFunc(doc.Branches, func(d importer.BranchDoc) bool { return d.Ref == b.String() })
+	i := slices.IndexFunc(rep.Branches, func(d importer.BranchDoc) bool { return d.Ref == b.String() })
 	if i < 0 {
 		return nil, sys.RefuseNoTry(fmt.Sprintf("task %s has no imported branch %s; task_review without a branch lists them", t.Name, b))
 	}
-	rec.commit = doc.Branches[i].Commit
+	rec.commit = rep.Branches[i].Commit
+	if t.AtSeed(rec.commit) {
+		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is still at a commit the task was seeded with: it holds none of the task's work", b, t.Name))
+	}
 	w := &capWriter{max: maxReviewText}
 	if err := s.review(t, b, w); err != nil {
 		return nil, err
 	}
-	return branchReviewDoc{Branch: doc.Branches[i],
+	return branchReviewDoc{Branch: rep.Branches[i],
 		Review: reviewText{Text: strings.ToValidUTF8(w.b.String(), "\uFFFD"), Truncated: w.cut, Untrusted: true}}, nil
 }
 
@@ -633,6 +637,9 @@ func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) 
 	rec.commit = st.Commit
 	if st.State == importer.StateLanded || st.State == importer.StatePushed {
 		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is already %s", b, t.Name, st.State))
+	}
+	if t.AtSeed(st.Commit) {
+		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is still at a commit the task was seeded with: it holds none of the task's work", b, t.Name))
 	}
 	p, err := s.host.Policy()
 	if err != nil {

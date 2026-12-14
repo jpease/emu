@@ -497,10 +497,10 @@ func Runner(h Host, o RunnerOptions) error {
 
 // sessionOptions are the options of the session the runner runs: the start prompt on the policy's tool, or with
 // o.Resume the sent text on the tool the task's first session ran, resuming the conversation id its record holds. A
-// first session records its tool in the task's record, which a resume reads, and the seed: the commit the task's base
-// branch names now, which the session's workspace is seeded from moments later (D-193). A commit made on the base
-// branch in between seeds the workspace instead; the record then names an older commit of the branch, and a branch
-// at that commit carries none of the task's work either.
+// first session records its tool in the task's record, which a resume reads, and the seeds: the commits the task's
+// base branch and the policy's base (the trunk) name now, which the session's workspace is seeded from moments later
+// (D-193, D-220). A commit made on either branch in between seeds the workspace instead; the record then names an
+// older commit of the branch, and a branch at that commit carries none of the task's work either.
 func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
 	if o.Resume {
 		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt)
@@ -509,17 +509,25 @@ func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task,
 	if err != nil {
 		return nil, err
 	}
-	seed, _ := repo.Git(context.Background(), root.String(), "rev-parse", "--verify", "-q", "refs/heads/"+t.Base+"^{commit}")
-	seed = strings.TrimSpace(seed)
-	if !repo.ObjectID.MatchString(seed) {
-		seed = ""
+	seed, trunk := branchCommit(root, t.Base), ""
+	if b := p.Repo(root.String()).Base; b != nil {
+		trunk = branchCommit(root, b.String())
 	}
 	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
-		cur.Tool, cur.Model, cur.Seed = string(opts.Tool), o.Model, seed
+		cur.Tool, cur.Model, cur.Seed, cur.TrunkSeed = string(opts.Tool), o.Model, seed, trunk
 	}); err != nil {
 		return nil, err
 	}
 	return opts, nil
+}
+
+// branchCommit is the commit host branch names in the repo at root; "" when it names none.
+func branchCommit(root repo.Path, branch string) string {
+	out, _ := repo.Git(context.Background(), root.String(), "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}")
+	if out = strings.TrimSpace(out); repo.ObjectID.MatchString(out) {
+		return out
+	}
+	return ""
 }
 
 // keepConversation records the conversation id the session's output carried (id, "" for none, as tool.IDCapture

@@ -51,8 +51,10 @@ type ListEntry struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
-	// Branches counts the branches imported from the task's workspace; null when they could not be read.
-	Branches *int `json:"branches"`
+	// Branches counts the branches imported from the task's workspace but those still at one of the task's seed
+	// commits, which Unchanged counts (D-220); both null when they could not be read.
+	Branches  *int `json:"branches"`
+	Unchanged *int `json:"unchanged"`
 	// Verify is the verify result of the task's branches taken together: flagged when any branch's tip is flagged,
 	// passed when every branch's tip passed, not_run otherwise. null when the task has no branch or its branches
 	// could not be read.
@@ -115,8 +117,9 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		if bs, err := branches(t); err != nil {
 			e.Notes = append(e.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
 		} else {
-			n := len(bs)
-			e.Branches, e.Verify = &n, verifyOf(bs)
+			work, unchanged := splitSeeded(t, bs, func(b importer.BranchStatus) (string, string) { return b.Branch, b.Commit })
+			n, u := len(work), len(unchanged)
+			e.Branches, e.Unchanged, e.Verify = &n, &u, verifyOf(work)
 		}
 		if cs := scan.of(e.Name); cs != nil {
 			n := len(cs)
@@ -163,6 +166,9 @@ func (d ListDoc) text() string {
 			fmt.Fprintf(&out, ", %s", branchCount(*e.Branches))
 		default:
 			fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), strings.ReplaceAll(*e.Verify, "_", " "))
+		}
+		if e.Unchanged != nil && *e.Unchanged > 0 {
+			fmt.Fprintf(&out, ", %d unchanged", *e.Unchanged)
 		}
 		if e.Conflicts != nil && *e.Conflicts > 0 {
 			fmt.Fprintf(&out, ", %s", conflictCount(*e.Conflicts))

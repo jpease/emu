@@ -296,12 +296,18 @@ with host commits made after they started, and `emu land` finds that only when t
 finds it earlier, read-only: it merges each branch of a task that is neither queued nor running, and that the
 checked-out branch does not hold, against the checked-out branch and against each other such branch with `git
 merge-tree` (drivers off, as a landing's merge), and lists the conflicting pairs with their paths. A branch still at
-the commit its task was seeded from (recorded as the task's `seed` when its first session starts) is the base it
-started from, not its work, and is left out and listed. `emu task ls` and `task_list` count each task's
+a commit its task was seeded with (recorded as the task's `seed` and `trunk_seed` when its first session starts) is the
+base it started from, not its work, and is left out and listed. `emu task ls` and `task_list` count each task's
 conflicts, and `emu task result` and `task_result` list them, so a host agent can re-prompt or restart a worker
 before the owner sees anything. The answers are kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of
 commits, as the landed check's are. Reconciling a branch with new host commits in a session stays deferred (#277,
 section 14).
+
+Unchanged branches (#70, D-220). A task's import brings back every branch of its workspace, including the branch it
+was seeded from and a branch the session made of the trunk, untouched. `emu task ls`, `status` and `result` (and
+`task_list`, `task_status`, `task_result`) count and list as the task's branches only those whose tip is not one of
+its seed commits, and name the others in `unchanged`, one line in the text form; their land steps go with them.
+`task_review` lists them in `unchanged` as well, and `task_review` with a branch and `task_land_request` refuse them. The import itself still writes every branch's ref.
 
 ### 4.6 Where task state lives
 

@@ -18,7 +18,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   `signal`, `egress-lost`, `vm-exited`), and `detail` names the limit: report both to the owner; do not guess a cause
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
 - `task_result` (`name`, optional `wait_seconds`) returns what a subagent would: the task's branches with their review flags and verify
-  result, `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
+  result (a branch still at the commit the task started from is not the task's work: it is listed in `unchanged`,
+  never in `branches`), `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
   checked-out branch or another finished task's branch that conflicts, with the paths), and the agent's handoff note.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
   count, verify result and `conflicts` count; call it to find your tasks again instead of remembering their names. To
@@ -29,6 +30,7 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   you ask for a landing. A task's session does not see host commits made after it started, so to redo the work on top
   of a landed branch start a new task; a follow-up with `task_send` can only change the task's own branch.
 - `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
+  Like `task_result`, it lists a branch still at the commit the task started from in `unchanged`, not `branches`.
 - `task_send` (`name`, `text`) answers a `waiting` task's questions or gives an `imported` one a follow-up.
 - `task_cancel` (`name`) stops a task, or takes a queued one off the queue.
 - Only one task per name; a start for a name that exists reports that task and starts nothing (its output says "no new

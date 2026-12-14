@@ -592,12 +592,14 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 - **ls:** `emu task ls [--json] [--state STATE] [repo]` lists every task of the repo, by name, from the records under
   `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
-  `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "conflicts", "notes"}`.
+  `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "verify", "conflicts", "notes"}`.
   - `state`, `detail` and the three times are the ones `emu task status` reports (see **status**), so a runner that
     died reads as `ended` here too.
-  - `branches` counts the branches imported from the task's workspace, `null` when they could not be read (`notes`
-    says why). `verify` takes their verify results together: `flagged` when any branch's tip is flagged, `passed`
-    when every one passed, `not_run` otherwise, and `null` for a task with no branch.
+  - `branches` counts the branches imported from the task's workspace that hold its work, and `unchanged` those
+    still at a commit the task was seeded with (see **Unchanged branches** below); both are `null` when they could not
+    be read (`notes` says why). `verify` takes the verify results of the counted branches together: `flagged` when
+    any branch's tip is flagged, `passed` when every one passed, `not_run` otherwise, and `null` for a task with no
+    such branch.
   - `conflicts` counts the conflicts `emu task conflicts` reports for the task's branches (see **conflicts**), `null`
     while the task is `queued` or `running`, when its branches could not be read and when none of their merges could
     be worked out.
@@ -606,7 +608,20 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
   - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with
-    conflicts has `, N conflicts` on its line.
+    unchanged branches has `, N unchanged` on its line, and one with conflicts `, N conflicts`.
+- **Unchanged branches:** a task's import brings back every branch of its workspace, so the branch the task started
+  from comes back too, and so does the trunk when the session made a branch of it, though the task wrote nothing on
+  them (#70, D-220). The first session records the commits its workspace is seeded with in the task's record: `seed`,
+  the commit the task's base branch named, and `trunk_seed`, the commit the policy `base` branch named (none without a
+  `base`). A branch whose tip is one of them holds none of the task's work, whatever its name.
+  - `emu task ls`, `status` and `result` leave such a branch out of `branches`, out of the verify result and out of
+    the land steps, and list it in `unchanged`, `{"branch", "commit"}` (`ls` counts them). Without `--json` they are
+    one line, `unchanged since the task's seed (none of its work): B at COMMIT, ...`, among the branches between the
+    `BEGIN`/`END SESSION-AUTHORED` lines.
+  - `task_review` moves such a branch to `unchanged` too, and refuses it as `branch`; `task_land_request` refuses
+    it. `emu import`, `emu review --task` and `emu land --task` still see it: the import writes every branch's ref,
+    as for any workspace.
+  - A task started before emu recorded its seeds has none, and every branch it brought back counts as its work.
 - **conflicts:** `emu task conflicts [--json] [repo]` says which tasks' branches would conflict when landed, before
   the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`
   and merges it with `git merge-tree` against the checked-out branch (what `emu land` lands into) and against each
@@ -614,17 +629,17 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - Left out: a `landed` branch, which the checked-out branch holds; a `pushed` one (in the upstream) whose merge
     against the checked-out branch shows that branch holds it too; and a branch still at the commit its task was
     seeded from.
-  - The seed is the commit the task's base branch named when its first session started, recorded in the task's
-    record (`seed`). A task imports every branch of its workspace, the base branch it started from included, so a
-    task stacked on another task's branch would otherwise report that branch's conflicts as its own. A task started
-    before emu recorded the seed has none, and its unchanged base branch is checked like its work.
+  - The seeds are the commits the task's base branch and the policy `base` branch named when its first session
+    started (see **Unchanged branches**). Without them a task stacked on another task's branch would report that
+    branch's conflicts as its own. A task started before emu recorded its seeds has none, and its unchanged base
+    branch is checked like its work.
   - It is read-only: no session runs, and no ref, index or work tree is written. `git merge-tree` adds the merged
     trees to the object store, as `emu land`'s check does.
   - `--json` prints one object, `{"repo", "host", "branches", "seeds", "conflicts", "untrusted": true, "notes"}`.
     `host` and each entry of `branches` and `seeds` are `{"host", "task", "branch", "commit"}`: `host` is the
     checked-out branch (`"host": true`, `"task": ""`), `null` when HEAD is not on a branch with a commit, and then no
-    branch is merged against it. `branches` lists every branch checked, `seeds` those left out at their task's seed
-    commit; without `--json` the seeds are listed between `BEGIN`/`END SESSION-AUTHORED` lines too.
+    branch is merged against it. `branches` lists every branch checked, `seeds` those left out at one of their task's
+    seed commits; without `--json` the seeds are listed between `BEGIN`/`END SESSION-AUTHORED` lines too.
   - Each conflict is `{"a", "b", "paths", "path_count"}`: two sides as above, `b` being the checked-out branch when
     one side is, at most 20 conflicting paths and how many there are.
   - A merge that cannot be worked out (branches with no common history, which `emu land` refuses too) is a line in
@@ -640,7 +655,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     keyed by the pair of commits, so a later call merges only new pairs. A full check keeps only the pairs it asked
     about; `emu task result` keeps the others too. `emu rm` of the repo deletes the file.
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
-  `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "allowed_actions", "untrusted", "notes"}`.
+  `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
     session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
     A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
@@ -659,7 +674,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     task is running and its session has started). All are RFC 3339 in UTC.
   - `branches` is the `emu ls --json` list
     (`{"branch", "commit", "state", "verify", "verify_state", "allowed_actions", "untrusted"}`): where each branch
-    imported from the task's workspace stands, computed from refs and emu's own records.
+    imported from the task's workspace stands, computed from refs and emu's own records. A branch still at a commit
+    the task was seeded with is in `unchanged` instead (see **Unchanged branches**).
   - `notes` says in emu's words what could not be read.
 
   `allowed_actions` are the next valid steps, from the recorded state alone. An action marked
@@ -677,8 +693,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     yet.
 - **result:** `emu task result [--json] NAME [repo]` returns what a subagent returns. Its `--json` object is the
   status's, with four differences:
-  - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace
-    (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
+  - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace but
+    those in `unchanged` (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
     `verify_result`).
   - `"conflicts"` lists the conflicts of `emu task conflicts --json` that involve one of the task's branches, `[]`
     for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
@@ -776,7 +792,9 @@ emu host serve ~/src/app
   - The conflict check (`emu task conflicts`, D-193) reaches the surface as `task_result`'s `conflicts` and
     `task_list`'s per-task `conflicts` count; it has no tool of its own.
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
-  - `task_review` returns the `emu review --task --json` object. With `branch` it returns
+  - `task_review` returns the `emu review --task --json` object with an `unchanged` list beside `branches`: a branch
+    still at a commit the task was seeded with is moved there, as in `task_result` (see **Unchanged branches**), and
+    is refused as `branch`. With `branch` it returns
     `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`: that branch's entry and the text
     `emu review --task NAME --branch B` prints (report, commits, diff, at most 256 KiB). It runs no repo code and
     does not mark the branch reviewed; that stays a person's step at a terminal.
@@ -796,8 +814,8 @@ emu host serve ~/src/app
     counts as finished and is left out of `tasks`, with or without `names`.
   - While waiting, the server reads the repo's task records every 250 ms; the branches are read once, for the
     answer (D-190).
-- **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task and
-  not already landed, and records the request. It prints
+- **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task,
+  not already landed and not still at a commit the task was seeded with (D-220), and records the request. It prints
   `land requested: task NAME branch B at COMMIT; the owner lands it with: emu land --task NAME --branch B REPO` on
   the server's output and returns
   `{"requested": true, "landed": false, "task", "branch": {...}, "owner_step": {"action": "land", "command"}, "note", "untrusted": true}`.
