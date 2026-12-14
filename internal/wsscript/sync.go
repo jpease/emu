@@ -18,7 +18,7 @@ git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 \
   fetch -q --no-tags --no-write-fetch-head /in/sync.bundle "$REFSPEC" ${BASE_REFSPEC:+"$BASE_REFSPEC"}
 ` + LFSApply + `
 if [ -n "${RESET:-}" ]; then
-  case $RESET in *[!0-9a-f]*) echo "emu: RESET is not a commit's full object name" >&2; exit 2 ;; esac
+  case $RESET in *[!0123456789abcdef]*) echo "emu: RESET is not a commit's full object name" >&2; exit 2 ;; esac
   case ${#RESET} in 40|64) ;; *) echo "emu: RESET is not a commit's full object name" >&2; exit 2 ;; esac
   g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 "$@"; }
   g cat-file -e "$RESET^{commit}"
