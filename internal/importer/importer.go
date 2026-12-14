@@ -156,6 +156,9 @@ var rules = []rule{
 	{riskReview, "submodule", func(c change) bool { return c.newMode == modeGitlink }, ""},
 	{riskReview, "made executable", func(c change) bool { return c.newMode == modeExec && c.oldMode != modeExec }, ""},
 	pathRule(riskReview, "build, CI or toolchain", `(^|/)(\.github|\.cargo)(/|$)|(^|/)(Makefile|justfile|build\.rs|Package\.swift|mix\.exs|package(-lock)?\.json|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|setup\.py|project\.yml|Podfile|rust-toolchain(\.toml)?|\.?mise\.toml|\.npmrc|\.yarnrc\.yml|\.envrc|[^/]*\.(sh|py|xcconfig|pbxproj|xcscheme))$`),
+	// The files docker build, docker compose and docker buildx bake read by default or by convention: their RUN steps,
+	// build contexts, mounts and commands run on the owner's engine (DECISIONS D-350).
+	pathRule(riskReview, "container build", `(^|/)((Dockerfile|Containerfile)([-._][^/]*)?|[^/]+\.(Dockerfile|Containerfile)|(docker-)?compose([-._][^/]+)?\.ya?ml|docker-bake([-._][^/]+)?\.(hcl|json))$`),
 	pathRule(riskReview, "dotfile", `(^|/)\.`),
 }
 

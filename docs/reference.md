@@ -3584,7 +3584,7 @@ An import report lists three groups of changes per branch:
 
 - `HOOKS AND AGENT CONFIG`: changes that block the import. These are changes to hooks, git checkout config, and agent or editor config. Git checkout config is `.gitattributes`, `.lfsconfig` and `.gitmodules`, which pick the filters and merge drivers git runs on a merge or checkout.
 - `ACCEPTED BY HOST POLICY`: changes the repo's `accept_risky_paths` lets through, each naming the entry that accepted it. A path declared as context is never in this section. A committed change to one blocks with the reason `context <entry>: committed in the session`, whatever else it matches, and only `--accept-risky` imports it.
-- `REVIEW BEFORE BUILDING`: the files to read before building.
+- `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. `container build` covers `Dockerfile` and `Containerfile` at any depth (also `Dockerfile.<name>`, `Dockerfile-<name>`, `Dockerfile_<name>` and `<name>.Dockerfile`), `compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml` and their variants such as `compose.override.yaml` or `docker-compose-dev.yml`, and `docker-bake.hcl` or `docker-bake.json` with their variants such as `docker-bake.override.hcl`. Names match in any case. A container build file under `.devcontainer/` blocks as editor config, and one under `.github/` is listed as `build, CI or toolchain`.
 
 One blocking change stops the whole import (exit 1, no refs written), even when others are accepted. The refusal's `try:` line is the `git log -p` review of the first blocked branch.
 

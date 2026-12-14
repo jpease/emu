@@ -40,7 +40,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-350
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
@@ -6680,3 +6680,32 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   so whether a task's drafts may be filed must not depend on the task workspace carrying a mark of its own. #84
   (D-310) checked only the task workspace's mark.
 - **Rejected:** checking only the main checkout's mark (a task workspace marked on its own would file again).
+
+### Container build files are on the import's review list (#56) {#D-350}
+
+- **Decision (owner, decision 9 of the Docker-tests design, #44):** `emu import` and `emu review` list changes to
+  container build files under `REVIEW BEFORE BUILDING`, with the reason `container build`.
+- **Decision (implementer):** the rule's names are the files `docker build`, `docker compose` and `docker buildx bake`
+  read by default or by common convention, at any depth and in any case (like every path rule):
+  - `Dockerfile` and `Containerfile`, with a `.<name>`, `-<name>` or `_<name>` suffix too, and `<name>.Dockerfile`
+    and `<name>.Containerfile`;
+  - `compose.yaml`, `compose.yml`, `docker-compose.yaml`, `docker-compose.yml`, and `<base>.<name>.yaml` (or `.yml`, or
+    `-`/`_` before the name) variants such as `compose.override.yaml` and `docker-compose-dev.yml`;
+  - `docker-bake.hcl` and `docker-bake.json` (bake loads both by default) and `<base>.<name>` variants such as
+    `docker-bake.override.hcl`.
+  - The rule has its own reason rather than joining `build, CI or toolchain`, so the report says why a compose file,
+    which reads as plain configuration, is listed. It sits after that rule and before `dotfile`: a Dockerfile under
+    `.devcontainer/` still blocks as editor config, one under `.github/` keeps the CI reason, and `.dockerignore` stays
+    a `dotfile`.
+- **Reason:** with Docker tests (#44) a session writes these files, and the owner's engine runs their `RUN` steps,
+  build contexts, bind mounts and service commands when the owner builds or tests the branch. That is the same
+  exposure as a `Makefile`, which is already listed.
+- **Consequence:**
+  - Review level only: nothing new blocks an import, and `accept_risky_paths` is not involved.
+  - The pattern is part of `rulesDigest`, so the review analysis cache (D-171) misses once for every branch and
+    re-analyses it; `analysisVersion` is unchanged.
+  - `Dockerfile.<name>` also matches a file such as `Dockerfile.md`. Over-listing at review level costs a glance;
+    listing fewer names would miss the conventional `Dockerfile.dev` family.
+- **Rejected:** blocking these files like hooks (they run only when the owner builds, as other build files do); only
+  the four default names (`Dockerfile.*`, `*.Dockerfile` and compose overrides are passed with `-f` in practice and
+  run the same way).

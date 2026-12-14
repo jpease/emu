@@ -290,7 +290,9 @@ written) unless you pass `--accept-risky`:
   `.gitmodules`.
 
 Build files, scripts, toolchain files, other dotfiles, symlinks, submodules and newly executable files are listed for
-review.
+review. So are container build files, whose steps run on the owner's engine when they build: `Dockerfile` and
+`Containerfile` (also `Dockerfile.*` and `*.Dockerfile`), compose files (`compose.yaml`, `docker-compose.yml` and their
+`.override` or other variants) and `docker-bake.hcl` (or `.json`).
 
 **Secret scan.** Each branch's commits since it left `HEAD` (a merge commit against its first parent) are scanned for
 secrets with the host's `gitleaks`. The scan uses gitleaks' default rules from a config emu writes. The repo's
