@@ -3,41 +3,62 @@ import Foundation
 public let usage = """
 usage: emu-vm COMMAND [ARGS]
 
-Runs one macOS VM on Virtualization.framework for emu. Every command runs in the foreground.
+Runs one macOS or Linux VM on Virtualization.framework for emu. Every command runs in the foreground.
+
+A bundle's Platform file names its guest, macos or linux; a bundle without one is macOS.
 
 commands:
   ipsw-url
       Print the URL of the newest restore image this host supports.
   install BUNDLE IPSW [--disk-gb N] [--cpus N] [--mem-gb N]
-      Create BUNDLE and install macOS from IPSW onto a sparse disk of N GB (default 150). The installer VM gets
-      the image's minimum CPUs and memory unless --cpus or --mem-gb ask for more.
+      Create a macOS BUNDLE and install macOS from IPSW onto a sparse disk of N GB (default 150). The installer VM
+      gets the image's minimum CPUs and memory unless --cpus or --mem-gb ask for more.
+  linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]
+      Create a Linux BUNDLE from RAW, a raw arm64 EFI disk image: cloned in (APFS), grown sparsely to N GB
+      (default 8), with a new EFI variable store, machine identifier and MAC. ISO, a NoCloud seed, is copied in and
+      attached read-only until the guest first powers off by itself; run then deletes it. A stop that run begins
+      (a signal, the parent's exit, a cap) keeps it, and clone never copies it.
   clone GOLDEN SESSION [--mac MAC]
-      Copy GOLDEN to SESSION as an APFS clone with a fresh machine identifier, and a random MAC or MAC, which must
-      be a locally administered unicast address such as 02:00:00:00:00:01.
+      Copy GOLDEN to SESSION as an APFS clone with a fresh machine identifier for its platform, and a random MAC
+      or MAC.
   run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] [--slot-fd FD]
              [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui]
+             [--console FILE] [--console-max BYTES] [--balloon FILE]
       Boot BUNDLE, or resume it from STATE with --restore, and wait for the guest to stop.
   help
       Print this text.
+
+  A MAC must be a locally administered unicast address such as 02:00:00:00:00:01.
 
 run:
   --deadline UNIX   at this time (epoch seconds), pause the VM, then stop it
   --min-free BYTES  measure the free space on BUNDLE's volume every second; below BYTES, pause the VM, then stop it
   --grace SECONDS   how long a requested guest shutdown may take before the stop is forced (default 30)
   --slot-fd FD      an inherited descriptor of an emu slot file: locked and held open until emu-vm exits
-  --share TAG=PATH  a virtiofs share; the guest mounts it with mount_virtiofs TAG DIR (:ro for read-only)
   --save STATE      on SIGUSR1, pause the VM, save its state to STATE and exit
+macOS only:
+  --share TAG=PATH  a virtiofs share; the guest mounts it with mount_virtiofs TAG DIR (:ro for read-only)
   --gui             show the display in a window
+Linux only:
+  --console FILE    write the guest's virtio console (hvc0, output only) to FILE, created 0600 and appended to
+  --console-max BYTES
+                    the most FILE holds (default 8388608); a full FILE becomes FILE.1, replacing the older one
+  --balloon FILE    on SIGUSR2, read a whole number of MiB from FILE and set the guest's memory balloon to it: the
+                    guest returns the memory above it to the host. The target is kept between the platform's
+                    minimum and --mem-gb; a missing or bad FILE leaves it unchanged. It starts at --mem-gb.
+
+  A flag of the other platform is refused with status 2. A Linux guest has no shares, display or input devices.
 
   run holds an exclusive flock on BUNDLE/lock until it exits and refuses a bundle another process holds. It
   refuses to start once the deadline has passed or the volume is below the floor. Once the VM runs, run prints
-  one JSON line on stdout: {"bundle":...,"mac":...,"pid":...}. The guest's NAT address is the DHCP lease for its
-  MAC in /var/db/dhcpd_leases.
+  one JSON line on stdout: {"bundle":...,"mac":...,"pid":...,"platform":"macos"|"linux",...}. The guest's NAT
+  address is the DHCP lease for its MAC in /var/db/dhcpd_leases.
 
   SIGINT, SIGTERM and the exit of the parent process ask the guest to shut down (the framework's stop request);
-  the stop is forced after the grace period, or at once by a second SIGINT or SIGTERM. A macOS guest with nobody
-  logged in to its desktop ignores the request, so a requested stop of such a guest ends forced (status 5, or 6
-  after the parent's exit). To shut it down cleanly, run `sudo shutdown -h now` in it and wait for status 0.
+  the stop is forced after the grace period, or at once by a second SIGINT or SIGTERM. A Linux guest powers off
+  cleanly on the request (status 0, or 6 after the parent's exit). A macOS guest with nobody logged in to its
+  desktop ignores the request, so a requested stop of such a guest ends forced (status 5, or 6 after the
+  parent's exit). To shut it down cleanly, run `sudo shutdown -h now` in it and wait for status 0.
 
   Unless run leads its process group, it moves to a session of its own, so signals sent to its parent's group
   (a terminal's ^C or hangup) reach the parent only; the parent's exit then stops the guest. run ignores SIGHUP
@@ -81,6 +102,15 @@ public struct CloneOptions: Equatable {
     public var mac: String?
 }
 
+public struct LinuxCreateOptions: Equatable {
+    public var bundle: String
+    public var raw: String
+    public var diskGB: UInt64 = 8
+    /// Normalised as CloneOptions.mac.
+    public var mac: String?
+    public var seed: String?
+}
+
 public struct RunOptions: Equatable {
     public var bundle: String
     public var cpus: Int
@@ -91,20 +121,44 @@ public struct RunOptions: Equatable {
     public var save: String?
     public var restore: String?
     public var gui = false
+    public var console: String?
+    public var consoleMax: UInt64 = 8 << 20
+    public var balloon: String?
+}
+
+/// Refuses run's flags that do not apply to the bundle's platform; main exits with status 2. --console-max comes only
+/// with --console, which the parser checks.
+public func checkPlatformFlags(_ o: RunOptions, _ p: Platform) throws {
+    var wrong: [String] = []
+    switch p {
+    case .macOS:
+        if o.console != nil { wrong.append("--console") }
+        if o.balloon != nil { wrong.append("--balloon") }
+    case .linux:
+        if !o.shares.isEmpty { wrong.append("--share") }
+        if o.gui { wrong.append("--gui") }
+    }
+    guard wrong.isEmpty else {
+        let name = p == .linux ? "a Linux bundle" : "a macOS bundle"
+        throw UsageError("\(name) takes no \(wrong.joined(separator: ", "))")
+    }
 }
 
 public enum Command: Equatable {
     case help
     case ipswURL
     case install(InstallOptions)
+    case linuxCreate(LinuxCreateOptions)
     case clone(CloneOptions)
     case run(RunOptions)
 }
 
 let installUsage = "usage: emu-vm install BUNDLE IPSW [--disk-gb N] [--cpus N] [--mem-gb N]"
+let linuxCreateUsage = "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]"
 let cloneUsage = "usage: emu-vm clone GOLDEN SESSION [--mac MAC]"
 let runUsage = "usage: emu-vm run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] " +
-    "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui]"
+    "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] " +
+    "[--console FILE] [--console-max BYTES] [--balloon FILE]"
 
 /// Parses emu-vm's arguments, without the program name.
 public func parse(_ args: [String]) throws -> Command {
@@ -127,6 +181,15 @@ public func parse(_ args: [String]) throws -> Command {
         o.cpus = try f.one("--cpus").map { try positive("--cpus", $0) }
         o.memGB = try f.one("--mem-gb").map { try positive("--mem-gb", $0) }
         return .install(o)
+    case "linux-create":
+        let f = try Flags(rest, command: cmd, valued: ["--disk-gb", "--mac", "--seed"], switches: [])
+        if f.help { return .help }
+        guard f.positional.count == 2 else { throw UsageError(linuxCreateUsage) }
+        var o = LinuxCreateOptions(bundle: f.positional[0], raw: f.positional[1])
+        if let v = try f.one("--disk-gb") { o.diskGB = try positive("--disk-gb", v) }
+        o.mac = try f.one("--mac").map(parseSessionMAC)
+        o.seed = try f.one("--seed")
+        return .linuxCreate(o)
     case "clone":
         let f = try Flags(rest, command: cmd, valued: ["--mac"], switches: [])
         if f.help { return .help }
@@ -136,7 +199,7 @@ public func parse(_ args: [String]) throws -> Command {
     case "run":
         let f = try Flags(rest, command: cmd,
                           valued: ["--cpus", "--mem-gb", "--deadline", "--min-free", "--grace", "--slot-fd", "--share",
-                                   "--save", "--restore"],
+                                   "--save", "--restore", "--console", "--console-max", "--balloon"],
                           switches: ["--gui"])
         if f.help { return .help }
         guard f.positional.count == 1 else { throw UsageError(runUsage) }
@@ -156,6 +219,12 @@ public func parse(_ args: [String]) throws -> Command {
         o.save = try f.one("--save")
         o.restore = try f.one("--restore")
         o.gui = f.switches.contains("--gui")
+        o.console = try f.one("--console")
+        if let v = try f.one("--console-max") {
+            guard o.console != nil else { throw UsageError("--console-max needs --console") }
+            o.consoleMax = try positive("--console-max", v)
+        }
+        o.balloon = try f.one("--balloon")
         return .run(o)
     default:
         throw UsageError("unknown command \(cmd) (emu-vm help lists them)")

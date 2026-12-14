@@ -876,10 +876,11 @@ sections 2 to 5.
    documents the commands. Where it differs from 4.1 or fills a gap:
    - `EmuVMCore` holds everything that needs no Virtualization.framework: argument parsing, the stop logic
      (`Controller`, driving a `Machine` protocol that a fake stands in for in the tests), the 1-second
-     `Supervisor`, `run`'s process setup and host watch (`prepareRun`, `watchHost`), the locks, `statfs` and the
-     start line. The tests boot no VM. The test-only executable `emu-vm-fake` runs that setup and watch around a
-     fake guest, so the tests start it in each launch shape below and kill its parent; `just build` neither copies
-     nor signs it.
+     `Supervisor`, `run`'s process setup and host watch (`prepareRun`, `watchHost`), the locks, `statfs`, the
+     start line, the bundle's files and platform (`clone`, and `linux-create` with the framework calls passed in),
+     the busy-storage retry, the console log and the balloon file. The tests boot no VM. The test-only executable
+     `emu-vm-fake` runs that setup and watch around a fake guest, so the tests start it in each launch shape below
+     and kill its parent; `just build` neither copies nor signs it.
    - Exit statuses: 0 the guest shut down (or its state was saved), 1 error, 2 usage, 3 deadline, 4 disk floor, 5
      stop forced after the grace period or by a second signal, 6 the parent process exited (the guest was stopped,
      on request or forced, or never started).
@@ -923,10 +924,34 @@ sections 2 to 5.
      `emu-vm install` exits.
    - `run` has no built-in `--cpus` or `--mem-gb` (DECISIONS D-043); `install` uses the image's minimum unless asked
      for more. The start line is printed once the VM runs or has resumed:
-     `{"bundle":...,"mac":...,"pid":...,"proto":...,"stages":{"config_ns":...,"call_ns":...,"callback_ns":...}}`
+     `{"bundle":...,"mac":...,"pid":...,"platform":...,"proto":...,"stages":{"config_ns":...,"call_ns":...,"callback_ns":...}}`
      (stage durations on the monotonic clock for `EMU_TRACE`, #299; `clone` prints its own as one stderr line).
+     `platform` is the bundle's, `macos` or `linux`; `proto` is `emu-vm-start-line/3` (DECISIONS D-383).
    - `clone --mac` takes a locally administered unicast MAC. There is no lease lookup in the tool: the driver reads
      `/var/db/dhcpd_leases` (5.4).
+   - **Linux guests (#107, for the #62 engine and session VMs, DECISIONS D-370).** A bundle's `Platform` file names
+     its guest, `macos` or `linux`; a bundle without one is macOS, so goldens made before it still work (D-380).
+     Every command branches on it:
+     - `linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]` clones a raw arm64 EFI image in as
+       `Disk.img`, grows it sparsely (default 8 GB, never below the image), and writes a new `EFIVariableStore`, a
+       generic machine identifier, the MAC and `Platform`. A failure removes the partial bundle.
+     - The NoCloud seed (`Seed.iso`) is attached read-only while the bundle holds it. `run` deletes it only when the
+       guest powers off by itself (the image build's first boot does once cloud-init is done). A requested, forced or
+       deadline stop, or an error, keeps it for the next boot; `clone` never copies it (D-384).
+     - `clone` writes a generic machine identifier for a Linux golden and a Mac one for a macOS golden.
+     - `run` configures the generic platform: EFI boot with the bundle's variable store, the raw disk on virtio-blk,
+       NAT with the bundle's MAC, entropy, a traditional memory balloon, and the virtio console when asked. There are
+       no shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and `--console`,
+       `--console-max` and `--balloon` for a macOS one (status 2).
+     - `--console FILE` writes the guest's console output (hvc0; no input is attached) to FILE, created `0600`, and
+       rotates it to `FILE.1` at `--console-max` bytes (default 8 MiB), so it holds at most twice that (D-382).
+     - `--balloon FILE`: on SIGUSR2, `run` reads a whole number of MiB from FILE and sets the balloon's target to it,
+       kept between the framework's minimum and `--mem-gb` (D-381).
+     - SIGTERM, SIGINT and the parent's exit ask the guest to shut down, as for macOS; a Debian guest powers off
+       cleanly and `run` exits 0 (6 after the parent's exit). The deadline and the floor pause and stop it (3, 4).
+     - A start or restore that meets the bundle's platform storage still held by the framework (the macOS auxiliary
+       storage, or the Linux EFI variable store "already in use" right after a save) is retried once a second, up to
+       30 times.
 4. **pf helper and `emu vm install`.**
    *Acceptance:* `sudo -n -l` lists only the `vm-pf` commands; `t62-verify-pf.sh` passes for llm and dev through the
    tunnel and for the baseline after `down`; IPv6 to the host is blocked; a reboot leaves no anchor.

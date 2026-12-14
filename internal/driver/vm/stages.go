@@ -15,18 +15,18 @@ import (
 
 // startLineProtocol is the format of emu-vm's start line that this emu reads, the string vm/Sources/EmuVMCore
 // Host.swift calls startProtocol. emu-vm carries it whole in its binary, so the drift check can name an emu-vm built
-// for another format without running it.
-const startLineProtocol = "emu-vm-start-line/2"
+// for another format without running it. Format 3 added the guest platform ("platform": "macos" or "linux",
+// DECISIONS D-383); this emu reads only the stage durations, so a line of format 2 still starts a macOS session.
+const startLineProtocol = "emu-vm-start-line/3"
 
-// emuVMStale says why the emu-vm at path is not the one this emu was built with, "" when it is. A stale emu-vm still
-// works: its start line has no stage durations and so yields no child spans.
+// emuVMStale says why the emu-vm at path is not the one this emu was built with, "" when it is.
 func emuVMStale(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Sprintf("emu-vm beside emu: %v", err)
 	}
 	if !bytes.Contains(b, []byte(startLineProtocol)) {
-		return path + ": built for an older emu (its start line has no stage durations; rebuild it with: just install)"
+		return path + ": built for another emu (its start line is not " + startLineProtocol + "; rebuild it with: just install)"
 	}
 	return ""
 }

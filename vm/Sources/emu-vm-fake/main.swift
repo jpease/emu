@@ -83,7 +83,7 @@ let controller = Controller(machine: vm, limits: Limits(grace: grace),
                             finish: { finish($0) }, log: report)
 vm.controller = controller
 let watch = watchHost(controller, parent: parent, volume: NSTemporaryDirectory())
-print(startLine(pid: getpid(), mac: "02:00:00:00:00:01", bundle: "fake"))
+print(startLine(pid: getpid(), mac: "02:00:00:00:00:01", bundle: "fake", platform: .macOS))
 fflush(stdout)
 report("started")
 withExtendedLifetime(watch) { dispatchMain() }

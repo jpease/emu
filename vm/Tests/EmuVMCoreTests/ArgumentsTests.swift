@@ -16,7 +16,8 @@ final class ArgumentsTests: XCTestCase {
     }
 
     func testHelp() throws {
-        for args in [["help"], ["--help"], ["-h"], ["run", "--help"], ["clone", "a", "-h"], ["ipsw-url", "--help"]] {
+        for args in [["help"], ["--help"], ["-h"], ["run", "--help"], ["clone", "a", "-h"], ["ipsw-url", "--help"],
+                     ["linux-create", "--help"]] {
             XCTAssertEqual(try parse(args), .help, "\(args)")
         }
         XCTAssertTrue(usage.contains("--deadline UNIX"))
@@ -34,6 +35,66 @@ final class ArgumentsTests: XCTestCase {
         want.restore = "/r"
         want.gui = true
         XCTAssertEqual(c, .run(want))
+    }
+
+    func testRunLinuxFlags() throws {
+        let c = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "/l/console.log",
+                           "--console-max", "65536", "--balloon", "/l/balloon"])
+        var want = RunOptions(bundle: "b", cpus: 2, memGB: 2)
+        want.console = "/l/console.log"
+        want.consoleMax = 65536
+        want.balloon = "/l/balloon"
+        XCTAssertEqual(c, .run(want))
+        guard case .run(let o) = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "c"]) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(o.consoleMax, 8 << 20)
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--console-max", "10"]),
+                       "--console-max needs --console")
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--console", "c", "--console-max", "0"]),
+                       "--console-max needs a positive integer, got 0")
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--balloon"]), "--balloon needs a value")
+    }
+
+    func testPlatformFlags() throws {
+        var mac = RunOptions(bundle: "b", cpus: 1, memGB: 1)
+        mac.shares = [Share(tag: "src", path: "/x", readOnly: true)]
+        mac.gui = true
+        XCTAssertNoThrow(try checkPlatformFlags(mac, .macOS))
+        XCTAssertThrowsError(try checkPlatformFlags(mac, .linux)) {
+            XCTAssertEqual("\($0)", "a Linux bundle takes no --share, --gui")
+        }
+
+        var linux = RunOptions(bundle: "b", cpus: 1, memGB: 1)
+        linux.console = "c"
+        linux.balloon = "f"
+        XCTAssertNoThrow(try checkPlatformFlags(linux, .linux))
+        XCTAssertThrowsError(try checkPlatformFlags(linux, .macOS)) {
+            XCTAssertEqual("\($0)", "a macOS bundle takes no --console, --balloon")
+        }
+        // The flags both platforms take.
+        var both = RunOptions(bundle: "b", cpus: 1, memGB: 1)
+        both.limits = Limits(deadline: 1, minFree: 1, grace: 1)
+        both.slotFD = 3
+        both.save = "s"
+        both.restore = "r"
+        XCTAssertNoThrow(try checkPlatformFlags(both, .linux))
+        XCTAssertNoThrow(try checkPlatformFlags(both, .macOS))
+    }
+
+    func testLinuxCreate() throws {
+        XCTAssertEqual(try parse(["linux-create", "b", "disk.raw"]),
+                       .linuxCreate(LinuxCreateOptions(bundle: "b", raw: "disk.raw")))
+        XCTAssertEqual(try parse(["linux-create", "b", "disk.raw", "--disk-gb", "20", "--mac", "02:AB:00:00:00:01",
+                                  "--seed", "seed.iso"]),
+                       .linuxCreate(LinuxCreateOptions(bundle: "b", raw: "disk.raw", diskGB: 20,
+                                                       mac: "02:ab:00:00:00:01", seed: "seed.iso")))
+        XCTAssertEqual(usageError(["linux-create", "b"]),
+                       "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]")
+        XCTAssertEqual(usageError(["linux-create", "b", "r", "--disk-gb", "0"]), "--disk-gb needs a positive integer, got 0")
+        XCTAssertEqual(usageError(["linux-create", "b", "r", "--mac", "01:00:00:00:00:01"]),
+                       "--mac 01:00:00:00:00:01 is a multicast address")
+        XCTAssertEqual(usageError(["linux-create", "b", "r", "--cpus", "1"]), "linux-create: unknown flag --cpus")
     }
 
     func testRunDefaults() throws {

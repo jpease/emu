@@ -1,4 +1,4 @@
-// emu-vm: runs one macOS VM on Virtualization.framework for emu's VM driver (docs/design-vm-driver.md 4.1).
+// emu-vm: runs one macOS or Linux VM on Virtualization.framework for emu's VM driver (docs/design-vm-driver.md 4.1).
 // `emu-vm help` lists the commands. The logic that needs no VM is in EmuVMCore, where the tests cover it.
 import AppKit
 import EmuVMCore
@@ -12,23 +12,7 @@ func die(_ msg: String, _ code: Int32 = ExitCode.error) -> Never {
 
 func elapsed(_ since: Date) -> String { String(format: "%.1fs", Date().timeIntervalSince(since)) }
 
-struct VMBundle {
-    let url: URL
-    init(_ path: String) { url = URL(fileURLWithPath: path) }
-    var hardwareModel: URL { url.appendingPathComponent("HardwareModel.bin") }
-    var machineID: URL { url.appendingPathComponent("MachineIdentifier.bin") }
-    var aux: URL { url.appendingPathComponent("AuxiliaryStorage") }
-    var disk: URL { url.appendingPathComponent("Disk.img") }
-    var mac: URL { url.appendingPathComponent("MACAddress.txt") }
-    var lock: URL { url.appendingPathComponent("lock") }
-
-    /// A fresh machine identifier, and the given MAC or a random locally administered one.
-    func writeIdentity(mac fixed: String? = nil) throws {
-        try VZMacMachineIdentifier().dataRepresentation.write(to: machineID)
-        let m = fixed ?? VZMACAddress.randomLocallyAdministered().string
-        try m.write(to: mac, atomically: true, encoding: .utf8)
-    }
-
+extension VMBundle {
     func macAddress() throws -> VZMACAddress {
         let s = try String(contentsOf: mac, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let m = VZMACAddress(string: s) else { throw Failure("bad MAC address \(s) in \(mac.path)") }
@@ -36,13 +20,35 @@ struct VMBundle {
     }
 }
 
+/// A fresh machine identifier of the platform's kind.
+func newMachineID(_ p: Platform) -> Data {
+    switch p {
+    case .macOS: return VZMacMachineIdentifier().dataRepresentation
+    case .linux: return VZGenericMachineIdentifier().dataRepresentation
+    }
+}
+
+func randomMAC() -> String { VZMACAddress.randomLocallyAdministered().string }
+
 struct Failure: Error, CustomStringConvertible {
     let description: String
     init(_ d: String) { description = d }
 }
 
-func configuration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] = [],
-                   saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
+/// NAT with the bundle's fixed MAC, for both platforms.
+func network(_ b: VMBundle) throws -> VZVirtioNetworkDeviceConfiguration {
+    let net = VZVirtioNetworkDeviceConfiguration()
+    net.attachment = VZNATNetworkDeviceAttachment()
+    net.macAddress = try b.macAddress()
+    return net
+}
+
+func disk(_ url: URL, readOnly: Bool = false) throws -> VZVirtioBlockDeviceConfiguration {
+    VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(url: url, readOnly: readOnly))
+}
+
+func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] = [],
+                      saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
     let platform = VZMacPlatformConfiguration()
     guard let hw = VZMacHardwareModel(dataRepresentation: try Data(contentsOf: b.hardwareModel)) else {
         throw Failure("unreadable hardware model in \(b.url.path)")
@@ -63,11 +69,8 @@ func configuration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] = []
     let graphics = VZMacGraphicsDeviceConfiguration()
     graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: 1920, heightInPixels: 1200, pixelsPerInch: 80)]
     c.graphicsDevices = [graphics]
-    c.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(url: b.disk, readOnly: false))]
-    let net = VZVirtioNetworkDeviceConfiguration()
-    net.attachment = VZNATNetworkDeviceAttachment()
-    net.macAddress = try b.macAddress()
-    c.networkDevices = [net]
+    c.storageDevices = [try disk(b.disk)]
+    c.networkDevices = [try network(b)]
     c.keyboards = [VZMacKeyboardConfiguration()]
     c.pointingDevices = [VZMacTrackpadConfiguration()]
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
@@ -76,6 +79,38 @@ func configuration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] = []
         let fs = VZVirtioFileSystemDeviceConfiguration(tag: s.tag)
         fs.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: s.path), readOnly: s.readOnly))
         return fs
+    }
+    try c.validate()
+    if saveRestore { try c.validateSaveRestoreSupport() }
+    return c
+}
+
+/// An arm64 Linux guest on the generic platform: EFI boot with the bundle's variable store from its raw disk, the
+/// NoCloud seed read-only when `seed` is set, NAT with the bundle's MAC, entropy, a memory balloon, and the virtio
+/// console written to `console` when given (output only). No shares, graphics, keyboard or pointer.
+func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, console: FileHandle?,
+                        saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
+    let platform = VZGenericPlatformConfiguration()
+    guard let id = VZGenericMachineIdentifier(dataRepresentation: try Data(contentsOf: b.machineID)) else {
+        throw Failure("unreadable machine identifier in \(b.url.path)")
+    }
+    platform.machineIdentifier = id
+    let boot = VZEFIBootLoader()
+    boot.variableStore = VZEFIVariableStore(url: b.efiStore)
+
+    let c = VZVirtualMachineConfiguration()
+    c.platform = platform
+    c.bootLoader = boot
+    c.cpuCount = cpus
+    c.memorySize = memGB << 30
+    c.storageDevices = [try disk(b.disk)] + (seed ? [try disk(b.seed, readOnly: true)] : [])
+    c.networkDevices = [try network(b)]
+    c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+    c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
+    if let console {
+        let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
+        serial.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: console)
+        c.serialPorts = [serial]
     }
     try c.validate()
     if saveRestore { try c.validateSaveRestoreSupport() }
@@ -109,8 +144,9 @@ func install(_ o: InstallOptions) -> Never {
                 }
                 try FileManager.default.createDirectory(at: b.url, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
+                try b.writePlatform(.macOS)
                 try req.hardwareModel.dataRepresentation.write(to: b.hardwareModel)
-                try b.writeIdentity()
+                try b.writeIdentity(machineID: newMachineID(.macOS), mac: randomMAC())
                 _ = try VZMacAuxiliaryStorage(creatingStorageAt: b.aux, hardwareModel: req.hardwareModel, options: [])
                 FileManager.default.createFile(atPath: b.disk.path, contents: nil, attributes: [.posixPermissions: 0o600])
                 try restrictBundle(b.url)
@@ -119,7 +155,7 @@ func install(_ o: InstallOptions) -> Never {
                 try disk.close()
                 let cpus = max(o.cpus ?? 0, req.minimumSupportedCPUCount)
                 let memGB = max(o.memGB ?? 0, (req.minimumSupportedMemorySize + (1 << 30) - 1) >> 30)
-                let vm = VZVirtualMachine(configuration: try configuration(b, cpus: cpus, memGB: memGB))
+                let vm = VZVirtualMachine(configuration: try macConfiguration(b, cpus: cpus, memGB: memGB))
                 let installer = VZMacOSInstaller(virtualMachine: vm, restoringFromImageAt: ipsw)
                 let start = Date()
                 var last = -1
@@ -165,19 +201,25 @@ func install(_ o: InstallOptions) -> Never {
     dispatchMain()
 }
 
+func linuxCreate(_ o: LinuxCreateOptions) -> Never {
+    let start = Date()
+    do {
+        try createLinuxBundle(o, machineID: newMachineID(.linux), mac: o.mac ?? randomMAC()) { url in
+            _ = try VZEFIVariableStore(creatingVariableStoreAt: url, options: [])
+        }
+    } catch {
+        die("\(error)")
+    }
+    log("created Linux bundle \(o.bundle) in \(elapsed(start))")
+    exit(0)
+}
+
 func clone(_ o: CloneOptions) -> Never {
     let src = VMBundle(o.golden), dst = VMBundle(o.session)
     let start = Date()
     let stages: CloneStages
     do {
-        // On APFS copyItem clones (clonefile), so this costs metadata only until the session writes.
-        let t0 = monotonicNS()
-        try FileManager.default.copyItem(at: src.url, to: dst.url)
-        let t1 = monotonicNS()
-        try dst.writeIdentity(mac: o.mac)
-        let t2 = monotonicNS()
-        try restrictBundle(dst.url)
-        stages = CloneStages(copy: t1 - t0, identity: t2 - t1, restrict: monotonicNS() - t2)
+        stages = try cloneBundle(src, to: dst, mac: o.mac ?? randomMAC(), newMachineID: newMachineID)
     } catch {
         die("\(error)")
     }
@@ -188,8 +230,13 @@ func clone(_ o: CloneOptions) -> Never {
 
 final class Delegate: NSObject, VZVirtualMachineDelegate {
     let controller: Controller
-    init(_ c: Controller) { controller = c }
-    func guestDidStop(_ vm: VZVirtualMachine) { controller.guestStopped() }
+    /// Runs when the guest has shut down, before the controller hears of it.
+    let onGuestStop: () -> Void
+    init(_ c: Controller, onGuestStop: @escaping () -> Void) { (controller, self.onGuestStop) = (c, onGuestStop) }
+    func guestDidStop(_ vm: VZVirtualMachine) {
+        onGuestStop()
+        controller.guestStopped()
+    }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) { controller.failed(error) }
 }
 
@@ -212,6 +259,19 @@ final class VZMachine: Machine {
     }
 }
 
+/// Sends the guest's console through a pipe into a capped ConsoleLog. Returns the pipe's write end for the serial
+/// port; the reader runs on the handle's own queue.
+func consolePipe(_ path: String, cap: UInt64) throws -> FileHandle {
+    let console = try ConsoleLog(path: path, cap: cap, log: log)
+    let pipe = Pipe()
+    pipe.fileHandleForReading.readabilityHandler = { h in
+        let d = h.availableData
+        if d.isEmpty { h.readabilityHandler = nil } else { console.write(d) }
+    }
+    keepAlive += [console, pipe]
+    return pipe.fileHandleForWriting
+}
+
 func run(_ o: RunOptions) -> Never {
     // The checks that need no VM come first, so a refused run never touches the framework. The slot descriptor is
     // checked before emu-vm opens a file of its own, which could otherwise take its number.
@@ -224,6 +284,15 @@ func run(_ o: RunOptions) -> Never {
     guard FileManager.default.fileExists(atPath: b.url.path, isDirectory: &isDir), isDir.boolValue else {
         die("\(b.url.path) is not a VM bundle")
     }
+    let platform: Platform
+    do {
+        platform = try b.platform()
+        try checkPlatformFlags(o, platform)
+    } catch let e as UsageError {
+        die("\(e)", ExitCode.usage)
+    } catch {
+        die("\(error)")
+    }
     do { _ = try lockFile(b.lock.path) } catch { die("\(error)") }
     if let trip = check(o.limits, now: Date().timeIntervalSince1970, free: volumeFree(b.url.path)) {
         die("not starting: \(trip.message(o.limits))", trip.exitCode)
@@ -232,21 +301,55 @@ func run(_ o: RunOptions) -> Never {
     let configStart = monotonicNS()
     let vm: VZVirtualMachine
     let mac: String
+    let seeded = platform == .linux && FileManager.default.fileExists(atPath: b.seed.path)
     do {
-        vm = VZVirtualMachine(configuration: try configuration(b, cpus: o.cpus, memGB: o.memGB, shares: o.shares,
-                                                               saveRestore: o.save != nil || o.restore != nil))
+        let saveRestore = o.save != nil || o.restore != nil
+        switch platform {
+        case .macOS:
+            vm = VZVirtualMachine(configuration: try macConfiguration(b, cpus: o.cpus, memGB: o.memGB, shares: o.shares,
+                                                                      saveRestore: saveRestore))
+        case .linux:
+            let console = try o.console.map { try consolePipe($0, cap: o.consoleMax) }
+            vm = VZVirtualMachine(configuration: try linuxConfiguration(b, cpus: o.cpus, memGB: o.memGB, seed: seeded,
+                                                                        console: console, saveRestore: saveRestore))
+        }
         mac = try b.macAddress().string
     } catch {
         die("\(error)")
     }
     let configNS = monotonicNS() - configStart
-    let controller = Controller(machine: VZMachine(vm), limits: o.limits,
-                                after: { delay, f in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: f) },
-                                finish: { exit($0) }, log: log)
-    let delegate = Delegate(controller)
+    let after = { (delay: TimeInterval, f: @escaping () -> Void) in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: f)
+    }
+    let controller = Controller(machine: VZMachine(vm), limits: o.limits, after: after, finish: { exit($0) }, log: log)
+    // The seed is for the first boot only: once the guest has shut down by itself, it is deleted (D-384).
+    let delegate = Delegate(controller) {
+        guard removesSeed(seeded: seeded, controller.stopCause) else {
+            if seeded { log("kept the NoCloud seed: the guest did not shut down by itself") }
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: b.seed)
+            log("removed the NoCloud seed \(b.seed.path)")
+        } catch {
+            log("removing the NoCloud seed: \(error)")
+        }
+    }
     vm.delegate = delegate
     let path = b.url.path
     keepAlive += [vm, delegate] + watchHost(controller, parent: parent, volume: path)
+
+    if let file = o.balloon {
+        let balloon = BalloonControl(path: file, min: VZVirtualMachineConfiguration.minimumAllowedMemorySize,
+                                     max: o.memGB << 30, set: { target in
+            guard vm.state == .running,
+                  let device = vm.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice else {
+                throw Failure("the VM is not running")
+            }
+            device.targetVirtualMachineMemorySize = target
+        }, log: log)
+        keepAlive += [balloon, onSignal(SIGUSR2) { balloon.apply() }]
+    }
 
     if let save = o.save {
         let url = URL(fileURLWithPath: save)
@@ -275,35 +378,30 @@ func run(_ o: RunOptions) -> Never {
     var callEnd: UInt64 = 0, callNS: UInt64 = 0
     let started = { (what: String) in
         let stages = RunStages(config: configNS, call: callNS, callback: monotonicNS() - callEnd)
-        print(startLine(pid: getpid(), mac: mac, bundle: path, stages: stages))
+        print(startLine(pid: getpid(), mac: mac, bundle: path, platform: platform, stages: stages))
         fflush(stdout)
         log("\(what) in \(elapsed(start))")
     }
     let callStart = monotonicNS()
     if let restore = o.restore {
-        vm.restoreMachineStateFrom(url: URL(fileURLWithPath: restore)) { e in
+        retryWhileBusy("restore", after: after, log: log, attempt: { done in
+            vm.restoreMachineStateFrom(url: URL(fileURLWithPath: restore), completionHandler: done)
+        }, done: { e in
             if let e { die("restore: \(e)") }
             vm.resume { r in
                 if case .failure(let e) = r { die("resume: \(e)") }
                 started("restored and resumed")
             }
-        }
+        })
     } else {
-        var attempts = 0
-        func startVM() {
+        retryWhileBusy("start", after: after, log: log, attempt: { done in
             vm.start { r in
-                if case .failure(let e) = r {
-                    attempts += 1
-                    if attempts <= 5 && isAuxiliaryStorageBusy(e) {
-                        if attempts == 1 { log("start: auxiliary storage still locked; retrying") }
-                        return DispatchQueue.main.asyncAfter(deadline: .now() + 1) { startVM() }
-                    }
-                    die("start: \(e)")
-                }
-                started("started")
+                if case .failure(let e) = r { done(e) } else { done(nil) }
             }
-        }
-        startVM()
+        }, done: { e in
+            if let e { die("start: \(e)") }
+            started("started")
+        })
     }
     callEnd = monotonicNS()
     callNS = callEnd - callStart
@@ -338,6 +436,7 @@ case .help:
     exit(0)
 case .ipswURL: ipswURL()
 case .install(let o): install(o)
+case .linuxCreate(let o): linuxCreate(o)
 case .clone(let o): clone(o)
 case .run(let o): run(o)
 }

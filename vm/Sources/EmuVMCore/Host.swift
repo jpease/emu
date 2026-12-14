@@ -53,7 +53,7 @@ public func onSignal(_ sig: Int32, queue: DispatchQueue = .main,
 /// Opens path, creating it, and takes an exclusive flock without blocking. The returned descriptor is never closed
 /// by emu-vm, so the lock lasts exactly as long as the process: the kernel drops it at exit, however that happens.
 public func lockFile(_ path: String) throws -> Int32 {
-    let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+    let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw HostError("open \(path): \(errnoText())") }
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
         let e = errno
@@ -89,7 +89,7 @@ public func volumeFree(_ path: String) -> UInt64? {
 /// Names the start line's format. It is written into every line and sits whole in the binary, so emu's drift check
 /// can read it from the file and detect an emu-vm built with another format. Bump it with the line's fields,
 /// together with `startLineProtocol` in internal/driver/vm/stages.go.
-public let startProtocol = "emu-vm-start-line/2"
+public let startProtocol = "emu-vm-start-line/3"
 
 /// The monotonic clock stage durations are taken from, in nanoseconds. Unlike Date it does not step with the wall
 /// clock, and it is the only reading: emu places the durations on its own clock.
@@ -104,17 +104,19 @@ public struct RunStages: Equatable {
     }
 }
 
-/// The line `run` prints on stdout once the VM runs.
-public func startLine(pid: Int32, mac: String, bundle: String, stages: RunStages? = nil) -> String {
+/// The line `run` prints on stdout once the VM runs; `platform` is the bundle's guest platform.
+public func startLine(pid: Int32, mac: String, bundle: String, platform: Platform, stages: RunStages? = nil) -> String {
     struct Stages: Encodable { let callbackNS: UInt64, callNS: UInt64, configNS: UInt64 }
-    struct Start: Encodable { let bundle: String, mac: String, pid: Int32, proto: String, stages: Stages? }
+    struct Start: Encodable {
+        let bundle: String, mac: String, pid: Int32, platform: String, proto: String, stages: Stages?
+    }
     let enc = JSONEncoder()
     enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     enc.keyEncodingStrategy = .convertToSnakeCase
     let st = stages.map { Stages(callbackNS: $0.callback, callNS: $0.call, configNS: $0.config) }
     // Encoding plain fields cannot fail.
-    return String(decoding: try! enc.encode(Start(bundle: bundle, mac: mac, pid: pid, proto: startProtocol, stages: st)),
-                  as: UTF8.self)
+    let start = Start(bundle: bundle, mac: mac, pid: pid, platform: platform.rawValue, proto: startProtocol, stages: st)
+    return String(decoding: try! enc.encode(start), as: UTF8.self)
 }
 
 /// How long `clone`'s stages took, in nanoseconds.
@@ -180,13 +182,43 @@ public func restrictBundle(_ url: URL) throws {
     }
 }
 
-/// Whether `error` is the framework failing to start a VM because another process still holds the bundle's
-/// auxiliary storage lock: VZErrorDomain "Failed to lock auxiliary storage" with an underlying POSIX EAGAIN. The
-/// lock is the framework's XPC VM service's, released a moment after the VM that held it has stopped, so a start
-/// right after an install or a crashed emu-vm can meet it. emu-vm has already taken the bundle's own lock by then, so
-/// no other live emu-vm is the holder. Any other error is not transient.
-public func isAuxiliaryStorageBusy(_ error: Error) -> Bool {
+/// Whether `error` is the framework failing to start or restore a VM because another process still holds the
+/// bundle's platform storage: for macOS, VZErrorDomain "Failed to lock auxiliary storage" with an underlying POSIX
+/// EAGAIN; for Linux, VZErrorDomain "The boot loader is invalid" with an underlying VZErrorDomain 50002 "The EFI
+/// variable store is already in use", at any depth. The holder is the framework's XPC VM service, which releases the
+/// storage a moment after the VM that held it has stopped, so a start right after an install, a save or a crashed
+/// emu-vm can meet it. emu-vm has already taken the bundle's own lock by then, so no other live emu-vm is the holder.
+/// Any other error is not transient.
+public func isStorageBusy(_ error: Error) -> Bool {
     let e = error as NSError
-    guard e.domain == "VZErrorDomain", let under = e.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
-    return under.domain == NSPOSIXErrorDomain && under.code == Int(EAGAIN)
+    guard e.domain == "VZErrorDomain" else { return false }
+    var under = e.userInfo[NSUnderlyingErrorKey] as? NSError
+    while let u = under {
+        if u.domain == NSPOSIXErrorDomain && u.code == Int(EAGAIN) { return true }
+        if u.domain == "VZErrorDomain" && u.code == 50002 { return true }
+        under = u.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+}
+
+/// How many times `retryWhileBusy` tries again, one second apart. A restore right after a save met a busy EFI
+/// variable store for longer than a start after an install meets a busy auxiliary storage.
+public let busyRetries = 30
+
+/// Runs attempt, and while it fails with `isStorageBusy` runs it again after a second, up to `busyRetries` times;
+/// then calls done with the last result. `after` schedules on the caller's queue.
+public func retryWhileBusy(_ what: String, after: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+                           log: @escaping (String) -> Void,
+                           attempt: @escaping (@escaping (Error?) -> Void) -> Void,
+                           done: @escaping (Error?) -> Void) {
+    var retries = 0
+    func go() {
+        attempt { e in
+            guard let e, isStorageBusy(e), retries < busyRetries else { return done(e) }
+            retries += 1
+            if retries == 1 { log("\(what): the bundle's platform storage is still in use; retrying") }
+            after(1) { go() }
+        }
+    }
+    go()
 }
