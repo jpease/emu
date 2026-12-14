@@ -96,7 +96,7 @@ func swapASCIICase(s string) string {
 // FuzzClassify: the verdict for a path equals the verdict for its case-swapped form (the default macOS filesystem
 // treats them as one file), and a deletion, which has no new mode, still gets the verdict of its path rules.
 func FuzzClassify(f *testing.F) {
-	for _, p := range []string{".Claude/settings.json", ".GITHUB/workflows/x.yml", "A/.husky/pre-commit", "Makefile", ".ENV.local", "src/main.go", "x/CLAUDE.md"} {
+	for _, p := range []string{".Claude/settings.json", ".GITHUB/workflows/x.yml", "A/.husky/pre-commit", "Makefile", "Svc/DOCKERFILE.dev", "Docker-Compose.yml", ".ENV.local", "src/main.go", "x/CLAUDE.md"} {
 		f.Add(p, uint32(0o100644), uint32(0o100755))
 	}
 	f.Fuzz(func(t *testing.T, path string, oldMode, newMode uint32) {
