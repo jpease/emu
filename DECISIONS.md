@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-350
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -6202,6 +6202,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** leaving unchanged branches out of the import itself (the bundle's branch list is the import's unit:
   its checks, records and ref deletions would each need the task's seeds, for no gain to a reader of `task result`);
   matching a seed by branch name as well as commit (a branch of any name at a seed commit holds no work).
+- **Amended (#88):** `trunk_seed` is the commit of the task's trunk, which its seed bundles as
+  `refs/remotes/origin/<trunk>`: the policy `base`, else the repo's default trunk (D-330). A task of a repo with no
+  policy `base` records one too, and a branch its session makes of that trunk is unchanged.
 
 ### One emu at a time brings the proxy up: a host lock around the render, compose run and health wait (#78) {#D-230}
 
@@ -6667,6 +6670,53 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task outbox` verb (a second front for one outbox and its gates); reading a task's
   drafts into the repo's own outbox listing (a repo with several tasks would mix drafts from sessions the owner reviews
   apart); filing with a task-level `issues_repo` (no such policy scope exists).
+
+### Every task's seed carries the repo's trunk: the policy base, else the branch origin/HEAD names (#88) {#D-330}
+
+- **Decision (implementer for option 1, which the brief preferred; owner for the trunk's sources, on review):** a
+  task's first session seeds its workspace with the repo's trunk beside its base branch, written as
+  `refs/remotes/origin/<trunk>` as the policy `base` is (D-051), and records its commit as the task's `trunk_seed`
+  (D-220). The trunk is the policy `base` when the repo sets one, else `repo.DefaultTrunk`: the branch
+  `refs/remotes/origin/HEAD` names, when the host repo has a local branch of that name. Nothing else stands in: with
+  neither, the seed holds the base branch alone and `trunk_seed` stays empty, as before.
+  - The default trunk reaches the seed as `RunOptions.Trunk`, which the runner sets beside the record
+    (`sessionOptions`, under the context the session then runs under); the seed bundles it only when the policy sets
+    no `base`, and the policy `base` alone still decides everything else it decides (emu sync, the in-session
+    `emu-verify`'s `origin/<base>`, emu import's verify run and its base), so a repo with no `base` verifies as before.
+  - A seed that cannot find its base names where the name came from (`SeedSpec.BaseFrom`): `policy base: REPO has no
+    branch "B"`, or `origin/HEAD: ...` for a default trunk deleted between the record and the seed.
+  - `emu run` sessions and later sessions of a task (`send`) are unchanged: only a task's seed bundles the default
+    trunk, once.
+- **Reason:** an orchestrator handing a reviewed branch that conflicts with a newer trunk back to a worker
+  (`emu task start NAME --base BRANCH --prompt "rebase onto origin/main"`) got a workspace holding the base branch
+  alone, so the worker could not rebase. Orchestrators had built a merge commit carrying both into one branch to work
+  around it. The trunk is a host commit the task did not write, so D-220 already reports a branch at it as unchanged,
+  and the export (`git bundle --branches`) never carries a remote-tracking ref, so it is never imported as the task's
+  work. The bundle grows only by the trunk's commits the base branch lacks.
+  - Only `origin/HEAD`, never the branch the main checkout has checked out: that branch may be the owner's private
+    work in progress, and falling back to it would send it into every task's sandbox. `origin/HEAD` names the
+    remote's default branch, which the owner already shares, whatever is checked out; the base of `emu verify` on
+    HEAD falls back to it too. A repo with no remote, or whose `origin/HEAD` names no local branch, sets `base` to
+    give its tasks a trunk.
+- **Consequence:**
+  - A task's session sees the trunk's history, which a task started on the trunk already did; a task on another
+    branch now sees the trunk's commits as well as its own base's.
+  - The trunk is the host's local branch of that name, so it is as current as the owner's local trunk, not the
+    remote's.
+  - A task keeps the trunk its first session seeded; a newer trunk needs a new task.
+  - A repo whose `origin/HEAD` is unset (a remote added by hand rather than cloned) has no default trunk until the
+    owner sets `base` or runs `git remote set-head origin --auto`.
+  - A task whose base branch is the trunk gets both the local branch and `origin/<trunk>` at the same commit.
+- **Rejected:**
+  - Falling back to the branch the main checkout has checked out when `origin/HEAD` names none (the first version of
+    this change): it could be private work in progress, which would then reach every task's session.
+  - `emu task start/send --with REF` (the issue's option 2): a caller-chosen list of refs to bundle widens what a task
+    caller can put in a session (D-137 lets a caller choose only the name, base and prompt, D-154 a listed tool and
+    model), and every extra ref would need its own seed record for D-220.
+  - Bundling the trunk in every `emu run` seed too: the issue is about tasks, and a plain session's owner can set
+    `base`.
+  - Refreshing the trunk on each `send`: a task's workspace takes no sync, and each refresh would add a seed commit
+    to record.
 
 ### A task's drafts are not filed while its repo is quarantined (#93) {#D-340}
 

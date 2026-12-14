@@ -141,16 +141,50 @@ func BaseRefspecOf(base string) string {
 	return "+refs/heads/" + base + ":" + BaseRefOf(base)
 }
 
+// What named a seed's base branch, as the refusal of a base the host lacks says: the policy's base key, or for a task
+// whose repo sets none, the remote's default branch (D-330).
+const (
+	BaseFromPolicy     = "policy base"
+	BaseFromOriginHead = "origin/HEAD"
+)
+
 // WithBase adds base (the policy's base key) to s; nil leaves s without one. The branch must exist on the host.
 func (s SeedSource) WithBase(ctx context.Context, repo string, base *BranchName) (SeedSource, error) {
+	return s.WithBaseFrom(ctx, repo, base, BaseFromPolicy)
+}
+
+// WithBaseFrom is WithBase for a base that from (BaseFromPolicy, the default for "", or BaseFromOriginHead) named.
+func (s SeedSource) WithBaseFrom(ctx context.Context, repo string, base *BranchName, from string) (SeedSource, error) {
 	if base == nil {
 		return s, nil
 	}
+	if from == "" {
+		from = BaseFromPolicy
+	}
 	if _, err := Git(ctx, repo, "rev-parse", "--verify", "-q", "refs/heads/"+base.Name+"^{commit}"); err != nil {
-		return SeedSource{}, sys.Errorf("policy base: %s has no branch %q", repo, base.Name)
+		return SeedSource{}, sys.Errorf("%s: %s has no branch %q", from, repo, base.Name)
 	}
 	s.base = base.Name
 	return s, nil
+}
+
+// DefaultTrunk is the trunk of the repo at root when its policy names no base (D-330): the branch the remote's default
+// branch names (refs/remotes/origin/HEAD), when root has a local branch of that name; nil otherwise. The branch root
+// has checked out never stands in for it: that may be the owner's own work, which no session is to see.
+func DefaultTrunk(ctx context.Context, root string) *BranchName {
+	out, err := Git(ctx, root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+	name, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/remotes/origin/")
+	if err != nil || !ok {
+		return nil
+	}
+	b, err := ParseBranchName(name)
+	if err != nil {
+		return nil
+	}
+	if _, err := Git(ctx, root, "rev-parse", "--verify", "-q", "refs/heads/"+name+"^{commit}"); err != nil {
+		return nil
+	}
+	return &b
 }
 
 // ResolveSeedSource decides the source from the repo's HEAD and confirms that its commit exists.

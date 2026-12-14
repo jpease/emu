@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -106,37 +107,64 @@ func TestTaskWithoutSeedsListsEveryBranch(t *testing.T) {
 	}
 }
 
-// The first session records the commits its workspace is seeded from: the task's base branch and, when the repo's
-// policy names one, the trunk; with no policy base there is no trunk seed.
+// The first session records the commits its workspace is seeded from: the task's base branch and its trunk. The trunk
+// is the policy base when the repo's policy names one, which the session's seed bundles as it does for any session;
+// else the branch origin/HEAD names, which the session's options carry as Trunk. With neither there is none: the
+// branch the repo has checked out never stands in.
 func TestRunnerRecordsTheTrunkSeed(t *testing.T) {
-	for _, trunk := range []bool{true, false} {
-		f := newFixture(t, 1)
-		gitRun(t, f.root, "branch", "feat/41")
-		gitRun(t, f.root, "commit", "-q", "--allow-empty", "-m", "main moves on")
-		if trunk {
-			f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\nbase = \"main\"\n", f.root))
-		}
-		base, err := repo.ParseBranchName("feat/41")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "i42"), &base); err != nil {
-			t.Fatal(err)
-		}
-		h := testHost(f.c)
-		h.Out = &bytes.Buffer{}
-		h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) { return 0, "", nil }
-		h.Import = func(workspace.Task) error { return nil }
-		if err := Runner(h, RunnerOptions{Name: taskName(t, "i42"), RepoArg: f.root, Prompt: "go"}); err != nil {
-			t.Fatal(err)
-		}
-		tk := f.task(t, "i42")
-		wantTrunk := ""
-		if trunk {
-			wantTrunk = branchCommit(repo.Path{Root: f.root}, "main")
-		}
-		if seed := branchCommit(repo.Path{Root: f.root}, "feat/41"); tk.Seed != seed || tk.TrunkSeed != wantTrunk || seed == wantTrunk {
-			t.Errorf("policy base %v: recorded seed %q and trunk seed %q; want %q and %q", trunk, tk.Seed, tk.TrunkSeed, seed, wantTrunk)
-		}
+	for _, tc := range []struct {
+		name       string
+		policyBase bool
+		originHead string // the branch refs/remotes/origin/HEAD names; "" for none
+		want       string // the trunk branch recorded; "" for none
+		wantOpt    string // the session's Trunk; "" for nil
+	}{
+		{name: "policy base", policyBase: true, originHead: "main", want: "release"},
+		{name: "no policy base: origin/HEAD", originHead: "release", want: "release", wantOpt: "release"},
+		{name: "no policy base, no origin/HEAD: not the checked-out branch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, 1)
+			gitRun(t, f.root, "branch", "feat/41")
+			gitRun(t, f.root, "commit", "-q", "--allow-empty", "-m", "main moves on")
+			gitRun(t, f.root, "branch", "release")
+			gitRun(t, f.root, "commit", "-q", "--allow-empty", "-m", "main moves again")
+			if tc.policyBase {
+				f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\nbase = \"release\"\n", f.root))
+			}
+			if tc.originHead != "" {
+				gitRun(t, f.root, "update-ref", "refs/remotes/origin/"+tc.originHead, tc.originHead)
+				gitRun(t, f.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+tc.originHead)
+			}
+			base, err := repo.ParseBranchName("feat/41")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "i42"), &base); err != nil {
+				t.Fatal(err)
+			}
+			h := testHost(f.c)
+			h.Out = &bytes.Buffer{}
+			var seeded *repo.BranchName
+			h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
+				seeded = o.Trunk
+				return 0, "", nil
+			}
+			h.Import = func(workspace.Task) error { return nil }
+			if err := Runner(h, RunnerOptions{Name: taskName(t, "i42"), RepoArg: f.root, Prompt: "go"}); err != nil {
+				t.Fatal(err)
+			}
+			tk := f.task(t, "i42")
+			wantTrunk := ""
+			if tc.want != "" {
+				wantTrunk = branchCommit(repo.Path{Root: f.root}, tc.want)
+			}
+			if seed := branchCommit(repo.Path{Root: f.root}, "feat/41"); tk.Seed != seed || tk.TrunkSeed != wantTrunk || seed == wantTrunk {
+				t.Errorf("recorded seed %q and trunk seed %q; want %q and %q", tk.Seed, tk.TrunkSeed, seed, wantTrunk)
+			}
+			if (seeded == nil) != (tc.wantOpt == "") || seeded != nil && seeded.String() != tc.wantOpt {
+				t.Errorf("the session's Trunk is %v, want %q", seeded, tc.wantOpt)
+			}
+		})
 	}
 }

@@ -205,7 +205,7 @@ func (f *fixture) ranSessions() []driver.RunOptions {
 	return slices.Clone(f.sessions)
 }
 
-func (f *fixture) session(_ workspace.Task, o *driver.RunOptions) (int, string, error) {
+func (f *fixture) session(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sessions = append(f.sessions, *o)

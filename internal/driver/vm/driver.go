@@ -366,7 +366,9 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 			sys.Info("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", s.Branch, s.Slug)
 		}
 	default:
-		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error { return d.queueSeed(ctx, w, s.Root.String(), s.Branch, s.Base) }); err != nil {
+		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error {
+			return d.queueSeed(ctx, w, s.Root.String(), s.Branch, s.Base, s.BaseFrom)
+		}); err != nil {
 			return sys.InterruptOr(ctx, err)
 		}
 	}
@@ -402,7 +404,7 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 	return w.writeMeta(*m)
 }
 
-func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, base *repo.BranchName) error {
+func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, base *repo.BranchName, baseFrom string) error {
 	if repo.HasUncommitted(ctx, root) {
 		sys.Info("note: %s has uncommitted changes; only commits are cloned", root)
 	}
@@ -410,7 +412,7 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, ba
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBase(ctx, root, base); err != nil {
+	if src, err = src.WithBaseFrom(ctx, root, base, baseFrom); err != nil {
 		return err
 	}
 	info := seedInfo{Branch: src.Branch(), Name: repo.GitConfigOr(ctx, root, "user.name", "agent"),

@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -202,7 +203,7 @@ func TestQueuedRunnersNeverPassTheCap(t *testing.T) {
 		for p := peak.Load(); v > p && !peak.CompareAndSwap(p, v); p = peak.Load() {
 		}
 	}
-	h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) {
+	h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 		enter()
 		time.Sleep(15 * time.Millisecond)
 		cur.Add(-1)
@@ -269,7 +270,10 @@ func TestAQueuedRunnerLeavesATaskThatIsNotItsToWaitFor(t *testing.T) {
 	h := testHost(f.c)
 	h.Out = io.Discard
 	sessions := 0
-	h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) { sessions++; return 0, "", nil }
+	h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
+		sessions++
+		return 0, "", nil
+	}
 	tk, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "fix-login"), nil)
 	if err != nil {
 		t.Fatal(err)

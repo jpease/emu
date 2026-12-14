@@ -52,7 +52,8 @@ type Host struct {
 	Scan    func(text string) importer.TextScan
 	Dirty   func(root string) bool // the host tree has uncommitted changes
 	Spawn   func(d sys.Detached) (int, error)
-	Session func(t workspace.Task, o *driver.RunOptions) (int, string, error) // the exit status and the backend's end reason
+	// Session runs the task's session under ctx, the session's context: the exit status and the backend's end reason.
+	Session func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error)
 	Import  func(t workspace.Task) error
 	// Reset resets the checked-out branch of task t's workspace to host branch base, before a resumed session (emu task
 	// send --base, D-300), and returns the commit base named.
@@ -83,8 +84,8 @@ func StdHost(c *config.Config) (Host, error) {
 		Scan:    importer.ScanText,
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   sys.Detached.Start,
-		Session: func(t workspace.Task, o *driver.RunOptions) (int, string, error) {
-			return emu.RunTask(context.Background(), c, t, o)
+		Session: func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error) {
+			return emu.RunTask(ctx, c, t, o)
 		},
 		Import:   func(t workspace.Task) error { return emu.ImportTask(c, t) },
 		Reset:    func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
@@ -651,7 +652,8 @@ func Runner(h Host, o RunnerOptions) error {
 		return nil
 	}
 	h.log(t, "running the session")
-	opts, err := h.sessionOptions(p, root, t, o)
+	ctx := context.Background()
+	opts, err := h.sessionOptions(ctx, p, root, t, o)
 	if err != nil {
 		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
@@ -666,20 +668,22 @@ func Runner(h Host, o RunnerOptions) error {
 	}); err != nil {
 		h.log(t, "could not record the session's deadline: "+err.Error())
 	}
-	rc, reason, err := h.Session(t, opts)
+	rc, reason, err := h.Session(ctx, t, opts)
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	h.keepConversation(t, opts.Tool, capture.ID())
 	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
 }
 
-// sessionOptions are the options of the session the runner runs: the start prompt on the policy's tool, or with
-// o.Resume the sent text on the tool the task's first session ran, resuming the conversation id its record holds. A
-// first session records its tool in the task's record, which a resume reads, and the seeds: the commits the task's
-// base branch and the policy's base (the trunk) name now, which the session's workspace is seeded from moments later
-// (D-193, D-220). A commit made on either branch in between seeds the workspace instead; the record then names an
-// older commit of the branch, and a branch at that commit carries none of the task's work either.
-func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
+// sessionOptions are the options of the session the runner runs under ctx: the start prompt on the policy's tool, or
+// with o.Resume the sent text on the tool the task's first session ran, resuming the conversation id its record holds.
+// A first session records its tool in the task's record, which a resume reads, and the seeds: the commits the task's
+// base branch and its trunk name now, which the session's workspace is seeded from moments later (D-193, D-220), the
+// trunk as refs/remotes/origin/<trunk>. The trunk is the policy's base, else the branch origin/HEAD names
+// (opts.Trunk, D-330); a repo with neither has none. A commit made on either branch in between seeds the workspace
+// instead; the record then names an older commit of the branch, and a branch at that commit carries none of the
+// task's work either.
+func (h Host) sessionOptions(ctx context.Context, p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
 	if o.Resume {
 		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt)
 	}
@@ -687,9 +691,14 @@ func (h Host) sessionOptions(p *policy.Policy, root repo.Path, t workspace.Task,
 	if err != nil {
 		return nil, err
 	}
+	trunkBranch := p.Repo(root.String()).Base
+	if trunkBranch == nil {
+		opts.Trunk = repo.DefaultTrunk(ctx, root.String())
+		trunkBranch = opts.Trunk
+	}
 	seed, trunk := branchCommit(root, t.Base), ""
-	if b := p.Repo(root.String()).Base; b != nil {
-		trunk = branchCommit(root, b.String())
+	if trunkBranch != nil {
+		trunk = branchCommit(root, trunkBranch.String())
 	}
 	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
 		cur.Tool, cur.Model, cur.Seed, cur.TrunkSeed = string(opts.Tool), o.Model, seed, trunk

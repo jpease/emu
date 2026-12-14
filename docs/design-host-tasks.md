@@ -343,6 +343,14 @@ commits the host no longer has. Two parts answer it:
   The task's record keeps the branch and commit (`reset_base`, `reset_seed`), and a branch still at that commit is
   unchanged.
 
+The trunk in every task's seed (#88, D-330). A task's first seed bundles, beside its base branch, the repo's trunk as
+`refs/remotes/origin/<trunk>`: the policy `base`, else the branch `origin/HEAD` names (when the host has it locally),
+never the branch the main checkout has checked out. Its commit is the task's `trunk_seed`. So an orchestrator hands a
+reviewed branch that conflicts with a newer trunk back to a worker with `emu task start NAME --base BRANCH --prompt
+"rebase onto origin/<trunk> ..."`, with no merge commit carrying both into one branch; the rebased branch is the
+task's work, and a branch the session makes of the trunk is unchanged. A task keeps the trunk its first session
+seeded: a later `send` does not refresh it.
+
 ### 4.6 Where task state lives
 
 Task state lives under `$EMU_STATE/tasks/`, and only emu writes there. A session never does. What the session wrote

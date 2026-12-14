@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 // proxyDown is a session that never starts for a reason of emu's, as a session start whose proxy did not come up.
-func proxyDown(workspace.Task, *driver.RunOptions) (int, string, error) {
+func proxyDown(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 	return 0, "", sys.Errorf("proxy failed to start")
 }
 
@@ -57,7 +58,7 @@ func TestRunnerMarksOnlyAStartThatFailed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFlow(t, tool.ToolClaude)
-			f.h.Session = func(tk workspace.Task, _ *driver.RunOptions) (int, string, error) {
+			f.h.Session = func(_ context.Context, tk workspace.Task, _ *driver.RunOptions) (int, string, error) {
 				if tc.cancel {
 					if _, err := workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) { s.Cancel = true }); err != nil {
 						t.Fatal(err)
@@ -194,7 +195,7 @@ func TestStartAgainRefusals(t *testing.T) {
 
 	t.Run("the session ran and failed", func(t *testing.T) {
 		f := newFlow(t, tool.ToolClaude)
-		f.h.Session = func(workspace.Task, *driver.RunOptions) (int, string, error) { return 2, "", nil }
+		f.h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) { return 2, "", nil }
 		_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
 		f.out.Reset()
 		if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 0 || !strings.Contains(f.out.String(), "start a task of another name") {

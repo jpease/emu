@@ -122,3 +122,55 @@ func TestSeedLimitsNamesGitlink(t *testing.T) {
 		t.Fatalf("SeedLimits = %q, want one submodule note naming vendor/lib", got)
 	}
 }
+
+// A repo's default trunk is the branch origin/HEAD names when the repo has it locally, and nothing else: the branch
+// HEAD is on never stands in for it, as it may be the owner's private work.
+func TestDefaultTrunk(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		originHead string // the branch refs/remotes/origin/HEAD names; "" for none
+		local      bool   // the repo has a local branch of that name
+		detach     bool
+		want       string
+	}{
+		{name: "origin/HEAD names a local branch", originHead: "trunk", local: true, want: "trunk"},
+		{name: "origin/HEAD names the checked-out branch", originHead: "main", local: true, want: "main"},
+		{name: "no origin/HEAD: not the checked-out branch"},
+		{name: "origin/HEAD with no local branch: not the checked-out branch", originHead: "trunk"},
+		{name: "detached, origin/HEAD names a local branch", originHead: "trunk", local: true, detach: true, want: "trunk"},
+		{name: "detached, no origin/HEAD", detach: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := limitsRepo(t)
+			if tc.originHead != "" {
+				gitT(t, dir, "update-ref", "refs/remotes/origin/"+tc.originHead, "HEAD")
+				gitT(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+tc.originHead)
+				if tc.local && tc.originHead != "main" {
+					gitT(t, dir, "branch", tc.originHead)
+				}
+			}
+			if tc.detach {
+				gitT(t, dir, "checkout", "-q", "--detach")
+			}
+			got := DefaultTrunk(context.Background(), dir)
+			if (got == nil) != (tc.want == "") || got != nil && got.String() != tc.want {
+				t.Errorf("DefaultTrunk = %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A seed's refusal of a base the host lacks names what named it: the policy base, or origin/HEAD for a task's trunk.
+func TestWithBaseFromNamesTheSource(t *testing.T) {
+	dir := limitsRepo(t)
+	gone := &BranchName{Name: "gone"}
+	for from, want := range map[string]string{"": "policy base: ", BaseFromPolicy: "policy base: ", BaseFromOriginHead: "origin/HEAD: "} {
+		_, err := SeedSource{branch: "main"}.WithBaseFrom(context.Background(), dir, gone, from)
+		if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), `"gone"`) {
+			t.Errorf("from %q: %v, want an error starting %q naming the branch", from, err, want)
+		}
+	}
+	if src, err := (SeedSource{branch: "main"}).WithBaseFrom(context.Background(), dir, &BranchName{Name: "main"}, BaseFromOriginHead); err != nil || src.Base() != "main" {
+		t.Errorf("an existing base: %+v, %v", src, err)
+	}
+}

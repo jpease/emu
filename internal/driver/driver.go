@@ -40,12 +40,15 @@ type Defaults struct {
 
 // SeedSpec is what a session needs in the workspace before the tool starts.
 type SeedSpec struct {
-	Root    repo.Path
-	Slug    repo.Slug
-	Branch  *repo.BranchName   // seed from this branch instead of the checked-out one; ignored once seeded
-	Base    *repo.BranchName   // the policy's base: bundled by a seed and written as refs/remotes/origin/<base>
-	Include []repo.IncludePath // policy include and --include paths, copied after the seed
-	Context []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
+	Root   repo.Path
+	Slug   repo.Slug
+	Branch *repo.BranchName // seed from this branch instead of the checked-out one; ignored once seeded
+	Base   *repo.BranchName // the policy's base: bundled by a seed and written as refs/remotes/origin/<base>
+	// BaseFrom is what named Base, which a seed's refusal of a base the host lacks names: "" or repo.BaseFromPolicy
+	// for the policy's base key, repo.BaseFromOriginHead for a task's default trunk (D-330).
+	BaseFrom string
+	Include  []repo.IncludePath // policy include and --include paths, copied after the seed
+	Context  []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
 	// HomeSeed is the policy's home_seed, checked on the host: written into HOME fresh at every session start.
 	HomeSeed homeseed.Seed
 	// Siblings is the policy's siblings key, checked on the host: copied read-only outside the workspace and HOME at

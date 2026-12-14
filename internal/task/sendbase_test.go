@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -34,9 +35,9 @@ func baseFlow(t *testing.T) (f *flow, rebased string, calls *[]string) {
 		return rebased, nil
 	}
 	session := f.h.Session
-	f.h.Session = func(tk workspace.Task, o *driver.RunOptions) (int, string, error) {
+	f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
 		*calls = append(*calls, "session")
-		return session(tk, o)
+		return session(ctx, tk, o)
 	}
 	return f, rebased, calls
 }

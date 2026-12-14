@@ -180,7 +180,7 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) e
 		return err
 	}
 	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
-	err := ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base)
+	err := ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
 	span.End(err)
 	if err != nil {
 		return err

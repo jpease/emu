@@ -29,9 +29,9 @@ func seededFromStatus(code int) (bool, error) {
 }
 
 // ensureSeeded leaves ws holding a complete clone of repo. An existing volume is trusted only if the probe
-// finds the finished clone; otherwise it is seeded in place. base (the policy's base key) is applied by a seed only;
-// emu sync refreshes it in a seeded workspace.
-func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName) error {
+// finds the finished clone; otherwise it is seeded in place. base (the policy's base key, or a task's trunk; baseFrom
+// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace.
+func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) error {
 	exists := dockercli.VolumeExists(ctx, ws)
 	if exists {
 		if err := checkVolumeRepo(ctx, repo, slug, ws); err != nil {
@@ -49,7 +49,7 @@ func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repop
 		}
 		sys.Info("workspace %s was not fully seeded; seeding again", ws)
 	}
-	return sys.InterruptOr(ctx, seedVolume(c, ctx, repo, ws, branch, base, !exists))
+	return sys.InterruptOr(ctx, seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists))
 }
 
 // checkVolumeRepo refuses a workspace volume that was seeded from another repository than the one at repo. The label
@@ -93,7 +93,7 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 
 // seedVolume clones repo's commits into ws. created reports that this call made the volume, which is
 // then removed again on failure; a pre-existing volume is left for the next attempt.
-func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, created bool) (err error) {
+func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, created bool) (err error) {
 	if repopkg.HasUncommitted(ctx, repo) {
 		sys.Info("note: %s has uncommitted changes; only commits are cloned", repo)
 	}
@@ -101,7 +101,7 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBase(ctx, repo, base); err != nil {
+	if src, err = src.WithBaseFrom(ctx, repo, base, baseFrom); err != nil {
 		return err
 	}
 	seed, err := c.MkTemp(config.TempSeed, 0o755)
