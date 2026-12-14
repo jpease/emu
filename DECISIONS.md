@@ -2742,6 +2742,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - One shared `TestMain`: Go allows one per package.
   - A test that fails when a package lacks the call: a source scan for git use is a guess about what counts as running
     git.
+- **Amended (#49):** it also drops the git config in the environment: `GIT_CONFIG_COUNT` with its
+  `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`, and `GIT_CONFIG_PARAMETERS`. An emu session sets them for the registry
+  filter and the commit hooks. Inside a session that filter cleaned a test repo's `uv.lock` on `git add`, so
+  `TestGitleaksFindsRegistryProxyURL` saw no proxy URL in it. `hostDrivers` listed the filter, so the merge line of
+  `TestReviewTextPinsMergeToTip` carried its `-c` overrides. The gitleaks version was not a cause. A third failure,
+  `TestAnalysisCacheKeyCoversTheInputs/git_environment`, set `LC_ALL` to `C.UTF-8`, which a session already has; it now
+  picks a value that differs from the current one.
 
 ### A public tracker's text outside --net llm is warned about, and refused for --yolo and schedules (#211) {#D-100}
 

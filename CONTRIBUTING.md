@@ -81,7 +81,8 @@ regression seed. A new parser of session bytes gets a target in the same change.
 - Keep decision logic in pure functions that take values and return values. Keep process, filesystem and Docker calls
   in thin wrappers around them, and test the pure part directly.
 - A package whose unit tests run git has `func TestMain(m *testing.M) { testgit.Main(m) }` (`internal/testgit`). git
-  then ignores your global and system config and commits as `test`, so a `commit.gpgsign` or hook of yours never runs
+  then ignores your global and system config and the config an emu session sets in the environment (`GIT_CONFIG_COUNT`
+  and the rest), and commits as `test`, so a `commit.gpgsign` or hook of yours never runs
   in a test. A new package that commits in a test needs the same line. The docker package's integration tests pass
   `-c commit.gpgsign=false` and their own identity instead.
 - The scripts in `vm/host/` stay Bash and must run under the system bash 3.2.

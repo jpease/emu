@@ -35,3 +35,40 @@ func TestMainCutsGitOffFromTheUsersConfig(t *testing.T) {
 		t.Errorf("author and committer = %q, want %q", got, want)
 	}
 }
+
+// The config an emu session puts in the environment (GIT_CONFIG_COUNT/KEY_n/VALUE_n, and GIT_CONFIG_PARAMETERS from a
+// parent git -c) does not reach a test's git: its hooks do not run and its settings are not in git config (#49).
+func TestIsolateDropsTheConfigInTheEnvironment(t *testing.T) {
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", hooks)
+	t.Setenv("GIT_CONFIG_KEY_1", "filter.x.clean")
+	t.Setenv("GIT_CONFIG_VALUE_1", "false")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'commit.gpgsign'='true' 'gpg.program'='false'")
+	if err := isolate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GIT_CONFIG_") && !strings.HasPrefix(kv, "GIT_CONFIG_GLOBAL=") && !strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=") {
+			t.Errorf("%s is still set", kv)
+		}
+	}
+	repo := t.TempDir()
+	run := func(args ...string) (string, error) {
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := run("init", "-q"); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if out, err := run("commit", "-q", "--allow-empty", "-m", "x"); err != nil {
+		t.Fatalf("git commit ran the environment's hook or signer: %v\n%s", err, out)
+	}
+	if out, err := run("config", "--get-regexp", `^(core\.hookspath|filter\.|commit\.gpgsign|gpg\.)`); err == nil || out != "" {
+		t.Errorf("git config lists the environment's settings: %q (%v)", out, err)
+	}
+}
