@@ -35,6 +35,7 @@ func TestParseJSONFlag(t *testing.T) {
 		{[]string{"verify", "--json"}, verifyCommand(importer.VerifyOptions{RepoArg: ".", JSON: true})},
 		{[]string{"import", "--json", "--accept-risky"}, importCommand(importer.ImportOptions{RepoArg: ".", AcceptRisky: true, JSON: true})},
 		{[]string{"doctor", "--json"}, doctorCommand{json: true}},
+		{[]string{"doctor", "--task", "/r", "--json"}, doctorCommand{json: true, taskRepo: "/r"}},
 		{[]string{"policy", "check", "x.example", "--json"}, policyCheckCommand{host: "x.example", json: true}},
 		{[]string{"quarantine", "/r"}, quarantineCommand{RepoArg: "/r"}},
 		{[]string{"quarantine", "--lift"}, quarantineCommand{RepoArg: ".", Lift: true}},

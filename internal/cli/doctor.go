@@ -24,15 +24,33 @@ import (
 )
 
 // doctorCommand is `emu doctor`: what each route and platform feature needs on this host, found or missing, and the
-// command that fixes each. It changes nothing, and runs no session, VM or build. With json it prints a doctorDoc.
-type doctorCommand struct{ json bool }
+// command that fixes each. It changes nothing, and runs no session, VM or build. With json it prints a doctorDoc. With
+// taskRepo it also checks what the tasks of that repo need (taskChecks, D-270).
+type doctorCommand struct {
+	json     bool
+	taskRepo string
+}
 
 func parseDoctor(args []string) (Command, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
-	if _, err := operands(rest, 0); err != nil {
+	o := doctorCommand{json: asJSON}
+	var pos []string
+	for i := 0; i < len(rest); i++ {
+		switch a := rest[i]; a {
+		case "--task":
+			v, err := takeValue(rest, &i)
+			if err != nil {
+				return nil, err
+			}
+			o.taskRepo = v
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if _, err := operands(pos, 0); err != nil {
 		return nil, err
 	}
-	return doctorCommand{json: asJSON}, nil
+	return o, nil
 }
 
 // The routes and features a check belongs to, in report order.
@@ -379,7 +397,20 @@ func reportDoctor(w io.Writer, checks []doctorCheck, asJSON bool) error {
 }
 
 func (o doctorCommand) Exec(c *config.Config) error {
-	return reportDoctor(os.Stdout, runDoctor(context.Background(), hostDoctorEnv(c)), o.json)
+	ctx := context.Background()
+	var task *taskDoctor
+	if o.taskRepo != "" {
+		t, err := hostTaskDoctor(ctx, c, o.taskRepo)
+		if err != nil {
+			return err
+		}
+		task = &t
+	}
+	checks := runDoctor(ctx, hostDoctorEnv(c))
+	if task != nil {
+		checks = append(checks, taskChecks(*task)...)
+	}
+	return reportDoctor(os.Stdout, checks, o.json)
 }
 
 // hostProbeLimit bounds each probe of the host: a hung daemon must not hang the report.
