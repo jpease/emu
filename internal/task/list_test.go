@@ -94,7 +94,7 @@ func TestListShowsEveryTaskInItsState(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "notes"} {
+	for _, k := range []string{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "conflicts", "notes"} {
 		if _, ok := raw.Tasks[0][k]; !ok {
 			t.Errorf("task ls --json entry has no %q", k)
 		}

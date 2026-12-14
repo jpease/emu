@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	taskUsage = `usage: emu task <start|ls|status|result|send|cancel>
+	taskUsage = `usage: emu task <start|ls|conflicts|status|result|send|cancel>
 
 Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
@@ -21,15 +21,33 @@ without its caller, and imports its own work when it ends cleanly. 'emu task <co
 
 List every task of the repo, by name: its state (queued, running, waiting, ended, imported or refused), when it
 started and, while it runs, when its session's deadline ends it, how many branches were imported from its workspace
-and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise).
+and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise), and,
+once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches.
 
   --json         print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
                  (null unless running), branches (a count; null when unreadable), verify (null with no branch),
-                 notes}] and untrusted. detail is the session's text (an import refusal can quote paths it wrote);
-                 the object is marked "untrusted": true. Without --json, the details are printed between BEGIN
-                 and END lines when stdout is not a terminal.
+                 conflicts (a count; null while queued or running, or when unreadable), notes}], untrusted and
+                 notes. detail is the session's text (an import refusal can quote paths it wrote); the object is
+                 marked "untrusted": true. Without --json, the details are printed between BEGIN and END lines when
+                 stdout is not a terminal.
   --state STATE  list only the tasks in STATE: queued, running, waiting, ended, imported or refused
   repo           the git repository (default: the one containing the current directory)
+`
+	taskConflictsUsage = `usage: emu task conflicts [--json] [repo]
+
+Say which branches imported from the repo's finished tasks (neither queued nor running) would conflict when landed:
+each branch that is not landed or pushed yet is merged against the checked-out branch, which emu land lands into,
+and against each other such branch, with git merge-tree and the host's filters and merge drivers off, as emu land
+works a merge out. Each conflicting pair is listed with the paths it conflicts on. Nothing is landed: no session
+runs, and no ref, index or work tree is written. A pair that merges cleanly here can still conflict when landed after
+another branch; emu land works each merge out again.
+
+  --json    print one JSON object: repo, host {host, task, branch, commit} (the checked-out branch; null when HEAD
+            is not on a branch), branches [{host, task, branch, commit}] (every branch checked), conflicts [{a, b,
+            paths (at most 20), path_count}] (b is the checked-out branch when one side is), untrusted and notes.
+            Branch names and paths are the sessions' text; the object is marked "untrusted": true. Without --json,
+            the conflicts are printed between BEGIN and END lines when stdout is not a terminal.
+  repo      the git repository (default: the one containing the current directory)
 `
 	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]
 
@@ -83,8 +101,9 @@ Nothing a session wrote decides which actions are listed.
 
 Return what task NAME produced, as a subagent returns a message: its state and exit status, each branch imported
 from its workspace with its commits, the import report's flag lists (blocking, accepted, review before building,
-hidden characters, large files, secret scan) and verify state, how many issue drafts its agent left in the outbox
-(emu outbox shows them), and the handoff note.
+hidden characters, large files, secret scan) and verify state, once it is neither queued nor running the conflicts
+'emu task conflicts' reports for its branches, how many issue drafts its agent left in the outbox (emu outbox shows
+them), and the handoff note.
 
 The handoff note is the one file ~/emu-handoff.md in the task's HOME, which the agent is told to write at the end of
 its session: what it finished and where, which step needs the host and why. emu reads it through a helper
@@ -93,7 +112,8 @@ so), shows control characters dropped and invisible ones as <U+XXXX>, and only d
 allowed_actions or a command.
 
   --json    print one JSON object: name, repo, state, detail, exit_status, branches (the objects emu review --json
-            prints, with allowed_actions), outbox_drafts (null when unreadable), handoff {text, truncated,
+            prints, with allowed_actions), conflicts (as emu task conflicts --json lists them; null while queued or
+            running, or when unreadable), outbox_drafts (null when unreadable), handoff {text, truncated,
             untrusted} (null when there is none), allowed_actions, untrusted and notes. Session text carries
             "untrusted": true; without --json it is printed between BEGIN and END lines when stdout is not a
             terminal.
@@ -268,6 +288,20 @@ func parseTaskLs(args []string) (Command, error) {
 	return taskLsCommand(o), nil
 }
 
+// parseTaskConflicts parses `emu task conflicts [--json] [repo]`.
+func parseTaskConflicts(args []string) (Command, error) {
+	rest, asJSON := sys.TakeFlag(args, "--json")
+	pos, err := operands(rest, 1)
+	if err != nil {
+		return nil, err
+	}
+	o := task.ConflictsOptions{RepoArg: ".", JSON: asJSON}
+	if len(pos) == 1 {
+		o.RepoArg = pos[0]
+	}
+	return taskConflictsCommand(o), nil
+}
+
 // parseTaskShow parses `emu task status|result [--json] NAME [repo]`.
 func parseTaskShow(args []string) (task.ShowOptions, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
@@ -337,6 +371,8 @@ type taskStartCommand task.StartOptions
 
 type taskLsCommand task.ListOptions
 
+type taskConflictsCommand task.ConflictsOptions
+
 type taskStatusCommand task.ShowOptions
 
 type taskResultCommand task.ShowOptions
@@ -361,6 +397,14 @@ func (o taskLsCommand) Exec(c *config.Config) error {
 		return err
 	}
 	return task.List(h, task.ListOptions(o))
+}
+
+func (o taskConflictsCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Conflicts(h, task.ConflictsOptions(o))
 }
 
 func (o taskStatusCommand) Exec(c *config.Config) error {

@@ -32,6 +32,25 @@ func TestParseTaskStatusAndResult(t *testing.T) {
 	}
 }
 
+func TestParseTaskConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want Command
+	}{
+		{[]string{"task", "conflicts"}, taskConflictsCommand(task.ConflictsOptions{RepoArg: "."})},
+		{[]string{"task", "conflicts", "/r", "--json"}, taskConflictsCommand(task.ConflictsOptions{RepoArg: "/r", JSON: true})},
+	} {
+		if got, err := ParseCommand(tc.args); err != nil || got != tc.want {
+			t.Errorf("%v = %#v, %v; want %#v", tc.args, got, err, tc.want)
+		}
+	}
+	for _, bad := range [][]string{{"task", "conflicts", "a", "b"}, {"task", "conflicts", "--all"}} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
 func TestParseTaskLs(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

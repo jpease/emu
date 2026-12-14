@@ -60,20 +60,24 @@ type StatusDoc struct {
 }
 
 // ResultDoc is `emu task result --json` (section 5.3): the status, with each branch's import report, its commits and
-// verify state in place of the branch's bare state, the outbox's draft count and the handoff note.
+// verify state in place of the branch's bare state, the conflicts of its branches (#42), the outbox's draft count and
+// the handoff note.
 type ResultDoc struct {
-	Name           string               `json:"name"`
-	Repo           string               `json:"repo"`
-	State          string               `json:"state"`
-	Detail         string               `json:"detail"`
-	ExitStatus     *int                 `json:"exit_status"`
-	EndReason      *string              `json:"end_reason"` // as StatusDoc's
-	Branches       []importer.BranchDoc `json:"branches"`
-	OutboxDrafts   *int                 `json:"outbox_drafts"` // drafts the agent wrote for emu outbox; null when they could not be read
-	Handoff        *ghctx.Note          `json:"handoff"`       // the agent's note; null when it wrote none or it could not be read
-	AllowedActions []sys.Action         `json:"allowed_actions"`
-	Untrusted      bool                 `json:"untrusted"`
-	Notes          []string             `json:"notes"`
+	Name       string               `json:"name"`
+	Repo       string               `json:"repo"`
+	State      string               `json:"state"`
+	Detail     string               `json:"detail"`
+	ExitStatus *int                 `json:"exit_status"`
+	EndReason  *string              `json:"end_reason"` // as StatusDoc's
+	Branches   []importer.BranchDoc `json:"branches"`
+	// Conflicts is each conflict emu task conflicts reports for the task's branches; null while the task is queued or
+	// running, and when its branches could not be read or no merge could be worked out.
+	Conflicts      []Conflict   `json:"conflicts"`
+	OutboxDrafts   *int         `json:"outbox_drafts"` // drafts the agent wrote for emu outbox; null when they could not be read
+	Handoff        *ghctx.Note  `json:"handoff"`       // the agent's note; null when it wrote none or it could not be read
+	AllowedActions []sys.Action `json:"allowed_actions"`
+	Untrusted      bool         `json:"untrusted"`
+	Notes          []string     `json:"notes"`
 }
 
 // repoOf resolves the repo argument to the repo's root and slug.
@@ -185,7 +189,8 @@ func Result(h Host, o ShowOptions) error {
 	if err != nil {
 		return err
 	}
-	state, detail, exit, reason := view(t, time.Now())
+	now := time.Now()
+	state, detail, exit, reason := view(t, now)
 	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(detail), ExitStatus: exit, EndReason: reason,
 		Branches: []importer.BranchDoc{}, AllowedActions: actions(state, t.Name.String(), root.String()), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
@@ -195,6 +200,11 @@ func Result(h Host, o ShowOptions) error {
 		note("the task's branches", err)
 	} else if rep.Branches != nil {
 		d.Branches = rep.Branches
+	}
+	if !Active(state) {
+		scan := h.scanConflicts(root, t.Parent, now, h.branchReader())
+		d.Conflicts = scan.of(d.Name)
+		d.Notes = append(append(d.Notes, scan.repo...), scan.notes[d.Name]...)
 	}
 	if n, err := h.Drafts(t); err != nil {
 		note("the task's outbox", err)
@@ -297,6 +307,14 @@ func (d ResultDoc) text() string {
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
+	var conflicts strings.Builder
+	for _, c := range d.Conflicts {
+		conflicts.WriteString(c.line())
+	}
+	out.WriteString(sessionText("TASK CONFLICTS", conflicts.String()))
+	if d.Conflicts != nil && len(d.Conflicts) == 0 {
+		out.WriteString("conflicts: none\n")
+	}
 	if d.OutboxDrafts != nil {
 		fmt.Fprintf(&out, "outbox drafts: %d\n", *d.OutboxDrafts)
 	}

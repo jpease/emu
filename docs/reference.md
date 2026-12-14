@@ -441,12 +441,13 @@ emu schedule rm deps
 
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
-[docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168, D-190 and D-192 in [DECISIONS.md](../DECISIONS.md).
+[docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
+D-127, D-135 to D-152, D-168, D-190, D-192 and D-193 in [DECISIONS.md](../DECISIONS.md).
 
 ```sh
 emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/src/app
 emu task ls --json ~/src/app
+emu task conflicts ~/src/app
 emu task status fix-login --json ~/src/app
 emu task result fix-login --json ~/src/app
 emu task send fix-login --text "Use postgres" ~/src/app
@@ -586,16 +587,45 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     waited longer than 1 hour, well under a session's 8 h default deadline. `send` then refuses, and
     `emu import --task NAME REPO` brings the work back. The cap is a constant of emu, not a policy key.
 - **ls:** `emu task ls [--json] [--state STATE] [repo]` lists every task of the repo, by name, from the records under
-  `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true}`, each entry
-  `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "notes"}`.
+  `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true, "notes": [...]}`.
+  Each entry is
+  `{"name", "repo", "state", "detail", "started_at", "updated_at", "deadline_at", "branches", "verify", "conflicts", "notes"}`.
   - `state`, `detail` and the three times are the ones `emu task status` reports (see **status**), so a runner that
     died reads as `ended` here too.
   - `branches` counts the branches imported from the task's workspace, `null` when they could not be read (`notes`
     says why). `verify` takes their verify results together: `flagged` when any branch's tip is flagged, `passed`
     when every one passed, `not_run` otherwise, and `null` for a task with no branch.
+  - `conflicts` counts the conflicts `emu task conflicts` reports for the task's branches (see **conflicts**), `null`
+    while the task is `queued` or `running` and when its branches could not be read or no merge could be worked out.
+    The top-level `notes` holds the check's notes that concern every task (a detached HEAD, another task's
+    unreadable branches); an entry's `notes` holds those about its own branches.
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
   - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
-    and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal.
+    and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with
+    conflicts has `, N conflicts` on its line.
+- **conflicts:** `emu task conflicts [--json] [repo]` says which tasks' branches would conflict when landed, before
+  the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`,
+  leaving out branches already `landed` or `pushed`, and merges it with `git merge-tree` against the checked-out
+  branch (what `emu land` lands into) and against each other such branch, with the host's filters and merge drivers
+  off, as `emu land` works a merge out.
+  - It is read-only: no session runs, and no ref, index or work tree is written. `git merge-tree` adds the merged
+    trees to the object store, as `emu land`'s check does.
+  - `--json` prints one object, `{"repo", "host", "branches", "conflicts", "untrusted": true, "notes"}`. `host` and each
+    entry of `branches` are `{"host", "task", "branch", "commit"}`: `host` is the checked-out branch (`"host": true`,
+    `"task": ""`), `null` when HEAD is not on a branch with a commit, and then no branch is merged against it.
+    `branches` lists every branch checked.
+  - Each conflict is `{"a", "b", "paths", "path_count"}`: two sides as above, `b` being the checked-out branch when
+    one side is, at most 20 conflicting paths and how many there are.
+  - A merge that cannot be worked out (branches with no common history, which `emu land` refuses too) is a line in
+    `notes`, not a conflict, and the other pairs are still checked.
+  - Pairs are checked two at a time: a branch that merges cleanly with each other one can still conflict when it
+    lands after them, and `emu land` works every merge out again.
+  - Branch names and paths are session text, so the object is marked `"untrusted": true`, and without `--json` the
+    conflict lines are printed between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. The
+    command exits 0 whether or not it finds a conflict.
+  - A call runs one merge per branch and one per pair of branches. Each answer is kept in
+    `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of commits, so a later call merges only new pairs;
+    the file keeps only the pairs of the last call, and `emu rm` of the repo deletes it.
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
   `{"name", "repo", "state", "detail", "exit_status", "end_reason", "started_at", "updated_at", "deadline_at", "branches", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
@@ -633,10 +663,13 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - No override is ever listed (`--accept-risky` stays a person's step), and no verify run, which has no `--task`
     yet.
 - **result:** `emu task result [--json] NAME [repo]` returns what a subagent returns. Its `--json` object is the
-  status's, with three differences:
+  status's, with four differences:
   - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace
     (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
     `verify_result`).
+  - `"conflicts"` lists the conflicts of `emu task conflicts --json` that involve one of the task's branches, `[]`
+    for none, and `null` while the task is `queued` or `running` and when its branches could not be read or no merge
+    could be worked out (`notes` says why).
   - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read.
   - `"handoff"` is `{"text", "truncated", "untrusted": true}`, or `null` when the agent wrote no note.
 
@@ -727,6 +760,8 @@ emu host serve ~/src/app
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
     tasks**).
+  - The conflict check (`emu task conflicts`, D-193) reaches the surface as `task_result`'s `conflicts` and
+    `task_list`'s per-task `conflicts` count; it has no tool of its own.
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
   - `task_review` returns the `emu review --task --json` object. With `branch` it returns
     `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`: that branch's entry and the text
