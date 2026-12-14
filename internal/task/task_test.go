@@ -301,8 +301,8 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	tk := f.task(t, "fix-login")
-	if tk.Status.State != workspace.TaskEnded || !strings.Contains(tk.Status.Detail, "cancelled") || tk.Status.Live() {
-		t.Fatalf("after cancel: %+v; want ended, cancelled", tk.Status)
+	if tk.Status.State != workspace.TaskEnded || !strings.Contains(tk.Status.Detail, "cancelled") || tk.Status.Live() || tk.Status.Resumable() {
+		t.Fatalf("after cancel: %+v; want ended, cancelled, and not offered to emu task send", tk.Status)
 	}
 	if _, err := os.Stat(filepath.Join(f.c.StateDir, "imported")); err == nil {
 		t.Error("a cancelled task was imported")
@@ -597,7 +597,7 @@ func TestExitedDetailNamesTheAppliedMemoryCap(t *testing.T) {
 		{"no cap carried, mem unset", nil, nil, "the session exited 137 (oom: the memory cap (mem)); nothing imported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := exitedDetail(137, driver.EndOOM, &driver.RunOptions{Mem: tc.mem, OOMCap: tc.cap}); got != tc.want {
+			if got := exitedDetail(137, driver.EndOOM, &driver.RunOptions{Mem: tc.mem, OOMCap: tc.cap}, workspace.TaskStatus{}); got != tc.want {
 				t.Errorf("detail %q, want %q", got, tc.want)
 			}
 		})

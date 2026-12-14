@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191
@@ -3976,6 +3976,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Failing `result` when the outbox cannot be read.
 - **Amended (#40):** a sixth state, `queued`, for a start that waits for a slot of the machine cap (D-192). `cancel`
   is offered while it is queued.
+- **Amended (#75):** `allowed_actions` list `send` for an `ended` task whose session ran, exited non-zero and can be
+  resumed (D-280; with D-231's start or send, at most one of the two is listed), and the documents carry `cause` and
+  `retry_at`, the provider error the session ended on (D-281).
 
 ### The handoff note is `~/emu-handoff.md`, read through a helper as the outbox is, at most 16 KiB (#259, #265) {#D-141}
 
@@ -4367,9 +4370,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     resume ID --json TEXT`, omp `-p --mode json -r ID TEXT`.
   - **Capturing the id.** The id comes from the first run's structured output, so a task's first session runs claude
     with `--output-format json`, codex with `exec --json` and omp with `--mode json` (gemini keeps its plain `-p`).
-    The runner reads the output through `tool.IDCapture`. It relays everything to the log and keeps the first
-    lowercase-UUID-shaped id from the tool's own event: claude's `session_id`, codex's `thread.started` `thread_id`,
-    omp's `session` line `id`.
+    The runner reads the output through `tool.Capture` (`IDCapture` before #75). It relays everything to the log and
+    keeps the first lowercase-UUID-shaped id from the tool's own event: claude's `session_id`, codex's
+    `thread.started` `thread_id`, omp's `session` line `id`.
   - The id and the tool are stored in the task's record, beside the status, not inside it. A later session's id
     replaces it. The id is the tool's text: its shape is checked when it is read and again before it goes on a
     command line, and it is never a command, a path or a flag.
@@ -4425,6 +4428,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   cap (nothing asks for one yet); keeping the waiting runner alive to enforce the cap (a process and a slot held for
   nothing); importing at the moment a task starts to wait (partial work, and a refused import would pause a task that
   is only asking).
+- **Amended (#75):** a send is accepted for an `ended` task too when its session ran and exited non-zero and was not
+  cancelled (D-280); `allowed_actions` then list `send`. The capture also reads the provider error the session ended
+  on (D-281).
 
 ### A resumed session's handoff note is told from the earlier one by its digest, not by deleting the note (#259, #265, #271) {#D-152}
 
@@ -6404,6 +6410,90 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the worker reach for Go" are derived answers with a fix, which is doctor's shape); defaulting `task_net` to `dev` for
   repos whose languages need a registry (widening a task's egress stays the owner's explicit choice, D-137); a
   separate `emu task check` command (a second place for host-readiness checks beside `emu doctor`).
+
+### `emu task send` continues a task whose session exited non-zero, on the same workspace and conversation (#75) {#D-280}
+
+- **Decision (owner, #75):** a send is accepted for an `ended` task whose session ran and exited non-zero, as for a
+  `waiting` or `imported` one (D-151): it resumes the conversation id the record holds, in a new session on the task's
+  own workspace, so an orchestrator can retry after a transient failure such as a provider's rate limit. Work the
+  session left uncommitted is still in that workspace.
+  - **Which ended tasks** (`workspace.TaskStatus.Resumable`): a recorded exit status other than 0, not a cancel, and
+    not a session that never started (`start_failed`, D-231). Every limit of emu's (deadline, idle-timeout, oom,
+    disk-floor, signal) counts, as does a tool that failed by itself. Still refused: a cancelled task (`cancel` stays
+    set on the ended status of every task a cancel ended, and wins over `start_failed` when both would apply), a task
+    past the waiting cap (exit 0), one whose runner died without recording an end, and one opened and never started
+    (no exit status). The tool and conversation id checks of D-151 apply unchanged, so a session that ended before it
+    printed an id is refused.
+  - **With D-231.** D-231 already sends again to a task whose resumed session never started, and starts again one
+    whose first session never started. The two decisions share one gate (`retryOf`, which `checkSendable` and the
+    restart of `emu task start` both take an `ended` task through): `start_failed` with no conversation is a start
+    (`retryStart`); `start_failed` with a conversation is a send again (`retrySend`); `Resumable` with a conversation
+    is a send that continues (`retryResume`); anything else is neither. `start_failed` and `Resumable` exclude each
+    other, so docker's 125 or 127, recorded as the exit status of a session that never started, is never taken for a
+    session that ran and failed, and a task is never offered both a start and a send. A resume that never started
+    after a send of this decision is `start_failed`, and the next send is D-231's.
+  - **Actions.** `allowed_actions` of an `ended` task list at most one of `start` and `send` before the owner's
+    import: `start` when `retryOf` says start, else `send` (`emu task send NAME --text '<text>' REPO`) exactly when
+    the send would be accepted (`checkSendable`). `emu task start` of the existing name says that a send continues
+    it, or, for D-231's case, that a send tries it again.
+  - **The window.** A send before the retry time a rate-limited session recorded (D-281) is accepted; `send` prints a
+    note naming the time. The time is read from the session's output, and a changed key or plan can lift the limit
+    earlier; the provider refuses a request that is still too early.
+- **Reason:** a task that a 429 stopped after two hours of work could only be imported by the owner (an import takes
+  commits, and the work was uncommitted) or redone by a new task. The resume mechanism of D-151 already keeps the
+  workspace and conversation; only the state gate kept it from applying.
+- **Consequence:** a failed task can be resumed any number of times, each a new session holding a machine slot; a
+  task whose failure is not transient fails again. Its clean end imports as any task's does.
+- **Rejected:** resuming only tasks with a recorded provider error (the cause is session text, D-281, and other
+  failures, such as a deadline reached mid-work, are worth continuing too); refusing a send before the recorded retry
+  time (session text would then gate an action, R5); resuming cancelled tasks (the owner's cancel would not hold).
+
+### A session's last provider error is recorded as the task's cause, with the retry time its output gave (#75) {#D-281}
+
+- **Decision (owner, #75; implementer for the reading):** when a task's session exits non-zero by itself (no
+  `end_reason`), the runner records the model provider's error the tool's structured output ended on: `cause`, one of
+  `rate-limit` (the provider's rate or usage limit, HTTP 429) and `provider-error` (it failed or was overloaded: 500,
+  502, 503, 504, 529), and `retry_at`, when that output said the provider takes requests again. `emu task status`,
+  `result` and `ls` (and `task_status`, `task_result`, `task_list`) return both, `null` otherwise; the detail says it
+  in words (`the session exited 1 (rate-limit: the model provider refused requests for its rate or usage limit, retry
+  after 2026-12-14T17:24:00Z); nothing imported`), the text forms add `cause: rate limited, retry after ...`, and an
+  `ls` line reads `task NAME: ended (rate limited, retry after ...), started ...`.
+  - **Reading** (`tool.Capture`, which also reads the conversation id): the last error event wins, and an event that
+    shows the session went on past it clears it.
+    - claude's `--output-format json` result with `is_error`: its `api_error_status`, else its `result` text;
+      `usage limit reached|<unix seconds>` gives the retry time.
+    - codex's `turn.failed` (`error.message`) and `error` (`message`) events; `turn.completed` clears.
+    - omp's `auto_retry_end` (`success`, `finalError`, whose `Provider requested Nms wait` gives the retry time) and
+      the assistant's `message_end` (`stopReason` `error`, `errorMessage`); a retry that succeeded or a later turn
+      that did not fail clears.
+    - The text is classified by fixed words (`rate_limit`, `usage limit`, `too many requests`, `resource_exhausted`,
+      `overloaded`, `service unavailable`, ...) and status codes standing alone. Other retry forms read: `try again
+      in N s|m|h`, `retry after N ...`, `retry_after: N`. A retry time before the output was read or more than a week
+      after it is dropped; one given only as a local clock time (codex's `try again at 3:04 PM`) is not read.
+  - A limit of emu's that ended the session (`end_reason`) is the cause shown; no provider cause is recorded then.
+- **Reason:** a task a 429 stopped read only `the session exited 1; nothing imported`; the cause was in a 22 MB log.
+  The tools already print the error in the structured output a task runs them with (D-151), so the runner reads it
+  where it reads the conversation id, with no second pass over the log.
+- **Consequence:**
+  - The cause and its time are read from text the session printed, so a session can forge them. They are emu's fixed
+    words and a parsed time, shown outside the fenced session text, and they decide nothing: send is offered for any
+    non-zero exit of a session that ran (D-280; one that never started is D-231's) and never waits for `retry_at`.
+  - A provider message emu does not recognise records no cause; the task still reads `ended` and can be resumed.
+  - The capture parses every line of the tool's output, not just until the id; lines without an event's marker are
+    not decoded.
+- **Rejected:** reading the runner's log after the session (a second pass over a log that reaches tens of MB, and it
+  holds the runner's own lines too); a cause for gemini (no structured output, D-151); a new task state
+  (`rate-limited`): the six states (D-140) stay, and the cause is a field beside `end_reason`.
+
+### The guide tells a session to commit work in progress at checkpoints (#75) {#D-282}
+
+- **Decision (owner, #75):** `emu-guide.md` (`internal/guide`) tells the agent to commit work in progress at each
+  checkpoint, not only at the end, with a `wip:` commit squashed before it finishes allowed, because a session can stop
+  without warning (a provider's rate limit, a time or memory cap, a crash) and an import takes commits only.
+- **Reason:** the task in #75 stopped after two hours with all its work uncommitted, so neither the automatic import
+  nor the owner's took anything.
+- **Consequence:** a session that follows it leaves importable commits when it stops; the owner may see `wip:`
+  commits in an import of a session that stopped before it squashed them.
 
 ### `emu land --push` reads no workflow to find local actions; `ci_paths` lists those the owner wants refused (#76) {#D-290}
 

@@ -74,19 +74,27 @@ type TaskStatus struct {
 	Detail   string        `json:"detail,omitempty"`
 	PID      int           `json:"pid,omitempty"` // the runner, while queued or running
 	PIDStart sys.ProcStart `json:"pid_start,omitempty"`
-	Cancel   bool          `json:"cancel,omitempty"` // emu task cancel asked the runner to stop: it imports nothing
+	// Cancel is set while emu task cancel asks the runner to stop (it imports nothing), and stays set on the ended
+	// status of a task a cancel ended, which emu task send does not resume (D-280).
+	Cancel bool `json:"cancel,omitempty"`
 	// Exit is the tool's exit status once its session ran; nil while it runs and for a session that never started.
 	Exit *int `json:"exit,omitempty"`
 	// EndReason is why the backend ended the session (a driver.End* reason: oom, idle-timeout, ...); "" when the tool
 	// exited on its own or the session never ran.
-	EndReason string    `json:"end_reason,omitempty"`
-	Updated   time.Time `json:"updated,omitzero"`
+	EndReason string `json:"end_reason,omitempty"`
+	// Cause is the model provider's error the session ended on, as the tool's structured output reported it
+	// (tool.CauseRateLimit or tool.CauseProvider, D-281); "" for any other end. RetryAt is when that output said the
+	// provider takes requests again; zero when it did not say. Both are read from session text.
+	Cause   string    `json:"cause,omitempty"`
+	RetryAt time.Time `json:"retry_at,omitzero"`
+	Updated time.Time `json:"updated,omitzero"`
 	// Deadline is when the running session's own deadline (--timeout) ends it; zero until the runner has started the
 	// session, and again once the state moves on.
 	Deadline time.Time `json:"deadline,omitzero"`
 	// StartFailed marks an ended task whose session never started for a reason of emu's or the machine's (a proxy that
 	// did not come up, docker refusing the container, a runner that could not start or died while queued), not a
-	// cancel: emu task start may start it again under its name (D-231).
+	// cancel: emu task start may start it again under its name, or send sends again to one with a conversation (D-231).
+	// Its Exit, when set, is docker's 125 or 127, not the tool's, so it is never Resumable.
 	StartFailed bool `json:"start_failed,omitempty"`
 }
 
@@ -99,6 +107,14 @@ func runnerAlive(pid int, start sys.ProcStart) bool {
 // Live reports whether s is queued or running and its runner still runs: the same pid with the same start time.
 func (s TaskStatus) Live() bool {
 	return (s.State == TaskQueued || s.State == TaskRunning) && s.PID > 0 && runnerAlive(s.PID, s.PIDStart)
+}
+
+// Resumable reports whether s, as a reader takes it, is a session that ran and exited non-zero by itself or by a limit
+// of emu's, not by a cancel and not a session that never started (StartFailed, D-231): emu task send resumes its
+// conversation on the same workspace, as it does a waiting task's, once the task has a conversation id (D-280). A task
+// whose runner died without recording an end has no exit status and is not resumable.
+func (s TaskStatus) Resumable() bool {
+	return s.State == TaskEnded && s.Exit != nil && *s.Exit != 0 && !s.Cancel && !s.StartFailed
 }
 
 // WaitingCap is how long a task waits for an answer: a waiting task whose last word is older than this reads as ended

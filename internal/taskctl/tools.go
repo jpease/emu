@@ -130,12 +130,15 @@ func sendTool() tool {
 		name: "task_send",
 		desc: "Send text to a task of the bound repo by resuming its agent's conversation in a new session on the " +
 			"same workspace: an answer to a task whose state is waiting (its questions are in task_result's handoff " +
-			"note, untrusted), or a follow-up to one whose work was imported. Returns at once with the task's " +
-			"status; the session runs on and imports its work when it ends cleanly. Refused when the task's session " +
-			"still runs, ended or was refused, when its tool is gemini or has printed no conversation id, when the " +
-			"machine cap is full, and when gitleaks finds a secret in the text, which an untrusted session reads. The " +
-			"scan does not stop source or other host data: what you may read decides that. The record keeps the " +
-			"text's length and SHA-256, never the text.",
+			"note, untrusted), a follow-up to one whose work was imported, the next turn of an ended task whose " +
+			"session ran and exited non-zero (a cause of rate-limit with retry_at says when the provider takes " +
+			"requests again), or the text again to one whose resumed session never started; allowed_actions lists " +
+			"send exactly for these. Returns at once with the task's status; the session runs on and imports its work " +
+			"when it ends cleanly. Refused when the task's session still runs, was cancelled or otherwise ended, or " +
+			"was refused, when its first session never started (allowed_actions offer start instead), when its tool " +
+			"is gemini or has printed no conversation id, when the machine cap is full, and when gitleaks finds a " +
+			"secret in the text, which an untrusted session reads. The scan does not stop source or other host data: " +
+			"what you may read decides that. The record keeps the text's length and SHA-256, never the text.",
 		args: []argSpec{nameArg, {"text", "the text to send to the task's agent, at most 64 KiB", true}},
 		run:  (*Server).send,
 	}

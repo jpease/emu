@@ -47,7 +47,7 @@ func YoloFlag(tool Tool) string {
 }
 
 // PromptArgs are the tool arguments that run t once, without a terminal, on prompt (a task's start prompt), with the
-// structured output that carries the conversation's id (IDCapture) for the tools whose conversation a later
+// structured output that carries the conversation's id (Capture) for the tools whose conversation a later
 // emu task send resumes, and on model through the tool's own flag when model is not "" (ModelArgs). The prompt is one
 // argument that must not start with "-", so no tool reads it as a flag; the shell tool takes no prompt.
 func PromptArgs(t Tool, prompt, model string) ([]string, error) {
