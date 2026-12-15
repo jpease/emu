@@ -66,7 +66,9 @@ services:
   # emu builds the image (emu-goproxy:<digest of its sources>) and sets the variables below. Its own internal network
   # reaches only the proxy, whose goproxy listener (allow-goproxy.txt) is the one way out it uses; egress is there only
   # so that its port can be published for the macOS VM route's tunnels. The cache is $EMU_STATE/gomod, written as the
-  # host user. mem_limit holds because the proxy streams index rewrites and runs at most 8 fills at once (#351).
+  # host user. mem_limit holds because the proxy streams index rewrites and runs at most 8 fills at once (#351); the
+  # image route's manifests, the only answers it holds whole, are at most 4 MiB each and held only while fetched in
+  # those slots. The image route listens on container port 3248 (D-430), not published.
   goproxy:
     image: ${EMU_GOPROXY_IMAGE:-emu-goproxy}
     pull_policy: never

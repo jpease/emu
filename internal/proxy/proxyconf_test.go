@@ -35,11 +35,12 @@ func TestRenderProxy(t *testing.T) {
 		// allow_llm stays whole: a vendor host listed there reaches every session, not only the vendor's.
 		"allow-llm-extra.txt": "# The owner's allow_llm hosts (policy.toml), served to every session; emu writes this file.\nx.io\nclaude.example\n",
 		// A credential host is added once, and a provider's host is not repeated.
-		"allow-keys.txt":    "# The key forwarders' upstream hosts (internal/keyproxy) and the policy's [credential] hosts; emu writes this file.\napi.anthropic.com\napi.openai.com\ngenerativelanguage.googleapis.com\nchatgpt.com\napi.github.com\n",
-		"allow-goproxy.txt": "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\nproxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\nrepo.hex.pm\nstatic.rust-lang.org\n",
-		"allow-dev.txt":     "dev.example.com\n\n" + extrasHeader + "y.io\n",
-		"allow-swift.txt":   "swift.example.com\n",
-		"allow-mcp.txt":     "# The hosts of the [mcp_server] urls (policy.toml), served to the MCP gateways only; emu writes this file.\nmcp.example.com\n",
+		"allow-keys.txt": "# The key forwarders' upstream hosts (internal/keyproxy) and the policy's [credential] hosts; emu writes this file.\napi.anthropic.com\napi.openai.com\ngenerativelanguage.googleapis.com\nchatgpt.com\napi.github.com\n",
+		"allow-goproxy.txt": "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\nproxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\nrepo.hex.pm\nstatic.rust-lang.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\n" +
+			"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\n",
+		"allow-dev.txt":   "dev.example.com\n\n" + extrasHeader + "y.io\n",
+		"allow-swift.txt": "swift.example.com\n",
+		"allow-mcp.txt":   "# The hosts of the [mcp_server] urls (policy.toml), served to the MCP gateways only; emu writes this file.\nmcp.example.com\n",
 	}
 	for name, w := range want {
 		if got[name] != w {

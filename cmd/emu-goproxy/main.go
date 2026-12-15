@@ -1,12 +1,13 @@
 // Command emu-goproxy is emu's Go module proxy (internal/goproxy, #237): the one shared container emu-goproxy in the
-// proxy's compose project, which dev sessions reach as GOPROXY. It serves the module proxy protocol and the checksum
-// database on --port, caches under --cache, and fetches only through the egress proxy HTTPS_PROXY names (Squid's
-// goproxy listener).
+// proxy's compose project, which dev sessions reach as GOPROXY. It serves the module proxy protocol, the checksum
+// database and the package registries on --port, and the read-only image route, whose root is the registry API's
+// /v2/, on --image-port (DECISIONS D-430). It caches under --cache and fetches only through the egress proxy
+// HTTPS_PROXY names (Squid's goproxy listener).
 //
-// usage: emu-goproxy [--port N] [--cache DIR] | --check [--port N]
+// usage: emu-goproxy [--port N] [--image-port N] [--cache DIR] | --check [--port N] [--image-port N]
 //
-// --check asks the proxy on 127.0.0.1:N whether it serves the checksum database and exits 0 when it answers 200: the
-// container's health check, which needs no shell in the image.
+// --check asks the proxy on 127.0.0.1 whether it serves the checksum database on --port and the registry API on
+// --image-port, and exits 0 when both answer 200: the container's health check, which needs no shell in the image.
 package main
 
 import (
@@ -33,6 +34,7 @@ func main() {
 func run(args []string) error {
 	fl := flag.NewFlagSet("emu-goproxy", flag.ContinueOnError)
 	port := fl.Int("port", goproxy.Port, "TCP port to listen on")
+	imagePort := fl.Int("image-port", goproxy.ImagePort, "TCP port of the image route")
 	dir := fl.String("cache", "/cache", "the cache directory")
 	check := fl.Bool("check", false, "probe the proxy on 127.0.0.1 and exit")
 	if err := fl.Parse(args); err != nil {
@@ -41,8 +43,11 @@ func run(args []string) error {
 	if fl.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	}
+	if *port == *imagePort {
+		return fmt.Errorf("--port and --image-port are both %d", *port)
+	}
 	if *check {
-		return probe(*port)
+		return probe(*port, *imagePort)
 	}
 	egress, err := egressProxy(os.Getenv("HTTPS_PROXY"))
 	if err != nil {
@@ -51,12 +56,13 @@ func run(args []string) error {
 	if err := checkWritable(*dir); err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Addr:              ":" + strconv.Itoa(*port),
-		Handler:           goproxy.New(goproxy.Default(*dir, egress)),
-		ReadHeaderTimeout: 10 * time.Second,
+	proxy := goproxy.New(goproxy.Default(*dir, egress))
+	errs := make(chan error, 2)
+	for p, h := range map[int]http.Handler{*port: proxy, *imagePort: proxy.Images()} {
+		srv := &http.Server{Addr: ":" + strconv.Itoa(p), Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		go func() { errs <- srv.ListenAndServe() }()
 	}
-	return srv.ListenAndServe()
+	return <-errs // either listener failing ends the process, and the container restarts
 }
 
 // egressProxy is the HTTP proxy every upstream request leaves through, required: the proxy reaches its upstreams no
@@ -85,16 +91,22 @@ func checkWritable(dir string) error {
 	return os.Remove(name)
 }
 
-// probe is the health check: the proxy on port answers its checksum database support with 200.
-func probe(port int) error {
+// probe is the health check: the proxy on port answers its checksum database support, and the image route on
+// imagePort its API root, with 200.
+func probe(port, imagePort int) error {
 	c := http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/sumdb/sum.golang.org/supported")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("probe: HTTP %d", resp.StatusCode)
+	for _, u := range []string{
+		"http://127.0.0.1:" + strconv.Itoa(port) + "/sumdb/sum.golang.org/supported",
+		"http://127.0.0.1:" + strconv.Itoa(imagePort) + "/v2/",
+	} {
+		resp, err := c.Get(u)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("probe %s: HTTP %d", u, resp.StatusCode)
+		}
 	}
 	return nil
 }

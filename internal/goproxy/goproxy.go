@@ -45,7 +45,7 @@ const (
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
 	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
-		HexHost, RustupHost}
+		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageR2Host}
 }
 
 // sumDBName is the one checksum database served at /sumdb/NAME/: the go command's default GOSUMDB.
@@ -62,36 +62,44 @@ const maxRedirects = 3
 
 // Config is where the proxy fetches from and caches to. A nil registry URL turns that registry off (404).
 type Config struct {
-	Modules      *url.URL          // the module proxy: https://proxy.golang.org
-	SumDB        *url.URL          // the checksum database: https://sum.golang.org
-	Redirects    []string          // the origins (scheme://host) Modules may redirect to besides its own
-	NPM          *url.URL          // https://registry.npmjs.org
-	PyPI         *url.URL          // https://pypi.org
-	PyPIFiles    *url.URL          // https://files.pythonhosted.org
-	CratesIndex  *url.URL          // https://index.crates.io
-	CratesStatic *url.URL          // https://static.crates.io
-	Hex          *url.URL          // https://repo.hex.pm
-	Rustup       *url.URL          // https://static.rust-lang.org
-	Transport    http.RoundTripper // nil: http.DefaultTransport
-	CacheDir     string
-	CacheCap     int64
-	Log          io.Writer
+	Modules        *url.URL          // the module proxy: https://proxy.golang.org
+	SumDB          *url.URL          // the checksum database: https://sum.golang.org
+	Redirects      []string          // the origins (scheme://host) Modules may redirect to besides its own
+	NPM            *url.URL          // https://registry.npmjs.org
+	PyPI           *url.URL          // https://pypi.org
+	PyPIFiles      *url.URL          // https://files.pythonhosted.org
+	CratesIndex    *url.URL          // https://index.crates.io
+	CratesStatic   *url.URL          // https://static.crates.io
+	Hex            *url.URL          // https://repo.hex.pm
+	Rustup         *url.URL          // https://static.rust-lang.org
+	Images         *url.URL          // the image registry's API, served by Images(): https://registry-1.docker.io
+	ImageToken     *url.URL          // its anonymous token service: https://auth.docker.io/token
+	ImageService   string            // the service a token is asked for: registry.docker.io
+	ImageRedirects []string          // the origins Images may redirect a blob download to
+	Transport      http.RoundTripper // nil: http.DefaultTransport
+	CacheDir       string
+	CacheCap       int64
+	Log            io.Writer
 }
 
 // Default is the production configuration: the public proxy and checksum database, reached only through the HTTP
 // proxy egress (Squid's goproxy listener), NO_PROXY and the environment ignored, with the cache at dir.
 func Default(dir string, egress *url.URL) Config {
 	return Config{
-		Modules:      &url.URL{Scheme: "https", Host: ModuleHost},
-		SumDB:        &url.URL{Scheme: "https", Host: SumDBHost},
-		Redirects:    []string{"https://" + ZipHost},
-		NPM:          &url.URL{Scheme: "https", Host: NPMHost},
-		PyPI:         &url.URL{Scheme: "https", Host: PyPIHost},
-		PyPIFiles:    &url.URL{Scheme: "https", Host: PyPIFilesHost},
-		CratesIndex:  &url.URL{Scheme: "https", Host: CratesIndexHost},
-		CratesStatic: &url.URL{Scheme: "https", Host: CratesStaticHost},
-		Hex:          &url.URL{Scheme: "https", Host: HexHost},
-		Rustup:       &url.URL{Scheme: "https", Host: RustupHost},
+		Modules:        &url.URL{Scheme: "https", Host: ModuleHost},
+		SumDB:          &url.URL{Scheme: "https", Host: SumDBHost},
+		Redirects:      []string{"https://" + ZipHost},
+		NPM:            &url.URL{Scheme: "https", Host: NPMHost},
+		PyPI:           &url.URL{Scheme: "https", Host: PyPIHost},
+		PyPIFiles:      &url.URL{Scheme: "https", Host: PyPIFilesHost},
+		CratesIndex:    &url.URL{Scheme: "https", Host: CratesIndexHost},
+		CratesStatic:   &url.URL{Scheme: "https", Host: CratesStaticHost},
+		Hex:            &url.URL{Scheme: "https", Host: HexHost},
+		Rustup:         &url.URL{Scheme: "https", Host: RustupHost},
+		Images:         &url.URL{Scheme: "https", Host: ImageHost},
+		ImageToken:     &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
+		ImageService:   ImageService,
+		ImageRedirects: []string{"https://" + ImageCDNHost, "https://" + ImageR2Host},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyURL(egress),
 			ForceAttemptHTTP2:     true,
@@ -120,6 +128,9 @@ type Server struct {
 	// flights are the downloads in progress by cache path: requests for one uncached file share one fetch.
 	fmu     sync.Mutex
 	flights map[string]*flight
+	// tokens are the image registry's anonymous pull tokens by repository name, kept until they expire.
+	tmu    sync.Mutex
+	tokens map[string]pullToken
 }
 
 // maxFills is how many downloads and index rewrites run at once; the rest queue.
@@ -138,12 +149,17 @@ type flight struct {
 func New(cfg Config) *Server {
 	s := &Server{cfg: cfg, cache: newCache(cfg.CacheDir, cfg.CacheCap),
 		log:   log.New(cfg.Log, "", log.LstdFlags|log.LUTC),
-		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{}}
+		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{},
+		tokens: map[string]pullToken{}}
 	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
-	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.Rustup} {
+	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.Rustup,
+		cfg.Images} {
 		if u != nil {
 			allowed = append(allowed, origin(u)) // a registry may redirect within itself (PyPI's name normalization)
 		}
+	}
+	if cfg.Images != nil {
+		allowed = append(allowed, cfg.ImageRedirects...)
 	}
 	s.client = &http.Client{
 		Transport: cfg.Transport,
@@ -183,12 +199,15 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// ServeHTTP serves one request and logs its client's address, method, path (escaped, so it holds no control
+// ServeHTTP serves one request of the module proxy and the package registries, and logs it (logged).
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.logged(w, r, s.serve) }
+
+// logged serves one request with serve and logs its client's address, method, path (escaped, so it holds no control
 // character) and status. The address tells one client's failed fetches from another's: emu counts a verify run's
 // 5xx answers by it (D-181).
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *Server) logged(w http.ResponseWriter, r *http.Request, serve func(http.ResponseWriter, *http.Request)) {
 	sw := &statusWriter{ResponseWriter: w}
-	s.serve(sw, r)
+	serve(sw, r)
 	if sw.status == 0 {
 		sw.status = http.StatusOK
 	}
@@ -354,16 +373,9 @@ func contentType(kind string) string {
 
 // cached serves the cache file p, fetching it from u first on a miss (at most limit bytes), as ctype.
 func (s *Server) cached(w http.ResponseWriter, r *http.Request, p string, u *url.URL, ctype string, limit int64) {
-	f, ok := s.cache.open(p)
+	f, ok := s.openFilled(w, r, p, func(ctx context.Context) *failure { return s.fill(ctx, u, p, limit) })
 	if !ok {
-		if fail := s.fillOnce(r.Context(), u, p, limit); fail != nil {
-			fail.write(w)
-			return
-		}
-		if f, ok = s.cache.open(p); !ok {
-			http.Error(w, "cache unreadable", http.StatusInternalServerError)
-			return
-		}
+		return
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
@@ -375,10 +387,28 @@ func (s *Server) cached(w http.ResponseWriter, r *http.Request, p string, u *url
 	http.ServeContent(w, r, "", info.ModTime(), f)
 }
 
-// fillOnce has the cache file p filled from u, once however many requests ask for it at the same time: the first
+// openFilled opens the cache file p, having fill fill it first on a miss (fillOnce). On false it has answered the
+// request itself.
+func (s *Server) openFilled(w http.ResponseWriter, r *http.Request, p string,
+	fill func(context.Context) *failure) (*os.File, bool) {
+	if f, ok := s.cache.open(p); ok {
+		return f, true
+	}
+	if fail := s.fillOnce(r.Context(), p, fill); fail != nil {
+		fail.write(w)
+		return nil, false
+	}
+	f, ok := s.cache.open(p)
+	if !ok {
+		http.Error(w, "cache unreadable", http.StatusInternalServerError)
+	}
+	return f, ok
+}
+
+// fillOnce has the cache file p filled by fill, once however many requests ask for it at the same time: the first
 // fetches (in a slot, not tied to its client's connection, so the others do not share its abort) and the rest wait for
 // its answer, success or failure. Nil is success.
-func (s *Server) fillOnce(ctx context.Context, u *url.URL, p string, limit int64) *failure {
+func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Context) *failure) *failure {
 	s.fmu.Lock()
 	if fl, ok := s.flights[p]; ok {
 		s.fmu.Unlock()
@@ -407,7 +437,7 @@ func (s *Server) fillOnce(ctx context.Context, u *url.URL, p string, limit int64
 		return refused
 	}
 	defer release()
-	fl.err = s.fill(context.WithoutCancel(ctx), u, p, limit)
+	fl.err = fill(context.WithoutCancel(ctx))
 	return fl.err
 }
 
