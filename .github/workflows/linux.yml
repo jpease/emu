@@ -39,7 +39,7 @@ jobs:
           if [ -n "$files" ]; then printf '%s\n' "$files"; exit 1; fi
       - name: bash -n and shellcheck
         run: |
-          scripts="$(sed -n 's/^scripts := "\(.*\)"$/\1/p' justfile)"
-          [ -n "$scripts" ]
-          for f in $scripts; do /bin/bash -n "$f"; done
-          shellcheck -S error -s bash $scripts
+          read -r -a scripts <<<"$(sed -n 's/^scripts := "\(.*\)"$/\1/p' justfile)"
+          [ "${#scripts[@]}" -gt 0 ]
+          for f in "${scripts[@]}"; do /bin/bash -n "$f"; done
+          shellcheck -S error -s bash "${scripts[@]}"

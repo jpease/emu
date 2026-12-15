@@ -4287,7 +4287,7 @@ These steps move emu's pinned versions forward. What is pinned:
 - Hex and rebar3 are pinned in `image/Dockerfile` (`HEX_VERSION`, `EMU_REBAR3_VERSION`, `REBAR3_SHA512`).
 - The Linux guest image's inputs are pinned in `vm/host/guest/linux/image.env`: the Debian base by its published
   sha512 and sha256, a snapshot.debian.org timestamp, Docker's repository key by fingerprint and each Docker package by
-  exact version. `just pins` does not check them. To bump, take a newer dated build from
+  exact version. `just pins` checks them (step 1). To bump, take a newer dated build from
   `https://cloud.debian.org/images/cloud/trixie/` (its line in `SHA512SUMS`, and `sha256sum` of the tarball and of its
   `disk.raw`), a snapshot timestamp just after it, and Docker versions at least 7 days old from
   `https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/`. Build it (`just linux-image OUT`), check
@@ -4296,7 +4296,8 @@ These steps move emu's pinned versions forward. What is pinned:
 
 Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are apt packages and an extension's npm packages (see `image/extensions/README.md`).
 
-1. **Find what is behind.** `just pins` queries the registries, npm and GitHub (it builds nothing). It lists each pin that is behind: the base images, `uv`, the agent CLIs and Bun packages (read from `image/clis/package.json`), Hex, rebar3 and `semgrep` (from `image/semgrep-requirements.txt`). It exits non-zero when any pin is behind.
+1. **Find what is behind.** `just pins` queries the registries, npm, GitHub, Debian and Docker (it builds nothing). It lists each pin that is behind: the base images, `uv`, the agent CLIs and Bun packages (read from `image/clis/package.json`), Hex, rebar3 and `semgrep` (from `image/semgrep-requirements.txt`), and the Linux guest image's inputs (`image.env`). It exits non-zero when any pin is behind.
+   - **Linux guest image:** the Debian base is behind when a dated build in `https://cloud.debian.org/images/cloud/trixie/` is newer and dated before the cooldown; its pinned sha512 must be the one Debian's `SHA512SUMS` lists (the sha256 pins are checked only by the build); the snapshot timestamp must not be older than the base's build date; the key at Docker's key URL must have the pinned fingerprint (skipped with a note when `gpg` is not installed); and each Docker package is behind when the repository's trixie arm64 index has a newer version whose `.deb` was published (its `Last-Modified`) before the cooldown. A wrong sha512, snapshot or key also exits non-zero.
    - **Cooldown:** a pin counts as behind only when a release at least 7 days old is newer (`PINS_COOLDOWN_DAYS` changes the window). A newer release or image digest inside the window is noted as "under N days old" and is not a reason to bump.
    - The Go toolchain and the release binaries listed below are outside `just pins`.
    - `just audit` scans go.mod and the lockfiles (`image/clis`' among them). It then runs `osv-scanner scan image` on the built emu image and the Squid image, covering the Debian packages, npm trees and toolchains in the image. An image that is not built or pulled is skipped with a note.

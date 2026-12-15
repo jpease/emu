@@ -1432,7 +1432,7 @@ covers that image and the golden; section 11 the session driver that clones it (
 
 - `image.env`: the pinned inputs. The Debian 13 genericcloud arm64 tarball by URL, Debian's published sha512, its
   sha256 and its `disk.raw`'s sha256; a snapshot.debian.org timestamp; Docker's repository key by fingerprint; each
-  Docker package by exact version.
+  Docker package by exact version. `just pins` compares them with what Debian and Docker publish (#118).
 - `build.sh`, as root on an arm64 Linux host: checks the tarball and the key, attaches the root and EFI partitions as
   loop devices by their offsets (no partition device nodes, so it works in a container), mounts them with `/proc`,
   `/sys`, `/dev` and a `/run` of its own (the image's `resolv.conf` points there), keeps services from starting
