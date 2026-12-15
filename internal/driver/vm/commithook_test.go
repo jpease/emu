@@ -15,7 +15,7 @@ import (
 func TestCommitHooksInstalledInGuest(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	r.labels[hooksInstall] = "install hooks"
+	r.labels[macLayout.hooksInstall()] = "install hooks"
 	o := r.opts()
 	o.CommitHook, o.CommitMsgHook = "just lint", `check-msg "$1"`
 	if rc, err := r.runSession(o); err != nil || rc != 0 {
@@ -38,16 +38,16 @@ func TestCommitHooksInstalledInGuest(t *testing.T) {
 	if modes["pre-commit"] != 0o555 || modes["commit-msg"] != 0o555 || modes["commit_hook"] != 0o444 || modes["commit_msg_hook"] != 0o444 {
 		t.Errorf("tar modes %v", modes)
 	}
-	if !strings.Contains(r.remote(guestHooks), "chown -R root:wheel") {
-		t.Errorf("hooks not installed root-owned: %s", r.remote(guestHooks))
+	if !strings.Contains(r.remote(macLayout.hooks), "chown -R root:wheel") {
+		t.Errorf("hooks not installed root-owned: %s", r.remote(macLayout.hooks))
 	}
 	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GIT_CONFIG_COUNT=3"})) ||
-		!strings.Contains(env, envFile([]string{"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=" + guestHooks})) {
-		t.Errorf("session environment lacks core.hooksPath at %s:\n%s", guestHooks, env)
+		!strings.Contains(env, envFile([]string{"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=" + macLayout.hooks})) {
+		t.Errorf("session environment lacks core.hooksPath at %s:\n%s", macLayout.hooks, env)
 	}
-	for _, dir := range []string{guestHome, guestWork, guestRepo, guestEmu} {
-		if strings.HasPrefix(guestHooks, dir+"/") {
-			t.Errorf("%s lies in %s", guestHooks, dir)
+	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {
+		if strings.HasPrefix(macLayout.hooks, dir+"/") {
+			t.Errorf("%s lies in %s", macLayout.hooks, dir)
 		}
 	}
 }
@@ -56,7 +56,7 @@ func TestCommitHooksInstalledInGuest(t *testing.T) {
 func TestNoCommitHooksInGuest(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	r.labels[hooksInstall] = "install hooks"
+	r.labels[macLayout.hooksInstall()] = "install hooks"
 	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
 		t.Fatalf("rc %d, %v", rc, err)
 	}

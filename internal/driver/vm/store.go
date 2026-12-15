@@ -21,12 +21,13 @@ import (
 )
 
 // store is the host-side home of the VM workspaces between sessions (docs/design-vm-driver.md 4.4, model A):
-// <StateDir>/vm/ws/<slug>/. It is outside vm_dir, which is not backed up. Nothing in it is extracted or run on the
-// host: export.bundle goes through emu import's checks, the tars are opened only in the next guest, and home.tar is
-// read on the host only as tar data (Clean, and emu outbox's drafts).
+// <StateDir>/vm/ws/<slug>/ for the macOS VM route, <StateDir>/vm/linux-ws/<slug>/ for the Linux VM route (sub). It is
+// outside vm_dir, which is not backed up. Nothing in it is extracted or run on the host: export.bundle goes through emu
+// import's checks, the tars are opened only in the next guest, and home.tar is read on the host only as tar data
+// (Clean, and emu outbox's drafts).
 type store struct{ dir string }
 
-func newStore(stateDir string) store { return store{dir: filepath.Join(stateDir, "vm", "ws")} }
+func newStore(stateDir, sub string) store { return store{dir: filepath.Join(stateDir, "vm", sub)} }
 
 func (s store) ws(slug repo.Slug) wsDir { return wsDir(filepath.Join(s.dir, slug.String())) }
 

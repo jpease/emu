@@ -45,9 +45,9 @@ func (e Full) Error() string {
 }
 
 // Take takes a slot for holder without waiting, or returns Full. holder's first word is the workspace slug the work
-// runs in; vm is what the holders of the macOS VM slots in use wrote (vm.HeldSlots), whose first word is a session's
-// slug. A VM slot counts against the cap unless its slug and instance are those of a slot here, so a task on the macOS
-// VM route counts once. Two Takes racing each count the other, so they may both refuse but never both pass a full
+// runs in; vm is what the holders of the VM slots in use wrote (vm.HeldSlots, macOS and Linux), whose first word is a
+// session's slug. A VM slot counts against the cap unless its slug and instance are those of a slot here, so a task on
+// a VM route counts once. Two Takes racing each count the other, so they may both refuse but never both pass a full
 // cap.
 func Take(hostState string, limit int, holder string, vm []string) (Slot, error) {
 	dir := slotsDir(hostState)
@@ -149,7 +149,7 @@ func extraVMs(held []string, holder string, vm []string) []string {
 	var out []string
 	for _, v := range vm {
 		if firstWord(v) == "" || !counted[key(v)] {
-			out = append(out, "macOS VM: "+v)
+			out = append(out, "VM: "+v)
 		}
 	}
 	return out

@@ -219,7 +219,7 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 			if e.Session == "" {
 				continue
 			}
-			s := sessionSpan{id: e.Session, vm: e.Route == string(KindMacOS), slot: -1, start: e.Time}
+			s := sessionSpan{id: e.Session, vm: Kind(e.Route).VM(), slot: -1, start: e.Time}
 			if e.VMSlot != nil {
 				s.slot = *e.VMSlot
 			}

@@ -213,13 +213,30 @@ var (
 	listenerGoProxy = Listener{"goproxy", SquidPortGoProxy}
 )
 
-// VMSlots is how many macOS VMs run at once: Virtualization.framework's limit, and the macOS VM route's slots
-// (driver/vm). Each slot has VM listeners of its own, so that Squid tells the two VMs apart by listener (D-188).
-const VMSlots = 2
+// The proxy's VM slots (driver/vm): MacVMSlots for the macOS VM route, Virtualization.framework's limit of macOS VMs
+// at once, then LinuxVMSlots for the Linux VM route's session VMs (D-400). A Linux VM in its pool's slot k holds proxy
+// slot MacVMSlots+k. Each slot has VM listeners of its own, so that Squid tells the VMs apart by listener (D-188).
+const (
+	MacVMSlots   = 2
+	LinuxVMSlots = 4
+	VMSlots      = MacVMSlots + LinuxVMSlots
+)
 
-// vmSlotFirst are the container ports of each slot's first VM listener; each profile has one per class after it.
-// Slot 0's follow the mcp listener, slot 1's the goproxy listener.
-var vmSlotFirst = [VMSlots]int{SquidPortMCP + 1, SquidPortGoProxy + 1}
+// vmSlotFirst is the container port of slot's first VM listener; each profile has one per class after it. Slot 0's
+// follow the mcp listener, slot 1's the goproxy listener, and each Linux slot's the verify listener of the slot before
+// it (vmLinuxFirst for the first).
+func vmSlotFirst(slot int) int {
+	switch slot {
+	case 0:
+		return SquidPortMCP + 1
+	case 1:
+		return SquidPortGoProxy + 1
+	}
+	return vmLinuxFirst + (slot-MacVMSlots)*(vmSlotListeners+1)
+}
+
+// IsLinuxVMSlot reports whether proxy slot slot is the Linux VM route's.
+func IsLinuxVMSlot(slot int) bool { return slot >= MacVMSlots && slot < VMSlots }
 
 // vmProfiles are the profiles with VM listeners, in port order.
 var vmProfiles = []NetProfile{NetLLM, NetDev}
@@ -228,34 +245,45 @@ var vmProfiles = []NetProfile{NetLLM, NetDev}
 var vmSlotListeners = len(vmProfiles) * len(classes)
 
 // VMListener is the listener a macOS VM session's tunnel reaches from VM slot slot (0 to VMSlots-1) for profile p and
-// class c. The dev ones also serve the Swift list (proxy/allow-swift.txt).
+// class c. The macOS slots' dev ones also serve the Swift list (proxy/allow-swift.txt).
 func VMListener(slot int, p NetProfile, c Class) Listener {
 	i := c.index()
 	if p == NetDev {
 		i += len(classes)
 	}
-	return Listener{"vm" + strconv.Itoa(slot) + "-" + string(p) + "-" + c.String(), vmSlotFirst[slot] + i}
+	return Listener{"vm" + strconv.Itoa(slot) + "-" + string(p) + "-" + c.String(), vmSlotFirst(slot) + i}
 }
 
 // vmSlotLast is the container port of slot's last VM listener.
-func vmSlotLast(slot int) int { return vmSlotFirst[slot] + vmSlotListeners - 1 }
+func vmSlotLast(slot int) int { return vmSlotFirst(slot) + vmSlotListeners - 1 }
 
-// vmVerifyFirst is the container port of slot 0's verify listener, after the last slot's VM listeners; each slot's
-// follows the one before.
-var vmVerifyFirst = vmSlotLast(VMSlots-1) + 1
+// vmVerifyFirst is the container port of slot 0's verify listener, after the macOS slots' VM listeners; slot 1's
+// follows it.
+var vmVerifyFirst = SquidPortGoProxy + 1 + vmSlotListeners
 
-// VMVerifyListener is the listener a macOS VM verify run's tunnel reaches from VM slot slot when the repo's policy sets
+// vmLinuxFirst is the container port of the first Linux slot's first VM listener, after the macOS slots' verify
+// listeners. The Linux slots' ports are one run: each slot's VM listeners, then its verify listener.
+var vmLinuxFirst = vmVerifyFirst + MacVMSlots
+
+// VMVerifyListener is the listener a VM verify run's tunnel reaches from VM slot slot when the repo's policy sets
 // verify_allow (D-191). No class rule names it: it allows only the slot's own entry of per-session hosts, which a
 // verify run sets to its verify_allow hosts.
 func VMVerifyListener(slot int) Listener {
-	return Listener{"vm" + strconv.Itoa(slot) + "-verify", vmVerifyFirst + slot}
+	port := vmVerifyFirst + slot
+	if IsLinuxVMSlot(slot) {
+		port = vmSlotLast(slot) + 1
+	}
+	return Listener{"vm" + strconv.Itoa(slot) + "-verify", port}
 }
+
+// vmLinuxLast is the container port of the last Linux slot's verify listener, the highest VM listener's.
+func vmLinuxLast() int { return VMVerifyListener(VMSlots - 1).Port }
 
 // VMSlotOf is the VM slot whose listener, a session's or a verify run's, has container port port; ok is false for a
 // port no VM listener has.
 func VMSlotOf(port int) (slot int, ok bool) {
 	for s := range VMSlots {
-		if port >= vmSlotFirst[s] && port <= vmSlotLast(s) || port == VMVerifyListener(s).Port {
+		if port >= vmSlotFirst(s) && port <= vmSlotLast(s) || port == VMVerifyListener(s).Port {
 			return s, true
 		}
 	}

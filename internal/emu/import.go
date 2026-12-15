@@ -173,7 +173,7 @@ func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRi
 	a := acceptanceOf(p, repo, acceptRisky)
 	a.MaxNewBytes = limit
 	a.Doc = doc
-	if d.Kind() == workspace.KindMacOS {
+	if d.Kind().VM() {
 		a.Retry = "the bundle was made when the session ended, so importing again cannot fix it: start another session (emu run) and import then"
 	}
 	a.Override = AcceptRiskyOverride(sys.StdConsole(), p, repo)

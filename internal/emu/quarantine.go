@@ -13,8 +13,8 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
-	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -116,12 +116,54 @@ func stopRepo(c *config.Config, slug repopkg.Slug) error {
 			errs = append(errs, sys.Errorf("cannot stop the container sessions of %s: %v", slug, err))
 		}
 	}
-	if live, err := vmdriver.New(c).Live(context.Background(), slug); err != nil {
-		errs = append(errs, err)
-	} else if len(live) > 0 {
-		errs = append(errs, sys.Errorf("%s still running for %s; its emu run is gone: emu reap and emu-vm's deadline end it", strings.Join(live, ", "), slug))
-	}
+	errs = append(errs, liveVMs(c, slug)...)
 	return errors.Join(errs...)
+}
+
+// liveVMs are the refusals for slug's VMs of either OS still running: stopRepo cannot stop them, emu reap and their
+// deadline do.
+func liveVMs(c *config.Config, slug repopkg.Slug) []error {
+	var errs []error
+	for _, d := range vmDrivers(c) {
+		if live, err := d.Live(context.Background(), slug); err != nil {
+			errs = append(errs, err)
+		} else if len(live) > 0 {
+			errs = append(errs, sys.Errorf("%s still running for %s; its emu run is gone: emu reap and emu-vm's deadline end it", strings.Join(live, ", "), slug))
+		}
+	}
+	return errs
+}
+
+// vmDrivers are the registry's VM backends, the macOS VM's and the Linux VM's.
+func vmDrivers(c *config.Config) []driver.Driver {
+	var out []driver.Driver
+	for _, d := range Drivers(c).All() {
+		if d.Kind().VM() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// vmStores are the lines naming the store of each VM backend that holds slug's workspace, none when no VM route ran it.
+func vmStores(c *config.Config, slug repopkg.Slug) string {
+	var b strings.Builder
+	for _, d := range vmDrivers(c) {
+		s, ok := d.(interface{ StorePath(repopkg.Slug) string })
+		if !ok {
+			continue
+		}
+		path := s.StorePath(slug)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		route := "macOS VM route"
+		if d.Kind() == workspace.KindLinuxVM {
+			route = "Linux VM route"
+		}
+		_, _ = fmt.Fprintf(&b, "  %s: the store %s holds repo.tar and home.tar; list them with tar -tvf, extract only into a\n    scratch directory, and never run what they hold\n", route, path)
+	}
+	return b.String()
 }
 
 // stopHolder sends SIGTERM to pid, the holder of slug's lock, and waits up to holderWait for the lock to come free.
@@ -148,14 +190,12 @@ emu run, emu import, emu sync, emu clean, emu outbox --file and scheduled runs r
 Inspect without running anything from it:
   container route (read-only, no network): %s
     the clone is /inspect/work/repo, the HOME /inspect/home
-  macOS VM route: the store %s holds repo.tar and home.tar; list them with tar -tvf, extract only into a scratch
-    directory, and never run what they hold
-  the session record: emu log %s
+%s  the session record: emu log %s
 
 Lift it: emu quarantine --lift %s (needs a terminal)
 Discard it: emu rm --force %s
 `, root, slug, q.Since.Local().Format(time.RFC3339), dockerdriver.InspectCommand(c.Image, slug),
-		vmdriver.New(c).StorePath(slug), r, r, r)
+		vmStores(c, slug), r, r, r)
 	if len(tasks) == 0 {
 		return
 	}

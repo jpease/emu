@@ -161,7 +161,7 @@ func TestContextRefreshedEverySessionAndNeverExported(t *testing.T) {
 	if got := r.stdins["receive context"]; got != "TAR AGENTS.md" {
 		t.Errorf("context tar %q", got)
 	}
-	if got := r.remote("emu context: begin"); got != contextCommand([]string{"AGENTS.md"}, nil) {
+	if got := r.remote("emu context: begin"); got != macLayout.contextCommand([]string{"AGENTS.md"}, nil) {
 		t.Errorf("context command %s", got)
 	}
 	for _, step := range []string{"git pack-objects", "EMU_REPO="} {
@@ -176,7 +176,7 @@ func TestContextRefreshedEverySessionAndNeverExported(t *testing.T) {
 	r.events, r.remotes, r.guestSeeded = nil, nil, false
 	r.d.pid = 4343
 	session(nil, nil)
-	if got := r.remote("emu context: begin"); got != contextCommand(nil, []string{"AGENTS.md"}) {
+	if got := r.remote("emu context: begin"); got != macLayout.contextCommand(nil, []string{"AGENTS.md"}) {
 		t.Errorf("a dropped context path is not deleted: %s", got)
 	}
 	if slices.Contains(r.log(), "ssh receive context") || len(record()) != 0 {

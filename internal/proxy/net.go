@@ -63,9 +63,12 @@ const (
 	ProxyPortGoProxyEnv       = "EMU_PORT_GOPROXY"
 	proxyPortVMVerifyFirstEnv = "EMU_PORT_VMVERIFY_FIRST"
 	proxyPortVMVerifyLastEnv  = "EMU_PORT_VMVERIFY_LAST"
+	proxyPortVMLinuxFirstEnv  = "EMU_PORT_VMLINUX_FIRST"
+	proxyPortVMLinuxLastEnv   = "EMU_PORT_VMLINUX_LAST"
 )
 
-// vmPortEnvs names the compose.yaml variables holding the first and last published port of slot's VM listeners.
+// vmPortEnvs names the compose.yaml variables holding the first and last published port of macOS slot slot's VM
+// listeners. The Linux slots' listeners are one range, proxyPortVMLinuxFirstEnv to proxyPortVMLinuxLastEnv.
 func vmPortEnvs(slot int) (first, last string) {
 	n := strconv.Itoa(slot)
 	return "EMU_PORT_VM" + n + "_FIRST", "EMU_PORT_VM" + n + "_LAST"

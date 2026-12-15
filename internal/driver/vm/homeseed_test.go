@@ -21,7 +21,7 @@ type homeSeedGuest struct {
 }
 
 func (g *homeSeedGuest) run(ctx context.Context, name string, args []string, c cmdIO) error {
-	if name != sshPath || args[len(args)-1] != homeSeedCommand {
+	if name != sshPath || args[len(args)-1] != macLayout.homeSeedCommand() {
 		return g.rig.run(ctx, name, args, c)
 	}
 	if err := g.rig.run(ctx, name, args, cmdIO{stdin: c.stdin}); err != nil {
@@ -59,8 +59,8 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	r := newRig(t)
 	g := &homeSeedGuest{rig: r}
 	r.d.fx.r = g
-	r.labels[refreshExtract(guestIn)] = "receive home"
-	r.labels[homeSeedCommand] = "home seed"
+	r.labels[macLayout.refreshExtract(macLayout.in)] = "receive home"
+	r.labels[macLayout.homeSeedCommand()] = "home seed"
 	host := t.TempDir()
 	writeFile(t, filepath.Join(host, ".claude/CLAUDE.md"), "owner rules\n")
 	e, err := homeseed.ParseEntry("~/.claude/CLAUDE.md", "")

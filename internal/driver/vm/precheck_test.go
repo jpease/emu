@@ -25,9 +25,9 @@ func TestPrecheckTar(t *testing.T) {
 		files[driver.PrecheckPolicyFile] != `{"host_head":""}` || modes[driver.PrecheckPolicyFile] != 0o444 || len(files) != 2 {
 		t.Errorf("tar files %q modes %v", files, modes)
 	}
-	for _, dir := range []string{guestHome, guestWork, guestRepo, guestEmu} {
-		if strings.HasPrefix(guestPrecheck, dir+"/") {
-			t.Errorf("%s lies in %s", guestPrecheck, dir)
+	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {
+		if strings.HasPrefix(macLayout.precheck, dir+"/") {
+			t.Errorf("%s lies in %s", macLayout.precheck, dir)
 		}
 	}
 }

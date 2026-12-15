@@ -53,12 +53,12 @@ die() { echo "pf-guest-anchor: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run with sudo"
 case "${SUDO_USER:-}" in ''|root) die "run with sudo from the owner's account, not as root directly" ;; esac
 
-# port_base: EMU_PORT_BASE (1024-65492, as emu accepts it), else the default 3128, as emu's proxy publishes it.
+# port_base: EMU_PORT_BASE (1024-65416, as emu accepts it), else the default 3128, as emu's proxy publishes it.
 port_base() {
   local b="${EMU_PORT_BASE:-}"
   [ -n "$b" ] || { echo 3128; return; }
-  case "$b" in 0*|*[!0-9]*) die "EMU_PORT_BASE: bad number $b: 1024 to 65492" ;; esac
-  [ "${#b}" -le 5 ] && [ "$b" -ge 1024 ] && [ "$b" -le 65492 ] || die "EMU_PORT_BASE: bad number $b: 1024 to 65492"
+  case "$b" in 0*|*[!0-9]*) die "EMU_PORT_BASE: bad number $b: 1024 to 65416" ;; esac
+  [ "${#b}" -le 5 ] && [ "$b" -ge 1024 ] && [ "$b" -le 65416 ] || die "EMU_PORT_BASE: bad number $b: 1024 to 65416"
   echo "$b"
 }
 

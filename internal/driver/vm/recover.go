@@ -19,16 +19,10 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// clones are the session clones under vm_dir/sessions, named <slug>-<pid>.bundle after the emu run that made them.
-// A clone outlives its session only when that session did not finish its export (design 4.7).
+// clones are the session clones under vm_dir/sessions (vm_dir/linux-sessions for the Linux VM route), named
+// <slug>-<pid>.bundle after the emu run that made them. A clone outlives its session only when that session did not
+// finish its export (design 4.7).
 type clones struct{ dir string }
-
-func newClones(vmDir string) clones {
-	if vmDir == "" {
-		return clones{}
-	}
-	return clones{dir: filepath.Join(vmDir, "sessions")}
-}
 
 func (c clones) path(slug repo.Slug, pid int) string {
 	return filepath.Join(c.dir, slug.String()+"-"+strconv.Itoa(pid)+".bundle")
@@ -83,7 +77,7 @@ func (d *Driver) clonesFor(slug repo.Slug) (slugClones, error) {
 	if err != nil {
 		return slugClones{}, err
 	}
-	all, _, err := newClones(vmDir).list()
+	all, _, err := d.clones(vmDir).list()
 	if err != nil {
 		return slugClones{}, err
 	}
@@ -125,7 +119,7 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 		return sessionPlan{}, err
 	}
 	var o driver.RunOptions
-	if p.size, err = vmSizeFor(d.c, o, repoRoot); err != nil {
+	if p.size, err = d.sizeFor(o, repoRoot); err != nil {
 		return sessionPlan{}, err
 	}
 	pol, err := policy.LoadPolicy(d.c.ConfigDir) // the export leaves out what the repo's policy says, as a session's does
@@ -230,16 +224,18 @@ func (d *Driver) removeUnstarted(clones []string) error {
 }
 
 // Reap is emu reap's part for VMs (design 4.7). It never stops a VM: emu-vm stops its own when emu run dies. It
-// deletes stopped clones whose export the store recorded (emu run killed between export and delete), stopped
-// clones that never got their workspace (see reapUnstarted) and stray scratch bundles (sweepScratch: a killed verify
-// run's, provision's or doctor's clone), unloads the vm-pf rules when no emu VM holds a slot and no session is
-// loading them, and drops the repo hosts a killed session left on a slot no emu VM holds (reapSlotHosts).
+// deletes the driver's stopped clones whose export the store recorded (emu run killed between export and delete) and
+// stopped clones that never got their workspace (see reapUnstarted). The macOS driver, which every host's registry
+// has, also does vm_dir's and the host's part for both VM routes: it deletes stray scratch bundles (sweepScratch: a
+// killed verify run's, provision's or doctor's clone, or a Linux golden's), unloads the vm-pf rules when no emu VM of
+// either OS holds a slot and no session is loading them, and drops the repo hosts a killed session left on a slot no
+// emu VM holds (reapSlotHosts).
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
 	if err != nil || vmDir == "" {
 		return err
 	}
-	all, _, err := newClones(vmDir).list()
+	all, _, err := d.clones(vmDir).list()
 	if err != nil {
 		return err
 	}
@@ -260,6 +256,9 @@ func (d *Driver) Reap(ctx context.Context) error {
 	if err := d.reapUnstarted(unstarted); err != nil {
 		return err
 	}
+	if d.plat.linux {
+		return nil
+	}
 	if exists(vmDir) {
 		images{dir: vmDir}.sweepScratch(pidAlive, lockHeld)
 	}
@@ -272,10 +271,11 @@ func (d *Driver) Reap(ctx context.Context) error {
 // no VM of this instance can use the slot's listeners meanwhile.
 func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	held := func(n int) (bool, error) {
-		if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
+		p := proxySlotPath(d.c.HostStateDir, n)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return false, err
 		}
-		f, free, err := tryLock(slotPath(d.c.HostStateDir, n))
+		f, free, err := tryLock(p)
 		if err != nil {
 			return false, err
 		}
@@ -300,10 +300,7 @@ func (d *Driver) reapUnstarted(clones []string) error {
 	if len(clones) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
-		return err
-	}
-	if idle, err := othersIdle(d.c.HostStateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.HostStateDir, ""); err != nil || !idle {
 		return err
 	}
 	return d.removeUnstarted(clones)
@@ -342,7 +339,7 @@ func (d *Driver) reapPF(ctx context.Context) error {
 	if !d.pfMayBeLoaded() && !driver.StampDue(pfStamp(d.c.HostStateDir), pfSweepEvery, now) {
 		return nil
 	}
-	if err := os.MkdirAll(slotsDir(d.c.HostStateDir), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(pfLockPath(d.c.HostStateDir)), 0o700); err != nil {
 		return err
 	}
 	lf, ok, err := tryLock(pfLockPath(d.c.HostStateDir))
@@ -350,7 +347,7 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = lf.Close() }()
-	if idle, err := othersIdle(d.c.HostStateDir, -1); err != nil || !idle {
+	if idle, err := othersIdle(d.c.HostStateDir, ""); err != nil || !idle {
 		return err
 	}
 	if rc, _ := d.pfc().run(ctx, "check"); rc != 3 {

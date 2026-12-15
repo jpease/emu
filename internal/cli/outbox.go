@@ -14,7 +14,6 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
-	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
@@ -276,13 +275,17 @@ func showOutboxes(w io.Writer, obs []outbox, name string) error {
 	return err
 }
 
-// vmOutboxDir is the same directory in the macOS VM guest, whose agent's home is /Users/agent.
+// vmOutboxDir is the same directory in the macOS VM guest, whose agent's home is /Users/agent. The Linux VM guest's
+// agent's home is /home/agent, as in a container.
 const vmOutboxDir = "/Users/agent/emu-outbox"
 
 // routeName labels a backend's drafts.
 func routeName(d driver.Driver) string {
-	if d.Kind() == workspace.KindMacOS {
+	switch d.Kind() {
+	case workspace.KindMacOS:
 		return "macOS VM"
+	case workspace.KindLinuxVM:
+		return "Linux VM"
 	}
 	return "docker"
 }
@@ -360,7 +363,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 				workspace.NoteSession(c, e)
 			},
 			lock: func() (func(), error) { return lockVisibly(c, "outbox-"+slug.String(), "emu outbox --file", os.Stderr) }}
-		if _, ok := d.(*vm.Driver); ok {
+		if d.Kind() == workspace.KindMacOS {
 			ob.dir = vmOutboxDir
 		}
 		if len(routes) > 1 {
@@ -369,7 +372,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		if ob.drafts, ob.refused, err = ghctx.ReadDrafts(raw); err != nil {
 			return nil, err
 		}
-		if d.Kind() != workspace.KindMacOS {
+		if !d.Kind().VM() {
 			ob.live, _ = d.Live(ctx, slug) // best effort: only the one-line note in --file depends on it
 		}
 		if ob.filed, err = ghctx.LoadFiled(ob.record); err != nil {

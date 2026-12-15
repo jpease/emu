@@ -34,7 +34,7 @@ func inventory(c *config.Config, needSizes bool) workspace.Inventory {
 			continue
 		}
 		inv.WS = append(inv.WS, workspace.WithTasks(workspace.WithRecords(ws, recs), tasks)...)
-		if d.Kind() == workspace.KindMacOS {
+		if d.Kind().VM() {
 			inv.OtherDirs = append(inv.OtherDirs, other...)
 		} else {
 			inv.Other = append(inv.Other, other...)
@@ -195,19 +195,20 @@ func List(c *config.Config, asJSON bool) error {
 			fmt.Print(sys.Sanitize("  " + c.Name + "  " + c.Status + "\n"))
 		}
 	}
-	sessions, notes := liveSessions(context.Background(), Drivers(c).MacOS, inv.WS)
+	sessions, notes := vmSessions(context.Background(), Drivers(c), inv.WS)
 	printNotes(notes)
 	fmt.Print(sessionsText(sessions))
 	return nil
 }
 
-// sessionsText is ls's list of the live sessions that are no container (macOS VMs); "" when there are none.
+// sessionsText is ls's list of the live sessions that are no container (macOS and Linux VMs, by route); "" when there
+// are none.
 func sessionsText(ss []SessionDoc) string {
 	if len(ss) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("running macOS VM sessions:\n")
+	b.WriteString("running VM sessions:\n")
 	for _, s := range ss {
 		fmt.Fprintf(&b, "  %s  %s  %s\n", s.Route, s.Workspace, sys.SanitizeLine(s.Name))
 	}

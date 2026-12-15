@@ -50,7 +50,7 @@ type GoldenLinuxCommand struct {
 }
 
 func (o GoldenLinuxCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(true); err != nil {
 		return err
 	}
 	ctx, stop := signalContext()
@@ -114,6 +114,10 @@ func linuxGoldenName(archiveDigest string) string {
 // linuxKnownHosts is the known_hosts file beside a Linux golden that pins its host key (made at its creation).
 func linuxKnownHosts(golden string) string { return golden + ".known_hosts" }
 
+// linuxGoldenAssets is the file beside a Linux golden that records the asset digest of the image it was made from,
+// for emu vm doctor to compare with the binary's.
+func linuxGoldenAssets(golden string) string { return golden + ".assets" }
+
 func (g linuxGolden) fromPin(ctx context.Context, p linuximage.Pin, c linuximage.Client) error {
 	work, err := g.workDir()
 	if err != nil {
@@ -126,7 +130,7 @@ func (g linuxGolden) fromPin(ctx context.Context, p linuximage.Pin, c linuximage
 	if err != nil {
 		return sys.Refuse(fmt.Sprintf("the Linux image %s: %v", p.Ref(), err), "emu vm golden linux --file OUT/disk.tar.xz, with OUT from just linux-image OUT")
 	}
-	return g.create(ctx, work, archive, l.Digest)
+	return g.create(ctx, work, archive, l.Digest, g.assets)
 }
 
 func (g linuxGolden) fromFile(ctx context.Context, file string) error {
@@ -147,7 +151,18 @@ func (g linuxGolden) fromFile(ctx context.Context, file string) error {
 		return err
 	}
 	defer removeWork(work)
-	return g.create(ctx, work, file, sum)
+	return g.create(ctx, work, file, sum, archiveAssets(file))
+}
+
+// archiveAssets is the asset digest just linux-image wrote beside its disk archive (OUT/assets), "" when there is none:
+// the golden then records no image sources, and emu vm doctor says so.
+func archiveAssets(archive string) string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(archive), "assets"))
+	if err != nil {
+		sys.Info("no assets file beside %s: the golden will record no image sources", archive)
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // workDir is this run's directory in vm_dir, on the goldens' volume so linux-create clones the disk instead of copying
@@ -186,7 +201,7 @@ func removeWork(dir string) {
 // create makes the golden from the verified archive: disk.raw extracted sparsely into work, the keys and the seed,
 // linux-create into a scratch bundle, the first boot, then the scratch bundle renamed to the golden's name with its
 // known_hosts beside it.
-func (g linuxGolden) create(ctx context.Context, work, archive, digest string) error {
+func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets string) error {
 	name := linuxGoldenName(digest)
 	golden := g.img.golden(name)
 	if exists(golden) {
@@ -218,7 +233,7 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest string) e
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
 		return err
 	}
-	if err := publishLinuxGolden(partial, golden, known); err != nil {
+	if err := publishLinuxGolden(partial, golden, known, assets); err != nil {
 		return err
 	}
 	sys.Info("Linux golden ready: %s (host key pinned in %s)", golden, linuxKnownHosts(golden))
@@ -251,17 +266,24 @@ func (g linuxGolden) seed(ctx context.Context, work, hostKey, instance string) (
 	return iso, known, err
 }
 
-// publishLinuxGolden gives the booted scratch bundle partial the golden's name, with the known_hosts line known
-// beside it. The pin goes down before the bundle takes its name: a golden is never found without it.
-func publishLinuxGolden(partial, golden, known string) error {
+// publishLinuxGolden gives the booted scratch bundle partial the golden's name, with the known_hosts line known and
+// the image's asset digest (when known) beside it. Both go down before the bundle takes its name: a golden is never
+// found without its pin.
+func publishLinuxGolden(partial, golden, known, assets string) error {
 	if err := restrictBundle(partial); err != nil {
 		return err
+	}
+	if assets != "" {
+		if err := config.WriteAtomic(linuxGoldenAssets(golden), []byte(assets+"\n"), 0o600); err != nil {
+			return err
+		}
 	}
 	if err := config.WriteAtomic(linuxKnownHosts(golden), []byte(known), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(partial, golden); err != nil {
 		_ = os.Remove(linuxKnownHosts(golden))
+		_ = os.Remove(linuxGoldenAssets(golden))
 		return err
 	}
 	return nil

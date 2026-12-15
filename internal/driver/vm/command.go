@@ -67,10 +67,27 @@ func (o GoldenRmCommand) Exec(c *config.Config) error {
 	return removeGolden(images{dir: p.VMDir}, o.Name)
 }
 
-// removeGolden deletes the trial golden name, or the golden bundle called name. The newest golden stays: it is the one
-// every session clones, and a provision replaces it. A bundle whose lock is held stays too.
+// removeGolden deletes the trial golden name, or the golden or Linux golden bundle called name. The newest golden of
+// each OS stays: it is the one every session clones, and a provision or emu vm golden linux replaces it. A bundle whose
+// lock is held stays too.
 func removeGolden(m images, name string) error {
 	bundle := trialBundle(name)
+	if linuxGoldenPattern.MatchString(name) {
+		ls, err := linuxGoldens(m)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(ls, name) {
+			return sys.Errorf("no Linux golden %s in %s (emu vm golden ls lists them)", name, m.dir)
+		}
+		if name == newest(ls) {
+			return sys.Refuse(name+" is the newest Linux golden, the one every Linux VM session clones", "emu vm golden linux")
+		}
+		if !m.removeBundle(name, "deleted") {
+			return sys.Errorf("%s was not deleted", m.golden(name))
+		}
+		return nil
+	}
 	if goldenPattern.MatchString(name) {
 		gs, err := m.goldens()
 		if err != nil {
@@ -100,7 +117,7 @@ func signalContext() (context.Context, context.CancelFunc) {
 }
 
 func (o GoldenCreateCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(false); err != nil {
 		return err
 	}
 	ctx, stop := signalContext()
@@ -113,7 +130,7 @@ func (o GoldenCreateCommand) Exec(c *config.Config) error {
 }
 
 func (o GoldenProvisionCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(false); err != nil {
 		return err
 	}
 	ctx, stop := signalContext()
@@ -126,7 +143,7 @@ func (o GoldenProvisionCommand) Exec(c *config.Config) error {
 }
 
 func (InstallCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(false); err != nil {
 		return err
 	}
 	if os.Geteuid() == 0 {
@@ -145,7 +162,7 @@ func (InstallCommand) Exec(c *config.Config) error {
 }
 
 func (UninstallCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(false); err != nil {
 		return err
 	}
 	return sys.ExecScript(filepath.Join(c.Root, shippedDir, installScript), []string{"uninstall"})
@@ -165,7 +182,7 @@ func EmuVMProblems(ctx context.Context, c *config.Config) []string {
 }
 
 func (DoctorCommand) Exec(c *config.Config) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(false); err != nil {
 		return err
 	}
 	problems, state, err := PFHelperProblems(c)
@@ -191,6 +208,11 @@ func (DoctorCommand) Exec(c *config.Config) error {
 	}
 	if len(golden) > 0 {
 		msgs = append(msgs, fmt.Sprintf("the golden image is not ready:\n  %s", strings.Join(golden, "\n  ")))
+	}
+	if applies, linux := linuxDoctor(c); applies && len(linux) > 0 {
+		msgs = append(msgs, fmt.Sprintf("the Linux VM route is not ready:\n  %s", strings.Join(linux, "\n  ")))
+	} else if applies {
+		fmt.Println("Linux VM route: OK")
 	}
 	if len(msgs) > 0 {
 		return sys.Errorf("%s", strings.Join(msgs, "\n"))

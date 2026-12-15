@@ -19,10 +19,15 @@ type Kind string
 const (
 	KindContainer Kind = "container"
 	KindMacOS     Kind = "macos"
+	KindLinuxVM   Kind = "linux-vm" // the Linux route's sessions in Linux VMs (D-400)
 )
 
 // Linux reports whether k runs the container route's Linux image.
 func (k Kind) Linux() bool { return k == KindContainer }
+
+// VM reports whether k runs each session in a VM of its own, whose workspace lives in the VM driver's store between
+// sessions: the macOS VM route and the Linux VM route.
+func (k Kind) VM() bool { return k == KindMacOS || k == KindLinuxVM }
 
 // WipBranch is the branch the export script (wsscript.ExportScript) commits uncommitted work to.
 const WipBranch = "emu-wip-export"

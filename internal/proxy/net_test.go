@@ -24,17 +24,19 @@ func TestParseNetProfile(t *testing.T) {
 // host ports and probes the llm listener; the ports must be the constants, and the variables those setPortEnv sets.
 func TestListenerPortsPinned(t *testing.T) {
 	h := PortsAt(DefaultPortBase)
-	first, last := VMVerifyListener(0), VMVerifyListener(VMSlots-1)
+	first, last := VMVerifyListener(0), VMVerifyListener(MacVMSlots-1)
 	wants := []string{
 		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortKeysEnv, h.Of(ListenerKeys), SquidPortKeys),
 		fmt.Sprintf("/dev/tcp/127.0.0.1/%d", SquidPortLLM),
 		fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, proxyPortVMVerifyFirstEnv, h.Of(first), proxyPortVMVerifyLastEnv, h.Of(last),
 			first.Port, last.Port),
+		fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, proxyPortVMLinuxFirstEnv, h.Of(Listener{Port: vmLinuxFirst}),
+			proxyPortVMLinuxLastEnv, h.Of(Listener{Port: vmLinuxLast()}), vmLinuxFirst, vmLinuxLast()),
 	}
-	for s := range VMSlots {
+	for s := range MacVMSlots {
 		first, last := vmPortEnvs(s)
-		wants = append(wants, fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, first, h.Of(Listener{Port: vmSlotFirst[s]}),
-			last, h.Of(Listener{Port: vmSlotLast(s)}), vmSlotFirst[s], vmSlotLast(s)))
+		wants = append(wants, fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, first, h.Of(Listener{Port: vmSlotFirst(s)}),
+			last, h.Of(Listener{Port: vmSlotLast(s)}), vmSlotFirst(s), vmSlotLast(s)))
 	}
 	b, err := os.ReadFile("../../compose.yaml")
 	if err != nil {

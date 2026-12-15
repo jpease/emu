@@ -10,17 +10,13 @@ import (
 	"github.com/jpease/emu/internal/driver"
 )
 
-// guestPrecheck is where a macOS VM session sees the import pre-check (driver.PrecheckFor, #281): root-owned and
-// read-only under /private/var, outside the agent's home and the clone, installed as the commit hooks are, and named
-// by EMU_PRECHECK. guestPlatform is the helper the guest runs.
-const (
-	guestPrecheck = "/private/var/emu-precheck"
-	guestPlatform = "darwin-arm64"
-)
+// The layout's precheck is where a VM session sees the import pre-check (driver.PrecheckFor, #281): root-owned and
+// read-only under the layout's varDir, outside the agent's home and the clone, installed as the commit hooks are, and
+// named by EMU_PRECHECK. The layout's platform is the helper the guest runs.
 
-// precheckInstall installs the tar on stdin at guestPrecheck as root, through the guest admin's sudo;
-// ghContextScript's a=rX keeps the helper's execute bit and drops every write bit.
-var precheckInstall = remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", ghContextScript, "emu", guestPrecheck)
+// precheckInstall installs the tar on stdin at the layout's precheck as root, through the guest admin's sudo;
+// installScript's a=rX keeps the helper's execute bit and drops every write bit.
+func (l layout) precheckInstall() string { return l.rootInstall(l.precheck) }
 
 // precheckTar is the helper (executable) and its policy as a tar.
 func precheckTar(pc *driver.Precheck) ([]byte, error) {
@@ -48,8 +44,8 @@ func precheckTar(pc *driver.Precheck) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// precheckIn installs the session's import pre-check at guestPrecheck as root, in the session's fresh clone; nothing
-// when the session has none.
+// precheckIn installs the session's import pre-check at the layout's precheck as root, in the session's fresh clone;
+// nothing when the session has none.
 func (s *session) precheckIn(ctx context.Context) error {
 	if s.p.precheck == nil {
 		return nil
@@ -58,7 +54,7 @@ func (s *session) precheckIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.push.ssh(ctx, s.p.admin, precheckInstall, cmdIO{stdin: bytes.NewReader(b)}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().precheckInstall(), cmdIO{stdin: bytes.NewReader(b)}); err != nil {
 		return fmt.Errorf("copy the import pre-check into the guest: %w", err)
 	}
 	return nil

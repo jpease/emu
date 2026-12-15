@@ -94,7 +94,7 @@ func (e *env) create(ctx context.Context, ipsw string) error {
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.HostStateDir, "golden create")
+	s, err := macSlots.take(e.c.HostStateDir, "golden create")
 	if err != nil {
 		return err
 	}
@@ -357,7 +357,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}); err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(e.c.HostStateDir, "golden provision")
 	if err != nil {
 		return err
 	}
@@ -526,7 +526,7 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 	sys.Status("provision: waiting for the guest to boot and answer ssh")
 	var g guest
 	if err = sys.InSpan(ctx, "golden.wait-ssh", func(ctx context.Context) (err error) {
-		g, err = waitSSH(ctx, e.fx, p, slotMAC(s.n), e.keys.known(), admin, 5*time.Minute)
+		g, err = waitSSH(ctx, e.fx, p, macSlots.mac(s.n), e.keys.known(), admin, 5*time.Minute)
 		return err
 	}); err != nil {
 		return nil, err
@@ -600,7 +600,7 @@ func (e *env) confine(ctx context.Context, p *vmProc, s slot) (end func(), err e
 		return end, err
 	}
 	pf := e.pfc()
-	return func() { pf.end(ctx, s.n) }, pf.up(ctx)
+	return func() { pf.end(ctx, s.path(e.c.HostStateDir)) }, pf.up(ctx)
 }
 
 func (e *env) pfc() pfCtl { return pfCtl{c: e.c, r: e.fx.r, helper: e.pfHelper} }
@@ -677,7 +677,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	if err != nil {
 		return err
 	}
-	s, err := takeSlot(e.c.HostStateDir, "doctor")
+	s, err := macSlots.take(e.c.HostStateDir, "doctor")
 	if err != nil {
 		return err
 	}
@@ -703,7 +703,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	}
 	agent := login{user: agentUser, key: e.keys.agent()}
 	// A golden without the filter goes on to the checks below, which report it, rather than ending the run here.
-	g, err := waitBooted(ctx, e.fx, p, slotMAC(s.n), e.keys.known(), agent, 5*time.Minute, false)
+	g, err := waitBooted(ctx, e.fx, p, &macLayout, macSlots.mac(s.n), e.keys.known(), agent, 5*time.Minute, false)
 	if err != nil {
 		return err
 	}
@@ -728,7 +728,7 @@ func (e *env) cloneFrom(ctx context.Context, src, clone string, s slot) error {
 	if err := restrictBundle(src); err != nil {
 		return err
 	}
-	if err := e.fx.r.run(ctx, e.exe, []string{"clone", src, clone, "--mac", slotMAC(s.n)}, cmdIO{}); err != nil {
+	if err := e.fx.r.run(ctx, e.exe, []string{"clone", src, clone, "--mac", macSlots.mac(s.n)}, cmdIO{}); err != nil {
 		return fmt.Errorf("emu-vm clone: %w", err)
 	}
 	return restrictBundle(clone)

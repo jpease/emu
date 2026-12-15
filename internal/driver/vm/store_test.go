@@ -253,7 +253,7 @@ func TestDestroyNamesADiscardedLeftover(t *testing.T) {
 		r.seed()
 		exported := r.clonePath(2)
 		r.unstartedClone(3)
-		writeFile(t, filepath.Join(exported, "MACAddress.txt"), slotMAC(0))
+		writeFile(t, filepath.Join(exported, "MACAddress.txt"), macSlots.mac(0))
 		m, _ := r.d.ws(r.slug).readMeta()
 		m.Exported = filepath.Base(exported)
 		if err := r.d.ws(r.slug).writeMeta(m); err != nil {
@@ -273,11 +273,11 @@ func TestInventory(t *testing.T) {
 	}
 	r.seed()
 	r.leftoverClone(7)
-	writeFile(t, filepath.Join(newClones(r.vmDir).dir, "junk"), "")
+	writeFile(t, filepath.Join(macOS.clones(r.vmDir).dir, "junk"), "")
 	// The scratch bundles `emu vm golden ls` lists are listed too, whoever owns them.
 	provision, doctor := filepath.Join(r.vmDir, "provision-4242.bundle"), filepath.Join(r.vmDir, "doctor-4243.bundle")
 	for _, b := range []string{provision, doctor} {
-		writeFile(t, filepath.Join(b, "MACAddress.txt"), slotMAC(0))
+		writeFile(t, filepath.Join(b, "MACAddress.txt"), macSlots.mac(0))
 	}
 	ws, other, err := r.d.Inventory(context.Background(), true)
 	if err != nil || len(ws) != 1 || len(other) != 3 || !slices.Contains(other, provision) || !slices.Contains(other, doctor) {
@@ -294,7 +294,7 @@ func TestReap(t *testing.T) {
 	r.seed()
 	w := r.d.ws(r.slug)
 	exported, leftover := r.clonePath(1), r.leftoverClone(2)
-	writeFile(t, filepath.Join(exported, "MACAddress.txt"), slotMAC(0))
+	writeFile(t, filepath.Join(exported, "MACAddress.txt"), macSlots.mac(0))
 	m, _ := w.readMeta()
 	m.Exported = filepath.Base(exported)
 	if err := w.writeMeta(m); err != nil {
@@ -326,7 +326,7 @@ func TestReap(t *testing.T) {
 
 	r.events = nil
 	r.markPF()
-	s, err := takeSlot(r.c.HostStateDir, "session")
+	s, err := macSlots.take(r.c.HostStateDir, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestReapLeavesSlotsToStartingSessions(t *testing.T) {
 	r.pfRC["check"] = 0
 	var took []string
 	r.onPF = func(verb string) {
-		s, err := takeSlot(r.c.HostStateDir, "starting")
+		s, err := macSlots.take(r.c.HostStateDir, "starting")
 		if err != nil {
 			t.Errorf("a session starting during vm-pf %s: %v", verb, err)
 			return
@@ -367,10 +367,10 @@ func TestReapLeavesSlotsToStartingSessions(t *testing.T) {
 func TestGuestScripts(t *testing.T) {
 	stale := regexp.MustCompile(`(^|[\s"'=])/(work|in|out)/`)
 	for name, s := range map[string]string{
-		"seed": inGuest(wsscript.SeedScript), "probe": inGuest(wsscript.SeededProbe), "sync": inGuest(wsscript.SyncScript),
-		"export": inGuest(wsscript.ExportScript), "status": inGuest(wsscript.StatusScript), "clean": inGuest(wsscript.CleanScript),
-		"context": inGuest(wsscript.ContextScript), "home seed": inGuest(wsscript.HomeSeedScript), "selfcheck": selfCheckScript,
-		"tool": toolScript,
+		"seed": macLayout.inGuest(wsscript.SeedScript), "probe": macLayout.inGuest(wsscript.SeededProbe), "sync": macLayout.inGuest(wsscript.SyncScript),
+		"export": macLayout.inGuest(wsscript.ExportScript), "status": macLayout.inGuest(wsscript.StatusScript), "clean": macLayout.inGuest(wsscript.CleanScript),
+		"context": macLayout.inGuest(wsscript.ContextScript), "home seed": macLayout.inGuest(wsscript.HomeSeedScript), "selfcheck": macLayout.selfCheck(),
+		"tool": toolScript(macLayout.env),
 	} {
 		if m := stale.FindString(s); m != "" {
 			t.Errorf("%s still names a container path: %q", name, m)
@@ -379,7 +379,7 @@ func TestGuestScripts(t *testing.T) {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}
 	}
-	if !strings.Contains(exportCommand(nil), guestOut+"/export.bundle") || !strings.Contains(inGuest(wsscript.SeedScript), guestIn+"/seed.bundle") {
+	if !strings.Contains(macLayout.exportCommand(nil), macLayout.out+"/export.bundle") || !strings.Contains(macLayout.inGuest(wsscript.SeedScript), macLayout.in+"/seed.bundle") {
 		t.Error("paths not moved")
 	}
 }
@@ -390,7 +390,7 @@ func TestGuestScripts(t *testing.T) {
 func TestToolScript(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) int {
-		cmd := exec.Command("/bin/bash", append([]string{"-c", strings.ReplaceAll(toolScript, guestEnv, filepath.Join(dir, "env")), "emu"}, args...)...)
+		cmd := exec.Command("/bin/bash", append([]string{"-c", strings.ReplaceAll(toolScript(macLayout.env), macLayout.env, filepath.Join(dir, "env")), "emu"}, args...)...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // sshd makes the command a session leader
 		out, err := cmd.CombinedOutput()
 		t.Logf("%q: %s", args, out)
@@ -422,8 +422,8 @@ func TestLeaseMACForms(t *testing.T) {
 	text := "{\n\tip_address=192.168.64.7\n\thw_address=1,2:65:6d:75:0:1\n\tlease=0x1\n}\n" +
 		"{\n\tip_address=192.168.64.8\n\thw_address=1,02:65:6d:75:00:02\n\tlease=0x1\n}\n"
 	for n, want := range map[int]string{0: "192.168.64.7", 1: "192.168.64.8"} {
-		if got := leasesFor(parseLeases(text), slotMAC(n)); !slices.Equal(got, []string{want}) {
-			t.Errorf("slot %d (%s): %q, want %q", n, slotMAC(n), got, want)
+		if got := leasesFor(parseLeases(text), macSlots.mac(n)); !slices.Equal(got, []string{want}) {
+			t.Errorf("slot %d (%s): %q, want %q", n, macSlots.mac(n), got, want)
 		}
 	}
 	if got := leasesFor(parseLeases(text), "2:65:6D:75:0:2"); !slices.Equal(got, []string{"192.168.64.8"}) {

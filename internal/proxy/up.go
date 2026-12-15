@@ -61,11 +61,12 @@ func portEnv(h HostPorts) map[string]int {
 		ProxyPortMCPEnv:     h.Of(ListenerMCP),
 		ProxyPortGoProxyEnv: h.GoProxy(),
 	}
-	for s := range VMSlots {
+	for s := range MacVMSlots {
 		first, last := vmPortEnvs(s)
-		env[first], env[last] = h.Of(Listener{Port: vmSlotFirst[s]}), h.Of(Listener{Port: vmSlotLast(s)})
+		env[first], env[last] = h.Of(Listener{Port: vmSlotFirst(s)}), h.Of(Listener{Port: vmSlotLast(s)})
 	}
-	env[proxyPortVMVerifyFirstEnv], env[proxyPortVMVerifyLastEnv] = h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(VMSlots-1))
+	env[proxyPortVMVerifyFirstEnv], env[proxyPortVMVerifyLastEnv] = h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(MacVMSlots-1))
+	env[proxyPortVMLinuxFirstEnv], env[proxyPortVMLinuxLastEnv] = h.Of(Listener{Port: vmLinuxFirst}), h.Of(Listener{Port: vmLinuxLast()})
 	return env
 }
 

@@ -41,9 +41,13 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		return out
 	}
 	both := func(is ...int) string { return strings.Join(append(slices(llm, is...), slices(dev, is...)...), " ") }
-	// The VM listeners named for slot 0 and then the same for slot 1.
+	// The VM listeners named for slot 0, then the same for each later slot.
 	vmSlots := func(names string) string {
-		return strings.ReplaceAll(names, "vm-", "vm0-") + " " + strings.ReplaceAll(names, "vm-", "vm1-")
+		var out []string
+		for s := range VMSlots {
+			out = append(out, strings.ReplaceAll(names, "vm-", fmt.Sprintf("vm%d-", s)))
+		}
+		return strings.Join(out, " ")
 	}
 	for _, want := range []string{
 		"http_port 3128 name=llm", "http_port 3129 name=dev", "http_port 3130 name=keys", "http_port 3151 name=goproxy",
@@ -52,6 +56,8 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"http_port 3141 name=vm0-dev-claude", "http_port 3149 name=vm0-dev-shell",
 		"http_port 3152 name=vm1-llm-claude", "http_port 3160 name=vm1-llm-shell", "http_port 3169 name=vm1-dev-shell",
 		"http_port 3170 name=vm0-verify", "http_port 3171 name=vm1-verify",
+		"http_port 3172 name=vm2-llm-claude", "http_port 3189 name=vm2-dev-shell", "http_port 3190 name=vm2-verify",
+		"http_port 3191 name=vm3-llm-claude", "http_port 3247 name=vm5-verify",
 		"acl net_pools src 10.1.0.0/16 10.2.0.0/16",
 		"acl net_llm src " + strings.Join(slices(llm, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
 		"acl net_dev src " + strings.Join(slices(dev, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
@@ -71,13 +77,15 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"acl chatgpt_api dstdomain -n chatgpt.com",
 		"http_access deny on_llm !net_llm", "http_access deny on_dev !net_dev !net_verify",
 		"http_access deny net_verify !on_dev", "http_access deny on_vm_verify net_pools",
-		"acl net_verify src " + dev(verifySlice), "acl on_vm_verify myportname vm0-verify vm1-verify",
+		"acl net_verify src " + dev(verifySlice), "acl on_vm_verify myportname vm0-verify vm1-verify vm2-verify vm3-verify vm4-verify vm5-verify",
+		"acl on_vm_swift myportname vm0-dev-claude vm0-dev-claude-held vm0-dev-codex vm0-dev-codex-held vm0-dev-gemini vm0-dev-gemini-held vm0-dev-omp-codex vm0-dev-omp-claude-codex vm0-dev-shell vm1-dev-claude vm1-dev-claude-held vm1-dev-codex vm1-dev-codex-held vm1-dev-gemini vm1-dev-gemini-held vm1-dev-omp-codex vm1-dev-omp-claude-codex vm1-dev-shell",
 		"http_access deny on_keys net_llm", "http_access deny on_keys net_dev",
 		"http_access deny on_vm_llm net_pools", "http_access deny on_vm_dev net_pools",
 		"http_access deny net_anthropic_held anthropic_api", "http_access deny on_vm_openai_held openai_api",
 		"http_access deny net_chatgpt_held chatgpt_api", "http_access deny on_vm_chatgpt_held chatgpt_api",
 		"http_access allow net_gemini gemini_hosts !private_dst !private_dst6", "http_access allow on_vm_gemini gemini_hosts !private_dst !private_dst6",
-		"http_access allow net_dev dev_hosts !private_dst !private_dst6", "http_access allow on_vm_dev swift_hosts !private_dst !private_dst6",
+		"http_access allow net_dev dev_hosts !private_dst !private_dst6", "http_access allow on_vm_swift swift_hosts !private_dst !private_dst6",
+		"http_access allow on_vm_dev dev_hosts !private_dst !private_dst6",
 	} {
 		if !strings.Contains(conf, want+"\n") {
 			t.Errorf("squid.conf lacks %q", want)
@@ -174,15 +182,15 @@ func TestVMListeners(t *testing.T) {
 					t.Errorf("%s shares port %d with %s", l.Name, l.Port, other)
 				}
 				seen[l.Port] = l.Name
-				if l.Port < vmSlotFirst[s] || l.Port > vmSlotLast(s) {
-					t.Errorf("%s at %d is outside %d-%d", l.Name, l.Port, vmSlotFirst[s], vmSlotLast(s))
+				if l.Port < vmSlotFirst(s) || l.Port > vmSlotLast(s) {
+					t.Errorf("%s at %d is outside %d-%d", l.Name, l.Port, vmSlotFirst(s), vmSlotLast(s))
 				}
 				if got, ok := VMSlotOf(l.Port); !ok || got != s {
 					t.Errorf("VMSlotOf(%d) = %d, %v; want slot %d", l.Port, got, ok, s)
 				}
 			}
 		}
-		if n := vmSlotLast(s) - vmSlotFirst[s] + 1; n != vmSlotListeners {
+		if n := vmSlotLast(s) - vmSlotFirst(s) + 1; n != vmSlotListeners {
 			t.Errorf("slot %d: %d ports for %d listeners", s, n, vmSlotListeners)
 		}
 	}
@@ -194,12 +202,16 @@ func TestVMListeners(t *testing.T) {
 			t.Errorf("VMSlotOf(%d) = slot %d; it is no VM listener's", port, s)
 		}
 	}
-	// Each slot's verify listener (D-191) follows the last slot's VM listeners, on a port of its own, and VMSlotOf gives
-	// its slot back.
+	// Each macOS slot's verify listener (D-191) follows the macOS slots' VM listeners, and each Linux slot's its own VM
+	// listeners (D-400), on a port of its own; VMSlotOf gives its slot back.
 	for s := range VMSlots {
 		l := VMVerifyListener(s)
-		if other, dup := seen[l.Port]; dup || l.Port <= vmSlotLast(VMSlots-1) {
-			t.Errorf("%s at %d shares its port with %q or is not after the VM listeners", l.Name, l.Port, other)
+		after := vmSlotLast(MacVMSlots - 1)
+		if IsLinuxVMSlot(s) {
+			after = vmSlotLast(s)
+		}
+		if other, dup := seen[l.Port]; dup || l.Port <= after {
+			t.Errorf("%s at %d shares its port with %q or is not after its VM listeners", l.Name, l.Port, other)
 		}
 		seen[l.Port] = l.Name
 		if got, ok := VMSlotOf(l.Port); !ok || got != s {

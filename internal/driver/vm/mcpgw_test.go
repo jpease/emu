@@ -170,7 +170,7 @@ func TestSessionMCPGemini(t *testing.T) {
 		t.Errorf("the settings were installed as %q, not the guest admin", r.users["install gemini mcp"])
 	}
 	env := r.stdins["receive env"]
-	if n := strings.Count(env, mcprun.GeminiSettingsEnv+"="); n != 1 || !strings.Contains(env, mcprun.GeminiSettingsEnv+"="+guestGeminiMCP) {
+	if n := strings.Count(env, mcprun.GeminiSettingsEnv+"="); n != 1 || !strings.Contains(env, mcprun.GeminiSettingsEnv+"="+macLayout.geminiMCP) {
 		t.Errorf("the guest's environment names the settings %d times:\n%s", n, env)
 	}
 }
@@ -205,7 +205,7 @@ func TestSessionMCPPerCLI(t *testing.T) {
 	}{
 		{tool.ToolClaude, []string{"--mcp-config", `"emu-tracker"`, `"type":"http"`, url}, []string{"mcp_servers", mcprun.GeminiSettingsEnv, "--plugin-dir"}, ""},
 		{tool.ToolCodex, []string{"-c", "mcp_servers.emu-tracker.url=", url}, []string{"--mcp-config", mcprun.GeminiSettingsEnv, "--plugin-dir"}, ""},
-		{tool.ToolOmp, []string{"--plugin-dir", guestOmpMCPDir}, []string{"--mcp-config", "mcp_servers", url, mcprun.GeminiSettingsEnv},
+		{tool.ToolOmp, []string{"--plugin-dir", macLayout.ompMCPDir}, []string{"--mcp-config", "mcp_servers", url, mcprun.GeminiSettingsEnv},
 			string(mcprun.OmpMCP(mcpURL, []string{"tracker"}))},
 	} {
 		t.Run(string(tc.tool), func(t *testing.T) {

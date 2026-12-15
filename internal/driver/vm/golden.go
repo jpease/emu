@@ -97,6 +97,8 @@ func (m images) removeBundle(g, verb string) bool {
 	}
 	_ = os.Remove(m.macosFile(g))
 	_ = os.Remove(m.treesFile(g))
+	_ = os.Remove(linuxKnownHosts(b))
+	_ = os.Remove(linuxGoldenAssets(b))
 	_ = os.Remove(b + sessionIDMarker)
 	_ = os.Remove(b + ".session-id-read") // the marker of goldens made before the per-boot host key
 	_ = os.Remove(b + ".session-id")      // the marker of older LaunchDaemon goldens
@@ -122,10 +124,11 @@ func withDigest(goldens []string, digest string) string {
 	return ""
 }
 
-// listGoldens writes `emu vm golden ls`: each golden in m, oldest first, then the trial goldens, then the scratch
-// bundles a provision, doctor or verify run made, with its publication (scratch: start) time and age, the guest's macOS, the
-// digest of its inputs and its state. The newest golden is the one sessions clone; held reports a bundle's emu-vm lock
-// (lockHeld) and alive whether a pid runs (pidAlive).
+// listGoldens writes `emu vm golden ls`: each golden in m, oldest first, then the trial goldens, then the Linux goldens
+// (emu vm golden linux), then the scratch bundles a provision, doctor or verify run made, with its publication
+// (scratch: start) time and age, the guest's macOS ("linux" for a Linux golden), the digest of its inputs (a Linux
+// golden's: of its disk archive) and its state. The newest golden of each OS is the one its sessions clone; held
+// reports a bundle's emu-vm lock (lockHeld) and alive whether a pid runs (pidAlive).
 func listGoldens(w io.Writer, m images, now time.Time, held func(bundle string) (bool, error), alive func(pid int) (bool, error)) error {
 	gs, err := m.goldens()
 	if err != nil {
@@ -135,20 +138,51 @@ func listGoldens(w io.Writer, m images, now time.Time, held func(bundle string) 
 	if err != nil {
 		return err
 	}
+	ls, err := linuxGoldens(m)
+	if err != nil {
+		return err
+	}
 	ss, err := m.scratches()
 	if err != nil {
 		return err
 	}
-	if len(gs) == 0 && len(ts) == 0 && len(ss) == 0 {
-		_, err := fmt.Fprintf(w, "no golden image in %s (emu vm golden provision publishes one after emu vm golden create)\n", m.dir)
+	if len(gs) == 0 && len(ts) == 0 && len(ls) == 0 && len(ss) == 0 {
+		_, err := fmt.Fprintf(w, "no golden image in %s (emu vm golden provision publishes one after emu vm golden create; emu vm golden linux makes a Linux one)\n", m.dir)
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "GOLDEN\tPUBLISHED (UTC)\tAGE\tMACOS\tDIGEST\tSTATE")
 	goldenRows(tw, m, gs, now, held)
 	trialRows(tw, m, ts, now, held)
+	linuxRows(tw, m, ls, now, held)
 	scratchRows(tw, m, ss, now, held, alive)
 	return tw.Flush()
+}
+
+// linuxRows writes a row to tw for each Linux golden in ls, the newest last: published when its host key pin was
+// written (publishLinuxGolden).
+func linuxRows(tw io.Writer, m images, ls []string, now time.Time, held func(bundle string) (bool, error)) {
+	for _, g := range ls {
+		var states []string
+		if g == newest(ls) {
+			states = append(states, "newest: Linux VM sessions clone it")
+		}
+		switch on, err := held(m.golden(g)); {
+		case err != nil:
+			states = append(states, "lock unreadable: "+err.Error())
+		case on:
+			states = append(states, "running")
+		}
+		if len(states) == 0 {
+			states = append(states, "older (emu vm golden rm deletes it)")
+		}
+		var made time.Time
+		if fi, err := os.Stat(linuxKnownHosts(m.golden(g))); err == nil {
+			made = fi.ModTime().UTC()
+		}
+		digest := strings.TrimSuffix(strings.TrimPrefix(g, linuxGoldenPrefix), ".bundle")
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%dd\tlinux\t%s\t%s\n", g, made.Format(time.DateTime), int(now.Sub(made)/(24*time.Hour)), digest, strings.Join(states, ", "))
+	}
 }
 
 // goldenRows writes a row to tw for each golden in gs, the newest last.
@@ -427,18 +461,24 @@ type vmSize struct {
 // word about memory (#166).
 const minMemGB = 4
 
-// sizeFrom rounds policy's mem up to whole GiB and cpus up to a whole CPU, as emu-vm takes them.
+// sizeFrom rounds policy's mem up to whole GiB and cpus up to a whole CPU, as emu-vm takes them, for a macOS VM.
 func sizeFrom(mem *sys.Mem, cpus string) (vmSize, error) {
 	if mem == nil || cpus == "" {
 		return vmSize{}, sys.Errorf("set the global mem and cpus in policy.toml: the macOS VMs have no default size")
 	}
+	return sizeOf(mem, cpus, minMemGB, "a macOS VM")
+}
+
+// sizeOf rounds mem up to whole GiB and cpus up to a whole CPU, refusing less than minGB GiB, the least what boots
+// with.
+func sizeOf(mem *sys.Mem, cpus string, minGB uint64, what string) (vmSize, error) {
 	n, err := strconv.ParseFloat(cpus, 64)
 	if err != nil || n <= 0 {
 		return vmSize{}, sys.Errorf("policy cpus %q is not a positive number", cpus)
 	}
 	gib := (uint64(*mem) + uint64(sys.GiB) - 1) / uint64(sys.GiB)
-	if gib < minMemGB {
-		return vmSize{}, sys.Errorf("mem %s is below %d GiB, the least a macOS VM boots with", *mem, minMemGB)
+	if gib < minGB {
+		return vmSize{}, sys.Errorf("mem %s is below %d GiB, the least %s boots with", *mem, minGB, what)
 	}
 	return vmSize{cpus: int(math.Ceil(n)), memGB: gib}, nil
 }

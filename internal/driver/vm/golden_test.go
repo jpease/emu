@@ -129,13 +129,13 @@ func TestLeases(t *testing.T) {
 	lease=0x6b000000
 }
 `
-	if got := leasesFor(parseLeases(text), slotMAC(0)); !slices.Equal(got, []string{"192.168.64.9", "192.168.64.3"}) {
+	if got := leasesFor(parseLeases(text), macSlots.mac(0)); !slices.Equal(got, []string{"192.168.64.9", "192.168.64.3"}) {
 		t.Errorf("slot 0: %q, want both leases, newest first", got)
 	}
 	if got := leasesFor(parseLeases(text), "0A:0B:0C:0D:0E:0F"); !slices.Equal(got, []string{"192.168.64.4"}) {
 		t.Errorf("upper case MAC: %q", got)
 	}
-	if got := leasesFor(parseLeases(text), slotMAC(1)); len(got) != 0 {
+	if got := leasesFor(parseLeases(text), macSlots.mac(1)); len(got) != 0 {
 		t.Errorf("slot 1: %q, want none", got)
 	}
 	for in, want := range map[string]string{"2:0:0:0:0:1\n": "02:00:00:00:00:01", "1:2:3": "", "zz:0:0:0:0:0": ""} {
@@ -163,7 +163,7 @@ func waitSSHFor(leases string, arp map[string]string) (guest, []string, error) {
 		neighbour: func(_ context.Context, ip string) (string, error) { return arp[ip], nil },
 	}
 	p := &vmProc{p: &fakeProc{ch: make(chan struct{})}, clk: fx.clk}
-	g, err := waitSSH(context.Background(), fx, p, slotMAC(0), "known", login{user: agentUser, key: "k"}, 10*time.Second)
+	g, err := waitSSH(context.Background(), fx, p, macSlots.mac(0), "known", login{user: agentUser, key: "k"}, 10*time.Second)
 	return g, tried, err
 }
 
@@ -174,7 +174,7 @@ func TestWaitSSHSkipsALeaseWhoseNeighbourIsAnotherMAC(t *testing.T) {
 		arp  map[string]string
 		want string
 	}{
-		"other NIC": {map[string]string{"192.168.64.9": slotMAC(1), "192.168.64.3": "2:65:6d:75:0:3"}, "not this VM's 02:65:6d:75:00:01; skipped"},
+		"other NIC": {map[string]string{"192.168.64.9": macSlots.mac(1), "192.168.64.3": "2:65:6d:75:0:3"}, "not this VM's 02:65:6d:75:00:01; skipped"},
 		"no entry":  {map[string]string{}, "no neighbour entry"},
 	} {
 		g, tried, err := waitSSHFor(slot0Leases, tc.arp)
@@ -201,10 +201,10 @@ func TestWaitSSHBoundsTheGuestsStderr(t *testing.T) {
 		r:         flood,
 		clk:       newAutoClock(),
 		leases:    func() ([]byte, error) { return []byte(slot0Leases), nil },
-		neighbour: func(context.Context, string) (string, error) { return slotMAC(0), nil },
+		neighbour: func(context.Context, string) (string, error) { return macSlots.mac(0), nil },
 	}
 	p := &vmProc{p: &fakeProc{ch: make(chan struct{})}, clk: fx.clk}
-	_, err := waitSSH(context.Background(), fx, p, slotMAC(0), "known", login{user: agentUser, key: "k"}, 10*time.Second)
+	_, err := waitSSH(context.Background(), fx, p, macSlots.mac(0), "known", login{user: agentUser, key: "k"}, 10*time.Second)
 	if err == nil || len(err.Error()) > 1024 || !strings.Contains(err.Error(), "stopped") {
 		t.Errorf("err %.200v (%d bytes); want a short error saying the probe was stopped", err, len(fmt.Sprint(err)))
 	}
@@ -212,14 +212,14 @@ func TestWaitSSHBoundsTheGuestsStderr(t *testing.T) {
 
 // The slot's own NIC is found behind an older lease when a newer one for the same MAC is a decoy.
 func TestWaitSSHAcceptsTheSlotsOwnNIC(t *testing.T) {
-	g, tried, err := waitSSHFor(slot0Leases, map[string]string{"192.168.64.9": slotMAC(1), "192.168.64.3": slotMAC(0)})
+	g, tried, err := waitSSHFor(slot0Leases, map[string]string{"192.168.64.9": macSlots.mac(1), "192.168.64.3": macSlots.mac(0)})
 	if err != nil || g.host != "192.168.64.3" {
 		t.Fatalf("guest %q, %v; want 192.168.64.3", g.host, err)
 	}
 	if !slices.Equal(tried, []string{"192.168.64.9", "192.168.64.3"}) {
 		t.Errorf("ssh tried %q, want the newest lease first, then the slot's own", tried)
 	}
-	g, _, err = waitSSHFor(slot0Leases[:strings.Index(slot0Leases, "}")+2], map[string]string{"192.168.64.3": slotMAC(0)})
+	g, _, err = waitSSHFor(slot0Leases[:strings.Index(slot0Leases, "}")+2], map[string]string{"192.168.64.3": macSlots.mac(0)})
 	if err != nil || g.host != "192.168.64.3" {
 		t.Errorf("one lease: guest %q, %v", g.host, err)
 	}
@@ -546,30 +546,30 @@ func TestSizeFrom(t *testing.T) {
 
 func TestTakeSlot(t *testing.T) {
 	state := t.TempDir()
-	a, err := takeSlot(state, "golden provision")
+	a, err := macSlots.take(state, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := takeSlot(state, "doctor")
+	b, err := macSlots.take(state, "doctor")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.n == b.n {
 		t.Fatalf("both took slot %d", a.n)
 	}
-	_, err = takeSlot(state, "third")
+	_, err = macSlots.take(state, "third")
 	if err == nil || !strings.Contains(err.Error(), "golden provision, pid") || !strings.Contains(err.Error(), "doctor, pid") {
 		t.Errorf("third: %v; want a refusal naming both holders", err)
 	}
 	a.release()
-	c, err := takeSlot(state, "again")
+	c, err := macSlots.take(state, "again")
 	if err != nil || c.n != a.n {
 		t.Errorf("after release: slot %d, %v", c.n, err)
 	}
 	b.release()
 	c.release()
-	if slotMAC(0) == slotMAC(1) || normMAC(slotMAC(1)) != slotMAC(1) {
-		t.Errorf("slot MACs %s %s", slotMAC(0), slotMAC(1))
+	if macSlots.mac(0) == macSlots.mac(1) || normMAC(macSlots.mac(1)) != macSlots.mac(1) {
+		t.Errorf("slot MACs %s %s", macSlots.mac(0), macSlots.mac(1))
 	}
 }
 
@@ -804,7 +804,7 @@ func confined(t *testing.T, what string, events []string) {
 func TestProvisionRunsUnderVMPF(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -819,7 +819,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 	r = newRig(t)
 	r.pfRC["up"] = 1
 	e = goldenEnv(r)
-	s2, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s2, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +838,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 func TestProvisionOpensTheTunnelAfterTheGuestFilter(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +872,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 			r := newRig(t)
 			tc.set(r)
 			e := goldenEnv(r)
-			s, err := takeSlot(r.c.HostStateDir, "golden provision")
+			s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -894,7 +894,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 func TestProvisionTunnelProbesBothPorts(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -931,7 +931,7 @@ func provisionWith(t *testing.T, tools []policy.VMTool, files map[string][]strin
 	t.Helper()
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1032,7 @@ func TestFirstBootAndDoctorCloneHaveAFloor(t *testing.T) {
 	e := goldenEnv(r)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // each boot ends at its first wait; only the emu-vm flags matter
-	s, err := takeSlot(r.c.HostStateDir, "golden create")
+	s, err := macSlots.take(r.c.HostStateDir, "golden create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2174,7 +2174,7 @@ func TestCreateRefusesOnALowDisk(t *testing.T) {
 func TestProvisionGuestHasAFloor(t *testing.T) {
 	r := newRig(t)
 	e := goldenEnv(r)
-	s, err := takeSlot(r.c.HostStateDir, "golden provision")
+	s, err := macSlots.take(r.c.HostStateDir, "golden provision")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,23 +21,21 @@ const (
 	siblingsDone = "siblings.applied" // the guest paths the last refresh installed (the host's record)
 )
 
-// guestUsers is where the guest keeps its accounts' homes: a sibling lands below it, beside the agent's home.
-const guestUsers = "/Users"
-
 // guestHomeReserved are the top-level names in the agent's home that are emu's or the system's; a sibling never
 // lands on or below one. Dot names (shell startup files, ssh, tool state) are refused too.
 var guestHomeReserved = []string{"Library", "Desktop", "Documents", "Downloads", "emu-outbox", "emu-handoff.md"}
 
-// guestRefusal is why a sibling cannot be installed at the guest path p, or "". It is installed as root, read-only,
-// below /Users (beside the agent's home or in it); never on the agent's startup files, workspace or emu's files.
-func guestRefusal(p string) string {
-	rest, ok := strings.CutPrefix(p, guestUsers+"/")
+// siblingRefusal is why a sibling cannot be installed at the guest path p, or "". It is installed as root, read-only,
+// below the layout's users (beside the agent's home or in it); never on the agent's startup files, workspace or emu's
+// files.
+func (l layout) siblingRefusal(p string) string {
+	rest, ok := strings.CutPrefix(p, l.users+"/")
 	if !ok || rest == "" {
-		return "a guest sibling lands below " + guestUsers + " (the repo's root sits at " + guestRepo + ", so ../../NAME is " + guestHome + "/NAME and ../../../NAME is " + guestUsers + "/NAME)"
+		return "a guest sibling lands below " + l.users + " (the repo's root sits at " + l.repo + ", so ../../NAME is " + l.home + "/NAME and ../../../NAME is " + l.users + "/NAME)"
 	}
 	user, inside, _ := strings.Cut(rest, "/")
-	if user == "Shared" {
-		return guestUsers + "/Shared is writable by every account"
+	if user == "Shared" && !l.linux {
+		return l.users + "/Shared is writable by every account"
 	}
 	if user != agentUser {
 		return ""
@@ -49,7 +47,7 @@ func guestRefusal(p string) string {
 	if strings.EqualFold(top, "work") {
 		// ~/work is the agent's workspace: only ~/work/NAME, directly beside the repo, is open (D-184), unless emu
 		// uses NAME there.
-		name, ok := siblings.WorkChild(p, guestWork)
+		name, ok := siblings.WorkChild(p, l.work)
 		if !ok {
 			return "only ~/work/NAME, directly beside the repo, is open in ~/work (use ../NAME)"
 		}
@@ -67,8 +65,8 @@ func guestRefusal(p string) string {
 }
 
 // siblingPaths are where rels land in the guest.
-func siblingPaths(rels []string) ([]string, error) {
-	return siblings.SessionPaths(guestRepo, rels, guestRefusal)
+func (l layout) siblingPaths(rels []string) ([]string, error) {
+	return siblings.SessionPaths(l.repo, rels, l.siblingRefusal)
 }
 
 // siblingsScript runs as root, through the guest admin's sudo: its arguments are the paths to install, "--" and the
@@ -80,10 +78,17 @@ func siblingPaths(rels []string) ([]string, error) {
 // so nothing is deleted or written through a link. The agent can still hide a copy by renaming a parent it owns; the
 // next refresh puts it back. The one agent-owned component it accepts is ~/work, for a copy directly in it
 // (~/work/NAME, beside the repo).
-const siblingsScript = `set -eo pipefail
+func (l layout) siblingsScript() string {
+	return strings.NewReplacer("@USERS@", l.users, "@VARDIR@", l.varDir, "@CHOWN@", l.chown+" -R root:"+l.rootGroup).
+		Replace(siblingsTemplate)
+}
+
+// siblingsTemplate is siblingsScript with the layout's accounts' homes, root install directory and chown as
+// placeholders.
+const siblingsTemplate = `set -eo pipefail
 umask 022
 set -f
-users=/Users
+users=@USERS@
 rootuid=0
 new=(); prev=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do new+=("$1"); shift; done
@@ -132,13 +137,13 @@ for p in "${prev[@]}" "${new[@]}"; do
   if walk 0; then /bin/rm -rf -- "./$leaf"; fi
 done
 [ ${#new[@]} -gt 0 ] || exit 0
-stage=$(/usr/bin/mktemp -d /private/var/emu-siblings.XXXXXX)
+stage=$(/usr/bin/mktemp -d @VARDIR@/emu-siblings.XXXXXX)
 trap '/bin/rm -rf "$stage"' EXIT
 /usr/bin/tar -xf - -C "$stage" --no-same-owner
 i=0
 for p in "${new[@]}"; do
   /bin/mkdir -p "$stage/$i"
-  /usr/sbin/chown -R root:wheel "$stage/$i"
+  @CHOWN@ "$stage/$i"
   /bin/chmod -R a=rX "$stage/$i"
   walk 1
   if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then bad "$leaf appeared after it was deleted"; fi
@@ -148,14 +153,14 @@ done`
 
 // siblingsCommand installs the tar on stdin at paths and deletes prev. It runs as the guest admin, the only
 // account with sudo.
-func siblingsCommand(paths, prev []string) string {
-	words := append([]string{"/usr/bin/sudo", "-n", "/bin/bash", "-c", siblingsScript, "emu"}, paths...)
+func (l layout) siblingsCommand(paths, prev []string) string {
+	words := append([]string{"/usr/bin/sudo", "-n", "/bin/bash", "-c", l.siblingsScript(), "emu"}, paths...)
 	return remoteCommand(append(append(words, "--"), prev...)...)
 }
 
 // readSiblingRecord reads the host's record of the guest paths the last refresh installed. A line that is not a path
 // a refresh could have installed is dropped: a record emu did not write must never name what the guest deletes.
-func readSiblingRecord(file string) ([]string, error) {
+func (l layout) readSiblingRecord(file string) ([]string, error) {
 	b, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -164,9 +169,9 @@ func readSiblingRecord(file string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if l != "" && path.Clean(l) == l && guestRefusal(l) == "" {
-			out = append(out, l)
+	for _, line := range strings.Split(string(b), "\n") {
+		if line != "" && path.Clean(line) == line && l.siblingRefusal(line) == "" {
+			out = append(out, line)
 		}
 	}
 	return out, nil
@@ -184,8 +189,8 @@ func writeSiblingRecord(file string, paths []string) error {
 
 // queueSiblings stages the siblings refresh for the session's start, replacing any staged before: the copies' tar
 // and their guest paths. A repo with no siblings now and none in the guest's record queues nothing.
-func queueSiblings(w wsDir, plan siblings.Plan) error {
-	paths, err := siblingPaths(plan.Rels)
+func (l layout) queueSiblings(w wsDir, plan siblings.Plan) error {
+	paths, err := l.siblingPaths(plan.Rels)
 	if err != nil {
 		return err
 	}
@@ -194,7 +199,7 @@ func queueSiblings(w wsDir, plan siblings.Plan) error {
 			return err
 		}
 	}
-	prev, err := readSiblingRecord(w.path(siblingsDone))
+	prev, err := l.readSiblingRecord(w.path(siblingsDone))
 	if err != nil {
 		return err
 	}
@@ -236,13 +241,13 @@ func (s *session) refreshSiblings(ctx context.Context) error {
 	var paths []string
 	for _, l := range strings.Split(string(b), "\n") {
 		if l != "" {
-			if guestRefusal(l) != "" || path.Clean(l) != l {
+			if s.lay().siblingRefusal(l) != "" || path.Clean(l) != l {
 				return sys.Errorf("the queued siblings list names %q, which is not a sibling path", l)
 			}
 			paths = append(paths, l)
 		}
 	}
-	prev, err := readSiblingRecord(w.path(siblingsDone))
+	prev, err := s.lay().readSiblingRecord(w.path(siblingsDone))
 	if err != nil {
 		return err
 	}
@@ -259,7 +264,7 @@ func (s *session) refreshSiblings(ctx context.Context) error {
 		defer func() { _ = f.Close() }()
 		in = f
 	}
-	if err := s.push.ssh(ctx, admin, siblingsCommand(paths, prev), cmdIO{stdin: in}); err != nil {
+	if err := s.push.ssh(ctx, admin, s.lay().siblingsCommand(paths, prev), cmdIO{stdin: in}); err != nil {
 		return sys.Errorf("the siblings refresh failed in the guest: %v", err)
 	}
 	return writeSiblingRecord(w.path(siblingsDone), paths)

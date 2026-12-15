@@ -86,9 +86,10 @@ func (p pfCtl) up(ctx context.Context) (err error) {
 	return nil
 }
 
-// end unloads the anchor when no other emu VM holds a slot, else checks that it is still loaded for that one.
-// Failures are reported, not returned: the VM's run is over either way, so a cancelled ctx does not stop it either.
-func (p pfCtl) end(ctx context.Context, mine int) {
+// end unloads the anchor when no other emu VM, of either OS, holds a slot (mine is the caller's slot's lock file),
+// else checks that it is still loaded for that one. Failures are reported, not returned: the VM's run is over either
+// way, so a cancelled ctx does not stop it either.
+func (p pfCtl) end(ctx context.Context, mine string) {
 	ctx = context.WithoutCancel(ctx)
 	release, err := p.lock()
 	if err != nil {

@@ -84,7 +84,7 @@ func TestHomeTarDropsAListedDirectoryAnEarlierTarHeld(t *testing.T) {
 	if got := runHomeTar(t, home, builtinHomeTar); !slices.Contains(got, ".npm/_cacache/content-v2/a") {
 		t.Fatalf("without the key the cache is stored: %q", got)
 	}
-	cmd := homeTarCommand([]string{".npm/_cacache", ".cargo/registry/cache"})
+	cmd := macLayout.homeTarCommand([]string{".npm/_cacache", ".cargo/registry/cache"})
 	got := runHomeTar(t, home, cmd)
 	for _, n := range got {
 		if strings.HasPrefix(n, ".npm/_cacache") || strings.HasPrefix(n, ".cargo/registry/cache") {
@@ -108,7 +108,7 @@ func TestExportSendsTheHomeExcludeList(t *testing.T) {
 	r.seed()
 	o := r.opts()
 	o.HomeExclude = []string{".npm/_cacache", "My Caches/x y"}
-	want := homeTarCommand([]string{".npm/_cacache", "My Caches/x y"})
+	want := macLayout.homeTarCommand([]string{".npm/_cacache", "My Caches/x y"})
 	r.labels[want] = "tar home"
 	if rc, err := r.runSession(o); err != nil || rc != 0 {
 		t.Fatalf("rc %d, err %v", rc, err)
