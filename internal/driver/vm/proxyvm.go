@@ -1,21 +1,26 @@
 package vm
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -491,10 +496,12 @@ const (
 	proxyCrashed = "the proxy VM stopped by itself"
 )
 
-// watch waits until the boot ends: ctx is done (emu down, emu vm proxy stop), the VM stops (proxyCrashed), or nobody
-// has used it for idle, which it returns with the use lock held exclusively. A relay whose ssh exits is started again.
+// watch waits until the boot ends: ctx is done (emu down, emu vm proxy stop), the VM stops (proxyCrashed), Squid stops
+// answering through the relay (proxyHealth: the VM is stopped, proxyCrashed), or nobody has used it for idle, which it
+// returns with the use lock held exclusively. A relay whose ssh exits is started again.
 func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (string, *os.File) {
 	clk := p.d.fx.clk
+	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(proxy.VMRelayPorts()[0])) }}
 	var idleSince time.Time
 	for {
 		select {
@@ -511,6 +518,11 @@ func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (s
 				b.vm.forceStop()
 				return proxyCrashed, nil
 			}
+		}
+		if health.dead(clk.now()) {
+			sys.Info("the proxy VM's Squid did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)
+			b.vm.forceStop()
+			return proxyCrashed, nil
 		}
 		busy, _, err := p.used(false)
 		switch {
@@ -530,6 +542,53 @@ func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (s
 		}
 		idleSince = time.Time{}
 	}
+}
+
+// The supervisor's check that a ready proxy VM still serves: a guest whose kernel or disk went bad (Virtualization.
+// framework has handed 4 KiB-page Linux guests zeroed kernel and page cache pages while the Mac swaps) can keep its VM
+// and sshd running with Squid gone, which neither the VM's exit nor the relay's shows.
+const (
+	proxyHealthEvery  = 10 * time.Second // between two probes
+	proxyHealthMisses = 3                // probes in a row without an answer that stop the proxy VM
+)
+
+// proxyHealth probes Squid through the relay every proxyHealthEvery and counts the probes in a row that got no answer.
+type proxyHealth struct {
+	probe  func() bool
+	last   time.Time
+	misses int
+}
+
+// dead probes when proxyHealthEvery has passed since the last probe and reports whether proxyHealthMisses probes in a
+// row have now gone unanswered.
+func (h *proxyHealth) dead(now time.Time) bool {
+	if !h.last.IsZero() && now.Sub(h.last) < proxyHealthEvery {
+		return false
+	}
+	h.last = now
+	if h.probe() {
+		h.misses = 0
+		return false
+	}
+	h.misses++
+	return h.misses >= proxyHealthMisses
+}
+
+// squidAnswers reports whether Squid gives a status line, within 5 s, to a CONNECT through the relay's socket sock: the
+// host on no list gets 403 without a lookup (the .invalid name never resolves), so the probe needs no DNS and reaches
+// nothing outside.
+func squidAnswers(sock string) bool {
+	c, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(c, "CONNECT emu-health.invalid:443 HTTP/1.1\r\nHost: emu-health.invalid:443\r\n\r\n"); err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	return err == nil && strings.HasPrefix(line, "HTTP/")
 }
 
 // clearRun removes what a supervisor publishes, as it exits: its state becomes not ready, and the relay's sockets go.

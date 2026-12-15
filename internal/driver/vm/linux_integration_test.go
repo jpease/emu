@@ -501,11 +501,11 @@ func TestLinuxVMKilledMidSessionRecovered(t *testing.T) {
 	x.noVMLeft(slug)
 }
 
-// The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory, a second session is refused while
-// the first runs, naming it and the cap; with --wait it queues until the first ends.
+// The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory and the proxy VM's 2 GiB (D-464), a
+// second session is refused while the first runs, naming it and the cap; with --wait it queues until the first ends.
 func TestLinuxVMMemoryCap(t *testing.T) {
 	x := newLinuxIT(t)
-	x.c.ConfigDir = cappedConfig(t, x.c.ConfigDir, "3g")
+	x.c.ConfigDir = cappedConfig(t, x.c.ConfigDir, "5g")
 	first, firstSlug := x.linuxRepo("cap-first")
 	done := make(chan error, 1)
 	go func() {
@@ -516,13 +516,18 @@ func TestLinuxVMMemoryCap(t *testing.T) {
 		done <- err
 	}()
 	for deadline := time.Now().Add(5 * time.Minute); x.linuxClone(firstSlug) == ""; time.Sleep(time.Second) {
+		select {
+		case err := <-done:
+			t.Fatalf("the first session ended before its VM ran: %v", err)
+		default:
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the first session's VM never ran")
 		}
 	}
 	second, _ := x.linuxRepo("cap-second")
 	_, err := x.run(second, shell(proxy.NetLLM, "true"))
-	if err == nil || !strings.Contains(err.Error(), "memory cap of 3 GiB") || !strings.Contains(err.Error(), firstSlug.String()) ||
+	if err == nil || !strings.Contains(err.Error(), "memory cap of 5 GiB") || !strings.Contains(err.Error(), firstSlug.String()) ||
 		!strings.Contains(err.Error(), "--wait") {
 		t.Errorf("second session over the cap: %v", err)
 	}

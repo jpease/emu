@@ -1723,7 +1723,9 @@ session VM                      host                                   proxy VM
   lock, runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
   idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
   third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
-- `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock.
+- `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
+  every 10 s `proxyHealth` sends Squid a CONNECT through the relay (`squidAnswers`), and three unanswered in a row
+  stop the VM as a crash. The guest runs with `kernel.panic_on_oops=1`.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
   down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
   not change.

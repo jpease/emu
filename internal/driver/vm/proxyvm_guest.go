@@ -200,6 +200,10 @@ install -d -o root -g root -m 755 "$D"
 rm -rf "$D/in"
 install -d -o root -g root -m 700 "$D/in"
 tar -x -C "$D/in" --no-same-owner --no-same-permissions -f -
+# A kernel that oopses has bad memory (Virtualization.framework has handed 4 KiB-page guests zeroed kernel pages while
+# the Mac swaps): it panics and halts (the framework does not act on its reboot) instead of half working and writing
+# damaged data to the disk the next boot keeps; the supervisor's health check stops the VM and boots it again.
+/usr/sbin/sysctl -q -w kernel.panic_on_oops=1
 /usr/sbin/nft -f "$D/in/proxy.nft"
 # The image's sshd lets local forwards reach only the loopback's TCP ports (PermitOpen 127.0.0.1:*, which refuses every
 # Unix socket); the sidecars' sockets need the admin's forwards to reach them (D-463). sshd keeps the first value it

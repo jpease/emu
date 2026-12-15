@@ -175,6 +175,52 @@ echo "state $s"; exit 1`))
 	}
 }
 
+// A proxy VM whose Squid stops answering while its VM and sshd run on (as a guest whose kernel memory went bad does):
+// the supervisor's health check stops it and boots it again (D-464), and the session's CONNECTs work again.
+func TestLinuxVMProxyVMHung(t *testing.T) {
+	x := newLinuxIT(t)
+	t.Cleanup(func() { stopSupervisor(t) })
+	root, slug := x.linuxRepo("proxyvm-hung")
+	paused := make(chan error, 1)
+	go func() {
+		// Once the session runs and has had time for its first CONNECT, freeze the proxy VM's Squid.
+		deadline := time.Now().Add(5 * time.Minute)
+		for x.linuxClone(slug) == "" && time.Now().Before(deadline) {
+			time.Sleep(time.Second)
+		}
+		time.Sleep(40 * time.Second)
+		st, _, err := x.d.proxyVM().status()
+		if err != nil {
+			paused <- err
+			return
+		}
+		g, admin, err := x.d.proxyVM().guest(st)
+		if err != nil {
+			paused <- err
+			return
+		}
+		paused <- g.ssh(context.Background(), admin, remoteCommand("/usr/bin/sudo", "-n", "/usr/bin/docker", "pause", "emu-proxy"), cmdIO{})
+	}()
+	x.mustRun(root, shell(proxy.NetDev, `s=0
+for i in $(seq 1 200); do
+  c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 5 https://github.com || true)
+  case "$s$c" in
+    0200) s=1 ;;
+    1200) ;;
+    1*) s=2; echo "the proxy is gone ($c)" ;;
+    2200) echo recovered; exit 0 ;;
+  esac
+  sleep 2
+done
+echo "state $s"; exit 1`))
+	if err := <-paused; err != nil {
+		t.Fatalf("pausing the proxy VM's Squid: %v", err)
+	}
+	if st, up, _ := x.d.proxyVM().status(); !up || !st.Ready || st.Boot < 2 {
+		t.Errorf("the proxy VM was not booted again: %+v (supervisor running %v)", st, up)
+	}
+}
+
 // A proxy VM nobody uses stops after its idle time, and its slot and VM go with it (D-464).
 func TestLinuxVMProxyVMIdleStop(t *testing.T) {
 	x := newLinuxIT(t)

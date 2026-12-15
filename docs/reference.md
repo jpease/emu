@@ -4343,7 +4343,8 @@ How a session runs (docs/design-vm-driver.md section 11):
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
 session starts only while the memory of every running Linux VM, its own included, fits under the global
 `linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
-holders, or with `--wait` queued. A VM bigger than `linux_vm_mem` itself is refused at once, never queued. A Linux
+holders, or with `--wait` queued. A VM whose size and the proxy VM's 2 GB together exceed `linux_vm_mem` is refused at
+once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
 
@@ -4369,10 +4370,11 @@ proxy, and each session's key forwarder and MCP gateway.
   host, with the host's resolver, over the relay's ssh.
 - **When it runs.** The first Linux VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
   serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
-  to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops while sessions
-  use it (a running session's connections fail meanwhile and work again once it is back), and stopped once no session
-  has used it for 10 minutes. Its supervisor gives up after three failed boots in a row, or three crashes within 30
-  minutes; `emu vm proxy status` and the sessions say why, and the next `emu run` tries again. It takes one of four
+  to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops, or its Squid
+  stops answering the supervisor's probe every 10 s three times in a row, while sessions use it (a running session's
+  connections fail meanwhile and work again once it is back), and stopped once no session has used it for 10 minutes.
+  Its supervisor gives up after three failed boots in a row, or three crashes within 30 minutes; `emu vm proxy status`
+  and the sessions say why, and the next `emu run` tries again. It takes one of four
   proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, not counted
   for `machine_cap`. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
   and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again.

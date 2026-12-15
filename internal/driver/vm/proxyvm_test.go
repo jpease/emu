@@ -456,6 +456,36 @@ func TestProxyStopForDown(t *testing.T) {
 	}
 }
 
+// The supervisor's health check stops the proxy VM only after proxyHealthMisses unanswered probes in a row, probes at
+// most every proxyHealthEvery, and an answer resets the count.
+func TestProxyHealthDead(t *testing.T) {
+	answers := []bool{false, false, true, false, false, false}
+	probes := 0
+	h := proxyHealth{probe: func() bool { probes++; return answers[probes-1] }}
+	t0 := time.Unix(1000, 0)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	steps := []struct {
+		s    int
+		dead bool
+	}{
+		{0, false},  // miss 1
+		{5, false},  // too soon: no probe
+		{10, false}, // miss 2
+		{20, false}, // answered
+		{30, false}, // miss 1
+		{40, false}, // miss 2
+		{50, true},  // miss 3
+	}
+	for _, st := range steps {
+		if got := h.dead(at(st.s)); got != st.dead {
+			t.Fatalf("at %ds: dead %v, want %v", st.s, got, st.dead)
+		}
+	}
+	if probes != len(answers) {
+		t.Errorf("%d probes, want %d", probes, len(answers))
+	}
+}
+
 // The supervisor's log is rotated once it is over its bound.
 func TestRotateLog(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "serve.log")

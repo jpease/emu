@@ -7761,9 +7761,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     looks every second; once nobody has held it for 10 minutes, it takes it exclusively (a session that comes waits),
     shuts the guest down and exits.
   - A proxy VM that stops by itself while sessions use it (a crash, emu-vm killed, the boot's 24-hour deadline) is
-    booted again, with every boot's checks. The supervisor gives up after three failed boots in a row while used, or
-    after the third ready boot within 30 minutes that ended by itself; its state then holds why, which `emu vm proxy
-    status`, the doctors and the sessions report.
+    booted again, with every boot's checks. So is one whose Squid stops answering: every 10 seconds the supervisor
+    sends Squid a CONNECT to a `.invalid` name (refused without a lookup) through the relay, and after three probes
+    in a row without a status line it stops the VM. Virtualization.framework has handed 4 KiB-page Linux guests
+    zeroed pages while the Mac was short of memory (seen here: an inode block read wrong and ext4 read-only, which
+    D-500's disk caching mode addresses, and oopses on zeroed kernel memory, which it does not), with the VM and its
+    sshd still up; the guest's `kernel.panic_on_oops=1` halts such a kernel instead of letting it write damaged data
+    to the disk the next boot keeps (the framework does not act on its reboot, so the probe stops the VM). The
+    supervisor gives up after three failed boots in a row while used, or after the third ready boot within 30 minutes
+    that ended by itself; its state then holds why, which `emu vm proxy status`, the doctors and the sessions report.
   - A Linux VM session watches its proxy VM every second: it starts a supervisor when none runs, except after `emu
     down` (the state says so: only a new session starts it) or within 10 minutes of one giving up, which it tells the
     session's terminal once; and in a later boot it starts its key forwarder and MCP gateway again (emu run still
