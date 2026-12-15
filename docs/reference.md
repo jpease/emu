@@ -3298,9 +3298,11 @@ MCP (Model Context Protocol) servers give an agent extra tools. Two kinds reach 
 
 The tool inside the session reads `.mcp.json`, so a server it declares runs in the session, not on the host. It works there only when all of these hold:
 
-- Its program is in the session: in the base image (Node with `npx`, Python 3 with `pip`, `uv`, `semgrep`), in the repo's image extension (`image`, see `emu build NAME`), or, on the macOS VM route, in the golden's `vm_tools`.
+- Its program is in the session: in the base image (Node with `npx`, Python 3 with `pip`, `uv`), in the repo's image extension (`image`, see `emu build NAME`), or, on the macOS VM route, in the golden's `vm_tools`.
 - It needs no credential. No API key, OAuth login or token reaches a session except the tool's own provider keys.
 - Every host it contacts is on the allowlist of the session's `--net` profile. A package registry for `npx -y` or `uvx` is reached through emu's registry proxy on `dev`, and not at all on `llm`.
+
+`semgrep mcp` fails the last condition: the base image's `semgrep` fetches OAuth metadata from semgrep.dev at startup, even on stdio, and exits when the proxy refuses it (D-119). Scans with local rule files (`semgrep --config rules/`) work in a session.
 
 `.mcp.json` can't enable a remote server. A remote server's host is on no session's allowlist, so an HTTP entry that names it directly doesn't connect. `emu import` blocks a change to `.mcp.json` like other agent settings, so a session can't add a server to the repo on its own.
 
