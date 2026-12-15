@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -12,48 +13,56 @@ import (
 // lands, by the issue the branch's own commits close or by the branch's name, and that changes every path the branch
 // changes.
 
-// closedNumbers is the issue numbers msg closes in this repo: each "#N" a closing keyword names (closingKeyword, as
-// emu land lists them), once each, in order. A reference to another repository's issue is left out.
+// closingLine finds a closing reference the landed check trusts: a line of a commit message (its subject, a body line
+// or a trailer) that starts with one of GitHub's closing keywords (closingWords, shared with emu land's closingKeyword),
+// after an optional "* " or "- " as a GitHub squash body lists the branch's commits, then ':' or spaces and "#N" or
+// OWNER/NAME#N. A keyword inside a sentence ("This does not close #98") or on a quoted line ("> Closes #98") is not
+// one (D-440).
+var closingLine = regexp.MustCompile(`(?im)^(?:[*-] )?` + closingWords + `[: ]+(` + issueRepo + `)?#([0-9]+)\b`)
+
+// closedNumbers is the issue numbers msg closes in this repo by closingLine, once each, in order. A reference to
+// another repository's issue is left out.
 func closedNumbers(msg string) []string {
 	var out []string
-	for _, m := range closingKeyword.FindAllStringSubmatch(msg, -1) {
-		if n, ok := strings.CutPrefix(m[2], "#"); ok && !slices.Contains(out, n) {
+	for _, m := range closingLine.FindAllStringSubmatch(msg, -1) {
+		if n := m[3]; m[2] == "" && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
-// nameByte reports whether b can be part of a branch name as the name form matches one.
-func nameByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("._-/", b) >= 0
-}
-
-// namesBranch reports whether msg carries name whole: not inside a longer name. A '/' may come before it (a merge
-// of "owner/name"), and a '.' after it ends a sentence; git refuses a name that ends in '.'.
+// namesBranch reports whether msg's subject is a merge of the branch name in one of the forms git and GitHub write:
+// "Merge branch 'NAME'", optionally followed by " into X", or "Merge pull request #N from OWNER/NAME". A name anywhere
+// else ("docs: update README" for a branch docs) is not one.
 func namesBranch(msg, name string) bool {
 	if name == "" {
 		return false
 	}
-	for i := 0; ; {
-		j := strings.Index(msg[i:], name)
-		if j < 0 {
-			return false
-		}
-		j += i
-		end := j + len(name)
-		before := j == 0 || !nameByte(msg[j-1]) || msg[j-1] == '/'
-		after := end == len(msg) || !nameByte(msg[end]) || msg[end] == '.' && (end+1 == len(msg) || !nameByte(msg[end+1]))
-		if before && after {
-			return true
-		}
-		i = j + 1
+	subject, _, _ := strings.Cut(msg, "\n")
+	subject = strings.TrimRight(subject, " \t\r")
+	if rest, ok := strings.CutPrefix(subject, "Merge branch '"+name+"'"); ok {
+		into, ok := strings.CutPrefix(rest, " into ")
+		return rest == "" || ok && into != "" && !strings.ContainsAny(into, " \t")
 	}
+	rest, ok := strings.CutPrefix(subject, "Merge pull request #")
+	if !ok {
+		return false
+	}
+	num, from, ok := strings.Cut(rest, " from ")
+	if !ok || num == "" || strings.Trim(num, "0123456789") != "" {
+		return false
+	}
+	owner, branch, ok := strings.Cut(from, "/")
+	return ok && branch == name && githubOwner.MatchString(owner)
 }
 
+// githubOwner is a GitHub user or organisation name.
+var githubOwner = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
 // hostNames is the branch names the name form never matches in repo: the checked-out branch's and its upstream's (its
-// name on the remote). A message names them for other reasons ("Merge branch 'main' of ..."), so a task branch of
-// the same name, a session committing on the base it was seeded from, says nothing by its name.
+// name on the remote). A merge names them for other reasons ("Merge branch 'main' into feat/x", landed later), so a
+// task branch of the same name, a session committing on the base it was seeded from, says nothing by its name.
 func hostNames(repo string) []string {
 	var out []string
 	if b, err := reviewOutput(repo, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
@@ -83,10 +92,19 @@ func nameForm(name string, host []string) string {
 }
 
 // closedIn reports whether tip holds the work of sha as one commit of its own (one tip reaches and sha does not) whose
-// message carries a closing reference to an issue one of sha's own commits closes, or names the branch (name; "" for
-// none), and which changes every path sha changes since their merge base, whatever else it changes (D-440). False when
-// git cannot tell, sha changes nothing, or neither a closed issue nor a name is there to look for.
+// message has a closing line (closingLine) for an issue one of sha's own commits closes by such a line, or whose
+// subject is a merge of the branch (namesBranch; name "" for none), which changes every path sha changes since their
+// merge base, whatever else it changes, and which no later commit of tip reverts (undoneLater) (D-440). False when git
+// cannot tell, sha changes nothing, or neither a closed issue nor a name is there to look for.
 func closedIn(repo, name, sha, tip string) bool {
+	own, err := gitOutput(repo, nil, []string{"log", "--format=%B", sha, "^" + tip}, "log")
+	if err != nil {
+		return false
+	}
+	issues := closedNumbers(string(own))
+	if len(issues) == 0 && name == "" {
+		return false
+	}
 	base, err := commonBase(repo, sha, tip)
 	if err != nil || base == "" {
 		return false
@@ -95,11 +113,32 @@ func closedIn(repo, name, sha, tip string) bool {
 	if err != nil || len(paths) == 0 {
 		return false
 	}
-	own, err := gitOutput(repo, nil, []string{"log", "--format=%B", sha, "^" + tip}, "log")
+	out, err := mentioning(repo, name, issues, tip, sha)
 	if err != nil {
 		return false
 	}
-	issues := closedNumbers(string(own))
+	for rec := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		commit, msg, _ := strings.Cut(rec, "\n")
+		if !saysLanded(msg, name, issues) {
+			continue
+		}
+		if touched, err := changedPaths(repo, commit+"^1", commit); err == nil && touchesAll(touched, paths) && !undoneLater(repo, commit, tip, touched) {
+			return true
+		}
+	}
+	return false
+}
+
+// saysLanded reports whether msg says it lands a branch named name whose commits close issues: by a closing line for
+// one of them, or a merge subject of the name.
+func saysLanded(msg, name string, issues []string) bool {
+	return slices.ContainsFunc(closedNumbers(msg), func(n string) bool { return slices.Contains(issues, n) }) || namesBranch(msg, name)
+}
+
+// mentioning is `git log -z --format=%H%n%B` of the commits tip reaches and sha does not whose message holds "#N" for
+// one of issues or name. The grep only narrows the commits read; each message is then held to closingLine or
+// namesBranch (saysLanded).
+func mentioning(repo, name string, issues []string, tip, sha string) ([]byte, error) {
 	args := []string{"log", "-z", "--fixed-strings", "--format=%H%n%B"}
 	for _, n := range issues {
 		args = append(args, "--grep=#"+n)
@@ -107,23 +146,39 @@ func closedIn(repo, name, sha, tip string) bool {
 	if name != "" {
 		args = append(args, "--grep="+name)
 	}
-	if len(args) == 4 {
-		return false
-	}
-	out, err := gitOutput(repo, nil, append(args, tip, "^"+sha), "log")
+	return gitOutput(repo, nil, append(args, tip, "^"+sha), "log")
+}
+
+// revertLine is the line git revert writes into a revert's message, with the reverted commit's id.
+var revertLine = regexp.MustCompile(`(?m)^This reverts commit ([0-9a-f]{7,64})\b`)
+
+// undoneLater reports whether a commit tip reaches and commit does not undoes commit: its message says "This reverts
+// commit <commit>" (an abbreviated id too), as git revert writes, or its change, limited to touched (the paths commit
+// changes), has the patch id of commit's change reversed. True when git cannot tell, so that an unknown answer never
+// lands a branch. A revert that was itself reverted still counts: the branch reads as not landed, the safe side.
+func undoneLater(repo, commit, tip string, touched []string) bool {
+	log, err := gitOutput(repo, nil, []string{"log", "--format=%B", tip, "^" + commit}, "log")
 	if err != nil {
-		return false
+		return true
 	}
-	for rec := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
-		commit, msg, _ := strings.Cut(rec, "\n")
-		if !slices.ContainsFunc(closedNumbers(msg), func(n string) bool { return slices.Contains(issues, n) }) && !namesBranch(msg, name) {
-			continue
-		}
-		if touched, err := changedPaths(repo, commit+"^1", commit); err == nil && touchesAll(touched, paths) {
+	for _, m := range revertLine.FindAllStringSubmatch(string(log), -1) {
+		if strings.HasPrefix(commit, m[1]) {
 			return true
 		}
 	}
-	return false
+	if len(touched) > maxPatchPaths {
+		touched = nil
+	}
+	back, err := gitOutput(repo, nil, pathArgs(append(append([]string{"diff"}, patchDiffArgs...), commit, commit+"^1"), touched), "diff")
+	if err != nil {
+		return true
+	}
+	undo, err := patchIDsOfDiff(repo, back)
+	if err != nil || len(undo) == 0 {
+		return err != nil
+	}
+	later, err := patchIDs(repo, touched, tip, "^"+commit)
+	return err != nil || slices.Contains(later, undo[0])
 }
 
 // changedPaths is the paths the diff from a to b changes, renames off.

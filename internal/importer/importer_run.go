@@ -454,15 +454,33 @@ func collisionError(a, b string) error {
 		"rename one in the session. Nothing was imported or removed", sys.SanitizeLine(a), sys.SanitizeLine(b))
 }
 
-// DropImported deletes the refs under refs/agent/<slug>/ of bs, each only while it still names the commit bs read, in
-// one transaction: none is deleted when one moved (emu task forget, #98, DECISIONS D-441).
+// DropImported deletes the refs under refs/agent/<slug>/ of bs, each only while it still names the commit bs read
+// (emu task forget, #98, DECISIONS D-441). A ref already gone is done. A ref that moved refuses the whole drop and
+// none is deleted: the commit it names now was never checked. The deletes run in one transaction, which also refuses
+// when a ref moves between the read and the write.
 func DropImported(repo string, slug repopkg.Slug, bs []BranchStatus) error {
 	if len(bs) == 0 {
 		return nil
 	}
+	ns := "refs/agent/" + slug.String()
+	heads, err := importedHeads(repo, ns)
+	if err != nil {
+		return err
+	}
 	var script strings.Builder
 	for _, b := range bs {
-		fmt.Fprintf(&script, "delete refs/agent/%s/%s %s\n", slug, b.Ref, b.Commit)
+		i := slices.IndexFunc(heads, func(h head) bool { return h.branch == b.Ref })
+		switch {
+		case i < 0:
+			continue
+		case heads[i].sha != b.Commit:
+			return sys.Errorf("%s/%s moved from %s to %s since it was checked; no ref was deleted", ns, sys.SanitizeLine(b.Ref),
+				short12(b.Commit), short12(heads[i].sha))
+		}
+		fmt.Fprintf(&script, "delete %s/%s %s\n", ns, b.Ref, b.Commit)
+	}
+	if script.Len() == 0 {
+		return nil
 	}
 	return updateRefs(repo, script.String())
 }

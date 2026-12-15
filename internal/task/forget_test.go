@@ -1,6 +1,7 @@
 package task
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -12,15 +13,28 @@ import (
 )
 
 // fakeBackend is workspace.TaskBackend with no session running anywhere: work says what each workspace holds that the
-// host lacks, and Destroy records the workspaces it removed.
+// host lacks, and Destroy records the workspaces it removed. onWork, when set, runs as the plan measures a task's work
+// (its locks held); onDestroy, when set, runs first in Destroy, and its error fails it.
 type fakeBackend struct {
 	work      map[repo.Slug]workspace.WorkState
 	destroyed []repo.Slug
+	onWork    func(workspace.Task)
+	onDestroy func(repo.Slug) error
 }
 
-func (f *fakeBackend) Live(repo.Slug) ([]string, error)          { return nil, nil }
-func (f *fakeBackend) Work(t workspace.Task) workspace.WorkState { return f.work[t.Slug] }
+func (f *fakeBackend) Live(repo.Slug) ([]string, error) { return nil, nil }
+func (f *fakeBackend) Work(t workspace.Task) workspace.WorkState {
+	if f.onWork != nil {
+		f.onWork(t)
+	}
+	return f.work[t.Slug]
+}
 func (f *fakeBackend) Destroy(idle workspace.Idle) error {
+	if f.onDestroy != nil {
+		if err := f.onDestroy(idle.Slug); err != nil {
+			return err
+		}
+	}
 	f.destroyed = append(f.destroyed, idle.Slug)
 	return nil
 }
@@ -50,6 +64,16 @@ func (r forgetRepo) forget(o ForgetOptions) (string, error) {
 func (r forgetRepo) refs(t *testing.T, tk workspace.Task) string {
 	t.Helper()
 	out, err := repo.Git(t.Context(), r.root, "for-each-ref", "--format=%(refname)", tk.RefPrefix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+// rev is the commit rev names in the repo.
+func (r forgetRepo) rev(t *testing.T, rev string) string {
+	t.Helper()
+	out, err := repo.Git(t.Context(), r.root, "rev-parse", rev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +182,79 @@ func TestForgetKeepsRefsOfWorkNotLandedAndRefusesUnimportedWork(t *testing.T) {
 	}
 	if _, err := r.forget(ForgetOptions{Names: []repo.TaskName{taskName(t, "i73")}}); err == nil || !strings.Contains(err.Error(), "has no task i73") {
 		t.Errorf("forget of a forgotten task = %v; want the name refused", err)
+	}
+}
+
+// The check runs again once the plan holds the repo's tasks lock and the task's workspace lock: a ref that moved to
+// work not landed after the first check keeps the task, its workspace and the ref.
+func TestForgetLandedChecksAgainUnderTheLock(t *testing.T) {
+	r := newForgetRepo(t)
+	i72 := r.landedSquash(t)
+	open := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
+	r.b.onWork = func(tk workspace.Task) { gitRun(t, r.root, "update-ref", tk.RefPrefix()+"feat/72", open) }
+
+	out, err := r.forget(ForgetOptions{Landed: true})
+	if err != nil || !strings.Contains(out, "kept task i72: has 1 branch of work not landed\n") || !strings.Contains(out, "no task to forget\n") {
+		t.Errorf("forget --landed with a ref moved during the plan = %q, %v; want i72 kept", out, err)
+	}
+	if !r.hasTask(t, "i72") || r.refs(t, i72) != i72.RefPrefix()+"feat/72" || len(r.b.destroyed) != 0 {
+		t.Errorf("after forget --landed: i72 kept %v, refs %q, destroyed %v; want the task, its ref and workspace kept",
+			r.hasTask(t, "i72"), r.refs(t, i72), r.b.destroyed)
+	}
+	if got := r.rev(t, i72.RefPrefix()+"feat/72"); got != open {
+		t.Errorf("i72's ref is at %s; want it left at %s, where it moved", got, open)
+	}
+}
+
+// A task whose refs cannot be deleted keeps its workspace and record too, and the other tasks still go: its refs are
+// deleted before its workspace, so a failure never leaves refs without a task.
+func TestForgetKeepsTheWholeTaskWhenItsRefsCannotBeDeleted(t *testing.T) {
+	r := newForgetRepo(t)
+	i72 := r.landedSquash(t)
+	i75 := r.task(t, "i75", imported(), map[string]string{"feat/75": r.rev(t, "HEAD")})
+	open := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
+	// i72 goes first (by name); as its workspace goes, i75's ref moves, after the check under the lock read it.
+	r.b.onDestroy = func(s repo.Slug) error {
+		if s == i72.Slug {
+			gitRun(t, r.root, "update-ref", i75.RefPrefix()+"feat/75", open)
+		}
+		return nil
+	}
+
+	out, err := r.forget(ForgetOptions{Landed: true})
+	if err == nil || !strings.Contains(err.Error(), "cannot forget task i75 (workspace "+i75.Slug.String()+"): its imported refs under "+i75.RefPrefix()+
+		" could not be deleted") || !strings.Contains(err.Error(), "moved") || !strings.Contains(err.Error(), "nothing of it was removed") {
+		t.Errorf("forget --landed = %v; want i75's refs refused as moved", err)
+	}
+	if !strings.Contains(out, "forgot task i72 ") || r.hasTask(t, "i72") || r.refs(t, i72) != "" {
+		t.Errorf("forget --landed printed %q; i72 kept %v (refs %q); want i72 forgotten with its refs", out, r.hasTask(t, "i72"), r.refs(t, i72))
+	}
+	if !r.hasTask(t, "i75") || r.refs(t, i75) != i75.RefPrefix()+"feat/75" || !slices.Equal(r.b.destroyed, []repo.Slug{i72.Slug}) {
+		t.Errorf("after forget --landed: i75 kept %v, refs %q, destroyed %v; want i75's task, ref and workspace kept",
+			r.hasTask(t, "i75"), r.refs(t, i75), r.b.destroyed)
+	}
+}
+
+// A workspace the backend fails to remove after the plan keeps the task's workspace and record; its refs, of landed
+// work, are already gone, and a named forget finishes the task.
+func TestForgetAfterABackendFailure(t *testing.T) {
+	r := newForgetRepo(t)
+	i72 := r.landedSquash(t)
+	r.b.onDestroy = func(repo.Slug) error { return errors.New("the volume is busy") }
+
+	_, err := r.forget(ForgetOptions{Landed: true})
+	if err == nil || !strings.Contains(err.Error(), "cannot remove task i72 (workspace "+i72.Slug.String()+"): the volume is busy; its imported refs were deleted") ||
+		!strings.Contains(err.Error(), "(try: emu task forget i72 ") {
+		t.Errorf("forget --landed with a failing backend = %v; want the failure named with the retry", err)
+	}
+	if !r.hasTask(t, "i72") || r.refs(t, i72) != "" {
+		t.Errorf("after the failure: i72 kept %v, refs %q; want the task kept and its refs gone", r.hasTask(t, "i72"), r.refs(t, i72))
+	}
+
+	r.b.onDestroy = nil
+	out, err := r.forget(ForgetOptions{Names: []repo.TaskName{taskName(t, "i72")}})
+	if err != nil || out != "forgot task i72 (workspace "+i72.Slug.String()+"): its workspace and record\n" || r.hasTask(t, "i72") {
+		t.Errorf("forget i72 again = %q, %v; want it forgotten", out, err)
 	}
 }
 

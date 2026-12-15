@@ -40,9 +40,17 @@ func (c forgetCheck) dropsRefs() bool { return c.unlanded == 0 }
 // leaves emu task ls and every conflict check. A task with a branch of work not landed is forgotten with its refs
 // kept, as emu rm keeps them.
 //
-// Named tasks go together or not at all: one queued, running, waiting, in use or holding unimported work refuses the
-// command, naming each. With Landed every task of the repo whose branches of work are all landed (at least one) is
-// forgotten, and each other one is listed as kept with the reason.
+// A first check picks the tasks to plan. The plan holds the repo's tasks lock and each planned workspace's lock, so no
+// import writes their refs and no task changes state; the check runs again there, on the records and refs as they are
+// then, and only that answer counts. Named tasks go together or not at all at either check: one queued, running,
+// waiting, in use or holding unimported work refuses the command, naming each. With Landed every task of the repo
+// whose branches of work are all landed (at least one) is forgotten, and each other one is listed as kept with the
+// reason.
+//
+// Each planned task then goes in turn, the locks still held: its refs first (forgetRefs), then its workspace and
+// record. A failure stops that task alone, and the others still go: refs that could not be deleted keep the whole
+// task; a workspace that could not be removed keeps the task's workspace and record, its refs already gone, and a
+// named forget of it finishes it.
 func Forget(h Host, o ForgetOptions) error {
 	r, err := h.locate(o.RepoArg)
 	if err != nil {
@@ -52,7 +60,7 @@ func Forget(h Host, o ForgetOptions) error {
 	if err != nil {
 		return err
 	}
-	checks, names, kept := h.checkAll(ts, r.root, r.parent, o.Landed)
+	_, names, kept := h.checkAll(ts, r.root, r.parent, o.Landed)
 	if !o.Landed && len(kept) > 0 {
 		return forgetRefusal(kept)
 	}
@@ -67,18 +75,44 @@ func Forget(h Host, o ForgetOptions) error {
 	for _, k := range held {
 		kept = append(kept, keptLine(k.Task.Name.String(), k.Why, k.Try))
 	}
-	if !o.Landed && len(held) > 0 {
+	checks, _, rekept := h.checkAll(plan.Tasks(), r.root, r.parent, o.Landed)
+	kept = append(kept, rekept...)
+	if !o.Landed && len(kept) > 0 {
 		plan.Release()
 		return forgetRefusal(kept)
 	}
+	if len(checks) == 0 {
+		plan.Release()
+		_, _ = fmt.Fprint(h.Out, strings.Join(kept, ""), "no task to forget\n")
+		return nil
+	}
+	plan.Retain(func(t workspace.Task) bool { _, ok := checks[t.Name]; return ok })
 	_, _ = fmt.Fprint(h.Out, strings.Join(kept, ""))
+	return h.removeChecked(plan, checks, r.root, o.Surface)
+}
+
+// removeChecked removes the tasks of plan, of the repo at root, each with its refs first when its check says they go
+// (forgetRefs), and says what went of each; the error names each task a failure kept, whole or in part.
+func (h Host) removeChecked(plan *workspace.TaskRemoval, checks map[repo.TaskName]forgetCheck, root repo.Path, surface workspace.Surface) error {
+	dropped := map[repo.TaskName]bool{}
+	results := plan.RemoveEach(func(t workspace.Task) error {
+		ok, err := h.forgetRefs(t, root, checks[t.Name])
+		dropped[t.Name] = ok
+		return err
+	})
 	var failed error
-	for _, res := range plan.Remove() {
-		if res.Err != nil {
-			failed = errors.Join(failed, sys.Errorf("cannot remove task %s (workspace %s): %v", res.Task.Name, res.Task.Slug, res.Err))
-			continue
+	for _, res := range results {
+		t, c := res.Task, checks[res.Task.Name]
+		switch {
+		case res.Err != nil && dropped[t.Name]:
+			failed = errors.Join(failed, sys.Errorf("cannot remove task %s (workspace %s): %v; its imported refs were deleted, as its work is landed, "+
+				"and its workspace and record stay (try: emu task forget %s %s)", t.Name, t.Slug, res.Err, t.Name, sys.ShellQuote(root.String())))
+		case res.Err != nil:
+			failed = errors.Join(failed, sys.Errorf("cannot forget task %s (workspace %s): %v; nothing of it was removed", t.Name, t.Slug, res.Err))
+		default:
+			workspace.NoteTaskForget(h.C, workspace.TaskAction{Root: root, Task: t, Surface: surface}, dropped[t.Name])
+			_, _ = fmt.Fprint(h.Out, forgotLine(t, c, dropped[t.Name]))
 		}
-		failed = errors.Join(failed, h.forgot(res.Task, r.root, checks[res.Task.Name], o.Surface))
 	}
 	return failed
 }
@@ -108,22 +142,17 @@ func (h Host) checkAll(ts []workspace.Task, root repo.Path, parent repo.Slug, la
 	return checks, names, kept
 }
 
-// forgot finishes the forget of task t of the repo at root, whose workspace and record are gone: its imported refs go
-// when c says none of its work is left only there, the session record notes it, and a line says what went.
-func (h Host) forgot(t workspace.Task, root repo.Path, c forgetCheck, surface workspace.Surface) error {
-	var err error
-	dropped := c.dropsRefs()
-	if dropped {
-		if derr := importer.DropImported(root.String(), t.Slug, c.refs); derr != nil {
-			err = sys.Errorf("task %s was forgotten, but its imported refs under %s could not be deleted: %v", t.Name, t.RefPrefix(), derr)
-			dropped = false
-		} else {
-			dropRefRecords(h, t)
-		}
+// forgetRefs deletes task t's imported refs, with the records of them, when c says none of its work is left only there
+// (dropped); RemoveEach runs it before the task's workspace goes, so a failure keeps the whole task.
+func (h Host) forgetRefs(t workspace.Task, root repo.Path, c forgetCheck) (dropped bool, err error) {
+	if !c.dropsRefs() {
+		return false, nil
 	}
-	workspace.NoteTaskForget(h.C, workspace.TaskAction{Root: root, Task: t, Surface: surface}, dropped)
-	_, _ = fmt.Fprint(h.Out, forgotLine(t, c, dropped))
-	return err
+	if err := importer.DropImported(root.String(), t.Slug, c.refs); err != nil {
+		return false, sys.Errorf("its imported refs under %s could not be deleted: %v", t.RefPrefix(), err)
+	}
+	dropRefRecords(h, t)
+	return true, nil
 }
 
 // checkForget is what forget finds of task t of the repo at root at now: it stays while it is queued, running or
@@ -179,18 +208,16 @@ func forgetRefusal(kept []string) error {
 	return sys.RefuseNoTry(strings.TrimSuffix(strings.Join(kept, ""), "\n") + "\nnothing was forgotten")
 }
 
-// forgotLine says what went of task t.
+// forgotLine says what went of task t; its refs stay (not dropped) only for work not landed (forgetRefs).
 func forgotLine(t workspace.Task, c forgetCheck, dropped bool) string {
 	switch {
 	case dropped && len(c.refs) > 0:
 		return fmt.Sprintf("forgot task %s (workspace %s): its workspace, record and imported refs (%s)\n", t.Name, t.Slug, branchCount(len(c.refs)))
 	case dropped:
 		return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record\n", t.Name, t.Slug)
-	case c.unlanded > 0:
-		return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record; its imported refs under %s stay, as %s of its work %s not landed\n",
-			t.Name, t.Slug, t.RefPrefix(), branchCount(c.unlanded), isAre(c.unlanded))
 	}
-	return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record; its imported refs under %s stay\n", t.Name, t.Slug, t.RefPrefix())
+	return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record; its imported refs under %s stay, as %s of its work %s not landed\n",
+		t.Name, t.Slug, t.RefPrefix(), branchCount(c.unlanded), isAre(c.unlanded))
 }
 
 func isAre(n int) string {

@@ -303,9 +303,9 @@ func (c *pairCache[V]) write(answers map[string]V) {
 type landedCache = pairCache[bool]
 
 // landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
-// answers, kept before drivers were turned off, version 2 had no patch-id rule (#71) and version 3 no
-// closing-reference rule (#98).
-const landedVersion = 4
+// answers, kept before drivers were turned off, version 2 had no patch-id rule (#71), version 3 no
+// closing-reference rule (#98) and version 4 a looser one (a keyword or name anywhere in a message, no revert check).
+const landedVersion = 5
 
 // loadLanded reads the landed cache at path; "" keeps none (nil).
 func loadLanded(path string) *landedCache {

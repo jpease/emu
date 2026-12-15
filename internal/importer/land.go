@@ -731,9 +731,19 @@ func ciEntries(paths, extra []string) []string {
 	return out
 }
 
-// closingKeyword finds an issue reference after one of GitHub's closing keywords, as a commit message closes an issue
-// with once the commit reaches the default branch: #N, OWNER/NAME#N or an issue URL.
-var closingKeyword = regexp.MustCompile(`(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+((?:[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)?#[0-9]+|https?://[^\s/]+/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/issues/[0-9]+)`)
+// closingWords is GitHub's closing keywords, as a regexp group; issueRepo is the OWNER/NAME before a "#N" that names
+// another repository's issue.
+const (
+	closingWords = `(close[sd]?|fix(?:e[sd])?|resolve[sd]?)`
+	issueRepo    = `[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+`
+)
+
+// closingKeyword finds an issue reference after one of GitHub's closing keywords, anywhere in a commit message, as
+// GitHub closes an issue once the commit reaches the default branch: #N, OWNER/NAME#N or an issue URL. GitHub does not
+// require the keyword to start a line, so the confirmation's list of the issues a landing may close takes every one, a
+// warning that errs towards listing; the landed check, where a false match deletes refs, reads only closingLine
+// (closedNumbers, D-440).
+var closingKeyword = regexp.MustCompile(`(?i)\b` + closingWords + `\b:?[ \t]+((?:` + issueRepo + `)?#[0-9]+|https?://[^\s/]+/` + issueRepo + `/issues/[0-9]+)`)
 
 // closedIssues is the ListClosesIssues entries of the commits revs names: each issue reference after a closing
 // keyword in their messages, with the keyword and the commit, once each.

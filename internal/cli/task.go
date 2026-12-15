@@ -37,7 +37,8 @@ last line; --all lists it.
                   as above), untrusted and notes; with --wait also finished (the names of the tasks that finished). detail is the session's
                   text (an import refusal can quote paths it wrote); the object is marked "untrusted": true. Without
                   --json, the details are printed between BEGIN and END lines when stdout is not a terminal.
-  --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused
+  --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused; it still leaves
+                  out the tasks above unless --all is given
   --names NAMES   list only these tasks: names separated by commas or spaces, each one the repo must have
   --wait DUR      first wait, up to DUR (90m, 8h, 30s or seconds), until one of the listed tasks (every task without
                   --names, whatever --state) that was queued or running is neither, then list them and the ones that
@@ -204,9 +205,15 @@ stay, as 'emu rm' leaves them.
   repo           the git repository (default: the one containing the current directory)
 
 A branch is landed when the checked-out branch holds it: as an ancestor, as a merge that would change nothing, as
-the same patch ids (a rebase or squash), or as one commit that closes an issue the branch's commits close (or names
-the branch) and changes every file the branch changes (a squash of a version rebased on the host). 'emu task status
-NAME' shows each branch's state. Nothing is landed or pushed, and no host branch is touched.
+the same patch ids (a rebase or squash), or as one commit, not reverted later, that changes every file the branch
+changes and either has a line starting with a closing keyword for an issue the branch's commits close the same way
+('Closes #N') or is a merge of the branch ("Merge branch 'NAME'", "Merge pull request #N from OWNER/NAME"). The issue
+numbers come from the session's own commits, so check 'emu task status NAME' before --landed.
+
+The checks run again once emu holds the tasks' locks, and only that answer counts. The tasks then go one at a time,
+refs first: a failure keeps that task (its refs already deleted when only its workspace could not be removed, and
+'emu task forget NAME' finishes it) and the others still go. Nothing is landed or pushed, and no host branch is
+touched.
 `
 	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume [--base BRANCH]] NAME REPO PROMPT
 

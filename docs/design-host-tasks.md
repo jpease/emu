@@ -281,9 +281,10 @@ session text. The states:
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
   as after a committed `emu land --apply` (#270), or the branch's commits are there as other commits with the same
-  patch ids: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one commit there
-  closes the branch's issue (or names the branch) and changes every file the branch changes: a squash of a version
-  rebased and resolved on the host (#98, D-440);
+  patch ids: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one commit there,
+  not reverted since, has a line starting with a closing keyword for the branch's issue (or is a merge of the branch
+  by name) and changes every file the branch changes: a squash of a version rebased and resolved on the host (#98,
+  D-440);
 - pushed: the branch's upstream holds the tip in the same way.
 
 A tip that moves drops back to imported. `allowed_actions` lists the next valid step for the state, never an
@@ -350,9 +351,11 @@ commits the host no longer has. Two parts answer it:
 Retiring finished tasks (#98, D-440 to D-442). An orchestrator that rebases a branch on the host and resolves a shared
 file there (a decisions log's topic lines, a doc) lands a squash whose change differs from the branch's, so no patch
 id matches and the task kept reporting conflicts. The landed check's fourth rule takes a commit of the checked-out
-branch that closes an issue the branch's commits close, or names the branch, and changes every file the branch
-changes. `emu task forget` removes finished tasks as `emu rm` removes a task workspace (idle, nothing unimported), and
-their imported refs too once every branch of their work is landed; `--landed` takes every such task. `emu task ls`
+branch, not reverted since, whose message has a line starting with a closing keyword for an issue the branch's commits
+close the same way, or whose subject is a merge of the branch, and that changes every file the branch changes. `emu
+task forget` removes finished tasks as `emu rm` removes a task workspace (idle, nothing unimported), and their
+imported refs too once every branch of their work is landed, checked again under the tasks' locks and deleted before
+the workspace; `--landed` takes every such task. `emu task ls`
 leaves out, after 14 days, a finished task whose work conflicts with the checked-out branch or cannot be checked, and
 names it; `--all` lists it.
 

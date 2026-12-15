@@ -4669,7 +4669,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   repo's `.git` (emu keeps its own state under `$EMU_STATE`); dropping the content check (a squash or cherry-pick would then
   show as not landed, #270).
 - **Amended (#98):** a fourth rule, the closing reference (D-440); an answer is keyed by the branch's name for that
-  rule too, and the version is 4.
+  rule too, and the version is 5 (4 was that rule before its keyword was anchored, its name form narrowed to merge
+  subjects and reverts checked).
 
 ### `emu reap` acts only on its own instance's objects, by an `emu.instance` label (#292) {#D-159}
 
@@ -7482,17 +7483,34 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **The commits looked at.** Those the checked-out tip reaches and the branch tip does not (`tip ^branch`), so the
     commits since their merge base; a merge commit is compared with its first parent.
   - **The closing reference.** An issue number the branch's own commits (those the checked-out tip does not reach)
-    close with a GitHub closing keyword (`close`, `fix`, `resolve` and their forms, as `emu land` lists them), and a
-    commit there that closes the same number. A bare mention (`(#98)`, a pull request's number) is not one, and
-    neither is a reference to another repository's issue.
-  - **The branch name.** The imported branch's name, whole: not inside a longer name, with a `/` allowed before it
-    (`Merge pull request #12 from owner/NAME`). Never the checked-out branch's name or its upstream's: a session that
-    committed on the base it was seeded from brings back a branch of that name, and `Merge branch 'main' of ...`
-    names it for another reason.
+    close by a closing line, and a commit there that closes the same number by one. A closing line starts a line of
+    the message (subject, body line or trailer), after at most `* ` or `- ` as a GitHub squash body lists the
+    branch's commits: `^(close[sd]?|fix(e[sd])?|resolve[sd]?)[: ]+(OWNER/REPO)?#N\b`, case-insensitive
+    (`importer.closingLine`). A keyword inside a sentence (`This does not close #98`), on a quoted (`> `) or indented
+    line, a bare mention (`(#98)`, a pull request's number) and a reference to another repository's issue are not
+    one. The keywords are `emu land`'s (`closingWords`); its list of the issues a landing closes keeps matching them
+    anywhere, as GitHub does, since that list is a warning and must not miss one.
+  - **The branch name.** Only a merge commit's subject in the forms git and GitHub write: exactly `Merge branch
+    'NAME'`, optionally followed by ` into OTHER`, or `Merge pull request #N from OWNER/NAME`. The name in free text
+    is not one: a short branch name (`docs`, `fix`, `wip`, `dev`) appears in ordinary subjects such as `docs: update
+    README`. Never the checked-out branch's name or its upstream's: a session that committed on the base it was seeded
+    from brings back a branch of that name, and `Merge branch 'main' into feat/x` names it for another reason.
   - **The files.** The paths the branch changes since the merge base, renames off; the commit must change each of
     them, whatever else it changes.
+  - **Not reverted.** A later commit of the checked-out branch whose message has `This reverts commit <id>` for the
+    matching commit (an abbreviated id too), or whose change to that commit's paths has the patch id of its change
+    reversed, takes it back: it does not count. A revert reverted again still counts as reverted, and a revert git
+    cannot check counts too; both leave the branch not landed, the safe side for `emu task forget --landed`.
   - **Cache.** The landed cache keys an answer by the branch tip, the checked tip and the name the rule matched by;
-    its version goes to 4.
+    its version goes to 5 (4 had the unanchored keyword, the name anywhere and no revert check).
+  - **What the rule trusts, and what it does not.** The landed state decides what `emu task forget --landed` deletes
+    (D-441), so a false `landed` loses the refs of work that did not land. The rule trusts the issue numbers in the
+    branch's own commits, which the session wrote, and the host's commit messages. It checks that the host commit
+    says so on a line of its own (the anchored keyword), that it changes every path the branch changes, and that no
+    later commit reverts it. It does not check the hunks: a session that writes another task's issue number into its
+    trailer, or a host commit that closes the same issue and touches the same files with a different change, makes
+    the branch read as landed though its own change is not there. `emu task status NAME` shows each branch's state
+    before a forget; a named forget of a task whose branch reads as landed has the same risk.
 - **Reason:** dogfooding #38 after #71, about 20 finished tasks read as conflicting with `main` though all were
   squash-merged: the orchestrator rebased each branch on the host and resolved `DECISIONS.md` (topic lines, entry
   order) or small conflicts there, so the landed squash differed from the branch by those hunks and no patch id
@@ -7500,13 +7518,20 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   landing leaves.
 - **Consequence:**
   - A commit that closes the same issue and touches the same files lands the branch, whatever its hunks: a host fix
-    of the same issue makes the task's branch read as landed, and `emu land` refuses it as already in the branch.
+    of the same issue makes the task's branch read as landed, `emu land` refuses it as already in the branch, and
+    `emu task forget` deletes its refs (see what the rule trusts, above).
+  - A squash whose message closes the issue only inside a sentence, or a merge with a reworded subject, is not
+    matched, and the branch stays in the checks until the owner forgets the task by name, with its refs kept.
   - A squash that drops one of the branch's files is not matched, and the branch stays in the checks.
   - Each unlanded branch costs, once per pair of tips, a `git log` of its own commits and a `git log --grep` over
-    the checked-out branch's new commits, besides a diff for each commit that matches.
+    the checked-out branch's new commits, besides, for each commit that matches, a diff, a `git log` of the commits
+    after it and their patch ids over its paths.
 - **Rejected:** per-file patch ids of every file but those the host changed too (a resolution in a file the host
   also changed would leave that file unchecked, and the issue's cases have the message to go by); a host branch of the
-  same name merged into the checked-out branch (a GitHub squash leaves no such branch behind).
+  same name merged into the checked-out branch (a GitHub squash leaves no such branch behind); the branch name or a
+  closing keyword anywhere in a message, as first built (an ordinary `docs: ...` commit landed a branch `docs`, and
+  `This does not close #98` landed #98's branch, each deleting refs under `forget --landed`); checking the hunks
+  of the matching commit (the host's resolution is exactly what differs, the case this rule exists for).
 
 ### `emu task forget` retires finished tasks, and their imported refs once their work landed (#98) {#D-441}
 
@@ -7519,15 +7544,29 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     workspace (`workspace.PlanTasksRemoval`, sharing `PlanTaskRemoval`'s proofs: idle, not in use, no work `emu
     import` has not brought back, under the repo's tasks lock), which frees the name. When every branch of its work
     (not at a seed, D-220, and not superseded, D-301) is `landed` or `pushed`, its refs under
-    `refs/agent/<task workspace>/` go too, in one `git update-ref --stdin` transaction that deletes each only while it
-    names the commit the check read, with the reviewed, published and verify records of them.
+    `refs/agent/<task workspace>/` go too, with the reviewed, published and verify records of them
+    (`importer.DropImported`): a ref already gone counts as deleted; a ref that names another commit than the check
+    read refuses the drop, and none of the task's refs is deleted; the others go in one `git update-ref --stdin`
+    transaction that deletes each only while it names the commit read.
+  - **Checked under the locks.** A first check picks the tasks to plan. The plan holds the repo's tasks lock and each
+    planned workspace's lock (an import of a task takes its workspace lock, so none writes its refs meanwhile); the
+    check runs again there on the records and refs as they are then, and only that answer counts. A task that no
+    longer qualifies leaves the plan (`TaskRemoval.Retain`): `--landed` lists it as kept; a named forget refuses.
+    Commits on the checked-out branch are the owner's and take no lock: one that moves `HEAD` after the second check
+    is not seen.
+  - **Order, and partial failure.** Each planned task goes in turn, the locks held (`TaskRemoval.RemoveEach`): its
+    refs first, then its workspace and record. A failure stops that task alone, the others still go, and the command
+    exits 1 naming it. Refs that cannot be deleted keep the whole task, so no ref is left without a task. A workspace
+    the backend cannot remove keeps its workspace and record with its refs already deleted (its work is landed); a
+    named `emu task forget NAME` finishes it, while `--landed` keeps it as having no landed branch.
   - **A task with work not landed.** Named, it is forgotten with its refs kept, as `emu rm` keeps them: the refs are
     the host's copy of that work, and a task reworked by another one (#98's second case) has no other way to leave the
     listing. `--landed` keeps it.
-  - **Refusals.** Named tasks go together or not at all: a name the repo lacks, or a task queued, running, waiting for
-    an answer, in use or holding unimported work, refuses the command, naming each with its `try:`. `--landed` takes
-    each task with at least one landed (or pushed) branch and no other branch of work, and lists every other task as
-    kept with the reason.
+  - **Refusals.** Named tasks go together or not at all as far as the checks go: a name the repo lacks, or a task
+    queued, running, waiting for an answer, in use or holding unimported work at either check, refuses the command
+    before anything is removed, naming each with its `try:`. A failure while removing (above) is not a refusal.
+    `--landed` takes each task with at least one landed (or pushed) branch and no other branch of work, and lists
+    every other task as kept with the reason.
   - **Record.** Each forgotten task writes a `forget` action line to the session record (`dropped` when its refs
     went); `emu log` shows `refs deleted`.
   - **Surfaces.** The terminal only: no tool of the control surface runs it, so a host agent without a shell cannot
@@ -7536,7 +7575,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   of its workspace, one task at a time, and `emu rm` keeps the refs, so the task's branches stayed as orphans.
 - **Consequence:**
   - A forgotten task's landed work is reachable only from the branch it landed on; its refs and verify results are
-    gone.
+    gone. A branch the landed check calls landed wrongly (D-440, what the rule trusts) loses its refs this way.
   - A waiting task is refused: `emu task cancel` ends it first.
   - The conflict check's caches are the repo's and are not touched; the pairs of a forgotten task drop out at the next
     full check.

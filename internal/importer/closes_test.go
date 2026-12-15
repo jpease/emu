@@ -3,7 +3,11 @@ package importer
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	repopkg "github.com/jpease/emu/internal/repo"
 )
 
 // commitMsg writes files in the work tree of r and commits them with msg, returning the commit.
@@ -81,6 +85,31 @@ func TestLandedByClosingReference(t *testing.T) {
 		{name: "a longer branch name", form: "feat/98-forget", land: func(t *testing.T, r string) {
 			commitMsg(t, r, resolved, "Merge branch 'feat/98-forget-v2'")
 		}},
+		{name: "ordinary commit naming the branch", form: "feat/98-forget", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat/98-forget: rewrite it by hand")
+		}},
+		{name: "squash saying it does not close the issue", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget, a first part\n\nThis does not close #98")
+		}},
+		{name: "squash quoting the branch's trailer", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget, a first part\n\nThe branch said:\n> Closes #98")
+		}},
+		{name: "squash listing the branch's commits", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\n* feat: forget\n* Fixes #98")
+		}, want: true},
+		{name: "squash reverted by git revert", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			gitT(t, r, "revert", "--no-edit", "HEAD")
+		}},
+		{name: "squash undone by a later commit", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			commitMsg(t, r, map[string]string{"c.txt": "c\n"}, "chore: unrelated")
+			commitMsg(t, r, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "DECISIONS.md": lines(map[int]string{2: "host entry"})}, "back out the forget work")
+		}},
+		{name: "squash with a later unrelated change to its files", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			commitMsg(t, r, map[string]string{"a.txt": "a3\n"}, "fix: a")
+		}, want: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -103,7 +132,9 @@ func TestBranchStatesClosingReference(t *testing.T) {
 	gitT(t, r, "update-ref", "refs/agent/s/feat/98-forget", feat)
 	gitT(t, r, "update-ref", "refs/agent/s/main", feat)
 	commitMsg(t, r, map[string]string{"a.txt": "a2\n", "b.txt": "b2\n", "DECISIONS.md": lines(map[int]string{2: "host entry", 8: "resolved"})},
-		"Squash of feat/98-forget into main")
+		"Merge branch 'feat/98-forget' into main")
+	commitMsg(t, r, map[string]string{"a.txt": "a3\n", "b.txt": "b3\n", "DECISIONS.md": lines(map[int]string{2: "host entry", 8: "resolved again"})},
+		"Merge branch 'main'")
 	heads, err := importedHeads(r, "refs/agent/s")
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +146,8 @@ func TestBranchStatesClosingReference(t *testing.T) {
 	if got["feat/98-forget"] != StateLanded {
 		t.Errorf("feat/98-forget is %s, want landed: the squash names it", got["feat/98-forget"])
 	}
-	// main is the checked-out branch's name: the message names it, but not as the task's work. The branch still closes
-	// #98, which the message does not close.
+	// main is the checked-out branch's name: the second commit's subject is a merge of it, but not of the task's work.
+	// The branch still closes #98, which neither message closes.
 	if got["main"] != StateImported {
 		t.Errorf("main is %s, want imported: the name form never matches the checked-out branch's name", got["main"])
 	}
@@ -128,17 +159,85 @@ func TestNamesBranch(t *testing.T) {
 		want      bool
 	}{
 		{"Merge branch 'feat/x'", "feat/x", true},
+		{"Merge branch 'feat/x' into main\n\nbody", "feat/x", true},
 		{"Merge pull request #3 from owner/feat/x", "feat/x", true},
-		{"landed feat/x.", "feat/x", true},
-		{"feat/x\n\nbody", "feat/x", true},
+		{"Merge pull request #3 from owner/feat/x\n\nfeat: x", "feat/x", true},
+		{"docs: update README", "docs", false},
+		{"fix: wip on dev", "fix", false},
+		{"wip", "wip", false},
+		{"landed feat/x.", "feat/x", false},
+		{"feat/x\n\nbody", "feat/x", false},
+		{"chore: tidy\n\nMerge branch 'feat/x'", "feat/x", false},
+		{"Merge branch 'feat/x' of a remote", "feat/x", false},
+		{"Merge branch 'feat/x' into ", "feat/x", false},
 		{"Merge branch 'feat/x-2'", "feat/x", false},
 		{"Merge branch 'feat/x.2'", "feat/x", false},
 		{"Merge branch 'prefeat/x'", "feat/x", false},
+		{"Merge pull request #3 from owner/feat/x-2", "feat/x", false},
+		{"Merge pull request #3 from feat/x", "feat/x", false},
+		{"Merge pull request #x from owner/feat/x", "feat/x", false},
+		{"Merge remote-tracking branch 'origin/feat/x'", "feat/x", false},
 		{"anything", "", false},
 	}
 	for _, c := range cases {
 		if got := namesBranch(c.msg, c.name); got != c.want {
 			t.Errorf("namesBranch(%q, %q) = %v, want %v", c.msg, c.name, got, c.want)
 		}
+	}
+}
+
+func TestClosedNumbers(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want []string
+	}{
+		{"feat: x\n\nCloses #98", []string{"98"}},
+		{"Fix #98: the crash", []string{"98"}},
+		{"feat: x\n\nfixes: #98\nResolved #99\ncloses #98", []string{"98", "99"}},
+		{"feat: x (#120)\n\n* feat: x\n* Closes #98\n- resolves #97", []string{"98", "97"}},
+		{"feat: x\n\nThis does not close #98", nil},
+		{"feat: x (closes #98)", nil},
+		{"feat: x\n\n> Closes #98", nil},
+		{"feat: x\n\n  Closes #98", nil},
+		{"feat: x\n\nCloses other/repo#98", nil},
+		{"feat: x\n\nCloses #98a", nil},
+		{"feat: x\n\nClosest #98", nil},
+		{"feat: x, see #98", nil},
+	}
+	for _, c := range cases {
+		if got := closedNumbers(c.msg); !slices.Equal(got, c.want) {
+			t.Errorf("closedNumbers(%q) = %q, want %q", c.msg, got, c.want)
+		}
+	}
+}
+
+// emu land's list of the issues a landing closes still takes a keyword anywhere in a message, as GitHub does: it warns,
+// and the landed check's anchored rule must not narrow it.
+func TestClosingRefsTakesAKeywordAnywhere(t *testing.T) {
+	got := closingRefs("aaaaaaaaaaaaaaaa\x00feat: x\n\nThis does not close #98\n> Fixes other/repo#3\x00")
+	want := []string{"#98  (close, commit aaaaaaaaaaaa)", "other/repo#3  (Fixes, commit aaaaaaaaaaaa)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("closingRefs = %q, want %q", got, want)
+	}
+}
+
+// DropImported deletes the refs it was given that still name the commit read, takes one already deleted as done, and
+// deletes none when one moved.
+func TestDropImported(t *testing.T) {
+	r, feat := closesRepo(t)
+	main := gitT(t, r, "rev-parse", "HEAD")
+	bs := []BranchStatus{{Ref: "a", Commit: feat}, {Ref: "b", Commit: feat}}
+	refs := func() string { return gitT(t, r, "for-each-ref", "--format=%(refname) %(objectname)", "refs/agent/s") }
+
+	gitT(t, r, "update-ref", "refs/agent/s/a", feat)
+	if err := DropImported(r, repopkg.Slug{S: "s"}, bs); err != nil || refs() != "" {
+		t.Errorf("DropImported with b already gone = %v, refs left %q; want a deleted and no error", err, refs())
+	}
+
+	gitT(t, r, "update-ref", "refs/agent/s/a", feat)
+	gitT(t, r, "update-ref", "refs/agent/s/b", main)
+	want := refs()
+	if err := DropImported(r, repopkg.Slug{S: "s"}, bs); err == nil || !strings.Contains(err.Error(), "refs/agent/s/b moved") || refs() != want {
+		t.Errorf("DropImported with b moved = %v, refs left %q; want a refusal and both refs kept", err, refs())
 	}
 }

@@ -621,14 +621,27 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
     (`try: emu import --task NAME REPO`).
   - When every branch of its work (not at a seed, not superseded) is `landed` or `pushed`, its imported refs under
-    `refs/agent/<task workspace>/` go too, each only while it still names the commit the check read, with the
-    reviewed, published and verify records of them: `forgot task NAME (workspace SLUG): its workspace, record and
-    imported refs (N branches)`. Otherwise they stay, as `emu rm` leaves them: `...; its imported refs under
-    refs/agent/SLUG/ stay, as N branches of its work are not landed`.
+    `refs/agent/<task workspace>/` go too, with the reviewed, published and verify records of them: `forgot task NAME
+    (workspace SLUG): its workspace, record and imported refs (N branches)`. A ref is deleted only while it still names
+    the commit the check read; one already gone counts as deleted, and one that moved keeps all of the task's refs.
+    Otherwise they stay, as `emu rm` leaves them: `...; its imported refs under refs/agent/SLUG/ stay, as N branches
+    of its work are not landed`.
+  - `--landed` trusts the landed check, so a branch the check calls `landed` wrongly loses its refs with the task;
+    see the branch `state` `landed` under [Listing workspaces](#listing-workspaces) for what the closing-reference
+    form takes as a landing, and `emu task status NAME` to see each branch's state first.
+  - The check runs twice: once to choose the tasks, and again once emu holds the repo's tasks lock and each chosen
+    task's workspace lock, which keeps imports and sessions off them. Only the second answer counts: a task whose
+    refs moved to work not landed in between is kept (`--landed`) or keeps its refs (named).
   - Named tasks (`NAME`, or `--names` as for `emu task ls`, repeatable) go together or not at all: a name the repo
-    lacks, or one task in the way, refuses the command, naming each, and nothing is forgotten.
+    lacks, or one task in the way at either check, refuses the command, naming each, and nothing is forgotten.
   - `--landed` takes every task of the repo with at least one `landed` or `pushed` branch and no other branch of
     work, and prints `kept task NAME: <reason>` for each other task.
+  - Once checked, the tasks go one at a time, each its refs first, then its workspace and record. A failure stops
+    that task alone; the others still go, and the command exits 1 naming it. Refs that cannot be deleted keep the
+    whole task (`cannot forget task NAME (workspace SLUG): ...; nothing of it was removed`). A workspace the backend
+    cannot remove keeps the workspace and record, its refs of landed work already deleted (`cannot remove task NAME
+    ...; its imported refs were deleted, ...`); `emu task forget NAME` finishes it (`--landed` keeps it, as it has
+    no branch left).
   - Each forgotten task writes a `forget` line to the session record; `emu log` adds `refs deleted` when its refs
     went. No tool of the control surface runs it.
 - **send:** `emu task send NAME --text TEXT [--base BRANCH] [repo]` answers a `waiting` task, follows up an
@@ -716,6 +729,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     The top-level `notes` holds the check's notes that concern every task (a detached HEAD, another task's
     unreadable branches); an entry's `notes` holds those about its own branches.
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
+    It still leaves out the tasks the conflict check cannot place (below) unless `--all` is given too.
   - `--names NAMES` keeps the tasks named, separated by commas or spaces; it may be given more than once. A name the
     repo lacks refuses the command (exit 1) before it prints anything.
   - `--wait DUR` waits first; see **Waiting on tasks from a shell** below.
@@ -1575,11 +1589,22 @@ emu computes each branch's state on the host from refs and its own records, neve
     as after a cherry-pick or after you commit an `emu land --apply`, or the branch holds its commits as other commits
     with the same patch ids: each of the branch's own commits rebased or cherry-picked there, or one commit there that
     squashes them, though later commits changed the same lines again (#71, D-301; see **Superseded branches** for the
-    patch ids). Or one commit there since their merge base closes an issue the branch's own commits close (`Closes
-    #N`, or another GitHub closing keyword; a bare `#N` does not count) or names the branch whole, and changes every
-    file the branch changes, whatever else it changes: a squash of a version you rebased and resolved a conflict in
-    (#98, D-440). A merge commit is compared with its first parent. The name never counts when it is the checked-out
-    branch's or its upstream's.
+    patch ids). Or one commit there since their merge base carries a closing line for an issue the branch's own
+    commits close by such a line, or is a merge of the branch, and changes every file the branch changes, whatever
+    else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a conflict
+    in (#98, D-440).
+    - A closing line starts a line of the message (the subject, a body line or a trailer), after at most `* ` or `- `
+      as a GitHub squash lists the branch's commits: a GitHub closing keyword (`Closes`, `Fixes`, `Resolves` and their
+      forms), `:` or spaces, then `#N`. A keyword inside a sentence (`This does not close #98`), on a quoted (`> `) or
+      indented line, a bare `#N` and another repository's `OWNER/NAME#N` do not count.
+    - A merge of the branch is a subject that reads exactly `Merge branch 'NAME'`, optionally followed by
+      ` into OTHER`, or `Merge pull request #N from OWNER/NAME`. The name anywhere else does not count, and never when
+      it is the checked-out branch's or its upstream's. A merge commit is compared with its first parent.
+    - Reverted: a later commit's message has `This reverts commit <id>` for it, as `git revert` writes, or its change
+      to those files undoes it exactly. A revert reverted again still counts as reverted.
+    - The issue numbers come from the branch's own commits, which the session wrote: a session that writes another
+      task's issue (or a host commit that closes the same issue and touches the same files) makes the branch read as
+      `landed` though its own change is not there. Check `emu task status NAME` before `emu task forget --landed`.
   - `pushed`: that branch's upstream holds the tip the same way. A branch with no upstream configured is never
     `pushed`.
   - `unimported`: the branch has no imported ref. The work still sits in the workspace (`unimported` above), and

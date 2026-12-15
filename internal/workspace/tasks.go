@@ -707,13 +707,38 @@ func (p *TaskRemoval) Release() {
 	p.tl.release()
 }
 
+// Retain leaves in the plan only the tasks keep reports true of, releasing the workspace locks of the others; the
+// repo's tasks lock stays held.
+func (p *TaskRemoval) Retain(keep func(Task) bool) {
+	n := 0
+	for i, t := range p.tasks {
+		if !keep(t) {
+			p.locks[i].Release()
+			continue
+		}
+		p.tasks[n], p.locks[n], p.idles[n] = t, p.locks[i], p.idles[i]
+		n++
+	}
+	p.tasks, p.locks, p.idles = p.tasks[:n], p.locks[:n], p.idles[:n]
+}
+
 // Remove destroys each planned task's workspaces and drops its records, its quarantine mark with them, and releases
 // the locks. A task whose workspaces could not be destroyed keeps its records; the others are removed.
-func (p *TaskRemoval) Remove() []TaskCleanup {
+func (p *TaskRemoval) Remove() []TaskCleanup { return p.RemoveEach(nil) }
+
+// RemoveEach is Remove with before run for each task first, its locks and the repo's tasks lock still held: a task
+// before fails for keeps its workspace and records, with that error in its TaskCleanup.
+func (p *TaskRemoval) RemoveEach(before func(Task) error) []TaskCleanup {
 	defer p.Release()
 	out := make([]TaskCleanup, len(p.tasks))
 	for i, t := range p.tasks {
 		out[i] = TaskCleanup{Task: t}
+		if before != nil {
+			if err := before(t); err != nil {
+				out[i].Err = err
+				continue
+			}
+		}
 		if err := p.b.Destroy(p.idles[i]); err != nil {
 			out[i].Err = err
 			continue
