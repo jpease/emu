@@ -1300,6 +1300,12 @@ A watcher still listed after its session's container is gone is a bug; check `em
 
 - It stops overdue containers that have no watcher left.
 - It removes any orphan key forwarder: an `emu.session` container whose session container is gone or has ended.
+- It removes the networks sessions and verify runs left, as `emu run` also does when it starts:
+  - a network carrying a deadline (`<session>-net`, `-keysnet`, `-mcpnet`, a verify run's) once it is a minute past
+    it and holds nothing but the proxy, the Go module proxy and the session's own sidecars;
+  - before the deadline, a `<session>-keysnet` or `<session>-mcpnet` whose `<session>-net` is gone and that holds no
+    container but the proxy and the Go module proxy. `emu run` removes those two before `<session>-net`, so its
+    session is over; one is left when its removal failed, and it would hold a /28 of its pool until the deadline.
 - It removes a verify run's sibling stage (`$EMU_STATE/siblings/emu-verify-…`) whose container is gone, as a killed
   `emu verify` leaves. A stage under ten minutes old, or whose container exists, is kept.
 - On the macOS VM route it deletes a stray scratch bundle in `vm_dir` (`verify-PID.bundle`, `provision-PID.bundle`,

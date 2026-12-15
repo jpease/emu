@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-495
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -50,7 +50,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
-- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422
+- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
 ## Platform routing
 
@@ -7621,3 +7621,28 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   listing; after two weeks a conflicting finished task is either landed in another form or stale.
 - **Consequence:** a task with a real conflict waiting for the owner for more than 14 days drops out of the default
   listing; the last line names it.
+
+### The network sweep removes a key forwarder or MCP network whose session network is gone (#128) {#D-495}
+
+- **Decision (implementer):**
+  - **Sweep.** `emu reap` and `emu run`'s start sweep (`sweepSessionNetworks`) remove, besides an abandoned network
+    (D-085), an orphaned one: a `<session>-keysnet` or `<session>-mcpnet` whose `<session>-net` is not in the listing
+    (an unreadable listing line counts as present) and that holds no container but the proxy and the Go module
+    proxy, whatever its deadline says. `emu reload`'s rejoin skips it as it skips an abandoned one.
+  - **Test.** `TestMCPGatewayDockerSession` detaches its fake MCP server from the session's MCP network before the
+    session ends, fails when that network outlives `emu run`, and its cleanup removes the session's networks after a
+    killed run.
+- **Reason:** the test attached its fake server to the session's `-mcpnet` and detached it only in its cleanup, after
+  `emu run` had ended. `emu run`'s removal of the network was refused while the server was on it, and that error is
+  not reported, so every run of the test left an empty `-mcpnet` holding a /28 of the MCP pool. The test's
+  `EMU_STATE` is a temporary directory, so no `emu reap` ever runs as its instance (D-159), and the default
+  instance's reap does not list a named instance's networks (D-187): nothing removed them. In the product, `emu run`
+  and its watcher create both sidecar networks after `<session>-net` and remove them before it, so one without its
+  session network belongs to a session that is over; before this, it held its /28 until its deadline plus a minute.
+- **Consequence:** a sidecar network left by a failed removal goes at the next reap tick or `emu run` start, not at
+  its deadline. One that still holds any other container (the session's gateway or forwarder, or a container the
+  owner attached) is left to the deadline rule; `reapSidecars` removes a gateway or forwarder whose session is gone.
+- **Rejected:**
+  - Making the session teardown disconnect every container on its MCP network before removing it: only a test ever
+    attaches one, and the teardown would then pull a network from under a container emu does not own.
+  - A sweep of the tests' instance at the end of `TestMain`: it would hide a leak the test should report.

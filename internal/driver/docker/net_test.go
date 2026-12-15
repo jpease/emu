@@ -82,6 +82,54 @@ func TestAbandoned(t *testing.T) {
 	}
 }
 
+// A key forwarder or MCP gateway network whose session network is gone and which holds no container but the shared
+// ones is orphaned before its deadline: emu run removes it before the session network, so the session is over (#128).
+// One whose session network is listed, even unreadably, or that still holds any other container is not.
+func TestOrphaned(t *testing.T) {
+	live := Deadline(1700000200)
+	ns := []sessionNetwork{
+		{Name: "a-mcpnet", Deadline: live},
+		{Name: "b-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer(), proxy.GoProxyContainer()}},
+		{Name: "c-keysnet", Deadline: live, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "d-net", Deadline: live, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "d-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer()}}, // its session is live
+		{Name: "d-keysnet", Deadline: live},
+		{Name: "e-mcpnet", Deadline: live}, // e-net is listed, unreadably
+		{Name: "f-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer(), "emu-mcptest-server"}},
+		{Name: "g-mcpnet", Deadline: live, Attached: []string{"g-mcp"}}, // reapSidecars removes the gateway first
+		{Name: "h-net", Deadline: live},                                 // a session network is never orphaned
+		{Name: "emu-verify-v-vnet", Deadline: live},
+	}
+	var got []string
+	for _, n := range orphaned(ns, []string{"e-net"}) {
+		got = append(got, n.Name)
+	}
+	if want := []string{"a-mcpnet", "b-mcpnet", "c-keysnet"}; !slices.Equal(got, want) {
+		t.Errorf("orphaned = %v, want %v", got, want)
+	}
+}
+
+// The sweep removes the abandoned networks and the orphaned ones, each once, in the order of the listing.
+func TestSwept(t *testing.T) {
+	now := time.Unix(1700000100, 0)
+	old, live := Deadline(1700000000), Deadline(1700000200)
+	ns := []sessionNetwork{
+		{Name: "k-net", Deadline: old},
+		{Name: "k-mcpnet", Deadline: old},                                              // abandoned
+		{Name: "x-keysnet", Deadline: old},                                             // abandoned and orphaned
+		{Name: "o-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer()}}, // orphaned
+		{Name: "r-net", Deadline: live, Attached: []string{"r"}},
+		{Name: "r-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer(), "r-mcp"}},
+	}
+	var got []string
+	for _, n := range swept(ns, nil, now) {
+		got = append(got, n.Name)
+	}
+	if want := []string{"k-net", "k-mcpnet", "x-keysnet", "o-mcpnet"}; !slices.Equal(got, want) {
+		t.Errorf("swept = %v, want %v", got, want)
+	}
+}
+
 // A network left by a killed emu run is no live session once it is abandoned: the sweep would remove it, so it must
 // not block the proxy's recreate either. A key forwarder network is never counted on top of its session's.
 func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
