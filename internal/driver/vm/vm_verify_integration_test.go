@@ -79,7 +79,7 @@ func TestVMVerifySwiftPackage(t *testing.T) {
 	out.Reset()
 	err := importer.VerifyManualTo(&out, false, root.String(), slug, nil, nil, "", v)
 	var exit sys.ExitError
-	if !errors.As(err, &exit) || exit.Code != 1 || !strings.Contains(out.String(), "VERIFY FAILED") {
+	if !errors.As(err, &exit) || exit.Code != 1 || !strings.Contains(out.String(), "VERIFY (manual run) FAILED") {
 		t.Errorf("a failing package: %v\n%s", err, out.String())
 	}
 
