@@ -6,3 +6,4 @@
 # an artifact whose manifest, assets annotation or disk does not match. A line naming other assets means no published
 # image matches the binary (its image sources changed): the next release publishes one, and its summary prints the
 # line to put here, committed on main. No line yet: no image has been published.
+1c61264c6f520a90 ghcr.io/jpease/emu-linux@sha256:4d36affeac93feebc44ec1db81dc041baf102e1e86165e38d1f3b76c2354608b
