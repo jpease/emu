@@ -7039,6 +7039,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** booting the image in CI or on the owner's host to provision it (needs a VM, slower, and the spike's
   seed then carried a sudo user); apt from the live mirrors (each build would take whatever is newest); publishing
   the raw disk without compression (3 GiB) or with gzip (larger; macOS `tar` reads xz).
+- **Amended (#118):** `just pins` checks `image.env` under the same cooldown as the other pins: the base is behind
+  when a newer dated build directory is dated before the cutoff, a Docker package when its repository's trixie arm64
+  index has a newer version whose `.deb` has a `Last-Modified` before it. It also fails when the pinned sha512 is not
+  the line in Debian's `SHA512SUMS`, the snapshot is older than the base's build date, or the key at the key URL has
+  another fingerprint. `systemd-ssh-generator`, which fails at every boot for want of a vsock device, is masked and
+  `guest.sh check` checks it.
 
 ### A Linux guest has an admin with sudo and an agent without; keys and the host key come from emu's seed (#108) {#D-391}
 

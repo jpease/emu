@@ -244,8 +244,10 @@ check: check-fast fmt-check config vm-test-if-swift
     [ -f .raven/git-hooks/lib/with-verified-cache.sh ] && sh .raven/git-hooks/lib/with-verified-cache.sh check true || true
 
 # Read-only: compare each pinned image digest and tool version with upstream (registry, npm and GitHub queries; builds
-# nothing). A newer release counts only once it is PINS_COOLDOWN_DAYS old (default 7); a newer one still inside that
-# window is noted and does not make a pin "behind". Exits 1 when a pin is behind the newest release past the window.
+# nothing), and the Linux guest image's inputs (image.env) with Debian's and Docker's (curl, gpg when installed). A
+# newer release counts only once it is PINS_COOLDOWN_DAYS old (default 7); a newer one still inside that window is
+# noted and does not make a pin "behind". Exits 1 when a pin is behind the newest release past the window, or an
+# image.env digest, snapshot or key no longer matches what upstream publishes.
 # Bump procedure: docs/reference.md, "Updating pins".
 pins:
     #!/usr/bin/env bash
@@ -294,6 +296,60 @@ pins:
     report semgrep "$(sed -n 's/^semgrep==\([0-9.]*\) .*/\1/p' image/semgrep-requirements.txt)" \
       "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r --arg c "$cutoff" '[.releases | to_entries[] | select((.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.value | length) > 0 and .value[0].upload_time_iso_8601 < $c)] | map(.key) | sort_by(split(".") | map(tonumber)) | last')" \
       "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r .info.version)"
+    # The Linux guest image's inputs (vm/host/guest/linux/image.env, DECISIONS D-390).
+    . vm/host/guest/linux/image.env
+    # The Debian base: one directory per dated build, YYYYMMDD-N, which counts once its date is before the cutoff's.
+    build="${DEBIAN_URL%/*}"; build="${build##*/}"
+    builds="$(curl -fsSL "${DEBIAN_URL%/*/*}/" | sed -nE 's|.*href="([0-9]{8}-[0-9]+)/".*|\1|p' | sort -uV)"
+    [ -n "$builds" ] || { echo "no dated build listed at ${DEBIAN_URL%/*/*}/" >&2; exit 1; }
+    report "linux image: debian base" "$build" \
+      "$(printf '%s\n' "$builds" | awk -v c="${cutoff%%T*}" 'substr($0, 1, 4) "-" substr($0, 5, 2) "-" substr($0, 7, 2) < c' | tail -n 1)" \
+      "$(printf '%s\n' "$builds" | tail -n 1)"
+    # Debian publishes only the tarball's sha512; build.sh checks its sha256 and disk.raw's.
+    sha512="$({ curl -fsSL "${DEBIAN_URL%/*}/SHA512SUMS" || true; } | awk -v f="${DEBIAN_URL##*/}" '$2 == f { print $1 }')"
+    if [ "$sha512" = "$DEBIAN_SHA512" ]; then state="as in Debian's SHA512SUMS"
+    else state="wrong: Debian's SHA512SUMS has ${sha512:-no line for ${DEBIAN_URL##*/}}"; rc=1; fi
+    printf '%-52s %s\n' "linux image: debian base sha512" "$state"
+    # The snapshot the added packages come from is taken on or after the base's build date.
+    if [[ "${DEBIAN_SNAPSHOT%%T*}" < "${build%%-*}" ]]; then state="behind: older than the base build $build"; rc=1; else state=current; fi
+    printf '%-52s %s %s\n' "linux image: debian snapshot" "$DEBIAN_SNAPSHOT" "$state"
+    # Docker's repository key, as build.sh checks it: exactly one primary key, the pinned one.
+    if command -v gpg >/dev/null 2>&1; then
+      gnupg="$(mktemp -d)"
+      fprs="$(curl -fsSL "$DOCKER_KEY_URL" | GNUPGHOME="$gnupg" gpg --batch --quiet --show-keys --with-colons | awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }')"
+      rm -rf "$gnupg"
+      if [ "$fprs" = "$DOCKER_KEY_FPR" ]; then state=current; else state="changed: $DOCKER_KEY_URL holds $(printf '%s' "$fprs" | tr '\n' ' ')"; rc=1; fi
+    else
+      state="not checked: gpg is not installed"
+    fi
+    printf '%-52s %s %s\n' "linux image: docker repository key" "$DOCKER_KEY_FPR" "$state"
+    # Docker's packages: the versions in the repository's trixie arm64 index, each dated by its .deb's Last-Modified.
+    docker_index="$(curl -fsSL "$DOCKER_REPO/dists/trixie/stable/binary-arm64/Packages")"
+    # docker_report PACKAGE PIN: report() with the newest version whose .deb was published before the cutoff.
+    docker_report() {
+      local versions v file modified eligible=""
+      versions="$(printf '%s\n' "$docker_index" | awk -v want="$1" 'BEGIN { RS = ""; FS = "\n" } {
+        p = v = f = ""
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^Package: /) p = substr($i, 10); else if ($i ~ /^Version: /) v = substr($i, 10); else if ($i ~ /^Filename: /) f = substr($i, 11)
+        }
+        if (p == want) print v, f
+      }' | sort -V)"
+      [ -n "$versions" ] || { echo "$1 is not in $DOCKER_REPO's trixie arm64 index" >&2; exit 1; }
+      # Newest first, down to the pin.
+      while read -r v file; do
+        [ "$(printf '%s\n%s\n' "$2" "$v" | sort -V | tail -n 1)" != "$2" ] || break
+        modified="$(curl -fsSLI "$DOCKER_REPO/$file" | tr -d '\r' | awk -F': ' 'tolower($1) == "last-modified" { m = $2 } END { print m }')"
+        modified="$(LC_ALL=C jq -rn --arg d "$modified" '$d | strptime("%a, %d %b %Y %H:%M:%S GMT") | strftime("%Y-%m-%dT%H:%M:%SZ")')"
+        if [[ "$modified" < "$cutoff" ]]; then eligible="$v"; break; fi
+      done < <(printf '%s\n' "$versions" | sort -rV)
+      report "linux image: $1" "$2" "$eligible" "$(printf '%s\n' "$versions" | tail -n 1 | cut -d' ' -f1)"
+    }
+    docker_report docker-ce "$DOCKER_CE_VERSION"
+    docker_report docker-ce-cli "$DOCKER_CE_VERSION"
+    docker_report containerd.io "$CONTAINERD_VERSION"
+    docker_report docker-buildx-plugin "$DOCKER_BUILDX_VERSION"
+    docker_report docker-compose-plugin "$DOCKER_COMPOSE_VERSION"
     exit $rc
 
 # Report known advisories in what emu ships, not only in go.mod: the Go module graph and every lockfile under the repo
