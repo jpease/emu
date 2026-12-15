@@ -1,10 +1,10 @@
 # emu
 
+> Enclosing Mechanism for Untrusted agents.
+
 <p align="center">
   <img src="./emu.jpg" alt="emu mascot" width="66%">
 </p>
-
-emu: enclosing mechanism for untrusted agents.
 
 emu lets you run an AI coding agent (Claude Code, Codex, Gemini CLI or omp) without giving it your machine. The agent
 works on a private copy of your repo inside a locked-down container. It can reach the model provider's API and nothing
