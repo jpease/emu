@@ -140,33 +140,15 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	if err != nil {
 		return err
 	}
-	if why := d.notSetUp(vmDir); why != "" {
-		if d.plat.linux {
-			return sys.Refuse("the Linux VM route (linux_route = \"vm\") is not set up: "+why+"\n  or turn it off: linux_route = \"container\" in policy.toml", d.plat.setUp)
-		}
-		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
-	}
-	// The Linux VM route's proxy is a VM the next step boots: an outdated vm-pf or sudoers rule refuses it first.
-	if d.plat.linux {
-		if err := d.pfSetUp(ctx); err != nil {
-			return err
-		}
+	if err := d.beforeProxy(ctx, vmDir); err != nil {
+		return err
 	}
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
 		return err
 	}
-	var problems []string
-	problems = append(problems, vmDirProblems(vmDir, statfsInfo)...)
-	if foreign, err := foreignEntries(vmDir); err == nil && len(foreign) > 0 {
-		problems = append(problems, fmt.Sprintf("vm_dir holds entries owned by another account: %s (remove them or chown them to you)", strings.Join(foreign, ", ")))
-	}
-	problems = append(problems, d.vmTool(ctx, d.exe())...)
-	if !d.plat.linux {
-		hp, err := d.helperDrift(ctx)
-		if err != nil {
-			return err
-		}
-		problems = append(problems, hp...)
+	problems, err := d.sessionHostProblems(ctx, vmDir)
+	if err != nil {
+		return err
 	}
 	g := ""
 	if len(problems) == 0 {
@@ -186,6 +168,38 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		return sys.Refuse("the "+d.plat.name+" VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
 	}
 	return d.checkFree(vmDir, minFree)
+}
+
+// beforeProxy refuses before the proxy starts: a route that is not set up (vm_dir or its golden missing), so a repo
+// that only needs another route does not wait for compose first; and on the Linux VM route, whose proxy is a VM that
+// starting boots, an outdated vm-pf or sudoers rule (pfSetUp).
+func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
+	if why := d.notSetUp(vmDir); why != "" {
+		if d.plat.linux {
+			return sys.Refuse("the Linux VM route (linux_route = \"vm\") is not set up: "+why+"\n  or turn it off: linux_route = \"container\" in policy.toml", d.plat.setUp)
+		}
+		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
+	}
+	if d.plat.linux {
+		return d.pfSetUp(ctx)
+	}
+	return nil
+}
+
+// sessionHostProblems are what keeps a session from starting on the host once the proxy runs: vm_dir's checks,
+// entries of another account in it, emu-vm's install and entitlement, and on the macOS VM route vm-pf's drift (the
+// Linux VM route checked it before its proxy started).
+func (d *Driver) sessionHostProblems(ctx context.Context, vmDir string) ([]string, error) {
+	problems := vmDirProblems(vmDir, statfsInfo)
+	if foreign, err := foreignEntries(vmDir); err == nil && len(foreign) > 0 {
+		problems = append(problems, fmt.Sprintf("vm_dir holds entries owned by another account: %s (remove them or chown them to you)", strings.Join(foreign, ", ")))
+	}
+	problems = append(problems, d.vmTool(ctx, d.exe())...)
+	if d.plat.linux {
+		return problems, nil
+	}
+	hp, err := d.helperDrift(ctx)
+	return append(problems, hp...), err
 }
 
 // setUpFiles are the host-side files a session needs that the golden's making wrote: the agent's key and the host key

@@ -78,16 +78,16 @@ const proxyBundlesDir = "linux-proxy"
 
 // proxyState is what the supervisor publishes in state.json for the sessions and emu vm doctor.
 type proxyState struct {
-	PID   int       `json:"pid"`             // the supervisor's
-	Boot  int       `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
-	Ready bool      `json:"ready"`           // the relay and the services answer
-	Host  string    `json:"host,omitempty"`  // the guest's address, while ready
-	Slot  int       `json:"slot"`            // the proxy VM slot it holds, while ready
-	Error string    `json:"error,omitempty"` // why the last boot failed
-	Ended string    `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
+	PID   int    `json:"pid"`             // the supervisor's
+	Boot  int    `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
+	Ready bool   `json:"ready"`           // the relay and the services answer
+	Host  string `json:"host,omitempty"`  // the guest's address, while ready
+	Slot  int    `json:"slot"`            // the proxy VM slot it holds, while ready
+	Error string `json:"error,omitempty"` // why the last boot failed
+	Ended string `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
 	// Down says emu down stopped it: no running session's watch starts it again, only a new session (D-467).
-	Down bool `json:"down,omitempty"`
-	Since time.Time `json:"since"`           // when the state was written
+	Down  bool      `json:"down,omitempty"`
+	Since time.Time `json:"since"` // when the state was written
 }
 
 // bootKey names the boot st describes among every supervisor's: a sidecar started in another one is gone.
@@ -405,7 +405,7 @@ func (p proxyVM) serve(ctx context.Context, idle time.Duration) error {
 
 // The supervisor's limits on boots that fail or end by themselves.
 const (
-	proxyVMCrashes     = 3                // ready boots that end by themselves within proxyVMCrashWindow before it gives up
+	proxyVMCrashes     = 3 // ready boots that end by themselves within proxyVMCrashWindow before it gives up
 	proxyVMCrashWindow = 30 * time.Minute
 )
 

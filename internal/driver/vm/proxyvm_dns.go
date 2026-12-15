@@ -188,16 +188,15 @@ func hostNameRune(r rune) bool {
 
 // answer is the response to query m, at most dnsMaxUDP bytes, or nil for a message that gets none.
 func (s *dnsServer) answer(m []byte) []byte {
-	limit := dnsMaxUDP
 	q, ok := parseDNS(m)
 	if !ok {
 		return nil
 	}
 	switch {
 	case !q.standard:
-		return dnsReply(q, dnsNotImp, nil, limit)
+		return dnsReply(q, dnsNotImp, nil)
 	case q.qclass != dnsClassIN || (q.qtype != dnsTypeA && q.qtype != dnsTypeAAAA) || !hostName(q.name):
-		return dnsReply(q, dnsRefused, nil, limit)
+		return dnsReply(q, dnsRefused, nil)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -209,19 +208,19 @@ func (s *dnsServer) answer(m []byte) []byte {
 	if err != nil {
 		var de *net.DNSError
 		if !errors.As(err, &de) || !de.IsNotFound {
-			return dnsReply(q, dnsServFail, nil, limit)
+			return dnsReply(q, dnsServFail, nil)
 		}
 		// A name with addresses of the other family only has no data of this type; it is not a missing name.
 		if alt, aerr := s.lookup(ctx, other, q.name); aerr == nil && len(alt) > 0 {
-			return dnsReply(q, dnsNoError, nil, limit)
+			return dnsReply(q, dnsNoError, nil)
 		}
-		return dnsReply(q, dnsNXDomain, nil, limit)
+		return dnsReply(q, dnsNXDomain, nil)
 	}
-	return dnsReply(q, dnsNoError, addrs, limit)
+	return dnsReply(q, dnsNoError, addrs)
 }
 
-// dnsReply is the response to q with rcode and the addresses of q's type among addrs, as many as fit in limit.
-func dnsReply(q dnsQuestion, rcode uint16, addrs []netip.Addr, limit int) []byte {
+// dnsReply is the response to q with rcode and the addresses of q's type among addrs, as many as fit in dnsMaxUDP.
+func dnsReply(q dnsQuestion, rcode uint16, addrs []netip.Addr) []byte {
 	var rrs [][]byte
 	size := 12 + len(q.section)
 	for _, a := range addrs {
@@ -244,7 +243,7 @@ func dnsReply(q dnsQuestion, rcode uint16, addrs []netip.Addr, limit int) []byte
 		binary.BigEndian.PutUint32(rr[6:10], dnsTTL)
 		binary.BigEndian.PutUint16(rr[10:12], uint16(len(data)))
 		rr = append(rr, data...)
-		if size+len(rr) > limit {
+		if size+len(rr) > dnsMaxUDP {
 			break
 		}
 		size += len(rr)
