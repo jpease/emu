@@ -79,10 +79,10 @@ func setSlot(st sessionState, slot int, hosts []Host, verify bool) sessionState 
 type slotHosts struct {
 	dir         string
 	lock        func() (release func(), err error)
-	reconfigure func(context.Context) error
+	reconfigure func(context.Context, map[string]string) error
 }
 
-func slotHostsOf(c *config.Config, reconfigure func(context.Context) error) slotHosts {
+func slotHostsOf(c *config.Config, reconfigure func(context.Context, map[string]string) error) slotHosts {
 	return slotHosts{dir: sessionsDirOf(ProxyDir(c)), lock: func() (func(), error) { return c.LockFile(sessionsLock) },
 		reconfigure: reconfigure}
 }
@@ -180,7 +180,7 @@ func (h slotHosts) reap(ctx context.Context, held func(slot int) (bool, error)) 
 // tunnel opens; a failure must refuse the session, since the proxy may still hold the earlier holder's hosts on the
 // slot. With hosts, the lease is written first, then the slot's entry, under the sessions lock. Without, it is
 // EndSlotHosts: a slot without a lease costs no lock and no docker call. reconfigure applies a change (Reconfigure).
-func StartSlotHosts(ctx context.Context, c *config.Config, lease SlotLease, hosts []Host, reconfigure func(context.Context) error) error {
+func StartSlotHosts(ctx context.Context, c *config.Config, lease SlotLease, hosts []Host, reconfigure func(context.Context, map[string]string) error) error {
 	return slotHostsOf(c, reconfigure).start(ctx, lease, hosts)
 }
 
@@ -188,13 +188,13 @@ func StartSlotHosts(ctx context.Context, c *config.Config, lease SlotLease, host
 // the slot, or before another use of the slot's listeners (golden provisioning) drops what a dead session left there.
 // The caller holds the slot. A slot without a lease needs nothing. When the reconfigure fails the lease stays, for the
 // slot's next holder or emu reap.
-func EndSlotHosts(ctx context.Context, c *config.Config, slot int, reconfigure func(context.Context) error) error {
+func EndSlotHosts(ctx context.Context, c *config.Config, slot int, reconfigure func(context.Context, map[string]string) error) error {
 	return slotHostsOf(c, reconfigure).end(ctx, slot)
 }
 
 // ReapSlotHosts drops the entry and the lease of every slot whose lease is stale, and returns those leases: held
 // reports whether a process holds the slot, and is asked under the sessions lock, so a session that takes the slot
 // meanwhile writes its own lease after the drop. A slot that is held keeps its lease. emu reap calls it.
-func ReapSlotHosts(ctx context.Context, c *config.Config, held func(slot int) (bool, error), reconfigure func(context.Context) error) ([]SlotLease, error) {
+func ReapSlotHosts(ctx context.Context, c *config.Config, held func(slot int) (bool, error), reconfigure func(context.Context, map[string]string) error) ([]SlotLease, error) {
 	return slotHostsOf(c, reconfigure).reap(ctx, held)
 }

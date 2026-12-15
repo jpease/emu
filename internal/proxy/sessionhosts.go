@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
@@ -144,13 +147,14 @@ func sameSessions(a, b sessionState) bool {
 }
 
 // applySessions changes the state in dir with change and applies the result: it writes the host lists and
-// sessions.conf, has the running proxy reread its configuration (reconfigure), then records the state and removes
-// the lists of sessions that are gone. Nothing is written and reconfigure is not called when the state would not
-// change and every rendered file is already on disk, which is every session start and end where no session has repo
-// hosts. A slot's list keeps its name from holder to holder, so a list a failed or killed apply left behind differs
-// from the state; comparing the files catches it. When reconfigure fails, the old state's files are put back and the
-// state is left as it was, so the next change tries again.
-func applySessions(ctx context.Context, dir string, change func(sessionState) sessionState, reconfigure func(context.Context) error) error {
+// sessions.conf, has the running proxy reread its configuration (reconfigure, given the files just written, which it
+// must find in the proxy's view of dir before Squid parses them), then records the state and removes the lists of
+// sessions that are gone. Nothing is written and reconfigure is not called when the state would not change and every
+// rendered file is already on disk, which is every session start and end where no session has repo hosts. A slot's
+// list keeps its name from holder to holder, so a list a failed or killed apply left behind differs from the state;
+// comparing the files catches it. When reconfigure fails, the old state's files are put back and the state is left as
+// it was, so the next change tries again.
+func applySessions(ctx context.Context, dir string, change func(sessionState) sessionState, reconfigure func(context.Context, map[string]string) error) error {
 	old, err := readSessionState(dir)
 	if err != nil {
 		return err
@@ -169,7 +173,7 @@ func applySessions(ctx context.Context, dir string, change func(sessionState) se
 	if err := writeSessionFiles(dir, files); err != nil {
 		return err
 	}
-	if err := reconfigure(ctx); err != nil {
+	if err := reconfigure(ctx, files); err != nil {
 		_ = writeSessionFiles(dir, renderSessions(old))
 		return err
 	}
@@ -244,17 +248,59 @@ func recordSessions(dir string, old, next sessionState) error {
 	return nil
 }
 
-// reconfigureArgs has the running proxy reread its configuration, after `squid -k parse` has accepted it: Squid stops
-// when a reconfigure meets a configuration it refuses, which would cut every session off, so a refused one never
-// reaches it.
-func reconfigureArgs() []string {
-	return []string{"exec", ProxyContainer(), "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1"}
+// The proxy container reads the sessions directory through a bind mount, and the files emu writes there replace the
+// old ones by rename (config.WriteAtomic). Where the mount crosses a file-sharing layer that caches names and contents
+// (Docker Desktop's, on macOS), the container can go on seeing a replaced file's old name for a while: sessions.conf
+// is then missing (ENOENT) or still holds the old rules, and so can a slot's list, whose name stays from holder to
+// holder (#123, D-422). So the reconfigure first waits until every file emu wrote reads in the container as written.
+const (
+	// sessionsSeenScript is the wait, a sh script: it checks every file of the list $2 (sha256sum --check's format) in
+	// directory $1, up to $3 times 0.2 s apart, and fails naming each file that does not read as listed.
+	sessionsSeenScript = `cd "$1" || exit 1
+n=1
+until printf '%s' "$2" | sha256sum -c >/dev/null 2>&1; do
+	if [ "$n" -ge "$3" ]; then
+		echo "the proxy container does not see the per-session files as emu wrote them after $n checks:"
+		printf '%s' "$2" | sha256sum -c 2>/dev/null | grep -v ': OK$'
+		exit 1
+	fi
+	n=$((n+1))
+	sleep 0.2
+done
+`
+	// sessionsSeenChecks bounds the wait at 15 s; it ends at the first check the files pass, which with no lag is the
+	// first. A reconfigure past the bound fails, and the change is put back as for any refused reconfigure.
+	sessionsSeenChecks = 75
+)
+
+// sessionsChecklist is files in sha256sum --check's format, one "<digest>  <name>" line per file in name order.
+func sessionsChecklist(files map[string]string) string {
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		sum := sha256.Sum256([]byte(files[name]))
+		b.WriteString(hex.EncodeToString(sum[:]) + "  " + name + "\n")
+	}
+	return b.String()
 }
 
-// Reconfigure has the running proxy reread its configuration (reconfigureArgs), which applies a change to the
-// per-session hosts. ctx is the trace parent of its docker run.
-func Reconfigure(ctx context.Context) error {
-	out, err := sys.CombinedOutputCmd(ctx, docker.Docker(reconfigureArgs()...))
+// reconfigureArgs has the proxy in container reread its configuration once it sees files in its sessions directory
+// (sessionsSeenScript), after `squid -k parse` has accepted it: Squid stops when a reconfigure meets a configuration it
+// refuses, which would cut every session off, so a refused one never reaches it.
+func reconfigureArgs(container string, files map[string]string) []string {
+	return []string{"exec", container, "sh", "-c", sessionsSeenScript + "squid -k parse 2>&1 && squid -k reconfigure 2>&1",
+		"sh", sessionsMount, sessionsChecklist(files), strconv.Itoa(sessionsSeenChecks)}
+}
+
+// Reconfigure has the running proxy reread its configuration (reconfigureArgs) once it sees files, the sessions
+// directory's files just written, which applies a change to the per-session hosts. ctx is the trace parent of its
+// docker run.
+func Reconfigure(ctx context.Context, files map[string]string) error {
+	return reconfigureIn(ctx, ProxyContainer(), files)
+}
+
+// reconfigureIn is Reconfigure on the proxy in container.
+func reconfigureIn(ctx context.Context, container string, files map[string]string) error {
+	out, err := sys.CombinedOutputCmd(ctx, docker.Docker(reconfigureArgs(container, files)...))
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		return sys.Errorf("the proxy did not take the per-session hosts (squid -k reconfigure): %v: %s", err,

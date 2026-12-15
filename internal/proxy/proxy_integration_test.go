@@ -275,13 +275,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	if err := tlsConn.Handshake(); err != nil {
 		t.Fatalf("TLS through the tunnel: %v", err)
 	}
-	reconfigure := func(ctx context.Context) error {
-		out, err := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1").CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("%v: %s", err, out)
-		}
-		return nil
-	}
+	reconfigure := func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }
 	sessions := sessionsDirOf(dir)
 	src := netip.PrefixFrom(gw, gw.BitLen())
 	if got := connectCode("example.com"); got != "403" {
@@ -337,13 +331,7 @@ func TestSlotHostsPerSlot(t *testing.T) {
 		t.Skipf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
 	}
 	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
-		reconfigure: func(ctx context.Context) error {
-			out, err := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1").CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("%v: %s", err, out)
-			}
-			return nil
-		}}
+		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
 	waitFor := func(slot int, host, want string) {
 		t.Helper()
 		deadline := time.Now().Add(20 * time.Second)
@@ -406,13 +394,7 @@ func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 		t.Errorf("the verify listener without an entry: CONNECT github.com got %q, want 403", got)
 	}
 	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
-		reconfigure: func(ctx context.Context) error {
-			out, err := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "squid -k parse 2>&1 && squid -k reconfigure 2>&1").CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("%v: %s", err, out)
-			}
-			return nil
-		}}
+		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
 	if err := h.start(context.Background(), SlotLease{Slot: 0, Session: "verify-1.bundle", Slug: "a", Verify: true}, []Host{"example.com"}); err != nil {
 		t.Fatal(err)
 	}

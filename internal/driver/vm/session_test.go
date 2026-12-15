@@ -1256,7 +1256,7 @@ func TestSessionDropsStaleSlotHosts(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	killed := proxy.SlotLease{Slot: 0, Session: "other-99.bundle", Slug: "other", PID: 99}
-	if err := proxy.StartSlotHosts(context.Background(), r.c, killed, []proxy.Host{"old.example"}, func(context.Context) error { return nil }); err != nil {
+	if err := proxy.StartSlotHosts(context.Background(), r.c, killed, []proxy.Host{"old.example"}, func(context.Context, map[string]string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
@@ -1285,7 +1285,7 @@ func TestReapDropsStaleSlotHosts(t *testing.T) {
 	}
 	defer held.release()
 	for _, l := range []proxy.SlotLease{{Slot: 0, Session: "live-1.bundle", Slug: "live", PID: 1}, {Slot: 1, Session: "dead-2.bundle", Slug: "dead", PID: 2}} {
-		if err := proxy.StartSlotHosts(context.Background(), r.c, l, []proxy.Host{proxy.Host(l.Slug + ".example")}, func(context.Context) error { return nil }); err != nil {
+		if err := proxy.StartSlotHosts(context.Background(), r.c, l, []proxy.Host{proxy.Host(l.Slug + ".example")}, func(context.Context, map[string]string) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

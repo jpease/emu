@@ -41,7 +41,7 @@ type Driver struct {
 	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
 	verifyLimit time.Duration                                     // a verify command's time limit; zero is the job's driver.VerifyLimit
 	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
-	reconfigure func(ctx context.Context) error                   // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
+	reconfigure func(ctx context.Context, files map[string]string) error // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
 	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems
 	getenv      func(key string) string                           // the proxy's host-port variables EnsureProxy set
 	assets      func() (string, error)                            // the digest of this binary's embedded assets, as emu version prints it

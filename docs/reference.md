@@ -2770,13 +2770,15 @@ includes after the held-key refusals:
 
 `emu run` changes them once the session's network exists and before its container starts, or once a VM session's
 clone has booted and before its tunnel opens, and again when the session ends. It then runs `squid -k parse` and
-`squid -k reconfigure` in the proxy container. Squid rereads its configuration in place: the proxy is not recreated,
-its network joins stay, and the digest does not change. A start or end that changes nothing (no live session has repo
-hosts) costs no docker call.
+`squid -k reconfigure` in the proxy container, once the container sees every file emu just wrote there as written
+(checked by SHA-256 every 0.2 s, for up to 15 s: a bind mount can lag behind the host's writes, D-422). Squid rereads
+its configuration in place: the proxy is not recreated, its network joins stay, and the digest does not change. A start
+or end that changes nothing (no live session has repo hosts) costs no docker call.
 
-- If the reconfigure fails, `sessions.conf` and the host lists are put back and the session is refused. A start that
-  changes no rule still rewrites and reconfigures when a file on disk differs from the state (a list a killed `emu run`
-  left half written), so a slot's list never carries another repo's hosts into the next reconfigure.
+- If the files do not show in the container within 15 s, or the reconfigure fails, `sessions.conf` and the host lists
+  are put back and the session is refused. A start that changes no rule still rewrites and reconfigures when a file on
+  disk differs from the state (a list a killed `emu run` left half written), so a slot's list never carries another
+  repo's hosts into the next reconfigure.
 - A container session whose `emu run` was killed keeps its rule until a new session takes an overlapping subnet. That
   session's start removes the rule before its container runs, so it never inherits another repo's hosts.
 - A VM session writes its slot's lease before its rule and removes it after the rule is gone, so a slot has a rule

@@ -34,7 +34,7 @@ func newSlotRig(t *testing.T) *slotRig {
 			r.locked = true
 			return func() { r.locked = false }, nil
 		},
-		reconfigure: func(context.Context) error {
+		reconfigure: func(context.Context, map[string]string) error {
 			r.calls++
 			if r.onReconfigure != nil {
 				r.onReconfigure()
