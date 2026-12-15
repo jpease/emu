@@ -86,8 +86,8 @@ func mustFor(t *testing.T, reg driver.Registry, p repo.Path, force bool) driver.
 
 func isVM(d driver.Driver) bool { _, ok := d.(*vm.Driver); return ok }
 
-// A policy that cannot be loaded stops For and ExportOrder with its error, never routing by detection; --force-linux
-// still needs no policy.
+// A policy that cannot be loaded stops For and ExportOrder with its error, never routing by detection. --force-linux
+// stops too: the route switch (linux_route, D-400) is in the policy, so which backend runs the Linux route is unknown.
 func TestBrokenPolicyFailsRouting(t *testing.T) {
 	root := commitRepo(t, "Package.swift")
 	dir := t.TempDir()
@@ -101,8 +101,61 @@ func TestBrokenPolicyFailsRouting(t *testing.T) {
 	if order, err := reg.ExportOrder(root); err == nil || order != nil {
 		t.Errorf("ExportOrder = %v, %v; want the load error", order, err)
 	}
-	if _, err := reg.For(context.Background(), root, true); err != nil {
-		t.Errorf("--force-linux: %v", err)
+	if d, err := reg.For(context.Background(), root, true); err == nil || d != nil {
+		t.Errorf("--force-linux = %v, %v; want the load error", d, err)
+	}
+}
+
+// With linux_route = "vm" the Linux route, --force-linux and a route = "container" key included, takes the Linux VM
+// backend; Apple repos keep the macOS VM. With the switch off (the default) the Linux route stays on containers. Every
+// backend is listed either way, and emu import tries the Linux VM backend after the container one.
+func TestLinuxRouteSwitch(t *testing.T) {
+	resolved := func(p repo.Path) repo.Path {
+		r, err := filepath.EvalSymlinks(p.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return repo.Path{Root: r}
+	}
+	apple, plain := resolved(commitRepo(t, "Package.swift")), resolved(commitRepo(t, "main.go"))
+	pinned := resolved(commitRepo(t, "Package.swift"))
+	dir := t.TempDir()
+	text := "linux_route = \"vm\"\n[repo.\"" + pinned.String() + "\"]\nroute = \"container\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "policy.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := Drivers(&config.Config{ConfigDir: dir})
+	if reg.LinuxVM.Kind() != workspace.KindLinuxVM {
+		t.Fatalf("LinuxVM backend of kind %s", reg.LinuxVM.Kind())
+	}
+	for _, c := range []struct {
+		name  string
+		p     repo.Path
+		force bool
+		want  driver.Driver
+	}{
+		{"a plain repo", plain, false, reg.LinuxVM},
+		{"--force-linux", apple, true, reg.LinuxVM},
+		{"route = container", pinned, false, reg.LinuxVM},
+		{"an Apple repo", apple, false, reg.MacOS},
+	} {
+		if d := mustFor(t, reg, c.p, c.force); d != c.want {
+			t.Errorf("%s goes to the %s backend, want %s", c.name, d.Kind(), c.want.Kind())
+		}
+	}
+	if order, _ := reg.ExportOrder(plain); len(order) != 2 || order[0] != reg.LinuxVM || order[1] != reg.Container {
+		t.Errorf("ExportOrder with the switch on: %v", order)
+	}
+
+	off := Drivers(&config.Config{ConfigDir: t.TempDir()})
+	if d := mustFor(t, off, plain, false); d != off.Container {
+		t.Errorf("switch off: a plain repo goes to the %s backend", d.Kind())
+	}
+	if all := off.All(); len(all) != 3 || all[2] != off.LinuxVM {
+		t.Errorf("All with the switch off: %v; want the Linux VM backend listed", all)
+	}
+	if order, _ := off.ExportOrder(plain); len(order) != 2 || order[0] != off.Container || order[1] != off.LinuxVM {
+		t.Errorf("ExportOrder with the switch off: %v", order)
 	}
 }
 

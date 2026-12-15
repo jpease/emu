@@ -163,15 +163,7 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 			problems = append(problems, err.Error())
 		}
 	}
-	admin, _ := d.admin()
-	files := []string{d.agent().key, d.keys().known()}
-	if d.plat.linux {
-		files = []string{d.agent().key, admin.key}
-		if g != "" {
-			files = append(files, d.goldenKnown(g))
-		}
-	}
-	for _, f := range files {
+	for _, f := range d.setUpFiles(g) {
 		if !exists(f) {
 			problems = append(problems, f+" is missing (run: "+d.plat.setUp+")")
 		}
@@ -183,6 +175,20 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		return sys.Refuse("the "+d.plat.name+" VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
 	}
 	return d.checkFree(vmDir, minFree)
+}
+
+// setUpFiles are the host-side files a session needs that the golden's making wrote: the agent's key and the host key
+// pin of golden ("" when there is none yet); on Linux also the admin's key.
+func (d *Driver) setUpFiles(golden string) []string {
+	if !d.plat.linux {
+		return []string{d.agent().key, d.keys().known()}
+	}
+	admin, _ := d.admin()
+	files := []string{d.agent().key, admin.key}
+	if golden != "" {
+		files = append(files, d.goldenKnown(golden))
+	}
+	return files
 }
 
 // checkFree refuses when vm_dir's volume or the state directory's holds less than minFree.

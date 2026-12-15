@@ -65,12 +65,15 @@ throttled claude) can outlast the limit; give its repo a longer `idle_timeout` o
 An Apple-platform repo (see [apple.md](apple.md)) runs in a per-session macOS VM cloned from the golden image. Any
 other repo runs in a Linux Docker container.
 
-- `--force-linux` sends an Apple-platform repo to the container route for one run.
+- `--force-linux` sends an Apple-platform repo to the Linux route for one run (containers, or Linux VMs with
+  `linux_route = "vm"`).
 - The repo policy key `route = "container" | "macos"` replaces detection for every command that picks a route
   (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`). Precedence is `--force-linux`, then the key, then detection.
 - The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it until a slot frees, saying so once. `--wait` has no effect on the container route.
+- With the global `linux_route = "vm"`, the Linux route runs each session in a Linux VM of its own instead of a
+  container (see [Linux VM route](#linux-vm-route)). It is off by default.
 
 ### When a session ends
 
@@ -2826,10 +2829,13 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
   two macOS VMs run at once), so Squid tells the two VMs apart by listener (D-188).
 - one verify listener per VM slot: `vm0-verify` at 3170 and `vm1-verify` at 3171. A macOS VM verify run whose repo sets
   `verify_allow` reaches its slot's, which allows those hosts alone (D-191).
+- the Linux VM route's four slots (D-400, D-402), VM slots 2 to 5: 3172-3247, each slot's 18 `vmN-<profile>-<tool>`
+  listeners followed by its `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without
+  the Swift list.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65492). A named instance (`EMU_INSTANCE`) must
-set it, and the pools, clear of the default instance's.
+3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
+set it, and the pools, clear of the default instance's (3128-3247).
 
 ### Adding a toolchain
 
@@ -3031,7 +3037,9 @@ tool = "claude"         # lets 'emu run' omit the tool; no default
 allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global or [repo]
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
-machine_cap = 2                 # task sessions, schedule ticks and macOS VMs at once; global only
+machine_cap = 2                 # task sessions, schedule ticks and VMs at once; global only
+linux_route = "container"       # "vm": the Linux route's sessions in Linux VMs (see Linux VM route); global only
+linux_vm_mem = "24g"            # memory the Linux session VMs get at once, every instance's; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
 home_seed = [                  # copied into the session's HOME at every start; global only
   { from = "~/.claude/CLAUDE.md" },
@@ -3178,7 +3186,8 @@ Each of these is an error inside a `[repo]` table.
 
 ### Tasks and unattended runs
 
-- `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and macOS VMs in use run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
+- `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and VMs in use (macOS and Linux) run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
+- `linux_route` (global only, `"container"` or `"vm"`, default `"container"`) is the route switch of the Linux route: with `"vm"` its sessions run in Linux VMs of their own instead of containers (D-400). `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory those VMs get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route).
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
 - `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it (D-139).
 - `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can (D-154). See [Delegated tasks](#delegated-tasks).
@@ -4119,7 +4128,7 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 ## Linux guest image
 
 emu builds its own arm64 Linux image for the Linux VMs of the #62 plan (docs/design-vm-driver.md section 10,
-DECISIONS D-390 to D-394). No session uses it yet: the Linux session driver (#109) will clone the golden made from it.
+DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
 
 - **What is in it.** Debian 13 genericcloud arm64, customised by `vm/host/guest/linux/provision.sh`:
   - the accounts `admin` (passwordless sudo, emu's login for root steps) and `agent` (no sudo), keys only from the
@@ -4129,6 +4138,8 @@ DECISIONS D-390 to D-394). No session uses it yet: the Linux session driver (#10
     and DHCP, loaded before the network, and sshd does not start without it;
   - Docker Engine at pinned versions, off at boot, with its proxy and every login's proxy variables set to the
     session tunnel's `http://127.0.0.1:3128`;
+  - git, Git LFS, curl, the CA certificates and procps, which a session's workspace scripts and self-check use
+    (D-404). No agent CLI: a Linux VM session runs only tools the image has (`shell`), and another tool exits 127;
   - `console=hvc0` with `serial-getty@hvc0` masked, no host keys, an empty `/etc/machine-id`, and cloud-init for the
     golden's first boot only;
   - `/etc/emu/manifest` (the pinned inputs and installed versions) and `/etc/emu/packages` (every package);
@@ -4158,6 +4169,69 @@ DECISIONS D-390 to D-394). No session uses it yet: the Linux session driver (#10
   It refuses when `linux-image.pin` names no image for the binary's sources. It needs no sudo and no vm-pf: the
   first boot reaches no network, and the guest filter is up from its start. It works in `vm_dir/linux-PID.work`
   (0700) and `vm_dir/linux-PID.bundle`; a killed run's are deleted by the next run (and the bundle by `emu reap`).
+- **`emu vm golden ls`** lists the Linux goldens after the macOS ones (`MACOS` column `linux`, `DIGEST` the archive's),
+  the newest marked as the one Linux VM sessions clone. `emu vm golden rm NAME` deletes an older one with its
+  `.known_hosts`; the newest stays.
+
+## Linux VM route
+
+With the global policy key `linux_route = "vm"` (DECISIONS D-400 to D-405), every session of the Linux route runs in a
+Linux VM of its own, cloned from the newest Linux golden (`emu vm golden linux`) and deleted at the session's end,
+instead of a Docker container. `--force-linux` and `route = "container"` take it too; Apple repos keep the macOS VM
+route. The default, `"container"`, keeps containers. `emu policy show` prints `linux_route` and `linux_vm_mem`.
+
+**Do not turn it on before the root checks below have passed on your host.** Until then the guest is confined by its
+own nftables filter and the session's ssh tunnel only.
+
+How a session runs (docs/design-vm-driver.md section 11):
+
+- It is the macOS VM route's session with the Linux guest: a slot (below), a clone of the golden with the slot's MAC
+  in `vm_dir/linux-sessions/<slug>-<pid>.bundle`, `emu-vm run` with the session's `--mem` and `--cpus` (default 6 GiB
+  and 3 CPUs, as for containers, at least 1 GiB), its deadline and disk floor, and the guest's console in the clone's
+  `console.log`. Then `vm-pf up`, the lease and ssh with the golden's pinned host key, the guest filter's unit
+  (`emu-guest-filter.service`) active, the session identity over the admin's ssh (`guest.sh session-id`, whose fresh
+  host key every later connection pins), the tunnel to its slot's proxy listeners, the self-check, the workspace and
+  the tool as `agent` in `/home/agent/work/repo`.
+- The workspace lives between sessions in `~/.local/state/emu/vm/linux-ws/<slug>/`, as the macOS VM route's does
+  (repo.tar, home.tar, the export and the status probe). `emu ls` shows these workspaces with route `linux-vm`, and
+  live sessions under "running VM sessions". `emu sync` queues for the next session.
+- A killed `emu run` leaves the clone, stopped by `emu-vm`. Killed before the workspace went in, `emu reap` or the
+  next `emu run` deletes it; afterwards `emu import` or the next `emu run` boots it with the host key its session
+  pinned, exports it and deletes it, as on the macOS VM route.
+- Tasks and schedules run on it like any session, and count against `machine_cap` (a Linux VM's slot is listed with
+  the macOS VMs').
+- `docker`, `verify_docker` and `docker_mem` are refused on this route for now. `--shm` is ignored with a note.
+
+**Slots and the memory cap.** Linux VMs do not count against the two macOS VMs. They take one of four slots of their
+own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
+session starts only while the memory of every running Linux VM, its own included, fits under the global
+`linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
+holders, or with `--wait` queued. A Linux VM has no memory balloon: its memory goes back to the host when the session
+ends (D-402), so size `mem` for the work and use `idle_timeout` to end idle sessions.
+
+**Root checks before turning it on.** These need root and are yours to run once, with a Linux clone running: start
+`emu run shell` on a Linux repo as an instance whose policy sets `linux_route = "vm"` (the tests' instance `it` will
+do), which runs `vm-pf up` itself, and keep its shell open.
+
+1. `sudo /usr/local/libexec/emu-vm/vm-pf check` exits 0 (state up).
+2. In the session's shell: `curl -m 5 --noproxy '*' https://1.1.1.1` and
+   `timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.64.1/53'` both fail, while the session's ssh keeps working. To see the
+   host's rules hold without the guest's own, ssh in as the admin (`ssh -F /dev/null -i
+   ~/.config/emu-it/vm/linux/admin_ed25519 -o HostKeyAlias=emu-vm-golden -o UserKnownHostsFile=CLONE/known_hosts
+   admin@ADDRESS`, CLONE the session's bundle in `vm_dir/linux-sessions`, ADDRESS its lease), run
+   `sudo nft delete table inet emu_guest`, and repeat the two: they must still fail. The clone is deleted at the
+   session's end.
+3. `sudo /usr/local/libexec/emu-vm/vm-pf neighbours` lists the clone's lease address with its slot's MAC
+   (`02:65:6d:75:02:01` for the first Linux slot).
+4. End the session; with no other emu VM running, its end runs `vm-pf down`, and `sudo
+   /usr/local/libexec/emu-vm/vm-pf check` then exits 3 (nothing loaded).
+
+**Tests.** `go test -tags vm ./internal/driver/vm/ -run '^TestLinuxVM'` (and `just integration`, which builds with the
+`integration` tag) boot Linux VMs as the instance `it`: its config directory (`~/.config/emu-it`, or `EMU_CONFIG`)
+must set `vm_dir` and `linux_route = "vm"`, and its vm_dir must hold a Linux golden; otherwise they skip. They run a
+session round trip with import, crash cleanup at the start and during the tool, the memory cap with `--wait`, and a
+full slot pool. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the
+neighbour check, for a runner without the sudo grant.
 
 ## Updating pins
 

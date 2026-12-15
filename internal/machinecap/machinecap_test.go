@@ -35,7 +35,7 @@ func TestTakeRefusesBeyondTheCap(t *testing.T) {
 	b.Release()
 }
 
-// macOS VM slots in use count against the cap, once: a VM of a slug a slot already counts is the same work.
+// VM slots in use (macOS and Linux) count against the cap, once: a VM of a slug a slot already counts is the same work.
 func TestTakeCountsVMSlotsOnce(t *testing.T) {
 	state := t.TempDir()
 	vm := []string{"emu-vvvvvv session, pid 9"}
@@ -62,7 +62,7 @@ func TestTakeAcrossInstances(t *testing.T) {
 	vm := []string{"emu-aaaaaa session, pid 9, instance it"}
 	_, err := Take(host, 2, "emu-aaaaaa task b", vm)
 	if !errors.As(err, &Full{}) || !strings.Contains(err.Error(), "emu-bbbbbb task a, instance it") ||
-		!strings.Contains(err.Error(), "macOS VM: emu-aaaaaa session, pid 9, instance it") {
+		!strings.Contains(err.Error(), "VM: emu-aaaaaa session, pid 9, instance it") {
 		t.Fatalf("the default instance with the other's task and VM on the machine: %v; want Full naming both", err)
 	}
 	own := []string{"emu-aaaaaa session, pid 9"}

@@ -1422,7 +1422,7 @@ decision 8 that is (c) (DECISIONS D-043).
 ## 10. The Linux guest image (#108)
 
 The Linux VMs of the #62 plan (sub-epic #105) clone a golden made from an image emu builds itself. This section
-covers that image and the golden; the session driver that clones it is #109 and the proxy VM #110. Decisions: D-390
+covers that image and the golden; section 11 the session driver that clones it (#109); the proxy VM is #110. Decisions: D-390
 (build, publication, pin), D-391 (accounts, keys, cloud-init), D-392 (guest filter), D-393 (session identity), D-394
 (Docker).
 
@@ -1523,3 +1523,76 @@ Debian 13 genericcloud 20261209-2687, kernel 6.12.121+deb13-cloud-arm64; 2 vCPU,
 
 Not run: the release workflow itself (it runs on a tag or by hand on GitHub) and a pull from ghcr.io (nothing is
 published yet; the fetch is tested against a local TLS registry); vm-pf with a Linux guest (needs root, #109).
+
+## 11. The Linux session VM driver (#109)
+
+The Linux route's sessions can run in a Linux VM of their own, each cloned from the Linux golden (section 10.3) and
+deleted at its end, behind the global policy key `linux_route = "vm"`, off by default until the cutover (#112).
+Decisions: D-400 (the route switch, the driver and the proxy slots), D-401 (the guest's layout and checks), D-402
+(slots and the memory cap), D-403 (sizes), D-404 (the image's session tools), D-405 (identity and host key pins).
+
+### 11.1 One driver, two platforms
+
+`vm.NewLinux` is section 4's driver with a `platform` (`internal/driver/vm/platform.go`) that holds what the guest OS
+changes:
+
+| | macOS VM route (`vm.New`) | Linux VM route (`vm.NewLinux`) |
+|---|---|---|
+| workspace kind | `macos` | `linux-vm` |
+| golden | newest `golden-*.bundle`, pinned in `~/.config/emu/vm/known_hosts` | newest `linux-golden-*.bundle` (by its pin's time), pinned in its `.known_hosts` |
+| logins | `agent`, the Setup Assistant admin (`admin-user`) | `agent`, `admin`, keys in `~/.config/emu/vm/linux/` |
+| clones | `vm_dir/sessions/` | `vm_dir/linux-sessions/` |
+| store | `<StateDir>/vm/ws/` | `<StateDir>/vm/linux-ws/` |
+| slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..3}`, MACs `02:65:6d:75:02:0N`, memory cap |
+| proxy slots | 0, 1 | 2 to 5 |
+| identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
+| guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
+| layout | `/Users/agent`, root installs in `/private/var`, bsdtar | `/home/agent`, root installs in `/var/lib`, GNU tar |
+| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), at least 1 GiB |
+
+Everything else is shared: the session's order (section 6 step 6), the store and recovery (4.4, 4.7), the tunnel and
+the key forwarder and MCP gateway on the host, the vm-pf rules, the egress and floor watches, verify (a Linux run's
+scratch bundle is `linux-verify-PID.bundle`), `Inventory`, `Status`, `Export`, `Sync`, `Clean`, `Destroy` and the
+reaper.
+
+### 11.2 A session
+
+1. A slot of the Linux pool, held only while every running Linux VM's memory and this one's fit under
+   `linux_vm_mem` (default half the host's memory); refused naming the holders, or queued with `--wait`.
+2. `emu-vm clone` of the newest Linux golden with the slot's MAC, then `emu-vm run` with the size, the deadline plus
+   the export grace, the floor, the slot's descriptor and `--console <clone>/console.log`. No balloon (D-381, D-402).
+3. `vm-pf up` once vmnet's bridge exists; the lease and the neighbour check (5.4); ssh as `agent` with the golden's
+   pin, whose first probe also asks whether the guest filter's unit is active.
+4. The identity: 32 random bytes to `sudo -n guest.sh session-id` as `admin`. The guest records them, rotates its
+   host key, reloads sshd and prints the new public key, which goes into the clone's `known_hosts`; every later
+   connection of the boot pins it (D-405).
+5. The slot's repo hosts, the tunnel (`-R` to the slot's proxy listener, the key forwarder, the MCP gateway and the Go
+   module proxy), the self-check as `admin` (the nftables table with both drop policies, no direct internet, the
+   host's ports 22 and 53 unreachable, the proxy's answers for the profile and class), the workspace push, the tool.
+6. At the end: the export into the store, the VM stopped (Debian powers off at the first SIGTERM), `vm-pf down` unless
+   a VM of either OS holds a slot, the clone deleted, the slot released.
+
+A clone left by a killed `emu run` is handled as on macOS (4.7). A Linux guest keeps its rotated host key on its disk,
+so a recovery boot pins the clone's own `known_hosts`, never the golden's.
+
+### 11.3 What is shared with the macOS VM route on the host
+
+- The vm-pf anchor is the host's: `othersIdle` probes both pools, so neither route unloads the rules under the
+  other's VMs, and the reaper's `vm-pf down` waits for both.
+- `HeldSlots` lists both pools for the machine cap; `LiveSessions` counts both routes' clones for the proxy's restart
+  check.
+- The macOS driver's reap does vm_dir's and the host's part (the scratch sweep, vm-pf, stale slot hosts) once for
+  both; the Linux driver's reaps its own clones.
+- `emu vm golden ls` lists both kinds of golden; `emu vm golden rm` deletes an older Linux golden with its pin.
+
+### 11.4 Measured and not run
+
+Measured on macOS 27.2 with the instance `it`, a Linux golden built from `just linux-image` and vm-pf answered by the
+test (`EMU_VM_IT_NO_ROOT=1`): two sessions of `shell` (each booting, passing the self-check and exporting) and an
+`emu import` between them took 26 s; a second VM refused at a 3 GiB cap ran once the first ended with `--wait`; a kill
+during the start left a clone `emu reap` deleted, and a kill during the tool left one `emu import` recovered, both VMs
+stopping about 1 s after the kill.
+
+Not run: anything with root (the owner's checks in docs/reference.md, Linux VM route), so the neighbour check and the
+host's vm-pf rules with a Linux guest are unverified; verify on this route; a session with a held key, an MCP gateway
+or published ports; a tool other than `shell` (the image carries no agent CLI).

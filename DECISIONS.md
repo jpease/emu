@@ -31,23 +31,23 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 ## Topics index
 
-- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
+- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -7106,3 +7106,97 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Measured (the risk #106 left open):** on the Debian cloud kernel 6.12.121, Docker 29.10.1 runs with the
   containerd `overlayfs` snapshotter, cgroup v2 with the systemd driver, AppArmor, seccomp and cgroup namespaces, and
   its iptables-nft rules on nf_tables; a container ran on the default bridge.
+
+### The Linux route runs a session in a Linux VM of its own while `linux_route = "vm"`; off by default (#109) {#D-400}
+
+- **Decision (owner, on #62 and #109: one Linux VM per container session, cloned from emu's Linux golden, behind a
+  switch that stays off until the cutover, #112):** the global-only policy key `linux_route` is `"container"` (the
+  default) or `"vm"`. With `"vm"`, `Registry.For` gives the Linux route, `--force-linux` and `route = "container"`
+  included, to the Linux VM driver (`vm.NewLinux`, workspace kind `linux-vm`) instead of the docker driver. Apple
+  repos keep the macOS VM route.
+- **Implementer:** the Linux VM driver is the macOS VM driver with a platform of its own (`platform.go`): emu's
+  Linux golden (`emu vm golden linux`, the newest by its host key pin's time), clones under `vm_dir/linux-sessions`,
+  a store under `<StateDir>/vm/linux-ws`, its own slot pool (D-402), the Linux guest's layout and checks (D-401) and
+  its identity over ssh (D-405). Everything else is the same code: the store model and recovery of design 4.4 and
+  4.7, the ssh tunnel to the proxy, the key forwarder and MCP gateway on the host, the vm-pf rules, the reaper, the
+  scratch sweep, the machine cap and verify.
+  - The proxy gives the Linux VM slots listeners of their own, proxy slots 2 to 5 after the two macOS slots (D-188):
+    container ports 3172-3247, each slot's 18 listeners then its verify listener. The highest published port is the
+    base plus 119, so `EMU_PORT_BASE` takes 1024 to 65416 and a named instance keeps clear of 3128-3247. Only the
+    macOS slots' dev listeners serve Swift's hosts, so a Linux VM's dev profile reaches what a container's does.
+  - `Registry.All` lists the Linux VM driver whether the switch is on or not, so `ls`, `import`, `rm`, `gc` and `reap`
+    still reach its workspaces after the switch is turned off; `emu import` tries it after the container driver.
+- **Reason:** sessions must not move to Linux VMs before the owner has run the root checks of vm-pf with a Linux
+  guest (docs/reference.md, Linux VM route), and the cutover is its own step. Sharing the driver keeps one
+  implementation of the session's confinement, store and recovery for both guests.
+- **Consequence:** the proxy's port span and listener set change, so its first start after the upgrade recreates
+  it (refused while sessions are live). The Linux VM route needs Docker for its proxy, as the macOS VM route does,
+  until the proxy VM (#110).
+- **Rejected:** a separate driver package (a second copy of the session, store and recovery code); an environment
+  variable as the switch (the owner's other host settings are policy keys, and a test instance has its own policy).
+
+### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
+
+- **Decision:** a session's guest paths and the commands that depend on the guest OS come from a layout per OS
+  (`session_guest.go`). The Linux guest's: the agent's home `/home/agent` (the workspace at `~/work/repo`, emu's files
+  at `~/.emu`), the per-session root installs (GitHub context, commit hooks, import pre-check, login, MCP file)
+  under `/var/lib/emu-*`, owned `root:root` through `/usr/bin/chown`, and siblings below `/home`. The workspace
+  scripts are the containers' unchanged. `home.tar` is made with GNU tar's `--anchored --exclude ./DIR` for the
+  excluded directories (bsdtar's `^DIR` on macOS).
+  - The boot's wait for the guest's filter (`waitBooted`) asks, as the agent, whether `emu-guest-filter.service` is
+    active (it loads the nftables table before the network, and sshd requires it), pending while it is not, absent
+    without the unit.
+  - The self-check, over the admin's login, lists `table inet emu_guest` with root and requires both drop policies,
+    and probes the host's ports 22 and 53 with bash's `/dev/tcp` under `timeout` (no BSD `nc -G`).
+  - No xcrun warm-up; `--shm` is ignored with a note (the guest's `/dev/shm` is its own).
+- **Reason:** the macOS layout's paths (`/Users`, `/private/var`), group (`wheel`), tools (`/usr/sbin/chown`, bsdtar's
+  anchors, BSD `nc`, `stat -f`) do not exist on Debian; the scripts that run in containers are already Linux-native.
+- **Consequence:** the outbox of a Linux VM session is at the container's path (`/home/agent/emu-outbox`).
+
+### Linux VM slots are a pool of four apart from the macOS limit, under a memory cap; idle memory comes back by stopping the VM (#109) {#D-402}
+
+- **Decision (implementer, from the #106 spike and D-381):**
+  - Linux VMs take slots of their own, `$EMU_HOST_STATE/vm/linux-slots/{0..3}`, with MACs `02:65:6d:75:02:01` to
+    `02:65:6d:75:02:04`; they never take a macOS slot, which Virtualization.framework limits to two (Linux guests do
+    not count against it, #106). Four is the number of Linux slots the proxy has listeners for.
+  - A Linux slot is held only while the memory of every running Linux VM, this one included, fits under the global
+    `linux_vm_mem` (default half the host's memory, `sysctl hw.memsize`). Each holder writes its VM's GiB into its
+    slot file; a holder that wrote none yet counts as the size of the VM asking, so two racing starts may both
+    refuse, never both pass. A start over the cap is refused naming the holders, or with `--wait` queued.
+  - Session VMs get no balloon. A Linux session VM runs only for its session (its end, deadline, idle timeout, disk
+    floor or `emu run`'s death stops it), so its memory goes back to the host when it stops.
+  - The vm-pf rules, the reap's slot probes and the machine cap count both pools: `vm-pf down` waits until no VM of
+    either OS holds a slot, and `HeldSlots` lists both.
+- **Reason:** host memory, not the VZ limit, bounds Linux VMs (about 0.4-0.5 GB of host memory per idle 2 GB guest,
+  more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
+- **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
+
+### A Linux session VM's size defaults to the container route's (#109) {#D-403}
+
+- **Decision:** a Linux session VM gets `--mem` and `--cpus` from the flags or policy, else the container route's
+  defaults (6 GiB, 3 CPUs), rounded up to whole GiB and CPUs, at least 1 GiB. Its console goes to `console.log` in
+  the clone's bundle (D-382), deleted with the clone.
+- **Reason:** the Linux VM route replaces the container route (#112), so a repo's sizes carry over; the macOS VMs
+  keep no default (D-043) because their image's minimum is 4 GB.
+
+### The Linux image carries git, Git LFS, curl, CA certificates and procps (#109) {#D-404}
+
+- **Decision:** `provision.sh` installs `git git-lfs curl ca-certificates procps` from the pinned snapshot beside
+  Docker (D-390), and records their versions in `/etc/emu/manifest`.
+- **Reason:** the workspace scripts clone, fetch and export with git and Git LFS; the self-check uses curl; the tool
+  script ends the tool's process group with `ps`. Debian's genericcloud image lacks git.
+- **Consequence:** the image's asset digest changes, so `linux-image.pin` names no published image until the next
+  release; `emu vm golden linux --file` takes a local build meanwhile. The agent CLIs are not in the image: a Linux VM
+  session runs the tool by name and exits 127 without it; what else the image carries is not decided here.
+
+### A Linux session's identity goes over the admin's ssh, and its host key pin stays with the clone (#109) {#D-405}
+
+- **Decision:** a fresh Linux clone boots with the golden's pin (`<golden>.known_hosts`). Once the guest answers and
+  its filter is loaded, emu sends 32 random bytes to `sudo -n guest.sh session-id` over the admin's login (D-393),
+  pins the host key the guest prints in the clone's own `known_hosts`, and every later connection of the boot uses
+  that pin. ssh failing (status 255) is retried for up to 60 s; any other failure, such as a guest that already holds
+  another identity, refuses the session at once. A recovery boot of a leftover clone uses the clone's `known_hosts`,
+  since the guest keeps the rotated key on its disk.
+- **Reason:** a Linux guest has no shares (D-380). Over ssh the identity proves nothing about which VM answered;
+  the neighbour check ties the address to the slot's MAC, and the rotated key ties every later connection to the
+  guest that took the identity, as on macOS (#344).

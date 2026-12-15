@@ -35,7 +35,6 @@ type vmIT struct {
 	hosts map[string][]proxy.Host
 }
 
-
 func (x *vmIT) git(dir string, args ...string) string {
 	x.t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput()

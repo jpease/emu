@@ -558,19 +558,22 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	if err != nil {
 		return err
 	}
-	// Over the admin's login, never the agent's (#202), though no file of the agent's is in a fresh clone yet.
+	s.g, err = s.identify(ctx, g, id)
+	return err
+}
+
+// identify gives or checks a fresh clone's identity over the admin's login, never the agent's (#202), though no file
+// of the agent's is in a fresh clone yet, and returns g pinned to the host key the guest made for it. A recovery boot
+// (no token) keeps g.
+func (s *session) identify(ctx context.Context, g guest, id sessionID) (guest, error) {
+	d := s.d
 	switch {
 	case id.token == "":
+		return g, nil
 	case d.plat.linux:
-		g, err = giveSessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait())
-	default:
-		g, err = verifySessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait())
+		return giveSessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
 	}
-	if err != nil {
-		return err
-	}
-	s.g = g
-	return nil
+	return verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
 }
 
 // vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, the share

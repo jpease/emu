@@ -79,10 +79,16 @@ func (l layout) siblingPaths(rels []string) ([]string, error) {
 // next refresh puts it back. The one agent-owned component it accepts is ~/work, for a copy directly in it
 // (~/work/NAME, beside the repo).
 func (l layout) siblingsScript() string {
-	return `set -eo pipefail
+	return strings.NewReplacer("@USERS@", l.users, "@VARDIR@", l.varDir, "@CHOWN@", l.chown+" -R root:"+l.rootGroup).
+		Replace(siblingsTemplate)
+}
+
+// siblingsTemplate is siblingsScript with the layout's accounts' homes, root install directory and chown as
+// placeholders.
+const siblingsTemplate = `set -eo pipefail
 umask 022
 set -f
-users=` + l.users + `
+users=@USERS@
 rootuid=0
 new=(); prev=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do new+=("$1"); shift; done
@@ -131,20 +137,19 @@ for p in "${prev[@]}" "${new[@]}"; do
   if walk 0; then /bin/rm -rf -- "./$leaf"; fi
 done
 [ ${#new[@]} -gt 0 ] || exit 0
-stage=$(/usr/bin/mktemp -d ` + l.varDir + `/emu-siblings.XXXXXX)
+stage=$(/usr/bin/mktemp -d @VARDIR@/emu-siblings.XXXXXX)
 trap '/bin/rm -rf "$stage"' EXIT
 /usr/bin/tar -xf - -C "$stage" --no-same-owner
 i=0
 for p in "${new[@]}"; do
   /bin/mkdir -p "$stage/$i"
-  ` + l.chown + ` -R root:` + l.rootGroup + ` "$stage/$i"
+  @CHOWN@ "$stage/$i"
   /bin/chmod -R a=rX "$stage/$i"
   walk 1
   if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then bad "$leaf appeared after it was deleted"; fi
   /bin/mv -- "$stage/$i" "./$leaf"
   i=$((i + 1))
 done`
-}
 
 // siblingsCommand installs the tar on stdin at paths and deletes prev. It runs as the guest admin, the only
 // account with sudo.
