@@ -189,8 +189,13 @@ check_docker() {
 # check_rootless: what the agent's rootless engine needs (D-470).
 check_rootless() {
   local f v
-  for f in /usr/bin/dockerd-rootless.sh /usr/bin/rootlesskit /usr/bin/slirp4netns /usr/bin/newuidmap /usr/bin/newgidmap; do
+  for f in /usr/bin/dockerd-rootless.sh /usr/bin/rootlesskit /usr/bin/slirp4netns; do
     if [ -x "$f" ]; then ok "$f"; else bad "$f is missing"; fi
+  done
+  # uidmap's helpers are set-user-ID root as Debian ships them, with no file capabilities on top: nothing wider.
+  for f in /usr/bin/newuidmap /usr/bin/newgidmap; do
+    expect "$f" "$(stat -c '%a %U:%G' "$f" 2>&1)" "4755 root:root"
+    expect "$f capabilities" "$(/usr/sbin/getcap "$f" 2>&1)" ""
   done
   expect "/etc/subuid" "$(cat /etc/subuid 2>/dev/null)" "agent:100000:65536"
   expect "/etc/subgid" "$(cat /etc/subgid 2>/dev/null)" "agent:100000:65536"

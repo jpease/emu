@@ -4262,8 +4262,8 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   - `/usr/local/libexec/emu-guest/guest.sh`, run as root: `seal` (the golden's first boot), `session-id` (the boot's
     session identity from stdin into `/run/emu/session-id`, then a fresh host key, printed) and `check` (one `ok:` or
     `FAIL:` line per check, exit 1 on a failure; it starts dockerd for its checks and stops it again, and checks what
-    a Docker session's rootless engine needs: the rootless extras, uidmap, slirp4netns, the agent's subordinate ids and
-    unprivileged user namespaces).
+    a Docker session's rootless engine needs: the rootless extras, slirp4netns, `newuidmap` and `newgidmap` set-user-ID
+    root with no file capabilities, the agent's subordinate ids and unprivileged user namespaces).
 - **`linux-image.pin`.** At most one line, `<asset digest> <repository>@sha256:<manifest digest>`. The asset digest is
   the digest of `vm/host/guest/linux` (`go run ./ci/image-assets emu-linux`). A line for other assets than the
   binary's means no published image matches it.
@@ -4350,6 +4350,9 @@ socket, as above. The engine runs as the agent's uid (rootlesskit, slirp4netns),
 starts is root in the guest: the guest's own filter stays loaded, and `docker run --privileged` gives only the root of
 the engine's user namespace, which is the agent's uid.
 
+- A session or verify run with Docker refuses a golden made from an image older than Docker sessions (its sshd does
+  not let the tunnel forward the image route's port 3132, or it has no rootless engine) before its tunnel opens, with
+  `emu vm golden linux`.
 - The session's container gets the engine's socket at `/run/emu-docker/docker.sock` (the same path in the guest, which
   the Testcontainers reaper mounts), the guest's docker CLI with its compose and buildx plugins (the engine's versions,
   pinned in `image.env`), `DOCKER_HOST` and `TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1`: the engine publishes ports on the
@@ -4365,7 +4368,10 @@ the engine's user namespace, which is the agent's uid.
   a pull fails unless `allow_llm` names the registry's hosts.
 - Containers the agent starts have no direct connection and no DNS outside their own networks: their traffic leaves
   through slirp4netns as the agent's own connections, which the guest's filter drops, and the guest has no resolver.
-  They reach the session's proxy, with its lists, at `10.0.2.2:3128` (slirp4netns's gateway to the guest's loopback).
+  They reach the session's proxy, with its lists, at `10.0.2.2:3128`. `10.0.2.2` is slirp4netns's gateway to the
+  guest's whole loopback, so they reach everything listening there too, as the session's container does: the guest's
+  sshd and the tunnel's ports 3128 to 3132 (the proxy, the key forwarder, the MCP gateway, the registry proxy and the
+  image route).
   Before the tool starts, its container writes that proxy into the docker CLI's `proxies` setting
   (`~/.docker/config.json`), which the CLI gives the containers and builds it starts, with NO_PROXY
   the loopback and the engine's networks (`172.17.0.0/16`, `172.18.0.0/16`). Services of a stack that call each other

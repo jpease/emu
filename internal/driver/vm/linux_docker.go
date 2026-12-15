@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -100,7 +101,9 @@ func dockerDaemonConfig(mirror bool) string {
 }
 
 // imageMirrorForward is the tunnel's -R to the image route: the guest's guestImageMirror to the host's port.
-func imageMirrorForward(port int) string { return guestImageMirror + ":127.0.0.1:" + strconv.Itoa(port) }
+func imageMirrorForward(port int) string {
+	return guestImageMirror + ":127.0.0.1:" + strconv.Itoa(port)
+}
 
 // dockerEngineScript runs as root (the admin's sudo) in place of dockerReadyCommand's for a session or verify run
 // with Docker: $1 the session image's guest ID, $2 the agent's engine's configuration, $3 reach or none. It starts
@@ -173,16 +176,38 @@ func dockerEngineCommand(image string, mirror, reach bool) string {
 	return "cd / && " + remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", dockerEngineScript, "emu", image, dockerDaemonConfig(mirror), r)
 }
 
+// dockerGoldenProbe prints ok when the guest can run a Docker session: its sshd lets the tunnel listen on the image
+// route's port (sshd -T's effective PermitListen) and it has the rootless engine. Over the admin's login.
+const dockerGoldenProbe = `cd / && if /usr/bin/sudo -n /usr/sbin/sshd -T 2>/dev/null | ` +
+	`/usr/bin/grep -qE '^permitlisten .*(^| |:)3132( |$)' && test -x /usr/bin/dockerd-rootless.sh; ` +
+	`then echo ok; else echo old; fi`
+
+// dockerGolden refuses a Docker session or verify run on a golden made from an image older than Docker sessions,
+// before the tunnel opens: its sshd would refuse the image route's forward, which ssh reports only as a failed forward,
+// and it has no rootless engine.
+func (s *session) dockerGolden(ctx context.Context) error {
+	var out strings.Builder
+	if err := s.g.ssh(ctx, s.p.admin, dockerGoldenProbe, cmdIO{stdout: &out}); err != nil {
+		return sys.Errorf("check the Linux golden for Docker sessions: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "ok" {
+		return sys.Refuse("the Linux golden predates Docker sessions: its sshd does not let the tunnel forward the image route "+
+			"(port "+strconv.Itoa(guestImageMirrorPort)+") or it has no rootless Docker engine; make a golden from this emu's "+
+			"Linux image", "emu vm golden linux")
+	}
+	return nil
+}
+
 // ownershipScript runs as root before an export of a clone whose session may have had Docker: it stops the agent's
-// engine with everything it runs (rootlessUnit's cgroup), then gives the agent every file under its home's
-// agent-owned top-level entries that is not the agent's: what nested containers wrote under their user namespace's
-// other ids (the agent's subordinate ids), which the export, running as the agent, could not read or remove. Top-level
-// entries the agent does not own are root's installs (the policy siblings' copies), which the export leaves out. $1 is
-// the agent's home.
+// engine with everything it runs (rootlessUnit's cgroup), then gives the agent every file under its home's top-level
+// entries that is not the agent's: what nested containers wrote under their user namespace's other ids (the agent's
+// subordinate ids), which the export, running as the agent, could not read or remove. A nested container may own a
+// top-level entry itself (the workspace or ~/.cache made over); only root-owned ones are left as they are: root's
+// installs (the policy siblings' copies), which the export leaves out. $1 is the agent's home.
 const ownershipScript = `/usr/bin/systemctl stop ` + rootlessUnit + `.service >/dev/null 2>&1
 shopt -s dotglob nullglob
 for e in "$1"/*; do
-  [ "$(stat -c %U -- "$e")" = ` + agentUser + ` ] || continue
+  [ "$(stat -c %u -- "$e")" = 0 ] && continue
   find "$e" -xdev ! -user ` + agentUser + ` -exec chown -h ` + agentUser + `:` + agentUser + ` -- {} +
 done
 exit 0`

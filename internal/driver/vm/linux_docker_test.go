@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -90,6 +92,68 @@ func TestPlanDocker(t *testing.T) {
 	p.planDocker(&m, false)
 	if p.mirror || p.dockerGB != 3 || p.size.memGB != 7 {
 		t.Errorf("docker_mem just over 2 GiB: %+v", p)
+	}
+}
+
+// A session with Docker tells the tool its own memory in EMU_MEM_BYTES, not the VM's, which holds the engine's too.
+func TestSessionPlanDockerMemEnv(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	o := r.opts()
+	m := sys.Mem(4 * sys.GiB)
+	o.Docker, o.DockerMem = true, &m
+	p, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "EMU_MEM_BYTES=" + strconv.FormatInt(int64(16*sys.GiB), 10); !slices.Contains(p.env, want) {
+		t.Errorf("env %q; want %s", p.env, want)
+	}
+	if p.size.memGB != 20 {
+		t.Errorf("VM memory %d GiB; want the session's 16 and the engine's 4", p.size.memGB)
+	}
+}
+
+// The ownership fix (D-475) walks every top-level entry of the agent's home but root's: one a nested container made
+// over to a subordinate id (the workspace, ~/.cache) is walked too. stat and find are stand-ins that report the
+// entries' owners and record what is walked; the engine's stop is left out.
+func TestOwnershipScriptSelection(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	home, bin := filepath.Join(dir, "home"), filepath.Join(dir, "bin")
+	owners := map[string]string{"work": "100999", ".cache": "1000", ".config": "1000", "sibling": "0"}
+	for name, uid := range owners {
+		writeFile(t, filepath.Join(home, name, "f"), "")
+		writeFile(t, filepath.Join(dir, "uid", name), uid)
+	}
+	walked := filepath.Join(dir, "walked")
+	stub := func(name, body string) {
+		writeFile(t, filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub("stat", `cat "`+dir+`/uid/$(basename "$4")"`)  // stat -c %u -- PATH
+	stub("find", `basename "$1" >>"`+walked+`"`)       // find PATH -xdev ...
+	script := strings.Replace(ownershipScript, "/usr/bin/systemctl", "true", 1)
+	if script == ownershipScript {
+		t.Fatal("the script no longer stops the engine with /usr/bin/systemctl")
+	}
+	cmd := exec.Command("bash", "-c", script, "emu", home)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, err := os.ReadFile(walked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Fields(string(b))
+	slices.Sort(got)
+	if want := []string{".cache", ".config", "work"}; !slices.Equal(got, want) {
+		t.Errorf("walked %q; want %q (every entry but root's)", got, want)
 	}
 }
 

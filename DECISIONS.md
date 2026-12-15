@@ -7942,7 +7942,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     the engine's default seccomp profile and masked paths unless the agent asks otherwise (`--privileged`), which
     then reaches only the engine's user namespace.
   - R3 (SETUID/SETGID) and R4 (no `no-new-privileges`): `newuidmap` and `newgidmap` (uidmap) carry the privilege to
-    write id maps, and they map only the ranges `/etc/subuid` and `/etc/subgid` grant the agent.
+    write id maps, and they map only the ranges `/etc/subuid` and `/etc/subgid` grant the agent. They are
+    set-user-ID root as Debian ships them (mode 4755, no file capabilities); `guest.sh check` fails an image where
+    either is anything else.
   - R5 (`/dev/net/tun`): slirp4netns opens its tap device inside the engine's own user and network namespace.
   - R6 (AppArmor allowing user namespaces, needed on the #58 spike's Ubuntu guest): not needed. On Debian 13's
     kernel the rootless engine and its nested containers started with no AppArmor change (measured); Ubuntu's
@@ -8014,8 +8016,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the agent's engine cannot open listeners or forwards anywhere but as the agent, and slirp4netns's
   gateway is the one address in the engine's namespace that leads to the guest's loopback, where the tunnel ends.
 - **Consequence:** HOME is the agent's, so the proxies setting is a default, not a control: a container without it
-  has no way out at all. A stack whose services call each other by name lists them in its own NO_PROXY. Nested
-  containers also reach the guest's other loopback ports, which the session's container reaches already.
+  has no way out at all. A stack whose services call each other by name lists them in its own NO_PROXY. `10.0.2.2` is
+  the guest's whole loopback: nested containers also reach the guest's sshd and the tunnel's other ports (3129 to
+  3132: the key forwarder, the MCP gateway, the registry proxy, the image route), which the session's container
+  reaches already; none of them gives more than it gives the session.
 - **Rejected:** a relay on the bridge (needs root, and the engine's bridge is in its own namespace); host loopback off
   (nested containers would have no proxy).
 
@@ -8043,7 +8047,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (design decision 5 on the engine-VM shape):** a Linux VM with Docker gets the session's memory (`mem`,
   default 6 GiB, D-403) plus `docker_mem` (default: as much again), rounded up to whole GiB, for a session and for a
   `verify_docker` run alike. The engines and the session's container share the VM; none has a limit of its own. The
-  banner names the engine's share.
+  banner names the engine's share; `EMU_MEM_BYTES` stays the session's own `mem`, not the VM's.
 - **Reason:** a test stack's memory is the stack's, not the tool's (the design's reason), and the VM is the only bound
   either has. The memory cap (`linux_vm_mem`, D-402) counts the whole VM, so a Docker session takes a slot only when
   both fit.

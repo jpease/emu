@@ -186,9 +186,6 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if err := d.planImage(ctx, &p, o); err != nil {
 		return sessionPlan{}, err
 	}
-	if o.Docker {
-		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
-	}
 	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
 	if err != nil {
 		return sessionPlan{}, err
@@ -203,6 +200,9 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
+	}
+	if o.Docker { // after the env: EMU_MEM_BYTES is the session's own memory, not the VM's (D-474)
+		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
 	}
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
@@ -538,6 +538,11 @@ func (s *session) start(ctx context.Context) error {
 	}
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return err
+	}
+	if s.p.docker {
+		if err := sys.InSpan(ctx, "docker.golden", s.dockerGolden); err != nil {
+			return err
+		}
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err

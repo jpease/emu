@@ -23,7 +23,7 @@ func TestPromptPinsReadFirstAndHandoff(t *testing.T) {
 func TestTextStatesRefusalAndToolFacts(t *testing.T) {
 	for _, want := range []string{
 		"response 403", "Could not\n  resolve host", "next session only", "$EMU_NET", "registry proxy",
-		"`docker`, `gh`, `sudo`", "`python3`", "$EMU_CPUS", "$EMU_MEM_BYTES", "137", "git-lfs", "claude run with -p",
+		"no `gh`, `sudo`", "no `docker` unless", "`python3`", "$EMU_CPUS", "$EMU_MEM_BYTES", "137", "git-lfs", "claude run with -p",
 		"Commit work in progress at each checkpoint", "When $DOCKER_HOST is set",
 	} {
 		if !strings.Contains(Text, want) {

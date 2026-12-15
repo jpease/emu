@@ -169,25 +169,8 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 		return sessionPlan{}, err
 	}
 	if d.plat.linux {
-		pol, err := policy.LoadPolicy(d.c.ConfigDir)
-		if err != nil {
+		if err := d.verifyLinuxPlan(ctx, &p, job); err != nil {
 			return sessionPlan{}, err
-		}
-		o := driver.RunOptions{Image: job.Image}
-		pol.Apply(&o, job.Repo, d.Defaults()) // the repo's shm, as the container route's verify gets it
-		o.Image = job.Image
-		if err := d.planImage(ctx, &p, &o); err != nil {
-			return sessionPlan{}, err
-		}
-		if job.Docker {
-			var mem *sys.Mem
-			if job.DockerMem > 0 {
-				mem = &job.DockerMem
-			}
-			p.planDocker(mem, true) // the verify run's engine pulls through the image route alone (D-473)
-			if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
-				return sessionPlan{}, err
-			}
 		}
 	}
 	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
@@ -204,6 +187,32 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 	p.registryOnly, p.floor = true, sys.DefaultMinFree
 	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil
+}
+
+// verifyLinuxPlan adds to p what a Linux VM verify run needs: the golden's copy of the job's image with the repo's
+// shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route's
+// published ports, the only way its engine pulls (D-473).
+func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job importer.VerifyJob) error {
+	pol, err := policy.LoadPolicy(d.c.ConfigDir)
+	if err != nil {
+		return err
+	}
+	o := driver.RunOptions{Image: job.Image}
+	pol.Apply(&o, job.Repo, d.Defaults())
+	o.Image = job.Image
+	if err := d.planImage(ctx, p, &o); err != nil {
+		return err
+	}
+	if !job.Docker {
+		return nil
+	}
+	var mem *sys.Mem
+	if job.DockerMem > 0 {
+		mem = &job.DockerMem
+	}
+	p.planDocker(mem, true)
+	p.ports, err = proxy.HostPortsFromEnv(d.getenv)
+	return err
 }
 
 // verifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.
@@ -407,6 +416,11 @@ func (s *session) startVerify(ctx context.Context, in verifyInputs) error {
 	}
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return sys.Errorf("the proxy did not take the policy's verify_allow hosts: %v", err)
+	}
+	if s.p.docker {
+		if err := sys.InSpan(ctx, "docker.golden", s.dockerGolden); err != nil {
+			return err
+		}
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
