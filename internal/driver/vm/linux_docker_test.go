@@ -135,7 +135,7 @@ func TestOwnershipScriptSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stub("stat", `cat "`+dir+`/uid/$(basename "$4")"`)  // stat -c %u -- PATH
+	stub("stat", `cat "`+dir+`/uid/$(basename "$4")"`) // stat -c %u -- PATH
 	stub("find", `basename "$1" >>"`+walked+`"`)       // find PATH -xdev ...
 	script := strings.Replace(ownershipScript, "/usr/bin/systemctl", "true", 1)
 	if script == ownershipScript {
