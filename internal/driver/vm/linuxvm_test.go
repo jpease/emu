@@ -1,9 +1,13 @@
 package vm
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
@@ -97,5 +101,70 @@ func TestLinuxLayoutCommands(t *testing.T) {
 	}
 	if !strings.Contains(l.homeTarCommand(nil), "--anchored") || l.context != "/var/lib/emu-context" || l.repo != "/home/agent/work/repo" {
 		t.Errorf("layout: context %s, repo %s", l.context, l.repo)
+	}
+}
+
+// A VM bigger than the whole memory cap can never start: refused at once, even with --wait, never queued.
+func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, &memCap{limit: 4, mine: 6})
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, more than linux_vm_mem's 4 GiB") {
+		t.Fatalf("err %v (ctx %v); want the size refused at once, naming linux_vm_mem", err, ctx.Err())
+	}
+}
+
+// emu vm doctor's Linux part applies with the route on or a Linux golden in vm_dir, and names each thing a Linux VM
+// session would lack: vm_dir, a golden, its host key pin, image sources matching this emu's, the keys.
+func TestLinuxDoctor(t *testing.T) {
+	const want = "0123456789abcdef"
+	setup := func(t *testing.T, pin, assets string, keys bool) (linuxKeys, string) {
+		t.Helper()
+		vmDir, k := t.TempDir(), linuxKeys{dir: t.TempDir()}
+		if pin != "" {
+			g := filepath.Join(vmDir, linuxGoldenPrefix+"abcdef012345.bundle")
+			if err := os.Mkdir(g, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, linuxKnownHosts(g), pin)
+			if assets != "" {
+				writeFile(t, linuxGoldenAssets(g), assets+"\n")
+			}
+		}
+		if keys {
+			for _, f := range []string{k.admin(), k.admin() + ".pub", k.agent(), k.agent() + ".pub"} {
+				writeFile(t, f, "k\n")
+			}
+		}
+		return k, vmDir
+	}
+	good := hostKeyAlias + " " + goldenHostKey + "\n"
+	if applies, _ := linuxRouteProblems(linuxKeys{dir: t.TempDir()}, t.TempDir(), false, want); applies {
+		t.Error("applies with the route off and no Linux golden")
+	}
+	k, vmDir := setup(t, good, want, true)
+	if applies, p := linuxRouteProblems(k, vmDir, false, want); !applies || len(p) != 0 {
+		t.Errorf("a good golden with the route off: applies %v, problems %q", applies, p)
+	}
+	for _, tc := range []struct {
+		name, pin, assets string
+		keys, noVMDir     bool
+		want              string
+	}{
+		{name: "no vm_dir", keys: true, noVMDir: true, want: "vm_dir is unset"},
+		{name: "no golden", keys: true, want: "vm_dir holds no Linux golden (run: emu vm golden linux)"},
+		{name: "no pin", pin: "\n", assets: want, keys: true, want: "pins no host key for " + hostKeyAlias},
+		{name: "no image sources", pin: good, keys: true, want: "records no image sources"},
+		{name: "other image sources", pin: good, assets: "fedcba9876543210", keys: true, want: "was made from Linux image sources fedcba9876543210, this emu's are " + want},
+		{name: "no keys", pin: good, assets: want, want: "admin_ed25519 is missing"},
+	} {
+		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys)
+		if tc.noVMDir {
+			vmDir = ""
+		}
+		applies, p := linuxRouteProblems(k, vmDir, true, want)
+		if !applies || len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), tc.want) {
+			t.Errorf("%s: applies %v, problems %q; want %q", tc.name, applies, p, tc.want)
+		}
 	}
 }

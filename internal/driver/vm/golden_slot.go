@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -175,6 +176,15 @@ func (c memCap) over(others []string) (uint64, bool) {
 	return used, used+c.mine > c.limit
 }
 
+// tooBig refuses a VM that is bigger than the whole cap: it could never start, so it is never queued.
+func (c memCap) tooBig() error {
+	if c.mine <= c.limit {
+		return nil
+	}
+	return sys.Errorf("this Linux VM needs %d GiB, more than linux_vm_mem's %d GiB (the Linux VMs' memory cap), so it can never start; lower its mem or raise linux_vm_mem in policy.toml",
+		c.mine, c.limit)
+}
+
 func (c memCap) full(used uint64, holders []string) string {
 	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB (linux_vm_mem in policy.toml)",
 		c.limit, used, strings.Join(holders, "; "), c.mine)
@@ -225,8 +235,14 @@ func (p *slotPool) othersHeld(hostState string, mine int) ([]string, error) {
 
 // sessionSlot is a session's slot (design 4.5): taken at once, else refused with the holders named, or with wait,
 // queued until one frees, saying so once. With mem set (the Linux pool, D-402) a slot is taken only while the VMs fit
-// under its cap. The wait is the trace's slot.wait queue, one probe a try.
+// under its cap, and a VM bigger than the cap is refused at once, even with wait. The wait is the trace's slot.wait
+// queue, one probe a try, a jittered second apart so queued sessions do not retry in step.
 func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, mem *memCap) (_ slot, err error) {
+	if mem != nil {
+		if err := mem.tooBig(); err != nil {
+			return slot{}, err
+		}
+	}
 	_, poll := sys.StartPoll(ctx, "slot.wait", sys.WithKind(sys.KindQueue))
 	defer func() { poll.End(err) }()
 	said := false
@@ -256,10 +272,13 @@ func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpos
 		select {
 		case <-ctx.Done():
 			return slot{}, ctx.Err()
-		case <-clk.after(time.Second):
+		case <-clk.after(time.Second + rand.N(slotJitter)):
 		}
 	}
 }
+
+// slotJitter is the most a queued session's retry is put off past its second.
+const slotJitter = 500 * time.Millisecond
 
 // othersIdle reports whether every slot of every pool but mine (a slot's lock file; "" for none) is free, so no other
 // emu VM runs, of any instance and either OS: the vm-pf rules are the host's. It takes each briefly and writes nothing

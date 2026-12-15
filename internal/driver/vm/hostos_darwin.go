@@ -6,7 +6,7 @@ import (
 )
 
 // hostSupport is nil: the VM routes run on a macOS host.
-func hostSupport() error { return nil }
+func hostSupport(bool) error { return nil }
 
 // hostMemory is the host's physical memory in bytes (sysctl hw.memsize). syscall.Sysctl drops the value's trailing
 // zero byte, so the little-endian uint64 is padded back to eight bytes.

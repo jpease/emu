@@ -1294,12 +1294,13 @@ them as instance `it`). With it unset, every name and default below stays what i
 - `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` default to `~/.local/state/emu-NAME`, `~/.config/emu-NAME` and
   `~/.cache/emu-NAME`.
 - `EMU_HOST_STATE` (default `~/.local/state/emu-host-shared`) is the same for every instance. It holds the two macOS VM
-  slots, the vm-pf lock and the marker that the vm-pf rules may be loaded (`vm/`), and the machine cap's slots
+  slots, the four Linux VM slots (`vm/linux-slots/`), the vm-pf lock and the marker that the vm-pf rules may be loaded
+  (`vm/`), and the machine cap's slots
   (`machine/slots/`), because the two-VM limit, the slots' MACs, the pf anchor and the machine are the host's. A named
   instance's VM takes one of the host's two slots, its tasks and ticks count against every instance's machine cap, and
   no instance unloads the rules while any instance's VM runs (D-189).
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
-  are set and clear of the default instance's ports (3128-3171) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  are set and clear of the default instance's ports (3128-3247) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
   pools in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
@@ -4154,7 +4155,10 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   prints the `linux-image.pin` line; commit it on main. Run by hand (Actions, release-linux-image, Run workflow) on
   any branch, it only builds and keeps the disk as a workflow artifact for 7 days, unless `build_only` is unchecked.
   A pull request that changes `vm/host/guest/linux/` or the workflow also runs the build, and never publishes.
-  The package must be public for emu's anonymous pull.
+  The package must be public for emu's anonymous pull. The Linux VM route needs an image published after its
+  packages were added to `provision.sh` (D-404): an earlier pin (v0.4.0's included) names other assets, so until a
+  release publishes the new image and its line is pinned, build it with `just linux-image` and make the golden with
+  `emu vm golden linux --file`.
 - **Building it yourself.** `just linux-image OUT [BASE]` runs `vm/host/guest/linux/build.sh` in one privileged arm64
   Docker container (2 CPUs, 4 GB) and writes `OUT/disk.tar.xz`, `OUT/manifest`, `OUT/packages` and `OUT/assets`.
   BASE is a local copy of the pinned Debian tarball. It takes about 3 minutes plus downloads. Two builds of the same
@@ -4181,7 +4185,8 @@ instead of a Docker container. `--force-linux` and `route = "container"` take it
 route. The default, `"container"`, keeps containers. `emu policy show` prints `linux_route` and `linux_vm_mem`.
 
 **Do not turn it on before the root checks below have passed on your host.** Until then the guest is confined by its
-own nftables filter and the session's ssh tunnel only.
+own nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404),
+which no release before this route's has published: see Publishing under [Linux guest image](#linux-guest-image).
 
 How a session runs (docs/design-vm-driver.md section 11):
 
@@ -4206,8 +4211,15 @@ How a session runs (docs/design-vm-driver.md section 11):
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
 session starts only while the memory of every running Linux VM, its own included, fits under the global
 `linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
-holders, or with `--wait` queued. A Linux VM has no memory balloon: its memory goes back to the host when the session
-ends (D-402), so size `mem` for the work and use `idle_timeout` to end idle sessions.
+holders, or with `--wait` queued. A VM bigger than `linux_vm_mem` itself is refused at once, never queued. A Linux
+VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
+and use `idle_timeout` to end idle sessions.
+
+**`emu vm doctor`** checks this route too, when `linux_route = "vm"` or vm_dir holds a Linux golden: vm_dir is set
+and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
+made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
+emu's image sources, and the admin's and agent's keys exist. It prints `Linux VM route: OK`, or each problem with
+`emu vm golden linux` to fix it. A golden made before emu recorded its image sources fails the check; make a new one.
 
 **Root checks before turning it on.** These need root and are yours to run once, with a Linux clone running: start
 `emu run shell` on a Linux repo as an instance whose policy sets `linux_route = "vm"` (the tests' instance `it` will

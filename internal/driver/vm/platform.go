@@ -218,5 +218,6 @@ func (d *Driver) memCap(size vmSize) (*memCap, error) {
 		}
 		limit = host / uint64(sys.GiB) / 2
 	}
-	return &memCap{limit: limit, mine: size.memGB}, nil
+	c := &memCap{limit: limit, mine: size.memGB}
+	return c, c.tooBig()
 }

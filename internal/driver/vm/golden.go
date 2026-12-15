@@ -98,6 +98,7 @@ func (m images) removeBundle(g, verb string) bool {
 	_ = os.Remove(m.macosFile(g))
 	_ = os.Remove(m.treesFile(g))
 	_ = os.Remove(linuxKnownHosts(b))
+	_ = os.Remove(linuxGoldenAssets(b))
 	_ = os.Remove(b + sessionIDMarker)
 	_ = os.Remove(b + ".session-id-read") // the marker of goldens made before the per-boot host key
 	_ = os.Remove(b + ".session-id")      // the marker of older LaunchDaemon goldens

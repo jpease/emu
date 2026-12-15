@@ -117,7 +117,7 @@ func (l layout) refreshScript(script string, args ...string) string {
 
 const (
 	receiveScript = `set -e; umask 077; mkdir -p "$(dirname "$1")"; cat > "$1"`
-	extractScript = `set -e; mkdir -p "$1"; /usr/bin/tar -xf - -C "$1"` // bsdtar and GNU tar refuse absolute paths and ".."
+	extractScript = `set -e; mkdir -p "$1"; /usr/bin/tar -xf - -C "$1"` // bsdtar and GNU tar strip a leading "/" and refuse ".."
 )
 
 // receiveCommand writes its stdin to path, readable only by the agent.

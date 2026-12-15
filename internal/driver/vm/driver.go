@@ -126,7 +126,7 @@ func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 // entitled, vm_dir holds a golden image (on macOS with the identity daemon, #187), the agent key and the host key pin
 // exist, vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's.
 func (d *Driver) Doctor(ctx context.Context, p repo.Path, minFree sys.Size) error {
-	if err := hostSupport(); err != nil {
+	if err := hostSupport(d.plat.linux); err != nil {
 		return err
 	}
 	return d.doctor(ctx, p, minFree)

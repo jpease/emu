@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -191,19 +194,49 @@ func TestQuarantineStopsEveryTaskWorkspace(t *testing.T) {
 	}
 }
 
-// The inspection command mounts both volumes read-only, with no network, and runs nothing from them.
+// The inspection command mounts both volumes read-only, with no network, and runs nothing from them. The text names
+// the store of the VM route that holds the workspace, and no other's.
 func TestQuarantinedText(t *testing.T) {
-	c := &config.Config{StateDir: "/state", Image: "emu:latest"}
-	var b bytes.Buffer
+	state := t.TempDir()
+	c := &config.Config{StateDir: state, Image: "emu:latest"}
 	slug := repopkg.SlugFor("/r/app")
+	linuxStore := filepath.Join(state, "vm", "linux-ws", slug.String())
+	if err := os.MkdirAll(linuxStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
 	printQuarantined(&b, c, repopkg.Path{Root: "/r/app"}, slug, nil, workspace.Quarantine{})
 	out := b.String()
 	for _, want := range []string{"--network none", " -v emu-ws-" + slug.String() + ":/inspect/work:ro ",
-		" -v emu-home-" + slug.String() + ":/inspect/home:ro ", " --read-only ", "--entrypoint bash emu:latest --norc --noprofile", "/state/vm/ws/" + slug.String(),
+		" -v emu-home-" + slug.String() + ":/inspect/home:ro ", " --read-only ", "--entrypoint bash emu:latest --norc --noprofile",
+		"Linux VM route: the store " + linuxStore + " holds",
 		"emu quarantine --lift /r/app", "emu rm --force /r/app", "emu log /r/app"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("text lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "macOS VM route") {
+		t.Errorf("text names the macOS VM route's store, which does not hold the workspace:\n%s", out)
+	}
+}
+
+// fakeLinuxVM is the Linux VM backend of a registry of stand-ins.
+type fakeLinuxVM struct{ fakeMacOS }
+
+func (fakeLinuxVM) Kind() workspace.Kind { return workspace.KindLinuxVM }
+
+// Quarantine reports a VM of either OS still running for the workspace, not only the macOS VM's.
+func TestLiveVMsChecksEveryVMBackend(t *testing.T) {
+	slug := repopkg.SlugFor("/r/app")
+	old := hostDrivers
+	hostDrivers = func(*config.Config) driver.Registry {
+		return driver.Registry{Container: dockerdriver.Driver{}, MacOS: fakeMacOS{},
+			LinuxVM: fakeLinuxVM{fakeMacOS{live: map[string][]string{slug.String(): {"VM app-1.bundle"}}}}}
+	}
+	t.Cleanup(func() { hostDrivers = old })
+	errs := liveVMs(&config.Config{}, slug)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "VM app-1.bundle still running for "+slug.String()) {
+		t.Errorf("liveVMs = %v; want the Linux VM named", errs)
 	}
 }
 

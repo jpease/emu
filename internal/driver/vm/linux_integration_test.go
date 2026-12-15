@@ -199,8 +199,26 @@ test ! -e `+linuxLayout.env+`
 test "$(systemctl is-active `+linuxFilterUnit+`)" = active
 grep -qx '[0-9a-f]\{64\}' /run/emu/session-id
 echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two
-echo kept > "$HOME/marker"; echo dirty > wip.txt`))
+echo kept > "$HOME/marker"; echo dirty > wip.txt
+lib="Pictures/Photos Library.photoslibrary"
+mkdir -p "$HOME/$lib" "$HOME/deep/$lib"
+echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pictures/p"`))
 	x.noVMLeft(slug)
+	// GNU tar's --anchored excludes (homeTarScriptGNU) leave out the built-in exclude at HOME's top only: a directory
+	// of the same name deeper down, and its siblings, are kept.
+	out, err := exec.Command("/usr/bin/tar", "-tf", x.d.ws(slug).path(homeTar)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("list home.tar: %v\n%s", err, out)
+	}
+	list := string(out)
+	for _, m := range []string{"./deep/Pictures/Photos Library.photoslibrary/y", "./Pictures/p", "./marker"} {
+		if !strings.Contains(list, m+"\n") {
+			t.Errorf("home.tar lacks %s:\n%s", m, list)
+		}
+	}
+	if strings.Contains(list, "./Pictures/Photos Library.photoslibrary/") {
+		t.Errorf("home.tar holds the excluded top-level Photos library:\n%s", list)
+	}
 	if err := x.importWork(root); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +229,9 @@ echo kept > "$HOME/marker"; echo dirty > wip.txt`))
 		t.Errorf("imported work in progress: %q", got)
 	}
 	// The next session gets the stored HOME and clone back.
-	x.mustRun(root, shell(proxy.NetDev, `set -e; test "$(cat "$HOME/marker")" = kept; test "$(git log -1 --format=%s)" = two`))
+	x.mustRun(root, shell(proxy.NetDev, `set -e; test "$(cat "$HOME/marker")" = kept; test "$(git log -1 --format=%s)" = two
+lib="Pictures/Photos Library.photoslibrary"
+test ! -e "$HOME/$lib"; test "$(cat "$HOME/deep/$lib/y")" = deep; test "$(cat "$HOME/Pictures/p")" = p`))
 	x.noVMLeft(slug)
 }
 
