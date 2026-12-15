@@ -158,9 +158,9 @@ func TestStageVerify(t *testing.T) {
 	}
 }
 
-// verify_docker (D-360) keys the run's stored results and, until emu has its engine VM, leaves the run unready on
-// either route with the refusal naming that precondition: emu import and emu verify report the run as not run and run
-// nothing. A repo without it keeps its key.
+// verify_docker (D-360) keys the run's stored results and, on the container and macOS VM routes, leaves the run
+// unready with the refusal naming the precondition: emu import and emu verify report the run as not run and run
+// nothing. The Linux VM route runs it (D-470, D-473). A repo without it keeps its key.
 func TestImportVerificationDockerRefused(t *testing.T) {
 	load := func(table string) *policy.Policy {
 		cfg := t.TempDir()
@@ -188,5 +188,13 @@ func TestImportVerificationDockerRefused(t *testing.T) {
 	}
 	if verificationOf(c, withDocker, "/", slug).Key() == verificationOf(c, plain, "/", slug).Key() {
 		t.Error("verify_docker does not change the key, so a result stored without an engine would be reused")
+	}
+	if v, err := importVerification(c, withDocker, "/", slug, vm.NewLinux(c)); err != nil || v.Unready != "" || !v.Docker || v.Engine == "" {
+		t.Errorf("the Linux VM route: unready %q, docker %v, engine %q, err %v", v.Unready, v.Docker, v.Engine, err)
+	}
+	other := verificationOf(c, withDocker, "/", slug)
+	other.Engine = "0000000000000000"
+	if other.Key() == verificationOf(c, withDocker, "/", slug).Key() {
+		t.Error("the engine's sources do not change the key, so a result stored by another engine would be reused")
 	}
 }

@@ -297,7 +297,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		v = v.with(settingsItem(policy.Effective{Key: "build_output", Value: strings.Join(pats, " "), Source: policy.FromDefault}))
 	}
 	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
-		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem))...),
+		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
 		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...),

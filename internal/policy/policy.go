@@ -832,7 +832,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.Image = table.image
 	o.RepoPublish = table.publish
 	o.Siblings = table.siblings
-	o.Docker = table.docker
+	o.Docker, o.DockerMem = table.docker, table.dockerMem
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout = table.verify, table.verifyTimeout.Duration()
@@ -885,14 +885,15 @@ type RepoKeys struct {
 	PushRepo         ghctx.Repo   // push_repo: the GitHub repository that remote must reach; zero when unset
 	PushAllowCI      bool         // push_allow_ci_changes
 	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
-	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (refused for now, D-360)
+	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (the Linux VM route only, D-470)
+	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker,
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 

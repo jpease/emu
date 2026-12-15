@@ -25,8 +25,9 @@ import (
 // runs driver.VerifyScript there over ssh as the agent, with the container's paths moved into the guest's, and its
 // only way out is the tunnel's forward of the guest's guestGoProxy to emu's registry proxy: no key forwarder, no MCP
 // gateway, and a proxy listener only when the repo's policy sets verify_allow (D-191): then the guest's guestPort leads
-// to its slot's verify listener, which allows those hosts alone. Nothing of a workspace goes in: the store is neither
-// read nor written.
+// to its slot's verify listener, which allows those hosts alone. With verify_docker on the Linux VM route the command's
+// container also gets the guest's Docker engine, whose only image source is the registry proxy's image route (D-473).
+// Nothing of a workspace goes in: the store is neither read nor written.
 
 // verifyPurpose names a verify run in its slot's holder line and its scratch bundle.
 const verifyPurpose = "verify"
@@ -178,6 +179,16 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 		if err := d.planImage(ctx, &p, &o); err != nil {
 			return sessionPlan{}, err
 		}
+		if job.Docker {
+			var mem *sys.Mem
+			if job.DockerMem > 0 {
+				mem = &job.DockerMem
+			}
+			p.planDocker(mem, true) // the verify run's engine pulls through the image route alone (D-473)
+			if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
+				return sessionPlan{}, err
+			}
+		}
 	}
 	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
 		return sessionPlan{}, err
@@ -185,7 +196,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
-	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 {
+	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 && !p.mirror {
 		if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
 			return sessionPlan{}, err
 		}
@@ -335,7 +346,32 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 	if s.vm.exited() {
 		return job.NotRun(fmt.Sprintf("the verify run's "+s.p.vmName+" VM stopped during the run (emu-vm exited with status %d), so the command's result is not known", s.vm.rc()))
 	}
+	if s.p.docker && r.Ran {
+		r.Images = s.engineImages()
+	}
 	return r
+}
+
+// engineImagesWait bounds engineImages's ssh: the guest may be wedged, and the result must not wait on it.
+const engineImagesWait = 30 * time.Second
+
+// engineImages are the images the verify run's Docker engine pulled (pulledImages, D-473): none, with a note, when
+// the engine cannot be asked.
+func (s *session) engineImages() []string {
+	var known []string
+	if gi, err := readGoldenImages(s.p.golden); err == nil {
+		for _, g := range gi.all() {
+			known = append(known, g.Guest)
+		}
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, engineImagesWait)
+	defer cancel()
+	var out strings.Builder
+	if err := s.g.ssh(ctx, s.p.admin, dockerImagesCommand, cmdIO{stdout: &out, stderr: io.Discard}); err != nil {
+		sys.Info("note: cannot list the images the verify run's Docker engine pulled: %v", err)
+		return nil
+	}
+	return pulledImages(out.String(), known)
 }
 
 // verifyLost is why emu stopped the guest under a verify run, so that what it reported is not the command's result:

@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/linuximage"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/workspace"
@@ -50,7 +52,8 @@ func stageVerify(dir string, o *driver.RunOptions) error {
 
 // verificationOf is root's verify command for emu review: the host policy's verify and image keys, the policy inputs a
 // session of the repo gets (include, env, siblings, base, shm: they key the stored results), its verify_timeout,
-// verify_allow (D-191) and verify_docker (D-360), keyed too, and the results file. Nothing is read from the repo.
+// verify_allow (D-191) and verify_docker (D-360) with the engine's sources (D-473), keyed too, docker_mem, and the
+// results file. Nothing is read from the repo.
 func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug) importer.Verification {
 	keys := p.Repo(root)
 	v := importer.Verification{Command: keys.Verify, Image: p.RepoImage(root), Store: importer.VerifyStore(c.StateDir, slug),
@@ -58,7 +61,14 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 		Landed: workspace.LandedCachePath(c, slug), Analyses: workspace.AnalysisCachePath(c, slug)}
 	v.Report = keys.VerifyReport
 	v.Timeout = keys.VerifyTimeout.Duration()
-	v.Docker = keys.VerifyDocker
+	if v.Docker = keys.VerifyDocker; v.Docker {
+		if keys.DockerMem != nil {
+			v.DockerMem = *keys.DockerMem
+		}
+		// The engine is the Linux image's Docker Engine, pinned by that image's sources (D-473); an unreadable digest
+		// keys as none, which only makes a stored result miss.
+		v.Engine, _ = linuximage.Assets(shipped.Assets)
+	}
 	for _, h := range keys.VerifyAllow {
 		v.Hosts = append(v.Hosts, string(h))
 	}
@@ -78,8 +88,8 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 // importVerification is verificationOf for emu import, run by d, the backend the import exported from, with the cpus
 // and mem the repo's sessions get there from the policy (no flags), and the include paths and siblings checked on the
 // host as emu run checks them. A policy input the host refuses (a missing include path, a sibling holding
-// credentials, verify_docker until emu has its engine VM) is Unready: the run does not happen, and says why. d
-// decides whether and how it runs the command.
+// credentials, verify_docker off the Linux VM route) is Unready: the run does not happen, and says why. d decides
+// whether and how it runs the command.
 func importVerification(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug, d driver.Driver) (importer.Verification, error) {
 	v := verificationOf(c, p, root, slug)
 	opts, _, err := ScanRunArgs(nil)
@@ -90,8 +100,8 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 	v.CPUs, v.Mem, v.Verifier = opts.CPUs, opts.MemOr(d.Defaults().Mem), d
 	path := repopkg.Path{Root: root}
 	opts.Include = nil // the --include flag is a session's own
-	if v.Docker {
-		v.Unready = policy.DockerRefusal("verify_docker", d.Kind(), runtime.GOOS).Error()
+	if err := policy.DockerRefusal("verify_docker", d.Kind(), runtime.GOOS); v.Docker && err != nil {
+		v.Unready = err.Error()
 	} else if v.Include, err = checkedIncludes(path, &opts, repopkg.BuildOf(context.Background(), root, opts.BuildOutput)); err != nil {
 		v.Unready = err.Error()
 	} else if v.Siblings, err = checkSiblings(c, root, opts.Siblings); err != nil {

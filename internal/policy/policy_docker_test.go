@@ -12,7 +12,8 @@ import (
 )
 
 // docker, verify_docker and docker_mem are per repo (D-360): emu run and import read them for that repo alone, and
-// policy show lists them, each switch marked refused, and docker_mem with its default, the sessions' mem, when unset.
+// policy show lists them, each switch marked refused off the Linux VM route (D-470), and docker_mem with its default,
+// the sessions' mem, when unset.
 func TestPolicyDocker(t *testing.T) {
 	p, err := ParsePolicy("p.toml", "[repo.\"/r\"]\ndocker = true\nverify = \"just test\"\nverify_docker = true\ndocker_mem = \"4096m\"\n"+
 		"[repo.\"/v\"]\nverify = \"just test\"\nverify_docker = true\n[repo.\"/off\"]\ndocker = false\n")
@@ -24,22 +25,30 @@ func TestPolicyDocker(t *testing.T) {
 	if !o.Docker || !p.Repo("/r").VerifyDocker {
 		t.Errorf("/r: docker %v, verify_docker %v", o.Docker, p.Repo("/r").VerifyDocker)
 	}
+	if o.DockerMem == nil || *o.DockerMem != sys.Mem(4*sys.GiB) || p.Repo("/r").DockerMem == nil || *p.Repo("/r").DockerMem != sys.Mem(4*sys.GiB) {
+		t.Errorf("/r: docker_mem %v (session), %v (verify)", o.DockerMem, p.Repo("/r").DockerMem)
+	}
 	want := []Effective{{"docker", "true" + dockerRefused, FromRepo}, {"verify_docker", "true" + dockerRefused, FromRepo},
 		{"docker_mem", "4g", FromRepo}}
-	if got := p.DockerSettings("/r", sys.Mem(6*sys.GiB)); !slices.Equal(got, want) {
+	if got := p.DockerSettings("/r", sys.Mem(6*sys.GiB), workspace.KindContainer); !slices.Equal(got, want) {
 		t.Errorf("policy show = %+v, want %+v", got, want)
+	}
+	// The Linux VM route serves both switches, so policy show does not mark them refused there.
+	want = []Effective{{"docker", "true", FromRepo}, {"verify_docker", "true", FromRepo}, {"docker_mem", "4g", FromRepo}}
+	if got := p.DockerSettings("/r", sys.Mem(6*sys.GiB), workspace.KindLinuxVM); !slices.Equal(got, want) {
+		t.Errorf("policy show on the Linux VM route = %+v, want %+v", got, want)
 	}
 	// verify_docker needs verify, not docker; docker_mem defaults to the sessions' mem.
 	var v driver.RunOptions
 	p.Apply(&v, "/v", driver.Defaults{})
 	want = []Effective{{"verify_docker", "true" + dockerRefused, FromRepo}, {"docker_mem", "6g (as mem)", FromDefault}}
-	if got := p.DockerSettings("/v", sys.Mem(6*sys.GiB)); v.Docker || !p.Repo("/v").VerifyDocker || !slices.Equal(got, want) {
+	if got := p.DockerSettings("/v", sys.Mem(6*sys.GiB), workspace.KindMacOS); v.Docker || !p.Repo("/v").VerifyDocker || !slices.Equal(got, want) {
 		t.Errorf("/v: docker %v, verify_docker %v, policy show %+v, want %+v", v.Docker, p.Repo("/v").VerifyDocker, got, want)
 	}
 	for _, root := range []string{"/off", "/elsewhere"} {
 		var other driver.RunOptions
 		p.Apply(&other, root, driver.Defaults{})
-		if shown := p.DockerSettings(root, sys.Mem(6*sys.GiB)); other.Docker || p.Repo(root).VerifyDocker || shown != nil {
+		if shown := p.DockerSettings(root, sys.Mem(6*sys.GiB), workspace.KindLinuxVM); other.Docker || p.Repo(root).VerifyDocker || shown != nil {
 			t.Errorf("%s: docker %v, verify_docker %v, shown %+v", root, other.Docker, p.Repo(root).VerifyDocker, shown)
 		}
 	}
@@ -75,10 +84,16 @@ func TestPolicyDockerRejects(t *testing.T) {
 	}
 }
 
-// Until emu has its engine VM, every session and verify run that asks for Docker is refused, and the refusal names
-// that precondition: on a macOS host's container route, on a Linux host (no engine VM, so the host's own kernel, and
-// no reaper), and on the macOS VM route, which has no engine at all. No command gets past it, so it has no try line.
+// Off the Linux VM route, every session and verify run that asks for Docker is refused, and the refusal names the
+// precondition: on a macOS host's container route, on a Linux host (no engine VM, so the host's own kernel, and no
+// reaper), and on the macOS VM route, which has no engine at all. No command gets past it, so it has no try line. The
+// Linux VM route, whose session VMs start their own engine (D-470), refuses neither key.
 func TestDockerRefusal(t *testing.T) {
+	for _, key := range []string{"docker", "verify_docker"} {
+		if err := DockerRefusal(key, workspace.KindLinuxVM, "darwin"); err != nil {
+			t.Errorf("the Linux VM route refuses %s: %v", key, err)
+		}
+	}
 	for _, tc := range []struct {
 		name, key string
 		kind      workspace.Kind

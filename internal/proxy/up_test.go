@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/goproxy"
 )
 
 func TestParsePortBase(t *testing.T) {
@@ -61,9 +62,12 @@ func TestHostPortsFor(t *testing.T) {
 		if want := []int{tc.keys, tc.vm, tc.vmLast, tc.goproxy, tc.vm1, tc.vm1Last, tc.verify0, tc.verify1}; !slices.Equal(got, want) {
 			t.Errorf("base %q: keys, slot 0's first and last VM, Go module proxy, slot 1's first and last VM, the slots' verify = %v; want %v", tc.env, got, want)
 		}
+		if img := h.Image(); img != h.GoProxy()+goproxy.ImagePort-goproxy.Port || img != h.Of(VMVerifyListener(VMSlots-1))+1 {
+			t.Errorf("base %q: the image route at %d, want the port after the last Linux slot's verify listener", tc.env, img)
+		}
 		if tc.env == strconv.Itoa(maxPortBase) {
-			if top := h.Of(VMVerifyListener(VMSlots - 1)); top != 65535 {
-				t.Errorf("the last Linux slot's verify listener at the highest base is %d, want 65535", top)
+			if top := h.Image(); top != 65535 {
+				t.Errorf("the image route at the highest base is %d, want 65535", top)
 			}
 		}
 	}

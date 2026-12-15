@@ -13,8 +13,10 @@
 #                /etc/emu/manifest installed, sshd's settings, the keys root-owned, no sudo for the agent, the console
 #                getty, sshd-keygen and systemd-ssh-generator masked, cloud-init sealed, the guest filter loaded,
 #                cgroup v2, and Docker: dockerd started (and stopped again when it was not running), overlayfs
-#                storage, cgroup v2, the proxy setting, and a container run on the default bridge from an image made
-#                of the guest's own /usr/bin/true
+#                storage, cgroup v2, the proxy setting, a container run on the default bridge from an image made of
+#                the guest's own /usr/bin/true, and what the agent's rootless engine needs (DECISIONS D-470): the
+#                rootless extras, newuidmap/newgidmap, slirp4netns, the agent's subordinate ids alone, and unprivileged
+#                user namespaces allowed (no AppArmor restriction on them)
 set -euo pipefail
 
 SID_DIR=/run/emu
@@ -88,7 +90,7 @@ sshd_value() {
 check_versions() {
   local p want got
   [ -s "$MANIFEST" ] || { bad "$MANIFEST is missing"; return; }
-  for p in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; do
+  for p in docker-ce docker-ce-cli docker-ce-rootless-extras containerd.io docker-buildx-plugin docker-compose-plugin; do
     want=$(awk -v p="$p" '$1 == p { print $2 }' "$MANIFEST")
     got=$(dpkg-query -W -f '${Version}' "$p" 2>/dev/null || true)
     expect "$p" "$got" "$want"
@@ -107,7 +109,7 @@ check_sshd() {
   expect "sshd authorizedkeysfile" "$(sshd_value authorizedkeysfile)" "$KEYS_DIR/%u"
   expect "sshd allowusers" "$(sshd_value allowusers)" "admin agent"
   # Any listen address on those ports, which GatewayPorts no keeps on the loopback.
-  expect "sshd permitlisten" "$(sshd_value permitlisten)" "*:3128 *:3129 *:3130 *:3131"
+  expect "sshd permitlisten" "$(sshd_value permitlisten)" "*:3128 *:3129 *:3130 *:3131 *:3132"
   expect "sshd gatewayports" "$(sshd_value gatewayports)" no
   expect "sshd allowstreamlocalforwarding" "$(sshd_value allowstreamlocalforwarding)" local
   expect "sshd hostkey" "$(sshd_value hostkey)" "$HOST_KEY"
@@ -178,9 +180,28 @@ check_docker() {
   fi
   docker image rm -f "$CHECK_IMAGE" >/dev/null 2>&1 || true
   rm -f "$tar"
+  check_rootless
   if [ "$was" != active ]; then
     systemctl stop docker.service docker.socket containerd.service || bad "dockerd does not stop"
   fi
+}
+
+# check_rootless: what the agent's rootless engine needs (D-470).
+check_rootless() {
+  local f v
+  for f in /usr/bin/dockerd-rootless.sh /usr/bin/rootlesskit /usr/bin/slirp4netns /usr/bin/newuidmap /usr/bin/newgidmap; do
+    if [ -x "$f" ]; then ok "$f"; else bad "$f is missing"; fi
+  done
+  expect "/etc/subuid" "$(cat /etc/subuid 2>/dev/null)" "agent:100000:65536"
+  expect "/etc/subgid" "$(cat /etc/subgid 2>/dev/null)" "agent:100000:65536"
+  for f in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
+    [ -r "$f" ] || continue
+    v=$(cat "$f")
+    case "$f" in
+      *clone) expect "${f#/proc/sys/}" "$v" 1 ;;
+      *) expect "${f#/proc/sys/}" "$v" 0 ;;
+    esac
+  done
 }
 
 check() {

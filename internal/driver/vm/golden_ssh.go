@@ -32,6 +32,7 @@ type sshMode struct {
 	keys    string   // a second -R on forward's tunnel: the guest's port of the session's key forwarder
 	mcp     string   // a further -R on forward's tunnel: the guest's port of the session's MCP gateway
 	goproxy string   // a further -R on forward's tunnel: the guest's port of the Go module proxy (dev only)
+	mirror  string   // a further -R on forward's tunnel: the guest's port of the image route, a Docker engine's mirror
 	publish []string // -L forwards on forward's tunnel: the session's published ports, host to guest
 	// local are -L forwards from owner-only Unix sockets on the host to the guest's loopback ports or Unix sockets: the
 	// proxy VM's relay (proxyvm.go), which runs no command, and a sidecar's, which runs its container (D-463). A socket
@@ -46,11 +47,11 @@ type sshMode struct {
 // sshArgs is the argument list of every ssh emu runs to a guest (docs/design-vm-driver.md 5.8): the owner's
 // ~/.ssh/config and ssh-agent never apply, the host key must match the pinned known_hosts file under hostKeyAlias,
 // and nothing prompts. The zero mode forwards nothing and allocates no terminal; m.tty asks for one, and only
-// m.forward's tunnel forwards, then nothing but that one port out (and m.keys's, m.mcp's and m.goproxy's to the key
-// forwarder, the MCP gateway and the Go module proxy) and m.publish's ports in. remote is one shell command line, as
-// remoteCommand builds it; a tunnel takes none. m.mux runs the command on a shared connection (sshMux) and, with
-// m.muxExit, asks that connection to exit; the connection's login is the one of the first call that made it, so a
-// socket is only ever named with the login it was made for.
+// m.forward's tunnel forwards, then nothing but that one port out (and m.keys's, m.mcp's, m.goproxy's and m.mirror's
+// to the key forwarder, the MCP gateway, the Go module proxy and its image route) and m.publish's ports in. remote is
+// one shell command line, as remoteCommand builds it; a tunnel takes none. m.mux runs the command on a shared
+// connection (sshMux) and, with m.muxExit, asks that connection to exit; the connection's login is the one of the
+// first call that made it, so a socket is only ever named with the login it was made for.
 func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []string {
 	a := []string{
 		"-F", "/dev/null",
@@ -109,7 +110,7 @@ func (m sshMode) forwardArgs(remote string) []string {
 		}
 	case m.forward != "":
 		a = append(a, "-N", "-T", "-R", m.forward)
-		for _, r := range []string{m.keys, m.mcp, m.goproxy} {
+		for _, r := range []string{m.keys, m.mcp, m.goproxy, m.mirror} {
 			if r != "" {
 				a = append(a, "-R", r)
 			}

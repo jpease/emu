@@ -10,8 +10,9 @@
 //	cpus = 2
 //
 // then `EMU_INSTANCE=it EMU_PORT_BASE=4128 ... bin/emu vm golden linux [--file OUT/disk.tar.xz]` (the variables of
-// testinstance.Settings) and `just build`. Without the switch or a Linux golden they skip. They start the instance's
-// proxy (Docker) and boot at most two 2 GB Linux VMs at once.
+// testinstance.Settings; EMU_IT_INSTANCE with its own EMU_PORT_BASE and EMU_NET_POOL_* names another instance) and
+// `just build`. Without the switch or a Linux golden they skip. They start the instance's proxy (Docker) and boot at
+// most two 2 GB Linux VMs at once.
 //
 // They load the vm-pf rules with sudo as a session does, and read the neighbour table through vm-pf. On a host where
 // the runner may not run sudo, EMU_VM_IT_NO_ROOT=1 answers vm-pf in the test instead and takes a lease's address
@@ -30,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,6 +41,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -172,7 +175,8 @@ func (x *vmIT) linuxClone(slug repo.Slug) string {
 	return ""
 }
 
-// noVMLeft fails when a VM of the route still runs, a clone of slug is left or a Linux slot is held.
+// noVMLeft fails when a VM of the route still runs, a clone of slug is left or a Linux slot is held by the tests'
+// instance. The slots are the host's, shared by every instance, so another instance's VM is not this test's.
 func (x *vmIT) noVMLeft(slug repo.Slug) {
 	x.t.Helper()
 	if n, err := x.d.LiveSessions(context.Background()); err != nil || n != 0 {
@@ -181,8 +185,10 @@ func (x *vmIT) noVMLeft(slug repo.Slug) {
 	if sc, err := x.d.clonesFor(slug); err != nil || len(sc.live)+len(sc.leftover)+len(sc.exported)+len(sc.discard) != 0 {
 		x.t.Errorf("clones after the session: %+v, %v", sc, err)
 	}
-	if held, err := linuxSlots.held(x.c.HostStateDir); err != nil || len(held) != 0 {
-		x.t.Errorf("Linux slots held after the session: %q, %v", held, err)
+	held, err := linuxSlots.held(x.c.HostStateDir)
+	mine := slices.DeleteFunc(held, func(h string) bool { return instance.OfHolder(h) != testinstance.Name })
+	if err != nil || len(mine) != 0 {
+		x.t.Errorf("Linux slots held after the session: %q, %v", mine, err)
 	}
 }
 
@@ -400,18 +406,31 @@ func TestLinuxVMChildSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := shell(proxy.NetLLM, "echo work > left.txt; sync; sleep 600")
+	if os.Getenv(childDockerEnv) == "1" {
+		// A nested container leaves a directory only one of the engine's subordinate ids can read (D-475).
+		x.docker = map[string]bool{root.String(): true}
+		o = shell(proxy.NetDev, `docker run --rm -v "$PWD:/w" `+dockerITImage+` sh -c 'mkdir -p /w/p && echo x > /w/p/f && chown -R 1234:1234 /w/p && chmod 700 /w/p'
+echo work > left.txt; sync; sleep 600`)
+	}
 	o.Timeout = sys.Timeout(5 * time.Minute)
 	_, _ = x.run(root, o)
 }
 
+// childDockerEnv makes TestLinuxVMChildSession's session one with Docker, whose nested container writes as another id.
+const childDockerEnv = "EMU_LINUX_IT_CHILD_DOCKER"
+
 // killedLinuxSession runs a session in a child process and SIGKILLs it: with started false as soon as its VM runs,
 // before its workspace is in; otherwise once the store records the workspace in and the tool has had time to write.
 // emu-vm stops the VM when its parent dies. It returns the clone, stopped.
-func (x *vmIT) killedLinuxSession(root repo.Path, slug repo.Slug, started bool) string {
+func (x *vmIT) killedLinuxSession(root repo.Path, slug repo.Slug, started bool, env ...string) string {
 	t := x.t
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLinuxVMChildSession$", "-test.v")
-	cmd.Env = append(os.Environ(), "EMU_LINUX_IT_CHILD="+root.String())
+	cmd.Env = append(append(os.Environ(), "EMU_LINUX_IT_CHILD="+root.String()), env...)
+	settle := 10 * time.Second // the tool runs and writes left.txt
+	if slices.Contains(env, childDockerEnv+"=1") {
+		settle = 40 * time.Second // and before that pulls an image and runs a container
+	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -429,7 +448,7 @@ func (x *vmIT) killedLinuxSession(root repo.Path, slug repo.Slug, started bool) 
 			break
 		}
 		if m, _ := x.d.ws(slug).readMeta(); m.Started == filepath.Base(clone) {
-			time.Sleep(10 * time.Second) // the tool runs and writes left.txt
+			time.Sleep(settle)
 			break
 		}
 	}

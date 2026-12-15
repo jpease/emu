@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
@@ -457,8 +458,9 @@ func TestPolicyBuildOutputAndNestedCrate(t *testing.T) {
 	}
 }
 
-// A session of a repo whose policy turns docker on is refused before anything is copied, with the refusal naming
-// emu's engine VM (D-360); docker = false runs as before.
+// A session of a repo whose policy turns docker on is refused on the container route before anything is copied, with
+// the refusal naming emu's engine VM (D-360); docker = false runs as before. The Linux VM route takes it (D-470), with
+// docker_mem for its engine.
 func TestDockerSessionRefused(t *testing.T) {
 	root := hostRepo(t, "go.mod")
 	for _, tc := range []struct {
@@ -478,6 +480,16 @@ func TestDockerSessionRefused(t *testing.T) {
 			t.Errorf("%q: %v, want %v", tc.table, err, want)
 		case !tc.refused && err != nil:
 			t.Errorf("%q: %v", tc.table, err)
+		}
+		o, err = ParseRun([]string{root.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolveRun(context.Background(), c, o, root, vm.NewLinux(c)); err != nil {
+			t.Errorf("%q on the Linux VM route: %v", tc.table, err)
+		}
+		if strings.Contains(tc.table, "docker_mem") && (o.DockerMem == nil || *o.DockerMem != sys.Mem(4*sys.GiB)) {
+			t.Errorf("%q: docker_mem %v", tc.table, o.DockerMem)
 		}
 	}
 }

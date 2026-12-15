@@ -11,8 +11,8 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// dockerRefused is the note `emu policy show` puts beside a docker or verify_docker that is on: every session and
-// verify run that sets one is refused until emu has its engine VM (DECISIONS D-360).
+// dockerRefused is the note `emu policy show` puts beside a docker or verify_docker that is on, on every route but the
+// Linux VM route: its sessions and verify runs are refused (DECISIONS D-360, D-470).
 const dockerRefused = " (refused until emu has its engine VM)"
 
 // resolveDocker checks the repo-only docker, verify_docker and docker_mem keys (DECISIONS D-360,
@@ -51,19 +51,19 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 }
 
 // DockerRefusal is why a session (key docker) or a verify run (key verify_docker) of a repo whose policy turns the
-// key on cannot have its Docker engine, on a backend of kind on a host running goos (a runtime.GOOS value). Every case
-// refuses until emu has its engine VM (DECISIONS D-012, D-360): an engine inside Docker Desktop's VM would share that
-// kernel with every other container. A Linux host has no engine VM (it is a macOS design, so an engine there runs on
-// the host's own kernel) and no reaper emu installs to stop an engine at its deadline. The macOS VM route has no
-// Docker engine at all. The refusal names the precondition; no command gets past it, only taking the key out of the
-// policy does.
+// key on cannot have its Docker engine, on a backend of kind on a host running goos (a runtime.GOOS value), or nil on
+// the Linux VM route, whose session VMs start their own engine (DECISIONS D-470). Every other route refuses (D-012,
+// D-360): an engine inside Docker Desktop's VM would share that kernel with every other container. A Linux host has no
+// engine VM (it is a macOS design, so an engine there runs on the host's own kernel) and no reaper emu installs to stop
+// an engine at its deadline. The macOS VM route has no Docker engine at all. The refusal names the precondition; no
+// command gets past it, only taking the key out of the policy does.
 func DockerRefusal(key string, kind workspace.Kind, goos string) error {
 	what := "policy key " + key + " (repo-only) asks for in-session Docker"
 	switch {
+	case kind == workspace.KindLinuxVM:
+		return nil
 	case kind == workspace.KindMacOS:
 		what += `, which the macOS VM route has no engine for: it is for the container route (route = "container"), and needs emu's engine VM there`
-	case kind == workspace.KindLinuxVM:
-		what += ", which the Linux VM route (linux_route = \"vm\") does not start in its session VMs yet"
 	case goos != "darwin":
 		what += ", which needs an isolated engine emu does not have on " + goos + ": the engine VM is a macOS design, so an engine here would share the host's own kernel, and emu installs no reaper here to stop it at its deadline"
 	default:
@@ -83,18 +83,23 @@ func dockerClientVar(n string) bool {
 	return slices.Contains(dockerClientNames, n) || strings.HasPrefix(n, "TESTCONTAINERS_")
 }
 
-// DockerSettings are root's docker, verify_docker and docker_mem as `emu policy show` prints them: each switch only
-// when the repo's table turns it on, with the note that it is refused for now, and docker_mem when set or, with a
-// switch on, its default mem, the memory the repo's sessions get.
-func (p *Policy) DockerSettings(root string, mem sys.Mem) []Effective {
+// DockerSettings are root's docker, verify_docker and docker_mem as `emu policy show` prints them for a repo whose
+// sessions run on a backend of kind: each switch only when the repo's table turns it on, with the note that it is
+// refused on every route but the Linux VM route, and docker_mem when set or, with a switch on, its default mem, the
+// memory the repo's sessions get.
+func (p *Policy) DockerSettings(root string, mem sys.Mem, kind workspace.Kind) []Effective {
 	t := p.table(root)
+	note := dockerRefused
+	if kind == workspace.KindLinuxVM {
+		note = ""
+	}
 	var out []Effective
 	for _, k := range []struct {
 		name string
 		on   bool
 	}{{"docker", t.docker}, {"verify_docker", t.verifyDocker}} {
 		if k.on {
-			out = append(out, Effective{k.name, "true" + dockerRefused, FromRepo})
+			out = append(out, Effective{k.name, "true" + note, FromRepo})
 		}
 	}
 	switch {

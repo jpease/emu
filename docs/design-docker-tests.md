@@ -1,7 +1,8 @@
 # Design: Docker-backed tests for a session's repo (#44)
 
-Status: proposal, revised after the spike. Step C6, the image route of section 6, is built (D-430 to D-432); section
-9.1 says what of it is left.
+Status: proposal, revised after the spike. Step C6, the image route of section 6, is built (D-430 to D-432). On the
+engine-VM shape the owner chose (#62: one Linux VM per session), Docker in a session and in verify is built on the
+Linux VM route without the sidecar (#111, D-470 to D-475); section 13 says what that shape changed in this design.
 
 - The owner chose to run a spike first (comment on #44). It ran on the host on 2026-12-13 on Docker Desktop 29.10.1;
   section 11 holds its results. They replace the inferences of the first draft that the spike measured, and settle
@@ -359,6 +360,10 @@ nothing today (D-159). Section 7.2 closes both.
 
 ### 5.1 Option 1: a daemon per session, in a sidecar container
 
+**Replaced on the engine-VM shape (#111):** there is no sidecar. A session's own Linux VM runs a rootless engine as the
+agent, and the session's container gets its socket; R1 to R6 are reassessed in section 13 and D-470. Items 5, 6, 8,
+9, 10 and 13 below carry over in the form section 13 gives them.
+
 **How it works, end to end.** For a repo whose policy sets `docker = true` (section 7.1), on the container route:
 
 1. **Start.** `emu run` (and so a task) starts the sidecar `<session>-docker` before the session, as it starts the key
@@ -463,6 +468,9 @@ It commits emu to per-session components beyond the two it has, which is the poi
 not fit the macOS VM route.
 
 ### 5.2 Option 2: a Docker-capable stage in import's verify, opted in separately
+
+**On the engine-VM shape (#111):** the verify run's throwaway Linux VM runs the engine, with no sidecar; the separate
+key, the "not run" rule and the run key stand (section 13, D-473).
 
 **How it works, end to end.** For a repo whose policy sets `verify_docker = true`, a key of its own beside
 `docker = true` (section 7.1), `emu import`'s verify (D-056, D-181) starts the same sidecar for each verify run, on the
@@ -585,6 +593,10 @@ source, and that nested resource limits are not enforced. A task inherits them w
 task caller cannot set or clear them (D-137).
 
 ### 7.2 Limits and cleanup
+
+**On the engine-VM shape (#111):** nothing outlives the VM, which the watcher, the reaper and emu-vm's deadline stop
+and whose clone is deleted, so no socket or data volume exists to label or reap (C4 is not needed). The Linux host
+keeps its refusal.
 
 - **Volumes.** The data volume is anonymous and goes with the sidecar (section 5.1, item 4). The socket volume is
   named, so D-159 is amended: it carries `emu=1`, `emu.session`, the deadline and `emu.instance` labels, and both
@@ -757,6 +769,9 @@ same under (A) and (B); each option adds its own track before the keys are allow
     (D-430); tokens per D-431; cache, tags and bounds per D-432; the fuzz target is `FuzzParseImagePath`. The test
     that dockerd accepts the listener as its mirror, and the containerd store question, need a daemon and move to the
     step that points the session VM's daemon at the route.
+  - **Daemon check done (#111, D-471):** Docker Engine 29.10.1 with the containerd store takes the route as its
+    mirror through the tunnel and pulls through it; an image of another registry never reaches the route. The route
+    gained the blob host the registry actually redirected to, and its port is published for the tunnels.
 - **C7. Verify stage (M).** Needs C5, C6. `verifyArgs` and `createVerifyNet` start the sidecar on the run's network
   when `verify_docker` is set; the "not run" rule of decision 8; the run key and the pulled digests of the D-130
   amendment.
@@ -800,7 +815,7 @@ Total under (A): core plus A1 and A2, about five to six weeks.
 - **B3. Heavy-workload verification (M).** D-012's verification task (#154) with sessions and a docker-enabled
   session under load; memory and disk of the VM sized.
 - **B4. Keys enabled on the engine VM only (S).** C2's refusal lifted when the engine is the VM; on any other engine
-  the keys keep refusing.
+  the keys keep refusing. Done for the Linux VM route (#111, D-470): the refusal is lifted there only.
 
 Total under (B): B1 to B4, about four to six weeks, plus the core track; with the core track run in parallel where it
 does not need the VM (C1 to C5, C9), about six to eight weeks elapsed, eight to eleven weeks of work.
@@ -956,3 +971,24 @@ the backend extends `emu-vm` instead (D-370).
   1.5 s.
 - A `-v` bind of a host path gave an empty directory (no host mounts): config is copied in, and emu's proxy compose
   file needs an equivalent on the VM.
+
+## 13. What the engine-VM shape changed (#111)
+
+The owner's shape for #62 is one Linux VM per container session, cloned from emu's Linux golden and deleted at its
+end, with the session's tool in a container of the session image inside it (D-400, D-411). Docker in a session and in
+verify is built on that route (D-470 to D-475). Against this design:
+
+| Part of this design | On the engine-VM shape |
+|---|---|
+| Option 1's sidecar (5.1), rootless Docker (decision 3) | No sidecar, but rootless Docker stands: the session's VM runs rootless dockerd as the agent's uid (rootlesskit, slirp4netns), in a unit the admin starts, beside root's engine for the session container; with `docker = true` the container gets its socket (D-470). |
+| R1 to R5 (5.1) and R6 (section 12) | No outer container to relax; what each granted is what rootlessness needs in the guest itself (unprivileged user namespaces, the id-map helpers, a tap device), on a kernel that holds only this session. R6 is not needed: Debian's kernel does not restrict user namespaces (D-470). |
+| The socket volume at the same path (5.1 item 5) | The engine's runtime directory `/run/emu-docker`, mounted into the container at the same path; the container shares the guest's `/home`, so workspace binds resolve alike. |
+| `DOCKER_HOST`, `TESTCONTAINERS_HOST_OVERRIDE`, NO_PROXY (item 6) | Set; the override is `127.0.0.1`, since rootlesskit publishes ports on the guest's loopback, which the container shares. The docker CLI and its plugins come from the guest, at the engine's pinned versions, not from the session image (item 12). |
+| The daemon's egress (item 7, decision 4) | The engine's proxy is the session's tunnel; its mirror is the image route through the tunnel's `127.0.0.1:3132` on `dev` and in verify, none on `llm` (D-471). Other registries go to the proxy and its lists. |
+| Nested proxy and NO_PROXY (item 8) | slirp4netns's gateway `10.0.2.2` to the guest's loopback, and the CLI's `proxies` setting written at the tool's start, with the engine's fixed networks in NO_PROXY; everything else leaves as the agent's own connections, which the guest's filter drops (D-472). |
+| The nested self-check and its image (item 13) | The engine's start checks from a container made of the guest's own bash, timeout and getent, imported and removed again; no self-check image is built (C3 not needed). |
+| Volumes and reaping (items 4, 14; 7.2; D-159 amendment) | Nothing outlives the VM; the engine is stopped and files nested containers wrote under other ids are given back to the agent before every Linux export, recovery included (D-475). C4 not needed. |
+| Memory (decision 5) | `docker_mem` is added to the VM's memory; one VM bounds both (D-474). Nested limits are not enforced, as in the sidecar (no cgroups in rootless mode without a user manager). |
+| Verify (5.2, decision 8, D-130 amendment) | The verify run's VM runs the agent's engine; not run when it does not start; the key has the engine's sources; the result names the pulled images, read from the engine, since the route cannot tell VMs apart (D-473). |
+| Threat model T2 (4.4) | The agent's code reaches user namespaces with full capabilities inside them, but only in its own VM and never as root of the guest; the guest's filter, the host's vm-pf, the tunnel, Squid's lists and emu-vm's limits all still apply (D-470). |
+| The Linux host and the macOS VM route (7.1, decision 2) | Unchanged: refused. So is the container route on macOS. |
