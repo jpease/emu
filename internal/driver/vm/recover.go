@@ -257,7 +257,7 @@ func (d *Driver) Reap(ctx context.Context) error {
 		return err
 	}
 	if d.plat.linux {
-		return nil
+		return d.reapProxyVM(ctx)
 	}
 	if exists(vmDir) {
 		images{dir: vmDir}.sweepScratch(pidAlive, lockHeld)
@@ -291,7 +291,8 @@ func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	return err
 }
 
-// reapUnstarted deletes clones listed as unstarted when no emu VM holds a slot. A session that is starting holds its
+// reapUnstarted deletes clones listed as unstarted when no session VM holds a slot (a proxy VM's slot does not count:
+// it makes no session clone). A session that is starting holds its
 // slot from before it makes its clone until emu-vm has the clone's lock, so while any slot is held a clone with no
 // lock and no record may be one being started: it is left for a later reap, or for the next emu run of its repo.
 // The slots are probed after the clones were listed, so a session that takes one meanwhile made its clone after
@@ -300,7 +301,7 @@ func (d *Driver) reapUnstarted(clones []string) error {
 	if len(clones) == 0 {
 		return nil
 	}
-	if idle, err := othersIdle(d.c.HostStateDir, ""); err != nil || !idle {
+	if idle, err := sessionsIdle(d.c.HostStateDir); err != nil || !idle {
 		return err
 	}
 	return d.removeUnstarted(clones)

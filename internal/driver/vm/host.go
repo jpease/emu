@@ -35,7 +35,7 @@ const (
 )
 
 // pfVerbs are vm-pf's only arguments. The sudoers rule grants each as a full command line and nothing else.
-var pfVerbs = [...]string{"up", "down", "check", "neighbours"}
+var pfVerbs = [...]string{"up", "down", "check", "neighbours", "proxy"}
 
 // grantedCommands are the command lines the sudoers rule names, in its order.
 func grantedCommands() []string {

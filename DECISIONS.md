@@ -33,21 +33,21 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-495
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-495
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
-- **MCP gateway**: D-029, D-113
+- **MCP gateway**: D-029, D-113, D-460, D-463
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-500
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-500
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -307,6 +307,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   turns them on until this engine VM exists, which the owner made in-session Docker's precondition (#44).
 - **Amended (#58, #62):** un-deferred for Docker-backed tests (#44). The spike (#58) ran the engine VM on Lima and
   passed; the backend is built by extending emu's own VM driver, `emu-vm`, not on Lima or Colima (D-370).
+- **Amended (#110):** the Linux VM route's Squid, key forwarders, MCP gateways and Go module proxy run in a proxy VM
+  of each instance's own, with the same rendered rules (D-460).
 
 ### Container deadline enforced by a LaunchAgent {#D-013}
 
@@ -319,6 +321,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **No supervisor:** The per-session watcher and this reaper are the enforcement design. A single long-lived supervisor
   owning session lifecycle (#64) is not planned. Revisit it if the engine-VM or in-session Docker epics (#127, #128)
   are un-deferred, since they add per-session components to manage (owner decision).
+- **Amended (#110):** the Linux VM route's proxy VM has a supervisor (D-464). It owns that VM alone, not any session's
+  lifecycle; the watcher and the reaper stay the sessions' enforcement.
 
 ### Session watcher takes over enforcement when emu run dies (#138-#141) {#D-014}
 
@@ -5849,6 +5853,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#41):** each slot also has a verify listener, `vm0-verify` (3170) and `vm1-verify` (3171), for a verify
   run's `verify_allow` hosts, an entry of the same state on that listener alone. The highest published port is the base
   plus 43, so `EMU_PORT_BASE` accepts 1024 to 65492 and a named instance keeps clear of 3128-3171 (D-191).
+- **Amended (#110):** on the Linux VM route the Linux slots' listeners are the proxy VM's Squid's, which a slot's repo
+  hosts reach by copying the per-session files into the guest (D-465).
 
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
@@ -7121,6 +7127,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** measured in a clone with vm-pf not loaded: TCP to 1.1.1.1:443 and to the host's port 53 timed
   out, the tunnel on 127.0.0.1:3128 carried HTTP to a host listener, and a remote forward of port 4000 was refused.
   Docker's own rules (iptables-nft) coexist with the table; a container on the default bridge ran.
+- **Amended (#110):** the proxy VM replaces this table at each of its boots with one that also lets its Squid
+  container out to HTTPS (D-462); the image's table loads again at the next boot.
 
 ### The host gives a Linux session VM its session identity over ssh, into /run/emu (#108) {#D-393}
 
@@ -7177,6 +7185,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   until the proxy VM (#110).
 - **Rejected:** a separate driver package (a second copy of the session, store and recovery code); an environment
   variable as the switch (the owner's other host settings are policy keys, and a test instance has its own policy).
+- **Amended (#110):** the Linux VM route no longer needs the Docker stack for its proxy: its sessions use their
+  instance's proxy VM (D-460). The host's Docker still builds and holds the images the goldens and the proxy VM load.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7623,6 +7633,190 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   listing; after two weeks a conflicting finished task is either landed in another form or stale.
 - **Consequence:** a task with a real conflict waiting for the owner for more than 14 days drops out of the default
   listing; the last line names it.
+
+### The Linux VM route's proxy is a proxy VM of the instance's own (#110) {#D-460}
+
+- **Decision (owner, on #62: Squid, the key forwarders and the Go module proxy in one long-lived proxy VM, reached over
+  the pinned ssh tunnel; implementer: the rest):** while `linux_route = "vm"`, the Linux VM route's sessions and
+  verify runs use their emu instance's proxy VM, one Linux VM that holds only emu's proxy services:
+  - the proxy's compose project, `compose.yaml` unchanged, in the guest's Docker: Squid with the `squid.conf` and lists
+    emu renders for the Docker stack, so its rules are the Docker stack's (D-012's consequence), and the Go module
+    proxy with its image route (#64);
+  - each session's key forwarder and MCP gateway, as containers of their images (D-463).
+  The container route and the macOS VM route keep the Docker stack; moving them is #112.
+- **The MCP gateway moves too:** it holds the MCP servers' access tokens, key material as much as the provider keys,
+  and leaves through Squid's mcp listener. Left on the host, every Linux VM session with an MCP server would still need
+  the Docker stack's mcp listener for it, and its tokens would stay outside the VM boundary the keys moved behind. In
+  the proxy VM it leaves through that Squid's mcp listener, which no session reaches.
+- **Reason:** the services that hold the keys and decide every session's egress no longer share Docker Desktop's
+  kernel with the sessions or with other containers (D-012), and the host's pf confines them to what Squid needs
+  (D-466). One VM per instance, not per session: the Go module cache, Squid's log and the start cost are paid once.
+- **Consequence:**
+  - The Linux VM route no longer starts the Docker stack. The host's Docker still builds and holds the images the
+    goldens and the proxy VM load.
+  - `emu denied` and `emu allowed` read the Docker stack's log only. A Linux VM session's requests are in the proxy VM's
+    Squid log (`docker exec emu-proxy` in the guest); reading it is not part of #110.
+  - `emu reload` stops the proxy VM, which boots again with the current policy (D-467).
+- **Rejected:** a Squid in each session VM (the agent's VM would hold the allowlist's enforcement and the keys); a proxy
+  VM per session (a cache and a start per session); the Docker stack for the Linux VM route until #112.
+
+### The proxy VM is a clone of the Linux golden, its service images loaded from the host and checked by their layers (#110) {#D-461}
+
+- **Decision (owner: preloaded and digest-checked the way the session image is, or native with a reason; implementer:
+  preloaded):**
+  - The bundle is `vm_dir/linux-proxy/<instance's prefix>proxy.bundle` (`emu-proxy.bundle`, `emu-NAME-proxy.bundle`), an
+    APFS clone of the newest Linux golden, kept between boots.
+  - The first boot of a new bundle loads, from the host's Docker, Squid at `compose.yaml`'s pinned digest (pulled on the
+    host when missing, as compose would), and the Go module proxy, key forwarder and MCP gateway images built from this
+    binary's sources (their tags carry their sources' digest; built when missing). Each is saved by its image ID and
+    loaded over the admin's ssh as the golden's session images are (D-410), and tagged `emu-proxyvm/ROLE:loaded` in the
+    guest. A copy whose layers (the ordered digests of its uncompressed layers, which a save and a load keep) are not
+    the host image's is refused, and nothing starts.
+  - `<bundle>.json` (0600) records the golden and, per image, its host ID, its layers' digest and its guest ID. Every
+    boot compares the record with the host's images now and the newest golden, and makes the bundle again when either
+    changed (the Go module cache goes with it); before compose starts, it compares the guest's image IDs with the
+    record and loads the images again when they differ.
+- **Reason:** what the Linux golden does for the session image (D-410): no registry pull in the guest, which has no
+  egress but Squid's, and exactly the images the Docker stack runs. Layers rather than IDs: a single-platform save gets
+  a manifest of its own, so the guest's ID is not the host's (D-410), and labels would not cover Squid, which emu does
+  not build.
+- **Consequence:** the bundle also holds the golden's session images, which APFS shares and nothing in it runs. A new
+  Linux golden or a changed service image costs one image load (the four images are about 390 MB as Docker reports
+  them, Squid's 365 MB).
+- **Rejected:** Squid and the Go binaries installed in the Linux image: Debian's Squid is not the pinned image (another
+  version and layout), and every change to the key forwarder or the Go module proxy would need a new Linux image and a
+  release (D-390); a pull in the guest (registry egress of its own).
+
+### The proxy VM's configuration goes in over the admin's ssh; its filter lets only Squid out; emu answers its DNS (#110) {#D-462}
+
+- **Decision:**
+  - At each boot the supervisor copies one tar, on the admin's ssh stdin, into `/var/lib/emu-proxy` (root-owned):
+    `compose.yaml`, an override (`compose.vm.yaml`: the guest's Squid tag with `pull_policy: never`, its DNS at the
+    egress network's gateway, its fixed address 172.29.254.2 on an egress network of 172.29.254.0/29, and the image
+    route's port published on the loopback), the compose variables (the default instance's names, every port at its
+    container port, the instance's Go module proxy subnet, which `squid.conf` names), the rendered files, the
+    per-session files, the boot's filter, the DNS relay and an sshd drop-in. No share or argument carries them, and no
+    key or token is among them (D-463). The pools may not overlap the egress network: Squid's VM listeners refuse the
+    pools' sources, and the tunnels arrive from its gateway.
+  - The boot's filter replaces the image's `table inet emu_guest` (D-392) in one transaction: input and output as the
+    image has them; forwarded, only replies come in from the uplink, and only Squid's address goes out, to TCP 443 of
+    non-private addresses; a NAT table sends Squid's DNS (port 53 of the gateway) to the relay.
+  - DNS: the supervisor answers A and AAAA questions with the host's own resolver (30 s TTL, at most 512 bytes, other
+    types refused) on an owner-only Unix socket; the relay's ssh forwards the guest's 127.0.0.1:3129, a port the
+    image's sshd lets a remote forward use (D-391) and nothing in the proxy VM uses, to it; in the guest a Python relay
+    (the image's Python 3, cloud-init's), a transient unit with a dynamic user, asks each UDP question over that TCP
+    forward.
+  - The sshd drop-in `PermitOpen any`, in a file that sorts before the image's `000-emu.conf`, lets the admin's local
+    forwards reach the sidecars' Unix sockets (D-463). Only emu's keys log in, and the admin has root in the guest.
+- **Reason (measured on the development host, macOS 27.2):** vmnet's DNS forwarder at 192.168.64.1:53 answered no
+  query from the guest, over UDP or TCP, with the uplink open; a listener of an ad hoc signed program on vmnet's host
+  address got no packet (the macOS application firewall; the system's Python, which Apple signs, got them); the guest
+  has no resolver of its own (D-392). sshd's `PermitOpen 127.0.0.1:*` refuses every Unix socket ("Received request to
+  connect to path ..., but the request was denied").
+- **Rejected:** systemd-resolved with the forward as its server (it asks over UDP first; refused questions fail until
+  it falls back to TCP, and it tries UDP again later); DNS over TLS through resolved (it ended the handshake with a
+  self-signed certificate); a public resolver (another party learns the names, and the host's resolver settings no
+  longer apply); editing `compose.yaml` (the Docker stack's file stays as it is; the override carries the
+  differences).
+
+### A Linux VM session reaches the proxy VM through the host's sockets; its key forwarder and MCP gateway run there (#110) {#D-463}
+
+- **Decision:**
+  - The relay is one ssh as the proxy VM's admin, with a `-L` from `$EMU_TMP/proxyvm/l-PORT.sock` (the directory 0700,
+    each socket 0600, replaced when the relay starts again) to the guest's loopback port PORT, for every Linux slot's
+    VM listeners and verify listener and the Go module proxy's two ports, and the DNS forward of D-462.
+  - A session's tunnel keeps its `-R` forwards and its guest ports (D-188, D-411); each forward to the proxy ends on the
+    relay's socket for its listener instead of a host port: the slot's listener for its profile and class, the
+    verify listener for a verify run, the Go module proxy for dev. Squid tells the slots, profiles and classes apart by
+    listener, as before.
+  - The key forwarder and the MCP gateway: the session's ssh as the admin runs, as root, a container of the guest's
+    copy of their image with `--network host`, the admin's user, no capabilities, no new privileges, a read-only root,
+    256 MB, one CPU and 64 processes, listening on a socket in `/run/emu-proxy/KIND-PID-RANDOM` (0700, the admin's) and
+    leaving through Squid's keys or mcp listener on the loopback. The same ssh forwards the session's owner-only host
+    socket, which its tunnel already forwards the guest's port to, to that socket, and carries the keys, credentials,
+    tokens and the gateway's protocol on its stdin and stdout. Closing its stdin ends the container; the ssh's end
+    (emu run gone) removes it; each boot removes any left.
+  - The image route's socket (`l-3248.sock`) is ready for the session VMs' Docker (#111), whose forward is #111's.
+- **Reason:** no host TCP port carries a key or reaches a slot's listeners (design section 8 item 9): another local
+  user can enter neither socket directory. A session VM never reaches the proxy VM: every guest's filter and the
+  host's pf drop guest-to-guest traffic.
+- **Consequence:** while the proxy VM is down a session's connections fail at once and work again once the relay is
+  back; nothing in the session VM changes.
+- **Rejected:** the session VM reaching the proxy VM directly (a jump through the host's ssh: the session VM would
+  reach the proxy VM's sshd); host TCP ports; the forwarders on the host (the keys would stay outside the VM boundary).
+
+### The proxy VM has a supervisor of its own: started on demand, stopped when idle, booted again after a crash (#110) {#D-464}
+
+- **Decision:**
+  - The supervisor, the hidden `emu vm proxy serve`, is started detached (its own session; its log is
+    `<StateDir>/vm/proxy/serve.log`) by a session or verify run that finds none running, and holds the instance's
+    `run.lock` for its life. It publishes `state.json`: its pid, the boot's number, ready or not, the address and slot,
+    the last failure or how the last boot ended.
+  - Every emu process that needs the proxy VM holds the instance's `use.lock` shared until it exits. The supervisor
+    looks every second; once nobody has held it for 10 minutes, it takes it exclusively (a session that comes waits),
+    shuts the guest down and exits.
+  - A proxy VM that stops by itself while sessions use it (a crash, emu-vm killed, the boot's 24-hour deadline) is
+    booted again, with every boot's checks; three failed boots in a row while used end the supervisor, with the failure
+    in its state, which the waiting session reports.
+  - A Linux VM session watches its proxy VM every second: it starts a supervisor when none runs, and in a later boot
+    starts its key forwarder and MCP gateway again (emu run still holds their values).
+  - Proxy VMs take slots of their own: four, `$EMU_HOST_STATE/vm/proxy-slots/{0..3}`, MACs `02:65:6d:75:03:01` to
+    `:04` (vm-pf proxy's, D-466), 2 vCPUs and 2 GB each, under `linux_vm_mem` with the Linux session VMs (D-402).
+    They do not count for `machine_cap` (no session runs there) nor stop the reaper deleting unstarted clones; they
+    keep the vm-pf rules loaded.
+- **Reason:** emu-vm stops its VM when its parent exits, so the proxy VM needs a parent that outlives any one session.
+  D-013 rejects a supervisor of sessions; this one owns the proxy VM alone.
+- **Consequence:** `emu down` and `emu vm proxy stop` end it cleanly (SIGTERM); a killed supervisor takes emu-vm with
+  it (parent-death stop), and a running session's watch, or the next session, starts another.
+- **Rejected:** the first session as the proxy VM's parent (its end would cut the others); a LaunchAgent (it would run
+  while no Linux VM session does, and adds to the install).
+
+### Per-session hosts reach the proxy VM's Squid by copying the files in, then parse and reconfigure (#110) {#D-465}
+
+- **Decision (owner, after #123: the reconfigure takes the files and does the same visible-before-parse check; over ssh
+  copying them in and parsing is enough):** the Linux VM driver's reconfigure sends the rendered per-session files (the
+  files D-422 checks for) as a tar on the admin's ssh into the guest's sessions directory, each by rename, removes the
+  lists `sessions.conf` no longer names, then runs `squid -k parse && squid -k reconfigure` in the proxy container as
+  root. With no proxy VM ready it sends nothing: each boot copies the host's sessions directory, under the sessions
+  lock, before Squid starts.
+- **Reason:** the files are written in the guest, in the directory Squid's bind mount shows directly: the lag D-422
+  waits for is Docker Desktop's file sharing between the host and its VM, which this path does not cross.
+- **Consequence:** the host's sessions directory stays the one state (D-182, D-188), and the Docker stack's copy also
+  holds the Linux slots' entries, which match nothing there. `emu reap`'s drop of a dead session's slot lease
+  reconfigures the Docker stack only; the proxy VM keeps that entry until the slot's next holder replaces it before its
+  tunnel opens, or the proxy VM's next boot.
+
+### `vm-pf proxy` lets each running proxy VM out to HTTPS; `up` kills guest states only when it loads the rules (#110) {#D-466}
+
+- **Decision:**
+  - A fifth verb, `vm-pf proxy`, which the sudoers rule grants as an exact command line: it replaces the anchor
+    `com.apple/099.EmuVMProxy`, which pf evaluates before `com.apple/100.EmuVM`. For each address vmnet's leases give a
+    proxy VM MAC (D-464) whose neighbour entry, learnt afresh (`arp -d`, then one ping), names that MAC, it passes TCP
+    from the address to port 443 of every non-private address; with none, the anchor is emptied. It refuses unless
+    `up`'s rules are loaded. `down` flushes both anchors, and `check` is bad when the proxy anchor holds rules while the
+    guests' does not.
+  - The supervisor runs it once the proxy VM has taken its identity, and again after it stopped.
+  - `up` kills the guest addresses' states only when the rules were not loaded as it loads them. Before, every session
+    start cut the proxy VM's connections to the providers, which carry every running session's traffic.
+- **Reason:** Squid must reach the providers, and the host's pf stays the layer a guest cannot change (D-370). Port 443
+  alone: Squid connects to nothing else (`SSL_ports`), and its DNS goes over ssh (D-462).
+- **Consequence:** the rule names an address: a guest that took a running proxy VM's address and answered ARP for it
+  would get HTTPS out, which needs root in that guest (the agent has none, D-391, D-411), and its own filter drops it
+  (D-392). The new vm-pf needs `emu vm install` again; `emu vm doctor` reports the drift and the missing grant. The
+  owner's root checks are in docs/reference.md (Linux VM route, the proxy VM).
+
+### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
+
+- **Decision:**
+  - `emu vm proxy status` prints the supervisor's state, the bundle and its images, and the log; `emu vm proxy stop`
+    ends the proxy VM (a running session boots it again).
+  - `emu down` stops it before the compose project; `emu reload` stops it, so it boots with the current policy.
+  - `emu doctor` has a "Linux VM route: proxy VM" line while `linux_route = "vm"`, missing only when its last boot
+    failed and no supervisor is trying again; `emu vm doctor` prints its state.
+  - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets, its ready state, and the
+    proxy VM's vm-pf rules (vm-pf proxy) while the rules may be loaded.
+- **Reason:** the proxy VM is a long-lived VM that sessions depend on; each place that already covers emu's proxy and
+  VMs covers it too.
 
 ### The network sweep removes a key forwarder or MCP network whose session network is gone (#128) {#D-495}
 

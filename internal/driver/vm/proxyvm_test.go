@@ -1,0 +1,385 @@
+package vm
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/goproxy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// The proxy VM's filter lets exactly the Squid container out of the uplink, to HTTPS on public addresses, and sends
+// its DNS to the relay; nothing else leaves (D-462).
+func TestProxyFilterLetsOnlySquidOut(t *testing.T) {
+	f := proxyFilter()
+	squid := proxy.VMSquidAddress.String()
+	var accepts []string
+	for _, l := range strings.Split(f, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, `oifname "en*"`) && strings.HasSuffix(l, "accept") {
+			accepts = append(accepts, l)
+		}
+	}
+	if len(accepts) != 1 || !strings.Contains(accepts[0], "ip saddr "+squid) || !strings.Contains(accepts[0], "tcp dport 443") ||
+		!strings.Contains(accepts[0], "ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }") {
+		t.Errorf("the uplink's accept rules: %q", accepts)
+	}
+	for _, want := range []string{
+		"destroy table inet emu_guest", `iifname "en*" drop`, `oifname "en*" drop`, "type filter hook forward priority filter - 10; policy accept;",
+		"type filter hook output priority filter - 10; policy drop;", "type filter hook input priority filter - 10; policy drop;",
+		"ip saddr " + squid + " ip daddr " + proxy.VMEgressGateway.String() + " meta l4proto { tcp, udp } th dport 53 redirect to :5300",
+	} {
+		if !strings.Contains(f, want) {
+			t.Errorf("the filter lacks %q:\n%s", want, f)
+		}
+	}
+	if strings.Index(f, `oifname "en*" ip saddr`) > strings.Index(f, `oifname "en*" drop`) {
+		t.Error("the uplink's drop comes before Squid's accept")
+	}
+}
+
+// One boot's tar holds the compose project, the rendered files and the per-session files under proxy/, the filter,
+// the relay and the sshd drop-in, every file 0644; no key or token is in it.
+func TestProxyConfigTar(t *testing.T) {
+	ps, err := proxy.ParsePools("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := proxyConfig{compose: "name: emu\n", files: map[string]string{"squid.conf": "http_port 3128\n", "allow-dev.txt": "github.com\n"},
+		sessions: map[string]string{"sessions.conf": "# none\n", "vm-slot-2.txt": "a.example\n"}, pools: ps, digest: "abc"}
+	b, err := cfg.tar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	tr := tar.NewReader(b)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		if h.Mode != 0o644 {
+			t.Errorf("%s has mode %o", h.Name, h.Mode)
+		}
+		body, _ := io.ReadAll(tr)
+		got[h.Name] = string(body)
+	}
+	want := []string{"compose.vm.yaml", "compose.yaml", "dnsrelay.py", "env", "proxy.nft", "proxy/allow-dev.txt", "proxy/sessions/sessions.conf",
+		"proxy/sessions/vm-slot-2.txt", "proxy/squid.conf", "sshd.conf"}
+	names := slices.Sorted(func(yield func(string) bool) {
+		for n := range got {
+			if !yield(n) {
+				return
+			}
+		}
+	})
+	if !slices.Equal(names, want) {
+		t.Fatalf("tar members %q, want %q", names, want)
+	}
+	if got["proxy/squid.conf"] != "http_port 3128\n" || got["proxy/sessions/vm-slot-2.txt"] != "a.example\n" || got["compose.yaml"] != "name: emu\n" {
+		t.Errorf("tar contents: %q", got)
+	}
+	if !strings.Contains(got["env"], "EMU_PROXY_DIGEST=abc\n") || !strings.Contains(got["env"], "EMU_PROXY_DIR="+proxyGuestDir+"/proxy\n") {
+		t.Errorf("env: %s", got["env"])
+	}
+	if !strings.Contains(got["dnsrelay.py"], `UPSTREAM = ("127.0.0.1", 3129)`) || !strings.Contains(got["dnsrelay.py"], `LISTEN = ("0.0.0.0", 5300)`) {
+		t.Errorf("dnsrelay.py: %s", got["dnsrelay.py"])
+	}
+	if !strings.Contains(got["compose.vm.yaml"], "image: "+proxyGuestTag(roleSquid)) {
+		t.Errorf("compose.vm.yaml: %s", got["compose.vm.yaml"])
+	}
+}
+
+// dnsQuery is a DNS query for name of type qtype with ID 7 and RD set.
+func dnsQuery(name string, qtype uint16) []byte {
+	q := []byte{0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+	for _, l := range strings.Split(name, ".") {
+		q = append(q, byte(len(l)))
+		q = append(q, l...)
+	}
+	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(append(q, 0), qtype), dnsClassIN)
+}
+
+func rcodeOf(a []byte) int  { return int(binary.BigEndian.Uint16(a[2:4]) & 0xf) }
+func answersOf(a []byte) int { return int(binary.BigEndian.Uint16(a[6:8])) }
+
+// The proxy VM's DNS answers A and AAAA with the host's resolver, keeps a name with addresses of the other family a
+// name (no data, not missing), refuses every other question and any name that is not a host name, fits every answer in
+// one datagram, and does not answer a response.
+func TestDNSAnswers(t *testing.T) {
+	many := make([]netip.Addr, 60)
+	for i := range many {
+		many[i] = netip.AddrFrom4([4]byte{192, 0, 2, byte(i + 1)})
+	}
+	s := &dnsServer{lookup: func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		switch {
+		case host == "github.com" && network == "ip4":
+			return []netip.Addr{netip.MustParseAddr("140.82.121.4"), netip.MustParseAddr("140.82.121.3")}, nil
+		case host == "many.example" && network == "ip4":
+			return many, nil
+		case host == "v6.example" && network == "ip6":
+			return []netip.Addr{netip.MustParseAddr("2001:db8::1")}, nil
+		case host == "broken.example":
+			return nil, &net.DNSError{Err: "server misbehaving", Name: host, IsTemporary: true}
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}}
+	tests := []struct {
+		name    string
+		qtype   uint16
+		rcode   int
+		answers int
+	}{
+		{"github.com", dnsTypeA, dnsNoError, 2},
+		{"github.com", dnsTypeAAAA, dnsNoError, 0},
+		{"v6.example", dnsTypeAAAA, dnsNoError, 1},
+		{"v6.example", dnsTypeA, dnsNoError, 0},
+		{"missing.example", dnsTypeA, dnsNXDomain, 0},
+		{"broken.example", dnsTypeA, dnsServFail, 0},
+		{"github.com", 16, dnsRefused, 0},      // TXT
+		{"git hub.com", dnsTypeA, dnsRefused, 0}, // not a host name
+		{"many.example", dnsTypeA, dnsNoError, (dnsMaxUDP - 12 - len(dnsQuery("many.example", dnsTypeA)) + 12) / 16},
+	}
+	for _, tc := range tests {
+		a := s.answer(dnsQuery(tc.name, tc.qtype), dnsMaxUDP)
+		if a == nil || rcodeOf(a) != tc.rcode || answersOf(a) != tc.answers || len(a) > dnsMaxUDP {
+			t.Errorf("%s type %d: rcode %d, %d answers, %d bytes; want rcode %d, %d answers", tc.name, tc.qtype, rcodeOf(a), answersOf(a), len(a), tc.rcode, tc.answers)
+			continue
+		}
+		if binary.BigEndian.Uint16(a[0:2]) != 7 || binary.BigEndian.Uint16(a[2:4])&dnsQR == 0 {
+			t.Errorf("%s: the answer's ID or QR flag", tc.name)
+		}
+	}
+	resp := dnsQuery("github.com", dnsTypeA)
+	resp[2] |= 0x80
+	if s.answer(resp, dnsMaxUDP) != nil || s.answer([]byte{1, 2, 3}, dnsMaxUDP) != nil {
+		t.Error("a response or a short message got an answer")
+	}
+
+	// Over a connection, as the relay asks: one length-prefixed question, one length-prefixed answer.
+	c1, c2 := net.Pipe()
+	go s.serveConn(c2)
+	q := dnsQuery("github.com", dnsTypeA)
+	if _, err := c1.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+		t.Fatal(err)
+	}
+	var l [2]byte
+	if _, err := io.ReadFull(c1, l[:]); err != nil {
+		t.Fatal(err)
+	}
+	a := make([]byte, binary.BigEndian.Uint16(l[:]))
+	if _, err := io.ReadFull(c1, a); err != nil || answersOf(a) != 2 {
+		t.Errorf("over the connection: %v, %d answers", err, answersOf(a))
+	}
+	_ = c1.Close()
+}
+
+// A service image's copy is identified by its layers, whatever manifest the save and load wrote.
+func TestLayersDigest(t *testing.T) {
+	l := `["sha256:` + strings.Repeat("a", 64) + `","sha256:` + strings.Repeat("b", 64) + `"]`
+	d, err := layersDigest(l)
+	if err != nil || !strings.HasPrefix(d, "sha256:") {
+		t.Fatalf("%q, %v", d, err)
+	}
+	if d2, _ := layersDigest(`["sha256:` + strings.Repeat("b", 64) + `","sha256:` + strings.Repeat("a", 64) + `"]`); d2 == d {
+		t.Error("the layers' order does not count")
+	}
+	for _, bad := range []string{"", "null", "[]", `["sha256:xyz"]`, `{"a":1}`} {
+		if _, err := layersDigest(bad); err == nil {
+			t.Errorf("%q passed", bad)
+		}
+	}
+	a := proxyImages{{Role: roleSquid, Host: "sha256:1", Layers: d}, {Role: roleGoProxy, Host: "sha256:2", Layers: d}}
+	b := slices.Clone(a)
+	b[1].Guest = "sha256:9"
+	if !a.sameHost(b) {
+		t.Error("a guest ID changes the host images")
+	}
+	b[1].Host = "sha256:3"
+	if a.sameHost(b) || a.sameHost(a[:1]) {
+		t.Error("another host image, or one fewer, is the same")
+	}
+}
+
+// A Linux VM session's tunnel ends every forward to the proxy on the proxy VM relay's socket for the slot's listener of
+// its profile and class (D-463), its key forwarder's and MCP gateway's on their own sockets, and a verify run's on the
+// slot's verify listener; none on a host TCP port.
+func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
+	c := &config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"}
+	d := NewLinux(c)
+	pv := d.proxyVM()
+	s := &session{d: d, slot: slot{pool: &linuxSlots, n: 1}, keys: &keyProc{sock: "/t/keys/keyproxy.sock"}, mcp: &mcpProc{sock: "/t/mcp/mcpgw.sock"},
+		p: sessionPlan{net: proxy.NetDev, class: proxy.ClassOf(tool.ToolClaude, true), goproxy: 1}}
+	m := s.tunnelMode()
+	if want := guestPort + ":" + pv.sock(proxy.VMListener(3, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port); m.forward != want {
+		t.Errorf("forward %q, want %q", m.forward, want)
+	}
+	if m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.keys != keyForward("/t/keys/keyproxy.sock") || m.mcp != mcpForward("/t/mcp/mcpgw.sock") {
+		t.Errorf("forwards %+v", m)
+	}
+	for _, f := range []string{m.forward, m.goproxy} {
+		if !strings.Contains(f, ":/t/tmp/proxyvm/l-") {
+			t.Errorf("%q does not end on the relay's sockets", f)
+		}
+	}
+	s.p.net, s.keys, s.mcp = proxy.NetLLM, nil, nil
+	if m := s.tunnelMode(); m.goproxy != "" || m.keys != "" || m.mcp != "" {
+		t.Errorf("an llm session without sidecars: %+v", m)
+	}
+	s.p.registryOnly, s.p.hosts = true, []proxy.Host{"a.example"}
+	m = s.tunnelMode()
+	if m.forward != guestPort+":"+pv.sock(proxy.VMVerifyListener(3).Port) || m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) {
+		t.Errorf("a verify run with hosts: %+v", m)
+	}
+}
+
+// The relay's ssh forwards host sockets to the guest and the guest's DNS port to the host, and runs no command; a
+// sidecar's forwards its socket and runs its container.
+func TestSSHArgsLocalForwards(t *testing.T) {
+	a := sshArgs(login{user: "admin", key: "/k"}, "/kh", "192.168.64.9", sshMode{local: []string{"/s/l-3172.sock:127.0.0.1:3172"},
+		remote: []string{"127.0.0.1:3129:/s/dns.sock"}}, "")
+	joined := strings.Join(a, " ")
+	for _, want := range []string{"-o StreamLocalBindUnlink=yes", "-o StreamLocalBindMask=0177", "-N", "-L /s/l-3172.sock:127.0.0.1:3172",
+		"-R 127.0.0.1:3129:/s/dns.sock", "-o ExitOnForwardFailure=yes"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the relay's ssh lacks %q: %s", want, joined)
+		}
+	}
+	if a[len(a)-1] != "192.168.64.9" {
+		t.Errorf("the relay runs a command: %q", a[len(a)-1])
+	}
+	a = sshArgs(login{user: "admin", key: "/k"}, "/kh", "192.168.64.9", sshMode{local: []string{"/s/k.sock:/run/emu-proxy/keys-1/keyproxy.sock"}}, "run it")
+	if slices.Contains(a, "-N") || a[len(a)-1] != "run it" || !slices.Contains(a, "-L") {
+		t.Errorf("a sidecar's ssh: %q", a)
+	}
+}
+
+// A process holds the use lock shared for its sessions; the supervisor sees it used from its own descriptor, and an
+// exclusive hold (an idle stop under way) makes a session wait.
+func TestProxyVMUseLock(t *testing.T) {
+	releaseUseForTest(t)
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	p := NewLinux(c).proxyVM()
+	if busy, _, err := p.used(false); err != nil || busy {
+		t.Fatalf("unused: %v, %v", busy, err)
+	}
+	if err := p.use(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if busy, _, err := p.used(true); err != nil || !busy {
+		t.Fatalf("used by this process: %v, %v", busy, err)
+	}
+	releaseUseForTest(t)
+	busy, hold, err := p.used(true)
+	if err != nil || busy || hold == nil {
+		t.Fatalf("after the release: %v, %v, %v", busy, hold, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := p.use(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a session while an idle stop holds the lock: %v", err)
+	}
+	_ = hold.Close()
+	if err := p.use(context.Background()); err != nil {
+		t.Errorf("once the supervisor is gone: %v", err)
+	}
+	releaseUseForTest(t)
+}
+
+func releaseUseForTest(t *testing.T) {
+	t.Helper()
+	useHold.Lock()
+	defer useHold.Unlock()
+	if useHold.f != nil {
+		_ = useHold.f.Close()
+		useHold.f = nil
+	}
+}
+
+// A supervisor whose proxy VM cannot boot (no vm_dir) and that nobody uses gives up at once, says why in its state
+// and leaves the run lock free; a session's ensure then reports that failure instead of waiting out its limit.
+func TestProxyVMRefusesWithoutSetup(t *testing.T) {
+	releaseUseForTest(t)
+	t.Cleanup(func() { releaseUseForTest(t) })
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
+	d := NewLinux(c)
+	d.fx.clk = newAutoClock()
+	p := d.proxyVM()
+	if err := p.serve(context.Background(), time.Minute); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") {
+		t.Fatalf("serve: %v", err)
+	}
+	st, up, err := p.status()
+	if err != nil || up || st.Ready || !strings.Contains(st.Error, "vm_dir is not set") {
+		t.Errorf("after the refusal: %+v, running %v, %v", st, up, err)
+	}
+	old := spawnProxyVM
+	t.Cleanup(func() { spawnProxyVM = old })
+	spawns := 0
+	spawnProxyVM = func(p proxyVM) error {
+		spawns++
+		return p.writeState(proxyState{Error: "the Linux VM route is not set up"})
+	}
+	if _, err := p.ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "the Linux VM route is not set up") || spawns != 2 {
+		t.Errorf("ensure: %v after %d spawns", err, spawns)
+	}
+}
+
+// A proxy VM counts against the Linux VMs' memory cap but not the machine cap, and holds the vm-pf rules up but no
+// session clone back from the reaper (D-464).
+func TestProxySlotsAccounting(t *testing.T) {
+	host := t.TempDir()
+	if proxySlots.mac(0) != "02:65:6d:75:03:01" || proxySlots.mac(proxyVMSlots-1) != "02:65:6d:75:03:04" {
+		t.Errorf("proxy VM MACs %s to %s, which vm-pf proxy knows as 02:65:6d:75:03:01 to :04", proxySlots.mac(0), proxySlots.mac(proxyVMSlots-1))
+	}
+	s, why, err := proxySlots.tryMem(host, "proxy VM of instance t", memCap{limit: 8, mine: 2})
+	if err != nil || why != "" {
+		t.Fatal(why, err)
+	}
+	defer s.release()
+	if _, why, _ := linuxSlots.tryMem(host, "app session", memCap{limit: 3, mine: 2}); !strings.Contains(why, "proxy VM of instance t, 2 GiB") {
+		t.Errorf("a session over the cap with the proxy VM: %q", why)
+	}
+	if held, err := HeldSlots(host); err != nil || len(held) != 0 {
+		t.Errorf("the machine cap counts the proxy VM: %q, %v", held, err)
+	}
+	if idle, err := othersIdle(host, ""); err != nil || idle {
+		t.Errorf("vm-pf down while the proxy VM runs: idle %v, %v", idle, err)
+	}
+	if idle, err := sessionsIdle(host); err != nil || !idle {
+		t.Errorf("the reaper's clone check with only the proxy VM: idle %v, %v", idle, err)
+	}
+}
+
+// The proxy VM's state files live in the instance's state directory, its sockets in a short directory under EMU_TMP.
+func TestProxyVMPaths(t *testing.T) {
+	c := &config.Config{StateDir: "/s", TmpDir: "/t"}
+	p := NewLinux(c).proxyVM()
+	if p.dir() != "/s/vm/proxy" || filepath.Dir(p.sock(3172)) != "/t/proxyvm" || filepath.Base(p.sock(3172)) != "l-3172.sock" {
+		t.Errorf("%s %s", p.dir(), p.sock(3172))
+	}
+	if b := p.bundle("/vm"); filepath.Dir(b) != "/vm/linux-proxy" || !strings.HasSuffix(b, "proxy.bundle") {
+		t.Errorf("bundle %s", b)
+	}
+	if _, err := os.Stat(p.dir()); err == nil {
+		t.Error("a path call made a directory")
+	}
+}

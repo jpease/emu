@@ -119,6 +119,7 @@ type mcpProc struct {
 	p     proc
 	stdin *os.File
 	live  *mcprun.Live
+	boot  string // the proxy VM boot it runs in (proxyState.bootKey), on the Linux VM route
 }
 
 // startMCP starts the gateway in its own process group, feeds it its configuration and tokens, and waits until its
@@ -127,6 +128,9 @@ type mcpProc struct {
 func (s *session) startMCP(ctx context.Context) error {
 	if s.p.mcp == nil {
 		return nil
+	}
+	if s.d.plat.linux {
+		return s.startMCPVM(ctx)
 	}
 	if err := s.d.checkHelper(ctx, s.d.gatewayExe(), "MCP gateway"); err != nil {
 		return err

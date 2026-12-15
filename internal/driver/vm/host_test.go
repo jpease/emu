@@ -15,7 +15,7 @@ import (
 
 const wantRule = "# Written by emu vm install: the vm-pf commands this user may run as root without a password.\n" +
 	"jp ALL=(root) NOPASSWD: /usr/local/libexec/emu-vm/vm-pf up, /usr/local/libexec/emu-vm/vm-pf down, " +
-	"/usr/local/libexec/emu-vm/vm-pf check, /usr/local/libexec/emu-vm/vm-pf neighbours\n"
+	"/usr/local/libexec/emu-vm/vm-pf check, /usr/local/libexec/emu-vm/vm-pf neighbours, /usr/local/libexec/emu-vm/vm-pf proxy\n"
 
 func TestSudoersRule(t *testing.T) {
 	tests := []struct {
@@ -111,7 +111,7 @@ func TestEntryGrants(t *testing.T) {
 
 func TestGrantProblems(t *testing.T) {
 	exact := []grant{{cmd: helperPath + " up"}, {cmd: helperPath + " down"}, {cmd: helperPath + " check"},
-		{cmd: helperPath + " neighbours"}}
+		{cmd: helperPath + " neighbours"}, {cmd: helperPath + " proxy"}}
 	tests := []struct {
 		name string
 		list sudoList
@@ -120,12 +120,14 @@ func TestGrantProblems(t *testing.T) {
 		{"exact", sudoList{nopasswd: exact}, nil},
 		{"other rules are not ours to judge", sudoList{nopasswd: append([]grant{{cmd: "/usr/local/bin/backup-a"},
 			{cmd: "ALL"}}, exact...)}, nil},
-		{"missing", sudoList{nopasswd: exact[:3]}, []string{"sudo does not allow without a password: " + helperPath + " neighbours"}},
+		{"missing", sudoList{nopasswd: exact[:3]}, []string{"sudo does not allow without a password: " + helperPath + " neighbours",
+			"sudo does not allow without a password: " + helperPath + " proxy"}},
 		{"none", sudoList{}, []string{
 			"sudo does not allow without a password: " + helperPath + " up",
 			"sudo does not allow without a password: " + helperPath + " down",
 			"sudo does not allow without a password: " + helperPath + " check",
 			"sudo does not allow without a password: " + helperPath + " neighbours",
+			"sudo does not allow without a password: " + helperPath + " proxy",
 		}},
 		{"any arguments", sudoList{nopasswd: append(slices.Clone(exact), grant{cmd: helperPath})},
 			[]string{"sudo allows more than the vm-pf commands without a password: " + helperPath}},
@@ -133,7 +135,7 @@ func TestGrantProblems(t *testing.T) {
 			[]string{"sudo allows more than the vm-pf commands without a password: " + helperPath + " *"}},
 		{"another file in the directory", sudoList{nopasswd: append(slices.Clone(exact), grant{cmd: helperDir + "/sh"})},
 			[]string{"sudo allows more than the vm-pf commands without a password: " + helperDir + "/sh"}},
-		{"setenv", sudoList{nopasswd: []grant{{cmd: helperPath + " up", setenv: true}, exact[1], exact[2], exact[3]}},
+		{"setenv", sudoList{nopasswd: []grant{{cmd: helperPath + " up", setenv: true}, exact[1], exact[2], exact[3], exact[4]}},
 			[]string{"sudo lets " + helperPath + " up set environment variables (SETENV)"}},
 		{"command defaults", sudoList{nopasswd: exact, defaults: []string{"Defaults!" + helperPath + " up env_keep+=PATH"}},
 			[]string{"a sudo Defaults line names vm-pf: Defaults!" + helperPath + " up env_keep+=PATH"}},

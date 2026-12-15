@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -252,5 +254,26 @@ func TestHelpTextNamesNoDecisionOrIssueNumber(t *testing.T) {
 		name := strings.Join(l.path, " ")
 		check(name+" usage", l.spec.usage)
 		check(name+" summary", l.spec.summary)
+	}
+}
+
+// emu vm proxy serve is started by a Linux VM session: it parses, with its idle time, but no listing offers it.
+func TestHiddenProxyServeCommand(t *testing.T) {
+	cmd, err := ParseCommand([]string{"vm", "proxy", "serve", "--idle", "20s"})
+	if c, ok := cmd.(vm.ProxyServeCommand); err != nil || !ok || c.Idle != 20*time.Second {
+		t.Errorf("serve --idle 20s: %#v, %v", cmd, err)
+	}
+	if cmd, err := ParseCommand([]string{"vm", "proxy", "serve"}); err != nil || cmd != (vm.ProxyServeCommand{}) {
+		t.Errorf("serve: %#v, %v", cmd, err)
+	}
+	for _, bad := range [][]string{{"vm", "proxy", "serve", "--idle", "0s"}, {"vm", "proxy", "serve", "--idle"}, {"vm", "proxy", "serve", "x"}} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	for name, text := range map[string]string{"overview": adminUsage, "zsh": completionScript(shellZsh, commandRoot)} {
+		if strings.Contains(text, "proxy serve") {
+			t.Errorf("%s offers the hidden serve command", name)
+		}
 	}
 }

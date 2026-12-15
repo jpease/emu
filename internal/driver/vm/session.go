@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/mcprun"
@@ -350,6 +351,9 @@ type session struct {
 	tunnelUp *sys.Span
 	keys     *keyProc // the key forwarder, nil when the session holds no key
 	mcp      *mcpProc // the MCP gateway, nil when the session has none
+	// stopProxy ends watchProxyVM, which closes proxyDone: a Linux VM session's watch on its proxy VM.
+	stopProxy chan struct{}
+	proxyDone chan struct{}
 
 	low       chan struct{} // closed when vm_dir's volume falls below the floor
 	breached  atomic.Bool
@@ -497,6 +501,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "mcp.start", s.startMCP); err != nil {
 		return err
 	}
+	s.watchProxyVM()
 	if err := s.boot(ctx, "", "session", s.p.wait); err != nil {
 		return err
 	}
@@ -809,8 +814,12 @@ func (s *session) openTunnel(ctx context.Context) error {
 	return nil
 }
 
-// tunnelMode is what openTunnel's ssh forwards.
+// tunnelMode is what openTunnel's ssh forwards. On the Linux VM route each forward to the proxy ends on the proxy VM
+// relay's socket for the listener's port (D-463), not on a port the Docker stack publishes.
 func (s *session) tunnelMode() sshMode {
+	if s.d.plat.linux {
+		return s.linuxTunnelMode()
+	}
 	if s.p.registryOnly && len(s.p.hosts) > 0 {
 		return sshMode{forward: tunnelForward(s.p.ports.Of(proxy.VMVerifyListener(s.slot.proxySlot()))), goproxy: goproxyForward(s.p.goproxy)}
 	}
@@ -826,6 +835,31 @@ func (s *session) tunnelMode() sshMode {
 	}
 	if s.p.goproxy != 0 {
 		m.goproxy = goproxyForward(s.p.goproxy)
+	}
+	return m
+}
+
+// linuxTunnelMode is tunnelMode's forwards to the proxy VM relay's sockets.
+func (s *session) linuxTunnelMode() sshMode {
+	pv := s.d.proxyVM()
+	to := func(guest string, port int) string { return guest + ":" + pv.sock(port) }
+	slot := s.slot.proxySlot()
+	if s.p.registryOnly {
+		m := sshMode{forward: to(guestGoProxy, goproxy.Port)}
+		if len(s.p.hosts) > 0 {
+			m = sshMode{forward: to(guestPort, proxy.VMVerifyListener(slot).Port), goproxy: m.forward}
+		}
+		return m
+	}
+	m := sshMode{forward: to(guestPort, proxy.VMListener(slot, s.p.net, s.p.class).Port), publish: publishForwards(s.p.publish)}
+	if s.keys != nil {
+		m.keys = keyForward(s.keys.sock)
+	}
+	if s.mcp != nil {
+		m.mcp = mcpForward(s.mcp.sock)
+	}
+	if s.p.net == proxy.NetDev {
+		m.goproxy = to(guestGoProxy, goproxy.Port)
 	}
 	return m
 }
@@ -1216,6 +1250,7 @@ func (s *session) endTool(t proc) {
 // reports whether the export is in the store.
 func (s *session) finish(ctx context.Context) bool {
 	s.closeTunnel()
+	s.stopProxyWatch()
 	s.stopKeys()
 	s.stopMCP()
 	if s.breached.Load() || s.egressLost.Load() || s.vm.exited() {
@@ -1238,6 +1273,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	defer span.End(nil) // failures are reported, not returned
 	s.closeTunnel()
 	s.endSlotHosts(ctx)
+	s.stopProxyWatch()
 	s.stopKeys()
 	s.stopMCP()
 	s.stopFloorWatch()

@@ -214,6 +214,11 @@ func (DoctorCommand) Exec(c *config.Config) error {
 	} else if applies {
 		fmt.Println("Linux VM route: OK")
 	}
+	if applies, detail, problem := ProxyVMDoctor(c); applies && problem != "" {
+		msgs = append(msgs, "the Linux VM route's proxy VM: "+problem+"; the next Linux VM session boots it again, or run: emu vm proxy status")
+	} else if applies {
+		fmt.Println("Linux VM route's proxy VM: " + detail)
+	}
 	if len(msgs) > 0 {
 		return sys.Errorf("%s", strings.Join(msgs, "\n"))
 	}

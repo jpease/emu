@@ -57,6 +57,7 @@ func parseDoctor(args []string) (Command, error) {
 const (
 	doctorContainer = "container route"
 	doctorVM        = "macOS VM route"
+	doctorLinuxVM   = "Linux VM route"
 	doctorHost      = "host tools (emu host)"
 	doctorReaper    = "reaper"
 	doctorCreds     = "credentials"
@@ -108,6 +109,8 @@ type doctorEnv struct {
 	ReapVersion func(ctx context.Context, program string) (string, error)
 	// OwnVersion is the version line of the binary that asks (what `emu version` prints).
 	OwnVersion func() (string, error)
+	// ProxyVM is the Linux VM route's proxy VM (vm.ProxyVMDoctor): whether the route is on, its state, and a problem.
+	ProxyVM func() (applies bool, detail, problem string)
 }
 
 // swiftMajor is the lowest Swift major version vm/Package.swift (tools version 6.0) builds with.
@@ -256,6 +259,13 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	}
 	add(pfCheck)
 	add(doctorCheck{Route: doctorVM, Name: "golden image", State: checkSkipped, Detail: "booting one is slow; run: emu vm doctor"})
+	if applies, detail, problem := env.ProxyVM(); applies {
+		c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
+		if problem != "" {
+			c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status, then the next Linux VM session boots it again"
+		}
+		add(c)
+	}
 
 	add(srtCheck(ctx, env))
 
@@ -469,6 +479,7 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 		Look:       exec.LookPath,
 		PFHelper:   func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
 		EmuVM:      func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
+		ProxyVM:    func() (bool, string, string) { return vmdriver.ProxyVMDoctor(c) },
 		ReapBinary: reapBinary,
 		ReapVersion: func(ctx context.Context, program string) (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, limit)

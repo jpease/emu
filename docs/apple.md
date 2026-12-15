@@ -40,7 +40,7 @@ holds the export bundle, `repo.tar`, `home.tar` and the last status probe.
 ### Setup
 
 ```sh
-emu vm install               # once, needs sudo: the root-owned pf helper vm-pf and the sudoers rule for its four commands (`up`, `down`, `check`, and the read-only `neighbours`)
+emu vm install               # once, needs sudo: the root-owned pf helper vm-pf and the sudoers rule for its five commands (`up`, `down`, `check`, the read-only `neighbours`, and `proxy` for the Linux VM route's proxy VM)
 emu vm golden create [IPSW]  # the base image in vm_dir, with one manual Setup Assistant step
 emu vm golden provision      # provision a clone of the base and publish it as the golden sessions clone
 emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitlement and the golden (boots a throwaway clone)

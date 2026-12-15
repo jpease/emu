@@ -1,9 +1,10 @@
 #!/bin/bash
 # vm-pf: loads and removes the host pf rules that confine emu's macOS VM guests (docs/design-vm-driver.md, section 5).
 # Root-owned at /usr/local/libexec/emu-vm/vm-pf, installed by `emu vm install` (vm/host/install.sh). The sudoers rule
-# /etc/sudoers.d/emu-vm lets the owner run exactly `vm-pf up`, `vm-pf down`, `vm-pf check` and `vm-pf neighbours` as
-# root, and nothing else. It takes no other argument and reads nothing from its caller: PATH is reset, every path it
-# uses is fixed, and what it loads depends only on the host's own vmnet bridge. Bash 3.2 compatible.
+# /etc/sudoers.d/emu-vm lets the owner run exactly `vm-pf up`, `vm-pf down`, `vm-pf check`, `vm-pf neighbours` and
+# `vm-pf proxy` as root, and nothing else. It takes no other argument and reads nothing from its caller: PATH is reset,
+# every path it uses is fixed, and what it loads depends only on the host's own vmnet bridge, its DHCP leases and its
+# neighbour table. Bash 3.2 compatible.
 #
 #   vm-pf up      run once a VM is running (vmnet creates the bridge with the first NAT VM) and before emu first
 #                 connects to that guest; again for each further VM (idempotent)
@@ -11,6 +12,8 @@
 #   vm-pf check   print the state; exit 0 when the rules are loaded as `up` loads them, 3 when nothing of vm-pf's is
 #                 loaded, 4 for anything else (partly loaded, changed, pf disabled under the rules)
 #   vm-pf neighbours  print the host's ARP entries for guest addresses on vmnet's bridge; changes nothing
+#   vm-pf proxy   run once emu's proxy VM (DECISIONS D-460) is up, and again after one stops: load the proxy VMs'
+#                 egress rules (below) for every proxy VM that runs now, or none
 #
 # What `up` changes on the host, and nothing else:
 #   1. Loads these filter rules into the pf anchor "com.apple/100.EmuVM", replacing that anchor's rules atomically.
@@ -31,10 +34,27 @@
 #      unless the anchor holds exactly them.
 #   2. Holds one pf enable reference (`pfctl -E`), its token in /var/run/emu-vm-pf.token. A rerun keeps it while pf
 #      is enabled; a token held while something disabled pf under it (`pfctl -d`) is released and replaced.
-#   3. Kills the pf states opened from guest addresses (192.168.64.2-255), so no connection a guest made before `up`
-#      survives it. States the host opened, such as its SSH to a guest, are kept.
+#   3. When the rules were not loaded as `up` loads them before it ran, kills the pf states opened from guest
+#      addresses (192.168.64.2-255), so no connection a guest made before the rules survives them. A rerun while they
+#      are loaded kills nothing: every state then passed the rules, and the proxy VM's connections to the providers
+#      (`proxy`) carry every running session's traffic. States the host opened, such as its SSH to a guest, are kept.
 #
-# What `down` changes: flushes the anchor's filter rules, releases the token in the file (`pfctl -X`; never
+# What `proxy` changes (DECISIONS D-466): the filter rules of a second anchor, "com.apple/099.EmuVMProxy", which pf
+# evaluates before "com.apple/100.EmuVM" (child anchors run in name order), replaced atomically. emu's proxy VMs boot
+# with the fixed MACs 02:65:6d:75:03:01 to 02:65:6d:75:03:04. For each address vmnet's DHCP leases
+# (/var/db/dhcpd_leases) give one of those MACs, `proxy` drops the address's neighbour entry, sends it one ping so the
+# entry is learnt again, and keeps the address only when the entry now names that MAC: a proxy VM that has stopped
+# does not answer, and its lease alone opens nothing. For each address kept, ADDR:
+#        table <emu_vm_private> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+#          172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }
+#        pass in quick on IF inet proto tcp from ADDR to ! <emu_vm_private> port 443 keep state
+#      the proxy VM's Squid reaches the HTTPS port of public addresses, and nothing else: the other guests' rules
+#      still drop everything else it sends, DNS included (emu answers its names over its ssh, DECISIONS D-462).
+#      With no proxy VM running the anchor is emptied. `proxy` refuses while `up`'s rules are not loaded. Its rules
+#      name an address: a guest that takes a running proxy VM's address and answers ARP for it needs root in that guest
+#      (DECISIONS D-466).
+#
+# What `down` changes: flushes both anchors' filter rules, releases the token in the file (`pfctl -X`; never
 # `pfctl -d`, so pf stays on while anything else holds a reference) and deletes the file. Guests then reach whatever
 # vmnet NAT allows, which is why emu runs it only once its last VM has stopped.
 #
@@ -51,6 +71,10 @@ export PATH
 umask 077
 
 ANCHOR=com.apple/100.EmuVM
+PROXY_ANCHOR=com.apple/099.EmuVMProxy
+# The proxy VMs' MACs as vmnet's leases and arp print them: no leading zeros.
+PROXY_MACS="2:65:6d:75:3:1 2:65:6d:75:3:2 2:65:6d:75:3:3 2:65:6d:75:3:4"
+LEASES=/var/db/dhcpd_leases
 TOKEN=/var/run/emu-vm-pf.token
 HOST=192.168.64.1
 NET=192.168.64.0/24
@@ -62,10 +86,10 @@ NL='
 '
 
 die() { echo "vm-pf: $*" >&2; exit 1; }
-usage() { echo "usage: vm-pf up|down|check|neighbours" >&2; exit 2; }
+usage() { echo "usage: vm-pf up|down|check|neighbours|proxy" >&2; exit 2; }
 
 [ $# -eq 1 ] || usage
-case "$1" in up|down|check|neighbours) ;; *) usage ;; esac
+case "$1" in up|down|check|neighbours|proxy) ;; *) usage ;; esac
 [ "$(/usr/bin/id -u)" = 0 ] || die "run as root: sudo $0 $1"
 exec 9<"$0"
 /usr/bin/lockf -s -t 30 9 || die "another vm-pf is still running"
@@ -99,6 +123,9 @@ normal() { /usr/bin/sed -e 's/[[:space:]]*$//' -e '/^$/d'; }
 # loaded: the anchor's rules as pf holds them.
 loaded() { { $PFCTL -a "$ANCHOR" -sr 2>/dev/null || true; } | normal; }
 
+# proxy_loaded: the proxy anchor's rules as pf holds them.
+proxy_loaded() { { $PFCTL -a "$PROXY_ANCHOR" -sr 2>/dev/null || true; } | normal; }
+
 # expected IF: the rules for IF as pfctl prints them, parsed (-n) but not loaded. Fails when they do not parse.
 expected() { rules "$1" | $PFCTL -nv -a "$ANCHOR" -f - | normal; }
 
@@ -128,7 +155,13 @@ assess() {
   STATE=bad WHY=""
   have="$(loaded)"
   if [ -z "$have" ]; then
-    if [ -e "$TOKEN" ]; then WHY="the anchor is empty but $TOKEN exists (run: vm-pf down)"; else STATE=down; fi
+    if [ -e "$TOKEN" ]; then
+      WHY="the anchor is empty but $TOKEN exists (run: vm-pf down)"
+    elif [ -n "$(proxy_loaded)" ]; then
+      WHY="$PROXY_ANCHOR holds rules while $ANCHOR is empty (run: vm-pf down)"
+    else
+      STATE=down
+    fi
     return 0
   fi
   iface="$(printf '%s\n' "$have" | /usr/bin/sed -n 's/^block drop in quick on \(bridge[0-9][0-9]*\) inet6 all$/\1/p')"
@@ -154,6 +187,8 @@ show() {
   echo "enable reference: $t"
   echo "anchor $ANCHOR:"
   loaded | /usr/bin/sed 's/^/  /'
+  echo "anchor $PROXY_ANCHOR:"
+  proxy_loaded | /usr/bin/sed 's/^/  /'
   echo "state: $STATE${WHY:+ ($WHY)}"
 }
 
@@ -173,21 +208,87 @@ take_ref() {
 }
 
 up() {
-  local iface n
+  local iface n was
   anchor_point || die "the main pf ruleset lacks anchor \"com.apple/*\"; not touching it (see /etc/pf.conf)"
   iface="$(bridge)" || exit 1
   [ -n "$iface" ] || die "no bridge carries $HOST/24; start the VM first (vmnet creates the bridge with it)"
   expected "$iface" >/dev/null || die "pf rejected the rules; nothing loaded"
+  assess
+  was="$STATE"
   take_ref
   rules "$iface" | $PFCTL -a "$ANCHOR" -f - || die "loading $ANCHOR failed; run: sudo $0 down"
-  for n in $GUEST_NETS; do $PFCTL -k "$n" >/dev/null 2>&1 || true; done
+  if [ "$was" != up ]; then
+    for n in $GUEST_NETS; do $PFCTL -k "$n" >/dev/null 2>&1 || true; done
+  fi
   assess
   show
   [ "$STATE" = up ] || die "$ANCHOR is not as loaded: $WHY"
 }
 
+# proxy_leases: the addresses vmnet's leases give a proxy VM MAC, one per line.
+proxy_leases() {
+  [ -r "$LEASES" ] || return 0
+  /usr/bin/awk -v macs="$PROXY_MACS" '
+    BEGIN { n = split(macs, m, " "); for (i = 1; i <= n; i++) want["1," m[i]] = 1 }
+    /^[[:space:]]*\{/ { ip = ""; hw = "" }
+    /^[[:space:]]*ip_address=/ { sub(/^[[:space:]]*ip_address=/, ""); ip = $0 }
+    /^[[:space:]]*hw_address=/ { sub(/^[[:space:]]*hw_address=/, ""); hw = $0 }
+    /^[[:space:]]*\}/ { if (ip ~ /^192\.168\.64\.[0-9]+$/ && (hw in want)) print ip }
+  ' "$LEASES" | /usr/bin/sort -u
+}
+
+# proxy_addresses IF: the leased proxy VM addresses whose neighbour entry, learnt afresh, names a proxy VM MAC.
+proxy_addresses() {
+  local ip mac m
+  for ip in $(proxy_leases); do
+    /usr/sbin/arp -d "$ip" >/dev/null 2>&1 || true
+    /sbin/ping -c 1 -t 1 -q "$ip" >/dev/null 2>&1 || true
+    mac="$(/usr/sbin/arp -an -i "$1" 2>/dev/null | /usr/bin/sed -n "s/^? ($ip) at \([0-9a-f:]*\) on .*/\1/p")"
+    for m in $PROXY_MACS; do
+      if [ "$mac" = "$m" ]; then printf '%s\n' "$ip"; fi
+    done
+  done
+}
+
+# proxy_rules IF ADDR...: the proxy anchor's rules for bridge IF and the proxy VMs at ADDR (the header lists them).
+proxy_rules() {
+  local iface="$1" a
+  shift
+  printf '%s\n' "table <emu_vm_private> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }"
+  for a in "$@"; do
+    printf '%s\n' "pass in quick on $iface inet proto tcp from $a to ! <emu_vm_private> port 443 keep state"
+  done
+}
+
+proxy() {
+  local iface addrs want have
+  iface="$(bridge)" || exit 1
+  [ -n "$iface" ] || die "no bridge carries $HOST/24; start the VM first (vmnet creates the bridge with it)"
+  assess
+  [ "$STATE" = up ] || die "the guests' rules are not loaded as up loads them${WHY:+ ($WHY)}; run: vm-pf up"
+  addrs="$(proxy_addresses "$iface")"
+  if [ -z "$addrs" ]; then
+    $PFCTL -a "$PROXY_ANCHOR" -F rules >/dev/null 2>&1 || true
+    $PFCTL -a "$PROXY_ANCHOR" -F Tables >/dev/null 2>&1 || true
+    [ -z "$(proxy_loaded)" ] || die "flushing $PROXY_ANCHOR left rules in it"
+    echo "proxy VMs: none running"
+    return 0
+  fi
+  # shellcheck disable=SC2086 # one address per word
+  want="$(proxy_rules "$iface" $addrs | $PFCTL -nv -a "$PROXY_ANCHOR" -f - | normal)" || die "pf rejected the proxy rules; nothing loaded"
+  # shellcheck disable=SC2086
+  proxy_rules "$iface" $addrs | $PFCTL -a "$PROXY_ANCHOR" -f - || die "loading $PROXY_ANCHOR failed; run: sudo $0 down"
+  have="$(proxy_loaded)"
+  [ "$have" = "$(printf '%s\n' "$want" | /usr/bin/grep -v '^table ')" ] || [ "$have" = "$want" ] || die "$PROXY_ANCHOR does not hold the rules just loaded"
+  echo "proxy VMs: $(printf '%s ' $addrs)"
+  printf '%s\n' "$have" | /usr/bin/sed 's/^/  /'
+}
+
 down() {
   local tok
+  $PFCTL -a "$PROXY_ANCHOR" -F rules >/dev/null 2>&1 || true
+  $PFCTL -a "$PROXY_ANCHOR" -F Tables >/dev/null 2>&1 || true
+  [ -z "$(proxy_loaded)" ] || die "flushing $PROXY_ANCHOR left rules in it"
   $PFCTL -a "$ANCHOR" -F rules >/dev/null 2>&1 || true
   [ -z "$(loaded)" ] || die "flushing $ANCHOR left rules in it"
   if tok="$(token)"; then
@@ -220,4 +321,5 @@ case "$1" in
   down) down ;;
   check) check ;;
   neighbours) neighbours ;;
+  proxy) proxy ;;
 esac

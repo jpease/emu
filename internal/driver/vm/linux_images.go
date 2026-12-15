@@ -283,7 +283,7 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 		return fmt.Errorf("start Docker in the golden: %w", err)
 	}
 	sys.Info("loading %s into the Linux golden's Docker", strings.Join(gi.refs(), ", "))
-	if err := loadInto(ctx, gu, admin, gi); err != nil {
+	if err := loadInto(ctx, gu, admin, gi.all()); err != nil {
 		return err
 	}
 	if err := recordGuestIDs(ctx, gu, admin, gi); err != nil {
@@ -317,17 +317,17 @@ func loadTag(i int) string {
 	return instance.Image("emu-golden-load") + ":" + strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(i)
 }
 
-// loadInto streams `docker save` of gi's images, by the host image IDs it records, from the host's Docker into the
-// guest's `docker load` over l's login, then gives each loaded image its tag in the guest. The host's temporary tags
-// (loadTag) are removed again however the load ends.
-func loadInto(ctx context.Context, gu guest, l login, gi *goldenImages) error {
+// loadInto streams `docker save` of the images ims, by the host image IDs they record, from the host's Docker into the
+// guest's `docker load` over l's login, then gives each loaded image its Ref as its tag in the guest. The host's
+// temporary tags (loadTag) are removed again however the load ends.
+func loadInto(ctx context.Context, gu guest, l login, ims []*goldenImage) error {
 	var tags, pairs []string
 	defer func() {
 		if len(tags) > 0 {
 			_ = dockercli.DockerQuiet(context.WithoutCancel(ctx), append([]string{"image", "rm"}, tags...)...)
 		}
 	}()
-	for i, im := range gi.all() {
+	for i, im := range ims {
 		t := loadTag(i)
 		if err := dockercli.DockerQuiet(ctx, "tag", im.Host, t); err != nil {
 			return fmt.Errorf("the host holds no image %s for %s any more (run emu vm golden linux again): %w", im.Host, im.Ref, err)

@@ -33,8 +33,14 @@ type sshMode struct {
 	mcp     string   // a further -R on forward's tunnel: the guest's port of the session's MCP gateway
 	goproxy string   // a further -R on forward's tunnel: the guest's port of the Go module proxy (dev only)
 	publish []string // -L forwards on forward's tunnel: the session's published ports, host to guest
-	mux     string   // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
-	muxExit bool     // with mux: ask that connection to exit (-O exit) instead of running a command
+	// local are -L forwards from owner-only Unix sockets on the host to the guest's loopback ports or Unix sockets: the
+	// proxy VM's relay (proxyvm.go), which runs no command, and a sidecar's, which runs its container (D-463). A socket
+	// left by an earlier ssh is replaced, and each is made mode 600.
+	local []string
+	// remote are -R forwards beside local's: the proxy VM's DNS answers (proxyvm_dns.go).
+	remote []string
+	mux     string // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
+	muxExit bool   // with mux: ask that connection to exit (-O exit) instead of running a command
 }
 
 // sshArgs is the argument list of every ssh emu runs to a guest (docs/design-vm-driver.md 5.8): the owner's
@@ -78,6 +84,17 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 		a = append(a, "-O", "exit")
 	}
 	switch {
+	case len(m.local) > 0:
+		a = append(a, "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177", "-T")
+		if remote == "" {
+			a = append(a, "-N")
+		}
+		for _, f := range m.local {
+			a = append(a, "-L", f)
+		}
+		for _, f := range m.remote {
+			a = append(a, "-R", f)
+		}
 	case m.forward != "":
 		a = append(a, "-N", "-T", "-R", m.forward)
 		for _, r := range []string{m.keys, m.mcp, m.goproxy} {
@@ -94,7 +111,7 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 		a = append(a, "-o", "ClearAllForwardings=yes", "-T")
 	}
 	a = append(a, "-l", l.user, "--", host)
-	if m.forward != "" || m.muxExit {
+	if m.forward != "" || m.muxExit || (len(m.local) > 0 && remote == "") {
 		return a
 	}
 	return append(a, remote)
