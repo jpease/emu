@@ -25,8 +25,9 @@ import (
 // runs driver.VerifyScript there over ssh as the agent, with the container's paths moved into the guest's, and its
 // only way out is the tunnel's forward of the guest's guestGoProxy to emu's registry proxy: no key forwarder, no MCP
 // gateway, and a proxy listener only when the repo's policy sets verify_allow (D-191): then the guest's guestPort leads
-// to its slot's verify listener, which allows those hosts alone. Nothing of a workspace goes in: the store is neither
-// read nor written.
+// to its slot's verify listener, which allows those hosts alone. With verify_docker on the Linux VM route the command's
+// container also gets the guest's Docker engine, whose only image source is the registry proxy's image route (D-473).
+// Nothing of a workspace goes in: the store is neither read nor written.
 
 // verifyPurpose names a verify run in its slot's holder line and its scratch bundle.
 const verifyPurpose = "verify"
@@ -168,14 +169,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 		return sessionPlan{}, err
 	}
 	if d.plat.linux {
-		pol, err := policy.LoadPolicy(d.c.ConfigDir)
-		if err != nil {
-			return sessionPlan{}, err
-		}
-		o := driver.RunOptions{Image: job.Image}
-		pol.Apply(&o, job.Repo, d.Defaults()) // the repo's shm, as the container route's verify gets it
-		o.Image = job.Image
-		if err := d.planImage(ctx, &p, &o); err != nil {
+		if err := d.verifyLinuxPlan(ctx, &p, job); err != nil {
 			return sessionPlan{}, err
 		}
 	}
@@ -193,6 +187,31 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 	p.registryOnly, p.floor = true, sys.DefaultMinFree
 	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil
+}
+
+// verifyLinuxPlan adds to p what a Linux VM verify run needs: the golden's copy of the job's image with the repo's
+// shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route as
+// its mirror, the only way its engine pulls (D-473).
+func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job importer.VerifyJob) error {
+	pol, err := policy.LoadPolicy(d.c.ConfigDir)
+	if err != nil {
+		return err
+	}
+	o := driver.RunOptions{Image: job.Image}
+	pol.Apply(&o, job.Repo, d.Defaults())
+	o.Image = job.Image
+	if err := d.planImage(ctx, p, &o); err != nil {
+		return err
+	}
+	if !job.Docker {
+		return nil
+	}
+	var mem *sys.Mem
+	if job.DockerMem > 0 {
+		mem = &job.DockerMem
+	}
+	p.planDocker(mem, true)
+	return nil
 }
 
 // verifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.
@@ -335,7 +354,32 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 	if s.vm.exited() {
 		return job.NotRun(fmt.Sprintf("the verify run's "+s.p.vmName+" VM stopped during the run (emu-vm exited with status %d), so the command's result is not known", s.vm.rc()))
 	}
+	if s.p.docker && r.Ran {
+		r.Images = s.engineImages()
+	}
 	return r
+}
+
+// engineImagesWait bounds engineImages's ssh: the guest may be wedged, and the result must not wait on it.
+const engineImagesWait = 30 * time.Second
+
+// engineImages are the images the verify run's Docker engine pulled (pulledImages, D-473): none, with a note, when
+// the engine cannot be asked.
+func (s *session) engineImages() []string {
+	var known []string
+	if gi, err := readGoldenImages(s.p.golden); err == nil {
+		for _, g := range gi.all() {
+			known = append(known, g.Guest)
+		}
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, engineImagesWait)
+	defer cancel()
+	var out strings.Builder
+	if err := s.g.ssh(ctx, s.p.admin, dockerImagesCommand, cmdIO{stdout: &out, stderr: io.Discard}); err != nil {
+		sys.Info("note: cannot list the images the verify run's Docker engine pulled: %v", err)
+		return nil
+	}
+	return pulledImages(out.String(), known)
 }
 
 // verifyLost is why emu stopped the guest under a verify run, so that what it reported is not the command's result:
@@ -371,6 +415,11 @@ func (s *session) startVerify(ctx context.Context, in verifyInputs) error {
 	}
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return sys.Errorf("the proxy did not take the policy's verify_allow hosts: %v", err)
+	}
+	if s.p.docker {
+		if err := sys.InSpan(ctx, "docker.golden", s.dockerGolden); err != nil {
+			return err
+		}
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err

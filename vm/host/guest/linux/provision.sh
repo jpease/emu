@@ -8,6 +8,8 @@
 #   - Docker Engine at the pinned versions of image.env, held there by apt pins, with nftables from the pinned Debian
 #     snapshot; dockerd and containerd do not start at boot (a session that needs Docker starts them, #111), and
 #     dockerd's proxy is the session's tunnel, 127.0.0.1:3128;
+#   - rootless Docker for the agent (DECISIONS D-470): Docker's rootless extras at the engine's pinned version, and
+#     uidmap and slirp4netns from the pinned snapshot; the agent's subordinate ids 100000-165535 (and no one else's);
 #   - the accounts: admin (uid 1001, passwordless sudo: emu's login for root steps) and agent (uid 1000, as in the
 #     session image; no sudo, in no group but its own), neither with a password; their keys come from the golden's
 #     seed into the root-owned /etc/ssh/emu-keys/USER (D-391);
@@ -27,7 +29,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 FILES=$HERE/files
 GUEST=/usr/local/libexec/emu-guest/guest.sh
 KEYRING=/etc/apt/keyrings/docker.asc
-DOCKER_PKGS="docker-ce=$DOCKER_CE_VERSION docker-ce-cli=$DOCKER_CE_VERSION containerd.io=$CONTAINERD_VERSION docker-buildx-plugin=$DOCKER_BUILDX_VERSION docker-compose-plugin=$DOCKER_COMPOSE_VERSION"
+DOCKER_PKGS="docker-ce=$DOCKER_CE_VERSION docker-ce-cli=$DOCKER_CE_VERSION docker-ce-rootless-extras=$DOCKER_CE_VERSION containerd.io=$CONTAINERD_VERSION docker-buildx-plugin=$DOCKER_BUILDX_VERSION docker-compose-plugin=$DOCKER_COMPOSE_VERSION"
+# What the agent's rootless engine needs besides Docker's rootless extras (D-470): newuidmap and newgidmap for its user
+# namespace's id maps, and slirp4netns for its network. From the pinned snapshot.
+ROOTLESS_PKGS="uidmap slirp4netns"
 # What a session's workspace scripts and self-check run (DECISIONS D-404): git and Git LFS for the clone, curl and the
 # CA certificates for the proxy checks, procps for the tool script's process-group cleanup. From the pinned snapshot.
 SESSION_PKGS="git git-lfs curl ca-certificates procps"
@@ -55,7 +60,7 @@ packages() {
     "deb [arch=arm64 signed-by=$KEYRING] $DOCKER_REPO trixie stable" >"$HERE/build.list"
   apt_build update
   # shellcheck disable=SC2086 # one word per package=version
-  apt_build install -y $DOCKER_PKGS $SESSION_PKGS
+  apt_build install -y $DOCKER_PKGS $SESSION_PKGS $ROOTLESS_PKGS
   # shellcheck disable=SC2046,SC2086 # one word per package name
   apt-mark hold $(printf '%s\n' $DOCKER_PKGS | sed 's/=.*//') >/dev/null
   apt-get clean
@@ -86,6 +91,11 @@ accounts() {
   account agent 1000
   account admin 1001
   install -d -o root -g root -m 755 /etc/ssh/emu-keys
+  # The agent's rootless engine maps its user namespace's ids 1-65536 here (D-470); useradd may have given every
+  # account a range, and only the agent's engine needs one.
+  printf 'agent:100000:65536\n' >/etc/subuid
+  printf 'agent:100000:65536\n' >/etc/subgid
+  chmod 644 /etc/subuid /etc/subgid
 }
 
 files() {
@@ -166,7 +176,7 @@ manifest() {
       [ "$v" = "${p#*=}" ] || fail "${p%%=*} is $v, not the pinned ${p#*=}"
       echo "${p%%=*} $v"
     done
-    for p in nftables openssh-server cloud-init systemd $SESSION_PKGS; do echo "$p $(dpkg-query -W -f '${Version}' "$p")"; done
+    for p in nftables openssh-server cloud-init systemd $SESSION_PKGS $ROOTLESS_PKGS; do echo "$p $(dpkg-query -W -f '${Version}' "$p")"; done
   } >/etc/emu/manifest
   dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' | LC_ALL=C sort >/etc/emu/packages
   chmod 644 /etc/emu/manifest /etc/emu/packages

@@ -171,6 +171,9 @@ type VerifyDoc struct {
 	// Hosts are the hosts the run reached through emu's proxy besides the registry proxy, policy verify_allow (D-191).
 	// Absent when none.
 	Hosts []string `json:"hosts,omitempty"`
+	// Images are the images the run's Docker engine held at its end (verify_docker, D-473), as NAME@DIGEST. Absent when
+	// none.
+	Images []string `json:"images,omitempty"`
 	// Base is the same command on the commit's base (a base commit, not the tip, in Commit); null when none was looked up.
 	// Information only: it never changes whether the branch is flagged.
 	Base *VerifyDoc `json:"base"`
@@ -186,7 +189,7 @@ func verifyDoc(r *VerifyResult) VerifyDoc {
 	}
 	d := VerifyDoc{State: r.state(), Reason: sys.SanitizeLine(r.Reason), Hint: r.hint(), Command: r.Command, Commit: r.Commit, From: r.From, Image: r.Image,
 		TimedOut: r.TimedOut, Manual: r.Manual, Output: sys.Sanitize(r.Output), OutputDropped: r.Dropped, Untrusted: true,
-		FetchErrors: r.FetchErrors, Hosts: r.Hosts, Baseline: r.baselineDoc()}
+		FetchErrors: r.FetchErrors, Hosts: r.Hosts, Images: r.Images, Baseline: r.baselineDoc()}
 	if r.Ran {
 		exit, ms := r.Exit, r.Duration.Milliseconds()
 		d.Exit, d.DurationMS = &exit, &ms

@@ -33,6 +33,10 @@ type vmIT struct {
 	// hosts are the repo hosts a test gives a repo's sessions of both profiles, by its root, as its [repo] table's
 	// allow_llm would (D-182, D-188): the test leaves the owner's policy.toml alone.
 	hosts map[string][]proxy.Host
+	// docker are the repos, by root, whose sessions get the guest's Docker engine as a [repo] table's docker = true
+	// would (D-470), for the same reason, with 1 GiB each for the session and the engine (docker_mem), so the VM stays
+	// at 2 GiB whatever the instance's mem.
+	docker map[string]bool
 }
 
 func (x *vmIT) git(dir string, args ...string) string {
@@ -68,6 +72,11 @@ func (x *vmIT) run(root repo.Path, o *driver.RunOptions) (int, error) {
 	}
 	if h, ok := x.hosts[root.String()]; ok {
 		o.RepoAllowLLM = h
+	}
+	if x.docker[root.String()] {
+		gib := sys.Mem(sys.GiB)
+		o.Docker, o.Mem, o.DockerMem = true, &gib, &gib
+		o.Given["--mem"] = true // as the flag: the driver applies the policy again when it sizes the VM
 	}
 	live, err := x.d.Live(ctx, slug)
 	if err != nil {

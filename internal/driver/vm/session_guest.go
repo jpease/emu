@@ -272,14 +272,16 @@ func (l layout) toolCommand(argv []string) string {
 }
 
 // containerRun is how a Linux guest runs a session's or a verify run's container (D-411): the guest image ID, a
-// terminal or not, its /dev/shm, the VM's CPUs (CARGO_BUILD_JOBS, as the container route sets its own) and whether the
-// session has a GitHub context, whose guide the image's entrypoint points the tool at.
+// terminal or not, its /dev/shm, the VM's CPUs (CARGO_BUILD_JOBS, as the container route sets its own), whether the
+// session has a GitHub context, whose guide the image's entrypoint points the tool at, and whether it has the guest's
+// Docker engine (policy docker or verify_docker, D-470).
 type containerRun struct {
 	image   string
 	tty     bool
 	shm     sys.Mem
 	cpus    int
 	context bool
+	docker  bool
 }
 
 // sessionContainer names the one container a Linux guest runs at a time.
@@ -327,7 +329,8 @@ exit "$rc"`
 // never pulled (the golden holds the image), the container route's hardening, process and file limits and /dev/shm,
 // the guest's network (its loopback carries the tunnel's ends; the guest's own filter confines the rest), the accounts'
 // homes (the agent's HOME and workspace, and the siblings beside it) at their guest paths, the session identity
-// read-only, and the container route's proxy and locale variables with the tunnel's guest end as the proxy.
+// read-only, and the container route's proxy and locale variables with the tunnel's guest end as the proxy. With
+// Docker, the engine's socket and client variables too (containerDockerOptions), and its networks in NO_PROXY.
 func (l layout) containerOptions(r containerRun) []string {
 	a := []string{"--rm", "--init", "--pull", "never", "--network", "host"}
 	a = append(a, dockerdriver.HardenArgs()...)
@@ -337,7 +340,11 @@ func (l layout) containerOptions(r containerRun) []string {
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		a = append(a, "-e", k+"="+proxyURL)
 	}
-	const no = "localhost,127.0.0.1,::1"
+	no := guestNoProxy
+	if r.docker {
+		no = dockerNoProxy
+		a = append(a, containerDockerOptions()...)
+	}
 	a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1", "-e", "CARGO_BUILD_JOBS="+strconv.Itoa(max(r.cpus, 1)))
 	if r.context {
 		a = append(a, "-e", "EMU_CONTEXT="+l.context)
@@ -348,11 +355,15 @@ func (l layout) containerOptions(r containerRun) []string {
 // sessionIDDir is where the Linux guest keeps its session identity (D-393), which the agent reads.
 const sessionIDDir = "/run/emu"
 
-// containerCommand is the remote command line, for the guest admin's login, that runs cmd in r's container.
+// containerCommand is the remote command line, for the guest admin's login, that runs cmd in r's container; with
+// Docker, after dockerClientScript.
 func (l layout) containerCommand(r containerRun, cmd []string) string {
 	mode := "-i"
 	if r.tty {
 		mode = "-it"
+	}
+	if r.docker {
+		cmd = append([]string{"/bin/bash", "-c", dockerClientScript, "emu"}, cmd...)
 	}
 	w := append([]string{"/usr/bin/sudo", "-n", "/bin/bash", "-c", containerScript, "emu", r.image, mode}, l.containerOptions(r)...)
 	w = append(append(w, "--", l.hooks, l.context, l.login, l.precheck, l.geminiMCP, l.ompMCPDir, "--"), cmd...)

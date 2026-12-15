@@ -46,6 +46,10 @@ type VerifyJob struct {
 	// Hosts is policy verify_allow: the hosts the run reaches through emu's proxy besides the registry proxy (D-191);
 	// nil for none, so the run reaches the registry proxy alone.
 	Hosts []string
+	// Docker is policy verify_docker: the run gets a Docker engine of its own (D-473), whose memory is DockerMem (policy
+	// docker_mem; 0 is Mem). Only the Linux VM route runs such a job; the others leave it unready (D-360).
+	Docker    bool
+	DockerMem sys.Mem
 	// Seed is the history the run starts from, prepared once per import: the backend sends the commits of Ref that are
 	// not in Seed.Tips, not the whole history. Zero for a run that is sent the whole history of Ref.
 	Seed VerifySeed
@@ -102,7 +106,12 @@ type VerifyResult struct {
 	FetchErrors int `json:"fetch_errors,omitempty"`
 	// Hosts are the hosts the run reached through emu's proxy besides the registry proxy, policy verify_allow (D-191);
 	// none for a run that reached the registry proxy alone.
-	Hosts  []string      `json:"hosts,omitempty"`
+	Hosts []string `json:"hosts,omitempty"`
+	// Images are the images the run's Docker engine held at its end besides the session images emu put there, as
+	// NAME@DIGEST, for a run with verify_docker (D-473): what it pulled, read from the engine once the command ended and
+	// sanitized there. Tags resolve when the run pulls them, so the same commit can verify differently another day.
+	// Branch code drives the engine, so the list is information, never a check.
+	Images []string      `json:"images,omitempty"`
 	Manual bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
 	Base   *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
 	// Report is the test report the command left (policy verify_report): nil when the repo names none, else its tests or
@@ -207,6 +216,9 @@ func (r VerifyResult) own(tailLines int) string {
 	if len(r.Hosts) > 0 {
 		what += ", also reaching " + sys.SanitizeLine(strings.Join(r.Hosts, " "))
 	}
+	if len(r.Images) > 0 {
+		what += ", with Docker images " + sys.SanitizeLine(strings.Join(r.Images, " "))
+	}
 	took := r.Duration.Round(100 * time.Millisecond)
 	switch r.state() {
 	case "passed":
@@ -276,7 +288,11 @@ type Verification struct {
 	Report      ReportSpec    // policy verify_report
 	Timeout     time.Duration // policy verify_timeout; 0 is the default (driver.VerifyTimeout)
 	Hosts       []string      // policy verify_allow: what the run reaches through emu's proxy besides the registry proxy
-	Docker      bool          // policy verify_docker: the run asks for a Docker engine (refused until the engine VM, D-360)
+	Docker      bool          // policy verify_docker: the run asks for a Docker engine (the Linux VM route only, D-360, D-470)
+	DockerMem   sys.Mem       // policy docker_mem with verify_docker; 0 is Mem
+	// Engine names the sources of the Docker engine a verify_docker run gets: the Linux image's asset digest (D-473);
+	// "" without verify_docker.
+	Engine string
 	// Host-checked forms of the above, import and emu verify only (Trunk is the base). Unready, when set, is why they
 	// could not be made: the run does not happen and says so.
 	Include  []repopkg.IncludePath
@@ -290,9 +306,9 @@ type Verification struct {
 const verifyNet = "registry-proxy"
 
 // Key is what identifies a run of v's command: the command, the image and every policy input of the run (include
-// paths, env, siblings, base, shm, time limit, Docker), and what its network reaches, so a stored result is reused only
-// while all of them are unchanged. It names inputs, not their contents: an edited vendor/ with the same include key
-// does not run again.
+// paths, env, siblings, base, shm, time limit, Docker and its engine), and what its network reaches, so a stored
+// result is reused only while all of them are unchanged. It names inputs, not their contents: an edited vendor/ with
+// the same include key does not run again.
 func (v Verification) Key() string {
 	b, _ := json.Marshal(struct {
 		Command, Image, Base   string
@@ -309,7 +325,10 @@ func (v Verification) Key() string {
 		// Docker is verify_docker (D-360), left out when off like Report: a result stored without an engine is never
 		// reused for a run that asks for one.
 		Docker bool `json:",omitempty"`
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker})
+		// Engine is the Docker engine's sources (D-473), left out without one: a result stored by another engine is
+		// never reused.
+		Engine string `json:",omitempty"`
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker, v.Engine})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -365,7 +384,7 @@ func progressEvery(interval time.Duration, say func(elapsed time.Duration)) (sto
 func (v Verification) job(repo string, slug repopkg.Slug, ref, branch, commit string) VerifyJob {
 	return VerifyJob{Repo: repo, Slug: slug, Ref: ref, Branch: branch, Commit: commit, Tree: treeOf(repo, commit), Command: v.Command,
 		Image: v.Image, CPUs: v.CPUs, Mem: v.Mem, Include: v.Include, Env: v.Env, Siblings: v.Siblings, Base: v.Trunk, Shm: v.Shm,
-		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts}
+		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts, Docker: v.Docker, DockerMem: v.DockerMem}
 }
 
 // treeOf is commit's tree in repo; "" when git cannot name it.

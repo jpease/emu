@@ -1696,10 +1696,12 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 
 - The session's tunnel keeps its guest ports and its slot, profile and class (D-188, D-411); only the host end of each
   forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`linuxTunnelMode`).
+  A Docker session's or `verify_docker` run's tunnel adds the guest's 3132, its engine's registry mirror, to the
+  image route's socket (#111, D-471).
 - The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per Linux slot listener (each slot's
-  18 VM listeners and its verify listener), the Go module proxy's port and its image route's (3248, for #111), and
-  the `-R`s of the DNS answers and the egress forward. ExitOnForwardFailure makes a socket it cannot make fail the
-  start.
+  18 VM listeners and its verify listener), the Go module proxy's port and its image route's (3248, a Docker session's
+  mirror, #111), and the `-R`s of the DNS answers and the egress forward. ExitOnForwardFailure makes a socket it
+  cannot make fail the start.
 - The egress forward (`proxyvm_egress.go`, D-466) is the proxy VM's only way out: Squid's squid.conf gains
   `cache_peer 172.29.254.1 parent 3127` and `never_direct allow all` (`proxy.VMSquidConf`), the guest's filter lets
   only Squid's address reach that port and nothing out of the uplink, and the supervisor dials, as the owner, only

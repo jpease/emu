@@ -1346,7 +1346,7 @@ them as instance `it`). With it unset, every name and default below stays what i
   instance's VM takes one of the host's two slots, its tasks and ticks count against every instance's machine cap, and
   no instance unloads the rules while any instance's VM runs (D-189).
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
-  are set and clear of the default instance's ports (3128-3247) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  are set and clear of the default instance's ports (3128-3248) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
   pools in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
@@ -2730,8 +2730,10 @@ URLs back to PyPI's on `git add` (D-118). The commit holds PyPI's lock while the
 
 The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`
 (D-430 to D-432). It is a listener of its own, container port 3248, whose root is the registry API's `/v2/`: a daemon
-takes a mirror as a scheme, host and port, with no path. No session is pointed at it yet, and the port is not
-published on the host.
+takes a mirror as a scheme, host and port, with no path. The port is not published on the host. The Linux VM route's
+proxy VM publishes it on its own loopback for its relay, and a Linux VM session or verify run with Docker on `dev`
+reaches it there, through its tunnel and the relay, as its engine's registry mirror ([Linux VM route](#linux-vm-route),
+D-471).
 
 - GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
@@ -2749,7 +2751,8 @@ published on the host.
 
 The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
 `production.cloudfront.docker.com` and the registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
-other registry is not served. A `[repo]` table may not list them ([Hosts for one repo](#hosts-for-one-repo)).
+other registry is not served: an engine sends its pull to the registry itself, through its own proxy, where the
+session's list refuses it. A `[repo]` table may not list them ([Hosts for one repo](#hosts-for-one-repo)).
 
 ### Reading the proxy log
 
@@ -2937,7 +2940,8 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
 3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
 set it, and the pools, clear of the default instance's (3128-3247).
-Its image route listens on container port 3248 (see [Container images](#container-images)) and is not published.
+Its image route listens on container port 3248 (see [Container images](#container-images)) and is not published: a
+Linux VM's Docker engine reaches the proxy VM's through the relay.
 
 ### Adding a toolchain
 
@@ -3180,8 +3184,8 @@ verify_allow = ["cdn.example.com"]       # hosts verify also reaches through the
 commit_hook = "just lint"                # git's pre-commit hook in the session; repo only, both routes, advice
 commit_msg_hook = 'check-msg "$1"'       # git's commit-msg hook in the session, $1 the message file; repo only
 route = "container"                      # container | macos: replaces Apple-repo detection, for a mixed repo; repo only
-docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; refused until emu has its engine VM
-verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); refused likewise
+docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; Linux VM route only
+verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); likewise
 docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
 allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
@@ -3258,10 +3262,11 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
   - Pin it to `container` and every command (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`) takes that route, so the repo's workspace never splits across routes.
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
-- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get (D-360; [design-docker-tests.md](design-docker-tests.md), section 7).
+- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's (D-360, D-474; [design-docker-tests.md](design-docker-tests.md), section 7).
   - Neither switch goes with `route = "macos"`: the macOS VM route has no Docker engine.
-  - **Until emu has its engine VM (D-012), every session and verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on macOS's container route, the engine VM is not built yet, and an engine in Docker Desktop's VM would share its kernel with every other container; on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
-  - `emu policy show` lists a switch that is on as `true (refused until emu has its engine VM)`, and `docker_mem` when set, or its default (`6g (as mem)`) when a switch is on.
+  - **Only the Linux VM route (`linux_route = "vm"`) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route), D-470).
+  - **On every other route a session or verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on macOS's container route, an engine in Docker Desktop's VM would share its kernel with every other container; on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
+  - `emu policy show` lists a switch that is on as `true`, on other routes than the Linux VM route as `true (refused until emu has its engine VM)`, and `docker_mem` when set, or its default (`6g (as mem)`) when a switch is on.
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
 - `verify_timeout` (needs `verify`) is the verify command's time limit, from `5m` to `4h` (`90m`, `2h`, or seconds), instead of 30 minutes. It applies to `emu import`'s run, `emu verify` and the session's `emu-verify`, on both routes; see [Verifying imported branches](#verifying-imported-branches). `emu policy show` lists it with the default when unset.
@@ -3461,7 +3466,7 @@ emu run --publish 3000 shell   # in the session: python3 -m http.server 3000
 - Each live session that publishes gets its own address; a concurrent one (another repo) gets the next. A `flock` on `$EMU_TMP/locks/publish-127.0.0.N` holds the address for the length of `emu run`, and the kernel drops it when `emu run` ends or dies. An address where one of the ports is already in use is skipped, with a note.
 - macOS configures only `127.0.0.1` on `lo0`. When the session's address is missing, `emu run` stops before seeding and names the command that adds it, for example `sudo ifconfig lo0 alias 127.0.0.2 up`. You need one address per concurrent publishing session, and the alias lasts until reboot. emu never falls back to another address.
 - **macOS VM route:** the session's tunnel ssh adds `-L 127.0.0.N:PORT:127.0.0.1:PORT`, so the forward ends when the tunnel closes as the tool exits.
-  - The guest ports emu's own tunnel uses are refused, whatever the source, with a message naming the port's use: `3128` (the proxy), `3129` (the key forwarder that holds a forwarded tool's key), `3130` (the MCP gateway that holds the MCP tokens) and `3131` (the Go module proxy, on dev).
+  - The guest ports emu's own tunnel uses are refused, whatever the source, with a message naming the port's use: `3128` (the proxy), `3129` (the key forwarder that holds a forwarded tool's key), `3130` (the MCP gateway that holds the MCP tokens), `3131` (the Go module proxy, on dev) and `3132` (its image route, a Linux VM's Docker engine's registry mirror).
   - Publishing one would let host processes reach the proxy, spend the held key or use the MCP tokens.
 - **Docker route (exec relay):** `emu run` itself listens on `127.0.0.N:PORT` for each port. It relays every accepted connection with `docker exec -i <container> /usr/bin/socat - TCP:127.0.0.1:PORT`, so a relay reaches only the session's own port and the `--internal` network stays closed.
   - At most 64 connections per port are relayed at once; one more is closed unserved.
@@ -4244,7 +4249,7 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
 - **What is in it.** Debian 13 genericcloud arm64, customised by `vm/host/guest/linux/provision.sh`:
   - the accounts `admin` (passwordless sudo, emu's login for root steps) and `agent` (no sudo), keys only from the
     root-owned `/etc/ssh/emu-keys/USER`, and an sshd that takes only those two users, by key, with remote forwards
-    only on ports 3128-3131 of the loopback;
+    only on ports 3128-3132 of the loopback;
   - the guest filter (nftables, `/etc/emu/guest.nft`): inbound only the host's ssh and DHCP, outbound only replies
     and DHCP, loaded before the network, and sshd does not start without it;
   - Docker Engine at pinned versions, off at boot, with its proxy and every login's proxy variables set to the
@@ -4257,7 +4262,9 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   - `/etc/emu/manifest` (the pinned inputs and installed versions) and `/etc/emu/packages` (every package);
   - `/usr/local/libexec/emu-guest/guest.sh`, run as root: `seal` (the golden's first boot), `session-id` (the boot's
     session identity from stdin into `/run/emu/session-id`, then a fresh host key, printed) and `check` (one `ok:` or
-    `FAIL:` line per check, exit 1 on a failure; it starts dockerd for its checks and stops it again).
+    `FAIL:` line per check, exit 1 on a failure; it starts dockerd for its checks and stops it again, and checks what
+    a Docker session's rootless engine needs: the rootless extras, slirp4netns, `newuidmap` and `newgidmap` set-user-ID
+    root with no file capabilities, the agent's subordinate ids and unprivileged user namespaces).
 - **`linux-image.pin`.** At most one line, `<asset digest> <repository>@sha256:<manifest digest>`. The asset digest is
   the digest of `vm/host/guest/linux` (`go run ./ci/image-assets emu-linux`). A line for other assets than the
   binary's means no published image matches it.
@@ -4332,12 +4339,57 @@ How a session runs (docs/design-vm-driver.md section 11):
   pinned, exports it and deletes it, as on the macOS VM route.
 - Tasks and schedules run on it like any session, and count against `machine_cap` (a Linux VM's slot is listed with
   the macOS VMs').
-- `docker`, `verify_docker` and `docker_mem` are refused on this route for now. `--shm` sizes the container's
-  `/dev/shm` (default 1g, as on the container route).
+- `--shm` sizes the container's `/dev/shm` (default 1g, as on the container route).
 - A session refuses a golden whose session image was built from other image sources than this emu's (`image.pin`),
   or that records none, and one that lacks the repo's image extension or holds another build of it than the host's
   (or when the host's Docker cannot report that extension), each with `emu vm golden linux` (D-412): after `emu build
   refresh` or `emu build NAME`, make the golden again.
+
+**Docker in a session (`docker`, `verify_docker`, `docker_mem`; D-470 to D-476).** A repo whose `[repo]` table sets
+`docker = true` gets a rootless Docker Engine of the agent's own in its session's VM; a repo without it gets no
+socket, as above. The engine runs as the agent's uid (rootlesskit, slirp4netns), so neither the agent nor anything it
+starts is root in the guest: the guest's own filter stays loaded, and `docker run --privileged` gives only the root of
+the engine's user namespace, which is the agent's uid.
+
+- A session or verify run with Docker refuses a golden made from an image older than Docker sessions (its sshd does
+  not let the tunnel forward the image route's port 3132, or it has no rootless engine) before its tunnel opens, with
+  `emu vm golden linux`.
+- The session's container gets the engine's socket at `/run/emu-docker/docker.sock` (the same path in the guest, which
+  the Testcontainers reaper mounts), the guest's docker CLI with its compose and buildx plugins (the engine's versions,
+  pinned in `image.env`), `DOCKER_HOST` and `TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1`: the engine publishes ports on the
+  guest's loopback, which the container shares. Bind mounts of the workspace work as on the host, because the
+  container has `/home` at the guest's paths. The container's own hardening is unchanged, and root's engine, which
+  runs it, is not shared.
+- The engine's images, containers and build cache live in `/var/lib/emu-docker` (not in HOME) and go with the clone.
+- The engine's configuration is emu's (`/etc/emu-docker/daemon.json`, root-owned, written before it starts): its pulls
+  and BuildKit's fetches go through the session's tunnel to the proxy, on the session's lists. On `dev` its registry
+  mirror is emu's read-only image route ([Container images](#container-images)) in the proxy VM, which the tunnel
+  forwards the guest's `127.0.0.1:3132` to through the relay's socket for it, so public images of the default registry
+  pull while the registry's hosts stay off every session's list. A pull from any other registry, or one naming the
+  registry's own host (`registry-1.docker.io/...`), goes to the proxy and is refused unless the repo's `allow_dev`
+  names its hosts. On `llm` there is no mirror: a pull fails unless `allow_llm` names the registry's hosts. Every pull
+  leaves the guest through the proxy VM; the guest has no other way out.
+- Containers the agent starts have no direct connection and no DNS outside their own networks: their traffic leaves
+  through slirp4netns as the agent's own connections, which the guest's filter drops, and the guest has no resolver.
+  They reach the session's proxy, with its lists, at `10.0.2.2:3128`. `10.0.2.2` is slirp4netns's gateway to the
+  guest's whole loopback, so they reach everything listening there too, as the session's container does: the guest's
+  sshd and the tunnel's ports 3128 to 3132 (the proxy, the key forwarder, the MCP gateway, the registry proxy and the
+  image route).
+  Before the tool starts, its container writes that proxy into the docker CLI's `proxies` setting
+  (`~/.docker/config.json`), which the CLI gives the containers and builds it starts, with NO_PROXY
+  the loopback and the engine's networks (`172.17.0.0/16`, `172.18.0.0/16`). Services of a stack that call each other
+  by name need those names in the stack's own NO_PROXY. The engine's start checks this from a container on its default
+  bridge, and a failure refuses the session.
+- The VM gets `mem` plus `docker_mem` (default: as much again, so a 12 GiB VM at the defaults), under
+  `linux_vm_mem`; the banner names the engine's share. Nested containers' own `--memory` and `--cpus` are not
+  enforced (the rootless engine runs without cgroups); the VM's size bounds them.
+- At the session's end emu stops the engine with everything it runs and gives the agent back what nested containers
+  wrote into its home under other ids, then exports as usual; a recovery export of a killed session's clone does the
+  same first.
+- `verify_docker = true` gives the repo's verify runs on this route the same engine, with the image route as their
+  only image source (and the proxy only for `verify_allow` hosts). An engine that does not start makes the run "not
+  run". The run's key includes the Linux image's sources, and the report names the images the engine held at the end
+  (`with Docker images NAME@DIGEST`).
 
 **Slots and the memory cap.** Linux VMs do not count against the two macOS VMs. They take one of four slots of their
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
@@ -4361,7 +4413,8 @@ proxy, and each session's key forwarder and MCP gateway.
   Go module cache).
 - **How sessions reach it.** Through the host only. The proxy VM's relay, an ssh as its admin, forwards owner-only
   sockets in `$EMU_TMP/proxyvm/` (`~/.cache/emu/proxyvm/`) to the listeners in the guest; a session's tunnel forwards
-  its guest ports to those sockets instead of the host ports the Docker stack publishes. A session's key forwarder and
+  its guest ports to those sockets instead of the host ports the Docker stack publishes (with Docker, its port 3132 to
+  the image route's `l-3248.sock`). A session's key forwarder and
   MCP gateway run as containers in the proxy VM, their keys and tokens sent on the starting ssh's stdin, and its
   tunnel reaches them through a socket of the session's own. Per-session hosts (`allow_llm`, `allow_dev` in a `[repo]`
   table, `verify_allow`) are copied into the proxy VM and applied with `squid -k reconfigure`.
@@ -4433,10 +4486,13 @@ the start and during the tool, the memory cap with `--wait`, a full slot pool, a
 host passes through Squid's parent, the host's forward, and a CONNECT to another host or to an IP address gets 403, all
 in the proxy VM's Squid log; inside the proxy VM, a direct connection to a public HTTPS port fails), a held key's
 forwarder in it, a
-recovery after its emu-vm is killed mid-session, and its stop once idle. Their proxy VM's supervisor runs in the test
-process. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the neighbour
-check, for a runner without the sudo grant. `EMU_IT_INSTANCE=NAME`, with `EMU_PORT_BASE` and the three
-`EMU_NET_POOL_*` set, runs them as the instance NAME instead of `it`.
+recovery after its emu-vm is killed mid-session, and its stop once idle. `TestLinuxVMDocker` and
+`TestLinuxVMDockerVerify` run Docker sessions and a `verify_docker` run (compose with a bind mount and a mapped port, a
+BuildKit build, the Testcontainers reaper, nested egress, pulls through the image route); they pull public images, so
+the host needs the internet, and the golden must come from an image with port 3132 in its sshd. Their proxy VM's
+supervisor runs in the test process. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf
+themselves and skip the neighbour check, for a runner without the sudo grant. `EMU_IT_INSTANCE=NAME`, with
+`EMU_PORT_BASE` and the three `EMU_NET_POOL_*` set, runs them as the instance NAME instead of `it`.
 
 ## Updating pins
 

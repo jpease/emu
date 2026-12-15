@@ -112,7 +112,8 @@ func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error
 }
 
 // recoveryPlan is the boot emu import makes of a leftover clone: no tool, the VM sized by policy, and emu-vm's
-// deadline at the export grace.
+// deadline at the export grace. A Linux clone's also has the admin, whose login fixes the workspace's ownership before
+// the export (D-475): its session may have had a Docker engine.
 func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, "")
 	if err != nil {
@@ -130,6 +131,11 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	p.homeExclude = o.HomeExclude
 	p.patterns = patterns
 	p.deadline = d.fx.clk.now()
+	if d.plat.linux {
+		if p.admin, err = d.admin(); err != nil {
+			return sessionPlan{}, err
+		}
+	}
 	return p, nil
 }
 
@@ -142,6 +148,9 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 	err := s.boot(s.ctx, clone, "recovery", false)
 	if err != nil && s.vm != nil && strings.Contains(s.vm.stderr.String(), vmLimitText) {
 		err = blocked(err) // the host's VM limit (golden_boot.go reports it as a refusal of a VM emu does not manage)
+	}
+	if err == nil && s.d.plat.linux {
+		s.ownership(s.ctx)
 	}
 	if err == nil {
 		err = sys.InSpan(s.ctx, "export", s.export)

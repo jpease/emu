@@ -66,6 +66,12 @@ type sessionPlan struct {
 	size    vmSize
 	tool    tool.Tool // "" for a recovery boot, which runs no tool
 	command []string
+	// docker gives the session's container the guest's Docker engine (policy docker, or verify_docker for a verify
+	// run; D-470), and mirror forwards the image route to the engine's registry mirror (dev sessions and verify runs,
+	// which have the registry proxy; D-471). dockerGB is the engine's share of the VM's memory (docker_mem, D-474).
+	docker   bool
+	mirror   bool
+	dockerGB uint64
 	// image is the guest's image ID a Linux VM session's tool runs in (D-411): the session image's, or the policy
 	// extension's (imageName); "" on the macOS VM route and for a recovery boot. shm is its container's /dev/shm.
 	image     string
@@ -195,6 +201,9 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
 	}
+	if o.Docker { // after the env: EMU_MEM_BYTES is the session's own memory, not the VM's (D-474)
+		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
+	}
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
@@ -233,6 +242,17 @@ func (d *Driver) planImage(ctx context.Context, p *sessionPlan, o *driver.RunOpt
 	return nil
 }
 
+// planDocker gives the plan the guest's Docker engine (D-470) with the image route as its mirror when mirror is set,
+// and grows the VM by the engine's memory, mem (policy docker_mem), else as much again as the VM's own (D-474).
+func (p *sessionPlan) planDocker(mem *sys.Mem, mirror bool) {
+	p.docker, p.mirror = true, mirror
+	p.dockerGB = p.size.memGB
+	if mem != nil {
+		p.dockerGB = (uint64(*mem) + uint64(sys.GiB) - 1) / uint64(sys.GiB)
+	}
+	p.size.memGB += p.dockerGB
+}
+
 // planLimits sets the session's limits and run settings from o: timeout and deadline, disk floor, idle timeout, its
 // output, the build and HOME caps, the patterns export leaves out (build output of the repo at root, and context), the
 // terminal and --wait.
@@ -261,8 +281,8 @@ func (d *Driver) planInstalled(p *sessionPlan, s driver.Session) {
 
 // checkTunnelPorts refuses a published port that is one of emu's own tunnel ports on the guest. A -L forward carries
 // the session's address to the guest's loopback port of the same number, which for these is the guest end of emu's
-// own -R forwards: the proxy, the key forwarder that holds the key, the MCP gateway and the Go module proxy.
-// Publishing one would reach it from the host.
+// own -R forwards: the proxy, the key forwarder that holds the key, the MCP gateway, the Go module proxy and its image
+// route. Publishing one would reach it from the host.
 func checkTunnelPorts(ports []int) error {
 	for _, p := range ports {
 		switch p {
@@ -274,6 +294,8 @@ func checkTunnelPorts(ports []int) error {
 			return sys.Errorf("port %d is emu's MCP gateway tunnel port on the VM route (the guest's %s); publishing it would let host processes use the MCP tokens, so it is refused; publish another port", p, guestMCP)
 		case guestGoProxyPort:
 			return sys.Errorf("port %d is emu's Go module proxy tunnel port on the VM route (the guest's %s), so it is refused; publish another port", p, guestGoProxy)
+		case guestImageMirrorPort:
+			return sys.Errorf("port %d is emu's image route tunnel port on the VM route (the guest's %s, a Docker engine's registry mirror), so it is refused; publish another port", p, guestImageMirror)
 		}
 	}
 	return nil
@@ -314,6 +336,12 @@ func (p sessionPlan) banner() string {
 	}
 	if p.imageName != "" {
 		b += "; image=" + p.imageName.Tag()
+	}
+	if p.docker {
+		b += fmt.Sprintf("; the VM's own Docker engine (%dG of the VM's memory)", p.dockerGB)
+		if !p.mirror {
+			b += ", no image source but what the proxy's lists allow"
+		}
 	}
 	return b + driver.IdleBanner(p.idle, p.tty)
 }
@@ -510,6 +538,11 @@ func (s *session) start(ctx context.Context) error {
 	}
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return err
+	}
+	if s.p.docker {
+		if err := sys.InSpan(ctx, "docker.golden", s.dockerGolden); err != nil {
+			return err
+		}
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
@@ -797,10 +830,11 @@ func (s *session) proxyPort() int {
 // openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's slot, profile and class
 // on the host, and nothing else out (design 5.2, #186, D-188): the guest cannot change the slot, profile or class,
 // and egress ends with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket,
-// and on dev the guest's guestGoProxy to the Go module proxy. The same ssh forwards the session's published ports in,
-// from its host address only (#108), so they close with it at the session's end. A verify run's tunnel (registryOnly)
-// forwards the guest's guestGoProxy and, when the run has verify_allow hosts (D-191), its guestPort to the slot's
-// verify listener; without them its guestPort leads nowhere.
+// and on dev the guest's guestGoProxy to the Go module proxy, with Docker also its guestImageMirror to the proxy's
+// image route (D-471). The same ssh forwards the session's published ports in, from its host address only (#108), so
+// they close with it at the session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
+// (with verify_docker its guestImageMirror too) and, when the run has verify_allow hosts (D-191), its guestPort to the
+// slot's verify listener; without them its guestPort leads nowhere.
 func (s *session) openTunnel(ctx context.Context) error {
 	m := s.tunnelMode()
 	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
@@ -839,10 +873,21 @@ func (s *session) tunnelMode() sshMode {
 	return m
 }
 
-// linuxTunnelMode is tunnelMode's forwards to the proxy VM relay's sockets.
+// linuxTunnelMode is tunnelMode's forwards to the proxy VM relay's sockets. A Docker engine whose registry mirror is
+// the image route also gets the guest's guestImageMirror forwarded to the relay's socket for that route's port, so its
+// pulls leave through the proxy VM like everything else (D-471).
 func (s *session) linuxTunnelMode() sshMode {
 	pv := s.d.proxyVM()
 	to := func(guest string, port int) string { return guest + ":" + pv.sock(port) }
+	m := s.linuxForwards(to)
+	if s.p.mirror {
+		m.mirror = to(guestImageMirror, goproxy.ImagePort)
+	}
+	return m
+}
+
+// linuxForwards is linuxTunnelMode without the image route; to names the relay's socket for a listener's port.
+func (s *session) linuxForwards(to func(guest string, port int) string) sshMode {
 	slot := s.slot.proxySlot()
 	if s.p.registryOnly {
 		m := sshMode{forward: to(guestGoProxy, goproxy.Port)}
@@ -952,8 +997,17 @@ func (s *session) rootInstalls() []pushStep {
 	return steps
 }
 
-// dockerIn starts the guest's Docker and checks that it holds the session's image (D-411).
+// dockerIn starts the guest's Docker and checks that it holds the session's image (D-411). For a session with Docker
+// it then starts the agent's rootless engine with emu's configuration and checks what a nested container reaches
+// (dockerEngineCommand, D-470 to D-472): a failure refuses the session, as the self-check's does.
 func (s *session) dockerIn(ctx context.Context) error {
+	if s.p.docker {
+		reach := !s.p.registryOnly || len(s.p.hosts) > 0
+		if err := s.push.ssh(ctx, s.p.admin, dockerEngineCommand(s.p.image, s.p.mirror, reach), cmdIO{}); err != nil {
+			return sys.Errorf("the guest's Docker engine for the repo's docker key did not start, lacks the session image %s, or its nested containers are not confined to the session's proxy (see above): %v", s.p.image, err)
+		}
+		return nil
+	}
 	if err := s.push.ssh(ctx, s.p.admin, dockerReadyCommand(s.p.image), cmdIO{}); err != nil {
 		return sys.Errorf("the guest's Docker did not start or lacks the session image %s: %v (run: emu vm golden linux)", s.p.image, err)
 	}
@@ -962,7 +1016,7 @@ func (s *session) dockerIn(ctx context.Context) error {
 
 // container is how the guest runs the session's container (D-411).
 func (p *sessionPlan) container() containerRun {
-	return containerRun{image: p.image, tty: p.tty, shm: p.shm, cpus: p.size.cpus, context: p.ghContext != ""}
+	return containerRun{image: p.image, tty: p.tty, shm: p.shm, cpus: p.size.cpus, context: p.ghContext != "", docker: p.docker}
 }
 
 // runSteps runs steps in order and stops at the first failure.
@@ -1259,11 +1313,23 @@ func (s *session) finish(ctx context.Context) bool {
 	_ = sys.InSpan(ctx, "agent.end", func(ctx context.Context) error {
 		return s.g.ssh(ctx, s.d.agent(), endAgentProcesses, cmdIO{stdout: io.Discard, stderr: io.Discard})
 	})
+	if s.p.docker {
+		s.ownership(ctx)
+	}
 	if err := sys.InSpan(ctx, "export", s.export); err != nil {
 		fmt.Fprintf(os.Stderr, "emu: the export into %s failed: %v\n", s.w, err)
 		return false
 	}
 	return true
+}
+
+// ownership stops the agent's Docker engine and gives the agent back what its nested containers wrote under other ids
+// into its home (ownershipScript, D-475), so the export, which runs as the agent, can read and clean it. A failure is
+// the export's to report.
+func (s *session) ownership(ctx context.Context) {
+	_ = sys.InSpan(ctx, "docker.end", func(ctx context.Context) error {
+		return s.g.ssh(ctx, s.p.admin, s.lay().ownershipCommand(), cmdIO{stdout: io.Discard})
+	})
 }
 
 // teardown stops the key forwarder and the VM, ends the pf rules' use, deletes the clone unless keep, and releases
