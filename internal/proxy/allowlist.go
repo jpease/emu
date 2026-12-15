@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/jpease/emu/internal/goproxy"
 )
 
 // Host is an exact DNS name for the egress allowlist. It is only constructed by parseHost, so holding one
@@ -140,11 +142,22 @@ const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.to
 var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
 	"crates.io", "index.crates.io", "static.crates.io"}
 
-// RegistryHost reports whether h is one of the registry hosts D-117 keeps off every session's list. A repo table may
-// not list one (D-182): a session that reached it directly could publish to it.
-func RegistryHost(h Host) bool { return slices.Contains(registryHosts, h) }
+// imageHosts are the image registry's hosts (D-430): emu's read-only image route serves them, so a Docker engine pulls
+// from them without being able to push there.
+var imageHosts = []Host{goproxy.ImageHost, goproxy.ImageTokenHost, goproxy.ImageCDNHost, goproxy.ImageCloudFrontHost,
+	goproxy.ImageR2Host}
 
-// RegistryHostError is why a repo table may not list registry host h, in words (D-117, D-182).
+// RegistryHost reports whether h is one of the registry hosts D-117 keeps off every session's list, or one of the
+// image registry's hosts the image route serves (D-430). A repo table may not list one (D-182): a session that reached
+// it directly could publish or push to it.
+func RegistryHost(h Host) bool {
+	return slices.Contains(registryHosts, h) || slices.Contains(imageHosts, h)
+}
+
+// RegistryHostError is why a repo table may not list registry host h, in words (D-117, D-182, D-430).
 func RegistryHostError(h Host) error {
+	if slices.Contains(imageHosts, h) {
+		return fmt.Errorf("%s is an image registry host that emu's read-only image route serves; a session that reached it directly could also push images there, so a repo table may not list it (a repo's Docker engine, the docker key, is to pull images through that route instead)", h)
+	}
 	return fmt.Errorf("%s is a registry host that emu's read-only registry proxy serves; a session that reached it directly could also publish there, so a repo table may not list it", h)
 }

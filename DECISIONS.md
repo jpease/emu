@@ -5519,6 +5519,17 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   gone.
 - **Amended (#123):** the reconfigure first waits, up to 15 s, until the proxy container sees every file emu just
   wrote in the sessions directory as written, and only then runs `squid -k parse && squid -k reconfigure` (D-422).
+- **Amended (#127, owner):** a repo table may not list the image registry's hosts either (D-430):
+  `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `production.cloudfront.docker.com` and
+  `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com` (`proxy.imageHosts`, from the
+  `goproxy` constants). The policy error and `emu denied --allow --repo` say the read-only image route serves them and
+  that a repo's Docker engine (the `docker` key) is to pull through that route; `verify_allow` refuses them the same
+  way.
+  - **Reason:** a session that reached the registry directly could push images with a token of its own, around the
+    read-only route, as D-117 closed for the package registries.
+  - **Consequence:** a policy file whose repo table lists one of them stops loading. The global `allow_dev` and
+    `allow_llm` may still list them, and `allow-goproxy.txt` is unchanged.
+  - **Rejected:** allowing them with a warning, or leaving them allowed and documenting that listing one enables push.
 
 ### Container sessions are pinned to a CPU set the size of `--cpus` (#18) {#D-183}
 
@@ -7409,6 +7420,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a path prefix (`/oci/REGISTRY/v2/`) on port 3150 (dockerd refuses a mirror with a path); a container
   of its own (a second cache, network and egress listener for the same job); the registry hosts on the dev list
   (reopens pushing, D-117).
+- **Amended (#127):** a repo table's `allow_dev`, `allow_llm` and `verify_allow` refuse these hosts, as they refuse
+  the package registry hosts (D-182).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 

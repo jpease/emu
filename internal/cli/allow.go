@@ -445,9 +445,9 @@ func (o deniedAllowCommand) Exec(c *config.Config) error {
 
 // run adds the host after asking on con (a terminal) or, with --yes, without asking. It refuses a host every session
 // of the profile already reaches (the lists of the shell class, which has no vendor list; with --repo, the repo's
-// table too), and with --repo a registry host D-117 keeps off every list; without a terminal or under --no-input it
-// refuses before touching anything, --yes included unless the global unattended_overrides names allow. Its refusals
-// name emu policy check, never the override.
+// table too), and with --repo a registry host D-117 keeps off every list or an image registry host the image route
+// serves (D-430); without a terminal or under --no-input it refuses before touching anything, --yes included unless
+// the global unattended_overrides names allow. Its refusals name emu policy check, never the override.
 func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) error {
 	key := policy.AllowKey(o.net)
 	path := filepath.Join(c.ConfigDir, policy.PolicyFile)

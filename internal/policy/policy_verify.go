@@ -74,7 +74,8 @@ func resolveVerifyTimeout(v *string, hasVerify bool, check func(key string, err 
 
 // resolveVerifyAllow checks verify_allow, the repo-only hosts a verify run reaches through emu's proxy besides the
 // registry proxy (D-191), as a [repo] table's allow_dev is checked (resolveRepoHosts): a registry host D-117 took off
-// the dev list is refused. It needs a verify command. Unset or empty is none, the default.
+// the dev list, or an image registry host the image route serves (D-430), is refused. It needs a verify command.
+// Unset or empty is none, the default.
 func resolveVerifyAllow(entries []string, hasVerify bool, check func(key string, err error)) []proxy.Host {
 	hosts := resolveRepoHosts("verify_allow", entries, check)
 	if len(hosts) > 0 && !hasVerify {

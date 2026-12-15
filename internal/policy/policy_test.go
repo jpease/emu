@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -301,6 +302,38 @@ func TestRepoAllowHosts(t *testing.T) {
 	p.Apply(&ob, "/b", driver.Defaults{})
 	if len(ob.RepoHosts()) != 0 {
 		t.Errorf("repo /b got %v", ob.RepoHosts())
+	}
+}
+
+// The image registry's hosts, which the read-only image route serves (D-430), are refused in a repo table's allow_dev,
+// allow_llm and verify_allow like the package registry hosts (D-182, #127), with a message naming the image route
+// and the docker key; the global allow_dev may still list them.
+func TestRepoAllowRefusesImageHosts(t *testing.T) {
+	hosts := []string{goproxy.ImageHost, goproxy.ImageTokenHost, goproxy.ImageCDNHost, goproxy.ImageCloudFrontHost, goproxy.ImageR2Host}
+	for _, h := range hosts {
+		for _, text := range []string{
+			"[repo.\"/r\"]\nallow_dev = [\"" + h + "\"]",
+			"[repo.\"/r\"]\nallow_llm = [\"ok.example\", \"" + strings.ToUpper(h) + "\"]",
+			"[repo.\"/r\"]\nverify = \"x\"\nverify_allow = [\"" + h + "\"]",
+		} {
+			_, err := ParsePolicy("p.toml", text)
+			if err == nil {
+				t.Errorf("%q loaded", text)
+				continue
+			}
+			for _, want := range []string{h + " is an image registry host", "read-only image route", "the docker key"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%q: err %v, want it to contain %q", text, err, want)
+				}
+			}
+		}
+	}
+	p, err := ParsePolicy("p.toml", "allow_dev = [\""+strings.Join(hosts, "\", \"")+"\"]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.AllowDev) != len(hosts) {
+		t.Errorf("global allow_dev = %v, want the %d image hosts", p.AllowDev, len(hosts))
 	}
 }
 

@@ -2524,6 +2524,11 @@ allow_llm = ["huggingface.co"]
 - The hosts are checked like the global keys. A registry host that emu's read-only registry proxy serves is refused,
   naming D-117: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`,
   `index.crates.io` and `static.crates.io`. A session that reached one directly could also publish there.
+- The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
+  refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
+  `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
+  A session that reached one directly could push images there. The error names the image route and the `docker` key,
+  whose engine is to pull through that route.
 - A held-key session's own provider API host stays refused, as for the global keys.
 - Squid tells container sessions apart by source address ([Session subnets](#session-subnets)). When a container
   session with such hosts starts, emu adds an allow rule for its own /28 and a host list of its own to the proxy, and
@@ -2679,7 +2684,7 @@ published on the host.
 
 The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
 `production.cloudfront.docker.com` and the registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
-other registry is not served.
+other registry is not served. A `[repo]` table may not list them ([Hosts for one repo](#hosts-for-one-repo)).
 
 ### Reading the proxy log
 
@@ -3192,11 +3197,11 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
 - `verify_timeout` (needs `verify`) is the verify command's time limit, from `5m` to `4h` (`90m`, `2h`, or seconds), instead of 30 minutes. It applies to `emu import`'s run, `emu verify` and the session's `emu-verify`, on both routes; see [Verifying imported branches](#verifying-imported-branches). `emu policy show` lists it with the default when unset.
-- `verify_allow` (needs `verify`) lists hosts the verify run also reaches, through emu's proxy, beside the registry proxy. It is checked like a `[repo]` table's `allow_dev`: exact host names, and the registry hosts the registry proxy serves are refused. Unset or empty, the run reaches the registry proxy alone. See [Verifying imported branches](#verifying-imported-branches).
+- `verify_allow` (needs `verify`) lists hosts the verify run also reaches, through emu's proxy, beside the registry proxy. It is checked like a `[repo]` table's `allow_dev`: exact host names, and the registry hosts the registry proxy serves and the image registry's hosts the image route serves are refused. Unset or empty, the run reaches the registry proxy alone. See [Verifying imported branches](#verifying-imported-branches).
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
 
-`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's sessions alone on both routes, and a registry host the read-only registry proxy serves is refused there (D-182, D-188). See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
+`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's sessions alone on both routes, and a registry host the read-only registry proxy serves, or an image registry host the read-only image route serves, is refused there (D-182, D-188, D-430). See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
 
 ### Global-only keys
 
