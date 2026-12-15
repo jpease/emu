@@ -64,6 +64,12 @@ var errCacheFull = errors.New("cache cap reached")
 // partial file, then prunes the cache to its bound. The temporary file counts against the cap as it grows, and is
 // removed when the download fails or is cut short.
 func (c *cache) store(p string, body io.Reader, limit int64) error {
+	return c.storeChecked(p, body, limit, nil)
+}
+
+// storeChecked is store with a check, when not nil, that runs once body is read whole and before the file is renamed
+// into place: an error from it removes the temporary file, so nothing that fails it is ever cached.
+func (c *cache) storeChecked(p string, body io.Reader, limit int64, check func() error) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
@@ -75,6 +81,9 @@ func (c *cache) store(p string, body io.Reader, limit int64) error {
 	_, err = io.Copy(struct{ io.Writer }{w}, io.LimitReader(body, limit+1))
 	if err == nil && w.n > limit {
 		err = errTooLarge
+	}
+	if err == nil && check != nil {
+		err = check()
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr

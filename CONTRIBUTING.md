@@ -66,6 +66,8 @@ Every parser of bytes a session wrote has a native Go fuzz target: `Fuzz*` in `f
 - `parseRawDiff` and `parseLogRaw` round-trip every path.
 - The risky classifier ignores ASCII case.
 - `Sanitize` leaves no control, C1 or bidi rune.
+- `parseImagePath` round-trips every path it accepts, and its digest names a cache file under the image route's
+  directory.
 
 `just test` runs their seed corpora as ordinary tests. Fuzzing itself is manual. Keep it short on a shared machine:
 
