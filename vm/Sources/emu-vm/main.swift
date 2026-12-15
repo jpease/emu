@@ -43,8 +43,17 @@ func network(_ b: VMBundle) throws -> VZVirtioNetworkDeviceConfiguration {
     return net
 }
 
-func disk(_ url: URL, readOnly: Bool = false) throws -> VZVirtioBlockDeviceConfiguration {
-    VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(url: url, readOnly: readOnly))
+/// A virtio-blk disk attached as `platform`'s `diskAttachmentMode` says (DECISIONS D-500).
+func disk(_ url: URL, readOnly: Bool = false, platform: Platform) throws -> VZVirtioBlockDeviceConfiguration {
+    let attachment: VZDiskImageStorageDeviceAttachment
+    switch platform.diskAttachmentMode {
+    case .frameworkDefault:
+        attachment = try VZDiskImageStorageDeviceAttachment(url: url, readOnly: readOnly)
+    case .cachedFullSync:
+        attachment = try VZDiskImageStorageDeviceAttachment(url: url, readOnly: readOnly, cachingMode: .cached,
+                                                            synchronizationMode: .full)
+    }
+    return VZVirtioBlockDeviceConfiguration(attachment: attachment)
 }
 
 func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] = [],
@@ -69,7 +78,7 @@ func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] =
     let graphics = VZMacGraphicsDeviceConfiguration()
     graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: 1920, heightInPixels: 1200, pixelsPerInch: 80)]
     c.graphicsDevices = [graphics]
-    c.storageDevices = [try disk(b.disk)]
+    c.storageDevices = [try disk(b.disk, platform: .macOS)]
     c.networkDevices = [try network(b)]
     c.keyboards = [VZMacKeyboardConfiguration()]
     c.pointingDevices = [VZMacTrackpadConfiguration()]
@@ -103,7 +112,8 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, con
     c.bootLoader = boot
     c.cpuCount = cpus
     c.memorySize = memGB << 30
-    c.storageDevices = [try disk(b.disk)] + (seed ? [try disk(b.seed, readOnly: true)] : [])
+    c.storageDevices = [try disk(b.disk, platform: .linux)]
+        + (seed ? [try disk(b.seed, readOnly: true, platform: .linux)] : [])
     c.networkDevices = [try network(b)]
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]

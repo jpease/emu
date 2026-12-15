@@ -6,6 +6,24 @@ public enum Platform: String, Equatable {
     case linux
 }
 
+/// How a guest's disk images are attached (DECISIONS D-500). `frameworkDefault` is the attachment without a caching
+/// or synchronization mode; `cachedFullSync` is `cachingMode: .cached`, `synchronizationMode: .full`.
+public enum DiskAttachmentMode: Equatable {
+    case frameworkDefault
+    case cachedFullSync
+}
+
+public extension Platform {
+    /// Linux guests corrupted their ext4 root under host swap with the framework's default caching (#135); macOS
+    /// guests keep the default, which has not been measured to fail.
+    var diskAttachmentMode: DiskAttachmentMode {
+        switch self {
+        case .macOS: return .frameworkDefault
+        case .linux: return .cachedFullSync
+        }
+    }
+}
+
 /// The files of a VM bundle. Both platforms have a disk, a machine identifier, a MAC and the lock. A macOS bundle adds
 /// its hardware model and auxiliary storage; a Linux bundle its EFI variable store, and a NoCloud seed until the
 /// guest first shuts down.
