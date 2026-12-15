@@ -29,13 +29,28 @@ import (
 )
 
 // Drivers is the host's backends: the docker driver runs the container route, the macOS VM driver Apple-platform
-// repos.
+// repos, and the Linux VM driver the Linux route's sessions while policy.toml's linux_route is "vm" (D-400).
 func Drivers(c *config.Config) driver.Registry { return hostDrivers(c) }
 
 // hostDrivers makes Drivers' registry; a test of a whole command replaces it with stand-in backends.
 var hostDrivers = func(c *config.Config) driver.Registry {
 	vm := vmdriver.New(c)
-	return driver.Registry{Container: dockerdriver.Driver{Config: c, VM: vm}, MacOS: vm, Pinned: pinnedRoute(c)}
+	return driver.Registry{Container: dockerdriver.Driver{Config: c, VM: vm}, MacOS: vm, LinuxVM: vmdriver.NewLinux(c),
+		Pinned: pinnedRoute(c), LinuxVMRoute: linuxVMRoute(c)}
+}
+
+// linuxVMRoute reads the route switch, policy.toml's global linux_route (D-400); off without a config directory.
+func linuxVMRoute(c *config.Config) func() (bool, error) {
+	return func() (bool, error) {
+		if c.ConfigDir == "" {
+			return false, nil
+		}
+		p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+		if err != nil {
+			return false, err
+		}
+		return p.LinuxVMRoute, nil
+	}
 }
 
 // pinnedRoute reads the policy's route key for a repo; a policy that cannot be loaded is the caller's error.

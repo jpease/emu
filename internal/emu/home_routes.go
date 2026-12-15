@@ -45,8 +45,8 @@ func HomeRoutes(ctx context.Context, reg driver.Registry, root repopkg.Path, slu
 
 // ReadOutbox is the raw drafts of slug in d's HOME (a tar) and how many entries it left out.
 func ReadOutbox(ctx context.Context, c *config.Config, d driver.Driver, slug repopkg.Slug) ([]byte, int, error) {
-	if d.Kind() == workspace.KindMacOS {
-		return vm.ReadOutbox(ctx, c, slug)
+	if d.Kind().VM() {
+		return vm.ReadOutbox(ctx, c, d.Kind(), slug)
 	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return nil, 0, err
@@ -57,8 +57,8 @@ func ReadOutbox(ctx context.Context, c *config.Config, d driver.Driver, slug rep
 // ReadHandoff is the raw handoff note of slug in d's HOME: at most ghctx.MaxHandoffBytes+1 bytes, nothing when the
 // agent wrote none.
 func ReadHandoff(ctx context.Context, c *config.Config, d driver.Driver, slug repopkg.Slug) ([]byte, error) {
-	if d.Kind() == workspace.KindMacOS {
-		return vm.ReadHandoff(ctx, c, slug)
+	if d.Kind().VM() {
+		return vm.ReadHandoff(ctx, c, d.Kind(), slug)
 	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return nil, err

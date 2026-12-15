@@ -19,7 +19,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// A verify run on the macOS VM route (#16, DECISIONS D-186) boots a throwaway clone of the newest golden, a scratch
+// A verify run on a VM route (#16, DECISIONS D-186) boots a throwaway clone of the newest golden, a scratch
 // bundle (verify-PID.bundle in vm_dir, which emu reap deletes once its process is gone), in a VM slot of its own. It
 // runs driver.VerifyScript there over ssh as the agent, with the container's paths moved into the guest's, and its
 // only way out is the tunnel's forward of the guest's guestGoProxy to emu's registry proxy: no key forwarder, no MCP
@@ -38,26 +38,22 @@ const verifyStartLimit = 15 * time.Minute
 // verifyStopWait bounds the ssh that ends the agent's processes at the time limit.
 const verifyStopWait = 10 * time.Second
 
-// guestVerifySeed is the container's /seed in the guest: the verify seed's history, which the checkout reads as an
-// alternate object store.
-const guestVerifySeed = guestEmu + "/seed"
-
-// verifyPaths moves driver.VerifyScript's container paths to the guest's.
-var verifyPaths = strings.NewReplacer("/work/", guestWork+"/", "/in/", guestIn+"/", "/seed/", guestVerifySeed+"/")
-
-// verifyScript is driver.VerifyScript in the guest.
-var verifyScript = verifyPaths.Replace(driver.VerifyScript)
+// verifyScript is driver.VerifyScript in the guest: its container paths moved to the layout's, the container's /seed
+// (the verify seed's history, which the checkout reads as an alternate object store) to verifySeed.
+func (l layout) verifyScript() string {
+	return strings.NewReplacer("/work/", l.work+"/", "/in/", l.in+"/", "/seed/", l.verifySeed+"/").Replace(driver.VerifyScript)
+}
 
 // verifyWorkCommand makes the workspace directory, the agent's, which a fresh clone lacks: before the siblings, one of
 // which may land in it (~/work/NAME), so the siblings' install as root never creates it root-owned.
-var verifyWorkCommand = bashScript(nil, `/bin/mkdir -p "$1"`, guestWork)
+func (l layout) verifyWorkCommand() string { return bashScript(nil, `/bin/mkdir -p "$1"`, l.work) }
 
 // verifySelfCheck is the self-check (selfCheckScript) of a verify guest whose run reaches hosts, the policy's
 // verify_allow (D-191; none for most runs), over the admin's login: the guest's own filter is loaded, direct internet
 // and the host's ssh and DNS are unreachable, and emu's registry proxy answers. Without hosts the guest's proxy port
 // leads nowhere (a CONNECT gets no answer); with them it leads to the slot's verify listener, which refuses a host off
 // the list: github.com, or example.invalid when the list names github.com.
-func verifySelfCheck(hosts []proxy.Host) string {
+func (l layout) verifySelfCheck(hosts []proxy.Host) string {
 	probe := "github.com="
 	if len(hosts) > 0 {
 		probe = "github.com=403"
@@ -65,7 +61,7 @@ func verifySelfCheck(hosts []proxy.Host) string {
 			probe = "example.invalid=403"
 		}
 	}
-	return bashScript(nil, selfCheckScript, proxy.GoProxyCheck(proxy.NetDev, goproxyURL), probe)
+	return bashScript(nil, l.selfCheck(), proxy.GoProxyCheck(proxy.NetDev, goproxyURL), probe)
 }
 
 // verifyLimitOr is job's command's time limit: driver.VerifyLimit unless the tests set a shorter one.
@@ -76,9 +72,10 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 	return driver.VerifyLimit(job)
 }
 
-// Verify runs job on the macOS VM route. It refuses (job.NotRun, with a command to try) when the route is not set up,
-// the base branch is missing, the registry proxy does not start, both VM slots are taken (it never waits for one), an
-// input cannot be made, the proxy does not take the policy's verify_allow hosts, or the VM does not come up within
+// Verify runs job on the driver's VM route. It refuses (job.NotRun, with a command to try) when the route is not set
+// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken or a Linux VM
+// would go over the memory cap (it never waits for one), an input cannot be made, the proxy does not take the policy's
+// verify_allow hosts, or the VM does not come up within
 // verifyStartLimit. Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
 // the command stopped at driver.VerifyLimit. A run the VM's floor, its egress confinement or an interrupt ended is not
 // a result of the command and is reported as not run. The clone is stopped and deleted however the run ends; emu reap
@@ -100,12 +97,12 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 	if p.goproxy, err = goproxyPort(d.getenv); err != nil {
 		return job.NotRun(err.Error())
 	}
-	sl, holders, err := trySlot(d.c.HostStateDir, job.Slug.String()+" "+verifyPurpose)
+	sl, busy, err := d.verifySlot(job, p.size)
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
-	if holders != nil {
-		return job.NotRun(sys.Refuse("no VM slot: "+slotsBusy(holders)+"; a verify run does not wait for one", verifyTry(job)).Error())
+	if busy != "" {
+		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", verifyTry(job)).Error())
 	}
 	in, err := d.makeVerifyInputs(ctx, job)
 	if err != nil {
@@ -116,11 +113,39 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 	s := d.newSession(ctx, p)
 	defer s.close()
 	s.slot, s.hasSlot = sl, true
-	s.clone = images{dir: p.vmDir}.scratchOf(verifyPurpose, d.pid)
+	s.clone = images{dir: p.vmDir}.scratchOf(d.verifyScratch(), d.pid)
 	r := s.verify(job, in)
 	s.teardown(context.WithoutCancel(s.ctx), false)
 	return r
 }
+
+// verifySlot takes a slot of the route's pool for job's run of size without waiting: busy says why none was taken.
+func (d *Driver) verifySlot(job importer.VerifyJob, size vmSize) (slot, string, error) {
+	purpose := job.Slug.String() + " " + verifyPurpose
+	mem, err := d.memCap(size)
+	if err != nil {
+		return slot{}, "", err
+	}
+	if mem != nil {
+		return d.plat.slots.tryMem(d.c.HostStateDir, purpose, *mem)
+	}
+	sl, holders, err := d.plat.slots.try(d.c.HostStateDir, purpose)
+	if err != nil || holders == nil {
+		return sl, "", err
+	}
+	return slot{}, d.plat.slots.busy(holders), nil
+}
+
+// verifyScratch names a verify run's scratch bundle: verify-PID.bundle, linux-verify-PID.bundle on the Linux VM route.
+func (d *Driver) verifyScratch() string {
+	if d.plat.linux {
+		return linuxVerifyPurpose
+	}
+	return verifyPurpose
+}
+
+// linuxVerifyPurpose names a Linux VM verify run's scratch bundle (scratchPattern).
+const linuxVerifyPurpose = "linux-verify"
 
 // verifyPlan is the boot of job's run: the newest golden (with the identity daemon, as a session's fresh clone needs),
 // the repo's VM size from policy, the free-space floor's default, emu-vm's deadline past both limits, and the policy's
@@ -130,14 +155,14 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if why := notSetUp(vmDir); why != "" {
-		return sessionPlan{}, sys.Refuse("the macOS VM route is not set up: "+why, "emu vm doctor")
+	if why := d.notSetUp(vmDir); why != "" {
+		return sessionPlan{}, sys.Refuse("the "+d.plat.name+" VM route is not set up: "+why, "emu vm doctor")
 	}
 	p, err := d.runBase(job.Slug, job.Repo, "")
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if p.size, err = vmSizeFor(d.c, driver.RunOptions{}, job.Repo); err != nil {
+	if p.size, err = d.sizeFor(driver.RunOptions{}, job.Repo); err != nil {
 		return sessionPlan{}, err
 	}
 	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
@@ -187,7 +212,7 @@ func (in verifyInputs) remove() {
 // importer.VerifySeed directory), the include paths rechecked against what was approved, the host's Git LFS objects
 // of the commit's tree (D-185), and the siblings at the guest paths a session has them.
 func (d *Driver) makeVerifyInputs(ctx context.Context, job importer.VerifyJob) (in verifyInputs, err error) {
-	if in.siblingPaths, err = siblingPaths(job.Siblings.Rels); err != nil {
+	if in.siblingPaths, err = d.plat.lay.siblingPaths(job.Siblings.Rels); err != nil {
 		return in, err
 	}
 	lfs := verifyLFSPointers(ctx, job)
@@ -270,10 +295,10 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 		if late {
 			err = sys.Errorf("it did not come up within %s", verifyStartLimit)
 		}
-		return verifyNotRun(job, "the verify run's macOS VM did not start: ", err)
+		return verifyNotRun(job, "the verify run's "+s.p.vmName+" VM did not start: ", err)
 	}
 	job.Starting("a throwaway clone of " + filepath.Base(s.p.golden) + " whose only network reaches " + driver.VerifyReach(job))
-	remote := bashScript(verifyEnv(job), verifyScript, driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0
+	remote := bashScript(verifyEnv(job), s.lay().verifyScript(), driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0
 	r := driver.RunVerifyClient(job, filepath.Base(s.p.golden), "ssh", s.d.verifyLimitOr(job),
 		func(stdin io.Reader, stdout, stderr io.Writer) error {
 			return s.g.ssh(s.ctx, s.d.agent(), remote, cmdIO{stdin: stdin, stdout: stdout, stderr: stderr})
@@ -289,7 +314,7 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 		return job.NotRun(why)
 	}
 	if s.vm.exited() {
-		return job.NotRun(fmt.Sprintf("the verify run's macOS VM stopped during the run (emu-vm exited with status %d), so the command's result is not known", s.vm.rc()))
+		return job.NotRun(fmt.Sprintf("the verify run's "+s.p.vmName+" VM stopped during the run (emu-vm exited with status %d), so the command's result is not known", s.vm.rc()))
 	}
 	return r
 }
@@ -299,7 +324,7 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 func (s *session) verifyLost() string {
 	switch {
 	case s.egressLost.Load():
-		return "the verify run's macOS VM lost its egress confinement (see above), so emu stopped it"
+		return "the verify run's " + s.p.vmName + " VM lost its egress confinement (see above), so emu stopped it"
 	case s.breached.Load():
 		return "vm_dir's volume went below its free-space floor during the verify run, so emu stopped the VM"
 	case s.ctx.Err() != nil:
@@ -345,7 +370,7 @@ func (s *session) verifyCheck(ctx context.Context) error {
 	} else {
 		sys.Info("checking the verify guest's egress: emu's registry proxy only")
 	}
-	err := s.g.ssh(ctx, s.p.admin, verifySelfCheck(s.p.hosts), cmdIO{})
+	err := s.g.ssh(ctx, s.p.admin, s.lay().verifySelfCheck(s.p.hosts), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}
@@ -360,20 +385,20 @@ func (s *session) verifyCheck(ctx context.Context) error {
 }
 
 // verifyInputsIn sends in to the guest: as the agent the workspace directory, the seed's history extracted at
-// guestVerifySeed, and the include and Git LFS tars at guestIn (where the script's /in/inc.tar and /in/lfs.tar
+// the layout's verifySeed, and the include and Git LFS tars at its in (where the script's /in/inc.tar and /in/lfs.tar
 // land); then the siblings, installed read-only through the admin's sudo as a session's refresh does.
 func (s *session) verifyInputsIn(ctx context.Context, in verifyInputs) error {
 	s.push = s.g
-	if err := s.push.ssh(ctx, s.d.agent(), verifyWorkCommand, cmdIO{}); err != nil {
+	if err := s.push.ssh(ctx, s.d.agent(), s.lay().verifyWorkCommand(), cmdIO{}); err != nil {
 		return fmt.Errorf("make the workspace directory in the guest: %w", err)
 	}
 	if in.seed != "" {
-		if err := s.sendFile(ctx, in.seed, extractCommand(guestVerifySeed)); err != nil {
+		if err := s.sendFile(ctx, in.seed, extractCommand(s.lay().verifySeed)); err != nil {
 			return fmt.Errorf("copy the verify seed into the guest: %w", err)
 		}
 	}
 	if in.include != "" {
-		if err := s.sendFile(ctx, in.include, receiveCommand(guestIn+"/"+driver.VerifyIncludeTar)); err != nil {
+		if err := s.sendFile(ctx, in.include, receiveCommand(s.lay().in+"/"+driver.VerifyIncludeTar)); err != nil {
 			return fmt.Errorf("copy the include paths into the guest: %w", err)
 		}
 	}
@@ -381,7 +406,7 @@ func (s *session) verifyInputsIn(ctx context.Context, in verifyInputs) error {
 		return err
 	}
 	if in.siblings != "" {
-		if err := s.sendFileAs(ctx, s.p.admin, in.siblings, siblingsCommand(in.siblingPaths, nil)); err != nil {
+		if err := s.sendFileAs(ctx, s.p.admin, in.siblings, s.lay().siblingsCommand(in.siblingPaths, nil)); err != nil {
 			return sys.Errorf("the siblings copy failed in the guest: %v", err)
 		}
 	}

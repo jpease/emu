@@ -59,7 +59,9 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
-  machine_cap = 2                     # task sessions, schedule ticks and macOS VMs running at once (1-16); global only
+  machine_cap = 2                     # task sessions, schedule ticks and VMs running at once (1-16); global only
+  linux_route = "container"           # "vm": the Linux route runs each session in a Linux VM (emu vm golden linux); global only
+  linux_vm_mem = "24g"                # memory the Linux session VMs get at once, every instance's; global only; default half the host's
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS
   home_seed = [                       # copied into each session's HOME, fresh at every start; global only
@@ -298,7 +300,8 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem))...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...), settingsItem(p.UnattendedSetting(dir)...))
+		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.UnattendedSetting(dir)...))
 }
 
 // text is the listing `emu policy show` prints.

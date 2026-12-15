@@ -36,32 +36,28 @@ const mcpURL = "http://" + guestMCP
 // mcpSocketName is the gateway's socket in its own directory.
 const mcpSocketName = "mcpgw.sock"
 
-// guestGeminiMCP is where a gemini session with MCP servers finds its system settings (mcprun.GeminiSettings):
-// root-owned and read-only, beside guestContext, installed through the guest admin's sudo.
-const guestGeminiMCP = "/private/var/emu-gemini-mcp.json"
-
-// guestOmpMCPDir is the plugin directory an omp session with MCP servers loads them from (mcprun.OmpArgs); its only
-// file, guestOmpMCP, is root-owned and read-only like guestGeminiMCP.
-const guestOmpMCPDir = "/private/var/emu-mcp"
-
-// guestOmpMCP is omp's .mcp.json in guestOmpMCPDir (mcprun.OmpMCP).
-const guestOmpMCP = guestOmpMCPDir + "/.mcp.json"
+// The layout's geminiMCP is where a gemini session with MCP servers finds its system settings
+// (mcprun.GeminiSettings): root-owned and read-only, beside the layout's context, installed through the guest admin's
+// sudo. Its ompMCPDir is the plugin directory an omp session with MCP servers loads them from (mcprun.OmpArgs); its
+// only file, ompMCP (omp's .mcp.json, mcprun.OmpMCP), is root-owned and read-only like geminiMCP.
 
 // mcpFileScript runs as root, through the guest admin's sudo: it installs the file on stdin at $1, root-owned and
 // readable by all, in a directory it creates root-owned when missing.
-const mcpFileScript = `set -euo pipefail
+func (l layout) mcpFileScript() string {
+	return `set -euo pipefail
 f=$1
 umask 022
 /bin/mkdir -p "${f%/*}"
 /bin/rm -f "$f.new"
 /bin/cat > "$f.new"
-/usr/sbin/chown root:wheel "$f.new"
+` + l.chown + ` root:` + l.rootGroup + ` "$f.new"
 /bin/chmod 644 "$f.new"
 /bin/mv "$f.new" "$f"`
+}
 
 // mcpFileCommand installs a tool's MCP configuration file at path.
-func mcpFileCommand(path string) string {
-	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", mcpFileScript, "emu", path)
+func (l layout) mcpFileCommand(path string) string {
+	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", l.mcpFileScript(), "emu", path)
 }
 
 func (d *Driver) gatewayExe() string { return filepath.Join(d.c.ExeDir, "emu-mcpgw") }
@@ -95,18 +91,19 @@ func (d *Driver) planMCP(p *sessionPlan, m *mcprun.Plan) error {
 	if p.mcpPort, err = mcpPort(d.getenv); err != nil {
 		return err
 	}
-	m.Config.Session, m.Config.Route = filepath.Base(newClones(p.vmDir).path(p.slug, d.pid)), "vm"
+	m.Config.Session, m.Config.Route = filepath.Base(d.clones(p.vmDir).path(p.slug, d.pid)), "vm"
 	p.mcp = m
 	names := m.Names()
 	args := mcprun.ToolArgs(p.tool, mcpURL, names)
+	l := &d.plat.lay
 	switch p.tool {
 	case tool.ToolGemini:
-		p.mcpFile, p.mcpFilePath = mcprun.GeminiSettings(mcpURL, names, len(p.keys) > 0), guestGeminiMCP
-		kv := mcprun.GeminiSettingsEnv + "=" + guestGeminiMCP
+		p.mcpFile, p.mcpFilePath = mcprun.GeminiSettings(mcpURL, names, len(p.keys) > 0), l.geminiMCP
+		kv := mcprun.GeminiSettingsEnv + "=" + l.geminiMCP
 		p.env = append(slices.DeleteFunc(p.env, func(e string) bool { return strings.HasPrefix(e, mcprun.GeminiSettingsEnv+"=") }), kv)
 	case tool.ToolOmp:
-		p.mcpFile, p.mcpFilePath = mcprun.OmpMCP(mcpURL, names), guestOmpMCP
-		args = mcprun.OmpArgs(guestOmpMCPDir)
+		p.mcpFile, p.mcpFilePath = mcprun.OmpMCP(mcpURL, names), l.ompMCP
+		args = mcprun.OmpArgs(l.ompMCPDir)
 	}
 	if len(p.command) > 0 && p.tool != tool.ToolShell {
 		p.command = slices.Concat(p.command[:1], args, p.command[1:])
@@ -250,7 +247,7 @@ func (s *session) mcpFileIn(ctx context.Context) error {
 	if s.p.mcpFile == nil {
 		return nil
 	}
-	if err := s.push.ssh(ctx, s.p.admin, mcpFileCommand(s.p.mcpFilePath), cmdIO{stdin: strings.NewReader(string(s.p.mcpFile))}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().mcpFileCommand(s.p.mcpFilePath), cmdIO{stdin: strings.NewReader(string(s.p.mcpFile))}); err != nil {
 		return fmt.Errorf("install %s's MCP configuration in the guest: %w", s.p.tool, err)
 	}
 	return nil

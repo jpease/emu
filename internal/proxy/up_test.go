@@ -28,8 +28,8 @@ func TestParsePortBase(t *testing.T) {
 
 // Each published port sits at the base plus its container port's distance from 3128, so the default base publishes
 // each on its own number: slot 0's VM listeners at 3132-3149, the Go module proxy at 3150, slot 1's VM listeners at
-// 3152-3169 and the slots' verify listeners at 3170-3171 (D-191). Slot 1's verify listener, the highest, stays below
-// 65536 at the highest base.
+// 3152-3169, the macOS slots' verify listeners at 3170-3171 (D-191) and the Linux slots' at 3172-3247 (D-400). The last
+// Linux slot's verify listener, the highest, is 65535 at the highest base.
 func TestHostPortsFor(t *testing.T) {
 	shell := ClassOf("shell", false)
 	for _, tc := range []struct {
@@ -39,7 +39,7 @@ func TestHostPortsFor(t *testing.T) {
 	}{
 		{"", 3130, 3132, 3149, 3150, 3152, 3169, 3170, 3171, true},
 		{"4000", 4002, 4004, 4021, 4022, 4024, 4041, 4042, 4043, true},
-		{strconv.Itoa(maxPortBase), maxPortBase + 2, maxPortBase + 4, maxPortBase + 21, maxPortBase + 22, maxPortBase + 24, maxPortBase + 41, 65534, 65535, true},
+		{strconv.Itoa(maxPortBase), maxPortBase + 2, maxPortBase + 4, maxPortBase + 21, maxPortBase + 22, maxPortBase + 24, maxPortBase + 41, maxPortBase + 42, maxPortBase + 43, true},
 		{"80", 0, 0, 0, 0, 0, 0, 0, 0, false},
 	} {
 		h, err := HostPortsFromEnv(func(k string) string {
@@ -60,6 +60,11 @@ func TestHostPortsFor(t *testing.T) {
 			h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(1))}
 		if want := []int{tc.keys, tc.vm, tc.vmLast, tc.goproxy, tc.vm1, tc.vm1Last, tc.verify0, tc.verify1}; !slices.Equal(got, want) {
 			t.Errorf("base %q: keys, slot 0's first and last VM, Go module proxy, slot 1's first and last VM, the slots' verify = %v; want %v", tc.env, got, want)
+		}
+		if tc.env == strconv.Itoa(maxPortBase) {
+			if top := h.Of(VMVerifyListener(VMSlots - 1)); top != 65535 {
+				t.Errorf("the last Linux slot's verify listener at the highest base is %d, want 65535", top)
+			}
 		}
 	}
 }

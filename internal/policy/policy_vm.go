@@ -7,13 +7,59 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
-// vmDoc is the global-only keys of the macOS VM golden image (#98, #99). They are host-owned and never read from a
-// repo: a [repo] table that names one is refused as an unknown key.
+// vmDoc is the global-only keys of the VM images (#98, #99) and the Linux VM route (D-400). They are host-owned and
+// never read from a repo: a [repo] table that names one is refused as an unknown key.
 type vmDoc struct {
 	VMRuntimes []string    `toml:"vm_runtimes"`
 	VMTools    []vmToolDoc `toml:"vm_tools"`
+	LinuxRoute *string     `toml:"linux_route"`
+	LinuxVMMem *string     `toml:"linux_vm_mem"`
+}
+
+// The linux_route values (D-400): where the Linux route runs a session.
+const (
+	LinuxRouteContainer = "container" // a container in Docker Desktop's VM, the default
+	LinuxRouteVM        = "vm"        // a Linux VM of its own, cloned from emu's Linux golden
+)
+
+// parseLinuxVM checks the global linux_route and linux_vm_mem keys (D-400, D-402).
+func (p *Policy) parseLinuxVM(name string, d vmDoc) []error {
+	var errs []error
+	if d.LinuxRoute != nil {
+		switch *d.LinuxRoute {
+		case LinuxRouteContainer:
+		case LinuxRouteVM:
+			p.LinuxVMRoute = true
+		default:
+			errs = append(errs, fmt.Errorf("%s: linux_route: must be %q or %q, got %q", name, LinuxRouteContainer, LinuxRouteVM, *d.LinuxRoute))
+		}
+	}
+	if d.LinuxVMMem != nil {
+		m, err := sys.ParseMem(*d.LinuxVMMem)
+		if err != nil || m < sys.Mem(sys.GiB) {
+			errs = append(errs, fmt.Errorf("%s: linux_vm_mem: must be a size of at least 1g, such as \"24g\", got %q", name, *d.LinuxVMMem))
+		} else {
+			p.LinuxVMMem = m
+		}
+	}
+	return errs
+}
+
+// LinuxSettings are linux_route and linux_vm_mem as `emu policy show` prints them.
+func (p *Policy) LinuxSettings() []Effective {
+	route := Effective{"linux_route", LinuxRouteContainer, FromDefault}
+	if p.LinuxVMRoute {
+		route = Effective{"linux_route", LinuxRouteVM, FromGlobal}
+	}
+	mem := Effective{"linux_vm_mem", "(unset: half the host's memory)", FromDefault}
+	if p.LinuxVMMem > 0 {
+		mem = Effective{"linux_vm_mem", p.LinuxVMMem.String(), FromGlobal}
+	}
+	return []Effective{route, mem}
 }
 
 // vmToolDoc is one [[vm_tools]] table as written.
@@ -102,7 +148,7 @@ func (p *Policy) parseVM(name string, d vmDoc) []error {
 		}
 		p.VMTools = append(p.VMTools, tool)
 	}
-	return errs
+	return append(errs, p.parseLinuxVM(name, d)...)
 }
 
 // parseVMRuntimes checks the simulator runtime entries: "[PLATFORM ]MAJOR.MINOR[.PATCH]" with PLATFORM iOS, watchOS,

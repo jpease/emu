@@ -17,34 +17,30 @@ import (
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
 )
 
-// guestContext is where a session sees the GitHub context emu run staged (#84), named by EMU_CONTEXT: outside the
-// agent's home, so neither home.tar nor repo.tar holds it and export, status and import never see it, under
-// /private/var, which the agent cannot write, and itself root-owned and read-only. The host's copy is the staged
+// The layout's context is where a session sees the GitHub context emu run staged (#84), named by EMU_CONTEXT: outside
+// the agent's home, so neither home.tar nor repo.tar holds it and export, status and import never see it, under the
+// layout's varDir, which the agent cannot write, and itself root-owned and read-only. The host's copy is the staged
 // directory, which the guest never reaches; it gets a tar of it.
-const guestContext = "/private/var/emu-context"
 
-// ghContextScript runs as root, through the guest admin's sudo: it extracts the tar on stdin into a new directory the
+// installScript runs as root, through the guest admin's sudo: it extracts the tar on stdin into a new directory the
 // agent can enter only once it is root-owned and read-only. a=rX drops every write and set-id bit the archive carried.
-const ghContextScript = `set -euo pipefail
+func (l layout) installScript() string {
+	return `set -euo pipefail
 d=$1
 /bin/rm -rf "$d" "$d.new"
 /bin/mkdir -m 700 "$d.new"
 /usr/bin/tar -xf - -C "$d.new"
-/usr/sbin/chown -R root:wheel "$d.new"
+` + l.chown + ` -R root:` + l.rootGroup + ` "$d.new"
 /bin/chmod -R a=rX "$d.new"
 /bin/mv "$d.new" "$d"`
-
-// ghContextCommand installs the tar on stdin at guestContext. It runs as the guest admin, the only account with sudo:
-// the agent cannot make a root-owned directory.
-var ghContextCommand = remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", ghContextScript, "emu", guestContext)
-
-// admin is the guest admin's login: a session's self-check, its refresh steps and its GitHub context's install.
-func (d *Driver) admin() (login, error) {
-	name, err := d.keys().readAdminUser()
-	return login{user: name, key: d.keys().admin()}, err
 }
+
+// ghContextCommand installs the tar on stdin at the layout's context. It runs as the guest admin, the only account
+// with sudo: the agent cannot make a root-owned directory.
+func (l layout) ghContextCommand() string { return l.rootInstall(l.context) }
 
 // ghContextTar is the staged directory as a tar of its files, each read-only, and executable only when the staged
 // file is (emu-verify, #249): ghctx.WriteFiles writes regular files only, one level, and anything else there is
@@ -84,7 +80,8 @@ func ghContextTar(dir string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// githubContextIn installs the session's staged GitHub context at guestContext as root, in the session's fresh clone.
+// githubContextIn installs the session's staged GitHub context at the layout's context as root, in the session's fresh
+// clone.
 func (s *session) githubContextIn(ctx context.Context) error {
 	if s.p.ghContext == "" {
 		return nil
@@ -93,19 +90,27 @@ func (s *session) githubContextIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.push.ssh(ctx, s.p.admin, ghContextCommand, cmdIO{stdin: bytes.NewReader(b)}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().ghContextCommand(), cmdIO{stdin: bytes.NewReader(b)}); err != nil {
 		return fmt.Errorf("copy the GitHub context into the guest: %w", err)
 	}
 	return nil
 }
 
 // ReadOutbox returns slug's outbox drafts as a tar and how many *.md entries it left out, as the container routes'
-// ReadOutbox does. It reads the store's home.tar, never a guest: a VM session writes home.tar when it stops (design
-// 4.4, model A), so while one runs this is the outbox of the last finished session, and a session that ended without
-// its export is refused until emu import (or the next emu run) recovers it into the store. No home.tar is an empty
-// outbox.
-func ReadOutbox(_ context.Context, c *config.Config, slug repo.Slug) ([]byte, int, error) {
-	return New(c).readOutbox(slug)
+// ReadOutbox does, from the store of the VM route of kind k. It reads the store's home.tar, never a guest: a VM
+// session writes home.tar when it stops (design 4.4, model A), so while one runs this is the outbox of the last
+// finished session, and a session that ended without its export is refused until emu import (or the next emu run)
+// recovers it into the store. No home.tar is an empty outbox.
+func ReadOutbox(_ context.Context, c *config.Config, k workspace.Kind, slug repo.Slug) ([]byte, int, error) {
+	return ofKind(c, k).readOutbox(slug)
+}
+
+// ofKind is the VM driver of kind k: the Linux VM route's for KindLinuxVM, else the macOS VM route's.
+func ofKind(c *config.Config, k workspace.Kind) *Driver {
+	if k == workspace.KindLinuxVM {
+		return NewLinux(c)
+	}
+	return New(c)
 }
 
 func (d *Driver) readOutbox(slug repo.Slug) ([]byte, int, error) {
@@ -119,8 +124,8 @@ func (d *Driver) readOutbox(slug repo.Slug) ([]byte, int, error) {
 // ReadHandoff returns the first ghctx.MaxHandoffBytes+1 bytes of slug's handoff note, or nothing when the agent wrote
 // none, from the store's home.tar as ReadOutbox reads the outbox: while a session runs it is the note of the last
 // finished one.
-func ReadHandoff(_ context.Context, c *config.Config, slug repo.Slug) ([]byte, error) {
-	return New(c).readHandoff(slug)
+func ReadHandoff(_ context.Context, c *config.Config, k workspace.Kind, slug repo.Slug) ([]byte, error) {
+	return ofKind(c, k).readHandoff(slug)
 }
 
 func (d *Driver) readHandoff(slug repo.Slug) ([]byte, error) {

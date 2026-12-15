@@ -1,0 +1,136 @@
+//go:build integration || vm
+
+package vm
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/mcprun"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// vmIT is a VM driver on this host for the tests that boot real VMs (vm_integration_test.go, linux_integration_test.go),
+// with emu-vm taken from the checkout's bin/.
+type vmIT struct {
+	t   *testing.T
+	c   *config.Config
+	d   *Driver
+	mcp *mcprun.Plan // the MCP gateway plan run gives the session; nil for none
+	// hosts are the repo hosts a test gives a repo's sessions of both profiles, by its root, as its [repo] table's
+	// allow_llm would (D-182, D-188): the test leaves the owner's policy.toml alone.
+	hosts map[string][]proxy.Host
+}
+
+
+func (x *vmIT) git(dir string, args ...string) string {
+	x.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput()
+	if err != nil {
+		x.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// shell is an emu run of the shell tool running cmd in the workspace, sized by policy.
+func shell(net proxy.NetProfile, cmd string) *driver.RunOptions {
+	return &driver.RunOptions{Tool: tool.ToolShell, Net: net, Timeout: sys.Timeout(30 * time.Minute), MinFree: sys.DefaultMinFree,
+		Extra: []string{"/bin/sh", "-c", cmd}, Given: map[string]bool{}}
+}
+
+// run is emu run's workflow around the driver: the per-repo lock, Live, policy, Doctor, --fresh, Seed (with the
+// policy's home_seed, which an Xcode app repo may need for helpers kept outside it), Run.
+func (x *vmIT) run(root repo.Path, o *driver.RunOptions) (int, error) {
+	ctx := context.Background()
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		return 0, err
+	}
+	lock, err := workspace.LockWorkspace(x.c, slug)
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Release()
+	if err := policy.ApplyPolicy(x.c, o, root.String(), x.d.Defaults()); err != nil {
+		return 0, err
+	}
+	if h, ok := x.hosts[root.String()]; ok {
+		o.RepoAllowLLM = h
+	}
+	live, err := x.d.Live(ctx, slug)
+	if err != nil {
+		return 0, err
+	}
+	idle, err := workspace.ProveIdle(lock, live)
+	if err != nil {
+		return 0, err
+	}
+	if err := x.d.Doctor(ctx, root, o.MinFree); err != nil {
+		return 0, err
+	}
+	if o.Fresh {
+		if err := x.d.Destroy(ctx, idle, driver.ScopeClone); err != nil {
+			return 0, err
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return 0, err
+	}
+	seed, err := homeseed.Check(home, []string{x.c.ConfigDir, x.c.StateDir, x.c.TmpDir}, o.HomeSeed)
+	if err != nil {
+		return 0, err
+	}
+	if err := x.d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, HomeSeed: seed}); err != nil {
+		return 0, err
+	}
+	return x.d.Run(ctx, idle, driver.Session{Opts: o, Slug: slug, MCP: x.mcp})
+}
+
+func (x *vmIT) mustRun(root repo.Path, o *driver.RunOptions) {
+	x.t.Helper()
+	if rc, err := x.run(root, o); err != nil || rc != 0 {
+		x.t.Fatalf("session: rc %d, %v", rc, err)
+	}
+}
+
+// importWork is emu import's workflow: the lock, Export into a temp dir, then the host half.
+func (x *vmIT) importWork(root repo.Path) error {
+	ctx := context.Background()
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		return err
+	}
+	lock, err := workspace.LockWorkspace(x.c, slug)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	live, err := x.d.Live(ctx, slug)
+	if err != nil {
+		return err
+	}
+	idle, err := workspace.ProveIdle(lock, live)
+	if err != nil {
+		return err
+	}
+	job := importer.ExportJob{Repo: root.String(), Slug: slug, Out: x.t.TempDir(), Limit: 10 * sys.GiB,
+		Patterns: repo.BuildOf(context.Background(), root.String(), nil).Patterns()}
+	if err := x.d.Export(ctx, idle, job); err != nil {
+		return err
+	}
+	return importer.ImportBundle(root.String(), slug, job.Bundle(), importer.Acceptance{}, importer.Verification{})
+}

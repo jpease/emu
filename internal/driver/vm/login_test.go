@@ -14,13 +14,13 @@ import (
 func (r *rig) runCodexWithLogin(dir string) (int, error) {
 	o := r.opts()
 	o.Tool = tool.ToolCodex
-	r.labels[loginInstall] = "install login"
-	r.labels[loginLinkCommand(string(tool.ToolCodex))] = "link login"
+	r.labels[macLayout.loginInstall()] = "install login"
+	r.labels[macLayout.loginLinkCommand(string(tool.ToolCodex))] = "link login"
 	return r.d.Run(context.Background(), r.idle(), driver.Session{Opts: o, Slug: r.slug, Login: dir})
 }
 
 // The staged login goes in as one tar holding exactly the staged files (never the host's store), installed by root
-// through the guest admin at guestLogin after home.tar, then linked into the agent's HOME before the tool starts.
+// through the guest admin at macLayout.login after home.tar, then linked into the agent's HOME before the tool starts.
 func TestLoginInstalledThenLinked(t *testing.T) {
 	r := newRig(t)
 	r.seed()
@@ -48,8 +48,8 @@ func TestLoginInstalledThenLinked(t *testing.T) {
 			t.Errorf("a guest command names the host's store: %s", c)
 		}
 	}
-	link := loginLinkCommand(string(tool.ToolCodex))
-	if !strings.Contains(link, guestLogin) || !strings.Contains(link, ".codex/auth.json=codex-auth.json") {
+	link := macLayout.loginLinkCommand(string(tool.ToolCodex))
+	if !strings.Contains(link, macLayout.login) || !strings.Contains(link, ".codex/auth.json=codex-auth.json") {
 		t.Errorf("link step %q", link)
 	}
 }
@@ -65,20 +65,20 @@ func TestLoginLinkWithoutStaged(t *testing.T) {
 	if got := r.log(); slices.Contains(got, "ssh install login") || !slices.Contains(got, "ssh link login") {
 		t.Errorf("session events %q", got)
 	}
-	if loginLinkCommand(string(tool.ToolClaude)) != "" {
+	if macLayout.loginLinkCommand(string(tool.ToolClaude)) != "" {
 		t.Error("claude has a login link step")
 	}
 }
 
-// guestLogin lies outside what the store keeps: home.tar and repo.tar never hold the token.
+// macLayout.login lies outside what the store keeps: home.tar and repo.tar never hold the token.
 func TestLoginOutsideHomeAndRepoTars(t *testing.T) {
-	for _, dir := range []string{guestHome, guestWork, guestRepo, guestEmu} {
-		if strings.HasPrefix(guestLogin, dir+"/") {
-			t.Errorf("%s lies in %s", guestLogin, dir)
+	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {
+		if strings.HasPrefix(macLayout.login, dir+"/") {
+			t.Errorf("%s lies in %s", macLayout.login, dir)
 		}
 	}
-	for name, c := range map[string]string{"home.tar": builtinHomeTar, "repo.tar": repoTarCommand} {
-		if strings.Contains(c, guestLogin) {
+	for name, c := range map[string]string{"home.tar": builtinHomeTar, "repo.tar": macLayout.repoTarCommand()} {
+		if strings.Contains(c, macLayout.login) {
 			t.Errorf("%s command names the login: %s", name, c)
 		}
 	}

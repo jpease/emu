@@ -175,7 +175,7 @@ func TestReapAndDestroyDeleteAnUnstartedClone(t *testing.T) {
 	// A held slot may be a session starting, whose clone has no lock and no record yet: it is left alone.
 	r.events = nil
 	old = r.unstartedClone(997)
-	s, err := takeSlot(r.c.HostStateDir, "session")
+	s, err := macSlots.take(r.c.HostStateDir, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestSessionRecordsItsCloneOnceTheWorkspaceIsIn(t *testing.T) {
 	// Two guest commands of the push: the repo.tar extraction, and the environment write that ends it.
 	ok := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, n string, args []string, c cmdIO) error {
-		if n == sshPath && (args[len(args)-1] == extractCommand(guestWork) || args[len(args)-1] == envAndCleanCommand) {
+		if n == sshPath && (args[len(args)-1] == extractCommand(macLayout.work) || args[len(args)-1] == macLayout.envAndCleanCommand()) {
 			if got := started(); got != "" {
 				t.Errorf("before %q the store recorded %q as started", r.label(args[len(args)-1]), got)
 			}

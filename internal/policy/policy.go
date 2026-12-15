@@ -172,7 +172,13 @@ type Policy struct {
 	wtMatch  map[string]string   // repo root -> the table key it matched as a linked worktree, "" for none (policy_worktree.go)
 	AllowDev []proxy.Host
 	AllowLLM []proxy.Host
-	VMDir    string // the macOS VM images' directory, cleaned; "" when unset
+	VMDir    string // the VM images' directory, cleaned; "" when unset
+	// LinuxVMRoute is linux_route = "vm": the Linux route runs each session in a Linux VM instead of a container
+	// (D-400). Global only; off by default.
+	LinuxVMRoute bool
+	// LinuxVMMem is linux_vm_mem, the memory the Linux VM route's session VMs may be given at once, over every emu
+	// instance (D-402); 0: unset.
+	LinuxVMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
 	Quiet sys.QuietWindow
 	// GHHost is the GitHub host the host's gh is pinned to; "" is github.com. Global only (policy_issues.go).

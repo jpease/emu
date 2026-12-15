@@ -142,7 +142,7 @@ func TestLiveSessionsListsTheVM(t *testing.T) {
 	if len(got) != 1 || got[0] != (SessionDoc{Route: "macos", Workspace: "app-9f7576", Name: "VM app-9f7576-54644.bundle"}) || len(notes) != 0 {
 		t.Fatalf("sessions %+v, notes %q", got, notes)
 	}
-	if txt := sessionsText(got); txt != "running macOS VM sessions:\n  macos  app-9f7576  VM app-9f7576-54644.bundle\n" {
+	if txt := sessionsText(got); txt != "running VM sessions:\n  macos  app-9f7576  VM app-9f7576-54644.bundle\n" {
 		t.Errorf("text %q", txt)
 	}
 	if txt := sessionsText(nil); txt != "" {

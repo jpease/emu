@@ -67,10 +67,27 @@ func (o GoldenRmCommand) Exec(c *config.Config) error {
 	return removeGolden(images{dir: p.VMDir}, o.Name)
 }
 
-// removeGolden deletes the trial golden name, or the golden bundle called name. The newest golden stays: it is the one
-// every session clones, and a provision replaces it. A bundle whose lock is held stays too.
+// removeGolden deletes the trial golden name, or the golden or Linux golden bundle called name. The newest golden of
+// each OS stays: it is the one every session clones, and a provision or emu vm golden linux replaces it. A bundle whose
+// lock is held stays too.
 func removeGolden(m images, name string) error {
 	bundle := trialBundle(name)
+	if linuxGoldenPattern.MatchString(name) {
+		ls, err := linuxGoldens(m)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(ls, name) {
+			return sys.Errorf("no Linux golden %s in %s (emu vm golden ls lists them)", name, m.dir)
+		}
+		if name == newest(ls) {
+			return sys.Refuse(name+" is the newest Linux golden, the one every Linux VM session clones", "emu vm golden linux")
+		}
+		if !m.removeBundle(name, "deleted") {
+			return sys.Errorf("%s was not deleted", m.golden(name))
+		}
+		return nil
+	}
 	if goldenPattern.MatchString(name) {
 		gs, err := m.goldens()
 		if err != nil {

@@ -144,7 +144,7 @@ func TestPushSharesOneConnectionPerLogin(t *testing.T) {
 // The export's commands all ride one shared connection, and it is asked to exit whether the export succeeds or a
 // step fails, before the clone is stopped.
 func TestExportRidesOneConnectionClosedOnFailure(t *testing.T) {
-	for _, failAt := range []string{"", catCommand} {
+	for _, failAt := range []string{"", macLayout.catCommand()} {
 		r := newRig(t)
 		r.seed()
 		r.c.TmpDir = shortTmp(t)
@@ -188,7 +188,7 @@ func TestPushFailureKeepsTheStepsMessage(t *testing.T) {
 	r.seed()
 	r.c.TmpDir = shortTmp(t)
 	inner := r.d.fx.r
-	r.d.fx.r = failing{inner, func(c []string) bool { return slices.Contains(c, ghContextCommand) }}
+	r.d.fx.r = failing{inner, func(c []string) bool { return slices.Contains(c, macLayout.ghContextCommand()) }}
 	_, err := r.runWithContext(r.stageContext(map[string]string{"issue-84.md": "x\n"}))
 	if err == nil || !strings.Contains(err.Error(), "copy the GitHub context into the guest") {
 		t.Fatalf("error %v, want the context install's own message", err)

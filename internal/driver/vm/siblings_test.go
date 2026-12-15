@@ -16,12 +16,12 @@ import (
 // another account's; both are installed as root. The agent's startup files, workspace and emu's files are not
 // places for one.
 func TestGuestSiblingPaths(t *testing.T) {
-	got, err := siblingPaths([]string{"../../acme/scripts", "../../../org/scripts"})
+	got, err := macLayout.siblingPaths([]string{"../../acme/scripts", "../../../org/scripts"})
 	if err != nil || got[0] != "/Users/agent/acme/scripts" || got[1] != "/Users/org/scripts" {
 		t.Errorf("siblingPaths = %v, %v", got, err)
 	}
 	for _, rel := range []string{"../x/y", "../repo", "../.emu-verify-repo", "../.context.AbC123", "../../.ssh/x", "../../Library/x", "../../work/x/y", "../../..", "../../../..", "../../../Shared/x", "../../../../etc", "../../../../usr/x", "../.."} {
-		if _, err := siblingPaths([]string{rel}); err == nil {
+		if _, err := macLayout.siblingPaths([]string{rel}); err == nil {
 			t.Errorf("%s: placed in the guest without an error", rel)
 		}
 	}
@@ -29,12 +29,12 @@ func TestGuestSiblingPaths(t *testing.T) {
 
 // An entry one level up lands at ~/work/NAME, beside the clone; the script lets that one agent-owned parent through.
 func TestGuestSiblingBesideTheRepo(t *testing.T) {
-	got, err := siblingPaths([]string{"../tools"})
+	got, err := macLayout.siblingPaths([]string{"../tools"})
 	if err != nil || len(got) != 1 || got[0] != "/Users/agent/work/tools" {
 		t.Errorf("siblingPaths = %v, %v", got, err)
 	}
 	for _, name := range siblings.WorkReserved {
-		if _, err := siblingPaths([]string{"../" + name}); err == nil {
+		if _, err := macLayout.siblingPaths([]string{"../" + name}); err == nil {
 			t.Errorf("../%s: placed in ~/work", name)
 		}
 	}
@@ -42,10 +42,10 @@ func TestGuestSiblingBesideTheRepo(t *testing.T) {
 	if err := writeSiblingRecord(file, []string{"/Users/agent/work/tools", "/Users/agent/work/repo", "/Users/agent/work/a/b"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _ := readSiblingRecord(file); len(rec) != 1 || rec[0] != "/Users/agent/work/tools" {
+	if rec, _ := macLayout.readSiblingRecord(file); len(rec) != 1 || rec[0] != "/Users/agent/work/tools" {
 		t.Errorf("record = %v; only ~/work/NAME, not emu's own names, may be deleted", rec)
 	}
-	if !strings.Contains(siblingsScript, `"$PWD/$c" != "$agent/work"`) {
+	if !strings.Contains(macLayout.siblingsScript(), `"$PWD/$c" != "$agent/work"`) {
 		t.Error("the script does not accept ~/work as the one agent-owned parent")
 	}
 }
@@ -54,11 +54,11 @@ func TestGuestSiblingBesideTheRepo(t *testing.T) {
 // placed fresh, and it refuses paths outside /Users.
 func TestSiblingsScriptInstallsRootOwnedReadOnly(t *testing.T) {
 	for _, want := range []string{"chown -R root:wheel", "chmod -R a=rX", "cd -P", `/bin/rm -rf -- "./$leaf"`, `"$users"/?*`, "mktemp -d /private/var/emu-siblings."} {
-		if !strings.Contains(siblingsScript, want) {
+		if !strings.Contains(macLayout.siblingsScript(), want) {
 			t.Errorf("script lacks %q", want)
 		}
 	}
-	c := siblingsCommand([]string{"/Users/agent/acme/scripts"}, []string{"/Users/agent/old"})
+	c := macLayout.siblingsCommand([]string{"/Users/agent/acme/scripts"}, []string{"/Users/agent/old"})
 	if !strings.HasPrefix(c, "'/usr/bin/sudo' '-n' '/bin/bash' '-c'") && !strings.HasPrefix(c, "/usr/bin/sudo -n /bin/bash -c") {
 		t.Errorf("not run through the admin's sudo: %s", c)
 	}
@@ -75,8 +75,8 @@ func TestSiblingsNeverInHomeOrRepoTar(t *testing.T) {
 	if !strings.Contains(builtinHomeTar, "! -user root") {
 		t.Errorf("home.tar keeps root-owned top-level entries: %s", builtinHomeTar)
 	}
-	if !strings.Contains(repoTarCommand, "-cf - repo") {
-		t.Errorf("repo.tar holds more than the clone: %s", repoTarCommand)
+	if !strings.Contains(macLayout.repoTarCommand(), "-cf - repo") {
+		t.Errorf("repo.tar holds more than the clone: %s", macLayout.repoTarCommand())
 	}
 }
 
@@ -100,7 +100,7 @@ func TestQueueSiblings(t *testing.T) {
 	if err := w.ensure(); err != nil {
 		t.Fatal(err)
 	}
-	if err := queueSiblings(w, plan); err != nil {
+	if err := macLayout.queueSiblings(w, plan); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(w.pending(siblingsList)); string(b) != "/Users/org/scripts\n" {
@@ -111,16 +111,16 @@ func TestQueueSiblings(t *testing.T) {
 	}
 	// A refresh that queued nothing last time and has no record queues nothing now; one with a record queues the
 	// removal alone.
-	if err := queueSiblings(w, siblings.Plan{}); err != nil || w.has(w.pending(siblingsList)) || w.has(w.pending(siblingsTar)) {
+	if err := macLayout.queueSiblings(w, siblings.Plan{}); err != nil || w.has(w.pending(siblingsList)) || w.has(w.pending(siblingsTar)) {
 		t.Errorf("empty plan without a record queued something: %v", err)
 	}
 	if err := writeSiblingRecord(w.path(siblingsDone), []string{"/Users/org/scripts", "/etc/passwd", "../x"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _ := readSiblingRecord(w.path(siblingsDone)); len(rec) != 1 || rec[0] != "/Users/org/scripts" {
+	if rec, _ := macLayout.readSiblingRecord(w.path(siblingsDone)); len(rec) != 1 || rec[0] != "/Users/org/scripts" {
 		t.Errorf("record kept %v; a line that is not a sibling path must be dropped", rec)
 	}
-	if err := queueSiblings(w, siblings.Plan{}); err != nil || !w.has(w.pending(siblingsList)) || w.has(w.pending(siblingsTar)) {
+	if err := macLayout.queueSiblings(w, siblings.Plan{}); err != nil || !w.has(w.pending(siblingsList)) || w.has(w.pending(siblingsTar)) {
 		t.Errorf("a dropped sibling with a record must queue its removal only: %v", err)
 	}
 }
@@ -136,7 +136,7 @@ func runSiblings(t *testing.T, users string, rootuid int, paths, prev []string) 
 		"/private/var/emu-siblings.", stageRoot+"/s.",
 		"/usr/sbin/chown -R root:wheel", "true",
 		"/bin/chmod -R a=rX", "true", // a read-only directory cannot be renamed by a non-root user
-	).Replace(siblingsScript)
+	).Replace(macLayout.siblingsScript())
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "gate.sh"), []byte("x"), 0o755); err != nil {
 		t.Fatal(err)

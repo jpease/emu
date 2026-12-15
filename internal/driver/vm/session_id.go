@@ -48,17 +48,26 @@ func cloneKnown(clone string) string { return filepath.Join(clone, "known_hosts"
 // sessionID is one boot's identity: the token, and the 0700 host directory the VM gets as its emu-id share.
 type sessionID struct{ dir, token string }
 
-// newSessionID makes a fresh identity in a new directory under $EMU_TMP. The caller removes it with remove.
-func newSessionID(c *config.Config) (sessionID, error) {
+// newSessionToken is a fresh identity's token: 32 random bytes in hex.
+func newSessionToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// newSessionID makes a fresh identity in a new directory under $EMU_TMP. The caller removes it with remove.
+func newSessionID(c *config.Config) (sessionID, error) {
+	token, err := newSessionToken()
+	if err != nil {
 		return sessionID{}, err
 	}
 	dir, err := c.MkTemp(config.TempVMID, 0o700)
 	if err != nil {
 		return sessionID{}, err
 	}
-	id := sessionID{dir: dir, token: hex.EncodeToString(b)}
+	id := sessionID{dir: dir, token: token}
 	// 0644 in a 0700 directory: no host account but the owner reaches it, and the guest's root reads it.
 	if err := os.WriteFile(filepath.Join(dir, sessionIDName), []byte(id.token+"\n"), 0o644); err != nil {
 		id.remove()
@@ -127,6 +136,61 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 		if fx.clk.now().After(deadline) {
 			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused; if this persists, run emu vm doctor, then emu vm golden provision",
 				g.host, sessionIDTag, limit, last)
+		}
+		select {
+		case <-ctx.Done():
+			return guest{}, ctx.Err()
+		case <-fx.clk.after(2 * time.Second):
+		}
+	}
+}
+
+// linuxSessionID is the Linux guest's identity command (D-393), for its admin: guest.sh session-id as root reads this
+// boot's identity on its stdin, records it in /run/emu/session-id, replaces the host key every clone of the golden
+// shares with a fresh one and prints its public key.
+var linuxSessionID = remoteCommand("/usr/bin/sudo", "-n", guestLinuxTool, "session-id")
+
+// giveSessionID gives the Linux guest g this boot's identity token over l's login (the admin's: it needs root) and pins
+// in known the host key the guest made for it, returning g with that pin (D-393). It retries for up to limit while ssh
+// itself fails (status 255): the guest may still be finishing its boot. Any other failure refuses at once: guest.sh
+// refuses an identity when the guest already holds another one, which means another VM answers at the address. A
+// guest that takes the address over afterwards presents another key and fails host-key verification, as on macOS
+// (#344). Over ssh the identity alone proves nothing about which VM answered; the neighbour check (waitGuest) and the
+// pinned fresh key do.
+func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc, token, known string, limit time.Duration) (_ guest, err error) {
+	ctx, poll := sys.StartPoll(ctx, "session.id.give")
+	defer func() { poll.End(err) }()
+	deadline := fx.clk.now().Add(limit)
+	var last string
+	for {
+		if p.exited() {
+			return guest{}, fmt.Errorf("emu-vm exited (status %d) before the guest took its session identity", p.rc())
+		}
+		poll.Probe()
+		// The guest writes both: what is kept of either is capped, and a guest that writes more is refused.
+		cctx, cancel := context.WithCancel(ctx)
+		out := &sys.CapBuffer{Left: sshProbeStdoutLimit, OnOver: cancel}
+		stderr := &sys.CapBuffer{Left: sshProbeStderrLimit, OnOver: cancel}
+		err := g.ssh(cctx, l, linuxSessionID, cmdIO{stdin: strings.NewReader(token + "\n"), stdout: out, stderr: stderr})
+		cancel()
+		why := strings.TrimSpace(sys.Sanitize(string(stderr.Bytes())))
+		poll.Probed(err == nil)
+		switch rc := statusOf(err); {
+		case out.Over || stderr.Over:
+			return guest{}, sys.Errorf("the guest at %s answered the session identity with more output than a host key: nothing was sent to it and the session is refused", g.host)
+		case err == nil:
+			return pinSessionKey(g, strings.TrimSpace(string(out.Bytes())), known)
+		case ctx.Err() != nil:
+			return guest{}, ctx.Err()
+		case rc != 255:
+			return guest{}, sys.Errorf("the guest at %s refused this boot's session identity (exit status %d: %s): another VM may answer for this slot's address; nothing was sent to it and the session is refused",
+				g.host, rc, why)
+		default:
+			last = why
+		}
+		if fx.clk.now().After(deadline) {
+			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused; if this persists, make a new golden: emu vm golden linux",
+				g.host, limit, last)
 		}
 		select {
 		case <-ctx.Done():

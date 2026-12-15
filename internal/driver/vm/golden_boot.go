@@ -337,8 +337,10 @@ const pfLoadTimeout = 2 * desktopWait * time.Second
 // pfPollEvery is the pause between waitBooted's probes of the filter record.
 const pfPollEvery = time.Second
 
-// waitBooted is waitSSH for every boot of a golden clone, which has the LaunchDaemon that loads the guest's pf filter
-// at every boot (provision.sh guest-pf-load): it returns once the filter is loaded at this boot, or fails.
+// waitBooted is waitSSH for every boot of a golden clone, whose guest loads its own filter at every boot: on macOS the
+// LaunchDaemon that loads the guest's pf filter (provision.sh guest-pf-load), on Linux the unit that loads its
+// nftables table before the network (D-392). It returns once the filter is loaded at this boot, or fails; lay's
+// filterProbe reads it.
 //
 // The daemon finishes after sshd already answers. The filter keeps state only for a connection whose first packet it
 // saw, so a long-lived ssh opened before it loads (the session's tunnel, a shared connection, doctor's checks) loses
@@ -349,17 +351,37 @@ const pfPollEvery = time.Second
 //
 // A golden without the filter (older than it) can never load it: refuseWithout makes that a refusal at once, and
 // otherwise the boot goes on without a wait, for a clone emu only exports from. The self-check still reads the record
-// and stays the check that fails closed.
-func waitBooted(ctx context.Context, fx effects, p *vmProc, mac, known string, l login, limit time.Duration, refuseWithout bool) (_ guest, err error) {
-	g, state, err := waitGuest(ctx, fx, p, mac, known, l, limit, filterProbe)
+// and stays the check that fails closed. A Linux guest's sshd does not start before its filter, so its first probe
+// normally says loaded.
+func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, mac, known string, l login, limit time.Duration, refuseWithout bool) (_ guest, err error) {
+	g, state, err := waitGuest(ctx, fx, p, mac, known, l, limit, lay.filterProbe())
 	if err != nil {
 		return guest{}, err
 	}
-	return g, waitFilter(ctx, fx, p, g, l, strings.TrimSpace(state), refuseWithout)
+	return g, waitFilter(ctx, fx, p, lay, g, l, strings.TrimSpace(state), refuseWithout)
+}
+
+// filterAbsentWhy and filterLateWhy are waitFilter's refusals for a golden without the filter and for a filter that did
+// not load within pfLoadTimeout, with the command that fixes each.
+func (l *layout) filterAbsentWhy() (string, string) {
+	if l.linux {
+		return "the guest's nftables filter is not in this golden (no " + linuxFilterUnit + "), so the guest may reach the network or another guest", "emu vm golden linux"
+	}
+	return "the guest's pf filter is not in this golden (no /etc/emu/guest-pf.conf or LaunchDaemon dev.emu.guest-pf), so another guest on the bridge may connect; the golden predates it",
+		"emu vm golden provision"
+}
+
+func (l *layout) filterLateWhy() (string, string) {
+	if l.linux {
+		return fmt.Sprintf("the guest's nftables filter did not load within %s of its ssh first answering: its unit %s, which loads it at every boot, is not active; no session starts without it", pfLoadTimeout, linuxFilterUnit),
+			"emu vm golden linux"
+	}
+	return fmt.Sprintf("the guest's pf filter did not load within %s of its ssh first answering: its LaunchDaemon dev.emu.guest-pf, which loads it at every boot, has not recorded it; no session starts without it", pfLoadTimeout),
+		"emu vm doctor, and if it persists emu vm golden provision"
 }
 
 // waitFilter is waitBooted's wait, from state, what the first probe printed.
-func waitFilter(ctx context.Context, fx effects, p *vmProc, g guest, l login, state string, refuseWithout bool) (err error) {
+func waitFilter(ctx context.Context, fx effects, p *vmProc, lay *layout, g guest, l login, state string, refuseWithout bool) (err error) {
 	ctx, poll := sys.StartPoll(ctx, "guest-pf.wait")
 	defer func() { poll.End(err) }()
 	deadline := fx.clk.now().Add(pfLoadTimeout)
@@ -372,18 +394,17 @@ func waitFilter(ctx context.Context, fx effects, p *vmProc, g guest, l login, st
 			if !refuseWithout {
 				return nil
 			}
-			return sys.Refuse("the guest's pf filter is not in this golden (no /etc/emu/guest-pf.conf or LaunchDaemon dev.emu.guest-pf), so another guest on the bridge may connect; the golden predates it",
-				"emu vm golden provision")
+			return sys.Refuse(lay.filterAbsentWhy())
 		}
 		if p.exited() {
-			return fmt.Errorf("emu-vm exited (status %d) before the guest's pf filter loaded", p.rc())
+			return fmt.Errorf("emu-vm exited (status %d) before the guest's filter loaded", p.rc())
 		}
 		if fx.clk.now().After(deadline) {
-			msg := fmt.Sprintf("the guest's pf filter did not load within %s of its ssh first answering: its LaunchDaemon dev.emu.guest-pf, which loads it at every boot, has not recorded it; no session starts without it", pfLoadTimeout)
+			msg, fix := lay.filterLateWhy()
 			if last = strings.TrimSpace(last); last != "" {
 				msg += " (" + last + ")"
 			}
-			return sys.Errorf("%s; run emu vm doctor, and if it persists emu vm golden provision", msg)
+			return sys.Errorf("%s; run %s", msg, fix)
 		}
 		select {
 		case <-ctx.Done():
@@ -391,7 +412,7 @@ func waitFilter(ctx context.Context, fx effects, p *vmProc, g guest, l login, st
 		case <-fx.clk.after(pfPollEvery):
 		}
 		poll.Probe()
-		out, ok, why := sshProbe(ctx, g, l, filterProbe)
+		out, ok, why := sshProbe(ctx, g, l, lay.filterProbe())
 		state, last = "", why
 		if ok {
 			state = strings.TrimSpace(out)

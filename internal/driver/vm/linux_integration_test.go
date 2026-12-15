@@ -1,0 +1,414 @@
+//go:build integration || vm
+
+// The Linux VM route (D-400) against real VMs. They run as the emu instance "it" (testinstance.Settings), whose
+// config directory (EMU_CONFIG, default ~/.config/emu-it) must turn the route switch on and name a vm_dir holding a
+// Linux golden:
+//
+//	vm_dir = "/path/to/an/apfs/dir"   # 0700, yours
+//	linux_route = "vm"
+//	mem = "2g"
+//	cpus = 2
+//
+// then `EMU_INSTANCE=it EMU_PORT_BASE=4128 ... bin/emu vm golden linux [--file OUT/disk.tar.xz]` (the variables of
+// testinstance.Settings) and `just build`. Without the switch or a Linux golden they skip. They start the instance's
+// proxy (Docker) and boot at most two 2 GB Linux VMs at once.
+//
+// They load the vm-pf rules with sudo as a session does, and read the neighbour table through vm-pf. On a host where
+// the runner may not run sudo, EMU_VM_IT_NO_ROOT=1 answers vm-pf in the test instead and takes a lease's address
+// without the neighbour check: the guest is then confined by its own filter and the tunnel alone. The root checks the
+// owner runs before turning the route on are in docs/reference.md (Linux VM route).
+//
+//	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVM'
+package vm
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// noRootEnv turns the test's own answers to vm-pf on (see the package comment).
+const noRootEnv = "EMU_VM_IT_NO_ROOT"
+
+// newLinuxIT is the Linux VM driver of the instance "it" on this host, with emu-vm taken from the checkout's bin/. It
+// skips unless the instance's policy turns the route switch on and its vm_dir holds a Linux golden.
+func newLinuxIT(t *testing.T) *vmIT {
+	t.Helper()
+	t.Setenv("EMU_INSTANCE", testinstance.Name)
+	for k, v := range testinstance.Settings {
+		t.Setenv(k, v)
+	}
+	c, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.LinuxVMRoute {
+		t.Skipf("%s/policy.toml does not set linux_route = \"vm\" for the instance %q", c.ConfigDir, testinstance.Name)
+	}
+	if g, err := newestLinuxGolden(images{dir: p.VMDir}); err != nil || g == "" {
+		t.Skipf("no Linux golden in vm_dir %q (%v): run emu vm golden linux as the instance %q", p.VMDir, err, testinstance.Name)
+	}
+	_, file, _, _ := runtime.Caller(0)
+	c.ExeDir = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
+	d := NewLinux(c)
+	if os.Getenv(noRootEnv) == "1" {
+		withoutRoot(d)
+	}
+	if err := d.Doctor(context.Background(), repo.Path{}, sys.DefaultMinFree); err != nil {
+		t.Fatalf("the host cannot run Linux VM sessions: %v", err)
+	}
+	return &vmIT{t: t, c: c, d: d}
+}
+
+// withoutRoot makes d answer vm-pf itself: up, check and down succeed, the installed helper is the shipped copy (no
+// drift), and the neighbour check takes the newest lease's MAC for the address.
+func withoutRoot(d *Driver) {
+	d.fx.r = noRootRunner{d.fx.r}
+	d.pfHelper = filepath.Join(d.c.Root, shippedDir, helperName)
+	d.fx.neighbour = func(_ context.Context, ip string) (string, error) {
+		text, err := os.ReadFile(leasesFile)
+		if err != nil {
+			return "", err
+		}
+		var mac string
+		var at int64
+		for _, l := range parseLeases(string(text)) {
+			if l.ip == ip && l.expiry >= at {
+				mac, at = l.mac, l.expiry
+			}
+		}
+		return mac, nil
+	}
+}
+
+// noRootRunner answers `sudo -n vm-pf VERB` with success and runs everything else.
+type noRootRunner struct{ runner }
+
+func (r noRootRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
+	if name == "/usr/bin/sudo" {
+		return nil
+	}
+	return r.runner.run(ctx, name, args, c)
+}
+
+// linuxRepo is a committed repo that is no Apple-platform repo, deleted with its workspace at the end of the test.
+func (x *vmIT) linuxRepo(name string) (repo.Path, repo.Slug) {
+	t := x.t
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	x.git(dir, "init", "-q", "-b", "main")
+	x.git(dir, "add", ".")
+	x.git(dir, "commit", "-q", "-m", "one")
+	root, err := repo.ResolveRepo(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := repo.RouteOf(context.Background(), root.String()); r != repo.RouteLinux {
+		t.Fatalf("%s takes the %v route, want the Linux route", root, r)
+	}
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		lock, err := workspace.LockWorkspace(x.c, slug)
+		if err != nil {
+			return
+		}
+		defer lock.Release()
+		_ = x.d.Destroy(context.Background(), workspace.Idle{Slug: slug}, driver.ScopeAll)
+	})
+	return root, slug
+}
+
+// linuxClone is the running clone of slug, "" while none runs.
+func (x *vmIT) linuxClone(slug repo.Slug) string {
+	vmDir, err := x.d.vmDir()
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	all, _, _ := x.d.clones(vmDir).list()
+	for _, c := range all[slug] {
+		if held, _ := lockHeld(c); held {
+			return c
+		}
+	}
+	return ""
+}
+
+// noVMLeft fails when a VM of the route still runs, a clone of slug is left or a Linux slot is held.
+func (x *vmIT) noVMLeft(slug repo.Slug) {
+	x.t.Helper()
+	if n, err := x.d.LiveSessions(context.Background()); err != nil || n != 0 {
+		x.t.Errorf("live VMs after the session: %d, %v", n, err)
+	}
+	if sc, err := x.d.clonesFor(slug); err != nil || len(sc.live)+len(sc.leftover)+len(sc.exported)+len(sc.discard) != 0 {
+		x.t.Errorf("clones after the session: %+v, %v", sc, err)
+	}
+	if held, err := linuxSlots.held(x.c.HostStateDir); err != nil || len(held) != 0 {
+		x.t.Errorf("Linux slots held after the session: %q, %v", held, err)
+	}
+}
+
+// A task's round trip in a Linux VM: the seed, a session as the agent in the guest's clone (no sudo, its HOME and the
+// workspace at the Linux layout's paths, the provider keys file gone, the guest's filter loaded), then emu import. The
+// macOS slots stay free and held ones do not stop it: Linux VMs take slots of their own (D-402). Nothing is left.
+func TestLinuxVMRoundTrip(t *testing.T) {
+	x := newLinuxIT(t)
+	for n := range macSlots.count { // both macOS slots held: the Linux VM needs neither
+		s, err := macSlots.take(x.c.HostStateDir, fmt.Sprintf("held-%d test", n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.release()
+	}
+	root, slug := x.linuxRepo("roundtrip")
+	x.mustRun(root, shell(proxy.NetLLM, `set -e
+test "$(id -un)" = agent
+test "$PWD" = `+linuxLayout.repo+`
+test "$HOME" = `+linuxLayout.home+`
+git log -1 --format=%s | grep -qx one
+test ! -e `+linuxLayout.env+`
+! sudo -n true 2>/dev/null
+test "$(systemctl is-active `+linuxFilterUnit+`)" = active
+grep -qx '[0-9a-f]\{64\}' /run/emu/session-id
+echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two
+echo kept > "$HOME/marker"; echo dirty > wip.txt`))
+	x.noVMLeft(slug)
+	if err := x.importWork(root); err != nil {
+		t.Fatal(err)
+	}
+	if got := x.git(root.String(), "log", "-1", "--format=%s", "refs/agent/"+slug.String()+"/main"); got != "two" {
+		t.Errorf("imported main: %q", got)
+	}
+	if got := x.git(root.String(), "show", "refs/agent/"+slug.String()+"/"+workspace.WipBranch+":wip.txt"); got != "dirty" {
+		t.Errorf("imported work in progress: %q", got)
+	}
+	// The next session gets the stored HOME and clone back.
+	x.mustRun(root, shell(proxy.NetDev, `set -e; test "$(cat "$HOME/marker")" = kept; test "$(git log -1 --format=%s)" = two`))
+	x.noVMLeft(slug)
+}
+
+// TestLinuxVMChildSession is the emu run that the killed-session tests SIGKILL; it runs only as their child.
+func TestLinuxVMChildSession(t *testing.T) {
+	dir := os.Getenv("EMU_LINUX_IT_CHILD")
+	if dir == "" {
+		t.Skip("child of TestLinuxVMKilled* only")
+	}
+	x := newLinuxIT(t)
+	root, err := repo.ResolveRepo(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := shell(proxy.NetLLM, "echo work > left.txt; sync; sleep 600")
+	o.Timeout = sys.Timeout(5 * time.Minute)
+	_, _ = x.run(root, o)
+}
+
+// killedLinuxSession runs a session in a child process and SIGKILLs it: with started false as soon as its VM runs,
+// before its workspace is in; otherwise once the store records the workspace in and the tool has had time to write.
+// emu-vm stops the VM when its parent dies. It returns the clone, stopped.
+func (x *vmIT) killedLinuxSession(root repo.Path, slug repo.Slug, started bool) string {
+	t := x.t
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLinuxVMChildSession$", "-test.v")
+	cmd.Env = append(os.Environ(), "EMU_LINUX_IT_CHILD="+root.String())
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var clone string
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatal("the child's VM never ran")
+		}
+		if clone = x.linuxClone(slug); clone == "" {
+			continue
+		}
+		if !started {
+			break
+		}
+		if m, _ := x.d.ws(slug).readMeta(); m.Started == filepath.Base(clone) {
+			time.Sleep(10 * time.Second) // the tool runs and writes left.txt
+			break
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGKILL)
+	_ = cmd.Wait()
+	start := time.Now()
+	for {
+		held, err := lockHeld(clone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !held {
+			break
+		}
+		if time.Since(start) > 2*time.Minute {
+			t.Fatalf("%s still running %s after emu run was killed", clone, time.Since(start))
+		}
+		time.Sleep(time.Second)
+	}
+	t.Logf("emu-vm stopped %s %s after emu run's SIGKILL", clone, time.Since(start))
+	return clone
+}
+
+// Crash cleanup during the start: emu run is killed once its VM runs, before the workspace is in. emu-vm stops the
+// VM, the clone holds nothing the store lacks, and emu reap deletes it; the next session starts fresh.
+func TestLinuxVMKilledDuringStartReaped(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.linuxRepo("killed-start")
+	clone := x.killedLinuxSession(root, slug, false)
+	if m, _ := x.d.ws(slug).readMeta(); m.Started == filepath.Base(clone) {
+		t.Fatalf("the child got its workspace in before the kill (%s); the kill came too late for this test", clone)
+	}
+	if err := x.d.Reap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(clone) {
+		t.Errorf("emu reap left %s", clone)
+	}
+	x.noVMLeft(slug)
+	x.mustRun(root, shell(proxy.NetLLM, "true"))
+}
+
+// Crash cleanup during the tool: emu run is killed while the tool runs. emu-vm stops the VM and the clone stays, with
+// the session's work, reported as unexported; emu import boots it, pinning the host key its session's guest made
+// (which the guest kept across the reboot), exports the work and deletes the clone.
+func TestLinuxVMKilledMidSessionRecovered(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.linuxRepo("killed-tool")
+	clone := x.killedLinuxSession(root, slug, true)
+	if !exists(cloneKnown(clone)) {
+		t.Fatalf("%s has no known_hosts of its own", clone)
+	}
+	runs, err := x.d.Status(context.Background(), []driver.StatusJob{{Slug: slug}})
+	if err != nil || runs[0].RC != workspace.ProbeUnexported {
+		t.Errorf("status %+v, %v; want the unexported clone", runs, err)
+	}
+	if err := x.d.Reap(context.Background()); err != nil || !exists(clone) {
+		t.Fatalf("emu reap: %v; the clone holds the session's work and must stay (exists %v)", err, exists(clone))
+	}
+	if err := x.importWork(root); err != nil {
+		t.Fatal(err)
+	}
+	if exists(clone) {
+		t.Error("recovered clone not deleted")
+	}
+	if got := x.git(root.String(), "show", "refs/agent/"+slug.String()+"/"+workspace.WipBranch+":left.txt"); got != "work" {
+		t.Errorf("recovered work: %q", got)
+	}
+	x.noVMLeft(slug)
+}
+
+// The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory, a second session is refused while
+// the first runs, naming it and the cap; with --wait it queues until the first ends.
+func TestLinuxVMMemoryCap(t *testing.T) {
+	x := newLinuxIT(t)
+	x.c.ConfigDir = cappedConfig(t, x.c.ConfigDir, "3g")
+	first, firstSlug := x.linuxRepo("cap-first")
+	done := make(chan error, 1)
+	go func() {
+		rc, err := x.run(first, shell(proxy.NetLLM, "sleep 45"))
+		if err == nil && rc != 0 {
+			err = fmt.Errorf("exit status %d", rc)
+		}
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Minute); x.linuxClone(firstSlug) == ""; time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first session's VM never ran")
+		}
+	}
+	second, _ := x.linuxRepo("cap-second")
+	_, err := x.run(second, shell(proxy.NetLLM, "true"))
+	if err == nil || !strings.Contains(err.Error(), "memory cap of 3 GiB") || !strings.Contains(err.Error(), firstSlug.String()) ||
+		!strings.Contains(err.Error(), "--wait") {
+		t.Errorf("second session over the cap: %v", err)
+	}
+	queued := shell(proxy.NetLLM, "true")
+	queued.Wait = true
+	start := time.Now()
+	x.mustRun(second, queued)
+	t.Logf("queued session ran after %s", time.Since(start))
+	if err := <-done; err != nil {
+		t.Errorf("first session: %v", err)
+	}
+}
+
+// cappedConfig is a config directory with dir's policy.toml and linux_vm_mem set to mem, and dir's VM keys.
+func cappedConfig(t *testing.T, dir, mem string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, policy.PolicyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "linux_vm_mem") {
+			lines = append(lines, l)
+		}
+	}
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, policy.PolicyFile), []byte("linux_vm_mem = \""+mem+"\"\n"+strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "vm"), filepath.Join(out, "vm")); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The Linux VM slots are a pool of their own: with all of them held, a session is refused naming the holders, and the
+// macOS slots are not taken instead.
+func TestLinuxVMSlotsFull(t *testing.T) {
+	x := newLinuxIT(t)
+	var held []slot
+	for n := range linuxSlots.count {
+		s, err := linuxSlots.take(x.c.HostStateDir, fmt.Sprintf("holder-%d test", n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, s)
+	}
+	defer func() {
+		for _, s := range held {
+			s.release()
+		}
+	}()
+	root, _ := x.linuxRepo("slots-full")
+	_, err := x.run(root, shell(proxy.NetLLM, "true"))
+	if err == nil || !strings.Contains(err.Error(), "all 4 Linux VM slots are in use") || !strings.Contains(err.Error(), "holder-3") {
+		t.Errorf("a session with every Linux slot held: %v", err)
+	}
+	if h, err := macSlots.held(x.c.HostStateDir); err != nil || len(h) != 0 {
+		t.Errorf("macOS slots held: %q, %v", h, err)
+	}
+}

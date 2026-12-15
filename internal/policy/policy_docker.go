@@ -62,6 +62,8 @@ func DockerRefusal(key string, kind workspace.Kind, goos string) error {
 	switch {
 	case kind == workspace.KindMacOS:
 		what += `, which the macOS VM route has no engine for: it is for the container route (route = "container"), and needs emu's engine VM there`
+	case kind == workspace.KindLinuxVM:
+		what += ", which the Linux VM route (linux_route = \"vm\") does not start in its session VMs yet"
 	case goos != "darwin":
 		what += ", which needs an isolated engine emu does not have on " + goos + ": the engine VM is a macOS design, so an engine here would share the host's own kernel, and emu installs no reaper here to stop it at its deadline"
 	default:

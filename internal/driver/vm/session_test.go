@@ -38,7 +38,7 @@ func (r *rig) runSession(o *driver.RunOptions) (int, error) {
 
 // slotHolder is what the slot file says while the test's session holds it.
 func (r *rig) slotHolder(n int) string {
-	b, _ := os.ReadFile(slotPath(r.c.HostStateDir, n))
+	b, _ := os.ReadFile(macSlots.path(r.c.HostStateDir, n))
 	return string(b)
 }
 
@@ -87,7 +87,7 @@ func TestSessionOrder(t *testing.T) {
 	if exists(r.clonePath(4242)) {
 		t.Error("the clone was not deleted")
 	}
-	if f, ok, err := tryLock(slotPath(r.c.HostStateDir, 0)); err != nil || !ok {
+	if f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
 		t.Errorf("slot 0 still held after the session: %v", err)
 	} else {
 		_ = f.Close()
@@ -447,12 +447,12 @@ func TestFloorBreachWithASuccessfulToolExits137(t *testing.T) {
 func TestThirdSessionRefusedNamingHolders(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	a, err := takeSlot(r.c.HostStateDir, "app-1a2b3c session")
+	a, err := macSlots.take(r.c.HostStateDir, "app-1a2b3c session")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.release()
-	b, err := takeSlot(r.c.HostStateDir, "emu-4d5e6f session")
+	b, err := macSlots.take(r.c.HostStateDir, "emu-4d5e6f session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +536,7 @@ func TestNextRunRefusesWhenTheLeftoverDoesNotExport(t *testing.T) {
 	r.guestSeeded = true
 	ok := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
-		if name == sshPath && args[len(args)-1] == catCommand {
+		if name == sshPath && args[len(args)-1] == macLayout.catCommand() {
 			r.event("ssh cat bundle")
 			return exitCode(1)
 		}
@@ -575,13 +575,13 @@ func TestSelfCheckUsesTheAdminLogin(t *testing.T) {
 // The refresh steps run as the agent through the admin's sudo, in an empty environment and without startup files, so
 // the agent's files restored from home.tar cannot skip or fake them.
 func TestRefreshScriptsRunWithoutAgentStartupFiles(t *testing.T) {
-	prefix := "cd / && " + remoteCommand("/usr/bin/sudo", "-n", "-u", agentUser, "/usr/bin/env", "-i", "HOME="+guestHome, "PATH="+refreshPath,
+	prefix := "cd / && " + remoteCommand("/usr/bin/sudo", "-n", "-u", agentUser, "/usr/bin/env", "-i", "HOME="+macLayout.home, "PATH="+refreshPath,
 		"/bin/bash", "--noprofile", "--norc", "-c") + " "
 	for name, c := range map[string]string{
-		"context":         contextCommand([]string{"AGENTS.md"}, nil),
-		"home_seed":       homeSeedCommand,
-		"include extract": refreshExtract(guestRepo),
-		"receive":         refreshReceive(guestIn + "/ctx.tar"),
+		"context":         macLayout.contextCommand([]string{"AGENTS.md"}, nil),
+		"home_seed":       macLayout.homeSeedCommand(),
+		"include extract": macLayout.refreshExtract(macLayout.repo),
+		"receive":         macLayout.refreshReceive(macLayout.in + "/ctx.tar"),
 	} {
 		if !strings.HasPrefix(c, prefix) {
 			t.Errorf("%s: %s\nwant the prefix %s", name, c, prefix)
@@ -610,7 +610,7 @@ func TestImportNamesTheDiscardWhenTheLeftoverDoesNotExport(t *testing.T) {
 	r.guestSeeded = true
 	ok := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
-		if name == sshPath && args[len(args)-1] == catCommand {
+		if name == sshPath && args[len(args)-1] == macLayout.catCommand() {
 			return exitCode(1)
 		}
 		return ok.run(ctx, name, args, c)
@@ -674,7 +674,7 @@ func TestExportWithoutAWorkspaceIsNoClone(t *testing.T) {
 func TestSelfCheckFailureRefuses(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	check := selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, false))
+	check := macLayout.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, false))
 	fail := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
 		if name == sshPath && args[len(args)-1] == check {
@@ -707,7 +707,7 @@ func (f runnerFunc) run(ctx context.Context, name string, args []string, c cmdIO
 func TestPFCheckWhileAnotherVMRuns(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	other, err := takeSlot(r.c.HostStateDir, "other session")
+	other, err := macSlots.take(r.c.HostStateDir, "other session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -801,20 +801,20 @@ func TestTunnelPort(t *testing.T) {
 // The guest's self-check gets the Go module proxy's probe, then one HOST=STATUS argument per proxy.SelfChecks entry of
 // its profile and class.
 func TestSelfCheckCommand(t *testing.T) {
-	held := selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolCodex, true))
+	held := macLayout.selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolCodex, true))
 	for _, want := range []string{"auth.openai.com=200", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
 		"generativelanguage.googleapis.com=403", "http://127.0.0.1:3131/sumdb/sum.golang.org/supported=000"} {
 		if !strings.Contains(held, want) {
 			t.Errorf("held codex llm check lacks %s: %s", want, held)
 		}
 	}
-	if shell := selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolShell, false)); strings.Contains(shell, "=200") {
+	if shell := macLayout.selfCheckCommand(proxy.NetLLM, proxy.ClassOf(tool.ToolShell, false)); strings.Contains(shell, "=200") {
 		t.Errorf("a shell llm session must reach no host the check tries: %s", shell)
 	}
-	if dev := selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
+	if dev := macLayout.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
 		t.Errorf("a dev session must reach the Go module proxy, its probe first: %s", dev)
 	}
-	if strings.Count(selfCheckScript, `ok "`) != 5 {
+	if strings.Count(macLayout.selfCheck(), `ok "`) != 5 {
 		t.Error("the script's ok lines changed: the guest filter, direct, the host's ports (a loop), one per check, the Go module proxy")
 	}
 }
@@ -847,7 +847,7 @@ func TestSelfCheckGuestPF(t *testing.T) {
 			t.Errorf("%s: %q, %v; want prefix %q", tc.name, out, err, tc.want)
 		}
 	}
-	if !strings.Contains(selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), "emu-guest-pf") {
+	if !strings.Contains(macLayout.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), "emu-guest-pf") {
 		t.Error("the self-check does not run the filter step")
 	}
 }
@@ -992,7 +992,7 @@ func TestKeptCloneIsFlushedBeforeTheStop(t *testing.T) {
 	r.seed()
 	ok := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
-		if name == sshPath && args[len(args)-1] == catCommand {
+		if name == sshPath && args[len(args)-1] == macLayout.catCommand() {
 			r.event("ssh cat bundle")
 			return exitCode(1)
 		}
@@ -1141,7 +1141,7 @@ func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
 	for name, setup := range map[string]func(*rig){
 		"slots busy": func(r *rig) {
 			for _, who := range []string{"a", "b"} {
-				s, err := takeSlot(r.c.HostStateDir, who)
+				s, err := macSlots.take(r.c.HostStateDir, who)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1201,7 +1201,7 @@ func (r *rig) tunnelArgs() []string {
 func TestSessionRepoHostsOnItsSlot(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	other, err := takeSlot(r.c.HostStateDir, "another VM") // slot 0
+	other, err := macSlots.take(r.c.HostStateDir, "another VM") // slot 0
 	if err != nil || other.n != 0 {
 		t.Fatalf("slot %d: %v", other.n, err)
 	}
@@ -1279,7 +1279,7 @@ func TestSessionDropsStaleSlotHosts(t *testing.T) {
 func TestReapDropsStaleSlotHosts(t *testing.T) {
 	r := newRig(t)
 	r.looked()
-	held, err := takeSlot(r.c.HostStateDir, "a live session") // slot 0
+	held, err := macSlots.take(r.c.HostStateDir, "a live session") // slot 0
 	if err != nil || held.n != 0 {
 		t.Fatalf("slot %d: %v", held.n, err)
 	}
@@ -1316,7 +1316,7 @@ func TestQueuedSyncCarriesItsReset(t *testing.T) {
 	}
 	w := r.d.ws(r.slug)
 	ss, err := w.syncs()
-	if err != nil || len(ss) != 1 || ss[0].reset != commit || !strings.Contains(syncCommand(ss[0]), "RESET="+commit) {
+	if err != nil || len(ss) != 1 || ss[0].reset != commit || !strings.Contains(macLayout.syncCommand(ss[0]), "RESET="+commit) {
 		t.Fatalf("queued syncs %+v, %v; want one resetting to %s", ss, err, commit)
 	}
 	if err := os.WriteFile(syncReset(ss[0].bundle), []byte("main; rm -rf ~\n"), 0o600); err != nil {

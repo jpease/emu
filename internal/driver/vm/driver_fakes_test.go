@@ -211,7 +211,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.slug = slug
-	r.d = &Driver{c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
+	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
 		assets: func() (string, error) { return testAssets, nil }, ensureProxy: func(context.Context, *config.Config) error { return nil },
 		reconfigure: func(context.Context) error {
 			conf, _ := os.ReadFile(filepath.Join(proxy.ProxyDir(c), "sessions", "sessions.conf"))
@@ -228,7 +228,7 @@ func newRig(t *testing.T) *rig {
 					"{\n\tip_address=192.168.64.8\n\thw_address=1,02:65:6d:75:00:02\n\tlease=0x6a000000\n}\n"), nil
 			},
 			neighbour: func(_ context.Context, ip string) (string, error) {
-				return map[string]string{"192.168.64.7": slotMAC(0), "192.168.64.8": slotMAC(1)}[ip], nil
+				return map[string]string{"192.168.64.7": macSlots.mac(0), "192.168.64.8": macSlots.mac(1)}[ip], nil
 			},
 			bridge: func() bool {
 				r.mu.Lock()
@@ -256,36 +256,36 @@ func newRig(t *testing.T) *rig {
 		}}
 	writeFile(t, r.d.keys().adminUser(), "admin\n") // emu vm golden create writes it; every session needs the admin's login
 	r.labels = map[string]string{
-		"true":                                   "ssh ready",
-		filterProbe:                              "ssh ready", // the probe that proves ssh and reads the filter's state
-		readSessionID:                            "session id",
-		seededCommand:                            "seeded?",
-		receiveCommand(guestIn + "/seed.bundle"): "receive seed",
-		receiveCommand(guestIn + "/sync.bundle"): "receive sync",
-		extractCommand(guestWork):                "extract repo.tar",
-		extractCommand(guestHome):                "extract home.tar",
-		refreshExtract(guestRepo):                "extract include",
-		envAndCleanCommand:                       "receive env",
-		refreshReceive(guestIn + "/ctx.tar"):     "receive context",
-		ghContextCommand:                         "install github context",
-		endAgentProcesses:                        "kill agent",
-		flushGuest:                               "flush guest",
-		catCommand:                               "cat bundle",
-		repoTarCommand:                           "tar repo",
-		builtinHomeTar:                           "tar home",
-		mcpFileCommand(guestGeminiMCP):           "install gemini mcp",
-		mcpFileCommand(guestOmpMCP):              "install omp mcp",
-		verifySelfCheck(nil):                     "self-check verify",
-		verifySelfCheck(verifyTestHosts):         "self-check verify hosts",
-		verifyWorkCommand:                        "make work",
-		extractCommand(guestVerifySeed):          "extract verify seed",
-		receiveCommand(guestIn + "/" + driver.VerifyIncludeTar): "receive verify include",
+		"true":                    "ssh ready",
+		macLayout.filterProbe():   "ssh ready", // the probe that proves ssh and reads the filter's state
+		readSessionID:             "session id",
+		macLayout.seededCommand(): "seeded?",
+		receiveCommand(macLayout.in + "/seed.bundle"):                "receive seed",
+		receiveCommand(macLayout.in + "/sync.bundle"):                "receive sync",
+		extractCommand(macLayout.work):                               "extract repo.tar",
+		extractCommand(macLayout.home):                               "extract home.tar",
+		macLayout.refreshExtract(macLayout.repo):                     "extract include",
+		macLayout.envAndCleanCommand():                               "receive env",
+		macLayout.refreshReceive(macLayout.in + "/ctx.tar"):          "receive context",
+		macLayout.ghContextCommand():                                 "install github context",
+		endAgentProcesses:                                            "kill agent",
+		flushGuest:                                                   "flush guest",
+		macLayout.catCommand():                                       "cat bundle",
+		macLayout.repoTarCommand():                                   "tar repo",
+		builtinHomeTar:                                               "tar home",
+		macLayout.mcpFileCommand(macLayout.geminiMCP):                "install gemini mcp",
+		macLayout.mcpFileCommand(macLayout.ompMCP):                   "install omp mcp",
+		macLayout.verifySelfCheck(nil):                               "self-check verify",
+		macLayout.verifySelfCheck(verifyTestHosts):                   "self-check verify hosts",
+		macLayout.verifyWorkCommand():                                "make work",
+		extractCommand(macLayout.verifySeed):                         "extract verify seed",
+		receiveCommand(macLayout.in + "/" + driver.VerifyIncludeTar): "receive verify include",
 	}
 	// Every class's self-check reads as its profile's, so the event lists name the profile alone.
 	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
 		for _, s := range tool.ToolTable() {
 			for _, held := range []bool{false, true} {
-				r.labels[selfCheckCommand(n, proxy.ClassOf(s.Tool, held))] = "self-check " + string(n)
+				r.labels[macLayout.selfCheckCommand(n, proxy.ClassOf(s.Tool, held))] = "self-check " + string(n)
 			}
 		}
 	}
@@ -449,7 +449,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 	r.sockets[l] = muxSocket(args)
 	reply, canned := r.replies[l]
 	var state string
-	probe := args[len(args)-1] == filterProbe
+	probe := args[len(args)-1] == macLayout.filterProbe()
 	if probe {
 		state = filterLoaded
 		if n := len(r.pfStates); n > 0 {
@@ -651,14 +651,14 @@ func (r *rig) seed() {
 	}
 }
 
-func (r *rig) clonePath(pid int) string { return newClones(r.vmDir).path(r.slug, pid) }
+func (r *rig) clonePath(pid int) string { return macOS.clones(r.vmDir).path(r.slug, pid) }
 
 // leftoverClone makes the clone of a session killed after its workspace went in: stopped, unexported, and recorded
 // as started in the store.
 func (r *rig) leftoverClone(pid int) string {
 	r.t.Helper()
 	c := r.clonePath(pid)
-	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), slotMAC(1)+"\n")
+	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), macSlots.mac(1)+"\n")
 	if err := r.d.ws(r.slug).setStarted(filepath.Base(c)); err != nil {
 		r.t.Fatal(err)
 	}
@@ -670,7 +670,7 @@ func (r *rig) leftoverClone(pid int) string {
 func (r *rig) unstartedClone(pid int) string {
 	r.t.Helper()
 	c := r.clonePath(pid)
-	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), slotMAC(1)+"\n")
+	writeFile(r.t, filepath.Join(c, "MACAddress.txt"), macSlots.mac(1)+"\n")
 	return c
 }
 
@@ -750,4 +750,4 @@ func (r *rig) pinGolden() {
 }
 
 // builtinHomeTar is the home.tar command of a session whose policy lists no home_exclude.
-var builtinHomeTar = homeTarCommand(nil)
+var builtinHomeTar = macLayout.homeTarCommand(nil)

@@ -34,16 +34,18 @@ func (d *Driver) watchHome(w wsDir, slug repo.Slug) {
 		seeded, err = homeseed.ReadRecord(w.path(homeSeedDone))
 	}
 	if err == nil {
-		err = homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(workspace.KindMacOS), m, seeded)
+		err = homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(d.plat.kind), m, seeded)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: HOME manifest: %v\n", err)
 	}
 }
 
-// homeSeedCommand applies the staged refresh, sent to guestIn, to the agent's home (wsscript.HomeSeedScript). A
-// refreshScript, for the admin's login: the agent's startup files cannot skip it or fake its report.
-var homeSeedCommand = refreshScript(inGuest(wsscript.HomeSeedScript), guestHome)
+// homeSeedCommand applies the staged refresh, sent to the layout's in, to the agent's home (wsscript.HomeSeedScript).
+// A refreshScript, for the admin's login: the agent's startup files cannot skip it or fake its report.
+func (l layout) homeSeedCommand() string {
+	return l.refreshScript(l.inGuest(wsscript.HomeSeedScript), l.home)
+}
 
 // queueHomeSeed stages the home_seed refresh for the session's start, replacing any staged before: s's files and the
 // host's record of what the last refresh placed. With nothing to seed and no record it stages nothing.
@@ -93,11 +95,11 @@ func (s *session) refreshHomeSeed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.push.ssh(ctx, s.p.admin, refreshExtract(guestIn), cmdIO{stdin: pack}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().refreshExtract(s.lay().in), cmdIO{stdin: pack}); err != nil {
 		return fmt.Errorf("copy the home_seed files into the guest: %w", err)
 	}
 	var out strings.Builder
-	runErr := s.push.ssh(ctx, s.p.admin, homeSeedCommand, cmdIO{stdout: &out})
+	runErr := s.push.ssh(ctx, s.p.admin, s.lay().homeSeedCommand(), cmdIO{stdout: &out})
 	if err := homeseed.WriteRecord(s.w.path(homeSeedDone), homeseed.Record(files, out.String(), prev, runErr == nil)); err != nil {
 		return err
 	}

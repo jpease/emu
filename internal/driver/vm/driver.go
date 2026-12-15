@@ -26,12 +26,14 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// Driver is the macOS VM backend (docs/design-vm-driver.md, section 4): one clone of the newest golden image per
-// session, booted by emu-vm, reached over ssh as the guest user agent, its egress confined to the session's proxy
-// profile by an ssh -R tunnel and the vm-pf anchor. Between sessions the workspace lives in the host store (store.go)
-// and the clone is deleted. emu.Drivers puts it in Registry.MacOS: Apple-platform repos take it by default.
+// Driver is a VM backend (docs/design-vm-driver.md, section 4): one clone of the newest golden image per session,
+// booted by emu-vm, reached over ssh as the guest user agent, its egress confined to the session's proxy profile by an
+// ssh -R tunnel and the vm-pf anchor. Between sessions the workspace lives in the host store (store.go) and the clone
+// is deleted. New's is the macOS VM route, which emu.Drivers puts in Registry.MacOS: Apple-platform repos take it by
+// default. NewLinux's is the Linux VM route (platform.go, D-400), Registry.LinuxVM.
 type Driver struct {
 	c           *config.Config
+	plat        *platform // the guest OS: macOS or linux
 	fx          effects
 	pfHelper    string                                            // vm-pf as installed
 	pfToken     string                                            // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
@@ -48,7 +50,7 @@ type Driver struct {
 
 // New is the VM driver on this host.
 func New(c *config.Config) *Driver {
-	d := &Driver{c: c, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
+	d := &Driver{c: c, plat: &macOS, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
 		vmTool: emuVMProblems, getenv: os.Getenv, pid: os.Getpid(), reconfigure: proxy.Reconfigure,
 		assets: func() (string, error) { return config.AssetDigest(shipped.Assets) }}
 	d.ensureProxy = func(ctx context.Context, c *config.Config) error {
@@ -59,19 +61,24 @@ func New(c *config.Config) *Driver {
 
 var _ driver.Driver = (*Driver)(nil)
 
-func (*Driver) Kind() workspace.Kind { return workspace.KindMacOS }
+func (d *Driver) Kind() workspace.Kind { return d.plat.kind }
 
-// Defaults is empty: the VMs have no built-in --mem or --cpus (DECISIONS D-043).
-func (*Driver) Defaults() driver.Defaults { return driver.Defaults{} }
+// Defaults is empty for the macOS VMs, which have no built-in --mem or --cpus (DECISIONS D-043); a Linux VM gets the
+// container route's memory (D-403).
+func (d *Driver) Defaults() driver.Defaults {
+	if d.plat.linux {
+		return driver.Defaults{Mem: linuxDefaultMem}
+	}
+	return driver.Defaults{}
+}
 
 func (d *Driver) exe() string          { return filepath.Join(d.c.ExeDir, "emu-vm") }
 func (d *Driver) keys() keys           { return keys{dir: filepath.Join(d.c.ConfigDir, "vm")} }
-func (d *Driver) store() store         { return newStore(d.c.StateDir) }
-func (d *Driver) agent() login         { return login{user: agentUser, key: d.keys().agent()} }
+func (d *Driver) store() store         { return newStore(d.c.StateDir, d.plat.storeDir) }
 func (d *Driver) ws(s repo.Slug) wsDir { return d.store().ws(s) }
 
-// StorePath is the directory of slug's macOS VM workspace in the host's store (repo.tar, home.tar, the export); a
-// session's clone lives in vm_dir only while it runs or awaits recovery.
+// StorePath is the directory of slug's VM workspace in the host's store (repo.tar, home.tar, the export); a session's
+// clone lives in vm_dir only while it runs or awaits recovery.
 func (d *Driver) StorePath(s repo.Slug) string { return string(d.ws(s)) }
 
 // vmDir is policy.toml's vm_dir, "" when unset. It reads only the global keys, so a [repo] table cannot fail it (and
@@ -104,31 +111,20 @@ func golden(vmDir, trial string) (string, error) {
 	return images{dir: vmDir}.golden(g), nil
 }
 
-// sessionGolden is golden for a session's fresh clone: the newest golden, refused when it lacks the identity daemon
-// (#187).
-func sessionGolden(vmDir, trial string) (string, error) {
-	g, err := golden(vmDir, trial)
-	if err != nil {
-		return "", err
+// sessionGolden is golden for a session's fresh clone: the newest golden, a macOS one refused when it lacks the
+// identity daemon (#187). A Linux guest's identity comes over ssh (guest.sh session-id, D-393), which every Linux
+// golden has.
+func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
+	g, err := d.golden(vmDir, trial)
+	if err != nil || d.plat.linux {
+		return g, err
 	}
 	return g, checkSessionIDGolden(g)
 }
 
-// notSetUp says why no VM route exists yet: vm_dir is unset or holds no golden image. It is checked before the proxy
-// starts, so a repo that only needs --force-linux does not wait for compose first. Empty when the route is set up.
-func notSetUp(vmDir string) string {
-	if vmDir == "" {
-		return "vm_dir is not set in policy.toml (the macOS VM images' directory, on an APFS volume), so there is no golden image"
-	}
-	if gs, err := (images{dir: vmDir}).goldens(); err == nil && newest(gs) == "" {
-		return "no golden image in " + vmDir + " (emu vm golden create, then emu vm golden provision, publishes one)"
-	}
-	return ""
-}
-
 // Doctor refuses unless a session can start now (design 4.3 step 2): the proxy is up, emu-vm is installed and
-// entitled, vm_dir holds a golden image with the identity daemon (#187), the agent key and the host key pin exist,
-// vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's.
+// entitled, vm_dir holds a golden image (on macOS with the identity daemon, #187), the agent key and the host key pin
+// exist, vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's.
 func (d *Driver) Doctor(ctx context.Context, p repo.Path, minFree sys.Size) error {
 	if err := hostSupport(); err != nil {
 		return err
@@ -141,7 +137,10 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	if err != nil {
 		return err
 	}
-	if why := notSetUp(vmDir); why != "" {
+	if why := d.notSetUp(vmDir); why != "" {
+		if d.plat.linux {
+			return sys.Refuse("the Linux VM route (linux_route = \"vm\") is not set up: "+why+"\n  or turn it off: linux_route = \"container\" in policy.toml", d.plat.setUp)
+		}
 		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
 	}
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
@@ -158,22 +157,30 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		return err
 	}
 	problems = append(problems, hp...)
+	g := ""
 	if len(problems) == 0 {
-		if err := sys.InSpan(ctx, "golden.session", func(context.Context) error { _, err := sessionGolden(vmDir, ""); return err }); err != nil {
+		if err := sys.InSpan(ctx, "golden.session", func(context.Context) (err error) { g, err = d.sessionGolden(vmDir, ""); return err }); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
-	k := d.keys()
-	for _, f := range []string{k.agent(), k.known()} {
+	admin, _ := d.admin()
+	files := []string{d.agent().key, d.keys().known()}
+	if d.plat.linux {
+		files = []string{d.agent().key, admin.key}
+		if g != "" {
+			files = append(files, d.goldenKnown(g))
+		}
+	}
+	for _, f := range files {
 		if !exists(f) {
-			problems = append(problems, f+" is missing (run: emu vm golden create)")
+			problems = append(problems, f+" is missing (run: "+d.plat.setUp+")")
 		}
 	}
 	if rc, out := d.pfc().run(ctx, "check"); rc != 0 && rc != 3 {
 		problems = append(problems, fmt.Sprintf("sudo -n %s check exited %d: %s (run: emu vm doctor)", d.pfHelper, rc, strings.TrimSpace(out)))
 	}
 	if len(problems) > 0 {
-		return sys.Refuse("the macOS VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
+		return sys.Refuse("the "+d.plat.name+" VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
 	}
 	return d.checkFree(vmDir, minFree)
 }
@@ -218,7 +225,7 @@ func (d *Driver) helperDrift(ctx context.Context) (_ []string, err error) {
 // recovered. Sizing a store is a directory read, so needSizes is ignored.
 func (d *Driver) Inventory(_ context.Context, _ bool) ([]workspace.Info, []string, error) {
 	fail := func(err error) ([]workspace.Info, []string, error) {
-		return nil, nil, sys.Errorf("macOS VM workspaces not listed: %v", err)
+		return nil, nil, sys.Errorf("%s VM workspaces not listed: %v", d.plat.name, err)
 	}
 	slugs, others, err := d.store().slugs()
 	if err != nil {
@@ -228,16 +235,18 @@ func (d *Driver) Inventory(_ context.Context, _ bool) ([]workspace.Info, []strin
 	if err != nil {
 		return fail(err)
 	}
-	cl, strays, err := newClones(vmDir).list()
+	cl, strays, err := d.clones(vmDir).list()
 	if err != nil {
 		return fail(err)
 	}
 	others = append(others, strays...)
-	scratch, err := scratchPaths(vmDir)
-	if err != nil {
-		return fail(err)
+	if !d.plat.linux { // the scratch bundles are vm_dir's, listed once
+		scratch, err := scratchPaths(vmDir)
+		if err != nil {
+			return fail(err)
+		}
+		others = append(others, scratch...)
 	}
-	others = append(others, scratch...)
 	for s := range cl {
 		if !slices.Contains(slugs, s) {
 			slugs = append(slugs, s)
@@ -249,7 +258,7 @@ func (d *Driver) Inventory(_ context.Context, _ bool) ([]workspace.Info, []strin
 	var out []workspace.Info
 	for _, s := range slugs {
 		w := d.ws(s)
-		info := workspace.Info{Kind: workspace.KindMacOS, Slug: s, Sized: true}
+		info := workspace.Info{Kind: d.plat.kind, Slug: s, Sized: true}
 		if exists(string(w)) {
 			m, err := w.readMeta()
 			if err != nil {
@@ -300,22 +309,24 @@ func (d *Driver) Live(_ context.Context, slug repo.Slug) ([]string, error) {
 	return names, nil
 }
 
-// LiveSessions is the number of VMs running now that emu booted, over every workspace: the session clones and the
-// provision, doctor and verify scratch bundles (scratch.go) whose bundle lock emu-vm still holds. The proxy counts
-// them (with the container sessions' networks) before it restarts, since a restart drops a VM's tunnel. A scratch
-// bundle whose lock is free (a stray) is not live.
+// LiveSessions is the number of VMs running now that emu booted, over every workspace of either OS: the session clones
+// of both VM routes and the provision, doctor and verify scratch bundles (scratch.go) whose bundle lock emu-vm still
+// holds. The proxy counts them (with the container sessions' networks) before it restarts, since a restart drops a
+// VM's tunnel. A scratch bundle whose lock is free (a stray) is not live.
 func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
 		return 0, err
 	}
-	all, _, err := newClones(vmDir).list()
-	if err != nil {
-		return 0, err
-	}
 	var bundles []string
-	for _, bs := range all {
-		bundles = append(bundles, bs...)
+	for _, p := range []*platform{&macOS, &linux} {
+		all, _, err := p.clones(vmDir).list()
+		if err != nil {
+			return 0, err
+		}
+		for _, bs := range all {
+			bundles = append(bundles, bs...)
+		}
 	}
 	m := images{dir: vmDir}
 	names, err := m.scratches()
@@ -342,7 +353,7 @@ func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 // seed bundle (with the policy's base) when the store has no workspace for the slug, and each time the include tar,
 // the context refresh and the home_seed refresh. The guest applies them at the session's start.
 func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpec) error {
-	if _, err := siblingPaths(s.Siblings.Rels); err != nil {
+	if _, err := d.plat.lay.siblingPaths(s.Siblings.Rels); err != nil {
 		return err
 	}
 	w := d.ws(s.Slug)
@@ -385,7 +396,7 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 		return err
 	}
 	_ = sys.InSpan(ctx, "watch-home", func(context.Context) error { d.watchHome(w, s.Slug); return nil })
-	return sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return queueSiblings(w, s.Siblings) })
+	return sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
 }
 
 // recordIdentity refuses a store whose clone came from another repository than s.Root, then writes the meta with

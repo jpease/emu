@@ -60,6 +60,7 @@ type sessionPlan struct {
 	repo     string
 	vmDir    string
 	golden   string
+	vmName   string // the guest OS, "macOS" or "Linux", in messages
 	size     vmSize
 	tool     tool.Tool // "" for a recovery boot, which runs no tool
 	command  []string
@@ -76,8 +77,8 @@ type sessionPlan struct {
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
 	mcpPort      int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
-	// mcpFile is the tool's MCP configuration file, installed at mcpFilePath: gemini's settings (guestGeminiMCP) or
-	// omp's .mcp.json (guestOmpMCP); nil for every other session.
+	// mcpFile is the tool's MCP configuration file, installed at mcpFilePath: gemini's settings (the layout's
+	// geminiMCP) or omp's .mcp.json (its ompMCP); nil for every other session.
 	mcpFile     []byte
 	mcpFilePath string
 	timeout     sys.Timeout
@@ -96,8 +97,8 @@ type sessionPlan struct {
 
 	ghContext string            // the host directory emu run staged GitHub context into, "" for none
 	loginDir  string            // the host directory emu run staged the shared login's session files into, "" for none
-	hooks     []driver.HookFile // the session's commit hooks, installed at guestHooks (commithook.go); nil for none
-	precheck  *driver.Precheck  // the session's import pre-check, installed at guestPrecheck (precheck.go); nil for none
+	hooks     []driver.HookFile // the session's commit hooks, installed at the layout's hooks (commithook.go); nil for none
+	precheck  *driver.Precheck  // the session's import pre-check, installed at the layout's precheck (precheck.go); nil for none
 	admin     login             // the guest admin: the self-check, the refresh steps, ghContext's install as root (none for a recovery boot)
 	notes     *driver.SessionNotes
 }
@@ -110,20 +111,20 @@ func (d *Driver) basePlan(slug repo.Slug, repoRoot, trial string) (sessionPlan, 
 		return sessionPlan{}, err
 	}
 	if vmDir == "" {
-		return sessionPlan{}, sys.Errorf("vm_dir is not set in policy.toml (the macOS VM images' directory)")
+		return sessionPlan{}, sys.Errorf("vm_dir is not set in policy.toml (the VM images' directory)")
 	}
-	g, err := golden(vmDir, trial)
+	g, err := d.golden(vmDir, trial)
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	return sessionPlan{slug: slug, repo: repoRoot, vmDir: vmDir, golden: g}, nil
+	return sessionPlan{slug: slug, repo: repoRoot, vmDir: vmDir, golden: g, vmName: d.plat.name}, nil
 }
 
-// runBase is basePlan for an emu run session, whose fresh clone needs a golden with the identity daemon (#187).
+// runBase is basePlan for an emu run session, whose fresh macOS clone needs a golden with the identity daemon (#187).
 func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, trial)
-	if err != nil {
-		return sessionPlan{}, err
+	if err != nil || d.plat.linux {
+		return p, err
 	}
 	return p, checkSessionIDGolden(p.golden)
 }
@@ -162,7 +163,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if p.size, err = vmSizeFor(d.c, *o, m.Repo); err != nil {
+	if p.size, err = d.sizeFor(*o, m.Repo); err != nil {
 		return sessionPlan{}, err
 	}
 	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
@@ -176,10 +177,14 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 		return sessionPlan{}, err
 	}
 	if o.Given["--shm"] {
-		sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
+		if d.plat.linux {
+			sys.Info("note: --shm does not apply to a Linux VM (its /dev/shm is the guest's own, sized by its memory); ignored")
+		} else {
+			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
+		}
 	}
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
-		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, guestHooks), prov)
+		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
 	}
@@ -216,12 +221,13 @@ func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOp
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
 // with the variable naming it: the GitHub context and the import pre-check (#281).
 func (d *Driver) planInstalled(p *sessionPlan, s driver.Session) {
+	l := &d.plat.lay
 	if s.GitHubContext != "" {
 		p.ghContext = s.GitHubContext
-		p.env = append(p.env, "EMU_CONTEXT="+guestContext)
+		p.env = append(p.env, "EMU_CONTEXT="+l.context)
 	}
-	if p.precheck = driver.PrecheckFor(d.c, s.Precheck, guestPlatform); p.precheck != nil {
-		p.env = append(p.env, driver.PrecheckEnv(guestPrecheck))
+	if p.precheck = driver.PrecheckFor(d.c, s.Precheck, l.platform); p.precheck != nil {
+		p.env = append(p.env, driver.PrecheckEnv(l.precheck))
 	}
 }
 
@@ -267,8 +273,8 @@ func (d *Driver) holdKeys(ctx context.Context, p *sessionPlan, s driver.Session,
 }
 
 func (p sessionPlan) banner() string {
-	b := fmt.Sprintf("%s in a macOS VM for %s (net=%s mem=%dG cpus=%d timeout=%s min-free=%s)",
-		p.tool, p.slug, p.net, p.size.memGB, p.size.cpus, p.timeout, p.floor)
+	b := fmt.Sprintf("%s in a %s VM for %s (net=%s mem=%dG cpus=%d timeout=%s min-free=%s)",
+		p.tool, p.vmName, p.slug, p.net, p.size.memGB, p.size.cpus, p.timeout, p.floor)
 	if len(p.keys) > 0 {
 		b += "; " + p.keys.Names() + " held by the host's key forwarder, " + keyproxy.DescribeProviderTools(p.keys[0].Tools)
 	}
@@ -436,7 +442,7 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if b := p.publish.Banner(); b != "" {
 		sys.Info("%s", b)
 	}
-	slotN := s.slot.n
+	slotN := s.slot.proxySlot()
 	p.notes.Started(driver.SessionStart{ID: filepath.Base(s.clone), Addr: s.g.host, Image: filepath.Base(p.golden), VMSlot: &slotN})
 	rc := s.runTool(s.ctx)
 	// session.end's span, with the session's cancellation.
@@ -464,7 +470,9 @@ func (s *session) start(ctx context.Context) error {
 	if err := s.boot(ctx, "", "session", s.p.wait); err != nil {
 		return err
 	}
-	s.warmXcrun(ctx)
+	if !s.d.plat.linux {
+		s.warmXcrun(ctx)
+	}
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return err
 	}
@@ -484,26 +492,32 @@ func (s *session) start(ctx context.Context) error {
 	return nil
 }
 
-// boot takes a slot (unless the caller took one: a verify run), makes a fresh clone of the golden, or with leftover
-// set boots that clone for its recovery, starts emu-vm, loads the pf rules and waits for ssh and then for the guest's
-// own pf filter (waitBooted). A fresh clone gets
-// this boot's session identity as its emu-id share, and boot returns only once the guest has reported it (#187) and the fresh host key every later ssh of the session
-// pins (#344), so nothing reaches another VM; the host's copy of the identity is deleted when boot returns. A
-// recovery boot sends the guest no workspace, environment or key, and its clone may predate the identity daemon, so it
-// gets none; it pins the host key its clone's session pinned, when that session got as far.
+// boot takes a slot of the platform's pool (unless the caller took one: a verify run; a Linux VM's only under the
+// memory cap, D-402), makes a fresh clone of the golden, or with leftover set boots that clone for its recovery, starts
+// emu-vm, loads the pf rules and waits for ssh and then for the guest's own filter (waitBooted). A fresh macOS clone
+// gets this boot's session identity as its emu-id share, and boot returns only once the guest has reported it (#187)
+// and the fresh host key every later ssh of the session pins (#344), so nothing reaches another VM; the host's copy of
+// the identity is deleted when boot returns. A fresh Linux clone is given its identity over the admin's ssh and answers
+// with its fresh host key (giveSessionID, D-393). A recovery boot sends the guest no workspace, environment or key, and
+// its clone may predate the identity daemon, so it gets none; it pins the host key its clone's session pinned, when
+// that session got as far.
 func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool) (err error) {
 	ctx, span := sys.StartSpan(ctx, "boot")
 	defer func() { span.End(err) }()
 	d := s.d
 	if !s.hasSlot {
-		sl, err := sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait)
+		mem, err := d.memCap(s.p.size)
+		if err != nil {
+			return err
+		}
+		sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait, mem)
 		if err != nil {
 			return blocked(err)
 		}
 		s.slot, s.hasSlot = sl, true
 	}
 	sl := s.slot
-	mac := slotMAC(sl.n)
+	mac := sl.pool.mac(sl.n)
 	var id sessionID
 	if leftover != "" {
 		s.clone = leftover
@@ -533,27 +547,35 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	if err := d.pfc().up(ctx); err != nil {
 		return blocked(err)
 	}
-	known := d.keys().known()
+	// A recovery boot pins what its clone's session pinned: a Linux guest keeps the host key its identity made across
+	// the reboot, so the golden's pin would fail it.
+	known := d.goldenKnown(s.p.golden)
 	if leftover != "" && exists(cloneKnown(leftover)) {
 		known = cloneKnown(leftover)
 	}
 	// A recovery boot of a clone of a golden before the filter goes on without it: it only exports from the clone.
-	g, err := waitBooted(ctx, d.fx, vm, mac, known, d.agent(), bootTimeout, leftover == "")
+	g, err := waitBooted(ctx, d.fx, vm, s.lay(), mac, known, d.agent(), bootTimeout, leftover == "")
 	if err != nil {
 		return err
 	}
-	if id.dir != "" {
-		// Over the admin's login, never the agent's (#202), though no file of the agent's is in a fresh clone yet.
-		if g, err = verifySessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait()); err != nil {
-			return err
-		}
+	// Over the admin's login, never the agent's (#202), though no file of the agent's is in a fresh clone yet.
+	switch {
+	case id.token == "":
+	case d.plat.linux:
+		g, err = giveSessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait())
+	default:
+		g, err = verifySessionID(ctx, d.fx, g, s.p.admin, vm, id.token, cloneKnown(s.clone), d.idWait())
+	}
+	if err != nil {
+		return err
 	}
 	s.g = g
 	return nil
 }
 
-// vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, and the
-// share that carries id into a fresh clone.
+// vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, the share
+// that carries id into a fresh macOS clone, and a Linux guest's console, written into its bundle (D-382), which goes
+// with the clone.
 func (s *session) vmArgs(id sessionID) []string {
 	extra := []string{"--deadline", strconv.FormatInt(s.p.deadline.Add(exportGrace).Unix(), 10)}
 	if s.p.floor > 0 {
@@ -562,17 +584,29 @@ func (s *session) vmArgs(id sessionID) []string {
 	if id.dir != "" {
 		extra = append(extra, id.share()...)
 	}
+	if s.d.plat.linux {
+		extra = append(extra, "--console", filepath.Join(s.clone, linuxConsole))
+	}
 	return extra
 }
 
-// freshClone makes the session's fresh clone of the golden with mac, and this boot's session identity, whose host
-// directory the caller removes.
+// linuxConsole is a Linux clone's console file in its bundle.
+const linuxConsole = "console.log"
+
+// freshClone makes the session's fresh clone of the golden with mac, and this boot's session identity: for a macOS
+// guest with the host directory of its share, which the caller removes; for a Linux guest the token alone.
 func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error) {
 	if err := s.cloneGolden(ctx, mac); err != nil {
 		return sessionID{}, err
 	}
 	_, span := sys.StartSpan(ctx, "session.id")
-	id, err := newSessionID(s.d.c)
+	var id sessionID
+	var err error
+	if s.d.plat.linux {
+		id.token, err = newSessionToken()
+	} else {
+		id, err = newSessionID(s.d.c)
+	}
 	span.End(err)
 	return id, err
 }
@@ -582,7 +616,7 @@ func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error)
 func (s *session) cloneGolden(ctx context.Context, mac string) error {
 	d := s.d
 	if s.clone == "" {
-		cl := newClones(s.p.vmDir)
+		cl := d.clones(s.p.vmDir)
 		if err := os.MkdirAll(cl.dir, 0o700); err != nil {
 			return err
 		}
@@ -700,7 +734,7 @@ func (s *session) stopEgressWatch() {
 // until then. A verify run's (registryOnly) hosts are its verify_allow, on the slot's verify listener alone (D-191). A
 // failure refuses the session.
 func (s *session) slotHosts(ctx context.Context) error {
-	lease := proxy.SlotLease{Slot: s.slot.n, Session: filepath.Base(s.clone), Slug: s.p.slug.String(), PID: s.d.pid, Verify: s.p.registryOnly}
+	lease := proxy.SlotLease{Slot: s.slot.proxySlot(), Session: filepath.Base(s.clone), Slug: s.p.slug.String(), PID: s.d.pid, Verify: s.p.registryOnly}
 	s.leased = len(s.p.hosts) > 0
 	return proxy.StartSlotHosts(ctx, s.d.c, lease, s.p.hosts, s.d.reconfigure)
 }
@@ -711,7 +745,7 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	if !s.leased {
 		return
 	}
-	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.n, s.d.reconfigure); err != nil {
+	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.proxySlot(), s.d.reconfigure); err != nil {
 		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
 	}
 }
@@ -719,7 +753,7 @@ func (s *session) endSlotHosts(ctx context.Context) {
 // proxyPort is the host port of the listener the session's tunnel reaches: its slot's VM listener for its profile
 // and class.
 func (s *session) proxyPort() int {
-	return s.p.ports.Of(proxy.VMListener(s.slot.n, s.p.net, s.p.class))
+	return s.p.ports.Of(proxy.VMListener(s.slot.proxySlot(), s.p.net, s.p.class))
 }
 
 // openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's slot, profile and class
@@ -745,7 +779,7 @@ func (s *session) openTunnel(ctx context.Context) error {
 // tunnelMode is what openTunnel's ssh forwards.
 func (s *session) tunnelMode() sshMode {
 	if s.p.registryOnly && len(s.p.hosts) > 0 {
-		return sshMode{forward: tunnelForward(s.p.ports.Of(proxy.VMVerifyListener(s.slot.n))), goproxy: goproxyForward(s.p.goproxy)}
+		return sshMode{forward: tunnelForward(s.p.ports.Of(proxy.VMVerifyListener(s.slot.proxySlot()))), goproxy: goproxyForward(s.p.goproxy)}
 	}
 	if s.p.registryOnly {
 		return sshMode{forward: goproxyForward(s.p.goproxy)}
@@ -784,7 +818,7 @@ func (s *session) closeTunnel() {
 // tunnel's span: the check's traffic went through the forward, or the tunnel's ssh has exited.
 func (s *session) selfCheck(ctx context.Context) error {
 	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
-	err := s.g.ssh(ctx, s.p.admin, selfCheckCommand(s.p.net, s.p.class), cmdIO{})
+	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.class), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}
@@ -862,7 +896,7 @@ func (s *session) fillGuest(ctx context.Context) error {
 	for _, f := range []struct {
 		span      sys.SpanName
 		file, dir string
-	}{{"tar.repo", w.path(repoTar), guestWork}, {"tar.home", w.path(homeTar), guestHome}} {
+	}{{"tar.repo", w.path(repoTar), s.lay().work}, {"tar.home", w.path(homeTar), s.lay().home}} {
 		if w.has(f.file) {
 			if err := sys.InSpan(ctx, f.span, func(ctx context.Context) error { return s.sendFile(ctx, f.file, extractCommand(f.dir)) }); err != nil {
 				return fmt.Errorf("copy %s into the guest: %w", filepath.Base(f.file), err)
@@ -873,7 +907,9 @@ func (s *session) fillGuest(ctx context.Context) error {
 		return err
 	}
 	if inc := w.pending(includeTar); w.has(inc) {
-		if err := sys.InSpan(ctx, "include", func(ctx context.Context) error { return s.sendFileAs(ctx, s.p.admin, inc, refreshExtract(guestRepo)) }); err != nil {
+		if err := sys.InSpan(ctx, "include", func(ctx context.Context) error {
+			return s.sendFileAs(ctx, s.p.admin, inc, s.lay().refreshExtract(s.lay().repo))
+		}); err != nil {
 			return fmt.Errorf("copy the --include paths into the guest: %w", err)
 		}
 	}
@@ -883,7 +919,7 @@ func (s *session) fillGuest(ctx context.Context) error {
 	// One ssh call, the agent's: the environment file is written, then the in-directory its staged files came through
 	// is deleted. Two calls cost an extra round trip, 0.2-0.4 s, with no change in who does either.
 	if err := sys.InSpan(ctx, "env", func(ctx context.Context) error {
-		return s.push.ssh(ctx, s.d.agent(), envAndCleanCommand, cmdIO{stdin: strings.NewReader(envFile(s.p.env))})
+		return s.push.ssh(ctx, s.d.agent(), s.lay().envAndCleanCommand(), cmdIO{stdin: strings.NewReader(envFile(s.p.env))})
 	}); err != nil {
 		return fmt.Errorf("copy the session's environment into the guest: %w", err)
 	}
@@ -926,11 +962,11 @@ func (s *session) refreshContext(ctx context.Context) error {
 		return err
 	}
 	if tar := w.pending(contextTar); w.has(tar) {
-		if err := s.sendFileAs(ctx, s.p.admin, tar, refreshReceive(guestIn+"/ctx.tar")); err != nil {
+		if err := s.sendFileAs(ctx, s.p.admin, tar, s.lay().refreshReceive(s.lay().in+"/ctx.tar")); err != nil {
 			return fmt.Errorf("copy the context paths into the guest: %w", err)
 		}
 	}
-	if err := s.push.ssh(ctx, s.p.admin, contextCommand(paths, prev), cmdIO{}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().contextCommand(paths, prev), cmdIO{}); err != nil {
 		return sys.Errorf("the context refresh failed in the guest: %v", err)
 	}
 	return driver.WritePathRecord(w.path(contextDone), paths)
@@ -961,13 +997,13 @@ func (s *session) applySyncs(ctx context.Context) error {
 		return err
 	}
 	for _, ps := range syncs {
-		if err := s.sendFile(ctx, ps.bundle, receiveCommand(guestIn+"/sync.bundle")); err != nil {
+		if err := s.sendFile(ctx, ps.bundle, receiveCommand(s.lay().in+"/sync.bundle")); err != nil {
 			return fmt.Errorf("copy %s into the guest: %w", filepath.Base(ps.bundle), err)
 		}
 		if err := s.sendLFS(ctx, ps.lfs); err != nil {
 			return err
 		}
-		if err := s.push.ssh(ctx, s.d.agent(), syncCommand(ps), cmdIO{}); err != nil {
+		if err := s.push.ssh(ctx, s.d.agent(), s.lay().syncCommand(ps), cmdIO{}); err != nil {
 			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
 		}
 		sys.Info("applied the queued sync %s", ps.refspec)
@@ -977,7 +1013,7 @@ func (s *session) applySyncs(ctx context.Context) error {
 
 // seeded reports whether the guest holds a finished clone.
 func (s *session) seeded(ctx context.Context) (bool, error) {
-	err := s.push.ssh(ctx, s.d.agent(), seededCommand, cmdIO{stdout: io.Discard})
+	err := s.push.ssh(ctx, s.d.agent(), s.lay().seededCommand(), cmdIO{stdout: io.Discard})
 	switch rc := statusOf(err); rc {
 	case 0:
 		return true, nil
@@ -997,7 +1033,7 @@ func (s *session) seed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.sendFile(ctx, w.pending(seedBundle), receiveCommand(guestIn+"/seed.bundle")); err != nil {
+	if err := s.sendFile(ctx, w.pending(seedBundle), receiveCommand(s.lay().in+"/seed.bundle")); err != nil {
 		return fmt.Errorf("copy the seed into the guest: %w", err)
 	}
 	lfs := ""
@@ -1007,18 +1043,18 @@ func (s *session) seed(ctx context.Context) error {
 	if err := s.sendLFS(ctx, lfs); err != nil {
 		return err
 	}
-	if err := s.push.ssh(ctx, s.d.agent(), seedCommand(info, lfs != ""), cmdIO{}); err != nil {
+	if err := s.push.ssh(ctx, s.d.agent(), s.lay().seedCommand(info, lfs != ""), cmdIO{}); err != nil {
 		return sys.Errorf("seeding failed in the guest: %v", err)
 	}
 	return nil
 }
 
-// sendLFS copies file, a queued tar of Git LFS objects (repo.StageLFS), to guestLFS; "" sends nothing.
+// sendLFS copies file, a queued tar of Git LFS objects (repo.StageLFS), to the layout's lfs; "" sends nothing.
 func (s *session) sendLFS(ctx context.Context, file string) error {
 	if file == "" {
 		return nil
 	}
-	if err := s.sendFile(ctx, file, receiveCommand(guestLFS)); err != nil {
+	if err := s.sendFile(ctx, file, receiveCommand(s.lay().lfs)); err != nil {
 		return fmt.Errorf("copy the Git LFS objects into the guest: %w", err)
 	}
 	return nil
@@ -1045,7 +1081,7 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 func (s *session) runTool(ctx context.Context) int {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), sshMode{tty: s.p.tty}, toolCommand(s.p.command)),
+	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), sshMode{tty: s.p.tty}, s.lay().toolCommand(s.p.command)),
 		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)
@@ -1164,7 +1200,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 		}
 	}
 	if s.pfUp {
-		s.d.pfc().end(ctx, s.slot.n)
+		s.d.pfc().end(ctx, s.slot.path(s.d.c.HostStateDir))
 	}
 	switch {
 	case s.clone == "":
@@ -1242,11 +1278,11 @@ func (s *session) export(ctx context.Context) error {
 		return err
 	}
 	for _, step := range []struct{ what, file, remote, stdin string }{
-		{"export", "", exportCommand(s.p.patterns), haves},
-		{"export bundle", exportBundle, catCommand, ""},
-		{"build output removal", "", cleanCommand(s.p.patterns), ""},
-		{"repo.tar", repoTar, repoTarCommand, ""},
-		{"home.tar", homeTar, homeTarCommand(s.p.homeExclude), ""},
+		{"export", "", s.lay().exportCommand(s.p.patterns), haves},
+		{"export bundle", exportBundle, s.lay().catCommand(), ""},
+		{"build output removal", "", s.lay().cleanCommand(s.p.patterns), ""},
+		{"repo.tar", repoTar, s.lay().repoTarCommand(), ""},
+		{"home.tar", homeTar, s.lay().homeTarCommand(s.p.homeExclude), ""},
 	} {
 		var err error
 		if step.file == "" {
@@ -1294,7 +1330,7 @@ func (s *session) warnBuildSize(ctx context.Context, g guest) {
 	}
 	ctx, span := sys.StartSpan(ctx, "buildsize.warn")
 	defer span.End(nil) // a failed measurement only warns
-	out, err := g.output(ctx, s.d.agent(), sizeCommand(s.p.build.Patterns()))
+	out, err := g.output(ctx, s.d.agent(), s.lay().sizeCommand(s.p.build.Patterns()))
 	if err == nil {
 		var size sys.Size
 		if size, err = driver.ParseKiB(out); err == nil {
@@ -1323,7 +1359,7 @@ func (e *exporter) over() error {
 // status runs the status probe with the host's haves on stdin and stores its output and exit status.
 func (e *exporter) status(ctx context.Context, haves string) error {
 	s := e.s
-	out, err := e.g.capture(ctx, s.d.agent(), statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
+	out, err := e.g.capture(ctx, s.d.agent(), s.lay().statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
 	if errors.Is(err, errGuestOutputCap) {
 		return sys.Errorf("status probe: its output is over %s; the guest's shell printed more than the probe's report; run emu import to recover the clone",
 			sys.Size(statusOutputLimit))

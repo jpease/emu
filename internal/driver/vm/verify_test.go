@@ -60,8 +60,8 @@ func (r *rig) checkCleanedUp() {
 	if exists(r.verifyClone()) {
 		r.t.Error("the verify clone was not deleted")
 	}
-	for n := range slotCount {
-		f, ok, err := tryLock(slotPath(r.c.HostStateDir, n))
+	for n := range macSlots.count {
+		f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, n))
 		if err != nil || !ok {
 			r.t.Errorf("slot %d still held after the verify run: %v", n, err)
 			continue
@@ -116,7 +116,7 @@ func TestVerifyRunsInAThrowawayClone(t *testing.T) {
 			}
 			remote := r.remotes[slices.IndexFunc(r.remotes, func(s string) bool { return strings.Contains(s, "emu-verify-started") })]
 			for _, want := range []string{"EMU_VERIFY=1", "npm_config_registry=" + goproxyURL + "/npm/", "HEX_MIRROR=" + goproxyURL + "/hex",
-				guestWork + "/repo", guestVerifySeed + "/objects", job.Ref, job.Commit} {
+				macLayout.work + "/repo", macLayout.verifySeed + "/objects", job.Ref, job.Commit} {
 				if !strings.Contains(remote, want) {
 					t.Errorf("the guest's command lacks %q:\n%s", want, remote)
 				}
@@ -208,7 +208,7 @@ func TestVerifyWithoutASlotIsNotRun(t *testing.T) {
 	r := newRig(t)
 	job := r.verifyJob()
 	for _, h := range []string{"one session", "two session"} {
-		s, err := takeSlot(r.c.HostStateDir, h)
+		s, err := macSlots.take(r.c.HostStateDir, h)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,15 +9,14 @@ import (
 	"github.com/jpease/emu/internal/driver"
 )
 
-// guestHooks is where a macOS VM session sees emu's git hooks (driver.CommitHooks, #251): root-owned and read-only
-// under /private/var, outside the agent's home and the clone, installed as the GitHub context is, and named by
+// The layout's hooks is where a VM session sees emu's git hooks (driver.CommitHooks, #251): root-owned and read-only
+// under the layout's varDir, outside the agent's home and the clone, installed as the GitHub context is, and named by
 // core.hooksPath in the session's git settings (driver.GitConfigEnv). The guest is a fresh clone of the golden at
 // every session, so a session without hooks has none there.
-const guestHooks = "/private/var/emu-hooks"
 
-// hooksInstall installs the tar on stdin at guestHooks as root, through the guest admin's sudo. ghContextScript's
-// a=rX keeps the execute bit the hooks carry in the tar and drops every write bit.
-var hooksInstall = remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", ghContextScript, "emu", guestHooks)
+// hooksInstall installs the tar on stdin at the layout's hooks as root, through the guest admin's sudo.
+// installScript's a=rX keeps the execute bit the hooks carry in the tar and drops every write bit.
+func (l layout) hooksInstall() string { return l.rootInstall(l.hooks) }
 
 // hooksTar is files as a tar, each with its own mode.
 func hooksTar(files []driver.HookFile) ([]byte, error) {
@@ -38,8 +37,8 @@ func hooksTar(files []driver.HookFile) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// hooksIn installs the session's commit hooks at guestHooks as root, in the session's fresh clone; nothing when the
-// repo's policy sets none.
+// hooksIn installs the session's commit hooks at the layout's hooks as root, in the session's fresh clone; nothing
+// when the repo's policy sets none.
 func (s *session) hooksIn(ctx context.Context) error {
 	if len(s.p.hooks) == 0 {
 		return nil
@@ -48,7 +47,7 @@ func (s *session) hooksIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.push.ssh(ctx, s.p.admin, hooksInstall, cmdIO{stdin: bytes.NewReader(b)}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().hooksInstall(), cmdIO{stdin: bytes.NewReader(b)}); err != nil {
 		return fmt.Errorf("copy the commit hooks into the guest: %w", err)
 	}
 	return nil

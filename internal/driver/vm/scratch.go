@@ -9,9 +9,10 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// scratchPattern matches images.scratchOf's output: provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle (a
-// verify run's clone, verify.go) or linux-PID.bundle (a Linux golden until its first boot is done, linux_golden.go).
-var scratchPattern = regexp.MustCompile(`^(?:provision|doctor|verify|linux)-([1-9][0-9]{0,8})\.bundle$`)
+// scratchPattern matches images.scratchOf's output: provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle and
+// linux-verify-PID.bundle (a verify run's clone, verify.go) or linux-PID.bundle (a Linux golden until its first boot
+// is done, linux_golden.go).
+var scratchPattern = regexp.MustCompile(`^(?:provision|doctor|verify|linux|linux-verify)-([1-9][0-9]{0,8})\.bundle$`)
 
 // scratches lists the scratch bundles in vm_dir by name. Only the process that made one deletes it, so one left by a
 // provision, doctor or verify run that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.

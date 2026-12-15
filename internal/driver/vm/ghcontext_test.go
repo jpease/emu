@@ -56,7 +56,7 @@ func tarFiles(t *testing.T, b []byte) (map[string]string, map[string]int64) {
 	}
 }
 
-// The staged context goes in as one tar on the guest admin's ssh, is installed by root at guestContext root-owned
+// The staged context goes in as one tar on the guest admin's ssh, is installed by root at macLayout.context root-owned
 // and read-only, and EMU_CONTEXT names it in the tool's environment; nothing else touches it.
 func TestGitHubContextInstalledReadOnlyOutsideTheWorkspace(t *testing.T) {
 	r := newRig(t)
@@ -80,43 +80,43 @@ func TestGitHubContextInstalledReadOnlyOutsideTheWorkspace(t *testing.T) {
 			t.Errorf("%s mode %o in the tar; want 0444", n, m)
 		}
 	}
-	cmd := r.remote(guestContext)
+	cmd := r.remote(macLayout.context)
 	for _, want := range []string{"/usr/bin/sudo", "-n", `/bin/rm -rf "$d" "$d.new"`, "/bin/mkdir -m 700", "/usr/bin/tar -xf - -C",
-		"/usr/sbin/chown -R root:wheel", "/bin/chmod -R a=rX", `/bin/mv "$d.new" "$d"`, guestContext} {
+		"/usr/sbin/chown -R root:wheel", "/bin/chmod -R a=rX", `/bin/mv "$d.new" "$d"`, macLayout.context} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("install command lacks %q:\n%s", want, cmd)
 		}
 	}
-	if out, err := exec.Command("/bin/bash", "-n", "-c", ghContextScript).CombinedOutput(); err != nil {
+	if out, err := exec.Command("/bin/bash", "-n", "-c", macLayout.installScript()).CombinedOutput(); err != nil {
 		t.Errorf("install script: %v\n%s", err, out)
 	}
-	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"EMU_CONTEXT=" + guestContext})) {
+	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"EMU_CONTEXT=" + macLayout.context})) {
 		t.Errorf("session environment lacks EMU_CONTEXT:\n%s", env)
 	}
 	n := 0
 	for _, c := range r.remotes {
-		if strings.Contains(c, guestContext) {
+		if strings.Contains(c, macLayout.context) {
 			n++
 		}
 	}
 	if n != 1 {
-		t.Errorf("%d guest commands name %s; want only the install (export, status and the tars never see it)", n, guestContext)
+		t.Errorf("%d guest commands name %s; want only the install (export, status and the tars never see it)", n, macLayout.context)
 	}
 }
 
-// guestContext lies outside everything the store keeps of a session: the agent's home (home.tar), the clone
+// macLayout.context lies outside everything the store keeps of a session: the agent's home (home.tar), the clone
 // (repo.tar) and emu's own files.
 func TestGitHubContextOutsideHomeAndRepoTars(t *testing.T) {
-	for _, dir := range []string{guestHome, guestWork, guestRepo, guestEmu} {
-		if guestContext == dir || strings.HasPrefix(guestContext, dir+"/") {
-			t.Errorf("%s lies in %s", guestContext, dir)
+	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {
+		if macLayout.context == dir || strings.HasPrefix(macLayout.context, dir+"/") {
+			t.Errorf("%s lies in %s", macLayout.context, dir)
 		}
 	}
-	if !strings.HasPrefix(guestContext, "/private/var/") {
-		t.Errorf("%s is not under /private/var, which the agent cannot write", guestContext)
+	if !strings.HasPrefix(macLayout.context, "/private/var/") {
+		t.Errorf("%s is not under /private/var, which the agent cannot write", macLayout.context)
 	}
-	for name, c := range map[string]string{"home.tar": builtinHomeTar, "repo.tar": repoTarCommand} {
-		if strings.Contains(c, guestContext) || strings.Contains(c, "/private/var") {
+	for name, c := range map[string]string{"home.tar": builtinHomeTar, "repo.tar": macLayout.repoTarCommand()} {
+		if strings.Contains(c, macLayout.context) || strings.Contains(c, "/private/var") {
 			t.Errorf("%s command names the context: %s", name, c)
 		}
 	}

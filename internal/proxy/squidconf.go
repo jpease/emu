@@ -58,6 +58,18 @@ func squidListenerLines() string {
 	return b.String()
 }
 
+// vmMacDevNames are the names of the macOS slots' dev listeners, the only ones that serve Swift's hosts: a Linux VM
+// session's dev profile reaches what a container session's does (D-400).
+func vmMacDevNames() string {
+	var names []string
+	for s := range MacVMSlots {
+		for _, c := range classes {
+			names = append(names, VMListener(s, NetDev, c).Name)
+		}
+	}
+	return strings.Join(names, " ")
+}
+
 // vmNames are the names of the VM listeners of every slot, every profile in ps and every class for which keep holds.
 func vmNames(ps []NetProfile, keep func(Class) bool) string {
 	var names []string
@@ -95,6 +107,7 @@ func squidSourceLines(ps Pools, extraLLM, mcp bool) string {
 		"acl on_" + ListenerMCP.Name + " myportname " + ListenerMCP.Name,
 		"acl on_vm_llm myportname " + vmNames([]NetProfile{NetLLM}, all),
 		"acl on_vm_dev myportname " + vmNames([]NetProfile{NetDev}, all),
+		"acl on_vm_swift myportname " + vmMacDevNames(),
 		"acl net_pools src " + ps.LLM.String() + " " + ps.Dev.String(),
 		"acl net_llm src " + sessionSlices(ps, []NetProfile{NetLLM}, all),
 		"acl net_dev src " + sessionSlices(ps, []NetProfile{NetDev}, all),
@@ -200,10 +213,10 @@ func squidEgressLines(extraLLM, mcp bool) string {
 			l = append(l, allowLine(src, "extra_llm_hosts"))
 		}
 	}
-	l = append(l, "# dev: registries and GitHub (with allow_dev); the VM route's dev listeners add Swift's hosts.",
+	l = append(l, "# dev: registries and GitHub (with allow_dev); the macOS VM route's dev listeners add Swift's hosts.",
 		allowLine("net_dev", "dev_hosts"),
 		allowLine("on_vm_dev", "dev_hosts"),
-		allowLine("on_vm_dev", "swift_hosts"))
+		allowLine("on_vm_swift", "swift_hosts"))
 	if mcp {
 		l = append(l, "# mcp: the hosts of the policy's [mcp_server] urls, for the MCP gateways only.",
 			allowLine("on_mcp", "mcp_hosts"))

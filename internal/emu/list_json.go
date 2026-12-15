@@ -78,7 +78,21 @@ type SessionDoc struct {
 	Name      string `json:"name"`
 }
 
-// liveSessions asks d, the macOS backend, what still runs on each of its workspaces in ws (Driver.Live: for the VM
+// vmSessions is liveSessions for each VM backend of reg.
+func vmSessions(ctx context.Context, reg driver.Registry, ws []workspace.Info) ([]SessionDoc, []string) {
+	out := []SessionDoc{}
+	var notes []string
+	for _, d := range reg.All() {
+		if d == nil || !d.Kind().VM() {
+			continue
+		}
+		s, n := liveSessions(ctx, d, ws)
+		out, notes = append(out, s...), append(notes, n...)
+	}
+	return out, notes
+}
+
+// liveSessions asks d, a VM backend, what still runs on each of its workspaces in ws (Driver.Live: for the VM
 // driver, the clones whose emu-vm holds the bundle lock). A workspace it cannot answer for becomes a note.
 func liveSessions(ctx context.Context, d driver.Driver, ws []workspace.Info) ([]SessionDoc, []string) {
 	out := []SessionDoc{}
@@ -180,7 +194,7 @@ func listJSON(c *config.Config, inv workspace.Inventory) error {
 	if docker.NeedDocker(context.Background()) == nil {
 		containers = runningContainers()
 	}
-	sessions, notes := liveSessions(context.Background(), Drivers(c).MacOS, inv.WS)
+	sessions, notes := vmSessions(context.Background(), Drivers(c), inv.WS)
 	inv.Notes = append(inv.Notes, notes...)
 	branches, bnotes := workspaceBranches(c, inv.WS)
 	inv.Notes = append(inv.Notes, bnotes...)

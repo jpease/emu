@@ -18,12 +18,12 @@ func TestLiveSessionsCountsHeldClonesOfEveryWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	vmDir, conf := filepath.Join(dir, "vm"), filepath.Join(dir, "config")
 	writeFile(t, filepath.Join(conf, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", vmDir))
-	d := &Driver{c: &config.Config{ConfigDir: conf, StateDir: filepath.Join(dir, "state")}}
+	d := &Driver{plat: &macOS, c: &config.Config{ConfigDir: conf, StateDir: filepath.Join(dir, "state")}}
 
 	if n, err := d.LiveSessions(context.Background()); n != 0 || err != nil {
 		t.Fatalf("no sessions directory: %d, %v; want 0", n, err)
 	}
-	clones := newClones(vmDir)
+	clones := macOS.clones(vmDir)
 	hold := func(slug repo.Slug, pid int) {
 		t.Helper()
 		b := clones.path(slug, pid)
@@ -63,7 +63,7 @@ func TestLiveSessionsCountsHeldScratchBundles(t *testing.T) {
 	dir := t.TempDir()
 	vmDir, conf := filepath.Join(dir, "vm"), filepath.Join(dir, "config")
 	writeFile(t, filepath.Join(conf, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", vmDir))
-	d := &Driver{c: &config.Config{ConfigDir: conf, StateDir: filepath.Join(dir, "state")}}
+	d := &Driver{plat: &macOS, c: &config.Config{ConfigDir: conf, StateDir: filepath.Join(dir, "state")}}
 	m := images{dir: vmDir}
 	for _, what := range []string{"provision", "verify", "doctor"} {
 		if err := os.MkdirAll(m.scratchOf(what, 7), 0o700); err != nil {
