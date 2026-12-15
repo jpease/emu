@@ -110,6 +110,20 @@ func TestLandedByClosingReference(t *testing.T) {
 			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
 			commitMsg(t, r, map[string]string{"a.txt": "a3\n"}, "fix: a")
 		}, want: true},
+		{name: "squash with one file undone later", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			commitMsg(t, r, map[string]string{"c.txt": "c\n"}, "chore: unrelated")
+			commitMsg(t, r, map[string]string{"a.txt": "a\n", "c.txt": "c2\n"}, "drop a")
+		}},
+		{name: "squash with its DECISIONS.md hunk undone later", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			commitMsg(t, r, map[string]string{"DECISIONS.md": lines(map[int]string{2: "host entry"})}, "docs: drop the forget entry")
+		}},
+		{name: "squash with a later edit to another line of its file", land: func(t *testing.T, r string) {
+			commitMsg(t, r, resolved, "feat: forget (#120)\n\nCloses #98")
+			commitMsg(t, r, map[string]string{"DECISIONS.md": lines(map[int]string{2: "host entry", 5: "later entry", 8: "task entry, resolved"})},
+				"docs: a later entry")
+		}, want: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

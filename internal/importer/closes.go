@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"regexp"
 	"slices"
 	"strings"
@@ -94,8 +95,9 @@ func nameForm(name string, host []string) string {
 // closedIn reports whether tip holds the work of sha as one commit of its own (one tip reaches and sha does not) whose
 // message has a closing line (closingLine) for an issue one of sha's own commits closes by such a line, or whose
 // subject is a merge of the branch (namesBranch; name "" for none), which changes every path sha changes since their
-// merge base, whatever else it changes, and which no later commit of tip reverts (undoneLater) (D-440). False when git
-// cannot tell, sha changes nothing, or neither a closed issue nor a name is there to look for.
+// merge base, whatever else it changes, and which no later commit of tip reverts, wholly or for one of those paths
+// (undoneLater) (D-440). False when git cannot tell, sha changes nothing, or neither a closed issue nor a name is there
+// to look for.
 func closedIn(repo, name, sha, tip string) bool {
 	own, err := gitOutput(repo, nil, []string{"log", "--format=%B", sha, "^" + tip}, "log")
 	if err != nil {
@@ -122,7 +124,7 @@ func closedIn(repo, name, sha, tip string) bool {
 		if !saysLanded(msg, name, issues) {
 			continue
 		}
-		if touched, err := changedPaths(repo, commit+"^1", commit); err == nil && touchesAll(touched, paths) && !undoneLater(repo, commit, tip, touched) {
+		if touched, err := changedPaths(repo, commit+"^1", commit); err == nil && touchesAll(touched, paths) && !undoneLater(repo, commit, tip, paths) {
 			return true
 		}
 	}
@@ -152,11 +154,12 @@ func mentioning(repo, name string, issues []string, tip, sha string) ([]byte, er
 // revertLine is the line git revert writes into a revert's message, with the reverted commit's id.
 var revertLine = regexp.MustCompile(`(?m)^This reverts commit ([0-9a-f]{7,64})\b`)
 
-// undoneLater reports whether a commit tip reaches and commit does not undoes commit: its message says "This reverts
-// commit <commit>" (an abbreviated id too), as git revert writes, or its change, limited to touched (the paths commit
-// changes), has the patch id of commit's change reversed. True when git cannot tell, so that an unknown answer never
+// undoneLater reports whether a commit tip reaches and commit does not undoes commit, wholly or in part: its message
+// says "This reverts commit <commit>" (an abbreviated id too), as git revert writes, or its change to one of paths (the
+// paths the task's branch changes) has the patch id of commit's change to that path reversed (filePatches). A whole
+// revert reverses each path's change, so it is one of those. True when git cannot tell, so that an unknown answer never
 // lands a branch. A revert that was itself reverted still counts: the branch reads as not landed, the safe side.
-func undoneLater(repo, commit, tip string, touched []string) bool {
+func undoneLater(repo, commit, tip string, paths []string) bool {
 	log, err := gitOutput(repo, nil, []string{"log", "--format=%B", tip, "^" + commit}, "log")
 	if err != nil {
 		return true
@@ -166,19 +169,48 @@ func undoneLater(repo, commit, tip string, touched []string) bool {
 			return true
 		}
 	}
-	if len(touched) > maxPatchPaths {
-		touched = nil
+	// Past maxPatchPaths, every path of commit and of the later commits: a superset of paths, the safe side.
+	if len(paths) > maxPatchPaths {
+		paths = nil
 	}
-	back, err := gitOutput(repo, nil, pathArgs(append(append([]string{"diff"}, patchDiffArgs...), commit, commit+"^1"), touched), "diff")
+	back, err := gitOutput(repo, nil, pathArgs(append(append([]string{"diff"}, patchDiffArgs...), commit, commit+"^1"), paths), "diff")
 	if err != nil {
 		return true
 	}
-	undo, err := patchIDsOfDiff(repo, back)
+	undo, err := patchIDsOfDiff(repo, filePatches(back, commit))
 	if err != nil || len(undo) == 0 {
 		return err != nil
 	}
-	later, err := patchIDs(repo, touched, tip, "^"+commit)
-	return err != nil || slices.Contains(later, undo[0])
+	args := append(append([]string{"log", "--no-merges", "--format=commit %H"}, patchDiffArgs...), tip, "^"+commit)
+	later, err := gitOutput(repo, nil, pathArgs(args, paths), "log")
+	if err != nil {
+		return true
+	}
+	ids, err := patchIDsOfDiff(repo, filePatches(later, commit))
+	return err != nil || slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(undo, id) })
+}
+
+// filePatches is diff (git diff, or git log -p with --format="commit %H") with each file's section made a patch of
+// its own for git patch-id, which hashes a section's file names with its lines: each section follows a "commit <id>"
+// line, the last one diff has before it or, before any, one of commit. Lines outside a section are left out.
+func filePatches(diff []byte, commit string) []byte {
+	var out bytes.Buffer
+	head := []byte("commit " + commit + "\n")
+	in := false
+	for line := range bytes.Lines(diff) {
+		switch {
+		case bytes.HasPrefix(line, []byte("commit ")):
+			head, in = line, false
+			continue
+		case bytes.HasPrefix(line, []byte("diff --git ")):
+			out.Write(head)
+			in = true
+		}
+		if in {
+			out.Write(line)
+		}
+	}
+	return out.Bytes()
 }
 
 // changedPaths is the paths the diff from a to b changes, renames off.

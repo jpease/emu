@@ -4669,8 +4669,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   repo's `.git` (emu keeps its own state under `$EMU_STATE`); dropping the content check (a squash or cherry-pick would then
   show as not landed, #270).
 - **Amended (#98):** a fourth rule, the closing reference (D-440); an answer is keyed by the branch's name for that
-  rule too, and the version is 5 (4 was that rule before its keyword was anchored, its name form narrowed to merge
-  subjects and reverts checked).
+  rule too, and the version is 6 (4 was that rule before its keyword was anchored, its name form narrowed to merge
+  subjects and reverts checked, 5 before a later commit undoing one of the branch's files counted as a revert).
 
 ### `emu reap` acts only on its own instance's objects, by an `emu.instance` label (#292) {#D-159}
 
@@ -7498,19 +7498,26 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **The files.** The paths the branch changes since the merge base, renames off; the commit must change each of
     them, whatever else it changes.
   - **Not reverted.** A later commit of the checked-out branch whose message has `This reverts commit <id>` for the
-    matching commit (an abbreviated id too), or whose change to that commit's paths has the patch id of its change
-    reversed, takes it back: it does not count. A revert reverted again still counts as reverted, and a revert git
-    cannot check counts too; both leave the branch not landed, the safe side for `emu task forget --landed`.
+    matching commit (an abbreviated id too), or whose change to one of the paths the branch changes has the patch id
+    of the matching commit's change to that path reversed, takes it back, wholly or in part: it does not count. Each
+    path's change is a patch of its own for `git patch-id` (`importer.filePatches`), so a later `drop a` commit that
+    restores only `a.txt` is a revert, and a whole revert, which reverses every path's change, is one too. A revert
+    reverted again still counts as reverted, and a revert git cannot check counts too; both leave the branch not
+    landed, the safe side for `emu task forget --landed`.
   - **Cache.** The landed cache keys an answer by the branch tip, the checked tip and the name the rule matched by;
-    its version goes to 5 (4 had the unanchored keyword, the name anywhere and no revert check).
+    its version goes to 6 (4 had the unanchored keyword, the name anywhere and no revert check, 5 the revert check of
+    the whole change only).
   - **What the rule trusts, and what it does not.** The landed state decides what `emu task forget --landed` deletes
     (D-441), so a false `landed` loses the refs of work that did not land. The rule trusts the issue numbers in the
     branch's own commits, which the session wrote, and the host's commit messages. It checks that the host commit
     says so on a line of its own (the anchored keyword), that it changes every path the branch changes, and that no
-    later commit reverts it. It does not check the hunks: a session that writes another task's issue number into its
-    trailer, or a host commit that closes the same issue and touches the same files with a different change, makes
-    the branch read as landed though its own change is not there. `emu task status NAME` shows each branch's state
-    before a forget; a named forget of a task whose branch reads as landed has the same risk.
+    later commit reverts it, whole or for any one of those paths. It does not check the hunks: a session that writes
+    another task's issue number into its trailer, or a host commit that closes the same issue and touches the same
+    files with a different change, makes the branch read as landed though its own change is not there. Nor does it
+    see an undo that is not the exact reverse of one path's change: a later commit that takes back one hunk of a
+    path's several, or takes back a path's change and edits that path further in the same commit, or a merge whose
+    own change takes it back (merges have no patch id), leaves the branch landed. `emu task status NAME` shows each
+    branch's state before a forget; a named forget of a task whose branch reads as landed has the same risk.
 - **Reason:** dogfooding #38 after #71, about 20 finished tasks read as conflicting with `main` though all were
   squash-merged: the orchestrator rebased each branch on the host and resolved `DECISIONS.md` (topic lines, entry
   order) or small conflicts there, so the landed squash differed from the branch by those hunks and no patch id
