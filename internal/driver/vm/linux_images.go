@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ import (
 	dockercli "github.com/jpease/emu/internal/docker"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -127,8 +130,9 @@ func checkGoldenImages(golden string) error {
 
 // sessionImage is the guest image ID a session of golden runs for the policy's image extension ext ("" for the base),
 // after checkGoldenImages passed. An extension the golden lacks is refused; so is one whose copy is not the image the
-// host holds now (hostID, "" when the host has none or cannot say): the owner rebuilt it since the golden was made.
-// note is the container route's notice for an extension built from an earlier definition (defNow, "" when unknown).
+// host holds now (hostID: the owner rebuilt it since the golden was made), and one the host cannot report at all
+// (hostID "": not built here, or Docker does not answer), whose copy nothing can check. note is the container route's
+// notice for an extension built from an earlier definition (defNow, "" when unknown).
 func sessionImage(gi goldenImages, ext imageext.Name, hostID, defNow string) (id, note string, err error) {
 	if ext == "" {
 		return gi.Base.Guest, "", nil
@@ -137,7 +141,11 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, defNow string) (id
 		if im.Ext != string(ext) {
 			continue
 		}
-		if hostID != "" && hostID != im.Host {
+		switch {
+		case hostID == "":
+			return "", "", sys.Refuse(fmt.Sprintf("this host's Docker does not report %s (not built here, or Docker is not running), so the Linux golden's copy of it cannot be checked", ext.Tag()),
+				"emu build "+string(ext)+", then emu vm golden linux")
+		case hostID != im.Host:
 			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s is not the image this host holds now (rebuilt since the golden was made)", ext.Tag()),
 				"emu vm golden linux")
 		}
@@ -226,8 +234,9 @@ const linuxLoadBoot = 45 * time.Minute
 
 // loadImages is the golden's second boot (D-410): in a Linux slot of its own (its MAC for the boot, under the memory
 // cap), it waits for the guest's filter and the admin's ssh with the scratch golden's host key pinned (known), starts
-// the guest's Docker, streams `docker save` of gi's images from the host into `docker load` over that login, records
-// the guest's image IDs into gi, trims the file system, stops Docker and shuts the guest down cleanly. The bundle gets
+// the guest's Docker, streams `docker save` of gi's images, by the host image IDs gi records, from the host into
+// `docker load` over that login (loadInto), records the guest's image IDs into gi after checking each loaded image's
+// labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly. The bundle gets
 // the golden's MAC back. No vm-pf rules and no neighbour check: the guest reaches nothing (its own filter drops
 // everything but the host's ssh), and the host key, made for this golden, is no other VM's until it is published.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
@@ -274,7 +283,7 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 		return fmt.Errorf("start Docker in the golden: %w", err)
 	}
 	sys.Info("loading %s into the Linux golden's Docker", strings.Join(gi.refs(), ", "))
-	if err := loadInto(ctx, gu, admin, gi.refs()); err != nil {
+	if err := loadInto(ctx, gu, admin, gi); err != nil {
 		return err
 	}
 	if err := recordGuestIDs(ctx, gu, admin, gi); err != nil {
@@ -301,8 +310,43 @@ func dockerStartCommand() string {
 	return remoteCommand("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "start", "docker.service")
 }
 
-// loadInto streams `docker save` of refs from the host's Docker into the guest's `docker load` over l's login.
-func loadInto(ctx context.Context, gu guest, l login, refs []string) error {
+// loadTag is the host's temporary tag of the image at index i of a load by this process: made from the image ID gi
+// records, so the save writes that image whatever its own tag names by then (an emu build during the load moves the
+// tag, never this one), and the guest renames it to the image's tag.
+func loadTag(i int) string {
+	return instance.Image("emu-golden-load") + ":" + strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(i)
+}
+
+// loadInto streams `docker save` of gi's images, by the host image IDs it records, from the host's Docker into the
+// guest's `docker load` over l's login, then gives each loaded image its tag in the guest. The host's temporary tags
+// (loadTag) are removed again however the load ends.
+func loadInto(ctx context.Context, gu guest, l login, gi *goldenImages) error {
+	var tags, pairs []string
+	defer func() {
+		if len(tags) > 0 {
+			_ = dockercli.DockerQuiet(context.WithoutCancel(ctx), append([]string{"image", "rm"}, tags...)...)
+		}
+	}()
+	for i, im := range gi.all() {
+		t := loadTag(i)
+		if err := dockercli.DockerQuiet(ctx, "tag", im.Host, t); err != nil {
+			return fmt.Errorf("the host holds no image %s for %s any more (run emu vm golden linux again): %w", im.Host, im.Ref, err)
+		}
+		tags, pairs = append(tags, t), append(pairs, t, im.Ref)
+	}
+	if err := streamSave(ctx, gu, l, tags); err != nil {
+		return err
+	}
+	retag := remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/bin/bash", "-c",
+		`set -e; while [ $# -gt 1 ]; do /usr/bin/docker tag "$1" "$2"; /usr/bin/docker image rm "$1" >/dev/null; shift 2; done`, "emu"}, pairs...)...)
+	if err := gu.ssh(ctx, l, retag, cmdIO{}); err != nil {
+		return fmt.Errorf("tag the loaded images in the golden: %w", err)
+	}
+	return nil
+}
+
+// streamSave streams `docker save` of refs from the host's Docker into the guest's `docker load` over l's login.
+func streamSave(ctx context.Context, gu guest, l login, refs []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	save := dockercli.DockerContext(ctx, append([]string{"save", "--platform", "linux/arm64"}, refs...)...)
@@ -328,22 +372,49 @@ func loadInto(ctx context.Context, gu guest, l login, refs []string) error {
 	return nil
 }
 
-// recordGuestIDs reads the ID of each of gi's images in the guest's Docker into gi.
+// recordGuestIDs reads the ID of each of gi's images in the guest's Docker into gi, after checking that the image
+// loaded under its tag carries the labels gi records for it (matches).
 func recordGuestIDs(ctx context.Context, gu guest, l login, gi *goldenImages) error {
 	all := gi.all()
-	out, err := gu.output(ctx, l, remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}"}, gi.refs()...)...))
+	out, err := gu.output(ctx, l, remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker", "image", "inspect",
+		"--format", "{{.Id}} {{json .Config.Labels}}"}, gi.refs()...)...))
 	if err != nil {
 		return fmt.Errorf("inspect the loaded images in the golden: %w", err)
 	}
-	ids := strings.Fields(out)
-	if len(ids) != len(all) {
-		return fmt.Errorf("the golden's Docker reports %d image IDs for %d images", len(ids), len(all))
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != len(all) {
+		return fmt.Errorf("the golden's Docker reports %d images for %d", len(lines), len(all))
 	}
 	for i, im := range all {
-		if !imageIDShape.MatchString(ids[i]) {
-			return fmt.Errorf("the golden's Docker reports image ID %.80q for %s", ids[i], im.Ref)
+		id, rest, _ := strings.Cut(lines[i], " ")
+		if !imageIDShape.MatchString(id) {
+			return fmt.Errorf("the golden's Docker reports image ID %.80q for %s", id, im.Ref)
 		}
-		im.Guest = ids[i]
+		var labels map[string]string
+		if err := json.Unmarshal([]byte(rest), &labels); err != nil {
+			return fmt.Errorf("the labels of %s in the golden: %w", im.Ref, err)
+		}
+		if err := im.matches(labels); err != nil {
+			return err
+		}
+		im.Guest = id
+	}
+	return nil
+}
+
+// matches fails unless labels, those of the image loaded into the guest for im, are the ones im records: the base's
+// emu.assets, an extension's emu.image, emu.def and emu.base. Anything else means the golden would hold another
+// image than its record and its name say.
+func (im *goldenImage) matches(labels map[string]string) error {
+	want := map[string]string{dockerdriver.LabelAssets: im.Assets}
+	if im.Ext != "" {
+		want = map[string]string{imageext.LabelImage: im.Ext, imageext.LabelDef: im.Def, imageext.LabelBase: im.BaseID}
+	}
+	for _, k := range slices.Sorted(maps.Keys(want)) {
+		if labels[k] != want[k] {
+			return sys.Errorf("the golden's Docker holds %s with %s=%q, not the %q its record names; nothing was published (run emu vm golden linux again)",
+				im.Ref, k, labels[k], want[k])
+		}
 	}
 	return nil
 }

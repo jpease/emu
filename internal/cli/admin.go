@@ -308,10 +308,11 @@ key, Xcode and runtime exists. Takes a VM slot.
 
 List the golden images in vm_dir, oldest first: name, publication time (UTC), the digest of what provisioning put in
 them, and state; then the trial goldens (emu vm golden provision --trial). The newest golden is the one every session
-clones; an older one is deleted by the next provision. Then the scratch bundles of a provision, doctor, verify or
-Linux golden run (provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle, linux-PID.bundle): one whose process is
-gone and whose lock is free is marked stray, and the next emu reap, emu vm golden provision or emu vm doctor deletes
-it. Boots nothing. The Linux goldens (emu vm golden linux) are not listed.
+clones; an older one is deleted by the next provision. Then the Linux goldens (emu vm golden linux; MACOS column
+linux, DIGEST that of their disk archive and session images), the newest marked as the one Linux VM sessions clone.
+Then the scratch bundles of a provision, doctor, verify or Linux golden run (provision-PID.bundle, doctor-PID.bundle,
+verify-PID.bundle, linux-PID.bundle): one whose process is gone and whose lock is free is marked stray, and the next
+emu reap, emu vm golden provision or emu vm doctor deletes it. Boots nothing.
 `
 	vmGoldenLinuxUsage = `usage: emu vm golden linux [--file ARCHIVE] [--disk-gb N]
 

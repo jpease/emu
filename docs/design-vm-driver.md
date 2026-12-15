@@ -1618,10 +1618,12 @@ scratch bundle again:
 2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline and a console file in the work directory;
 3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit; the neighbour check is
    answered by the slot's MAC, since the host key is this golden's alone until it is published;
-4. `sudo systemctl start docker.service`, then `docker save --platform linux/arm64 REF...` on the host piped into
-   `sudo docker load -q` over the admin's ssh;
-5. `sudo docker image inspect --format {{.Id}} REF...` for the guest's IDs (a single-platform save makes a manifest
-   of its own, so they are not the host's);
+4. `sudo systemctl start docker.service`; on the host, a temporary tag `emu-golden-load:PID-N` from each image ID the
+   record holds, then `docker save --platform linux/arm64` of those tags piped into `sudo docker load -q` over the
+   admin's ssh; in the guest each temporary tag becomes the image's tag (`loadInto`), and the host's go again;
+5. `sudo docker image inspect` of each tag for the guest's ID and labels (`recordGuestIDs`): the labels must be the
+   record's (`emu.assets`; `emu.image`, `emu.def`, `emu.base`) or the run fails; the IDs are recorded (a
+   single-platform save makes a manifest of its own, so they are not the host's);
 6. Docker stopped, `fstrim /`, a clean shutdown, and the golden's MAC put back.
 
 `<golden>.images` records, per image, the tag, the host's ID, the guest's ID, and the base's `emu.assets` or an
@@ -1633,16 +1635,18 @@ The session of 11.2 with these changes:
 
 - The plan (`planImage`) reads the golden's record: `checkGoldenImages` refuses a base built from other sources than
   `ImageAssets` (also in the driver's doctor), and `sessionImage` picks the base or the repo's extension, refusing one
-  the golden lacks or whose host image changed since.
+  the golden lacks, one the host's Docker cannot report, or one whose host image changed since.
 - `rootInstalls` starts with `docker.start`: the admin starts Docker and checks the guest holds the image ID, in the
   lane beside the agent's HOME and clone.
 - `runTool` runs `containerToolCommand` over the admin's ssh: `containerScript` (as root through `sudo -n bash`)
   runs `docker run --name emu-session` with `containerOptions` (`--rm --init --pull never --network host`,
   `dockerdriver.HardenArgs`, the pids and file limits, `--shm-size`, `-v /home:/home`, `-v /run/emu:/run/emu:ro`, the
-  proxy, locale and build variables), the root installs that exist mounted read-only, and the login's `TERM`. It
-  removes the container when it ends, on SIGHUP (the tool's ssh ended) and on SIGTERM. In the container, after the
-  image's entrypoint, `containerToolScript` changes to the repo, sources and deletes the session's environment file
-  and execs the tool.
+  proxy, locale and build variables), the root installs that exist mounted read-only, and the login's `TERM`, after
+  removing a container left under that name. Docker runs in the background with the script's stdin and the script
+  waits for it, so SIGHUP (a terminal's hangup) and SIGTERM remove the container at once; without a terminal a
+  watchdog removes it once the ssh session's process (the first ancestor named `sshd*`) is gone. In the container,
+  after the image's entrypoint, `containerToolScript` changes to the repo, sources and deletes the session's
+  environment file and execs the tool.
 - The export, the store and the workspace scripts are unchanged; `kill -KILL -1` as the agent at the end also ends the
   container's processes, which run as uid 1000.
 

@@ -7237,6 +7237,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     admin's ssh with the scratch golden's own host key pinned, starts Docker, streams `docker save --platform
     linux/arm64` of those images from the host into `sudo docker load` over that login, reads the guest's image IDs,
     stops Docker, trims the file system and shuts the guest down. The bundle gets the golden's MAC back.
+  - Each image's ID and labels are read once, from one inspect, when the record is made. The save takes the images by
+    those IDs (a temporary host tag made from each ID, `emu-golden-load:PID-N`, removed afterwards; the guest renames
+    it to the image's tag), so an `emu build` during the run cannot change what is loaded. After the load the guest's
+    copy of each image must carry the labels the record names (the base's `emu.assets`; an extension's `emu.image`,
+    `emu.def` and `emu.base`), or the run fails and nothing is published.
   - This boot runs without vm-pf and without the neighbour check: the guest's own filter (D-392) lets nothing out but
     the host's ssh, and the host key was made for this golden, so no other VM presents it before the golden is
     published.
@@ -7285,7 +7290,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     when the session has GitHub context. The image's entrypoint runs; then the container reads the session's
     environment file (policy env, emu's variables, the keys not held), deletes it and starts the tool in
     `/home/agent/work/repo`; a missing workspace still exits 125 and a missing tool 127.
-  - The script removes the container when it ends, when ssh hangs up (emu ended the tool's ssh) or on SIGTERM. The
+  - The script first removes a container an earlier run left under the name. It removes its container when it ends,
+    on SIGHUP (a terminal's hangup when emu ends the tool's ssh) or SIGTERM, which interrupt its wait at once (docker
+    runs in the background with the script's stdin), and, without a terminal, when the ssh session's own process (its
+    first ancestor named `sshd*`) is gone: nothing signals the script then, so a watchdog checks every second. The
     session's end still kills every process of the agent's (`kill -KILL -1` as the agent), the container's included.
   - The container has no memory or CPU limit of its own: the VM's size is the session's.
 - **Reason:** the guest's network namespace carries the tunnel's ends (the proxy, the key forwarder, the MCP gateway,
@@ -7310,9 +7318,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     with no record (one made before this change), with `emu vm golden linux` (after `emu build refresh` when the
     host's image is out of date too).
   - Extensions: a repo whose policy sets `image = "NAME"` runs the golden's copy of `emu-NAME:latest`. A golden without
-    one is refused with `emu build NAME, then emu vm golden linux`; so is a golden whose copy is not the image the host
-    holds now (rebuilt since). One built from an earlier definition runs with the container route's note. `emu run`'s
-    host-side check of the extension is skipped for this route.
+    one is refused with `emu build NAME, then emu vm golden linux`, and so is a session whose host's Docker cannot
+    report `emu-NAME:latest` (not built there, or Docker not answering): nothing can check the copy then. A golden
+    whose copy is not the image the host holds now (rebuilt since) is refused with `emu vm golden linux`. One built
+    from an earlier definition runs with the container route's note. `emu run`'s host-side check of the extension is
+    skipped for this route.
 - **Reason:** the asset digest, not an image ID, says which sources an image was built from: a pinned pull and a
   local build of the same sources pass the container route alike, and the guest's image ID differs from the host's
   (D-410).

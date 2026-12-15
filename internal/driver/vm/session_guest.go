@@ -287,8 +287,14 @@ const sessionContainer = "emu-session"
 
 // containerScript runs as root through the admin's sudo (the agent has no Docker): $1 the image, $2 -i or -it, then
 // docker run's options up to "--", the root-owned paths each mounted read-only when the guest has it up to "--", and
-// the container's command. The container is removed when the script ends, also when ssh hangs up (the tool's ssh was
-// ended) or it is told to stop, so nothing of the agent's runs on once its session has ended. TERM is the login's.
+// the container's command. A container an earlier run left under the name is removed first. The container is removed
+// when the script ends, so nothing of the agent's runs on once its session has ended:
+//   - on SIGHUP (a terminal's hangup when the tool's ssh ends) and SIGTERM, which interrupt the wait at once: docker
+//     runs in the background, its stdin kept (<&0, which a background job without job control would lose);
+//   - when the ssh session's own process (the first ancestor named sshd*) is gone: without a terminal nothing signals
+//     the script when ssh is lost, so a watchdog checks every second, its output away from the session's.
+//
+// TERM is the login's.
 const containerScript = `img=$1 io=$2
 shift 2
 opts=()
@@ -297,9 +303,22 @@ shift
 while [ $# -gt 0 ] && [ "$1" != -- ]; do if [ -e "$1" ]; then opts+=(-v "$1:$1:ro"); fi; shift; done
 shift
 end() { /usr/bin/docker rm -f ` + sessionContainer + ` >/dev/null 2>&1; }
+end
+p=$PPID
+while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+  c=$(ps -o comm= -p "$p" 2>/dev/null)
+  case "${c##*/}" in sshd*) break ;; esac
+  p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+done
 trap 'end; exit 129' HUP
 trap 'end; exit 143' TERM
-/usr/bin/docker run --name ` + sessionContainer + ` "${opts[@]}" -e "TERM=${TERM:-xterm-256color}" "$io" "$img" "$@"
+/usr/bin/docker run --name ` + sessionContainer + ` "${opts[@]}" -e "TERM=${TERM:-xterm-256color}" "$io" "$img" "$@" <&0 &
+run=$!
+if [ -n "$p" ] && [ "$p" -gt 1 ]; then
+  (while kill -0 "$p" 2>/dev/null && kill -0 "$run" 2>/dev/null; do sleep 1; done
+   if kill -0 "$run" 2>/dev/null; then end; fi) </dev/null >/dev/null 2>&1 &
+fi
+wait "$run"
 rc=$?
 end
 exit "$rc"`

@@ -4232,8 +4232,9 @@ How a session runs (docs/design-vm-driver.md section 11):
 - `docker`, `verify_docker` and `docker_mem` are refused on this route for now. `--shm` sizes the container's
   `/dev/shm` (default 1g, as on the container route).
 - A session refuses a golden whose session image was built from other image sources than this emu's (`image.pin`),
-  or that records none, and one that lacks the repo's image extension or holds another build of it than the host's,
-  each with `emu vm golden linux` (D-412): after `emu build refresh` or `emu build NAME`, make the golden again.
+  or that records none, and one that lacks the repo's image extension or holds another build of it than the host's
+  (or when the host's Docker cannot report that extension), each with `emu vm golden linux` (D-412): after `emu build
+  refresh` or `emu build NAME`, make the golden again.
 
 **Slots and the memory cap.** Linux VMs do not count against the two macOS VMs. They take one of four slots of their
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
