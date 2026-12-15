@@ -2824,7 +2824,10 @@ is on no session network, so `emu reload` then joins it to every live container 
 A running session's network is back once `emu reload` returns, and it then reaches the hosts of the new allowlist.
 
 `emu down` stops both containers and drops live sessions' network until `emu up` (or the next `emu run`) starts the
-proxy again, which joins it to the live sessions' networks the same way.
+proxy again, which joins it to the live sessions' networks the same way. It also stops the instance's proxy VM, which
+the Linux VM route uses instead of these containers ([Linux VM route](#linux-vm-route)); it stays down, running Linux VM
+sessions without egress, until the next `emu run`. `emu reload` stops it too, and running sessions boot it again at once
+with the new policy.
 
 Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
 verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
@@ -4312,8 +4315,8 @@ How a session runs (docs/design-vm-driver.md section 11):
   and 3 CPUs, as for containers, at least 1 GiB), its deadline and disk floor, and the guest's console in the clone's
   `console.log`. Then `vm-pf up`, the lease and ssh with the golden's pinned host key, the guest filter's unit
   (`emu-guest-filter.service`) active, the session identity over the admin's ssh (`guest.sh session-id`, whose fresh
-  host key every later connection pins), the tunnel to its slot's proxy listeners, the self-check, the workspace and
-  the tool as `agent` in `/home/agent/work/repo`.
+  host key every later connection pins), the tunnel to its slot's proxy listeners in the instance's proxy VM (below),
+  the self-check, the workspace and the tool as `agent` in `/home/agent/work/repo`.
 - The tool runs in a container of the golden's copy of the session image (D-411), so it has the container route's
   agent CLIs and toolset. While the workspace goes in, the admin starts the guest's Docker; then `sudo docker run`
   over the admin's ssh starts the container with the container route's hardening (no capabilities, read-only root,
@@ -4340,9 +4343,48 @@ How a session runs (docs/design-vm-driver.md section 11):
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
 session starts only while the memory of every running Linux VM, its own included, fits under the global
 `linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
-holders, or with `--wait` queued. A VM bigger than `linux_vm_mem` itself is refused at once, never queued. A Linux
+holders, or with `--wait` queued. A VM whose size and the proxy VM's 2 GB together exceed `linux_vm_mem` is refused at
+once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
+
+**The proxy VM.** The Linux VM route's sessions do not use the Docker stack's proxy: each emu instance has a proxy VM
+of its own (DECISIONS D-460 to D-467, docs/design-vm-driver.md section 13), one Linux VM that holds only emu's proxy
+services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same rules), the Go module
+proxy, and each session's key forwarder and MCP gateway.
+
+- **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
+  the newest Linux golden, kept between boots: its disk holds the Go module cache. Its first boot loads the proxy's
+  images from this host's Docker: Squid at `compose.yaml`'s pinned digest (pulled here when missing) and the Go module
+  proxy, key forwarder and MCP gateway images built from this emu's sources; each copy must have the host image's
+  layers. `<bundle>.json` records them. A new Linux golden or a changed image makes the bundle again (and empties the
+  Go module cache).
+- **How sessions reach it.** Through the host only. The proxy VM's relay, an ssh as its admin, forwards owner-only
+  sockets in `$EMU_TMP/proxyvm/` (`~/.cache/emu/proxyvm/`) to the listeners in the guest; a session's tunnel forwards
+  its guest ports to those sockets instead of the host ports the Docker stack publishes. A session's key forwarder and
+  MCP gateway run as containers in the proxy VM, their keys and tokens sent on the starting ssh's stdin, and its
+  tunnel reaches them through a socket of the session's own. Per-session hosts (`allow_llm`, `allow_dev` in a `[repo]`
+  table, `verify_allow`) are copied into the proxy VM and applied with `squid -k reconfigure`.
+- **What it reaches.** Nothing directly: host pf lets it out no more than any other guest, and its own nftables filter,
+  replaced at each boot, lets nothing out either. What Squid's rules allow goes to Squid's one parent, a forward the
+  relay's ssh carries to emu's supervisor on the host, which connects as you, with the host's network: only to port 443
+  of a host name, at its public IPv4 addresses (no private, shared, loopback, link-local, documentation or
+  benchmarking range). Only the Squid container reaches that forward. Its names are resolved by emu on the host, with
+  the host's resolver, over the same ssh.
+- **When it runs.** The first Linux VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
+  serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
+  to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops, or its Squid
+  stops answering the supervisor's probe every 10 s three times in a row, while sessions use it (a running session's
+  connections fail meanwhile and work again once it is back), and stopped once no session has used it for 10 minutes.
+  Its supervisor gives up after three failed boots in a row, or three crashes within 30 minutes; `emu vm proxy status`
+  and the sessions say why, and the next `emu run` tries again. It takes one of four
+  proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, not counted
+  for `machine_cap`. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
+  and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again.
+- **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
+  stop` shuts it down (a running session boots it again). `emu down` and `emu reload` stop it; `emu reap` clears what a
+  killed supervisor left. `emu doctor` and `emu vm doctor` show it while `linux_route = "vm"`.
+- **Not yet.** `emu denied` and `emu allowed` read the Docker stack's log, not the proxy VM's.
 
 **`emu vm doctor`** checks this route too, when `linux_route = "vm"` or vm_dir holds a Linux golden: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
@@ -4365,7 +4407,19 @@ do), which runs `vm-pf up` itself, and keep its shell open.
    session's end.
 3. `sudo /usr/local/libexec/emu-vm/vm-pf neighbours` lists the clone's lease address with its slot's MAC
    (`02:65:6d:75:02:01` for the first Linux slot).
-4. End the session; with no other emu VM running, its end runs `vm-pf down`, and `sudo
+4. The proxy VM, while the session runs: `emu vm proxy status` prints its address, PROXY. `sudo
+   /usr/local/libexec/emu-vm/vm-pf check` exits 0 and lists the same rules as in 1, none naming PROXY. In the session's
+   shell on dev, `curl -s -o /dev/null -w '%{http_connect}' https://github.com` prints 200, and `https://example.com`
+   and `https://1.1.1.1` 403.
+5. The host's rules hold the proxy VM without its own: ssh in as its admin (`ssh -F /dev/null -i
+   ~/.config/emu-it/vm/linux/admin_ed25519 -o HostKeyAlias=emu-vm-golden -o
+   UserKnownHostsFile=VM_DIR/linux-proxy/emu-it-proxy.bundle/known_hosts admin@PROXY`), run `sudo nft delete table inet
+   emu_guest`, then `timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'`, `timeout 5 bash -c
+   'exec 3<>/dev/tcp/1.1.1.1/80'`, `timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.64.1/53'` and `timeout 5 bash -c
+   'exec 3<>/dev/tcp/192.168.64.1/22'`: each must fail. `emu vm proxy stop` (the next boot loads its filter again; the
+   session's watch boots it again at once). `TestLinuxVMProxyVMEgress` does the 443 check when run without
+   `EMU_VM_IT_NO_ROOT`.
+6. End the session and `emu vm proxy stop`; with no other emu VM running, the stop runs `vm-pf down`, and `sudo
    /usr/local/libexec/emu-vm/vm-pf check` then exits 3 (nothing loaded).
 
 **Tests.** `go test -tags vm ./internal/driver/vm/ -run '^TestLinuxVM'` (and `just integration`, which builds with the
@@ -4374,9 +4428,15 @@ must set `vm_dir` and `linux_route = "vm"`, and its vm_dir must hold a Linux gol
 image (`emu-it.emu:latest`); otherwise they skip. They run a session round trip with import, the agent CLIs and the
 egress from the container, an image extension (when the golden holds one; `EMU_IT_EXT_CHECK` is a command proving
 it is that image), a verify run with `go test`, the refusal of a golden with a stale session image, crash cleanup at
-the start and during the tool, the memory cap with `--wait`, and a full slot pool. They load vm-pf with sudo;
-`EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the neighbour check, for a runner without the sudo
-grant.
+the start and during the tool, the memory cap with `--wait`, a full slot pool, and the proxy VM
+(`-run '^TestLinuxVMProxyVM'`): a session's egress only through it (direct egress fails, a fetch from an allowlisted
+host passes through Squid's parent, the host's forward, and a CONNECT to another host or to an IP address gets 403, all
+in the proxy VM's Squid log; inside the proxy VM, a direct connection to a public HTTPS port fails), a held key's
+forwarder in it, a
+recovery after its emu-vm is killed mid-session, and its stop once idle. Their proxy VM's supervisor runs in the test
+process. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the neighbour
+check, for a runner without the sudo grant. `EMU_IT_INSTANCE=NAME`, with `EMU_PORT_BASE` and the three
+`EMU_NET_POOL_*` set, runs them as the instance NAME instead of `it`.
 
 ## Updating pins
 

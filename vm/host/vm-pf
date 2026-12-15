@@ -1,5 +1,6 @@
 #!/bin/bash
-# vm-pf: loads and removes the host pf rules that confine emu's macOS VM guests (docs/design-vm-driver.md, section 5).
+# vm-pf: loads and removes the host pf rules that confine emu's VM guests (docs/design-vm-driver.md, section 5): macOS
+# and Linux session VMs, and the Linux VM route's proxy VM.
 # Root-owned at /usr/local/libexec/emu-vm/vm-pf, installed by `emu vm install` (vm/host/install.sh). The sudoers rule
 # /etc/sudoers.d/emu-vm lets the owner run exactly `vm-pf up`, `vm-pf down`, `vm-pf check` and `vm-pf neighbours` as
 # root, and nothing else. It takes no other argument and reads nothing from its caller: PATH is reset, every path it
@@ -23,7 +24,9 @@
 #      The host's SSH to a guest's port 22 is the only IPv4 connection a guest takes part in (its replies pass by
 #      state; the session's `ssh -R` proxy tunnel rides inside it), and DHCP to the host's bootpd keeps the lease.
 #      Everything else a guest sends is dropped: internet, LAN, DNS (192.168.64.1:53 too), ICMP, every host port,
-#      and all IPv6. The rules name no guest address, so a guest that changes its address gains nothing. They apply
+#      and all IPv6. The rules name no guest address, so a guest that changes its address gains nothing: root in any
+#      guest gets no direct egress. emu's proxy VM (DECISIONS D-460) has no exception either: its Squid's upstream
+#      leaves through a forward of emu's on the host, over the SSH the host opened to it (D-466). The rules apply
 #      to every vmnet NAT guest on the host, not only emu's, which is why they are loaded only while an emu VM runs.
 #      The stock /etc/pf.conf evaluates every com.apple/* child anchor; `up` refuses when the main ruleset lacks
 #      that anchor point. It never loads, flushes or edits the main ruleset, /etc/pf.conf or any other anchor. The

@@ -337,7 +337,7 @@ const pfLoadTimeout = 2 * desktopWait * time.Second
 // pfPollEvery is the pause between waitBooted's probes of the filter record.
 const pfPollEvery = time.Second
 
-// waitBooted is waitSSH for every boot of a golden clone, whose guest loads its own filter at every boot: on macOS the
+// waitBooted is waitSSH, up to bootTimeout, for every boot of a golden clone, whose guest loads its own filter at every boot: on macOS the
 // LaunchDaemon that loads the guest's pf filter (provision.sh guest-pf-load), on Linux the unit that loads its
 // nftables table before the network (D-392). It returns once the filter is loaded at this boot, or fails; lay's
 // filterProbe reads it.
@@ -353,8 +353,8 @@ const pfPollEvery = time.Second
 // otherwise the boot goes on without a wait, for a clone emu only exports from. The self-check still reads the record
 // and stays the check that fails closed. A Linux guest's sshd does not start before its filter, so its first probe
 // normally says loaded.
-func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, mac, known string, l login, limit time.Duration, refuseWithout bool) (_ guest, err error) {
-	g, state, err := waitGuest(ctx, fx, p, mac, known, l, limit, lay.filterProbe())
+func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, mac, known string, l login, refuseWithout bool) (_ guest, err error) {
+	g, state, err := waitGuest(ctx, fx, p, mac, known, l, bootTimeout, lay.filterProbe())
 	if err != nil {
 		return guest{}, err
 	}

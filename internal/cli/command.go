@@ -427,7 +427,12 @@ func (downCommand) Exec(c *config.Config) error {
 		return err
 	}
 	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "down", "stops")
-	return proxy.DockerCompose(c, "down")
+	// The proxy VM stays down too: a running Linux VM session's watch does not start it again (DECISIONS D-467).
+	ran, verr := vmdriver.StopProxyVM(c, true)
+	if ran {
+		fmt.Println("proxy VM stopped; running Linux VM sessions have no proxy until the next emu run starts it")
+	}
+	return errors.Join(verr, proxy.DockerCompose(c, "down"))
 }
 
 // warnLiveSessions says how many sessions are live (live is the count the proxy recreate check uses, which includes
@@ -458,7 +463,17 @@ func (reloadCommand) Exec(c *config.Config) error {
 	if err := proxy.Recreate(c, func() error { return policy.RenderProxyConfig(c) }); err != nil {
 		return err
 	}
-	return dockerdriver.ReconnectProxy(context.Background())
+	if err := dockerdriver.ReconnectProxy(context.Background()); err != nil {
+		return err
+	}
+	// The proxy VM renders its files at each boot: stopping it is its reload. A live Linux VM session boots it again at
+	// once (D-464), the next one otherwise.
+	if ran, err := vmdriver.StopProxyVM(c, false); err != nil {
+		return err
+	} else if ran {
+		fmt.Println("proxy VM stopped; it boots again with the current policy")
+	}
+	return nil
 }
 
 // Exec prints the proxy log with the session that had each client address, limited to --session and --repo. A session

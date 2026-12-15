@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/driver/vm"
@@ -429,6 +430,12 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{name: "install", summary: "install the pf helper vm-pf and its sudoers rule", usage: vmInstallUsage, parse: bare(vm.InstallCommand{})},
 		{name: "uninstall", summary: "remove vm-pf and its sudoers rule", usage: vmUninstallUsage, parse: bare(vm.UninstallCommand{})},
 		{name: "doctor", summary: "verify vm-pf, its sudoers rule, the pf state, emu-vm and the golden image", usage: vmDoctorUsage, parse: bare(vm.DoctorCommand{})},
+		{name: "proxy", summary: "the Linux VM route's proxy VM: Squid, the Go module proxy and the key forwarders", usage: vmProxyUsage, sub: []commandSpec{
+			{name: "status", summary: "show whether this instance's proxy VM runs, where, and what it holds", usage: vmProxyStatusUsage, parse: bare(vm.ProxyStatusCommand{})},
+			{name: "stop", summary: "shut this instance's proxy VM down; the next Linux VM session starts it again", usage: vmProxyStopUsage, parse: bare(vm.ProxyStopCommand{})},
+		}, hidden: []commandSpec{
+			{name: "serve", summary: "the proxy VM's supervisor, which a Linux VM session starts detached", usage: vmProxyServeUsage, parse: parseProxyServe},
+		}},
 		{name: "golden", summary: "the golden image sessions clone", usage: vmGoldenUsage, sub: []commandSpec{
 			{
 				name: "create", summary: "install macOS into the base image and boot it for Setup Assistant", usage: vmGoldenCreateUsage,
@@ -454,6 +461,23 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 }, hidden: []commandSpec{
 	{name: "watch", summary: "enforce a container session's deadline and disk floor after emu run dies", usage: watchUsage, parse: parseWatchCommand},
 }}
+
+// parseProxyServe parses `emu vm proxy serve [--idle DURATION]`.
+func parseProxyServe(args []string) (Command, error) {
+	var o vm.ProxyServeCommand
+	switch {
+	case len(args) == 0:
+	case len(args) == 2 && args[0] == "--idle":
+		d, err := time.ParseDuration(args[1])
+		if err != nil || d <= 0 {
+			return nil, sys.UsageError{Msg: "--idle wants a positive duration such as 10m, got " + args[1]}
+		}
+		o.Idle = d
+	default:
+		return nil, sys.UsageError{Msg: "usage: emu vm proxy serve [--idle DURATION]"}
+	}
+	return o, nil
+}
 
 // parseGoldenProvision parses `emu vm golden provision [--trial NAME]`.
 func parseGoldenProvision(args []string) (Command, error) {

@@ -125,6 +125,7 @@ type keyProc struct {
 	sock  string
 	p     proc
 	stdin *os.File
+	boot  string // the proxy VM boot it runs in (proxyState.bootKey), on the Linux VM route
 }
 
 // startKeys starts the forwarder for the plan's held keys and credentials, in its own process group (^C at the
@@ -135,6 +136,9 @@ func (s *session) startKeys(ctx context.Context) error {
 	ks, creds := s.p.keys, s.p.creds
 	if len(ks) == 0 && len(creds) == 0 {
 		return nil
+	}
+	if s.d.plat.linux {
+		return s.startKeysVM(ctx)
 	}
 	if err := s.d.checkKeyproxy(ctx); err != nil {
 		return err

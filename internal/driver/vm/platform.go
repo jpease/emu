@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,6 +42,13 @@ var (
 func NewLinux(c *config.Config) *Driver {
 	d := New(c)
 	d.plat = &linux
+	// The Linux VM route's proxy is its instance's proxy VM (D-460): a session or verify run makes it ready, and a
+	// change to a Linux slot's repo hosts goes to its Squid.
+	d.ensureProxy = func(ctx context.Context, _ *config.Config) error {
+		_, err := d.proxyVM().ensure(ctx)
+		return err
+	}
+	d.reconfigure = func(ctx context.Context, files map[string]string) error { return d.proxyVM().reconfigure(ctx, files) }
 	return d
 }
 
@@ -201,8 +209,9 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 }
 
 // memCap is the Linux VM route's memory cap for a VM of size (D-402): the policy's linux_vm_mem, else half the host's
-// memory; nil on the macOS VM route, whose two slots are its cap.
-func (d *Driver) memCap(size vmSize) (*memCap, error) {
+// memory; nil on the macOS VM route, whose two slots are its cap. A session's or verify run's VM (forSession) also
+// counts its instance's proxy VM (D-464): in what can ever fit, and reserved while that proxy VM holds no slot.
+func (d *Driver) memCap(size vmSize, forSession bool) (*memCap, error) {
 	if !d.plat.linux {
 		return nil, nil
 	}
@@ -219,5 +228,11 @@ func (d *Driver) memCap(size vmSize) (*memCap, error) {
 		limit = host / uint64(sys.GiB) / 2
 	}
 	c := &memCap{limit: limit, mine: size.memGB}
+	if forSession {
+		c.proxy = proxyVMMemGB
+		if st, up, err := d.proxyVM().status(); err != nil || !up || !st.Ready {
+			c.reserve = proxyVMMemGB
+		}
+	}
 	return c, c.tooBig()
 }

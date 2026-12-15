@@ -645,6 +645,10 @@ block drop in quick on bridge100 inet from 192.168.64.0/24 to any
 block drop in quick on bridge100 inet6 all
 ```
 
+The Linux VM route's proxy VM (section 13) is a guest like any other here: no rule names it or lets it out, so root in
+any guest gets no direct egress. Its Squid's upstream goes the other way along an ssh the host opened: the relay's `-R`
+brings Squid's one parent to a forward of emu's on the host, which connects with the host's own network (D-466).
+
 While loaded, these rules affect every vmnet NAT guest on the host, so they are loaded only while an emu VM runs
 (5.3). `bridge100` is the interface vmnet creates for the first NAT VM, and `192.168.64.0/24` is the default shared
 subnet. The helper must find the bridge whose IPv4 address is `192.168.64.1` and refuse if there is none
@@ -1589,6 +1593,9 @@ so a recovery boot pins the clone's own `known_hosts`, never the golden's.
   both; the Linux driver's reaps its own clones.
 - `emu vm golden ls` lists both kinds of golden; `emu vm golden rm` deletes an older Linux golden with its pin.
 
+*Since #110:* the Linux VM route's proxy, key forwarders and MCP gateways are not the host's: they run in the
+instance's proxy VM (section 13), and a Linux session's tunnel ends on that VM's relay sockets.
+
 ### 11.4 Measured and not run
 
 Measured on macOS 27.2 with the instance `it`, a Linux golden built from `just linux-image` and vm-pf answered by the
@@ -1666,3 +1673,98 @@ answered by the tests (`EMU_VM_IT_NO_ROOT=1`):
 
 Not run: the root checks (vm-pf and the neighbour check with a Linux guest), a held key or an MCP gateway through the
 container on a real VM, and a pull of the published Linux image (the image was built with `just linux-image`).
+
+## 13. The proxy VM (#110)
+
+The Linux VM route's sessions reach the providers and registries through a proxy VM of their emu instance's own, not
+the Docker stack, which the container route and the macOS VM route keep until #112. Decisions: D-460 (what it holds,
+the MCP gateway included), D-461 (the bundle and its images), D-462 (configuration, filter and DNS), D-463 (the
+relay and the sidecars), D-464 (lifecycle and slots), D-465 (per-session hosts), D-466 (the egress forward), D-467 (the
+commands). Code: `internal/driver/vm/proxyvm*.go`, `internal/proxy/vmstack.go`, `vm/host/vm-pf`.
+
+### 13.1 What runs where
+
+```
+session VM                      host                                   proxy VM
+127.0.0.1:3128 --ssh -R--> $EMU_TMP/proxyvm/l-<port>.sock --relay -L--> 127.0.0.1:<port> -> Squid (compose)
+127.0.0.1:3131 --ssh -R--> $EMU_TMP/proxyvm/l-3150.sock   --relay -L--> 127.0.0.1:3150   -> Go module proxy
+127.0.0.1:3129 --ssh -R--> $EMU_TMP/keys-*/keyproxy.sock  --ssh -L-->   /run/emu-proxy/keys-*/keyproxy.sock
+127.0.0.1:3130 --ssh -R--> $EMU_TMP/mcp-*/mcpgw.sock      --ssh -L-->   /run/emu-proxy/mcp-*/mcpgw.sock
+                           $EMU_TMP/proxyvm/dns.sock <--relay -R-- 127.0.0.1:3129 <- DNS relay <- Squid's DNS
+internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.254.1:3127 <- Squid (its parent)
+```
+
+- The session's tunnel keeps its guest ports and its slot, profile and class (D-188, D-411); only the host end of each
+  forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`linuxTunnelMode`).
+- The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per Linux slot listener (each slot's
+  18 VM listeners and its verify listener), the Go module proxy's port and its image route's (3248, for #111), and
+  the `-R`s of the DNS answers and the egress forward. ExitOnForwardFailure makes a socket it cannot make fail the
+  start.
+- The egress forward (`proxyvm_egress.go`, D-466) is the proxy VM's only way out: Squid's squid.conf gains
+  `cache_peer 172.29.254.1 parent 3127` and `never_direct allow all` (`proxy.VMSquidConf`), the guest's filter lets
+  only Squid's address reach that port and nothing out of the uplink, and the supervisor dials, as the owner, only
+  port 443 of a host name's public IPv4 addresses for each CONNECT. Stopping a boot closes every connection it
+  carries.
+- In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
+  the variables of `proxy.VMComposeEnv`, all under `/var/lib/emu-proxy`; the key forwarders and MCP gateways as
+  `docker run` containers of the session's ssh (`sidecarScript`); the DNS relay as the transient unit
+  `emu-proxy-dns`.
+
+### 13.2 A boot (`proxyVM.boot`)
+
+1. The bundle (`proxyBundle`): kept when `<bundle>.json` names the newest Linux golden and the host's images now
+   (`wantProxyImages`: Squid at `compose.yaml`'s digest, the three helper images of this binary); otherwise deleted and
+   cloned again from the golden.
+2. A proxy VM slot, taken outside `linux_vm_mem` (the sessions reserved its 2 GB, D-464), its MAC on the bundle, `emu-vm run` (2 vCPUs, 2 GB, the floor, a 24-hour
+   deadline, the console in the bundle), `vm-pf up`.
+3. `waitBooted` as the admin, with the bundle's own pin after its first boot (the guest keeps its rotated key, D-405),
+   the golden's before (a bundle that fails its pin loses its record and is made again at the next boot);
+   `giveSessionID` rotates the host key again and pins it in the bundle.
+4. Docker started; the service images loaded when the bundle is new or the guest's IDs are not the record's
+   (`loadServices`, layers checked).
+5. The configuration tar on the admin's stdin and `proxySetupScript`: the boot's nftables (nothing out of the uplink;
+   the egress forward's port for Squid alone; its DNS to the relay), the sshd drop-in, the files (squid.conf with its
+   parent), the DNS relay, `docker compose down` and `up --wait`. The per-session files are copied under the sessions
+   lock.
+6. The relay, the DNS answers and the egress forward; the state becomes ready.
+
+### 13.3 Lifecycle
+
+- `emu vm proxy serve`, started detached by a session's or verify run's `ensure` when no supervisor holds the run
+  lock, runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
+  idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
+  third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
+- `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
+  every 10 s `proxyHealth` sends Squid a CONNECT through the relay (`squidAnswers`), and three unanswered in a row
+  stop the VM as a crash. The guest runs with `kernel.panic_on_oops=1`.
+- A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
+  down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
+  not change.
+- A Linux VM session's doctor checks vm-pf and its grants (`pfSetUp`) before it boots the proxy VM.
+- `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state. The host's pf
+  holds nothing of the proxy VM's, and a killed supervisor's forward dies with it.
+
+### 13.4 Measured (macOS 27.2, the instance `w110`, `EMU_VM_IT_NO_ROOT=1`)
+
+- `TestLinuxVMProxyVMEgress`: from a fresh bundle (clone, image load, boot) to a dev session's export, 38 s in one
+  run; the session's direct egress failed, `github.com` got 200 and `example.com` 403, both in the proxy VM's Squid
+  log, and the Go module proxy answered through the relay.
+- `TestLinuxVMProxyVMRecovers`: the proxy VM's emu-vm killed (SIGKILL) during a session: its CONNECTs failed, the
+  supervisor booted it again (the first reboot's compose start failed on Docker's leftover network state, which led to
+  the `compose down` before each `up`), and they passed again with the session's tunnel unchanged.
+- `TestLinuxVMProxyVMKeyForwarder`: a held key's forwarder started in the proxy VM, answered through the session's
+  socket, and its container went when its stdin closed.
+- `TestLinuxVMProxyVMIdleStop`: with a 20 s idle time the supervisor stopped the proxy VM after the session; its slot,
+  state and sockets went with it.
+- DNS: vmnet's forwarder answered nothing from the guest; a host listener of an ad hoc signed binary on vmnet's address
+  got nothing (the application firewall); the relay over the ssh forward answered (D-462).
+- The egress forward (D-466): `TestLinuxVMProxyVMEgress` got 200 for `https://github.com` (Squid logged
+  `FIRSTUP_PARENT/172.29.254.1`) and 403 for `CONNECT 1.1.1.1:443`. From the Squid container's network namespace,
+  TCP to 1.1.1.1:443 failed; the same check against the earlier pass-rule version connected. A 237 MB download through
+  Squid took 52 s on average with the forward and 57 s with the rule version, and the host's own fetch took 50 to 54 s:
+  the internet link set the pace (D-466 has the runs and the load).
+
+Not run: anything with root (the owner's checks in docs/reference.md, Linux VM route, items 4 to 6, and
+`TestLinuxVMProxyVMEgress` without `EMU_VM_IT_NO_ROOT`), so that the host's pf stops the proxy VM with its own filter
+removed is unverified; an MCP gateway in the proxy VM on a real session; a supervisor started as a
+separate `emu` process (the tests run it in the test process, with their own answers to vm-pf).

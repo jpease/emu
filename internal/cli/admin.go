@@ -118,6 +118,8 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
   vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
+  vm proxy status                     show whether this instance's proxy VM (the Linux VM route's Squid, Go module proxy and key forwarders) runs
+  vm proxy stop                       shut this instance's proxy VM down; the next Linux VM session starts it again
 `
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.
@@ -157,8 +159,8 @@ whatever the base did. The base is the merge base with the host's HEAD for --bra
 (or origin/HEAD) for HEAD. Each base and run key (command, image and the policy inputs) runs once; the result is cached in $EMU_STATE/verify/base/.
 `
 	upUsage     = "usage: emu up\n\nStart the egress proxy and the Go module proxy (building its image when it is missing), and build the\nprovider key forwarder and MCP gateway images when they are missing.\n"
-	downUsage   = "usage: emu down\n\nStop the egress proxy and the Go module proxy.\n"
-	reloadUsage = "usage: emu reload\n\nRestart the proxy and the Go module proxy after editing the global allow_dev or allow_llm in policy.toml in the\nconfig directory. A [repo] table's allow_dev and allow_llm need no reload: each container session of the repo gets\nthem when it starts.\n"
+	downUsage   = "usage: emu down\n\nStop the egress proxy and the Go module proxy, and this instance's proxy VM (linux_route = \"vm\").\n"
+	reloadUsage = "usage: emu reload\n\nRestart the proxy and the Go module proxy after editing the global allow_dev or allow_llm in policy.toml in the\nconfig directory. A [repo] table's allow_dev and allow_llm need no reload: each container session of the repo gets\nthem when it starts. This instance's proxy VM (linux_route = \"vm\") is stopped too; a running Linux VM session boots it\nagain at once with the current policy, the next one otherwise.\n"
 	// denied and allowed take the same arguments.
 	deniedUsage  = deniedAllowText
 	allowedUsage = "usage: emu allowed [--json] [N]\n\nShow the last N (default 40) allowed proxy requests: time, client address, the session that had the address\n(from the session record; - when unknown), result, url.\n\n  --json  print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method, url,\n          untrusted (always true), session (\"\" when unknown)\n"
@@ -254,10 +256,32 @@ Exits 1 when a container route check, or with --task the task start check, fails
 other checks are reported but do not decide the exit status.
 `
 
-	vmUsage = `usage: emu vm <install|uninstall|doctor|golden>
+	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
 
-The macOS VM route's host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, and the golden
-image every Apple-platform repo's session clones. 'emu vm <command> --help' describes one.
+The VM routes' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
+Apple-platform repo's session (and, with linux_route = "vm", every Linux session) clones, and the Linux VM route's
+proxy VM. 'emu vm <command> --help' describes one.
+`
+	vmProxyUsage = `usage: emu vm proxy <status|stop>
+
+The Linux VM route's proxy VM (linux_route = "vm"): one Linux VM per emu instance that holds Squid, the Go module
+proxy and each session's key forwarder and MCP gateway, cloned from the newest Linux golden into
+vm_dir/linux-proxy/ with those services' images loaded. The first Linux VM session starts it, it is booted again when
+it stops while sessions use it, and it stops after 10 minutes without one; emu down stops it too.
+`
+	vmProxyStatusUsage = `usage: emu vm proxy status
+
+Show whether this instance's proxy VM runs (its address, boot and slot), why its last boot ended, its bundle and the
+service images it holds, and its supervisor's log.
+`
+	vmProxyStopUsage = `usage: emu vm proxy stop
+
+Shut this instance's proxy VM down and end its supervisor; a Linux VM session that runs or starts boots it again.
+`
+	vmProxyServeUsage = `usage: emu vm proxy serve [--idle DURATION]
+
+The proxy VM's supervisor, which a Linux VM session starts detached; it exits at once when one runs. --idle is how
+long it runs without a session before it stops the proxy VM (default 10m).
 `
 	vmInstallUsage = `usage: emu vm install
 

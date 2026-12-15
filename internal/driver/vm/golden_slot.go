@@ -34,10 +34,22 @@ type slotPool struct {
 var (
 	macSlots   = slotPool{sub: "slots", count: proxy.MacVMSlots, macPrefix: "02:65:6d:75:00", what: "macOS VM"}
 	linuxSlots = slotPool{sub: "linux-slots", count: proxy.LinuxVMSlots, proxyFirst: proxy.MacVMSlots, macPrefix: "02:65:6d:75:02", what: "Linux VM"}
+	// proxySlots are the proxy VMs' (proxyvm.go, D-464): one per emu instance whose Linux VM sessions run, up to four
+	// instances at once. Like every guest they get no egress from the host's pf (D-466); they have no proxy listeners.
+	proxySlots = slotPool{sub: "proxy-slots", count: proxyVMSlots, proxyFirst: -1, macPrefix: "02:65:6d:75:03", what: "proxy VM"}
 )
 
-// pools are every VM slot pool, which the vm-pf rules and the machine cap count together.
-var pools = []*slotPool{&macSlots, &linuxSlots}
+// proxyVMSlots is how many proxy VMs may run at once on the host, one per instance.
+const proxyVMSlots = 4
+
+// sessionPools are the slot pools of the VMs that run sessions, which the machine cap counts.
+var sessionPools = []*slotPool{&macSlots, &linuxSlots}
+
+// pools are every VM slot pool, the proxy VMs' too, which the vm-pf rules count: no pool's VM may outlive them.
+var pools = []*slotPool{&macSlots, &linuxSlots, &proxySlots}
+
+// memPools are the pools whose VMs share the Linux VMs' memory cap (D-402, D-464).
+var memPools = []*slotPool{&linuxSlots, &proxySlots}
 
 func (p *slotPool) dir(hostState string) string { return filepath.Join(hostState, "vm", p.sub) }
 
@@ -98,12 +110,13 @@ func (p *slotPool) busy(holders []string) string {
 	return fmt.Sprintf("all %d %s slots are in use (%s)", p.count, p.what, strings.Join(holders, "; "))
 }
 
-// HeldSlots is what the holders of the VM slots in use wrote ("<slug> <purpose>, pid N" for a session), over both
-// pools, for the machine cap (docs/design-host-tasks.md section 4.7). Like othersIdle it takes each free slot for a
-// moment. hostState is config.HostStateDir, so a VM of any instance counts.
+// HeldSlots is what the holders of the session VMs' slots in use wrote ("<slug> <purpose>, pid N" for a session), over
+// both session pools, for the machine cap (docs/design-host-tasks.md section 4.7): a proxy VM runs no session and is
+// not counted. Like othersIdle it takes each free slot for a moment. hostState is config.HostStateDir, so a VM of any
+// instance counts.
 func HeldSlots(hostState string) ([]string, error) {
 	var held []string
-	for _, p := range pools {
+	for _, p := range sessionPools {
 		h, err := p.held(hostState)
 		if err != nil {
 			return nil, err
@@ -147,6 +160,10 @@ func (p *slotPool) take(hostState, purpose string) (slot, error) {
 // instance, and the size of the VM that asks.
 type memCap struct {
 	limit, mine uint64
+	// proxy is the GiB of the instance's proxy VM a Linux VM session needs beside it (D-464): counted in what can ever
+	// fit, and, as reserve, in every start while that proxy VM holds no slot of its own, so a session never takes the
+	// memory the proxy VM it depends on boots, or boots again, into.
+	proxy, reserve uint64
 }
 
 // memMark is how a Linux slot's holder line records the memory its VM gets (memCap).
@@ -173,11 +190,15 @@ func (c memCap) over(others []string) (uint64, bool) {
 		}
 		used += n
 	}
-	return used, used+c.mine > c.limit
+	return used, used+c.mine+c.reserve > c.limit
 }
 
 // tooBig refuses a VM that is bigger than the whole cap: it could never start, so it is never queued.
 func (c memCap) tooBig() error {
+	if c.mine+c.proxy > c.limit && c.mine <= c.limit {
+		return sys.Errorf("this Linux VM needs %d GiB and its proxy VM %d GiB, more together than linux_vm_mem's %d GiB (the Linux VMs' memory cap), so it can never start; lower its mem or raise linux_vm_mem in policy.toml",
+			c.mine, c.proxy, c.limit)
+	}
 	if c.mine <= c.limit {
 		return nil
 	}
@@ -186,12 +207,16 @@ func (c memCap) tooBig() error {
 }
 
 func (c memCap) full(used uint64, holders []string) string {
-	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB (linux_vm_mem in policy.toml)",
-		c.limit, used, strings.Join(holders, "; "), c.mine)
+	proxyVM := ""
+	if c.reserve > 0 {
+		proxyVM = fmt.Sprintf(" and its proxy VM %d GiB", c.reserve)
+	}
+	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB%s (linux_vm_mem in policy.toml)",
+		c.limit, used, strings.Join(holders, "; "), c.mine, proxyVM)
 }
 
 // tryMem is try for a pool with a memory cap: a free slot whose holder line records mem GiB, held only while every
-// held slot's VM and this one fit under the cap. full is why none was taken ("" when one was).
+// held slot's VM of the capped pools (memPools) and this one fit under the cap. full is why none was taken ("" when one was).
 func (p *slotPool) tryMem(hostState, purpose string, c memCap) (slot, string, error) {
 	s, holders, err := p.try(hostState, fmt.Sprintf("%s, %d GiB", purpose, c.mine))
 	if err != nil || holders != nil {
@@ -201,6 +226,14 @@ func (p *slotPool) tryMem(hostState, purpose string, c memCap) (slot, string, er
 		return slot{}, "", err
 	}
 	others, err := p.othersHeld(hostState, s.n)
+	for _, q := range memPools {
+		if err != nil || q == p {
+			continue
+		}
+		var h []string
+		h, err = q.held(hostState)
+		others = append(others, h...)
+	}
 	if err != nil {
 		s.release()
 		return slot{}, "", err
@@ -283,8 +316,13 @@ const slotJitter = 500 * time.Millisecond
 // othersIdle reports whether every slot of every pool but mine (a slot's lock file; "" for none) is free, so no other
 // emu VM runs, of any instance and either OS: the vm-pf rules are the host's. It takes each briefly and writes nothing
 // into it.
-func othersIdle(hostState, mine string) (bool, error) {
-	for _, p := range pools {
+func othersIdle(hostState, mine string) (bool, error) { return idleIn(pools, hostState, mine) }
+
+// sessionsIdle is othersIdle over the session pools alone: a proxy VM, which may run for hours, starts no clone.
+func sessionsIdle(hostState string) (bool, error) { return idleIn(sessionPools, hostState, "") }
+
+func idleIn(ps []*slotPool, hostState, mine string) (bool, error) {
+	for _, p := range ps {
 		if err := os.MkdirAll(p.dir(hostState), 0o700); err != nil {
 			return false, err
 		}

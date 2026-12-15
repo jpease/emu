@@ -58,6 +58,10 @@ func RenderProxyConfig(c *config.Config) error {
 	return os.Setenv(proxy.ProxyDirEnv, dir)
 }
 
+// ProxyFiles is what a proxy is started from, by name: its squid.conf and allowlists, rendered from the current policy
+// without writing them. The proxy VM copies them into its guest (driver/vm, D-462).
+func ProxyFiles(c *config.Config) (map[string]string, error) { return renderFiles(c) }
+
 // renderFiles is what the proxy is started from: its squid.conf and allowlists, rendered from the current policy.
 func renderFiles(c *config.Config) (map[string]string, error) {
 	in, err := loadProxyInputs(c)

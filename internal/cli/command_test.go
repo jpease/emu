@@ -80,6 +80,8 @@ var commandLines = []struct {
 	{[]string{"vm", "install"}, "usage: emu vm install\n"},
 	{[]string{"vm", "uninstall"}, "usage: emu vm uninstall\n"},
 	{[]string{"vm", "doctor"}, "usage: emu vm doctor\n"},
+	{[]string{"vm", "proxy", "status"}, "usage: emu vm proxy status\n"},
+	{[]string{"vm", "proxy", "stop"}, "usage: emu vm proxy stop\n"},
 	{[]string{"vm", "golden", "create"}, "usage: emu vm golden create "},
 	{[]string{"vm", "golden", "provision"}, "usage: emu vm golden provision "},
 	{[]string{"vm", "golden", "rm"}, "usage: emu vm golden rm "},

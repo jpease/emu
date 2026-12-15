@@ -15,16 +15,41 @@ import (
 	"strings"
 )
 
-// Name is the integration tests' instance.
-const Name = "it"
+// OverrideEnv names another instance for the integration tests than "it": with it set, Name is its value and
+// Settings are EMU_PORT_BASE and the three EMU_NET_POOL_* variables of the environment, each of which must be set
+// then (clear of every other instance's, as proxy.CheckInstance requires). Two people or agents testing on one host
+// each use an instance of their own this way. It is read once, when the test binary starts.
+const OverrideEnv = "EMU_IT_INSTANCE"
 
-// Settings are the instance's ports and network pools, clear of the default instance's as a named instance needs
+// itSettings are the instance "it"'s ports and network pools, clear of the default instance's as a named instance needs
 // them (proxy.CheckInstance).
-var Settings = map[string]string{
+var itSettings = map[string]string{
 	"EMU_PORT_BASE":    "4128",
 	"EMU_NET_POOL_LLM": "172.31.64.0/18",
 	"EMU_NET_POOL_DEV": "172.31.128.0/18",
 	"EMU_NET_POOL_MCP": "172.31.192.0/18",
+}
+
+// Name is the integration tests' instance, and Settings its ports and network pools: "it" and itSettings, unless
+// OverrideEnv names another.
+var Name, Settings = instance(os.Getenv)
+
+// instance is the tests' instance and its settings as getenv gives them (OverrideEnv). It panics when OverrideEnv is
+// set without every setting: a missing one would fall back to "it"'s and share its ports or pools.
+func instance(getenv func(string) string) (string, map[string]string) {
+	name := getenv(OverrideEnv)
+	if name == "" {
+		return "it", itSettings
+	}
+	s := make(map[string]string, len(itSettings))
+	for k := range itSettings {
+		v := getenv(k)
+		if v == "" {
+			panic(OverrideEnv + "=" + name + " needs " + k + " set too: the instance's own ports and pools")
+		}
+		s[k] = v
+	}
+	return name, s
 }
 
 // instanceEnv are the settings that make a process another instance than the default, or change the names and build
@@ -104,7 +129,7 @@ func hasIntegrationConstraint(f *ast.File) bool {
 
 // Image is the instance's own session image (config.EmuEnv's default for it), which BuildCommand builds. The tests
 // never run the default instance's image: a session refuses an image built from other assets than its binary's.
-const Image = "emu-" + Name + ".emu:latest"
+var Image = "emu-" + Name + ".emu:latest"
 
 // BuildCommand builds the instance's images with the branch's binary, run from the checkout's root. The tests build
 // nothing themselves.

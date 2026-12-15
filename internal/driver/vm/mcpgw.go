@@ -119,6 +119,7 @@ type mcpProc struct {
 	p     proc
 	stdin *os.File
 	live  *mcprun.Live
+	boot  string // the proxy VM boot it runs in (proxyState.bootKey), on the Linux VM route
 }
 
 // startMCP starts the gateway in its own process group, feeds it its configuration and tokens, and waits until its
@@ -128,17 +129,14 @@ func (s *session) startMCP(ctx context.Context) error {
 	if s.p.mcp == nil {
 		return nil
 	}
+	if s.d.plat.linux {
+		return s.startMCPVM(ctx)
+	}
 	if err := s.d.checkHelper(ctx, s.d.gatewayExe(), "MCP gateway"); err != nil {
 		return err
 	}
-	// "mcp" is one of config's temp kinds, which SweepTemp removes once this process is gone.
-	dir, err := s.d.c.MkTemp(config.TempMCP, 0o700)
+	mp, err := s.newMCPProc()
 	if err != nil {
-		return err
-	}
-	mp := &mcpProc{dir: dir}
-	s.mcp = mp // from here on teardown removes dir
-	if mp.sock, err = helperSocket(dir, mcpSocketName, "MCP gateway"); err != nil {
 		return err
 	}
 	inR, inW, err := os.Pipe()
@@ -176,6 +174,22 @@ func (s *session) startMCP(ctx context.Context) error {
 		return err
 	}
 	return s.awaitSocket(ctx, mp, stderr)
+}
+
+// newMCPProc is the session's gateway before it starts: a fresh 0700 directory under EMU_TMP ("mcp" is one of
+// config's temp kinds, which SweepTemp removes once this process is gone) and its socket's path there. From here on
+// teardown removes the directory.
+func (s *session) newMCPProc() (*mcpProc, error) {
+	dir, err := s.d.c.MkTemp(config.TempMCP, 0o700)
+	if err != nil {
+		return nil, err
+	}
+	mp := &mcpProc{dir: dir}
+	s.mcp = mp
+	if mp.sock, err = helperSocket(dir, mcpSocketName, "MCP gateway"); err != nil {
+		return nil, err
+	}
+	return mp, nil
 }
 
 // gatewayExited is the error of a gateway that exited before it listened, with what it said on stderr.
