@@ -286,14 +286,14 @@ long it runs without a session before it stops the proxy VM (default 10m).
 	vmInstallUsage = `usage: emu vm install
 
 Install the root-owned pf helper /usr/local/libexec/emu-vm/vm-pf and /etc/sudoers.d/emu-vm, which lets you run
-exactly 'vm-pf up', 'vm-pf down', 'vm-pf check', 'vm-pf neighbours' (read-only) and 'vm-pf proxy' (the proxy VM's
-egress rules) as root without a password (needs sudo; run once, and again after an emu update changes vm-pf). vm-pf loads its pf rules only while an emu VM runs;
+exactly 'vm-pf up', 'vm-pf down', 'vm-pf check' and 'vm-pf neighbours' (read-only) as root without a password (needs
+sudo; run once, and again after an emu update changes vm-pf). vm-pf loads its pf rules only while an emu VM runs;
 installing loads none.
 `
 	vmUninstallUsage = "usage: emu vm uninstall\n\nRemove vm-pf and its sudoers rule (needs sudo). Refused while vm-pf's pf rules are loaded.\n"
 	vmDoctorUsage    = `usage: emu vm doctor
 
-Verify that vm-pf is installed root-owned and matches this emu binary, that sudo allows exactly its five commands,
+Verify that vm-pf is installed root-owned and matches this emu binary, that sudo allows exactly its four commands,
 show whether its pf rules are loaded, and check that emu-vm beside emu carries the virtualization entitlement. Then
 check the newest golden image in vm_dir: present, not running, its base not running, and, in a throwaway clone booted
 for the purpose (it takes a VM slot), that the guest user agent cannot list the admin's home, scutil --dns shows no

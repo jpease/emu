@@ -4,8 +4,7 @@
 #   install RULE   1. copies vm-pf (beside this script) to /usr/local/libexec/emu-vm/vm-pf, root:wheel 755, in a
 #                     root:wheel 755 directory, once `bash -n` accepts the copy
 #                  2. writes RULE, the sudoers text emu generated for the invoking user (`vm-pf up`, `vm-pf down`,
-#                     `vm-pf check`, `vm-pf neighbours` and `vm-pf proxy` as exact command lines), to
-#                     /etc/sudoers.d/emu-vm,
+#                     `vm-pf check` and `vm-pf neighbours` as exact command lines), to /etc/sudoers.d/emu-vm,
 #                     root:wheel 440, once `visudo -c` accepts it alone; if sudo's whole configuration then fails
 #                     `visudo -c`, the rule is removed again
 #   uninstall      refused while vm-pf's rules are loaded; removes the sudoers rule, then the helper and its directory
@@ -58,7 +57,7 @@ case "$1" in
   install)
     install_helper
     write_sudoers "$2"
-    echo "installed $HELPER and $SUDOERS: $SUDO_USER may run vm-pf up, down, check, neighbours and proxy as root"
+    echo "installed $HELPER and $SUDOERS: $SUDO_USER may run vm-pf up, down, check and neighbours as root"
     "$HELPER" check || true ;;
   uninstall) uninstall ;;
 esac

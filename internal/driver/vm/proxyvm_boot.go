@@ -26,14 +26,15 @@ type proxyBoot struct {
 	g      guest
 	admin  login
 	dns    *dnsServer
+	egress *egressServer
 	relay  proc
 	bundle string
 }
 
 // boot boots the proxy VM (boot n of this supervisor) and makes it ready: the bundle made or checked (prepare), the
 // VM started in a proxy VM slot with the vm-pf rules (start), the admin's ssh with a fresh identity and host key
-// (identify), and its services: the proxy VM's vm-pf rules, the service images, the guest's setup (proxyvm_guest.go)
-// and the relay with the host's DNS answers (serveIn). The returned boot is never nil: stop undoes what it got to.
+// (identify), and its services: the service images, the guest's setup (proxyvm_guest.go) and the relay with the host's
+// DNS answers and egress forward (serveIn). The returned boot is never nil: stop undoes what it got to.
 func (p proxyVM) boot(ctx context.Context, n int) (*proxyBoot, error) {
 	b := &proxyBoot{p: p}
 	pb, err := p.prepare(ctx, b)
@@ -143,12 +144,9 @@ func (b *proxyBoot) identify(ctx context.Context, pb preparedBundle) (err error)
 	return err
 }
 
-// serveIn readies the proxy VM's services: its vm-pf rules, its service images, the guest's setup and the relay.
+// serveIn readies the proxy VM's services: its service images, the guest's setup and the relay.
 func (b *proxyBoot) serveIn(ctx context.Context, pb preparedBundle) error {
 	p := b.p
-	if err := p.d.pfc().proxy(ctx); err != nil {
-		return err
-	}
 	if err := p.loadServices(ctx, b, pb.rec, pb.fresh, pb.want); err != nil {
 		return err
 	}
@@ -158,9 +156,9 @@ func (b *proxyBoot) serveIn(ctx context.Context, pb preparedBundle) error {
 	return b.startRelay(ctx)
 }
 
-// stop ends the boot: the relay, the guest (a clean shutdown when it answers, else forced), the DNS answers, the proxy
-// VM's vm-pf rules (vm-pf proxy finds it gone), the slot and the vm-pf rules' use. why is the reason it stops, ""
-// for a failed boot.
+// stop ends the boot: the relay, the guest (a clean shutdown when it answers, else forced), the DNS answers, the egress
+// forward with its open connections, the slot and the vm-pf rules' use. why is the reason it stops, "" for a failed
+// boot.
 func (b *proxyBoot) stop(ctx context.Context, why string) {
 	if b == nil {
 		return
@@ -169,6 +167,9 @@ func (b *proxyBoot) stop(ctx context.Context, why string) {
 	b.stopVM(ctx, why)
 	if b.dns != nil {
 		b.dns.close()
+	}
+	if b.egress != nil {
+		b.egress.close()
 	}
 	b.endPF(ctx)
 	if b.held {
@@ -203,23 +204,19 @@ func (b *proxyBoot) stopVM(ctx context.Context, why string) {
 	}
 }
 
-// endPF drops the proxy VM's own vm-pf rules (vm-pf proxy finds it stopped) and ends its use of the guests' rules.
+// endPF ends the proxy VM's use of the guests' vm-pf rules.
 func (b *proxyBoot) endPF(ctx context.Context) {
 	if !b.pfUp {
 		return
 	}
 	d := b.p.d
-	if b.vm != nil {
-		if err := d.pfc().proxy(ctx); err != nil {
-			sys.Info("%v", err)
-		}
-	}
 	d.pfc().end(ctx, b.slot.path(d.c.HostStateDir))
 }
 
 // setUp copies the proxy's configuration into the guest over the admin's ssh, as one tar on the command's stdin
-// (proxyConfigTar), and runs proxySetupScript as root: the guest's proxy filter, the files under proxyGuestDir and
-// the compose project up and healthy. The per-session files are read and copied under the sessions lock, so no session
+// (proxyConfigTar), and runs proxySetupScript as root: the guest's proxy filter, the files under proxyGuestDir (the
+// Docker stack's, with squid.conf sending everything through the host's egress forward, proxy.VMSquidConf) and the
+// compose project up and healthy. The per-session files are read and copied under the sessions lock, so no session
 // start or end changes them between the copy and Squid's start (D-465).
 func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) error {
 	c := p.d.c
@@ -227,6 +224,7 @@ func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) erro
 	if err != nil {
 		return err
 	}
+	files["squid.conf"] = proxy.VMSquidConf(files["squid.conf"])
 	compose, err := os.ReadFile(proxy.ComposeFile(c))
 	if err != nil {
 		return err
@@ -284,9 +282,13 @@ const relayWait = 30 * time.Second
 // loopback the image's sshd lets a remote forward listen on (D-391), and which nothing else in the proxy VM uses.
 const proxyDNSGuest = "127.0.0.1:3129"
 
+// proxyEgressGuest is the guest's end of the relay's forward to the host's egress forward (proxyvm_egress.go): Squid's
+// one parent (proxy.VMSquidConf), on the egress network's gateway, where the Squid container reaches it.
+var proxyEgressGuest = proxy.VMEgressGateway.String() + ":" + strconv.Itoa(proxy.VMEgressPort)
+
 // startRelay starts the relay, the admin's ssh that forwards every socket of the sockets directory (0700, emu's
-// TMP) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest to the host's DNS answers, which start
-// with a boot's first relay, and waits until each socket exists.
+// TMP) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest and proxyEgressGuest to the host's
+// DNS answers and egress forward, which start with a boot's first relay, and waits until each socket exists.
 func (b *proxyBoot) startRelay(ctx context.Context) error {
 	p, d := b.p, b.p.d
 	if err := os.MkdirAll(p.sockDir(), 0o700); err != nil {
@@ -308,8 +310,18 @@ func (b *proxyBoot) startRelay(ctx context.Context) error {
 			return fmt.Errorf("the proxy VM's DNS answers: %w", err)
 		}
 	}
+	egressSock, err := helperSocket(p.sockDir(), "egress.sock", "proxy VM egress")
+	if err != nil {
+		return err
+	}
+	if b.egress == nil {
+		if b.egress, err = startEgress(egressSock); err != nil {
+			return fmt.Errorf("the proxy VM's egress forward: %w", err)
+		}
+	}
+	remote := []string{proxyDNSGuest + ":" + dnsSock, proxyEgressGuest + ":" + egressSock}
 	stderr := &tailWriter{w: io.Discard}
-	r, err := d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: b.g.args(b.admin, sshMode{local: fw, remote: []string{proxyDNSGuest + ":" + dnsSock}}, ""),
+	r, err := d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: b.g.args(b.admin, sshMode{local: fw, remote: remote}, ""),
 		io: cmdIO{stdout: io.Discard, stderr: stderr}, setpgid: true})
 	if err != nil {
 		return fmt.Errorf("the proxy VM's relay: %w", err)
@@ -384,17 +396,4 @@ func (p proxyVM) guest(st proxyState) (guest, login, error) {
 		return guest{}, login{}, errors.New("the proxy VM's state names no address")
 	}
 	return guest{r: p.d.fx.r, host: st.Host, known: cloneKnown(p.bundle(vmDir))}, admin, nil
-}
-
-// proxy runs vm-pf proxy under the pf lock: the proxy VMs' egress rules for the proxy VMs that run now (D-466).
-func (p pfCtl) proxy(ctx context.Context) error {
-	release, err := p.lock()
-	if err != nil {
-		return err
-	}
-	defer release()
-	if rc, out := p.run(ctx, "proxy"); rc != 0 {
-		return sys.Errorf("sudo -n %s proxy exited %d: %s (run: emu vm install, which grants it)", p.helper, rc, strings.TrimSpace(out))
-	}
-	return nil
 }

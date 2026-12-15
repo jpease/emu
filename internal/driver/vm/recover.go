@@ -257,7 +257,7 @@ func (d *Driver) Reap(ctx context.Context) error {
 		return err
 	}
 	if d.plat.linux {
-		return d.reapProxyVM(ctx)
+		return d.reapProxyVM()
 	}
 	if exists(vmDir) {
 		images{dir: vmDir}.sweepScratch(pidAlive, lockHeld)

@@ -7128,7 +7128,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   out, the tunnel on 127.0.0.1:3128 carried HTTP to a host listener, and a remote forward of port 4000 was refused.
   Docker's own rules (iptables-nft) coexist with the table; a container on the default bridge ran.
 - **Amended (#110):** the proxy VM replaces this table at each of its boots with one that also lets its Squid
-  container out to HTTPS (D-462); the image's table loads again at the next boot.
+  container, and nothing else, reach the relay's egress forward (D-462, D-466); it lets nothing out of the uplink
+  either. The image's table loads again at the next boot.
 
 ### The host gives a Linux session VM its session identity over ssh, into /run/emu (#108) {#D-393}
 
@@ -7649,8 +7650,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the Docker stack's mcp listener for it, and its tokens would stay outside the VM boundary the keys moved behind. In
   the proxy VM it leaves through that Squid's mcp listener, which no session reaches.
 - **Reason:** the services that hold the keys and decide every session's egress no longer share Docker Desktop's
-  kernel with the sessions or with other containers (D-012), and the host's pf confines them to what Squid needs
-  (D-466). One VM per instance, not per session: the Go module cache, Squid's log and the start cost are paid once.
+  kernel with the sessions or with other containers (D-012), and nothing in the VM reaches the internet but through
+  Squid and emu's forward on the host (D-466). One VM per instance, not per session: the Go module cache, Squid's log
+  and the start cost are paid once.
 - **Consequence:**
   - The Linux VM route no longer starts the Docker stack. The host's Docker still builds and holds the images the
     goldens and the proxy VM load.
@@ -7689,7 +7691,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   version and layout), and every change to the key forwarder or the Go module proxy would need a new Linux image and a
   release (D-390); a pull in the guest (registry egress of its own).
 
-### The proxy VM's configuration goes in over the admin's ssh; its filter lets only Squid out; emu answers its DNS (#110) {#D-462}
+### The proxy VM's configuration goes in over the admin's ssh; its filter lets nothing out; emu answers its DNS (#110) {#D-462}
 
 - **Decision:**
   - At each boot the supervisor copies one tar, on the admin's ssh stdin, into `/var/lib/emu-proxy` (root-owned):
@@ -7701,17 +7703,18 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     key or token is among them (D-463). The pools may not overlap the egress network: Squid's VM listeners refuse the
     pools' sources, and the tunnels arrive from its gateway.
   - The boot's filter replaces the image's `table inet emu_guest` (D-392) in one transaction: input and output as the
-    image has them; forwarded, only replies come in from the uplink, and only Squid's address goes out, to TCP 443 of
-    public addresses (not 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16,
-    198.18/15, 198.51.100/24, 203.0.113/24 or 224/3); a NAT table sends Squid's DNS (port 53 of the gateway) to the
-    relay.
+    image has them, with the egress forward's port open to Squid's address alone ahead of the input rules (D-466);
+    forwarded, only replies come in from the uplink and nothing goes out; a NAT table sends Squid's DNS (port 53 of
+    the gateway) to the relay.
   - DNS: the supervisor answers A and AAAA questions with the host's own resolver (30 s TTL, at most 512 bytes, other
     types refused) on an owner-only Unix socket; the relay's ssh forwards the guest's 127.0.0.1:3129, a port the
     image's sshd lets a remote forward use (D-391) and nothing in the proxy VM uses, to it; in the guest a Python relay
     (the image's Python 3, cloud-init's), a transient unit with a dynamic user, asks each UDP question over that TCP
     forward.
-  - The sshd drop-in `PermitOpen any`, in a file that sorts before the image's `000-emu.conf`, lets the admin's local
-    forwards reach the sidecars' Unix sockets (D-463). Only emu's keys log in, and the admin has root in the guest.
+  - The sshd drop-in, in a file that sorts before the image's `000-emu.conf`: `PermitOpen any` lets the admin's local
+    forwards reach the sidecars' Unix sockets (D-463); `GatewayPorts clientspecified` with `PermitListen
+    127.0.0.1:3129 172.29.254.1:3127` lets its remote forwards listen on the DNS forward's port and on the egress
+    forward's (D-466), and nowhere else. Only emu's keys log in, and the admin has root in the guest.
 - **Reason (measured on the development host, macOS 27.2):** vmnet's DNS forwarder at 192.168.64.1:53 answered no
   query from the guest, over UDP or TCP, with the uplink open; a listener of an ad hoc signed program on vmnet's host
   address got no packet (the macOS application firewall; the system's Python, which Apple signs, got them); the guest
@@ -7728,7 +7731,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision:**
   - The relay is one ssh as the proxy VM's admin, with a `-L` from `$EMU_TMP/proxyvm/l-PORT.sock` (the directory 0700,
     each socket 0600, replaced when the relay starts again) to the guest's loopback port PORT, for every Linux slot's
-    VM listeners and verify listener and the Go module proxy's two ports, and the DNS forward of D-462.
+    VM listeners and verify listener and the Go module proxy's two ports, the DNS forward of D-462 and the egress
+    forward of D-466.
   - A session's tunnel keeps its `-R` forwards and its guest ports (D-188, D-411); each forward to the proxy ends on the
     relay's socket for its listener instead of a host port: the slot's listener for its profile and class, the
     verify listener for a verify run, the Go module proxy for dev. Squid tells the slots, profiles and classes apart by
@@ -7775,8 +7779,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     session's terminal once; and in a later boot it starts its key forwarder and MCP gateway again (emu run still
     holds their values). A new session always tries.
   - Proxy VMs take slots of their own: four, `$EMU_HOST_STATE/vm/proxy-slots/{0..3}`, MACs `02:65:6d:75:03:01` to
-    `:04` (vm-pf proxy's, D-466), 2 vCPUs and 2 GB each. A proxy VM's slot is taken outside the memory cap, so no
-    session can keep it from booting or booting again; the sessions pay for it instead: under `linux_vm_mem` (D-402)
+    `:04`, 2 vCPUs and 2 GB each. A proxy VM's slot is taken outside the memory cap, so no session can keep it from
+    booting or booting again; the sessions pay for it instead: under `linux_vm_mem` (D-402)
     a Linux VM session or verify run counts its instance's proxy VM's 2 GB, refused at once when the two can never fit
     (naming the proxy VM), and reserved in every start while that proxy VM holds no slot (when it does, its slot's
     holder line counts it). They do not count for `machine_cap` (no session runs there) nor stop the reaper deleting
@@ -7803,26 +7807,67 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   reconfigures the Docker stack only; the proxy VM keeps that entry until the slot's next holder replaces it before its
   tunnel opens, or the proxy VM's next boot.
 
-### `vm-pf proxy` lets each running proxy VM out to HTTPS; `up` kills guest states only when it loads the rules (#110) {#D-466}
+### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 
-- **Decision:**
-  - A fifth verb, `vm-pf proxy`, which the sudoers rule grants as an exact command line: it replaces the anchor
-    `com.apple/099.EmuVMProxy`, which pf evaluates before `com.apple/100.EmuVM`. For each address vmnet's leases give a
-    proxy VM MAC (D-464) whose neighbour entry, learnt afresh (`arp -d`, then one ping), names that MAC, it passes TCP
-    from the address to port 443 of every public address (D-462's list of the others); with none, the anchor is emptied. It refuses unless
-    `up`'s rules are loaded. `down` flushes both anchors, and `check` is bad when the proxy anchor holds rules while the
-    guests' does not.
-  - The supervisor runs it once the proxy VM has taken its identity, and again after it stopped. Before a Linux VM
-    session boots the proxy VM, its doctor refuses, naming `emu vm install`, when the installed vm-pf is not this emu's
-    or `sudo -n -l` lacks one of the five grants.
-  - `up` kills the guest addresses' states only when the rules were not loaded as it loads them. Before, every session
-    start cut the proxy VM's connections to the providers, which carry every running session's traffic.
-- **Reason:** Squid must reach the providers, and the host's pf stays the layer a guest cannot change (D-370). Port 443
-  alone: Squid connects to nothing else (`SSL_ports`), and its DNS goes over ssh (D-462).
-- **Consequence:** the rule names an address: a guest that took a running proxy VM's address and answered ARP for it
-  would get HTTPS out, which needs root in that guest (the agent has none, D-391, D-411), and its own filter drops it
-  (D-392). The new vm-pf needs `emu vm install` again; `emu vm doctor` reports the drift and the missing grant. The
-  owner's root checks are in docs/reference.md (Linux VM route, the proxy VM).
+- **Decision (owner, after the security review of a `vm-pf proxy` pass rule: a host-side forward over the ssh emu
+  already holds, as D-462 does for DNS):**
+  - The host's pf treats the proxy VM like every other guest. vm-pf keeps its four verbs and its one anchor, no rule
+    names a guest's address, and `up` kills the guest addresses' states at every run. Root in any guest gets no direct
+    egress.
+  - The proxy VM's `squid.conf` is the Docker stack's, rendered from the same policy, plus one parent:
+    `cache_peer 172.29.254.1 parent 3127 0 no-query no-digest no-netdb-exchange default` and `never_direct allow all`
+    (`proxy.VMSquidConf`). Squid's own rules decide what goes there, unchanged: CONNECT to port 443 of an allowlisted
+    name, no IP literal, no name resolving to a private address. Nothing goes direct.
+  - 172.29.254.1:3127, the egress network's gateway, where the Squid container reaches it, is the relay's `-R` to an
+    owner-only socket of the supervisor, `$EMU_TMP/proxyvm/egress.sock`. The proxy VM's sshd drop-in sets
+    `GatewayPorts clientspecified` and `PermitListen 127.0.0.1:3129 172.29.254.1:3127` (D-462). The guest's filter
+    drops anything to port 3127 that is not from Squid's address, ahead of its other input rules, so no other container
+    and no process of the guest (the sidecars share its network namespace, D-463) reaches it. Its forward chain lets
+    nothing out of the uplink.
+  - The supervisor serves one HTTP CONNECT per connection, as the owner, with the host's resolver and network. It
+    accepts only port 443 of a host name, never an IP literal. It looks the name up itself and dials, by address,
+    only its public IPv4 addresses (not 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24,
+    192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24 or 224/3). A name with none gets 403; a dial that fails, 502.
+    It answers 200 and carries the bytes. When the boot ends, it closes every connection it carries.
+- **Reason:** the earlier version of this entry added a fifth verb, `vm-pf proxy`. It passed TCP from each running
+  proxy VM's address to port 443 of public addresses, in an anchor evaluated before the guests' block. pf has no MAC
+  binding there. Root in any session guest could take a proxy VM's address and answer ARP for it, or get its own
+  address added with a DHCP lease under a proxy VM's MAC, and so reach any public HTTPS address past Squid. A rule
+  could also outlive its proxy VM when `vm-pf proxy` failed, and pass a later guest of that address. A macOS guest's
+  filter is inbound only, so that guest's agent needed no root. The states of dropped addresses were never killed.
+  Without a rule, none of these exist. The forward gives Squid the reach the rule gave it, port 443 of public IPv4
+  addresses, and enforces it on the host, where no guest can change it.
+- **Measured (2026-12-15, the development host, macOS 27.2, the instance `w110`, `EMU_VM_IT_NO_ROOT=1`):** the
+  download was static.rust-lang.org's `rust-1.83.0-aarch64-unknown-linux-gnu.tar.xz` (237,502,772 bytes, dev's
+  allowlist), three times from a dev session (its tunnel, the relay, Squid) and three times from the proxy VM's own
+  loopback through Squid's dev listener. The rule version ran first and this version straight after, on the same
+  bundle. No pf was loaded in either run (the test answers vm-pf), so the rule version's path was vmnet's NAT. The
+  host was busy: load average 24.0 at the first run's start, 20.7 at the second's, 9.0 at the end.
+
+  | path | rule version (s) | forward (s) |
+  |---|---|---|
+  | session | 55.7, 61.8, 53.3 (mean 56.9) | 52.1, 47.6, 56.6 (mean 52.1) |
+  | proxy VM's loopback | 65.5, 58.4, 59.5 (mean 61.1) | 59.5, 62.2, 46.9 (mean 56.2) |
+
+  - The same file fetched on the host took 50.1 s before the runs and 53.8 s after them, so the internet link (about
+    4.5 MB/s) set every number.
+  - Time to first byte through a session was 0.34 to 0.44 s with the rule and 0.26 to 0.43 s with the forward.
+  - The forward cost nothing measurable at this link speed. Its cost at higher speeds was not measured: the forward
+    refuses private addresses, so no faster local source can stand in for the internet.
+- **Consequence:**
+  - An upstream byte crosses the relay's ssh twice on its way to a session: in through the egress forward, and out
+    through the listener's socket.
+  - Squid logs the parent (`FIRSTUP_PARENT/172.29.254.1`) instead of the server's address.
+  - While the relay starts again, Squid's requests fail, as the sessions' do already.
+  - Root in the proxy VM itself still reaches what the forward allows, as it did under the rule.
+  - The sudoers rule, `emu vm install` and `emu vm doctor` are as before #110.
+- **Rejected:**
+  - the pass rule with a fresh ARP check of the address (no MAC binding: above);
+  - a vmnet network of its own for the proxy VM, or a rule on its bridge member (`net.link.bridge.pfil_member`, a
+    host-wide change);
+  - ssh's dynamic `-R` (SOCKS), which Squid cannot use as a parent;
+  - keeping `up`'s kill of guest states only on a not-up to up change. It kept the proxy VM's connections alive across
+    a session start. Those connections are now the host's own, which `pfctl -k` of guest addresses does not touch.
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 
@@ -7835,8 +7880,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     ran one.
   - `emu doctor` has a "Linux VM route: proxy VM" line while `linux_route = "vm"`, missing only when its last boot
     failed and no supervisor is trying again; `emu vm doctor` prints its state.
-  - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets, its ready state, and the
-    proxy VM's vm-pf rules (vm-pf proxy) while the rules may be loaded.
+  - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets and its ready state.
 - **Reason:** the proxy VM is a long-lived VM that sessions depend on; each place that already covers emu's proxy and
   VMs covers it too.
 

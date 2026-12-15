@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,21 +22,22 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// The proxy VM's filter lets exactly the Squid container out of the uplink, to HTTPS on public addresses, and sends
-// its DNS to the relay; nothing else leaves (D-462).
+// The proxy VM's filter lets nothing out of the uplink, opens the relay's egress forward to the Squid container alone,
+// ahead of the loopback's and the containers' accepts, and sends Squid's DNS to the relay (D-462, D-466).
 func TestProxyFilterLetsOnlySquidOut(t *testing.T) {
 	f := proxyFilter()
 	squid := proxy.VMSquidAddress.String()
-	var accepts []string
 	for _, l := range strings.Split(f, "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, `oifname "en*"`) && strings.HasSuffix(l, "accept") {
-			accepts = append(accepts, l)
+		if l = strings.TrimSpace(l); strings.HasPrefix(l, `oifname "en*"`) && strings.HasSuffix(l, "accept") {
+			t.Errorf("the uplink lets something out: %q", l)
 		}
 	}
-	if len(accepts) != 1 || !strings.Contains(accepts[0], "ip saddr "+squid) || !strings.Contains(accepts[0], "tcp dport 443") ||
-		!strings.Contains(accepts[0], "ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }") {
-		t.Errorf("the uplink's accept rules: %q", accepts)
+	port := strconv.Itoa(proxy.VMEgressPort)
+	onlySquid := "tcp dport " + port + " ip saddr != " + squid + " drop"
+	for _, first := range []string{onlySquid, "tcp dport " + port + " meta nfproto ipv6 drop"} {
+		if i := strings.Index(f, first); i < 0 || i > strings.Index(f, `iifname "lo" accept`) || i > strings.Index(f, `iifname != "en*" accept`) {
+			t.Errorf("the filter lacks %q ahead of the input chain's accepts:\n%s", first, f)
+		}
 	}
 	for _, want := range []string{
 		"destroy table inet emu_guest", `iifname "en*" drop`, `oifname "en*" drop`, "type filter hook forward priority filter - 10; policy accept;",
@@ -45,9 +47,6 @@ func TestProxyFilterLetsOnlySquidOut(t *testing.T) {
 		if !strings.Contains(f, want) {
 			t.Errorf("the filter lacks %q:\n%s", want, f)
 		}
-	}
-	if strings.Index(f, `oifname "en*" ip saddr`) > strings.Index(f, `oifname "en*" drop`) {
-		t.Error("the uplink's drop comes before Squid's accept")
 	}
 }
 
@@ -347,9 +346,6 @@ func TestProxyVMRefusesWithoutSetup(t *testing.T) {
 // session clone back from the reaper (D-464).
 func TestProxySlotsAccounting(t *testing.T) {
 	host := t.TempDir()
-	if proxySlots.mac(0) != "02:65:6d:75:03:01" || proxySlots.mac(proxyVMSlots-1) != "02:65:6d:75:03:04" {
-		t.Errorf("proxy VM MACs %s to %s, which vm-pf proxy knows as 02:65:6d:75:03:01 to :04", proxySlots.mac(0), proxySlots.mac(proxyVMSlots-1))
-	}
 	s, why, err := proxySlots.tryMem(host, "proxy VM of instance t", memCap{limit: 8, mine: 2})
 	if err != nil || why != "" {
 		t.Fatal(why, err)

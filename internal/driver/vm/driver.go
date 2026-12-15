@@ -251,8 +251,7 @@ func (d *Driver) helperDrift(ctx context.Context) (_ []string, err error) {
 }
 
 // pfSetUp refuses, naming emu vm install, when the installed vm-pf is not this emu's or sudo does not grant exactly its
-// commands, `vm-pf proxy` among them (DECISIONS D-466): the Linux VM route's doctor checks it before it boots the proxy
-// VM.
+// commands: the Linux VM route's doctor checks it before it boots the proxy VM, whose boot loads the rules.
 func (d *Driver) pfSetUp(ctx context.Context) error {
 	problems, err := d.helperDrift(ctx)
 	if err != nil {

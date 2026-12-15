@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -99,9 +98,8 @@ type ProxyServeCommand struct{ Idle time.Duration }
 func (o ProxyServeCommand) Exec(c *config.Config) error { return ServeProxyVM(c, o.Idle) }
 
 // reapProxyVM is emu reap's part for the instance's proxy VM: a supervisor that died without clearing its state
-// (killed) left its sockets and, while other VMs keep vm-pf's rules loaded, the proxy VM's own rules for an address
-// its stopped VM no longer answers on; vm-pf proxy finds that and drops them.
-func (d *Driver) reapProxyVM(ctx context.Context) error {
+// (killed) left its sockets and its ready state. The host's pf holds nothing of the proxy VM's (D-466).
+func (d *Driver) reapProxyVM() error {
 	p := d.proxyVM()
 	st, up, err := p.status()
 	if err != nil || up {
@@ -117,11 +115,6 @@ func (d *Driver) reapProxyVM(ctx context.Context) error {
 	}
 	sys.Info("the proxy VM's supervisor (pid %d) ended without stopping cleanly; clearing what it left", st.PID)
 	p.clearRun()
-	if exists(d.pfHelper) && d.pfMayBeLoaded() {
-		if err := d.pfc().proxy(ctx); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

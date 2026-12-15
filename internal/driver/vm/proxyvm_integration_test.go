@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -111,9 +112,11 @@ func (x *vmIT) squidLog(host string) string {
 	return out
 }
 
-// A Linux VM session's egress goes only through the proxy VM (D-460, D-463): a direct connection fails, a CONNECT to
-// an allowlisted host (dev's github.com) succeeds and one to a host on no list gets 403, both in the proxy VM's own
-// Squid log, the Go module proxy answers through the relay, and the Linux slot's listeners (D-188) carry it.
+// A Linux VM session's egress goes only through the proxy VM (D-460, D-463): a direct connection fails, a fetch from
+// an allowlisted host (dev's github.com) succeeds through the proxy VM's Squid and its one parent, the host's egress
+// forward (D-466), a CONNECT to a host on no list or to an IP address gets 403, all in the proxy VM's own Squid log,
+// the Go module proxy answers through the relay, and the Linux slot's listeners (D-188) carry it. Inside the proxy VM,
+// nothing connects to a public HTTPS port directly (proxyVMNoDirectEgress).
 func TestLinuxVMProxyVMEgress(t *testing.T) {
 	x := newLinuxIT(t)
 	t.Cleanup(func() { stopSupervisor(t) })
@@ -122,16 +125,61 @@ func TestLinuxVMProxyVMEgress(t *testing.T) {
 check() { if [ "$2" = "$3" ]; then echo "egress ok: $1 got $2"; else echo "egress FAIL: $1 got '$2', want $3"; bad=1; fi; }
 c=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 https://1.1.1.1 || true); check "direct https://1.1.1.1" "${c:-000}" 000
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com || true); check "CONNECT github.com" "$c" 200
+c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 https://github.com || true); check "GET https://github.com" "$c" 200
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://example.com || true); check "CONNECT example.com" "$c" 403
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://1.1.1.1 || true); check "CONNECT 1.1.1.1" "$c" 403
 c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://`+guestGoProxy+`/sumdb/sum.golang.org/supported || true); check "the Go module proxy" "$c" 200
 exit $bad`))
-	for _, h := range []string{"github.com:443", "example.com:443"} {
+	for _, h := range []string{"github.com:443", "example.com:443", "1.1.1.1:443"} {
 		if log := x.squidLog(h); !strings.Contains(log, h) {
 			t.Errorf("the proxy VM's Squid did not log %s", h)
 		}
 	}
-	if log := x.squidLog("example.com:443"); !strings.Contains(log, "TCP_DENIED/403") {
-		t.Errorf("the proxy VM's Squid did not deny example.com: %q", log)
+	for _, h := range []string{"example.com:443", "1.1.1.1:443"} {
+		if log := x.squidLog(h); !strings.Contains(log, "TCP_DENIED/403") {
+			t.Errorf("the proxy VM's Squid did not deny %s: %q", h, log)
+		}
+	}
+	// The log outlives a boot in the kept bundle: this run's request is its last line for the host.
+	lines := strings.Split(strings.TrimSpace(x.squidLog("github.com:443")), "\n")
+	if last := lines[len(lines)-1]; !strings.Contains(last, "FIRSTUP_PARENT/"+proxy.VMEgressGateway.String()) {
+		t.Errorf("the proxy VM's Squid did not reach github.com through its parent, the host's egress forward: %q", last)
+	}
+	x.proxyVMNoDirectEgress()
+}
+
+// proxyVMNoDirectEgress checks, inside the running proxy VM, that a TCP connection to a public HTTPS port (1.1.1.1:443)
+// that bypasses Squid fails (D-466): from the Squid container's network namespace, the one address the guest's filter
+// ever let out; and, with the host's pf loaded (not EMU_VM_IT_NO_ROOT, which loads none), from the guest itself with
+// its filter removed, as root in the proxy VM could, which only the host's pf then stops. The filter is put back.
+func (x *vmIT) proxyVMNoDirectEgress() {
+	x.t.Helper()
+	g, admin := x.proxyGuest()
+	script := `try() { if timeout 5 "$@" bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then echo connected; else echo failed; fi; }
+echo "squid: $(try nsenter -t "$(docker inspect -f '{{.State.Pid}}' emu-proxy)" -n)"
+`
+	rootCheck := os.Getenv(noRootEnv) != "1"
+	if rootCheck {
+		script += `nft list table inet emu_guest >/run/emu-guest.nft
+nft delete table inet emu_guest
+r=$(try)
+nft -f /run/emu-guest.nft
+rm -f /run/emu-guest.nft
+echo "guest without its filter: $r"
+`
+	} else {
+		x.t.Logf("%s=1: the host's pf is not loaded, so the guest without its filter is not tried", noRootEnv)
+	}
+	out, err := g.output(context.Background(), admin, remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", script))
+	x.t.Logf("direct egress from the proxy VM:\n%s", out)
+	if err != nil {
+		x.t.Fatalf("checking the proxy VM's direct egress: %v", err)
+	}
+	if !strings.Contains(out, "squid: failed") {
+		x.t.Error("the Squid container connected to 1.1.1.1:443 directly")
+	}
+	if rootCheck && !strings.Contains(out, "guest without its filter: failed") {
+		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly past the host's pf")
 	}
 }
 

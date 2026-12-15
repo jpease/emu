@@ -65,13 +65,28 @@ func VMRelayPorts() []int {
 }
 
 // VMEgressSubnet is the proxy VM's egress network (compose's egress) inside the guest, and VMSquidAddress the proxy
-// container's fixed address on it: the guest's filter lets only that address out (D-462). Squid sees the tunnels'
-// connections come from the network's gateway, so the subnet must lie outside the session pools (CheckVMEgress).
+// container's fixed address on it: the guest's filter lets only that address reach the way out, the forward on
+// VMEgressGateway:VMEgressPort (D-466). Squid sees the tunnels' connections come from the network's gateway, so the
+// subnet must lie outside the session pools (CheckVMEgress).
 var (
 	VMEgressSubnet  = netip.MustParsePrefix("172.29.254.0/29")
 	VMEgressGateway = netip.MustParseAddr("172.29.254.1") // the guest's own address on it
 	VMSquidAddress  = netip.MustParseAddr("172.29.254.2")
 )
+
+// VMEgressPort is the port of VMEgressGateway on which the proxy VM's Squid finds its one parent: the relay's remote
+// forward to emu's forward on the host (D-466). Below every listener's port, so nothing else in the guest binds it.
+const VMEgressPort = 3127
+
+// VMSquidConf is the proxy VM's squid.conf: conf, then every request Squid's rules allow sent through its one parent,
+// VMEgressGateway:VMEgressPort, and never directly (D-466). The guest has no route out; the rules above decide what is
+// allowed, as in the Docker stack.
+func VMSquidConf(conf string) string {
+	return conf + "\n# Added by emu for its proxy VM (DECISIONS D-466): the guest has no way out but emu's forward on the host,\n" +
+		"# which the relay's ssh carries. What the rules above allow goes there, nothing goes direct.\n" +
+		"cache_peer " + VMEgressGateway.String() + " parent " + strconv.Itoa(VMEgressPort) + " 0 no-query no-digest no-netdb-exchange default name=emu_host\n" +
+		"never_direct allow all\n"
+}
 
 // CheckVMEgress refuses pools that overlap VMEgressSubnet: Squid's VM listeners deny the pools' sources, which would
 // then include the proxy VM's own tunnels.

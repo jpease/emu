@@ -13,10 +13,11 @@ import (
 
 // What the proxy VM's guest is given at each boot (D-462): the compose project's files under proxyGuestDir, copied in
 // as one tar on the admin's ssh (never a share or an argument), the DNS relay, and a filter that replaces the image's
-// (D-392) for the boot. The image's filter, loaded again at every boot, lets nothing out of the uplink; this one lets
-// out exactly the Squid container, to the HTTPS port of public addresses, and sends that container's DNS to the
-// relay, which asks the host's DNS answers (proxyvm_dns.go) over the relay's ssh. Everything else stays as the image
-// has it: inbound only the host's ssh and DHCP.
+// (D-392) for the boot. The image's filter, loaded again at every boot, lets nothing out of the uplink, and neither
+// does this one: the guest has no way out but the relay's ssh (D-466). It lets exactly the Squid container reach the
+// relay's forward to the host's egress forward (proxyvm_egress.go), and sends that container's DNS to the DNS relay,
+// which asks the host's DNS answers (proxyvm_dns.go) over the same ssh. Everything else stays as the image has it:
+// inbound only the host's ssh and DHCP.
 
 // proxyGuestDir is the proxy VM's compose project: compose.yaml, the override, the variables, the rendered files and
 // the Go module cache.
@@ -94,18 +95,22 @@ func nextSlash(name string, i int) int {
 	return i + 1 + j
 }
 
-// proxyFilter is the boot's guest filter: the image's table inet emu_guest (D-392) with a forward chain that lets the
-// Squid container (proxy.VMSquidAddress) out of the uplink to TCP 443 of public addresses, and a NAT table that
-// sends that container's DNS (to the egress network's gateway, port 53, as the override's dns names it) to the DNS
-// relay on proxyDNSRelayPort. Both tables are replaced whole, in one transaction.
+// proxyFilter is the boot's guest filter: the image's table inet emu_guest (D-392), whose forward chain lets no
+// container out of the uplink, with the relay's egress forward (proxy.VMEgressPort) open to the Squid container
+// (proxy.VMSquidAddress) alone, ahead of every other input rule: not to another container, nor to a process of the
+// guest's own (the key forwarders and MCP gateways run in its network namespace, D-463), which reach it over the
+// loopback. A NAT table sends Squid's DNS (to the egress network's gateway, port 53, as the override's dns names it)
+// to the DNS relay on proxyDNSRelayPort. Both tables are replaced whole, in one transaction.
 func proxyFilter() string {
 	squid, gw, host := proxy.VMSquidAddress.String(), proxy.VMEgressGateway.String(), vmnetHost.String()
-	return `# written by emu for its proxy VM (DECISIONS D-462): the image's guest filter, plus the Squid container's egress.
+	return `# written by emu for its proxy VM (DECISIONS D-462, D-466): the image's guest filter, and only Squid reaches the way out.
 destroy table inet emu_guest
 destroy table ip emu_proxy_nat
 table inet emu_guest {
 	chain input {
 		type filter hook input priority filter - 10; policy drop;
+		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` ip saddr != ` + squid + ` drop
+		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` meta nfproto ipv6 drop
 		iifname "lo" accept
 		ct state established,related accept
 		iifname != "en*" accept
@@ -123,7 +128,6 @@ table inet emu_guest {
 		type filter hook forward priority filter - 10; policy accept;
 		ct state established,related accept
 		iifname "en*" drop
-		oifname "en*" ip saddr ` + squid + ` ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } tcp dport 443 accept
 		oifname "en*" drop
 	}
 }
@@ -136,10 +140,16 @@ table ip emu_proxy_nat {
 `
 }
 
-// proxySSHD is the proxy VM's sshd drop-in: the admin's local forwards may reach the sidecars' Unix sockets. Only emu's
-// keys log in (D-391), and the admin has root in the guest anyway; the session VMs keep the image's setting.
-const proxySSHD = `# written by emu for its proxy VM (DECISIONS D-463): local forwards may reach the sidecars' sockets.
+// proxySSHD is the proxy VM's sshd drop-in: the admin's local forwards may reach the sidecars' Unix sockets (D-463),
+// and its remote forwards may listen on exactly the DNS forward's loopback port (proxyDNSGuest) and the egress
+// forward's address on the egress network (proxyEgressGuest, D-466), which GatewayPorts no would move to the loopback,
+// out of the Squid container's reach. Only emu's keys log in (D-391), and the admin has root in the guest anyway; the
+// session VMs keep the image's settings.
+var proxySSHD = `# written by emu for its proxy VM (DECISIONS D-463, D-466): local forwards may reach the sidecars' sockets, and
+# remote forwards listen on the DNS relay's port and on Squid's way out.
 PermitOpen any
+GatewayPorts clientspecified
+PermitListen ` + proxyDNSGuest + ` ` + proxyEgressGuest + `
 `
 
 // proxyDNSRelayPort is the DNS relay's UDP port in the guest, unprivileged.

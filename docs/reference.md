@@ -4221,8 +4221,8 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 - **Proxy.** An upgrade that changes the shipped allowlists leaves the running proxy on the older ones. The next
   session start replaces it when no session runs, and is refused, naming `emu reload`, while one does. Run
   `emu reload` when no session needs its connections. `emu doctor --task REPO` reports it as `proxy`.
-- **macOS VM route, host helper.** `emu vm install` grants five commands (`vm-pf up`, `down`, `check`, `neighbours` and
-  `proxy`, the Linux VM route's proxy VM's). Run `sudo emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
+- **macOS VM route, host helper.** `emu vm install` grants four commands (`vm-pf up`, `down`, `check` and
+  `neighbours`). Run `sudo emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
   installed helper or the sudoers rule no longer matches the binary.
 - **macOS VM route, golden image.** Run `emu vm golden provision` once. `emu run` refuses a golden without a
   `.session-host-key` marker before booting. Provisioning also loads a pf filter in the guest, which an older golden
@@ -4365,9 +4365,12 @@ proxy, and each session's key forwarder and MCP gateway.
   MCP gateway run as containers in the proxy VM, their keys and tokens sent on the starting ssh's stdin, and its
   tunnel reaches them through a socket of the session's own. Per-session hosts (`allow_llm`, `allow_dev` in a `[repo]`
   table, `verify_allow`) are copied into the proxy VM and applied with `squid -k reconfigure`.
-- **What it reaches.** Its own nftables filter, replaced at each boot, lets only the Squid container out, to HTTPS of
-  public addresses (no private, shared, loopback, link-local, documentation or benchmarking range); host pf (`vm-pf proxy`) allows the same and nothing else. Its names are resolved by emu on the
-  host, with the host's resolver, over the relay's ssh.
+- **What it reaches.** Nothing directly: host pf lets it out no more than any other guest, and its own nftables filter,
+  replaced at each boot, lets nothing out either. What Squid's rules allow goes to Squid's one parent, a forward the
+  relay's ssh carries to emu's supervisor on the host, which connects as you, with the host's network: only to port 443
+  of a host name, at its public IPv4 addresses (no private, shared, loopback, link-local, documentation or
+  benchmarking range). Only the Squid container reaches that forward. Its names are resolved by emu on the host, with
+  the host's resolver, over the same ssh.
 - **When it runs.** The first Linux VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
   serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
   to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops, or its Squid
@@ -4405,20 +4408,18 @@ do), which runs `vm-pf up` itself, and keep its shell open.
 3. `sudo /usr/local/libexec/emu-vm/vm-pf neighbours` lists the clone's lease address with its slot's MAC
    (`02:65:6d:75:02:01` for the first Linux slot).
 4. The proxy VM, while the session runs: `emu vm proxy status` prints its address, PROXY. `sudo
-   /usr/local/libexec/emu-vm/vm-pf check` exits 0 and lists, under `com.apple/099.EmuVMProxy`, one rule passing TCP
-   from PROXY to port 443 (pfctl may print it as `https`) of every address but `<emu_vm_private>`, and `sudo
-   /usr/local/libexec/emu-vm/vm-pf neighbours` lists PROXY with a proxy VM MAC (`02:65:6d:75:03:01` for the first). In the session's shell on dev,
-   `curl -s -o /dev/null -w '%{http_connect}' https://github.com` prints 200 and `https://example.com` 403.
+   /usr/local/libexec/emu-vm/vm-pf check` exits 0 and lists the same rules as in 1, none naming PROXY. In the session's
+   shell on dev, `curl -s -o /dev/null -w '%{http_connect}' https://github.com` prints 200, and `https://example.com`
+   and `https://1.1.1.1` 403.
 5. The host's rules hold the proxy VM without its own: ssh in as its admin (`ssh -F /dev/null -i
    ~/.config/emu-it/vm/linux/admin_ed25519 -o HostKeyAlias=emu-vm-golden -o
    UserKnownHostsFile=VM_DIR/linux-proxy/emu-it-proxy.bundle/known_hosts admin@PROXY`), run `sudo nft delete table inet
-   emu_guest`, then `timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/80'`, `timeout 5 bash -c
-   'exec 3<>/dev/tcp/192.168.64.1/53'` and `timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.64.1/22'`: each must fail, while
-   `timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'` connects. `emu vm proxy stop` (the next boot loads its filter
-   again; the session's watch boots it again at once).
-6. Once `emu vm proxy stop` has returned with the session still running, `sudo /usr/local/libexec/emu-vm/vm-pf check`
-   shows `com.apple/099.EmuVMProxy` empty or naming only the address of the proxy VM booted again since.
-7. End the session and `emu vm proxy stop`; with no other emu VM running, the stop runs `vm-pf down`, and `sudo
+   emu_guest`, then `timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'`, `timeout 5 bash -c
+   'exec 3<>/dev/tcp/1.1.1.1/80'`, `timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.64.1/53'` and `timeout 5 bash -c
+   'exec 3<>/dev/tcp/192.168.64.1/22'`: each must fail. `emu vm proxy stop` (the next boot loads its filter again; the
+   session's watch boots it again at once). `TestLinuxVMProxyVMEgress` does the 443 check when run without
+   `EMU_VM_IT_NO_ROOT`.
+6. End the session and `emu vm proxy stop`; with no other emu VM running, the stop runs `vm-pf down`, and `sudo
    /usr/local/libexec/emu-vm/vm-pf check` then exits 3 (nothing loaded).
 
 **Tests.** `go test -tags vm ./internal/driver/vm/ -run '^TestLinuxVM'` (and `just integration`, which builds with the
@@ -4428,8 +4429,10 @@ image (`emu-it.emu:latest`); otherwise they skip. They run a session round trip 
 egress from the container, an image extension (when the golden holds one; `EMU_IT_EXT_CHECK` is a command proving
 it is that image), a verify run with `go test`, the refusal of a golden with a stale session image, crash cleanup at
 the start and during the tool, the memory cap with `--wait`, a full slot pool, and the proxy VM
-(`-run '^TestLinuxVMProxyVM'`): a session's egress only through it (direct egress fails, a CONNECT to an allowlisted
-host passes and one to another host gets 403, both in the proxy VM's Squid log), a held key's forwarder in it, a
+(`-run '^TestLinuxVMProxyVM'`): a session's egress only through it (direct egress fails, a fetch from an allowlisted
+host passes through Squid's parent, the host's forward, and a CONNECT to another host or to an IP address gets 403, all
+in the proxy VM's Squid log; inside the proxy VM, a direct connection to a public HTTPS port fails), a held key's
+forwarder in it, a
 recovery after its emu-vm is killed mid-session, and its stop once idle. Their proxy VM's supervisor runs in the test
 process. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the neighbour
 check, for a runner without the sudo grant. `EMU_IT_INSTANCE=NAME`, with `EMU_PORT_BASE` and the three
