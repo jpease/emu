@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,11 +105,17 @@ func withoutRoot(d *Driver) {
 	}
 }
 
-// noRootRunner answers `sudo -n vm-pf VERB` with success and runs everything else.
+// noRootRunner answers `sudo -n vm-pf VERB` with success, `sudo -n -l` with the grant emu vm install writes, and runs
+// everything else.
 type noRootRunner struct{ runner }
 
 func (r noRootRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
 	if name == "/usr/bin/sudo" {
+		if len(args) == 2 && args[0] == "-n" && args[1] == "-l" && c.stdout != nil {
+			_, err := io.WriteString(c.stdout, "User emu may run the following commands on this host:\n    (root) NOPASSWD: "+
+				strings.Join(grantedCommands(), ", ")+"\n")
+			return err
+		}
 		return nil
 	}
 	return r.runner.run(ctx, name, args, c)

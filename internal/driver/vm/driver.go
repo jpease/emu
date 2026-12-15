@@ -146,6 +146,12 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		}
 		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
 	}
+	// The Linux VM route's proxy is a VM the next step boots: an outdated vm-pf or sudoers rule refuses it first.
+	if d.plat.linux {
+		if err := d.pfSetUp(ctx); err != nil {
+			return err
+		}
+	}
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
 		return err
 	}
@@ -155,11 +161,13 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		problems = append(problems, fmt.Sprintf("vm_dir holds entries owned by another account: %s (remove them or chown them to you)", strings.Join(foreign, ", ")))
 	}
 	problems = append(problems, d.vmTool(ctx, d.exe())...)
-	hp, err := d.helperDrift(ctx)
-	if err != nil {
-		return err
+	if !d.plat.linux {
+		hp, err := d.helperDrift(ctx)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, hp...)
 	}
-	problems = append(problems, hp...)
 	g := ""
 	if len(problems) == 0 {
 		if err := sys.InSpan(ctx, "golden.session", func(context.Context) (err error) { g, err = d.sessionGolden(vmDir, ""); return err }); err != nil {
@@ -226,6 +234,26 @@ func (d *Driver) helperDrift(ctx context.Context) (_ []string, err error) {
 		drift[i] += " (run: emu vm install)"
 	}
 	return drift, nil
+}
+
+// pfSetUp refuses, naming emu vm install, when the installed vm-pf is not this emu's or sudo does not grant exactly its
+// commands, `vm-pf proxy` among them (DECISIONS D-466): the Linux VM route's doctor checks it before it boots the proxy
+// VM.
+func (d *Driver) pfSetUp(ctx context.Context) error {
+	problems, err := d.helperDrift(ctx)
+	if err != nil {
+		return err
+	}
+	list, err := pfGrants(ctx, d.fx.r)
+	if err != nil {
+		problems = append(problems, err.Error())
+	} else {
+		problems = append(problems, grantProblems(parseSudoList(list))...)
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return sys.Refuse("the vm-pf setup is not this emu's:\n  "+strings.Join(problems, "\n  "), "emu vm install")
 }
 
 // Inventory lists the store's workspaces and what the store and vm_dir hold that belongs to no workspace: the entries

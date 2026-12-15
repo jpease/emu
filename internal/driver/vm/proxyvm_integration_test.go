@@ -223,7 +223,9 @@ func TestLinuxVMProxyVMKeyForwarder(t *testing.T) {
 	}
 	sock := s.keys.sock
 	c := http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", sock) }}}
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}}}
 	resp, err := c.Get("http://keys/emu-test-not-forwarded")
 	if err != nil {
 		t.Fatal(err)

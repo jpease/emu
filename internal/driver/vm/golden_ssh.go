@@ -38,7 +38,7 @@ type sshMode struct {
 	// left by an earlier ssh is replaced, and each is made mode 600.
 	local []string
 	// remote are -R forwards beside local's: the proxy VM's DNS answers (proxyvm_dns.go).
-	remote []string
+	remote  []string
 	mux     string // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
 	muxExit bool   // with mux: ask that connection to exit (-O exit) instead of running a command
 }
@@ -83,6 +83,18 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 	if m.muxExit {
 		a = append(a, "-O", "exit")
 	}
+	a = append(a, m.forwardArgs(remote)...)
+	a = append(a, "-l", l.user, "--", host)
+	if m.forward != "" || m.muxExit || (len(m.local) > 0 && remote == "") {
+		return a
+	}
+	return append(a, remote)
+}
+
+// forwardArgs are the arguments of what m's connection forwards and whether it gets a terminal: the relay's or a
+// sidecar's local forwards, a session tunnel's remote forwards, or none.
+func (m sshMode) forwardArgs(remote string) []string {
+	var a []string
 	switch {
 	case len(m.local) > 0:
 		a = append(a, "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177", "-T")
@@ -110,11 +122,7 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 	default:
 		a = append(a, "-o", "ClearAllForwardings=yes", "-T")
 	}
-	a = append(a, "-l", l.user, "--", host)
-	if m.forward != "" || m.muxExit || (len(m.local) > 0 && remote == "") {
-		return a
-	}
-	return append(a, remote)
+	return a
 }
 
 // remoteCommand joins words into the command line ssh hands to the guest account's shell, each quoted as one word.

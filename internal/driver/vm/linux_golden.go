@@ -79,7 +79,7 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	mem, err := NewLinux(c).memCap(vmSize{cpus: linuxFirstCPUs, memGB: linuxFirstMemGB})
+	mem, err := NewLinux(c).memCap(vmSize{cpus: linuxFirstCPUs, memGB: linuxFirstMemGB}, false)
 	if err != nil {
 		return err
 	}

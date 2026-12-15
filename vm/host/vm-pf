@@ -46,7 +46,8 @@
 # entry is learnt again, and keeps the address only when the entry now names that MAC: a proxy VM that has stopped
 # does not answer, and its lease alone opens nothing. For each address kept, ADDR:
 #        table <emu_vm_private> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
-#          172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }
+#          172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24,
+#          224.0.0.0/3 }
 #        pass in quick on IF inet proto tcp from ADDR to ! <emu_vm_private> port 443 keep state
 #      the proxy VM's Squid reaches the HTTPS port of public addresses, and nothing else: the other guests' rules
 #      still drop everything else it sends, DNS included (emu answers its names over its ssh, DECISIONS D-462).
@@ -254,7 +255,7 @@ proxy_addresses() {
 proxy_rules() {
   local iface="$1" a
   shift
-  printf '%s\n' "table <emu_vm_private> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }"
+  printf '%s\n' "table <emu_vm_private> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }"
   for a in "$@"; do
     printf '%s\n' "pass in quick on $iface inet proto tcp from $a to ! <emu_vm_private> port 443 keep state"
   done
@@ -280,7 +281,7 @@ proxy() {
   proxy_rules "$iface" $addrs | $PFCTL -a "$PROXY_ANCHOR" -f - || die "loading $PROXY_ANCHOR failed; run: sudo $0 down"
   have="$(proxy_loaded)"
   [ "$have" = "$(printf '%s\n' "$want" | /usr/bin/grep -v '^table ')" ] || [ "$have" = "$want" ] || die "$PROXY_ANCHOR does not hold the rules just loaded"
-  echo "proxy VMs: $(printf '%s ' $addrs)"
+  echo "proxy VMs: $(printf '%s' "$addrs" | /usr/bin/tr '\n' ' ')"
   printf '%s\n' "$have" | /usr/bin/sed 's/^/  /'
 }
 

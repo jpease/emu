@@ -34,7 +34,7 @@ func TestProxyFilterLetsOnlySquidOut(t *testing.T) {
 		}
 	}
 	if len(accepts) != 1 || !strings.Contains(accepts[0], "ip saddr "+squid) || !strings.Contains(accepts[0], "tcp dport 443") ||
-		!strings.Contains(accepts[0], "ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }") {
+		!strings.Contains(accepts[0], "ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }") {
 		t.Errorf("the uplink's accept rules: %q", accepts)
 	}
 	for _, want := range []string{
@@ -119,7 +119,7 @@ func dnsQuery(name string, qtype uint16) []byte {
 	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(append(q, 0), qtype), dnsClassIN)
 }
 
-func rcodeOf(a []byte) int  { return int(binary.BigEndian.Uint16(a[2:4]) & 0xf) }
+func rcodeOf(a []byte) int   { return int(binary.BigEndian.Uint16(a[2:4]) & 0xf) }
 func answersOf(a []byte) int { return int(binary.BigEndian.Uint16(a[6:8])) }
 
 // The proxy VM's DNS answers A and AAAA with the host's resolver, keeps a name with addresses of the other family a
@@ -155,12 +155,12 @@ func TestDNSAnswers(t *testing.T) {
 		{"v6.example", dnsTypeA, dnsNoError, 0},
 		{"missing.example", dnsTypeA, dnsNXDomain, 0},
 		{"broken.example", dnsTypeA, dnsServFail, 0},
-		{"github.com", 16, dnsRefused, 0},      // TXT
+		{"github.com", 16, dnsRefused, 0},        // TXT
 		{"git hub.com", dnsTypeA, dnsRefused, 0}, // not a host name
 		{"many.example", dnsTypeA, dnsNoError, (dnsMaxUDP - 12 - len(dnsQuery("many.example", dnsTypeA)) + 12) / 16},
 	}
 	for _, tc := range tests {
-		a := s.answer(dnsQuery(tc.name, tc.qtype), dnsMaxUDP)
+		a := s.answer(dnsQuery(tc.name, tc.qtype))
 		if a == nil || rcodeOf(a) != tc.rcode || answersOf(a) != tc.answers || len(a) > dnsMaxUDP {
 			t.Errorf("%s type %d: rcode %d, %d answers, %d bytes; want rcode %d, %d answers", tc.name, tc.qtype, rcodeOf(a), answersOf(a), len(a), tc.rcode, tc.answers)
 			continue
@@ -171,7 +171,7 @@ func TestDNSAnswers(t *testing.T) {
 	}
 	resp := dnsQuery("github.com", dnsTypeA)
 	resp[2] |= 0x80
-	if s.answer(resp, dnsMaxUDP) != nil || s.answer([]byte{1, 2, 3}, dnsMaxUDP) != nil {
+	if s.answer(resp) != nil || s.answer([]byte{1, 2, 3}) != nil {
 		t.Error("a response or a short message got an answer")
 	}
 
@@ -381,5 +381,92 @@ func TestProxyVMPaths(t *testing.T) {
 	}
 	if _, err := os.Stat(p.dir()); err == nil {
 		t.Error("a path call made a directory")
+	}
+}
+
+// A Linux VM session counts its proxy VM's memory: one that cannot fit beside it is refused at once, naming the proxy
+// VM, and while the proxy VM holds no slot its memory is reserved in every start (D-464).
+func TestMemCapCountsTheProxyVM(t *testing.T) {
+	c := memCap{limit: 6, mine: 5, proxy: proxyVMMemGB, reserve: proxyVMMemGB}
+	if err := c.tooBig(); err == nil || !strings.Contains(err.Error(), "its proxy VM 2 GiB") {
+		t.Errorf("5 GiB and the proxy VM under 6: %v", err)
+	}
+	c = memCap{limit: 8, mine: 4, proxy: proxyVMMemGB, reserve: proxyVMMemGB}
+	if err := c.tooBig(); err != nil {
+		t.Errorf("4 GiB and the proxy VM under 8: %v", err)
+	}
+	if _, over := c.over([]string{"other session, 3 GiB"}); !over {
+		t.Error("4 + 3 + the reserved 2 GiB fit under 8")
+	}
+	if _, over := c.over(nil); over {
+		t.Error("4 + the reserved 2 GiB do not fit under 8")
+	}
+	c.reserve = 0 // the proxy VM runs: its own slot's holder line counts it
+	if _, over := c.over([]string{"proxy VM of instance t, 2 GiB"}); over {
+		t.Error("a running proxy VM counted twice")
+	}
+	if why := c.full(6, []string{"x, 6 GiB"}); strings.Contains(why, "proxy VM") {
+		t.Errorf("no reserve named: %q", why)
+	}
+}
+
+// A running session's watch starts a supervisor again unless emu down stopped the proxy VM or one gave up recently.
+func TestProxyRespawnable(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		st   proxyState
+		want bool
+	}{
+		{proxyState{}, true},
+		{proxyState{Ended: proxyCrashed, Since: now}, true},
+		{proxyState{Down: true, Since: now.Add(-time.Hour)}, false},
+		{proxyState{Error: "boot failed", Since: now.Add(-time.Minute)}, false},
+		{proxyState{Error: "boot failed", Since: now.Add(-proxyRespawnAfter)}, true},
+	} {
+		if got := tc.st.respawnable(now); got != tc.want {
+			t.Errorf("%+v: %v", tc.st, got)
+		}
+	}
+}
+
+// emu down on an instance that never ran a proxy VM creates nothing; on one that did, the state says it is down.
+func TestProxyStopForDown(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	p := NewLinux(c).proxyVM()
+	if ran, err := p.stop(context.Background(), time.Second, true); err != nil || ran {
+		t.Fatalf("no proxy VM: %v, %v", ran, err)
+	}
+	if exists(p.dir()) {
+		t.Error("emu down made the proxy VM's directory")
+	}
+	if up, err := p.running(); err != nil || up || exists(p.runLock()) {
+		t.Errorf("running %v, %v, or a run lock made", up, err)
+	}
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.writeState(proxyState{Boot: 2, Ready: true, Host: "192.168.64.9"}); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := p.stop(context.Background(), time.Second, true); err != nil || ran {
+		t.Fatalf("a dead supervisor's state: %v, %v", ran, err)
+	}
+	if st, _ := p.readState(); !st.Down || st.Ready || st.Host != "" || st.respawnable(time.Now()) {
+		t.Errorf("after emu down: %+v", st)
+	}
+}
+
+// The supervisor's log is rotated once it is over its bound.
+func TestRotateLog(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "serve.log")
+	writeFile(t, log, "0123456789")
+	rotateLog(log, 10)
+	if exists(log + ".1") {
+		t.Error("a log at the bound was rotated")
+	}
+	writeFile(t, log, "0123456789a")
+	rotateLog(log, 10)
+	if !exists(log+".1") || exists(log) {
+		t.Error("a log over the bound was not rotated")
 	}
 }

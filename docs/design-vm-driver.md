@@ -1704,10 +1704,11 @@ session VM                      host                                   proxy VM
 1. The bundle (`proxyBundle`): kept when `<bundle>.json` names the newest Linux golden and the host's images now
    (`wantProxyImages`: Squid at `compose.yaml`'s digest, the three helper images of this binary); otherwise deleted and
    cloned again from the golden.
-2. A proxy VM slot under `linux_vm_mem`, its MAC on the bundle, `emu-vm run` (2 vCPUs, 2 GB, the floor, a 24-hour
+2. A proxy VM slot, taken outside `linux_vm_mem` (the sessions reserved its 2 GB, D-464), its MAC on the bundle, `emu-vm run` (2 vCPUs, 2 GB, the floor, a 24-hour
    deadline, the console in the bundle), `vm-pf up`.
 3. `waitBooted` as the admin, with the bundle's own pin after its first boot (the guest keeps its rotated key, D-405),
-   the golden's before; `giveSessionID` rotates the host key again and pins it in the bundle.
+   the golden's before (a bundle that fails its pin loses its record and is made again at the next boot);
+   `giveSessionID` rotates the host key again and pins it in the bundle.
 4. `vm-pf proxy`: the proxy VM's HTTPS rule for its now-confirmed address.
 5. Docker started; the service images loaded when the bundle is new or the guest's IDs are not the record's
    (`loadServices`, layers checked).
@@ -1719,11 +1720,14 @@ session VM                      host                                   proxy VM
 ### 13.3 Lifecycle
 
 - `emu vm proxy serve`, started detached by a session's or verify run's `ensure` when no supervisor holds the run
-  lock, runs boots until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`), idle (no process
-  has held the use lock shared for 10 minutes), or three boots in a row fail while it is used.
+  lock, runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
+  idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
+  third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
 - `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock.
-- A Linux VM session's `watchProxyVM` starts a supervisor when none runs and restarts the session's sidecars in a
-  later boot; its tunnel does not change.
+- A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
+  down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
+  not change.
+- A Linux VM session's doctor checks vm-pf and its five grants (`pfSetUp`) before it boots the proxy VM.
 - `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state and reruns
   `vm-pf proxy`.
 

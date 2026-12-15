@@ -209,8 +209,9 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 }
 
 // memCap is the Linux VM route's memory cap for a VM of size (D-402): the policy's linux_vm_mem, else half the host's
-// memory; nil on the macOS VM route, whose two slots are its cap.
-func (d *Driver) memCap(size vmSize) (*memCap, error) {
+// memory; nil on the macOS VM route, whose two slots are its cap. A session's or verify run's VM (forSession) also
+// counts its instance's proxy VM (D-464): in what can ever fit, and reserved while that proxy VM holds no slot.
+func (d *Driver) memCap(size vmSize, forSession bool) (*memCap, error) {
 	if !d.plat.linux {
 		return nil, nil
 	}
@@ -227,5 +228,11 @@ func (d *Driver) memCap(size vmSize) (*memCap, error) {
 		limit = host / uint64(sys.GiB) / 2
 	}
 	c := &memCap{limit: limit, mine: size.memGB}
+	if forSession {
+		c.proxy = proxyVMMemGB
+		if st, up, err := d.proxyVM().status(); err != nil || !up || !st.Ready {
+			c.reserve = proxyVMMemGB
+		}
+	}
 	return c, c.tooBig()
 }

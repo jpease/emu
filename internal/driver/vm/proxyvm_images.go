@@ -48,16 +48,6 @@ type proxyImage struct {
 // proxyImages are the service images in role order.
 type proxyImages []proxyImage
 
-// of is the image of role.
-func (ims proxyImages) of(role string) proxyImage {
-	for _, im := range ims {
-		if im.Role == role {
-			return im
-		}
-	}
-	return proxyImage{}
-}
-
 // sameHost reports whether ims and o name the same roles with the same host images.
 func (ims proxyImages) sameHost(o proxyImages) bool {
 	return slices.EqualFunc(ims, o, func(a, b proxyImage) bool { return a.Role == b.Role && a.Host == b.Host && a.Layers == b.Layers })

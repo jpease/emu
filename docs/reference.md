@@ -2825,8 +2825,9 @@ A running session's network is back once `emu reload` returns, and it then reach
 
 `emu down` stops both containers and drops live sessions' network until `emu up` (or the next `emu run`) starts the
 proxy again, which joins it to the live sessions' networks the same way. It also stops the instance's proxy VM, which
-the Linux VM route uses instead of these containers ([Linux VM route](#linux-vm-route)); `emu reload` stops that too, so
-it boots again with the new policy.
+the Linux VM route uses instead of these containers ([Linux VM route](#linux-vm-route)); it stays down, running Linux VM
+sessions without egress, until the next `emu run`. `emu reload` stops it too, and running sessions boot it again at once
+with the new policy.
 
 Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
 verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
@@ -4364,14 +4365,17 @@ proxy, and each session's key forwarder and MCP gateway.
   tunnel reaches them through a socket of the session's own. Per-session hosts (`allow_llm`, `allow_dev` in a `[repo]`
   table, `verify_allow`) are copied into the proxy VM and applied with `squid -k reconfigure`.
 - **What it reaches.** Its own nftables filter, replaced at each boot, lets only the Squid container out, to HTTPS of
-  public addresses; host pf (`vm-pf proxy`) allows the same and nothing else. Its names are resolved by emu on the
+  public addresses (no private, shared, loopback, link-local, documentation or benchmarking range); host pf (`vm-pf proxy`) allows the same and nothing else. Its names are resolved by emu on the
   host, with the host's resolver, over the relay's ssh.
 - **When it runs.** The first Linux VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
   serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
-  to load the images. It is booted again when it stops while sessions use it (a running session's connections fail
-  meanwhile and work again once it is back), and stopped once no session has used it for 10 minutes. It takes one of
-  four proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, counted
-  under `linux_vm_mem` but not `machine_cap`.
+  to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops while sessions
+  use it (a running session's connections fail meanwhile and work again once it is back), and stopped once no session
+  has used it for 10 minutes. Its supervisor gives up after three failed boots in a row, or three crashes within 30
+  minutes; `emu vm proxy status` and the sessions say why, and the next `emu run` tries again. It takes one of four
+  proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, not counted
+  for `machine_cap`. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
+  and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again.
 - **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
   stop` shuts it down (a running session boots it again). `emu down` and `emu reload` stop it; `emu reap` clears what a
   killed supervisor left. `emu doctor` and `emu vm doctor` show it while `linux_route = "vm"`.

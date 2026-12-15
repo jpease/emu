@@ -541,7 +541,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	defer func() { span.End(err) }()
 	d := s.d
 	if !s.hasSlot {
-		mem, err := d.memCap(s.p.size)
+		mem, err := d.memCap(s.p.size, true)
 		if err != nil {
 			return err
 		}
@@ -589,7 +589,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 		known = cloneKnown(leftover)
 	}
 	// A recovery boot of a clone of a golden before the filter goes on without it: it only exports from the clone.
-	g, err := waitBooted(ctx, d.fx, vm, s.lay(), mac, known, d.agent(), bootTimeout, leftover == "")
+	g, err := waitBooted(ctx, d.fx, vm, s.lay(), mac, known, d.agent(), leftover == "")
 	if err != nil {
 		return err
 	}

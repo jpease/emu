@@ -44,9 +44,12 @@ func (p proxyVM) statusLines() []string {
 	switch {
 	case st.Ready:
 	case st.Error != "":
-		out = append(out, "  its last boot failed: "+sys.SanitizeLine(st.Error))
+		out = append(out, "  it failed: "+sys.SanitizeLine(st.Error))
 	case st.Ended != "":
 		out = append(out, "  its last boot ended: "+st.Ended)
+	}
+	if st.Down && !up {
+		out = append(out, "  emu down stopped it: running sessions have no proxy until the next emu run starts it")
 	}
 	if vmDir, err := p.d.vmDir(); err == nil && vmDir != "" {
 		b := p.bundle(vmDir)
@@ -81,7 +84,7 @@ func shortID(id string) string {
 type ProxyStopCommand struct{}
 
 func (ProxyStopCommand) Exec(c *config.Config) error {
-	ran, err := StopProxyVM(c)
+	ran, err := StopProxyVM(c, false)
 	if err == nil && ran {
 		fmt.Println("proxy VM stopped")
 	} else if err == nil {
@@ -140,7 +143,7 @@ func ProxyVMDoctor(c *config.Config) (applies bool, detail, problem string) {
 	case err != nil:
 		return true, lines[0], err.Error()
 	case !up && st.Error != "":
-		return true, lines[0], "its last boot failed: " + sys.SanitizeLine(st.Error) + " (log: " + pv.logFile() + ")"
+		return true, lines[0], "it failed: " + sys.SanitizeLine(st.Error) + " (log: " + pv.logFile() + ")"
 	}
 	return true, strings.TrimPrefix(lines[0], "proxy VM: "), ""
 }

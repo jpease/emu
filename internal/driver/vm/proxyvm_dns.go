@@ -5,9 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"os"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +88,7 @@ func (s *dnsServer) serveConn(c net.Conn) {
 		if _, err := io.ReadFull(c, q); err != nil {
 			return
 		}
-		a := s.answer(q, dnsMaxUDP)
+		a := s.answer(q)
 		if a == nil {
 			return
 		}
@@ -173,7 +173,7 @@ func hostName(name string) bool {
 			return false
 		}
 		for _, r := range l {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			if !hostNameRune(r) {
 				return false
 			}
 		}
@@ -181,8 +181,14 @@ func hostName(name string) bool {
 	return true
 }
 
-// answer is the response to query m, at most limit bytes, or nil for a message that gets none.
-func (s *dnsServer) answer(m []byte, limit int) []byte {
+// hostNameRune reports whether r may be in a host name's label.
+func hostNameRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_'
+}
+
+// answer is the response to query m, at most dnsMaxUDP bytes, or nil for a message that gets none.
+func (s *dnsServer) answer(m []byte) []byte {
+	limit := dnsMaxUDP
 	q, ok := parseDNS(m)
 	if !ok {
 		return nil

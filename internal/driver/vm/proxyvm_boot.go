@@ -30,95 +30,132 @@ type proxyBoot struct {
 	bundle string
 }
 
-// boot boots the proxy VM (boot n of this supervisor) and makes it ready: the bundle made or checked (proxyBundle),
-// a proxy VM slot under the Linux VMs' memory cap, emu-vm with the slot's MAC, the vm-pf rules, the admin's ssh with the
-// bundle's pin and the guest's filter loaded, a fresh identity and host key (D-393), the host's DNS answers and the
-// proxy VM's vm-pf rules, the service images (loaded when the bundle is new or its guest copies are not the record's),
-// the guest's setup (proxyvm_guest.go) and the relay. The returned boot is never nil: stop undoes what it got to.
+// boot boots the proxy VM (boot n of this supervisor) and makes it ready: the bundle made or checked (prepare), the
+// VM started in a proxy VM slot with the vm-pf rules (start), the admin's ssh with a fresh identity and host key
+// (identify), and its services: the proxy VM's vm-pf rules, the service images, the guest's setup (proxyvm_guest.go)
+// and the relay with the host's DNS answers (serveIn). The returned boot is never nil: stop undoes what it got to.
 func (p proxyVM) boot(ctx context.Context, n int) (*proxyBoot, error) {
-	d := p.d
 	b := &proxyBoot{p: p}
-	vmDir, err := d.vmDir()
+	pb, err := p.prepare(ctx, b)
+	if err == nil {
+		err = b.start(ctx)
+	}
+	if err == nil {
+		err = b.identify(ctx, pb)
+	}
+	if err == nil {
+		err = b.serveIn(ctx, pb)
+	}
 	if err != nil {
-		return b, err
-	}
-	if why := d.notSetUp(vmDir); why != "" {
-		return b, sys.Refuse("the Linux VM route is not set up: "+why, d.plat.setUp)
-	}
-	golden, err := d.golden(vmDir, "")
-	if err != nil {
-		return b, err
-	}
-	want, err := wantProxyImages(ctx, d.c)
-	if err != nil {
-		return b, err
-	}
-	b.bundle = p.bundle(vmDir)
-	rec, fresh, err := p.proxyBundle(ctx, golden, b.bundle, want)
-	if err != nil {
-		return b, err
-	}
-	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
-	mem, err := d.memCap(size)
-	if err != nil {
-		return b, err
-	}
-	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, "proxy VM of "+instanceLabel(), false, mem); err != nil {
-		return b, err
-	}
-	b.held = true
-	mac := b.slot.pool.mac(b.slot.n)
-	if err := setBundleMAC(b.bundle, mac); err != nil {
-		return b, err
-	}
-	deadline := d.fx.clk.now().Add(proxyVMLife)
-	if b.vm, err = startVM(ctx, d.fx, d.exe(), b.bundle, size, b.slot, append(floorArgs(), "--deadline", strconv.FormatInt(deadline.Unix(), 10),
-		"--console", filepath.Join(b.bundle, linuxConsole))...); err != nil {
-		return b, err
-	}
-	if err := b.vm.waitStarted(ctx); err != nil {
-		return b, err
-	}
-	if err := waitBridge(ctx, d.fx, b.vm, bridgeTimeout); err != nil {
-		return b, err
-	}
-	b.pfUp = true
-	if err := d.pfc().up(ctx); err != nil {
-		return b, err
-	}
-	// A bundle booted before keeps the host key its last identity made (D-405); a fresh one has the golden's.
-	known := cloneKnown(b.bundle)
-	if fresh || !exists(known) {
-		known = d.goldenKnown(golden)
-	}
-	if b.admin, err = d.admin(); err != nil {
-		return b, err
-	}
-	g, err := waitBooted(ctx, d.fx, b.vm, &linuxLayout, mac, known, b.admin, bootTimeout, true)
-	if err != nil {
-		return b, err
-	}
-	token, err := newSessionToken()
-	if err != nil {
-		return b, err
-	}
-	if b.g, err = giveSessionID(ctx, d.fx, g, b.admin, b.vm, token, cloneKnown(b.bundle), d.idWait()); err != nil {
-		return b, err
-	}
-	if err := d.pfc().proxy(ctx); err != nil {
-		return b, err
-	}
-	if err := p.loadServices(ctx, b, rec, fresh, want); err != nil {
-		return b, err
-	}
-	if err := p.setUp(ctx, b, want); err != nil {
-		return b, err
-	}
-	if err := b.startRelay(ctx); err != nil {
 		return b, err
 	}
 	sys.Info("proxy VM boot %d: %s at %s, slot %d", n, filepath.Base(b.bundle), b.g.host, b.slot.n)
 	return b, nil
+}
+
+// preparedBundle is what prepare found: the golden, the host's service images, the bundle's record and whether the
+// bundle was made afresh.
+type preparedBundle struct {
+	golden string
+	want   proxyImages
+	rec    proxyRecord
+	fresh  bool
+}
+
+// prepare checks the route is set up and makes or keeps the bundle (proxyBundle) for the newest golden and the host's
+// service images.
+func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, err error) {
+	d := p.d
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return pb, err
+	}
+	if why := d.notSetUp(vmDir); why != "" {
+		return pb, sys.Refuse("the Linux VM route is not set up: "+why, d.plat.setUp)
+	}
+	if pb.golden, err = d.golden(vmDir, ""); err != nil {
+		return pb, err
+	}
+	if pb.want, err = wantProxyImages(ctx, d.c); err != nil {
+		return pb, err
+	}
+	b.bundle = p.bundle(vmDir)
+	pb.rec, pb.fresh, err = p.proxyBundle(ctx, pb.golden, b.bundle, pb.want)
+	return pb, err
+}
+
+// start takes a proxy VM slot, boots the bundle with its MAC, waits for vmnet's bridge and loads the vm-pf rules. The
+// slot is taken outside the Linux VMs' memory cap (D-464): the sessions that need this proxy VM reserved its memory when
+// they started (memCap), so a session that starts meanwhile never keeps it from booting, or booting again. The slot's
+// holder line still records its GiB, which every later start counts.
+func (b *proxyBoot) start(ctx context.Context) (err error) {
+	d := b.p.d
+	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
+	purpose := fmt.Sprintf("proxy VM of %s, %d GiB", instanceLabel(), size.memGB)
+	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, purpose, false, nil); err != nil {
+		return err
+	}
+	b.held = true
+	if err := setBundleMAC(b.bundle, b.slot.pool.mac(b.slot.n)); err != nil {
+		return err
+	}
+	deadline := d.fx.clk.now().Add(proxyVMLife)
+	if b.vm, err = startVM(ctx, d.fx, d.exe(), b.bundle, size, b.slot, append(floorArgs(), "--deadline", strconv.FormatInt(deadline.Unix(), 10),
+		"--console", filepath.Join(b.bundle, linuxConsole))...); err != nil {
+		return err
+	}
+	if err := b.vm.waitStarted(ctx); err != nil {
+		return err
+	}
+	if err := waitBridge(ctx, d.fx, b.vm, bridgeTimeout); err != nil {
+		return err
+	}
+	b.pfUp = true
+	return d.pfc().up(ctx)
+}
+
+// identify waits for the guest as its admin, with the bundle's own pin once it has booted before (the guest keeps the
+// host key its last identity made, D-405) or the golden's for a fresh bundle, then gives it this boot's identity and
+// pins the host key it makes. A bundle whose pin the guest no longer matches is made again at the next boot: its record
+// goes, and the failure is the boot's.
+func (b *proxyBoot) identify(ctx context.Context, pb preparedBundle) (err error) {
+	d := b.p.d
+	known := cloneKnown(b.bundle)
+	if pb.fresh || !exists(known) {
+		known = d.goldenKnown(pb.golden)
+	}
+	if b.admin, err = d.admin(); err != nil {
+		return err
+	}
+	g, err := waitBooted(ctx, d.fx, b.vm, &linuxLayout, b.slot.pool.mac(b.slot.n), known, b.admin, true)
+	if err != nil {
+		if !pb.fresh && strings.Contains(err.Error(), "Host key verification failed") {
+			_ = os.Remove(proxyRecordPath(b.bundle))
+			return fmt.Errorf("%w (the proxy VM's host key no longer matches its pin; the next boot makes it again)", err)
+		}
+		return err
+	}
+	token, err := newSessionToken()
+	if err != nil {
+		return err
+	}
+	b.g, err = giveSessionID(ctx, d.fx, g, b.admin, b.vm, token, cloneKnown(b.bundle), d.idWait())
+	return err
+}
+
+// serveIn readies the proxy VM's services: its vm-pf rules, its service images, the guest's setup and the relay.
+func (b *proxyBoot) serveIn(ctx context.Context, pb preparedBundle) error {
+	p := b.p
+	if err := p.d.pfc().proxy(ctx); err != nil {
+		return err
+	}
+	if err := p.loadServices(ctx, b, pb.rec, pb.fresh, pb.want); err != nil {
+		return err
+	}
+	if err := p.setUp(ctx, b, pb.want); err != nil {
+		return err
+	}
+	return b.startRelay(ctx)
 }
 
 // stop ends the boot: the relay, the guest (a clean shutdown when it answers, else forced), the DNS answers, the proxy
@@ -128,38 +165,56 @@ func (b *proxyBoot) stop(ctx context.Context, why string) {
 	if b == nil {
 		return
 	}
-	d := b.p.d
-	if b.relay != nil && !exited(b.relay) {
-		_ = b.relay.signal(os.Interrupt)
-		select {
-		case <-b.relay.done():
-		case <-d.fx.clk.after(5 * time.Second):
-		}
-	}
-	if b.vm != nil && !b.vm.exited() {
-		if b.g.host != "" && why != "" {
-			if err := shutdown(ctx, b.g, b.admin, b.vm); err != nil {
-				sys.Info("the proxy VM's shutdown: %v", err)
-			}
-		} else {
-			b.vm.forceStop()
-		}
-	}
+	b.stopRelay()
+	b.stopVM(ctx, why)
 	if b.dns != nil {
 		b.dns.close()
 	}
-	if b.pfUp {
-		if b.vm != nil {
-			if err := d.pfc().proxy(ctx); err != nil {
-				sys.Info("%v", err)
-			}
-		}
-		d.pfc().end(ctx, b.slot.path(d.c.HostStateDir))
-	}
+	b.endPF(ctx)
 	if b.held {
 		b.slot.release()
 	}
 	_ = os.RemoveAll(b.p.sockDir())
+}
+
+// stopRelay ends the relay's ssh, waiting up to 5 s.
+func (b *proxyBoot) stopRelay() {
+	if b.relay == nil || exited(b.relay) {
+		return
+	}
+	_ = b.relay.signal(os.Interrupt)
+	select {
+	case <-b.relay.done():
+	case <-b.p.d.fx.clk.after(5 * time.Second):
+	}
+}
+
+// stopVM shuts the guest down cleanly when it answered and the boot was ready (why set), and forces the stop otherwise.
+func (b *proxyBoot) stopVM(ctx context.Context, why string) {
+	if b.vm == nil || b.vm.exited() {
+		return
+	}
+	if b.g.host == "" || why == "" {
+		b.vm.forceStop()
+		return
+	}
+	if err := shutdown(ctx, b.g, b.admin, b.vm); err != nil {
+		sys.Info("the proxy VM's shutdown: %v", err)
+	}
+}
+
+// endPF drops the proxy VM's own vm-pf rules (vm-pf proxy finds it stopped) and ends its use of the guests' rules.
+func (b *proxyBoot) endPF(ctx context.Context) {
+	if !b.pfUp {
+		return
+	}
+	d := b.p.d
+	if b.vm != nil {
+		if err := d.pfc().proxy(ctx); err != nil {
+			sys.Info("%v", err)
+		}
+	}
+	d.pfc().end(ctx, b.slot.path(d.c.HostStateDir))
 }
 
 // setUp copies the proxy's configuration into the guest over the admin's ssh, as one tar on the command's stdin
@@ -230,8 +285,8 @@ const relayWait = 30 * time.Second
 const proxyDNSGuest = "127.0.0.1:3129"
 
 // startRelay starts the relay, the admin's ssh that forwards every socket of the sockets directory (0700, emu's
-// TMP) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest to the host's DNS answers, and waits
-// until each socket exists. The DNS answers start with the first relay of a boot.
+// TMP) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest to the host's DNS answers, which start
+// with a boot's first relay, and waits until each socket exists.
 func (b *proxyBoot) startRelay(ctx context.Context) error {
 	p, d := b.p, b.p.d
 	if err := os.MkdirAll(p.sockDir(), 0o700); err != nil {
@@ -260,7 +315,13 @@ func (b *proxyBoot) startRelay(ctx context.Context) error {
 		return fmt.Errorf("the proxy VM's relay: %w", err)
 	}
 	b.relay = r
-	deadline := d.fx.clk.now().Add(relayWait)
+	return b.waitSockets(ctx, stderr)
+}
+
+// waitSockets waits up to relayWait until the relay has made every socket, or its ssh exits.
+func (b *proxyBoot) waitSockets(ctx context.Context, stderr *tailWriter) error {
+	p, clk := b.p, b.p.d.fx.clk
+	deadline := clk.now().Add(relayWait)
 	for {
 		missing := ""
 		for _, port := range proxy.VMRelayPorts() {
@@ -272,15 +333,15 @@ func (b *proxyBoot) startRelay(ctx context.Context) error {
 		switch {
 		case missing == "":
 			return nil
-		case exited(r):
-			return sys.Errorf("the proxy VM's relay (ssh) exited (status %d): %s", r.status(), sys.Sanitize(strings.TrimSpace(stderr.String())))
-		case d.fx.clk.now().After(deadline):
+		case exited(b.relay):
+			return sys.Errorf("the proxy VM's relay (ssh) exited (status %d): %s", b.relay.status(), sys.Sanitize(strings.TrimSpace(stderr.String())))
+		case clk.now().After(deadline):
 			return sys.Errorf("the proxy VM's relay made no socket %s within %s", missing, relayWait)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-d.fx.clk.after(100 * time.Millisecond):
+		case <-clk.after(100 * time.Millisecond):
 		}
 	}
 }

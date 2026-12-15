@@ -123,7 +123,7 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 // verifySlot takes a slot of the route's pool for job's run of size without waiting: busy says why none was taken.
 func (d *Driver) verifySlot(job importer.VerifyJob, size vmSize) (slot, string, error) {
 	purpose := job.Slug.String() + " " + verifyPurpose
-	mem, err := d.memCap(size)
+	mem, err := d.memCap(size, true)
 	if err != nil {
 		return slot{}, "", err
 	}

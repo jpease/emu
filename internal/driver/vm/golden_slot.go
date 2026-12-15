@@ -160,6 +160,10 @@ func (p *slotPool) take(hostState, purpose string) (slot, error) {
 // instance, and the size of the VM that asks.
 type memCap struct {
 	limit, mine uint64
+	// proxy is the GiB of the instance's proxy VM a Linux VM session needs beside it (D-464): counted in what can ever
+	// fit, and, as reserve, in every start while that proxy VM holds no slot of its own, so a session never takes the
+	// memory the proxy VM it depends on boots, or boots again, into.
+	proxy, reserve uint64
 }
 
 // memMark is how a Linux slot's holder line records the memory its VM gets (memCap).
@@ -186,11 +190,15 @@ func (c memCap) over(others []string) (uint64, bool) {
 		}
 		used += n
 	}
-	return used, used+c.mine > c.limit
+	return used, used+c.mine+c.reserve > c.limit
 }
 
 // tooBig refuses a VM that is bigger than the whole cap: it could never start, so it is never queued.
 func (c memCap) tooBig() error {
+	if c.mine+c.proxy > c.limit && c.mine <= c.limit {
+		return sys.Errorf("this Linux VM needs %d GiB and its proxy VM %d GiB, more together than linux_vm_mem's %d GiB (the Linux VMs' memory cap), so it can never start; lower its mem or raise linux_vm_mem in policy.toml",
+			c.mine, c.proxy, c.limit)
+	}
 	if c.mine <= c.limit {
 		return nil
 	}
@@ -199,8 +207,12 @@ func (c memCap) tooBig() error {
 }
 
 func (c memCap) full(used uint64, holders []string) string {
-	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB (linux_vm_mem in policy.toml)",
-		c.limit, used, strings.Join(holders, "; "), c.mine)
+	proxyVM := ""
+	if c.reserve > 0 {
+		proxyVM = fmt.Sprintf(" and its proxy VM %d GiB", c.reserve)
+	}
+	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB%s (linux_vm_mem in policy.toml)",
+		c.limit, used, strings.Join(holders, "; "), c.mine, proxyVM)
 }
 
 // tryMem is try for a pool with a memory cap: a free slot whose holder line records mem GiB, held only while every

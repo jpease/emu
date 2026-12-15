@@ -7676,6 +7676,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     boot compares the record with the host's images now and the newest golden, and makes the bundle again when either
     changed (the Go module cache goes with it); before compose starts, it compares the guest's image IDs with the
     record and loads the images again when they differ.
+  - A bundle whose guest no longer matches its host key pin (ssh's "Host key verification failed") loses its record,
+    so the next boot makes it again instead of every boot failing.
 - **Reason:** what the Linux golden does for the session image (D-410): no registry pull in the guest, which has no
   egress but Squid's, and exactly the images the Docker stack runs. Layers rather than IDs: a single-platform save gets
   a manifest of its own, so the guest's ID is not the host's (D-410), and labels would not cover Squid, which emu does
@@ -7700,7 +7702,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     pools' sources, and the tunnels arrive from its gateway.
   - The boot's filter replaces the image's `table inet emu_guest` (D-392) in one transaction: input and output as the
     image has them; forwarded, only replies come in from the uplink, and only Squid's address goes out, to TCP 443 of
-    non-private addresses; a NAT table sends Squid's DNS (port 53 of the gateway) to the relay.
+    public addresses (not 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16,
+    198.18/15, 198.51.100/24, 203.0.113/24 or 224/3); a NAT table sends Squid's DNS (port 53 of the gateway) to the
+    relay.
   - DNS: the supervisor answers A and AAAA questions with the host's own resolver (30 s TTL, at most 512 bytes, other
     types refused) on an owner-only Unix socket; the relay's ssh forwards the guest's 127.0.0.1:3129, a port the
     image's sshd lets a remote forward use (D-391) and nothing in the proxy VM uses, to it; in the guest a Python relay
@@ -7749,21 +7753,28 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 - **Decision:**
   - The supervisor, the hidden `emu vm proxy serve`, is started detached (its own session; its log is
-    `<StateDir>/vm/proxy/serve.log`) by a session or verify run that finds none running, and holds the instance's
+    `<StateDir>/vm/proxy/serve.log`, which a start over 1 MiB makes `serve.log.1`) by a session or verify run that finds
+    none running, and holds the instance's
     `run.lock` for its life. It publishes `state.json`: its pid, the boot's number, ready or not, the address and slot,
     the last failure or how the last boot ended.
   - Every emu process that needs the proxy VM holds the instance's `use.lock` shared until it exits. The supervisor
     looks every second; once nobody has held it for 10 minutes, it takes it exclusively (a session that comes waits),
     shuts the guest down and exits.
   - A proxy VM that stops by itself while sessions use it (a crash, emu-vm killed, the boot's 24-hour deadline) is
-    booted again, with every boot's checks; three failed boots in a row while used end the supervisor, with the failure
-    in its state, which the waiting session reports.
-  - A Linux VM session watches its proxy VM every second: it starts a supervisor when none runs, and in a later boot
-    starts its key forwarder and MCP gateway again (emu run still holds their values).
+    booted again, with every boot's checks. The supervisor gives up after three failed boots in a row while used, or
+    after the third ready boot within 30 minutes that ended by itself; its state then holds why, which `emu vm proxy
+    status`, the doctors and the sessions report.
+  - A Linux VM session watches its proxy VM every second: it starts a supervisor when none runs, except after `emu
+    down` (the state says so: only a new session starts it) or within 10 minutes of one giving up, which it tells the
+    session's terminal once; and in a later boot it starts its key forwarder and MCP gateway again (emu run still
+    holds their values). A new session always tries.
   - Proxy VMs take slots of their own: four, `$EMU_HOST_STATE/vm/proxy-slots/{0..3}`, MACs `02:65:6d:75:03:01` to
-    `:04` (vm-pf proxy's, D-466), 2 vCPUs and 2 GB each, under `linux_vm_mem` with the Linux session VMs (D-402).
-    They do not count for `machine_cap` (no session runs there) nor stop the reaper deleting unstarted clones; they
-    keep the vm-pf rules loaded.
+    `:04` (vm-pf proxy's, D-466), 2 vCPUs and 2 GB each. A proxy VM's slot is taken outside the memory cap, so no
+    session can keep it from booting or booting again; the sessions pay for it instead: under `linux_vm_mem` (D-402)
+    a Linux VM session or verify run counts its instance's proxy VM's 2 GB, refused at once when the two can never fit
+    (naming the proxy VM), and reserved in every start while that proxy VM holds no slot (when it does, its slot's
+    holder line counts it). They do not count for `machine_cap` (no session runs there) nor stop the reaper deleting
+    unstarted clones; they keep the vm-pf rules loaded.
 - **Reason:** emu-vm stops its VM when its parent exits, so the proxy VM needs a parent that outlives any one session.
   D-013 rejects a supervisor of sessions; this one owns the proxy VM alone.
 - **Consequence:** `emu down` and `emu vm proxy stop` end it cleanly (SIGTERM); a killed supervisor takes emu-vm with
@@ -7792,10 +7803,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A fifth verb, `vm-pf proxy`, which the sudoers rule grants as an exact command line: it replaces the anchor
     `com.apple/099.EmuVMProxy`, which pf evaluates before `com.apple/100.EmuVM`. For each address vmnet's leases give a
     proxy VM MAC (D-464) whose neighbour entry, learnt afresh (`arp -d`, then one ping), names that MAC, it passes TCP
-    from the address to port 443 of every non-private address; with none, the anchor is emptied. It refuses unless
+    from the address to port 443 of every public address (D-462's list of the others); with none, the anchor is emptied. It refuses unless
     `up`'s rules are loaded. `down` flushes both anchors, and `check` is bad when the proxy anchor holds rules while the
     guests' does not.
-  - The supervisor runs it once the proxy VM has taken its identity, and again after it stopped.
+  - The supervisor runs it once the proxy VM has taken its identity, and again after it stopped. Before a Linux VM
+    session boots the proxy VM, its doctor refuses, naming `emu vm install`, when the installed vm-pf is not this emu's
+    or `sudo -n -l` lacks one of the five grants.
   - `up` kills the guest addresses' states only when the rules were not loaded as it loads them. Before, every session
     start cut the proxy VM's connections to the providers, which carry every running session's traffic.
 - **Reason:** Squid must reach the providers, and the host's pf stays the layer a guest cannot change (D-370). Port 443
@@ -7810,7 +7823,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision:**
   - `emu vm proxy status` prints the supervisor's state, the bundle and its images, and the log; `emu vm proxy stop`
     ends the proxy VM (a running session boots it again).
-  - `emu down` stops it before the compose project; `emu reload` stops it, so it boots with the current policy.
+  - `emu down` stops it, and its state then says so: no running session's watch starts it again, so it stays down
+    until the next `emu run`; the compose project is brought down whether or not that stop failed. `emu reload` stops
+    it, so it boots with the current policy. Neither makes the proxy VM's state directory for an instance that never
+    ran one.
   - `emu doctor` has a "Linux VM route: proxy VM" line while `linux_route = "vm"`, missing only when its last boot
     failed and no supervisor is trying again; `emu vm doctor` prints its state.
   - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets, its ready state, and the

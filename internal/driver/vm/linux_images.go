@@ -275,7 +275,7 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 	fx := g.fx
 	fx.neighbour = func(context.Context, string) (string, error) { return normMAC(mac), nil }
 	admin := login{user: linuxAdmin, key: g.keys.admin()}
-	gu, err := waitBooted(ctx, fx, vm, &linuxLayout, mac, pin, admin, bootTimeout, true)
+	gu, err := waitBooted(ctx, fx, vm, &linuxLayout, mac, pin, admin, true)
 	if err != nil {
 		return err
 	}

@@ -150,13 +150,8 @@ func (s *session) runKeysVM(ctx context.Context, kp *keyProc) error {
 
 // startMCPVM starts the session's MCP gateway in the proxy VM, as startMCP does on the host.
 func (s *session) startMCPVM(ctx context.Context) error {
-	dir, err := s.d.c.MkTemp(config.TempMCP, 0o700)
+	mp, err := s.newMCPProc()
 	if err != nil {
-		return err
-	}
-	mp := &mcpProc{dir: dir}
-	s.mcp = mp
-	if mp.sock, err = helperSocket(dir, mcpSocketName, "MCP gateway"); err != nil {
 		return err
 	}
 	return s.runMCPVM(ctx, mp)
@@ -242,10 +237,11 @@ func answers(sock string) bool {
 }
 
 // watchProxyVM keeps a Linux VM session's proxy VM side up while the session runs (D-464): every proxyVMPoll it starts
-// the supervisor again when none runs (the supervisor boots the proxy VM again when it stops by itself), and once the
-// proxy VM is ready in a later boot it starts the session's key forwarder and MCP gateway again, which went with the
-// earlier boot. The session's tunnel never notices: its forwards end on the relay's sockets, which the next boot makes
-// again under the same names.
+// the supervisor again when none runs (the supervisor boots the proxy VM again when it stops by itself), unless emu
+// down stopped it or one gave up less than proxyRespawnAfter ago, which it says once; and once the proxy VM is ready in
+// a later boot it starts the session's key forwarder and MCP gateway again, which went with the earlier boot. The
+// session's tunnel never notices: its forwards end on the relay's sockets, which the next boot makes again under the
+// same names.
 func (s *session) watchProxyVM() {
 	if !s.d.plat.linux || s.stopProxy != nil {
 		return
@@ -253,45 +249,66 @@ func (s *session) watchProxyVM() {
 	s.stopProxy, s.proxyDone = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(s.proxyDone)
-		pv := s.d.proxyVM()
+		said := ""
 		for {
 			select {
 			case <-s.stopProxy:
 				return
 			case <-s.d.fx.clk.after(proxyVMPoll):
 			}
-			st, up, err := pv.status()
-			if err != nil {
-				continue
-			}
-			if !up {
-				_ = pv.spawn() // a second supervisor exits at once on the run lock
-				continue
-			}
-			if !st.Ready {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), keyStartTimeout+10*time.Second)
-			if kp := s.keys; kp != nil && kp.p != nil && exited(kp.p) && kp.boot != st.bootKey() {
-				_ = kp.stdin.Close()
-				if err := s.runKeysVM(ctx, kp); err != nil {
-					fmt.Fprintf(os.Stderr, "\r\nemu: the key forwarder did not start again in the proxy VM: %v\r\n", err)
-				}
-			}
-			if mp := s.mcp; mp != nil && mp.p != nil && exited(mp.p) && mp.boot != st.bootKey() {
-				_ = mp.stdin.Close()
-				if mp.live != nil {
-					for _, msg := range mp.live.Stop() {
-						fmt.Fprintf(os.Stderr, "\r\nemu: MCP: %s\r\n", sys.SanitizeLine(msg))
-					}
-				}
-				if err := s.runMCPVM(ctx, mp); err != nil {
-					fmt.Fprintf(os.Stderr, "\r\nemu: the MCP gateway did not start again in the proxy VM: %v\r\n", err)
-				}
-			}
-			cancel()
+			said = s.proxyTick(said)
 		}
 	}()
+}
+
+// proxyTick is one look of watchProxyVM; said is the last reason it gave for not starting a supervisor, which it
+// returns so the same reason is said once.
+func (s *session) proxyTick(said string) string {
+	pv := s.d.proxyVM()
+	st, up, err := pv.status()
+	switch {
+	case err != nil:
+		return said
+	case !up && st.respawnable(s.d.fx.clk.now()):
+		_ = pv.spawn() // a second supervisor exits at once on the run lock
+		return ""
+	case !up:
+		why := orUnknown(st.Error)
+		if st.Down {
+			why = "emu down stopped it"
+		}
+		if why != said {
+			fmt.Fprintf(os.Stderr, "\r\nemu: the proxy VM is down (%s); this session has no egress until it runs again (emu vm proxy status)\r\n", sys.SanitizeLine(why))
+		}
+		return why
+	case st.Ready:
+		ctx, cancel := context.WithTimeout(context.Background(), keyStartTimeout+10*time.Second)
+		defer cancel()
+		s.restartSidecars(ctx, st)
+	}
+	return ""
+}
+
+// restartSidecars starts the session's key forwarder and MCP gateway again when they ran in an earlier boot of the
+// proxy VM than st's.
+func (s *session) restartSidecars(ctx context.Context, st proxyState) {
+	if kp := s.keys; kp != nil && kp.p != nil && exited(kp.p) && kp.boot != st.bootKey() {
+		_ = kp.stdin.Close()
+		if err := s.runKeysVM(ctx, kp); err != nil {
+			fmt.Fprintf(os.Stderr, "\r\nemu: the key forwarder did not start again in the proxy VM: %v\r\n", err)
+		}
+	}
+	if mp := s.mcp; mp != nil && mp.p != nil && exited(mp.p) && mp.boot != st.bootKey() {
+		_ = mp.stdin.Close()
+		if mp.live != nil {
+			for _, msg := range mp.live.Stop() {
+				fmt.Fprintf(os.Stderr, "\r\nemu: MCP: %s\r\n", sys.SanitizeLine(msg))
+			}
+		}
+		if err := s.runMCPVM(ctx, mp); err != nil {
+			fmt.Fprintf(os.Stderr, "\r\nemu: the MCP gateway did not start again in the proxy VM: %v\r\n", err)
+		}
+	}
 }
 
 // stopProxyWatch ends watchProxyVM, before the sidecars stop.
