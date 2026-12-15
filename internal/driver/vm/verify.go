@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -82,7 +83,7 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 // deletes one a killed emu left. A failed dependency fetch is not counted: the registry proxy sees every VM's tunnel as
 // the host.
 func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult {
-	p, err := d.verifyPlan(job)
+	p, err := d.verifyPlan(ctx, job)
 	if err != nil {
 		return verifyNotRun(job, "", err)
 	}
@@ -149,8 +150,9 @@ const linuxVerifyPurpose = "linux-verify"
 
 // verifyPlan is the boot of job's run: the newest golden (with the identity daemon, as a session's fresh clone needs),
 // the repo's VM size from policy, the free-space floor's default, emu-vm's deadline past both limits, and the policy's
-// verify_allow hosts with the published ports their slot's verify listener is among.
-func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
+// verify_allow hosts with the published ports their slot's verify listener is among; on the Linux VM route the
+// golden's copy of the job's image, which the command runs in (D-413).
+func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessionPlan, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
 		return sessionPlan{}, err
@@ -164,6 +166,18 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	}
 	if p.size, err = d.sizeFor(driver.RunOptions{}, job.Repo); err != nil {
 		return sessionPlan{}, err
+	}
+	if d.plat.linux {
+		pol, err := policy.LoadPolicy(d.c.ConfigDir)
+		if err != nil {
+			return sessionPlan{}, err
+		}
+		o := driver.RunOptions{Image: job.Image}
+		pol.Apply(&o, job.Repo, d.Defaults()) // the repo's shm, as the container route's verify gets it
+		o.Image = job.Image
+		if err := d.planImage(ctx, &p, &o); err != nil {
+			return sessionPlan{}, err
+		}
 	}
 	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
 		return sessionPlan{}, err
@@ -298,10 +312,15 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 		return verifyNotRun(job, "the verify run's "+s.p.vmName+" VM did not start: ", err)
 	}
 	job.Starting("a throwaway clone of " + filepath.Base(s.p.golden) + " whose only network reaches " + driver.VerifyReach(job))
-	remote := bashScript(verifyEnv(job), s.lay().verifyScript(), driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0
+	l, remote := s.d.agent(), bashScript(verifyEnv(job), s.lay().verifyScript(), driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0
+	if s.p.image != "" {
+		cmd := slices.Concat([]string{"/usr/bin/env"}, verifyContainerEnv(job), []string{"/bin/bash", "-c", s.lay().verifyScript()},
+			driver.VerifyScriptArgs(job))
+		l, remote = s.p.admin, s.lay().containerCommand(s.p.container(), cmd)
+	}
 	r := driver.RunVerifyClient(job, filepath.Base(s.p.golden), "ssh", s.d.verifyLimitOr(job),
 		func(stdin io.Reader, stdout, stderr io.Writer) error {
-			return s.g.ssh(s.ctx, s.d.agent(), remote, cmdIO{stdin: stdin, stdout: stdout, stderr: stderr})
+			return s.g.ssh(s.ctx, l, remote, cmdIO{stdin: stdin, stdout: stdout, stderr: stderr})
 		},
 		func() error {
 			// As docker stop does in a container: end every process of the agent's, which ends the command's ssh.
@@ -360,6 +379,12 @@ func (s *session) startVerify(ctx context.Context, in verifyInputs) error {
 	if err := sys.InSpan(ctx, "self-check", s.verifyCheck, sys.WaitsOn(s.tunnelUp.ID())); err != nil {
 		return err
 	}
+	if s.p.image != "" {
+		s.push = s.g
+		if err := sys.InSpan(ctx, "docker.start", s.dockerIn); err != nil {
+			return err
+		}
+	}
 	return sys.InSpan(ctx, "verify.inputs", func(ctx context.Context) error { return s.verifyInputsIn(ctx, in) })
 }
 
@@ -417,6 +442,11 @@ func (s *session) verifyInputsIn(ctx context.Context, in verifyInputs) error {
 // PATH, a UTF-8 locale, EMU_VERIFY=1, the repo's policy env and the registry settings for the tunnel's end of emu's
 // registry proxy (driver.VerifyRegistryEnv), which the policy env overrides.
 func verifyEnv(job importer.VerifyJob) []string {
-	return slices.Concat([]string{"PATH=" + refreshPath, "LANG=en_US.UTF-8", "EMU_VERIFY=1"}, job.Env,
-		driver.VerifyRegistryEnv(job.Env, goproxyURL))
+	return slices.Concat([]string{"PATH=" + refreshPath, "LANG=en_US.UTF-8"}, verifyContainerEnv(job))
+}
+
+// verifyContainerEnv is verifyEnv in the session image's container on a Linux guest (D-413), whose PATH and locale are
+// the image's and the container's.
+func verifyContainerEnv(job importer.VerifyJob) []string {
+	return slices.Concat([]string{"EMU_VERIFY=1"}, job.Env, driver.VerifyRegistryEnv(job.Env, goproxyURL))
 }

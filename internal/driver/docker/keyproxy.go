@@ -57,7 +57,7 @@ func planKeys(id SessionID, d Deadline, image string, ks tool.HeldKeys, creds []
 func keyArgs(id SessionID, d Deadline, image string, ks tool.HeldKeys, creds []driver.Credential) []string {
 	a := []string{"run", "-i", "--rm", "--sig-proxy=false", "--name", id.Keys(), "--network", id.KeysNetwork(),
 		"--memory", "256m", "--memory-swap", "256m", "--cpus", "1", "--pids-limit", "64", "--ulimit", "core=0"}
-	a = append(a, hardenArgs()...)
+	a = append(a, HardenArgs()...)
 	a = append(a, "--label", "emu=1", "--label", deadlineLabel+"="+d.String(), "--label", id.label())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-e", "HTTPS_PROXY="+keysProxyURL, image)

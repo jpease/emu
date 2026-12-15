@@ -2939,6 +2939,8 @@ export, status and clean helpers keep the base image.
 
 - `emu run` refuses when the image is not built, or was not built by `emu build NAME`, and notes when the base was
   rebuilt after it.
+- The Linux VM route runs the Linux golden's copy of the image: `emu vm golden linux` loads every extension built
+  on the current base, and a session refuses a golden that lacks it or holds another build than the host's (D-412).
 - The macOS VM route ignores the key, with a note.
 - `emu policy show` prints the image (`image ... # default` or `# policy [repo]`), and `emu ls` lists each container
   workspace's extension image and whether it is built.
@@ -3068,7 +3070,7 @@ unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, out
 issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issues and emu outbox; repo only
 allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm; repo only
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
-image = "web-test"                       # sessions run emu-web-test:latest; repo only, container route
+image = "web-test"                       # sessions run emu-web-test:latest; repo only, container and Linux VM routes
 publish = [3000]                         # like --publish, at every run; repo only
 verify = "just check-repo"               # emu import runs it on each imported branch, registry proxy only; repo only, both routes
 verify_report = "junit:build/junit.xml"  # the test report verify writes; import flags only failures new against the base; repo only, needs verify
@@ -3848,6 +3850,11 @@ verify_allow = ["cdn.example.com"]
 - A run that fails because of emu, before the command (the golden missing, the VM not booting, a failed self-check), is `not run`, with the reason and `emu vm doctor` to try. A failure inside the script (bundle, fetch, checkout, include copy) is `could_not_start`, as in a container.
 - The registry proxy sees every VM's tunnel as the host, so a failed dependency fetch is not counted (`fetch_errors` stays 0).
 
+On the Linux VM route a run is the same in a throwaway `vm_dir/linux-verify-PID.bundle` of the Linux golden, with one
+difference (D-413): the command runs in a container of the golden's copy of the repo's image (the session image, or
+its `image` extension), as a session's tool does ([Linux VM route](#linux-vm-route)), so it has the container
+route's toolset, PATH and `/dev/shm` (the repo's `shm`).
+
 **How the branch gets there.**
 
 - Once per import (or `emu verify`), and only if a run is needed, the host packs the history of its HEAD and of the policy `base` branch into a temporary directory (`git pack-objects`, hooks off). Every run mounts it read-only at `/seed`.
@@ -4140,7 +4147,8 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   - Docker Engine at pinned versions, off at boot, with its proxy and every login's proxy variables set to the
     session tunnel's `http://127.0.0.1:3128`;
   - git, Git LFS, curl, the CA certificates and procps, which a session's workspace scripts and self-check use
-    (D-404). No agent CLI: a Linux VM session runs only tools the image has (`shell`), and another tool exits 127;
+    (D-404). No agent CLI or toolchain: a Linux VM session's tool runs in a container of the session image, which
+    the golden carries (D-410, D-411);
   - `console=hvc0` with `serial-getty@hvc0` masked, no host keys, an empty `/etc/machine-id`, and cloud-init for the
     golden's first boot only;
   - `/etc/emu/manifest` (the pinned inputs and installed versions) and `/etc/emu/packages` (every package);
@@ -4169,13 +4177,22 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   `emu-vm linux-create`: a sparse disk of N GB (default 32), and a seed with a host key made on the host (pinned in
   `linux-golden-<digest>.bundle.known_hosts` before the guest first runs) and the `admin` and `agent` keys from
   `~/.config/emu/vm/linux/`. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
-  cloud-init and powers itself off. `--file` takes an archive from `just linux-image` instead, which no pin checks.
-  It refuses when `linux-image.pin` names no image for the binary's sources. It needs no sudo and no vm-pf: the
-  first boot reaches no network, and the guest filter is up from its start. It works in `vm_dir/linux-PID.work`
-  (0700) and `vm_dir/linux-PID.bundle`; a killed run's are deleted by the next run (and the bundle by `emu reap`).
-- **`emu vm golden ls`** lists the Linux goldens after the macOS ones (`MACOS` column `linux`, `DIGEST` the archive's),
-  the newest marked as the one Linux VM sessions clone. `emu vm golden rm NAME` deletes an older one with its
-  `.known_hosts`; the newest stays.
+  cloud-init and powers itself off. A second boot, in a Linux slot of its own (2 CPUs, 2 GB, under `linux_vm_mem`, at
+  most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker save` on the host,
+  `docker load` in the guest; D-410): this host's session image (`emu:latest`) and every image extension built on
+  it (`emu build NAME`; one built on an earlier base is named and left out). They are recorded in
+  `linux-golden-<digest>.bundle.images` (tag, the host's and the guest's image ID, the base's asset digest, an
+  extension's definition). The digest in the name covers the archive and the host's image IDs: the same inputs find
+  the golden made already, and a new golden deletes the older Linux goldens. `--file` takes an archive from `just
+  linux-image` instead, which no pin checks. It refuses when `linux-image.pin` names no image for the binary's sources,
+  and when the host's session image was not built from this emu's sources (run `emu build refresh` first). It needs
+  no sudo and no vm-pf: the guest's own filter lets nothing out, and the load boot reaches the guest only by its
+  pinned host key. It works in `vm_dir/linux-PID.work` (0700) and `vm_dir/linux-PID.bundle`; a killed run's are
+  deleted by the next run (and the bundle by `emu reap`). With a 7 GB session image it took about
+  70 s and the golden 7.7 GB on disk, 6.4 GB of it the image.
+- **`emu vm golden ls`** lists the Linux goldens after the macOS ones (`MACOS` column `linux`, `DIGEST` that of the
+  archive and session images), the newest marked as the one Linux VM sessions clone. `emu vm golden rm NAME` deletes
+  an older one with its `.known_hosts`, `.assets` and `.images`; the newest stays.
 
 ## Linux VM route
 
@@ -4197,6 +4214,13 @@ How a session runs (docs/design-vm-driver.md section 11):
   (`emu-guest-filter.service`) active, the session identity over the admin's ssh (`guest.sh session-id`, whose fresh
   host key every later connection pins), the tunnel to its slot's proxy listeners, the self-check, the workspace and
   the tool as `agent` in `/home/agent/work/repo`.
+- The tool runs in a container of the golden's copy of the session image (D-411), so it has the container route's
+  agent CLIs and toolset. While the workspace goes in, the admin starts the guest's Docker; then `sudo docker run`
+  over the admin's ssh starts the container with the container route's hardening (no capabilities, read-only root,
+  user 1000), the guest's network (its loopback carries the tunnel), `/home` (HOME and workspace) at the guest's
+  paths, emu's root-owned installs read-only, the proxy variables pointing at the tunnel's `http://127.0.0.1:3128`,
+  and the session's environment. The agent has no Docker socket. A repo's `image = "NAME"` runs the golden's copy of
+  `emu-NAME:latest`. `emu verify` runs its command in the same container (D-413).
 - The workspace lives between sessions in `~/.local/state/emu/vm/linux-ws/<slug>/`, as the macOS VM route's does
   (repo.tar, home.tar, the export and the status probe). `emu ls` shows these workspaces with route `linux-vm`, and
   live sessions under "running VM sessions". `emu sync` queues for the next session.
@@ -4205,7 +4229,11 @@ How a session runs (docs/design-vm-driver.md section 11):
   pinned, exports it and deletes it, as on the macOS VM route.
 - Tasks and schedules run on it like any session, and count against `machine_cap` (a Linux VM's slot is listed with
   the macOS VMs').
-- `docker`, `verify_docker` and `docker_mem` are refused on this route for now. `--shm` is ignored with a note.
+- `docker`, `verify_docker` and `docker_mem` are refused on this route for now. `--shm` sizes the container's
+  `/dev/shm` (default 1g, as on the container route).
+- A session refuses a golden whose session image was built from other image sources than this emu's (`image.pin`),
+  or that records none, and one that lacks the repo's image extension or holds another build of it than the host's,
+  each with `emu vm golden linux` (D-412): after `emu build refresh` or `emu build NAME`, make the golden again.
 
 **Slots and the memory cap.** Linux VMs do not count against the two macOS VMs. They take one of four slots of their
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
@@ -4218,8 +4246,9 @@ and use `idle_timeout` to end idle sessions.
 **`emu vm doctor`** checks this route too, when `linux_route = "vm"` or vm_dir holds a Linux golden: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
 made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
-emu's image sources, and the admin's and agent's keys exist. It prints `Linux VM route: OK`, or each problem with
-`emu vm golden linux` to fix it. A golden made before emu recorded its image sources fails the check; make a new one.
+emu's image sources, its `.images` holds a session image built from this emu's sources, and the admin's and agent's
+keys exist. It prints `Linux VM route: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before
+emu recorded its image sources or loaded the session image fails the check; make a new one.
 
 **Root checks before turning it on.** These need root and are yours to run once, with a Linux clone running: start
 `emu run shell` on a Linux repo as an instance whose policy sets `linux_route = "vm"` (the tests' instance `it` will
@@ -4240,10 +4269,13 @@ do), which runs `vm-pf up` itself, and keep its shell open.
 
 **Tests.** `go test -tags vm ./internal/driver/vm/ -run '^TestLinuxVM'` (and `just integration`, which builds with the
 `integration` tag) boot Linux VMs as the instance `it`: its config directory (`~/.config/emu-it`, or `EMU_CONFIG`)
-must set `vm_dir` and `linux_route = "vm"`, and its vm_dir must hold a Linux golden; otherwise they skip. They run a
-session round trip with import, crash cleanup at the start and during the tool, the memory cap with `--wait`, and a
-full slot pool. They load vm-pf with sudo; `EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the
-neighbour check, for a runner without the sudo grant.
+must set `vm_dir` and `linux_route = "vm"`, and its vm_dir must hold a Linux golden made from the instance's session
+image (`emu-it.emu:latest`); otherwise they skip. They run a session round trip with import, the agent CLIs and the
+egress from the container, an image extension (when the golden holds one; `EMU_IT_EXT_CHECK` is a command proving
+it is that image), a verify run with `go test`, the refusal of a golden with a stale session image, crash cleanup at
+the start and during the tool, the memory cap with `--wait`, and a full slot pool. They load vm-pf with sudo;
+`EMU_VM_IT_NO_ROOT=1` makes them answer vm-pf themselves and skip the neighbour check, for a runner without the sudo
+grant.
 
 ## Updating pins
 

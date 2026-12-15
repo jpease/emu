@@ -1488,8 +1488,10 @@ must stay on https.
 6. boots it once (2 CPUs, 2 GB, a 10 minute deadline, the console to a file in the work directory). The run succeeds
    only when `emu-vm` exits 0 with the seed gone, which happens only when the guest powered itself off (D-384);
    otherwise the console's end is shown;
-7. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
-   uses it) and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being the archive's.
+7. boots it a second time and loads the host's session images into the guest's Docker (section 12, D-410);
+8. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
+   uses it), `.assets` and `.images`, and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being
+   that of the archive and the host's image IDs; then deletes the older Linux goldens.
 
 The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network, so it runs without
 vm-pf; the guest filter is up before the network.
@@ -1595,4 +1597,66 @@ stopping about 1 s after the kill.
 
 Not run: anything with root (the owner's checks in docs/reference.md, Linux VM route), so the neighbour check and the
 host's vm-pf rules with a Linux guest are unverified; verify on this route; a session with a held key, an MCP gateway
-or published ports; a tool other than `shell` (the image carries no agent CLI).
+or published ports; a tool other than `shell` (the image carries no agent CLI; section 12 runs the tool in the
+session image).
+
+## 12. The session image in a Linux VM (#120)
+
+A Linux VM session's tool runs in a container of the pinned session image inside its VM, so it has the container
+route's agent CLIs and toolset while the VM stays the isolation boundary. Decisions: D-410 (the golden carries the
+images), D-411 (the session's container), D-412 (the drift refusals), D-413 (verify).
+
+### 12.1 The golden's images
+
+`emu vm golden linux` reads, before anything else, what it will load (`hostSessionImages`): the instance's session
+image (`config.Config.Image`), refused unless `emu build` made it from this binary's `image/` sources (the container
+route's `CheckImage`) and it is `linux/arm64`, and each extension under the config directory's `images/` whose
+`emu-NAME:latest` is current or edited on that base. After the seed's first boot (10.3), `loadImages` boots the
+scratch bundle again:
+
+1. a Linux slot (`linuxSlots.sessionSlot`, not waiting, under `linux_vm_mem`), its MAC set on the bundle;
+2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline and a console file in the work directory;
+3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit; the neighbour check is
+   answered by the slot's MAC, since the host key is this golden's alone until it is published;
+4. `sudo systemctl start docker.service`, then `docker save --platform linux/arm64 REF...` on the host piped into
+   `sudo docker load -q` over the admin's ssh;
+5. `sudo docker image inspect --format {{.Id}} REF...` for the guest's IDs (a single-platform save makes a manifest
+   of its own, so they are not the host's);
+6. Docker stopped, `fstrim /`, a clean shutdown, and the golden's MAC put back.
+
+`<golden>.images` records, per image, the tag, the host's ID, the guest's ID, and the base's `emu.assets` or an
+extension's `emu.def` and `emu.base`.
+
+### 12.2 A session
+
+The session of 11.2 with these changes:
+
+- The plan (`planImage`) reads the golden's record: `checkGoldenImages` refuses a base built from other sources than
+  `ImageAssets` (also in the driver's doctor), and `sessionImage` picks the base or the repo's extension, refusing one
+  the golden lacks or whose host image changed since.
+- `rootInstalls` starts with `docker.start`: the admin starts Docker and checks the guest holds the image ID, in the
+  lane beside the agent's HOME and clone.
+- `runTool` runs `containerToolCommand` over the admin's ssh: `containerScript` (as root through `sudo -n bash`)
+  runs `docker run --name emu-session` with `containerOptions` (`--rm --init --pull never --network host`,
+  `dockerdriver.HardenArgs`, the pids and file limits, `--shm-size`, `-v /home:/home`, `-v /run/emu:/run/emu:ro`, the
+  proxy, locale and build variables), the root installs that exist mounted read-only, and the login's `TERM`. It
+  removes the container when it ends, on SIGHUP (the tool's ssh ended) and on SIGTERM. In the container, after the
+  image's entrypoint, `containerToolScript` changes to the repo, sources and deletes the session's environment file
+  and execs the tool.
+- The export, the store and the workspace scripts are unchanged; `kill -KILL -1` as the agent at the end also ends the
+  container's processes, which run as uid 1000.
+
+### 12.3 Measured
+
+macOS 27.2, the instance `it`, `emu-it.emu:latest` at `image.pin`'s digest (6.98 GB), 2 vCPU and 2 GB VMs, vm-pf
+answered by the tests (`EMU_VM_IT_NO_ROOT=1`):
+
+- golden: 1.3 GB on disk sealed, 7.7 GB with the image (6.4 GB more; 6.6 GB in the guest's `/var/lib/containerd`);
+  `emu vm golden linux --file` 65-70 s (load boot 49-55 s), 105 s with one small extension;
+- a fresh clone: Docker started in 1.07 s, the first container in 0.61 s, `claude --version` in 0.86 s; the round
+  trip test 24.7 s and 29.6 s in two runs, against 25.6-25.8 s before;
+- every `TestLinuxVM` test passed with the tool in the container, as did `claude`, `codex`, `omp`, `gemini`, `go`,
+  `node`, `python3` and `cargo` in a session, an extension's session, and a verify run of `go test`.
+
+Not run: the root checks (vm-pf and the neighbour check with a Linux guest), a held key or an MCP gateway through the
+container on a real VM, and a pull of the published Linux image (the image was built with `just linux-image`).

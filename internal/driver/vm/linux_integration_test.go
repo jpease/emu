@@ -23,6 +23,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,6 +36,8 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -176,9 +179,10 @@ func (x *vmIT) noVMLeft(slug repo.Slug) {
 	}
 }
 
-// A task's round trip in a Linux VM: the seed, a session as the agent in the guest's clone (no sudo, its HOME and the
-// workspace at the Linux layout's paths, the provider keys file gone, the guest's filter loaded), then emu import. The
-// macOS slots stay free and held ones do not stop it: Linux VMs take slots of their own (D-402). Nothing is left.
+// A task's round trip in a Linux VM: the seed, a session as the agent in the session image's container in the guest
+// (D-411: no sudo, no Docker socket, its HOME and the workspace at the Linux layout's paths, the provider keys file
+// gone, the session identity readable), then emu import. The macOS slots stay free and held ones do not stop it: Linux
+// VMs take slots of their own (D-402). Nothing is left.
 func TestLinuxVMRoundTrip(t *testing.T) {
 	x := newLinuxIT(t)
 	for n := range macSlots.count { // both macOS slots held: the Linux VM needs neither
@@ -196,7 +200,8 @@ test "$HOME" = `+linuxLayout.home+`
 git log -1 --format=%s | grep -qx one
 test ! -e `+linuxLayout.env+`
 ! sudo -n true 2>/dev/null
-test "$(systemctl is-active `+linuxFilterUnit+`)" = active
+test ! -e /var/run/docker.sock; test ! -e /run/docker.sock
+test "$EMU_ROUTE" = vm
 grep -qx '[0-9a-f]\{64\}' /run/emu/session-id
 echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two
 echo kept > "$HOME/marker"; echo dirty > wip.txt
@@ -233,6 +238,147 @@ echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pict
 lib="Pictures/Photos Library.photoslibrary"
 test ! -e "$HOME/$lib"; test "$(cat "$HOME/deep/$lib/y")" = deep; test "$(cat "$HOME/Pictures/p")" = p`))
 	x.noVMLeft(slug)
+}
+
+// The agent's tools come from the session image (D-410, D-411): the container runs the golden's copy of this host's
+// session image, whose agent CLIs answer, and its only way out is the tunnel to the proxy: direct connections fail,
+// and the proxy gives the llm profile's answer to a CONNECT.
+func TestLinuxVMSessionImage(t *testing.T) {
+	x := newLinuxIT(t)
+	vmDir, err := x.d.vmDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := x.d.golden(vmDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi, err := readGoldenImages(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := imageext.ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
+		t.Fatalf("the golden holds %s of %s, the host %q (%v): run emu vm golden linux as the instance %q", gi.Base.Host, gi.Base.Ref, id, ok, testinstance.Name)
+	}
+	root, _ := x.linuxRepo("image")
+	x.mustRun(root, shell(proxy.NetLLM, `set -e
+for t in claude codex omp gemini git node python3 cargo; do "$t" --version >/dev/null; done
+go version >/dev/null
+test "$HTTPS_PROXY" = http://`+guestPort+`
+test "$(id -u)" = 1000
+! curl -s --noproxy '*' --max-time 5 https://1.1.1.1 >/dev/null 2>&1
+test "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 10 https://github.com || true)" = 403`))
+}
+
+// A repo whose policy names an image extension runs the golden's copy of it (D-410, D-412), and one naming an
+// extension the golden lacks is refused before anything boots. It skips unless the golden holds an extension (emu build
+// NAME, then emu vm golden linux, as the instance "it"). EMU_IT_EXT_CHECK, when set, is a command the session runs in
+// the extension's container to prove it is that image.
+func TestLinuxVMExtensionImage(t *testing.T) {
+	x := newLinuxIT(t)
+	vmDir, err := x.d.vmDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := x.d.golden(vmDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi, err := readGoldenImages(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gi.Extensions) == 0 {
+		t.Skipf("%s holds no image extension: emu build NAME, then emu vm golden linux, as the instance %q", filepath.Base(g), testinstance.Name)
+	}
+	root, _ := x.linuxRepo("ext")
+	check := os.Getenv("EMU_IT_EXT_CHECK")
+	if check == "" {
+		check = "true"
+	}
+	o := shell(proxy.NetLLM, "set -e; claude --version >/dev/null; "+check)
+	o.Image = imageext.Name(gi.Extensions[0].Ext)
+	x.mustRun(root, o)
+	o = shell(proxy.NetLLM, "true")
+	o.Image = "not-in-the-golden"
+	if _, err := x.run(root, o); err == nil || !strings.Contains(err.Error(), "emu build not-in-the-golden, then emu vm golden linux") {
+		t.Errorf("an extension the golden lacks: %v", err)
+	}
+}
+
+// emu verify on the Linux VM route runs its command in the session image's container (D-413): go test, which only the
+// image has, passes on a working commit and fails on a broken one, and no clone is left.
+func TestLinuxVMVerifyGo(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.linuxRepo("verify")
+	dir := root.String()
+	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/calc\n\ngo 1.21\n")
+	writeFile(t, filepath.Join(dir, "calc.go"), "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
+	writeFile(t, filepath.Join(dir, "calc_test.go"), "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(Add(2, 3))\n\t}\n}\n")
+	x.git(dir, "add", ".")
+	x.git(dir, "commit", "-q", "-m", "calc")
+	state := t.TempDir()
+	v := importer.Verification{Command: "go test ./...", Verifier: x.d,
+		Store: importer.VerifyStore(state, slug), BaseStore: importer.VerifyBaseStore(state, slug)}
+	var out strings.Builder
+	if err := importer.VerifyManualTo(&out, false, dir, slug, nil, nil, "", v); err != nil || !strings.Contains(out.String(), "passed") {
+		t.Fatalf("a passing module: %v\n%s", err, out.String())
+	}
+	writeFile(t, filepath.Join(dir, "calc.go"), "package calc\n\nfunc Add(a, b int) int { return a - b }\n")
+	x.git(dir, "commit", "-q", "-am", "break add")
+	out.Reset()
+	err := importer.VerifyManualTo(&out, false, dir, slug, nil, nil, "", v)
+	var exit sys.ExitError
+	if !errors.As(err, &exit) || exit.Code != 1 || !strings.Contains(out.String(), "FAILED (`go test ./...`") || !strings.Contains(out.String(), "--- FAIL: TestAdd") {
+		t.Errorf("a failing module: %v\n%s", err, out.String())
+	}
+	vmDir, err := x.d.vmDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(images{dir: vmDir}.scratchOf(linuxVerifyPurpose, os.Getpid())) {
+		t.Error("the verify clone was left behind")
+	}
+}
+
+// A golden whose session image is not this emu's is refused with the command that remakes it, by a session and by emu
+// vm doctor (D-412).
+func TestLinuxVMStaleGoldenRefused(t *testing.T) {
+	x := newLinuxIT(t)
+	vmDir, err := x.d.vmDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := x.d.golden(vmDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := linuxGoldenImages(g)
+	b, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.WriteFile(record, b, 0o600); err != nil {
+			t.Errorf("restore %s: %v", record, err)
+		}
+	})
+	gi, err := readGoldenImages(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi.Base.Assets = "0000000000000000"
+	if err := writeGoldenImages(g, gi); err != nil {
+		t.Fatal(err)
+	}
+	root, _ := x.linuxRepo("stale")
+	_, err = x.run(root, shell(proxy.NetLLM, "true"))
+	if err == nil || !strings.Contains(err.Error(), "built from image sources 0000000000000000") || !strings.Contains(err.Error(), "emu vm golden linux") {
+		t.Errorf("a session on a golden with a stale session image: %v", err)
+	}
+	if _, problems := linuxDoctor(x.c); !strings.Contains(strings.Join(problems, "\n"), "0000000000000000") {
+		t.Errorf("emu vm doctor on a golden with a stale session image: %q", problems)
+	}
 }
 
 // TestLinuxVMChildSession is the emu run that the killed-session tests SIGKILL; it runs only as their child.

@@ -30,7 +30,8 @@ import (
 // by its pinned digest and verified (linuximage.Fetch), made into an emu-vm bundle by linux-create with a NoCloud seed
 // emu writes, and booted once. On that boot cloud-init installs the seed's host key and the admin's and agent's keys,
 // guest.sh seal disables cloud-init and empties the machine id, and the guest powers itself off, which is when emu-vm
-// deletes the seed (D-384). The host key is made here, so it is pinned before the guest first runs.
+// deletes the seed (D-384). The host key is made here, so it is pinned before the guest first runs. A second boot
+// loads the host's session images into the guest's Docker (loadImages, D-410).
 const (
 	linuxGoldenPrefix = "linux-golden-"
 	linuxDefaultDisk  = 32 // GB: the golden's disk, sparse; every clone has the same size
@@ -74,8 +75,16 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 	if disk == 0 {
 		disk = linuxDefaultDisk
 	}
+	gi, err := hostSessionImages(ctx, c)
+	if err != nil {
+		return err
+	}
+	mem, err := NewLinux(c).memCap(vmSize{cpus: linuxFirstCPUs, memGB: linuxFirstMemGB})
+	if err != nil {
+		return err
+	}
 	g := linuxGolden{img: images{dir: p.VMDir}, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
-		r: execRunner{}, assets: want, diskGB: disk}
+		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi}
 	if o.File != "" {
 		return g.fromFile(ctx, o.File)
 	}
@@ -98,17 +107,16 @@ func (k linuxKeys) agent() string { return filepath.Join(k.dir, "agent_ed25519")
 
 // linuxGolden makes one Linux golden in img's vm_dir.
 type linuxGolden struct {
-	img    images
-	keys   linuxKeys
-	exe    string
-	r      runner
-	assets string // the binary's asset digest for the image
-	diskGB int
-}
-
-// linuxGoldenName names a golden by the digest of its disk archive.
-func linuxGoldenName(archiveDigest string) string {
-	return linuxGoldenPrefix + strings.TrimPrefix(archiveDigest, "sha256:")[:12] + ".bundle"
+	img       images
+	keys      linuxKeys
+	exe       string
+	r         runner
+	fx        effects // the load boot's (loadImages)
+	hostState string  // the host state directory, whose Linux slots the load boot takes one of
+	mem       *memCap // the Linux VMs' memory cap, for the load boot's 2 GB
+	assets    string  // the binary's asset digest for the image
+	diskGB    int
+	images    goldenImages // the host's session images to load (hostSessionImages); the guest IDs come from the load
 }
 
 // linuxKnownHosts is the known_hosts file beside a Linux golden that pins its host key (made at its creation).
@@ -202,11 +210,15 @@ func removeWork(dir string) {
 // linux-create into a scratch bundle, the first boot, then the scratch bundle renamed to the golden's name with its
 // known_hosts beside it.
 func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets string) error {
-	name := linuxGoldenName(digest)
+	name := linuxGoldenName(digest, g.images)
 	golden := g.img.golden(name)
 	if exists(golden) {
-		sys.Info("%s already holds this image", golden)
+		sys.Info("%s already holds this image and these session images", golden)
 		return nil
+	}
+	old, err := linuxGoldens(g.img)
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	raw := filepath.Join(work, "disk.raw")
 	if err := extractRaw(ctx, archive, raw); err != nil {
@@ -233,10 +245,21 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
 		return err
 	}
-	if err := publishLinuxGolden(partial, golden, known, assets); err != nil {
+	sealed, _ := bundleBytes(partial)
+	start := time.Now()
+	gi := g.images
+	if err := g.loadImages(ctx, work, partial, known, &gi); err != nil {
+		return err
+	}
+	loaded, _ := bundleBytes(partial)
+	sys.Info("loaded the session images in %s; the golden's disk takes %s, %s of it theirs", time.Since(start).Round(time.Second), loaded, loaded-sealed)
+	if err := publishLinuxGolden(partial, golden, known, assets, gi); err != nil {
 		return err
 	}
 	sys.Info("Linux golden ready: %s (host key pinned in %s)", golden, linuxKnownHosts(golden))
+	for _, o := range old {
+		g.img.removeBundle(o, "deleted the older Linux golden")
+	}
 	return nil
 }
 
@@ -266,10 +289,10 @@ func (g linuxGolden) seed(ctx context.Context, work, hostKey, instance string) (
 	return iso, known, err
 }
 
-// publishLinuxGolden gives the booted scratch bundle partial the golden's name, with the known_hosts line known and
-// the image's asset digest (when known) beside it. Both go down before the bundle takes its name: a golden is never
-// found without its pin.
-func publishLinuxGolden(partial, golden, known, assets string) error {
+// publishLinuxGolden gives the booted scratch bundle partial the golden's name, with the known_hosts line known, the
+// image's asset digest (when known) and the session images it holds beside it. They go down before the bundle takes
+// its name, the pin last (linuxGoldens finds a golden by its pin): a golden is never found without its pin or images.
+func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) error {
 	if err := restrictBundle(partial); err != nil {
 		return err
 	}
@@ -278,12 +301,16 @@ func publishLinuxGolden(partial, golden, known, assets string) error {
 			return err
 		}
 	}
+	if err := writeGoldenImages(golden, gi); err != nil {
+		return err
+	}
 	if err := config.WriteAtomic(linuxKnownHosts(golden), []byte(known), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(partial, golden); err != nil {
 		_ = os.Remove(linuxKnownHosts(golden))
 		_ = os.Remove(linuxGoldenAssets(golden))
+		_ = os.Remove(linuxGoldenImages(golden))
 		return err
 	}
 	return nil

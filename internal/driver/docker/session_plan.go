@@ -161,7 +161,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 		"--memory", mem, "--memory-swap", mem, "--cpus", o.CPUs, "--pids-limit", "2048",
 		"--ulimit", "nofile=8192:8192"}
 	a = append(a, shmArgs(o.ShmOr(containerShm))...)
-	a = append(a, hardenArgs()...)
+	a = append(a, HardenArgs()...)
 	a = append(a, "--label", "emu=1", "--label", "emu.tool="+string(o.Tool), "--label", slugLabel(slug), "--label", id.label())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-v", workspaceVolume(slug)+":/work", "-v", homeVolume(slug)+":/home/agent", "-w", "/work/repo",

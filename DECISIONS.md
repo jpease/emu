@@ -33,10 +33,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -7106,6 +7106,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Measured (the risk #106 left open):** on the Debian cloud kernel 6.12.121, Docker 29.10.1 runs with the
   containerd `overlayfs` snapshotter, cgroup v2 with the systemd driver, AppArmor, seccomp and cgroup namespaces, and
   its iptables-nft rules on nf_tables; a container ran on the default bridge.
+- **Amended (#120):** every Linux VM session now starts dockerd, over the admin's login, for the session image's
+  container its tool runs in (D-411); it stays off at boot and the agent still has no Docker of its own (#111).
 
 ### The Linux route runs a session in a Linux VM of its own while `linux_route = "vm"`; off by default (#109) {#D-400}
 
@@ -7152,6 +7154,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the macOS layout's paths (`/Users`, `/private/var`), group (`wheel`), tools (`/usr/sbin/chown`, bsdtar's
   anchors, BSD `nc`, `stat -f`) do not exist on Debian; the scripts that run in containers are already Linux-native.
 - **Consequence:** the outbox of a Linux VM session is at the container's path (`/home/agent/emu-outbox`).
+- **Amended (#120):** `--shm` applies on the Linux VM route: it sizes the session container's `/dev/shm` (D-411).
 
 ### Linux VM slots are a pool of four apart from the macOS limit, under a memory cap; idle memory comes back by stopping the VM (#109) {#D-402}
 
@@ -7192,6 +7195,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   release; `emu vm golden linux --file` takes a local build meanwhile. The agent CLIs are not in the image: a Linux VM
   session runs the tool by name and exits 127 without it. The owner's direction is the session image running as a
   container inside each VM (#120), outside this change.
+- **Amended (#120):** a Linux VM session's tool runs in the session image's container (D-411), which has the agent
+  CLIs and the toolset; the guest keeps these packages for the workspace scripts and the self-check.
 
 ### A Linux session's identity goes over the admin's ssh, and its host key pin stays with the clone (#109) {#D-405}
 
@@ -7215,3 +7220,110 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the archive (none: nothing recorded, and doctor says so). `emu vm golden rm` deletes it with the golden.
 - **Reason:** the golden's name carries its archive's digest, which says nothing about the sources it was built from,
   and a session's self-check finds an outdated image only after a boot.
+- **Amended (#120):** doctor also refuses a Linux golden whose session image is not this emu's, or that records none
+  (D-412).
+
+### A Linux golden carries the session images, loaded in a second boot of its making (#120) {#D-410}
+
+- **Decision (owner, on #109 and #120: the session image runs as a container inside each Linux session VM, preloaded
+  in the golden, with no registry pull at session start; implementer: how):**
+  - `emu vm golden linux` refuses before anything else unless the host's Docker holds the instance's session image
+    (`emu:latest`, `emu-it.emu:latest` for the instance `it`) built from this binary's `image/` sources, the container
+    route's own check, which names `emu build refresh`, and for `linux/arm64`. It also takes every image extension
+    defined under the config directory whose `emu-NAME:latest` is on that base (current, or edited since), and names
+    each one it leaves out.
+  - After the seed's first boot (D-391), it boots the scratch golden a second time in a Linux slot of its own (2 vCPU,
+    2 GB, under `linux_vm_mem`, the free-space floor, a 45-minute deadline), waits for the guest filter's unit and the
+    admin's ssh with the scratch golden's own host key pinned, starts Docker, streams `docker save --platform
+    linux/arm64` of those images from the host into `sudo docker load` over that login, reads the guest's image IDs,
+    stops Docker, trims the file system and shuts the guest down. The bundle gets the golden's MAC back.
+  - This boot runs without vm-pf and without the neighbour check: the guest's own filter (D-392) lets nothing out but
+    the host's ssh, and the host key was made for this golden, so no other VM presents it before the golden is
+    published.
+  - `<golden>.images` (JSON, 0600) records each image's tag, the host's image ID, the guest's image ID (they differ:
+    a single-platform save gets a manifest of its own), and the base's `emu.assets` or an extension's `emu.def` and
+    `emu.base`. It goes down before the bundle takes its name, beside `.assets` and `.known_hosts`, and `emu vm golden
+    rm` deletes it with the golden.
+  - The golden's name digests the archive's digest and the host's image IDs, so the same inputs find the golden made
+    already and a new session image makes another. Publishing a golden deletes the older Linux goldens (a running one
+    stays): each holds a copy of the images.
+- **Reason:** loading from the host's store needs no registry, no egress in the guest and no second copy of the
+  pin's logic, and gives the guest exactly the image the container route runs. APFS clones share the loaded blocks, so
+  a session's clone costs nothing more.
+- **Measured (macOS 27.2, the instance `it`, `emu-it.emu:latest` at `image.pin`'s digest, 6.98 GB as Docker reports
+  it, a golden from `just linux-image` with `--file`):**
+  - disk: the sealed golden took 1.3 GB (1309 MiB) on the APFS volume, 7.7 GB (7866 MiB) once the image was loaded:
+    6.4 GB more. In the guest, 7.7 GB of the 32 GB disk is used, 6.6 GB of it `/var/lib/containerd`. A tiny extension
+    on the same base added under 1 MiB.
+  - time: `emu vm golden linux --file` took 65 s and 70 s end to end (the disk's extraction about 11 s, the first
+    boot 4-5 s, the load boot 49-55 s, of which the save, copy and load about 40-47 s), and 105 s with one extension
+    (its load boot 87 s).
+  - a session's start: in a fresh clone (2 vCPU, 2 GB) the admin's ssh answered 4 s after `emu-vm run`; starting
+    Docker took 1.07 s, the first container (`/bin/true`) 0.61 s, `claude --version` in a container 0.86 s, a second
+    container 0.46 s; 311 MB of the guest's memory was in use afterwards. The round trip test (two sessions and an
+    import) took 29.6 s and 24.7 s in two runs, against 25.6-25.8 s before (D-400): Docker starts beside the
+    workspace push (D-411), and the container's own start, under a second, is what a session adds.
+- **Rejected:** a tar of the images on the seed ISO (ISO 9660's 4 GiB file limit; the seed is the golden's first
+  boot's); a pull in the guest (no egress, and #120 wants none at session start); the images in the Linux image built
+  in CI (the session image is released and pinned apart, and extensions are the owner's).
+
+### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
+
+- **Decision (owner: the VM stays the isolation boundary; the session process runs in the pinned session image as a
+  container inside the VM with the container route's workspace, HOME, environment and proxy wiring, the proxy reached
+  over the VM's ssh tunnel; the agent gets no access to the VM's Docker; implementer: how):**
+  - The workspace push, the store, the workspace scripts and the export stay as they were: in the guest, over the
+    agent's and the admin's ssh (D-401). Beside the root installs, the admin starts the guest's Docker (off at boot,
+    D-394) and checks that it holds the session's image ID.
+  - The tool's ssh is the admin's. `sudo -n bash` runs `docker run --name emu-session --rm --init --pull never
+    --network host` with the container route's hardening (`HardenArgs`: no capabilities, no new privileges, a
+    read-only root, user 1000:1000, a `/tmp` tmpfs), its `--pids-limit 2048` and open-file limit and its `/dev/shm`
+    (`--shm`, default 1 GiB), the guest's `/home` at the same path (the agent's HOME and workspace, and the siblings
+    beside it), the root installs under `/var/lib/emu-*` and `/run/emu` read-only, the container route's proxy
+    variables set to the tunnel's guest end `http://127.0.0.1:3128` with `NO_PROXY` the loopback,
+    `NODE_USE_ENV_PROXY=1`, `CARGO_BUILD_JOBS` the VM's vCPUs, `LANG=C.UTF-8`, the login's `TERM`, and `EMU_CONTEXT`
+    when the session has GitHub context. The image's entrypoint runs; then the container reads the session's
+    environment file (policy env, emu's variables, the keys not held), deletes it and starts the tool in
+    `/home/agent/work/repo`; a missing workspace still exits 125 and a missing tool 127.
+  - The script removes the container when it ends, when ssh hangs up (emu ended the tool's ssh) or on SIGTERM. The
+    session's end still kills every process of the agent's (`kill -KILL -1` as the agent), the container's included.
+  - The container has no memory or CPU limit of its own: the VM's size is the session's.
+- **Reason:** the guest's network namespace carries the tunnel's ends (the proxy, the key forwarder, the MCP gateway,
+  the Go module proxy) and published ports on its loopback, and the guest's own filter and vm-pf confine it as
+  before; the agent sees no more of it than when it ran in the guest itself (D-400). The Docker socket stays root's:
+  `agent` is in no group but its own and nothing mounts the socket. Starting Docker in the push's root lane hides its
+  second.
+- **Consequence:** the tool gets the session image's whole toolset (the agent CLIs, the compilers, the entrypoint's
+  rustup seed and guide pointer). `--shm` applies on this route. Paths stay the guest's (`/home/agent/work/repo`, not
+  the container route's `/work/repo`). Docker for the agent's own use is still #111's.
+- **Rejected:** the agent in the `docker` group (root in the guest); a bridge network with a relay for the tunnel's
+  ports (more parts, the same confinement); the container route's `/work` and HOME volumes (the store and the scripts
+  use the guest's paths).
+
+### A Linux golden whose session image is not this emu's is refused, naming the command that remakes it (#120) {#D-412}
+
+- **Decision (owner: emu refuses a golden whose digest no longer matches `image.pin` and its extensions, and `emu vm
+  doctor` reports it; implementer: what is compared):**
+  - The base: the golden's recorded `emu.assets` must be this binary's asset digest of the session image's sources
+    (`ImageAssets`, the field `image.pin`'s line for it is keyed by, and the label `emu build` checks). A session
+    (before it takes a slot), the driver's doctor at `emu run` and `emu vm doctor` refuse a golden with another, or
+    with no record (one made before this change), with `emu vm golden linux` (after `emu build refresh` when the
+    host's image is out of date too).
+  - Extensions: a repo whose policy sets `image = "NAME"` runs the golden's copy of `emu-NAME:latest`. A golden without
+    one is refused with `emu build NAME, then emu vm golden linux`; so is a golden whose copy is not the image the host
+    holds now (rebuilt since). One built from an earlier definition runs with the container route's note. `emu run`'s
+    host-side check of the extension is skipped for this route.
+- **Reason:** the asset digest, not an image ID, says which sources an image was built from: a pinned pull and a
+  local build of the same sources pass the container route alike, and the guest's image ID differs from the host's
+  (D-410).
+
+### A Linux VM verify run runs its command in the session image's container (#120) {#D-413}
+
+- **Decision:** on the Linux VM route a verify run boots its throwaway clone as before (D-186), starts the guest's
+  Docker after the self-check and runs `driver.VerifyScript` in the golden's copy of the job's image (the base, or the
+  policy's extension) with the session's container options (D-411), over the admin's login, the environment of the
+  container route's verify (`EMU_VERIFY=1`, the policy env, the registry settings) and the image's PATH and locale. The
+  time limit's stop still kills the agent's processes, which ends the container.
+- **Reason:** a verify command (`go test`, `cargo test`) needs the toolset a session has; the guest has none of it.
+- **Measured:** `go test ./...` of a small module passed on a working commit and failed with the test's output on a
+  broken one, each run 17-18 s from the clone to the stop.

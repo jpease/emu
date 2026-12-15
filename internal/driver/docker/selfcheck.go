@@ -94,7 +94,7 @@ func selfCheckArgs(name, network, image string, p proxy.NetProfile, c proxy.Clas
 	a := []string{"run", "--rm"}
 	a = append(a, helperLimitArgs(name, time.Now())...)
 	a = append(a, "--network", network, "--entrypoint", "bash")
-	a = append(a, hardenArgs()...)
+	a = append(a, HardenArgs()...)
 	a = append(a, image, "-c", selfCheckScript, "emu", gateway, ProxyURL(p), ProxyURL(otherProfile(p)), sessionKeysURL(),
 		foreignProbe(c), proxy.GoProxyCheck(p, proxy.GoProxyURL))
 	for _, ch := range proxy.SelfChecks(p, c) {

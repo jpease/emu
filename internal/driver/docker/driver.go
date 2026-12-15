@@ -159,7 +159,7 @@ func StopSessions(slug repo.Slug) ([]string, error) {
 // InspectCommand is a shell for reading slug's workspace and HOME volumes: read-only mounts, no network, the
 // hardening of every emu container, and nothing of the workspace run (bash without startup files, in /).
 func InspectCommand(image string, slug repo.Slug) string {
-	args := append([]string{"docker", "run", "--rm", "-it", "--network", "none"}, hardenArgs()...)
+	args := append([]string{"docker", "run", "--rm", "-it", "--network", "none"}, HardenArgs()...)
 	args = append(args, "-v", workspaceVolume(slug)+":/inspect/work:ro", "-v", homeVolume(slug)+":/inspect/home:ro",
 		"-w", "/", "--entrypoint", "bash", image, "--norc", "--noprofile")
 	quoted := make([]string, len(args))

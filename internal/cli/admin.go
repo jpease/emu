@@ -114,7 +114,7 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
-  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it
+  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
 `
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.
@@ -319,8 +319,12 @@ Make the Linux golden image from emu's published Linux guest image: pull the ima
 emu's image sources by its manifest digest, refuse it unless its manifest, its assets annotation and its disk match,
 and create vm_dir/linux-golden-<digest>.bundle from it with emu-vm linux-create. The golden's first boot gets a seed
 with a host key made here (pinned beside the golden in linux-golden-<digest>.bundle.known_hosts) and the admin's and
-agent's keys (~/.config/emu/vm/linux/); cloud-init installs them, disables itself, and the guest powers off. Nothing
-happens when the golden exists. The Linux session route that clones it is not there yet.
+agent's keys (~/.config/emu/vm/linux/); cloud-init installs them, disables itself, and the guest powers off. A
+second boot loads this host's session image (emu:latest, which must be built from this emu's sources: emu build
+refresh) and every image extension built on it into the guest's Docker, recorded in
+linux-golden-<digest>.bundle.images; Linux VM sessions run their tool in a container of it. The digest covers the
+archive and those images. Nothing happens when that golden exists; a new one replaces the older Linux goldens.
+Run it again after emu build refresh or emu build NAME: sessions refuse a golden without this emu's session image.
 
   --file ARCHIVE   use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz) instead of the
                    published image; no pin checks it
