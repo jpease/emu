@@ -72,7 +72,7 @@ func TestReconnectPlanNamedInstance(t *testing.T) {
 		{Name: "d-keysnet", Deadline: live, Attached: []string{"d-keys", "emu-it-proxy"}},
 	}
 	var got []string
-	for _, a := range reconnectPlan(ns, pools.Dev, time.Now()) {
+	for _, a := range reconnectPlan(ns, nil, pools.Dev, time.Now()) {
 		got = append(got, strings.Join(a, " "))
 	}
 	want := []string{

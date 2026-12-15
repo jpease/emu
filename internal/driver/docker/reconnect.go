@@ -18,11 +18,11 @@ import (
 // session networks in ns, as createNet and createSessionNet joined them: the proxy to each session network, under
 // keysProxyAlias on a key forwarder network and mcpProxyAlias on an MCP gateway network, and the Go module proxy to
 // each network whose subnet is in the dev pool and to each verify run's network (createVerifyNet), which gets the proxy
-// only when the run has verify_allow hosts (verifyHostsNetSuffix, D-191). A container already attached and an abandoned
-// network (the sweep removes it) get none.
-func reconnectPlan(ns []sessionNetwork, dev proxy.Pool, now time.Time) [][]string {
+// only when the run has verify_allow hosts (verifyHostsNetSuffix, D-191). A container already attached and a network
+// the sweep removes (swept, judged with the listing's unreadable networks) get none.
+func reconnectPlan(ns []sessionNetwork, unreadable []string, dev proxy.Pool, now time.Time) [][]string {
 	gone := map[string]bool{}
-	for _, n := range abandoned(ns, now) {
+	for _, n := range swept(ns, unreadable, now) {
 		gone[n.Name] = true
 	}
 	var plan [][]string
@@ -64,7 +64,7 @@ func ReconnectProxy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ns, _, listErrs, err := listSessionNetworks(ctx)
+	ns, unreadable, listErrs, err := listSessionNetworks(ctx)
 	if err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func ReconnectProxy(ctx context.Context) error {
 	for _, e := range listErrs {
 		errs = append(errs, sys.Errorf("not rejoined to the proxy: %v", e))
 	}
-	plan := reconnectPlan(ns, pools.Dev, time.Now())
+	plan := reconnectPlan(ns, unreadable, pools.Dev, time.Now())
 	for _, args := range plan {
 		out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(args...))
 		// A session that started after the listing joined its own network.

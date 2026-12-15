@@ -201,6 +201,46 @@ func abandoned(ns []sessionNetwork, now time.Time) []sessionNetwork {
 	return out
 }
 
+// orphaned is the subset of ns that are a session's key forwarder or MCP gateway network (SessionID.KeysNetwork,
+// SessionID.MCPNetwork) whose session network (SessionID.Network) is in neither ns nor unreadable, with nothing but
+// the proxy and the Go module proxy attached. emu run and its watcher create both after the session network and remove
+// them before it, so once it is gone the session is, whatever the deadline says: the network is one whose removal
+// failed, and it would hold its /28 until its deadline (DECISIONS D-495). ns must be the whole listing, so that a
+// session network is not missed for its instance label.
+func orphaned(ns []sessionNetwork, unreadable []string) []sessionNetwork {
+	present := map[string]bool{}
+	for _, name := range slices.Concat(unreadable, networkNames(ns)) {
+		present[name] = true
+	}
+	var out []sessionNetwork
+	for _, n := range ns {
+		id, ok := n.sidecarNetSession()
+		if ok && !present[id.Network()] && !slices.ContainsFunc(n.Attached, func(c string) bool { return !sharedContainer(c) }) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// swept is the subset of ns the sweep removes, in the order of ns: the abandoned networks and the orphaned ones.
+func swept(ns []sessionNetwork, unreadable []string, now time.Time) []sessionNetwork {
+	gone := map[string]bool{}
+	for _, n := range slices.Concat(abandoned(ns, now), orphaned(ns, unreadable)) {
+		gone[n.Name] = true
+	}
+	return slices.DeleteFunc(slices.Clone(ns), func(n sessionNetwork) bool { return !gone[n.Name] })
+}
+
+// sidecarNetSession is the session whose key forwarder or MCP gateway network n is, and whether it is one.
+func (n sessionNetwork) sidecarNetSession() (SessionID, bool) {
+	for _, suffix := range []string{"-keysnet", "-mcpnet"} {
+		if id, ok := strings.CutSuffix(n.Name, suffix); ok {
+			return SessionID{s: id}, true
+		}
+	}
+	return SessionID{}, false
+}
+
 // sidecar reports whether container c is a sidecar of the session whose network n is (SessionID.Network,
 // SessionID.KeysNetwork or SessionID.MCPNetwork).
 func (n sessionNetwork) sidecar(c string) bool {
@@ -250,15 +290,16 @@ func listSessionNetworks(ctx context.Context) (ns []sessionNetwork, unreadable [
 	return ns, unreadable, errs, nil
 }
 
-// sweepSessionNetworks removes the networks of instance (or of none) whose emu run was killed before it could. It
-// returns how many such networks it listed, removed or not.
+// sweepSessionNetworks removes the networks of instance (or of none) that their emu run did not: a killed run's once
+// abandoned, and a key forwarder or MCP gateway network once orphaned. It returns how many networks of instance it
+// listed, removed or not.
 func sweepSessionNetworks(ctx context.Context, instance string, now time.Time) (int, error) {
-	ns, _, errs, err := listSessionNetworks(ctx)
+	ns, unreadable, errs, err := listSessionNetworks(ctx)
 	if err != nil {
 		return 0, err
 	}
-	ns = keepOwned(ns, instance, func(n sessionNetwork) string { return n.Instance })
-	for _, n := range abandoned(ns, now) {
+	owned := func(n sessionNetwork) string { return n.Instance }
+	for _, n := range keepOwned(swept(ns, unreadable, now), instance, owned) {
 		fmt.Fprintf(os.Stderr, "emu: removing abandoned network %s\n", n.Name)
 		// Docker refuses to remove a network a container is still attached to.
 		for _, c := range n.Attached {
@@ -268,7 +309,7 @@ func sweepSessionNetworks(ctx context.Context, instance string, now time.Time) (
 		}
 		errs = append(errs, removeSessionNet(ctx, n.Name))
 	}
-	return len(ns), errors.Join(errs...)
+	return len(keepOwned(ns, instance, owned)), errors.Join(errs...)
 }
 
 // liveSessionNetworks counts the container sessions' networks (<session>-net; a session's key forwarder and MCP

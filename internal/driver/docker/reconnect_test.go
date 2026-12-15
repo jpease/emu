@@ -36,9 +36,13 @@ func TestReconnectPlan(t *testing.T) {
 		{Name: "emu-verify-w-vnet", Deadline: live, Attached: []string{"emu-verify-w", proxy.GoProxyContainer()}, Subnets: []netip.Prefix{pools.Verify().Slot(1)}},
 		{Name: "emu-verify-x-vhnet", Deadline: live, Attached: []string{"emu-verify-x"}, Subnets: []netip.Prefix{pools.Verify().Slot(2)}},
 		{Name: "other", Deadline: live},
+		// An MCP network whose session network is gone is orphaned, and the sweep removes it; one whose session network
+		// is listed unreadably is not.
+		{Name: "gone-mcpnet", Deadline: live},
+		{Name: "odd-mcpnet", Deadline: live},
 	}
 	var got []string
-	for _, a := range reconnectPlan(ns, pools.Dev, now) {
+	for _, a := range reconnectPlan(ns, []string{"odd-net"}, pools.Dev, now) {
 		if len(a) < 2 || a[0] != "network" || a[1] != "connect" {
 			t.Fatalf("not a network connect: %v", a)
 		}
@@ -54,6 +58,7 @@ func TestReconnectPlan(t *testing.T) {
 		"emu-verify-v-vnet emu-goproxy",
 		"emu-verify-x-vhnet emu-goproxy",
 		"emu-verify-x-vhnet emu-proxy",
+		"--alias emu-proxy-mcp odd-mcpnet emu-proxy",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("plan = %q\nwant   %q", got, want)
@@ -63,7 +68,7 @@ func TestReconnectPlan(t *testing.T) {
 // No live session network: nothing to join, so emu reload and emu up with no session run no docker connect.
 func TestReconnectPlanWithoutSessions(t *testing.T) {
 	pools, _ := proxy.ParsePools("", "", "")
-	if got := reconnectPlan(nil, pools.Dev, time.Now()); len(got) != 0 {
+	if got := reconnectPlan(nil, nil, pools.Dev, time.Now()); len(got) != 0 {
 		t.Errorf("plan = %v, want none", got)
 	}
 }

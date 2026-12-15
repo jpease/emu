@@ -3,6 +3,7 @@
 package docker
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -333,11 +334,27 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	pid := strconv.Itoa(cmd.Process.Pid)
+	// The session's MCP network, once emu has created it (below).
+	var mcpNet string
 	t.Cleanup(func() {
+		// Off the network first: Docker refuses to remove a network a container is still attached to.
+		if mcpNet != "" {
+			_ = exec.Command("docker", "network", "disconnect", "-f", mcpNet, mcpTestServer).Run()
+		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
 		for _, c := range strings.Fields(dockerOut("ps", "-aq", "--filter", "name=^emu-shell-.*-"+pid+"(-mcp)?$")) {
 			_ = exec.Command("docker", "rm", "-f", "-v", c).Run()
+		}
+		// A killed emu run leaves its networks to its watcher, which may outlive the test, and no emu reap ever runs as
+		// this test's instance (its EMU_STATE is a temp directory), so remove them here (#128). A normal end removed them.
+		if mcpNet != "" {
+			id := SessionID{s: strings.TrimSuffix(mcpNet, "-mcpnet")}
+			for _, n := range []string{id.MCPNetwork(), id.KeysNetwork(), id.Network()} {
+				if exec.Command("docker", "network", "inspect", n).Run() == nil {
+					_ = removeSessionNet(context.Background(), n)
+				}
+			}
 		}
 	})
 	emuLog := func() string { b, _ := os.ReadFile(logPath); return string(b) }
@@ -356,7 +373,6 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	}
 
 	// Attach the fake server to the session's MCP network under its certificate's name as soon as emu creates it.
-	var mcpNet string
 	waitFor("the session's MCP network", 120*time.Second, func() bool {
 		for _, n := range strings.Fields(dockerOut("network", "ls", "--format", "{{.Name}}", "--filter", "name=-"+pid+"-mcpnet")) {
 			if strings.HasPrefix(n, "emu-shell-") && strings.HasSuffix(n, "-"+pid+"-mcpnet") {
@@ -368,7 +384,6 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	if out, err := exec.Command("docker", "network", "connect", "--alias", mcpTestHost, mcpNet, mcpTestServer).CombinedOutput(); err != nil {
 		t.Fatalf("attaching the fake server to %s: %v\n%s", mcpNet, err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command("docker", "network", "disconnect", "-f", mcpNet, mcpTestServer).Run() })
 	session := strings.TrimSuffix(mcpNet, "-mcpnet")
 	gateway := SessionID{s: session}.MCP()
 
@@ -380,6 +395,11 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	requireNoKey(t, "the gateway's log", dockerAll("logs", gateway), token)
 	if found := dockerOut("exec", session, "grep", "-rl", "--", token, "/home/agent", "/work"); found != "" {
 		t.Errorf("the session's HOME or workspace holds the token: %s", found)
+	}
+	// Detach the fake server before the session ends: emu run removes the MCP network once its gateway is gone, and
+	// Docker refuses while the server is still on it, which left the network behind (#128).
+	if out, err := exec.Command("docker", "network", "disconnect", mcpNet, mcpTestServer).CombinedOutput(); err != nil {
+		t.Fatalf("detaching the fake server from %s: %v\n%s", mcpNet, err, out)
 	}
 	_ = exec.Command("docker", "exec", session, "touch", "/tmp/emu-mcptest-done").Run()
 	<-done
@@ -434,5 +454,8 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	}
 	if leftover := dockerOut("ps", "-aq", "--filter", "name=^"+gateway+"$"); leftover != "" {
 		t.Errorf("the gateway %s outlived its session", gateway)
+	}
+	if exec.Command("docker", "network", "inspect", mcpNet).Run() == nil {
+		t.Errorf("the MCP network %s outlived its session", mcpNet)
 	}
 }
