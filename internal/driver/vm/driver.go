@@ -35,17 +35,17 @@ type Driver struct {
 	c           *config.Config
 	plat        *platform // the guest OS: macOS or linux
 	fx          effects
-	pfHelper    string                                            // vm-pf as installed
-	pfToken     string                                            // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
-	pfPoll      time.Duration                                     // the session's vm-pf check interval; zero is 5 s
-	idLimit     time.Duration                                     // the wait for the guest's session identity; zero is sessionIDWait
-	verifyLimit time.Duration                                     // a verify command's time limit; zero is the job's driver.VerifyLimit
-	ensureProxy func(ctx context.Context, c *config.Config) error // starts the shared proxy and sets its host-port variables
+	pfHelper    string                                                   // vm-pf as installed
+	pfToken     string                                                   // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
+	pfPoll      time.Duration                                            // the session's vm-pf check interval; zero is 5 s
+	idLimit     time.Duration                                            // the wait for the guest's session identity; zero is sessionIDWait
+	verifyLimit time.Duration                                            // a verify command's time limit; zero is the job's driver.VerifyLimit
+	ensureProxy func(ctx context.Context, c *config.Config) error        // starts the shared proxy and sets its host-port variables
 	reconfigure func(ctx context.Context, files map[string]string) error // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
-	vmTool      func(ctx context.Context, exe string) []string    // emu-vm's install and entitlement problems
-	getenv      func(key string) string                           // the proxy's host-port variables EnsureProxy set
-	assets      func() (string, error)                            // the digest of this binary's embedded assets, as emu version prints it
-	pid         int                                               // names this process's clones
+	vmTool      func(ctx context.Context, exe string) []string           // emu-vm's install and entitlement problems
+	getenv      func(key string) string                                  // the proxy's host-port variables EnsureProxy set
+	assets      func() (string, error)                                   // the digest of this binary's embedded assets, as emu version prints it
+	pid         int                                                      // names this process's clones
 }
 
 // New is the VM driver on this host.
