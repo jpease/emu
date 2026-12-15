@@ -1,0 +1,21 @@
+# written by emu's Linux image build (vm/host/guest/linux); do not edit.
+# The VM's one NIC, whatever its name: DHCP from the host, identified by MAC so the host's lease names the VM's MAC as
+# for a macOS guest. No DNS, NTP or hostname from DHCP and no IPv6: the guest reaches the network only through the
+# session's proxy tunnel on its loopback.
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    uplink:
+      match:
+        name: "en*"
+      dhcp4: true
+      dhcp6: false
+      dhcp-identifier: mac
+      dhcp4-overrides:
+        use-dns: false
+        use-ntp: false
+        use-hostname: false
+        use-domains: false
+      accept-ra: false
+      link-local: []

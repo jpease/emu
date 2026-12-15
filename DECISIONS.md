@@ -33,10 +33,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
@@ -46,8 +46,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187
@@ -6997,3 +6997,112 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   for 5 s.
 - **Consequence:** where the seed lives for the image build (L3, #108) is still that issue's choice; `emu-vm` only
   attaches and drops it. A macOS start now retries for up to 30 s instead of 5 s.
+
+### The Linux guest image is built offline in CI from pinned inputs and pulled by a pinned digest (#108) {#D-390}
+
+- **Decision (owner, on #108: offline CI build, ghcr, a pin like image.pin; implementer: the rest):**
+  - Inputs: `vm/host/guest/linux/`. `image.env` pins the Debian 13 genericcloud arm64 tarball (URL, the sha512
+    Debian publishes, its sha256 and the sha256 of its `disk.raw`), a snapshot.debian.org timestamp for the Debian
+    packages the image adds, Docker's repository key by fingerprint, and each Docker package by exact version.
+  - Build: `build.sh` (as root on an arm64 Linux host) checks the tarball and the key, loop-mounts the root and EFI
+    partitions and runs `provision.sh` in a chroot; nothing boots. It trims the free blocks and writes
+    `disk.tar.xz` (a sparse GNU tar of `disk.raw`, owner and time fixed), the image's manifest and package list.
+    `just linux-image OUT` runs it in one privileged arm64 container capped at 2 CPUs and 4 GB.
+  - Publication: `.github/workflows/release-linux-image.yml` builds on `ubuntu-24.04-arm`, in the same pinned Debian
+    container as `just linux-image` (the runner's older e2fsprogs cannot check the Debian 13 file system), for a `v*`
+    tag, a pull request that changes the image's inputs (build only), or by hand on any branch (build only by
+    default). A separate job, the only one with `packages: write`, pushes an OCI
+    artifact to `ghcr.io/<owner>/emu-linux` with oras: artifact type `application/vnd.emu.linux-image.v1`, one
+    `application/vnd.emu.linux-disk.tar+xz` layer, and the annotation `dev.emu.assets=<asset digest>`; then it pulls
+    it back with emu's own code (`ci/linux-image verify`) and prints the pin line.
+  - The pin: `linux-image.pin`, embedded as `emu.LinuxImagePin` outside `Assets`, holds at most one line,
+    `<asset digest> <repository>@sha256:<manifest digest>`. The asset digest is the digest of `vm/host/guest/linux`
+    (`go run ./ci/image-assets emu-linux`). A line for other assets means no published image matches the binary.
+  - The pull: `emu vm golden linux` fetches the manifest by digest over the registry API (anonymous bearer token),
+    refuses it unless its sha256 is the pinned digest, its artifact type and assets annotation match, and it has one
+    layer of the disk type, then refuses the layer unless its size and sha256 match the manifest. Only then is the
+    file renamed into place. `--file ARCHIVE` takes a local build instead, which no pin checks.
+- **Reason:**
+  - The owner chose an offline build: it needs no VM on the runner, and a chroot that runs only package scripts
+    takes about 3 minutes locally.
+  - Pinning the base by its published digests, the packages by version from a dated snapshot and the Docker
+    repository key by fingerprint makes every input of a build named, so the same sources resolve the same packages.
+  - A digest pin keyed by the asset digest follows D-162: a binary never uses an image built from other sources.
+  - The build runs package maintainer scripts as root; keeping `packages: write` out of that job limits what a
+    compromised package could publish.
+- **Reproducibility (measured, two local builds of the same sources):** the same asset digest, an identical manifest
+  and package list, and identical file trees (every path's content, mode, owner and size compared on the mounted
+  disks). The disk bytes differ: about 448 MiB of the 3 GiB in 4 KiB blocks, from ext4's block placement of the
+  installed files, inode times and the journal, so the compressed archive's digest differs on every build. That is
+  why the pin names the published artifact by digest and its assets by the digest of the sources, not the disk. The
+  build removes ldconfig's `aux-cache`, the one file whose content differed.
+- **Rejected:** booting the image in CI or on the owner's host to provision it (needs a VM, slower, and the spike's
+  seed then carried a sudo user); apt from the live mirrors (each build would take whatever is newest); publishing
+  the raw disk without compression (3 GiB) or with gzip (larger; macOS `tar` reads xz).
+
+### A Linux guest has an admin with sudo and an agent without; keys and the host key come from emu's seed (#108) {#D-391}
+
+- **Decision:**
+  - The image holds two accounts with no password (`*`, not locked, so sshd under PAM takes their keys): `admin`
+    (uid 1001, `NOPASSWD: ALL` in `/etc/sudoers.d/emu-admin`), the login emu uses for root steps as on the macOS
+    route, and `agent` (uid 1000, as in the session image), in no group but its own and without sudo.
+  - sshd reads keys only from the root-owned `/etc/ssh/emu-keys/USER` (`AuthorizedKeysFile`), allows only those two
+    users, public keys only, no root login, no tunnel, agent or X11 forwarding, no user rc or environment. Remote
+    forwards listen only on the session tunnel's ports 3128-3131, on the loopback (`GatewayPorts no`); local
+    forwards reach only `127.0.0.1` and the guest's unix sockets.
+  - The image has no host key and `sshd-keygen` is masked. `emu vm golden linux` makes an ed25519 host key, pins it
+    in `<golden>.known_hosts` before the first boot, and passes it with the accounts' public keys
+    (`~/.config/emu/vm/linux/`) in a NoCloud seed. cloud-init runs on that boot only: no default user, no generated
+    keys, no network rendering. Its last step, `guest.sh seal`, disables cloud-init, empties `/etc/machine-id` and
+    deletes cloud-init's copies of the seed; then the guest powers itself off, which is when `emu-vm` drops the seed
+    (D-384).
+- **Reason:** the host key is known before the guest runs (no trust on first use, as with the macOS golden), and no
+  account can add a key sshd honours. The session driver needs root in the guest (the session identity, Docker), as
+  the macOS route needs its admin; the agent does not.
+- **Consequence:** the seed's cloud-config gave no schema warning on Debian's cloud-init 25.1.4 (the #106 spike's had
+  one). Every clone shares the golden's host key until its session identity is set (D-393).
+- **Rejected:** a seed that creates the users (the spike's, with a sudo user and a schema warning); root login with a
+  forced command (`PermitRootLogin no` was asked for).
+
+### The Linux guest filters its own traffic with nftables, loaded before the network (#108) {#D-392}
+
+- **Decision:** `/etc/emu/guest.nft` (table `inet emu_guest`), loaded by `emu-guest-filter.service` before
+  `network-pre.target`; `ssh.service` requires it, so a guest whose filter failed is unreachable.
+  - Inbound on the uplink (`en*`): only the host's (192.168.64.1) ssh and DHCP replies, and replies to what the guest
+    started; everything else is dropped, IPv6 included.
+  - Outbound on the uplink: only replies (the host's ssh sessions, which carry the session's tunnel) and DHCP.
+  - Nothing is forwarded between the uplink and any other interface (Docker's bridges).
+  - Loopback and the guest's other interfaces are not filtered.
+  - DHCP gives no DNS, NTP or host name, and IPv6 is off on the uplink (netplan).
+- **Reason:** as on the macOS guest (design 5.7, decision 9a), another guest on the bridge must not reach this one,
+  whatever the bridge does. Unlike the macOS guest filter it also stops egress: everything the guest reaches goes
+  through the session's tunnel on its loopback, so host pf (vm-pf) is not the only layer.
+- **Consequence:** measured in a clone with vm-pf not loaded: TCP to 1.1.1.1:443 and to the host's port 53 timed
+  out, the tunnel on 127.0.0.1:3128 carried HTTP to a host listener, and a remote forward of port 4000 was refused.
+  Docker's own rules (iptables-nft) coexist with the table; a container on the default bridge ran.
+
+### The host gives a Linux session VM its session identity over ssh, into /run/emu (#108) {#D-393}
+
+- **Decision (owner, on #108: over the pinned ssh connection, no virtiofs; implementer: the place):** as root (the
+  admin's sudo), `guest.sh session-id` reads 64 hex digits from stdin and refuses anything else. It replaces the
+  host key every clone shares with a fresh one, reloads sshd, records the identity in `/run/emu/session-id`
+  (root-owned, 644: the agent reads it and cannot change it; `/run` is cleared at every boot) and prints the new
+  public key. A second call with the same identity prints the key again; one with another identity is refused.
+- **Reason:** Linux guests have no shares (D-380). Recording the identity last means a call that failed part way
+  leaves none, so it can be repeated. The new host key is what ties later connections to this VM, as on the macOS
+  route (#344).
+- **Consequence:** over ssh the identity proves nothing about which VM answered; the lease and ARP tie and the
+  rotated host key do that (#109). The driver (#109) calls it before the agent starts.
+
+### Docker Engine is in the Linux image, off at boot, proxied through the session's tunnel (#108) {#D-394}
+
+- **Decision:** `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`
+  at the versions of `image.env`, held by apt pins and `apt-mark hold`; `docker.service`, `docker.socket` and
+  `containerd.service` are disabled. `/etc/docker/daemon.json` sets the daemon's proxy to `http://127.0.0.1:3128`,
+  the session tunnel's guest end, which `/etc/environment` sets for every login too. `guest.sh check` starts dockerd
+  when it is not running, checks it and stops it again.
+- **Reason:** only a session whose repo sets `docker` needs dockerd (#111), and an idle daemon costs memory in every
+  session VM. The versions are pinned at least 7 days after their release, as `just pins` counts.
+- **Measured (the risk #106 left open):** on the Debian cloud kernel 6.12.121, Docker 29.10.1 runs with the
+  containerd `overlayfs` snapshotter, cgroup v2 with the systemd driver, AppArmor, seccomp and cgroup namespaces, and
+  its iptables-nft rules on nf_tables; a container ran on the default bridge.

@@ -19,3 +19,9 @@ var Assets embed.FS
 //
 //go:embed image.pin
 var ImagePin string
+
+// LinuxImagePin is linux-image.pin: the published Linux guest image for the vm/host/guest/linux assets it names, by
+// manifest digest (DECISIONS D-390). Like ImagePin it is not among Assets.
+//
+//go:embed linux-image.pin
+var LinuxImagePin string

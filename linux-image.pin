@@ -1,0 +1,8 @@
+# emu's published Linux guest image for one set of sources (DECISIONS D-390), at most one line:
+#   <asset digest> <repository>@sha256:<manifest digest>
+# The asset digest is the digest of vm/host/guest/linux (`go run ./ci/image-assets emu-linux`); the reference names the
+# OCI artifact the release workflow (.github/workflows/release-linux-image.yml) pushed, by manifest digest. emu vm
+# golden linux pulls it by that digest when the first field is the binary's asset digest for the image, and refuses
+# an artifact whose manifest, assets annotation or disk does not match. A line naming other assets means no published
+# image matches the binary (its image sources changed): the next release publishes one, and its summary prints the
+# line to put here, committed on main. No line yet: no image has been published.

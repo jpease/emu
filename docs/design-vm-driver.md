@@ -1418,3 +1418,108 @@ decision 8 that is (c) (DECISIONS D-043).
    attacker, and the host stays untouched. *Trade-off:* it relies on the golden's configuration, and a guest
    compromised to root opens only itself. (b) is host-wide and affects other bridges. (c) leaves services the
    agents start reachable from the other session.
+
+## 10. The Linux guest image (#108)
+
+The Linux VMs of the #62 plan (sub-epic #105) clone a golden made from an image emu builds itself. This section
+covers that image and the golden; the session driver that clones it is #109 and the proxy VM #110. Decisions: D-390
+(build, publication, pin), D-391 (accounts, keys, cloud-init), D-392 (guest filter), D-393 (session identity), D-394
+(Docker).
+
+### 10.1 Build
+
+`vm/host/guest/linux/` holds the image's sources, and their digest is its asset digest:
+
+- `image.env`: the pinned inputs. The Debian 13 genericcloud arm64 tarball by URL, Debian's published sha512, its
+  sha256 and its `disk.raw`'s sha256; a snapshot.debian.org timestamp; Docker's repository key by fingerprint; each
+  Docker package by exact version.
+- `build.sh`, as root on an arm64 Linux host: checks the tarball and the key, attaches the root and EFI partitions as
+  loop devices by their offsets (no partition device nodes, so it works in a container), mounts them with `/proc`,
+  `/sys`, `/dev` and a `/run` of its own (the image's `resolv.conf` points there), keeps services from starting
+  (`policy-rc.d`) and runs `provision.sh` in a chroot. Then it unmounts, trims the root file system's free blocks
+  (holes in the sparse disk), checks it with `e2fsck -n` and writes `disk.tar.xz`: a sparse GNU tar of `disk.raw`
+  with owner and time fixed, about 240 MB.
+- `provision.sh`, in the chroot: Docker and its one Debian dependency, `nftables`, from the build's own apt sources
+  (the snapshot and Docker's repository; the image's `debian.sources` is left as it was), the accounts, `files/`,
+  the units, `console=hvc0` added to `grub.cfg` in place (`update-grub` in a chroot of a loop device cannot name
+  the root partition by PARTUUID as the image does), an `sshd -t`, the manifest, and a reset: no host keys, an
+  empty `/etc/machine-id`, no cloud-init state, apt lists, logs or ldconfig cache.
+- `guest.sh`: the verbs the running guest has (10.3).
+- `files/`: the sshd drop-in, cloud-init's settings, the netplan file, the grub drop-in, Docker's `daemon.json`,
+  `/etc/environment`, the guest filter and its unit, ssh's dependency on it, `/run/emu`, and the admin's sudo rule.
+
+The image runs no service of its own beyond the filter. dockerd, containerd, unattended upgrades and the apt timers
+are off; `serial-getty@hvc0` (emu-vm attaches the console output-only) and `sshd-keygen` (host keys come only from
+the seed) are masked, and so is `systemd-ssh-generator`, which fails at every boot for want of a vsock device (#118).
+
+Two builds of the same sources give the same asset digest, manifest, package list and file tree, but not the same
+disk bytes (D-390): the pin names the published artifact, not a rebuild.
+
+### 10.2 Publication and the pin
+
+The release workflow `release-linux-image.yml` builds on `ubuntu-24.04-arm`, inside the same pinned Debian container
+as `just linux-image`, for a `v*` tag and, in a separate job
+that alone holds `packages: write`, pushes an OCI artifact with oras to `ghcr.io/<owner>/emu-linux`: artifact type
+`application/vnd.emu.linux-image.v1`, one `application/vnd.emu.linux-disk.tar+xz` layer, annotation
+`dev.emu.assets`. It pulls the artifact back with `ci/linux-image verify` (the code emu uses) and prints the line for
+`linux-image.pin`, which the owner commits on main, as for `image.pin` (D-162). An unchanged asset digest builds
+nothing; the pinned artifact gains the tag. By hand on a branch it builds only, unless told to publish.
+
+`internal/linuximage` holds the pin's parser, the asset digest and the fetch. A fetch is two requests over the
+registry API with an anonymous bearer token: the manifest by its pinned digest, refused unless its sha256 matches,
+it is an OCI manifest of the artifact type, its assets annotation is the binary's and it has exactly one layer of
+the disk type; then the layer, written through `.partial` and renamed only when its size and sha256 match. Redirects
+must stay on https.
+
+### 10.3 The golden
+
+`emu vm golden linux [--file ARCHIVE] [--disk-gb N]`:
+
+1. pulls and checks the pinned artifact into `vm_dir/linux-PID.work` (or takes ARCHIVE from `just linux-image`,
+   unchecked);
+2. extracts `disk.raw` through `/usr/bin/tar -xOf` and writes it sparse: macOS `tar` writes a sparse member's holes
+   as zeros, and APFS allocates the zeros a write seeks over, so the zero runs are punched out (`F_PUNCHHOLE`)
+   afterwards. The golden takes about 1.2 GB instead of 2.5 GB;
+3. makes the admin's and agent's keys once (`~/.config/emu/vm/linux/`) and a fresh ed25519 host key;
+4. writes the NoCloud seed (`hdiutil makehybrid`, volume `cidata`): the host key pair, the two public keys into
+   `/etc/ssh/emu-keys/USER`, `guest.sh seal`, and a power-off once seal has disabled cloud-init;
+5. runs `emu-vm linux-create vm_dir/linux-PID.bundle disk.raw --disk-gb N --mac 02:65:6d:75:01:00 --seed seed.iso`
+   (`linux-PID.bundle` is a scratch bundle the next sweep deletes if the run dies);
+6. boots it once (2 CPUs, 2 GB, a 10 minute deadline, the console to a file in the work directory). The run succeeds
+   only when `emu-vm` exits 0 with the seed gone, which happens only when the guest powered itself off (D-384);
+   otherwise the console's end is shown;
+7. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
+   uses it) and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being the archive's.
+
+The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network, so it runs without
+vm-pf; the guest filter is up before the network.
+
+The guest's `guest.sh` verbs run as root (`sudo -n` as admin):
+
+- `seal`: on the golden's first boot only.
+- `session-id`: the boot's identity from stdin into `/run/emu/session-id`, a fresh host key, its public key printed
+  (D-393). The driver pins that key for the rest of the boot, as it does for macOS (#344).
+- `check`: the image checks: the pinned versions installed, sshd's effective settings, the keys' owners and modes,
+  no sudo and no extra groups for the agent, the masked units, cloud-init sealed with no private key left in its
+  state, `console=hvc0`, the guest filter loaded with its drop policies, cgroup v2, and Docker (10.4).
+
+### 10.4 Measured in a clone of the golden (#108)
+
+Debian 13 genericcloud 20261209-2687, kernel 6.12.121+deb13-cloud-arm64; 2 vCPU, 2 GB, macOS 27.2; vm-pf not loaded.
+
+- Boot: `systemd-analyze` 1.8-1.9 s; 257 MB used of 1976 MB after `check`.
+- Pinned ssh as admin and as agent with emu's `sshArgs` options and the golden's `known_hosts`. Root login refused.
+- `guest.sh check`: every line ok in 2.8 s. Docker 29.10.1 on the cloud kernel: the containerd `overlayfs`
+  snapshotter, cgroup v2 with the systemd driver, AppArmor, seccomp and cgroup namespaces; its iptables-nft rules
+  load beside the guest filter's table; a container made from the guest's own `/usr/bin/true` ran on the default
+  bridge. The risk the #106 spike left open is closed for these checks; compose, BuildKit and testcontainers are
+  #111's.
+- The agent: no sudo, cannot write `/etc/ssh/emu-keys`, reads `/run/emu/session-id` but cannot write it.
+- Egress from the guest: TCP to 1.1.1.1:443 and to the host's port 53 time out. A `-R 127.0.0.1:3128:...` tunnel
+  carried HTTP to a host listener; `-R` of port 4000 was refused; `-R 0.0.0.0:3129:...` listened on the loopback only.
+- `session-id`: the host key changed (the golden's pin then fails verification, a pin of the printed key works); the
+  same identity again printed the same key; another identity and a malformed one were refused.
+- Each clone made its own `/etc/machine-id`; the console showed no login prompt.
+
+Not run: the release workflow itself (it runs on a tag or by hand on GitHub) and a pull from ghcr.io (nothing is
+published yet; the fetch is tested against a local TLS registry); vm-pf with a Linux guest (needs root, #109).
