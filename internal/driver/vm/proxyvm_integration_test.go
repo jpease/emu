@@ -118,11 +118,13 @@ func TestLinuxVMProxyVMEgress(t *testing.T) {
 	x := newLinuxIT(t)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, _ := x.linuxRepo("proxyvm-egress")
-	x.mustRun(root, shell(proxy.NetDev, `set -e
-! curl -s --noproxy '*' --max-time 5 https://1.1.1.1 >/dev/null 2>&1
-test "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com || true)" = 200
-test "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://example.com || true)" = 403
-curl -sf --max-time 30 http://`+guestGoProxy+`/sumdb/sum.golang.org/supported >/dev/null`))
+	x.mustRun(root, shell(proxy.NetDev, `bad=0
+check() { if [ "$2" = "$3" ]; then echo "egress ok: $1 got $2"; else echo "egress FAIL: $1 got '$2', want $3"; bad=1; fi; }
+c=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 https://1.1.1.1 || true); check "direct https://1.1.1.1" "${c:-000}" 000
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com || true); check "CONNECT github.com" "$c" 200
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://example.com || true); check "CONNECT example.com" "$c" 403
+c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://`+guestGoProxy+`/sumdb/sum.golang.org/supported || true); check "the Go module proxy" "$c" 200
+exit $bad`))
 	for _, h := range []string{"github.com:443", "example.com:443"} {
 		if log := x.squidLog(h); !strings.Contains(log, h) {
 			t.Errorf("the proxy VM's Squid did not log %s", h)
