@@ -531,7 +531,7 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 		}
 		h = withVerify([]head{h}, v)[0]
 		rec := loadReviewed(v.Reviewed)
-		st := statusOf(t.Root, h, rec, resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), scope{})
+		st := statusOf(t.Root, h, rec, resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), nameForm(h.branch, hostNames(t.Root)), scope{})
 		if st.State == StateLanded || st.State == StatePushed {
 			return head{}, false, sys.RefuseNoTry(fmt.Sprintf("%s (%s) is already in the checked-out branch of %s; nothing to land",
 				sys.SanitizeLine(t.Branch), short12(h.sha), t.Root))

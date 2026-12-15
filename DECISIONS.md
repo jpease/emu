@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413
@@ -4592,6 +4592,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   tasks with their work, so a task's unimported work does not refuse it; a running task still does. A task whose own
   record names another repository than the one at the path holds work `emu import --task` refuses, so the refusal of
   that task names `emu rm --archive '<dir>' <repo slug>` instead (D-320).
+- **Amended (#98):** `emu task forget` removes chosen finished tasks under the same proofs, and their imported refs
+  once their work landed (D-441).
 
 ### One confirmation covers an ordered series of landings, each landed with every single-landing check (#259, #283) {#D-157}
 
@@ -4666,6 +4668,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a cache keyed only by the branch tip (the checked-out branch moves with every commit); caching in the
   repo's `.git` (emu keeps its own state under `$EMU_STATE`); dropping the content check (a squash or cherry-pick would then
   show as not landed, #270).
+- **Amended (#98):** a fourth rule, the closing reference (D-440); an answer is keyed by the branch's name for that
+  rule too, and the version is 4.
 
 ### `emu reap` acts only on its own instance's objects, by an `emu.instance` label (#292) {#D-159}
 
@@ -5908,6 +5912,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#53):** `emu task ls` takes the wait too, as `--wait DUR` with `--names`, uncapped and with an exit status
   that says whether a task finished (D-260). The consequence that it takes no wait no longer holds: a shell can loop,
   but only by polling.
+- **Amended (#98):** `emu task ls` leaves out finished tasks the conflict check cannot place after 14 days and names
+  them in `hidden` (D-442); `--all` lists them. `task_list` lists every task, with `hidden` empty.
 
 ### Verify's time limit and the hosts it reaches are repo policy keys (#41, amends D-181) {#D-191}
 
@@ -6663,6 +6669,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** comparing trees or combined diffs with context lines (a squash rebased past nearby edits would not
   match); a patch-id rule only against the checked-out branch (a stacked rebase onto another task's branch is the case
   #38 hit); superseding by ancestry (stacked branches would vanish from `branches`).
+- **Amended (#98):** a copy that differs in changed lines is still landed when one commit of the checked-out branch
+  closes an issue the branch's commits close (or names the branch) and changes every file the branch changes
+  (D-440); the patch-id rule stays the exact match.
 
 ### `emu outbox --task NAME` reads, shows and files a task's drafts, and `task_result` names it (#84) {#D-310}
 
@@ -7459,3 +7468,97 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   before its first byte. A layer over 2 GiB cannot be pulled through the route.
 - **Rejected:** checking the digest again on every serve (the cache is written only by the proxy, and rehashing a
   layer on each hit costs its read); passing a tag's HEAD as a GET (counts against the pull limit on every pull).
+
+### A branch squash-merged after a rebase on the host reads as landed by its closing reference and its files (#98) {#D-440}
+
+- **Decision (owner):** a task branch counts as landed when a commit on the checked-out branch since the branch's
+  base carries the branch's `Closes #N` (or its branch name) and touches every file the branch changed. The patch-id
+  rule (D-301) stays the exact match.
+- **Decision (implementer):**
+  - **Where.** A fourth rule of the landed check (`importer.inBranchNow`), after ancestry, the merge and the patch ids,
+    so every reader of a branch state takes it: `emu task ls`, `status`, `result`, `emu task conflicts`, `emu ls`,
+    `emu review` and `emu land`'s already-landed refusal. The conflict check asks it of a pushed branch too
+    (`importer.Landed`), as it asked the patch-id rule. The pushed state takes it against the upstream.
+  - **The commits looked at.** Those the checked-out tip reaches and the branch tip does not (`tip ^branch`), so the
+    commits since their merge base; a merge commit is compared with its first parent.
+  - **The closing reference.** An issue number the branch's own commits (those the checked-out tip does not reach)
+    close with a GitHub closing keyword (`close`, `fix`, `resolve` and their forms, as `emu land` lists them), and a
+    commit there that closes the same number. A bare mention (`(#98)`, a pull request's number) is not one, and
+    neither is a reference to another repository's issue.
+  - **The branch name.** The imported branch's name, whole: not inside a longer name, with a `/` allowed before it
+    (`Merge pull request #12 from owner/NAME`). Never the checked-out branch's name or its upstream's: a session that
+    committed on the base it was seeded from brings back a branch of that name, and `Merge branch 'main' of ...`
+    names it for another reason.
+  - **The files.** The paths the branch changes since the merge base, renames off; the commit must change each of
+    them, whatever else it changes.
+  - **Cache.** The landed cache keys an answer by the branch tip, the checked tip and the name the rule matched by;
+    its version goes to 4.
+- **Reason:** dogfooding #38 after #71, about 20 finished tasks read as conflicting with `main` though all were
+  squash-merged: the orchestrator rebased each branch on the host and resolved `DECISIONS.md` (topic lines, entry
+  order) or small conflicts there, so the landed squash differed from the branch by those hunks and no patch id
+  matched. A message that says which work it lands, with a change to every file that work touched, is what such a
+  landing leaves.
+- **Consequence:**
+  - A commit that closes the same issue and touches the same files lands the branch, whatever its hunks: a host fix
+    of the same issue makes the task's branch read as landed, and `emu land` refuses it as already in the branch.
+  - A squash that drops one of the branch's files is not matched, and the branch stays in the checks.
+  - Each unlanded branch costs, once per pair of tips, a `git log` of its own commits and a `git log --grep` over
+    the checked-out branch's new commits, besides a diff for each commit that matches.
+- **Rejected:** per-file patch ids of every file but those the host changed too (a resolution in a file the host
+  also changed would leave that file unchecked, and the issue's cases have the message to go by); a host branch of the
+  same name merged into the checked-out branch (a GitHub squash leaves no such branch behind).
+
+### `emu task forget` retires finished tasks, and their imported refs once their work landed (#98) {#D-441}
+
+- **Decision (owner):** `emu task forget NAME...` and `--landed` drop finished tasks (record, refs, agent refs) after
+  their work landed, keeping `emu rm`'s workspace rules.
+- **Decision (implementer):**
+  - **Command.** `emu task forget NAME [repo]`, `--names NAMES [repo]` (as `emu task ls --names`, repeatable) and
+    `--landed [repo]`. Several names go through `--names`, so the repo stays the last operand as in every task command.
+  - **What goes.** The task's workspace (clone and HOME on every backend) and its records, as `emu rm` removes a task
+    workspace (`workspace.PlanTasksRemoval`, sharing `PlanTaskRemoval`'s proofs: idle, not in use, no work `emu
+    import` has not brought back, under the repo's tasks lock), which frees the name. When every branch of its work
+    (not at a seed, D-220, and not superseded, D-301) is `landed` or `pushed`, its refs under
+    `refs/agent/<task workspace>/` go too, in one `git update-ref --stdin` transaction that deletes each only while it
+    names the commit the check read, with the reviewed, published and verify records of them.
+  - **A task with work not landed.** Named, it is forgotten with its refs kept, as `emu rm` keeps them: the refs are
+    the host's copy of that work, and a task reworked by another one (#98's second case) has no other way to leave the
+    listing. `--landed` keeps it.
+  - **Refusals.** Named tasks go together or not at all: a name the repo lacks, or a task queued, running, waiting for
+    an answer, in use or holding unimported work, refuses the command, naming each with its `try:`. `--landed` takes
+    each task with at least one landed (or pushed) branch and no other branch of work, and lists every other task as
+    kept with the reason.
+  - **Record.** Each forgotten task writes a `forget` action line to the session record (`dropped` when its refs
+    went); `emu log` shows `refs deleted`.
+  - **Surfaces.** The terminal only: no tool of the control surface runs it, so a host agent without a shell cannot
+    remove a task's workspace or refs.
+- **Reason:** a finished task's record and branches stayed in `emu task ls` and in every conflict check until `emu rm`
+  of its workspace, one task at a time, and `emu rm` keeps the refs, so the task's branches stayed as orphans.
+- **Consequence:**
+  - A forgotten task's landed work is reachable only from the branch it landed on; its refs and verify results are
+    gone.
+  - A waiting task is refused: `emu task cancel` ends it first.
+  - The conflict check's caches are the repo's and are not touched; the pairs of a forgotten task drop out at the next
+    full check.
+- **Rejected:** variadic `NAME...` operands (the repo operand of every task command would then be ambiguous with a
+  task name); deleting the refs of work not landed (the only copy once the workspace is gone, against D-131's reason);
+  a `--force` (the owner's flag, which no task verb takes, D-131).
+
+### `emu task ls` leaves out, after 14 days, finished tasks the conflict check cannot place (#98) {#D-442}
+
+- **Decision (owner):** `emu task ls` hides tasks the conflict check cannot place after 14 days; `--all` shows them.
+- **Decision (implementer):**
+  - **Cannot place.** A finished task with a branch of work that conflicts with the checked-out branch, or whose
+    conflicts are not known (its branches unreadable, or none of its merges worked out). A task whose branches are all
+    landed, unchanged or superseded, or merge cleanly with the checked-out branch, can be landed or forgotten and
+    stays listed; a conflict with another task's branch alone does not hide one either.
+  - **14 days** after the task's last recorded state (`updated_at`, else its start), as `HideAfter`.
+  - **Shown.** `--json` names the tasks left out in `hidden`; the text form ends with one line naming them, `emu task
+    ls --all` and `emu task forget`. `--all` lists every task, and `--names` lists the tasks it names whatever their
+    age. A task left out still takes part in the conflict check, so another task's count can include a pair with it.
+  - **`task_list`** returns every task, as before, with `hidden` empty: it has no `--all` to show the rest, and the
+    host agent has no `forget` to retire them.
+- **Reason:** tasks whose work landed in a form no rule matches, or that were abandoned, kept their conflicts in every
+  listing; after two weeks a conflicting finished task is either landed in another form or stale.
+- **Consequence:** a task with a real conflict waiting for the owner for more than 14 days drops out of the default
+  listing; the last line names it.

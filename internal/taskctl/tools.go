@@ -423,7 +423,7 @@ func (s *Server) list(a map[string]string, _ *callRecord) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, _, err := s.host.ListWait(s.root, s.parent, names, state, wait)
+	d, _, err := s.host.ListWait(s.root, s.parent, names, state, wait, false)
 	if err != nil {
 		return nil, err
 	}

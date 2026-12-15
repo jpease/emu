@@ -389,13 +389,14 @@ func TestResultForTreeSkipsReportComparisons(t *testing.T) {
 	}
 }
 
-// The landed check is kept per (branch tip, checked-out tip): a kept answer decides without git, a tip that moves is
-// asked again, and a run keeps only the pairs it asked about (D-158).
+// The landed check is kept per (branch tip, checked-out tip and the branch's name for the closing-reference rule): a
+// kept answer decides without git, a tip that moves is asked again, and a run keeps only the pairs it asked about
+// (D-158, D-440).
 func TestBranchStateLandedCache(t *testing.T) {
 	f := newStateFixture(t)
 	f.v.Landed = filepath.Join(t.TempDir(), "landed", "x.json")
 	tip := f.commit(t, "a.txt")
-	cur := gitT(t, f.host, "rev-parse", "HEAD")
+	cur := landedKey(gitT(t, f.host, "rev-parse", "HEAD"), "feat")
 	if s := f.state(t); s.State != StateImported {
 		t.Fatalf("not landed: %+v", s)
 	}

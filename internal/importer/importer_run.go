@@ -453,3 +453,16 @@ func collisionError(a, b string) error {
 	return sys.Errorf("bundle branches %q and %q differ only by case, and this volume is case-insensitive, so git cannot store both refs; "+
 		"rename one in the session. Nothing was imported or removed", sys.SanitizeLine(a), sys.SanitizeLine(b))
 }
+
+// DropImported deletes the refs under refs/agent/<slug>/ of bs, each only while it still names the commit bs read, in
+// one transaction: none is deleted when one moved (emu task forget, #98, DECISIONS D-441).
+func DropImported(repo string, slug repopkg.Slug, bs []BranchStatus) error {
+	if len(bs) == 0 {
+		return nil
+	}
+	var script strings.Builder
+	for _, b := range bs {
+		fmt.Fprintf(&script, "delete refs/agent/%s/%s %s\n", slug, b.Ref, b.Commit)
+	}
+	return updateRefs(repo, script.String())
+}

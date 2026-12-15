@@ -68,6 +68,7 @@ var commandLines = []struct {
 	{[]string{"task", "result"}, "usage: emu task result "},
 	{[]string{"task", "send"}, "usage: emu task send "},
 	{[]string{"task", "cancel"}, "usage: emu task cancel "},
+	{[]string{"task", "forget"}, "usage: emu task forget "},
 	{[]string{"host", "serve"}, "usage: emu host serve "},
 	{[]string{"host", "setup"}, "usage: emu host setup "},
 	{[]string{"host", "check"}, "usage: emu host check "},

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -567,33 +568,77 @@ type TaskRemoval struct {
 // --archive, which saves every planned task's branches before Remove, D-320) the work is not measured and does not
 // refuse. The caller must Release the plan or Remove it.
 func PlanTaskRemoval(c *config.Config, parent repo.Slug, b TaskBackend, archive bool) (*TaskRemoval, error) {
-	tl, err := lockTasks(c, parent)
+	p, kept, err := planTasks(c, parent, b, nil, archive)
 	if err != nil {
 		return nil, err
 	}
+	if len(kept) > 0 {
+		p.Release()
+		return nil, keptRefusal(kept, "emu rm --force does not discard a task's work")
+	}
+	return p, nil
+}
+
+// TaskKept is a task a removal plan leaves alone: why (it is running, in use, or holds unimported work), with the
+// command that helps.
+type TaskKept struct {
+	Task     Task
+	Why, Try string
+}
+
+// PlanTasksRemoval plans, as PlanTaskRemoval does without archive, the removal of the tasks named names of the repo
+// whose slug is parent, as their records stand once the repo's tasks lock is held (emu task forget, #98): each is
+// proved idle and holding no unimported work, and held until Remove or Release. A task in the way is returned in kept
+// instead of refusing the plan; a name with no task left is kept too. The caller must Release the plan or Remove it.
+func PlanTasksRemoval(c *config.Config, parent repo.Slug, b TaskBackend, names []repo.TaskName) (*TaskRemoval, []TaskKept, error) {
+	return planTasks(c, parent, b, names, false)
+}
+
+// planTasks is the plan of PlanTaskRemoval (names nil: every task) and PlanTasksRemoval, with the tasks in the way
+// in kept.
+func planTasks(c *config.Config, parent repo.Slug, b TaskBackend, names []repo.TaskName, archive bool) (*TaskRemoval, []TaskKept, error) {
+	tl, err := lockTasks(c, parent)
+	if err != nil {
+		return nil, nil, err
+	}
 	p := &TaskRemoval{c: c, b: b, tl: tl}
-	var what []string
-	try := ""
-	for _, t := range TasksOf(c, parent) {
-		lock, idle, why, cmd, err := planTask(c, t, b, archive)
+	ts := TasksOf(c, parent)
+	var kept []TaskKept
+	for _, n := range names {
+		if !slices.ContainsFunc(ts, func(t Task) bool { return t.Name == n }) {
+			kept = append(kept, TaskKept{Task: Task{Name: n, Parent: parent}, Why: "no longer exists"})
+		}
+	}
+	for _, t := range ts {
+		if names != nil && !slices.Contains(names, t.Name) {
+			continue
+		}
+		lock, idle, why, try, err := planTask(c, t, b, archive)
 		if err != nil {
 			p.Release()
-			return nil, err
+			return nil, nil, err
 		}
 		if why != "" {
-			what = append(what, fmt.Sprintf("task %s (workspace %s) %s", t.Name, t.Slug, why))
-			if try == "" {
-				try = cmd
-			}
+			kept = append(kept, TaskKept{Task: t, Why: why, Try: try})
 			continue
 		}
 		p.tasks, p.locks, p.idles = append(p.tasks, t), append(p.locks, lock), append(p.idles, idle)
 	}
-	if len(what) > 0 {
-		p.Release()
-		return nil, sys.Refuse(strings.Join(what, "\n")+"\nnothing was removed; emu rm --force does not discard a task's work", try)
+	return p, kept, nil
+}
+
+// keptRefusal refuses a removal for the tasks in kept, naming each with why and the first command given; after says
+// what else holds.
+func keptRefusal(kept []TaskKept, after string) error {
+	what := make([]string, len(kept))
+	try := ""
+	for i, k := range kept {
+		what[i] = fmt.Sprintf("task %s (workspace %s) %s", k.Task.Name, k.Task.Slug, k.Why)
+		if try == "" {
+			try = k.Try
+		}
 	}
-	return p, nil
+	return sys.Refuse(strings.Join(what, "\n")+"\nnothing was removed; "+after, try)
 }
 
 // planTask proves t removable and holds its workspace lock, or says why not (why, with the command that helps). With

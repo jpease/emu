@@ -46,6 +46,12 @@ func newConflictRepo(t *testing.T) conflictRepo {
 // the work tree and the checked-out branch stay as they are.
 func (r conflictRepo) commit(t *testing.T, parent string, files map[string]string) string {
 	t.Helper()
+	return r.commitMsg(t, parent, files, "change")
+}
+
+// commitMsg is commit with the message msg.
+func (r conflictRepo) commitMsg(t *testing.T, parent string, files map[string]string, msg string) string {
+	t.Helper()
 	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(t.TempDir(), "index"))
 	git := func(stdin string, args ...string) string {
 		cmd := exec.Command("git", append([]string{"-C", r.root}, args...)...)
@@ -63,7 +69,7 @@ func (r conflictRepo) commit(t *testing.T, parent string, files map[string]strin
 		blob := git(text, "hash-object", "-w", "--stdin")
 		git("", "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name)
 	}
-	args := []string{"commit-tree", git("", "write-tree"), "-m", "change"}
+	args := []string{"commit-tree", git("", "write-tree"), "-m", msg}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}

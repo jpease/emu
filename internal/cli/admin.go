@@ -86,8 +86,9 @@ Delegated tasks (a host agent's sessions; see emu task start --help and docs/des
   task start NAME --prompt TEXT [--base BRANCH] [repo]   start task NAME detached in a workspace of its own on the repo's
                    policy tool and caps and --net llm (task_net in policy.toml may give dev); returns at once with its
                    state; a clean end imports to refs/agent/<task workspace>/*; refused when the machine cap is full
-  task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]   every task of the repo: state, start, deadline, branch
-                   count, verify result and conflicts; --wait first blocks until one of the listed tasks stops running
+  task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]   every task of the repo: state, start, deadline,
+                   branch count, verify result and conflicts; --wait first blocks until one of the listed tasks stops running;
+                   finished tasks over 14 days old whose work the conflict check cannot place are left out unless --all
   task conflicts [--json] [repo]      which finished tasks' branches conflict with the checked-out branch or each other, and on
                    which paths (git merge-tree as emu land works a merge out; writes no ref or work tree)
   task status [--json] NAME [repo]    where the task stands: state, exit status, each imported branch's state and the next steps
@@ -96,6 +97,8 @@ Delegated tasks (a host agent's sessions; see emu task start --help and docs/des
   task send NAME --text TEXT [repo]   answer a waiting task, or follow up on an imported one: resumes its conversation in a new
                    session on the same workspace; returns at once with the task's state (refused: text with a secret)
   task cancel NAME [repo]             stop the task's session (or end a waiting task) and keep its workspace (emu import --task NAME brings it back)
+  task forget (NAME | --names NAMES | --landed) [repo]   retire finished tasks: their workspace and record go as emu rm removes them,
+                   and their imported refs too once their work landed (--landed: every task whose work landed)
   host serve [repo]                   serve the repo's task tools to a host agent (MCP, through the front emu-taskctl) on an
                    owner-only socket, bound to that repo; run it outside the host tool's sandbox
   host setup claude|codex|omp [--print] [--web] [--domain HOST] [--mcp-config FILE] [repo]   write the host tool's lock-down
