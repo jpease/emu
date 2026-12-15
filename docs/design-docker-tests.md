@@ -1,6 +1,7 @@
 # Design: Docker-backed tests for a session's repo (#44)
 
-Status: proposal, revised after the spike. Nothing here is built, and no DECISIONS.md entry records it yet.
+Status: proposal, revised after the spike. Step C6, the image route of section 6, is built (D-430 to D-432); section
+9.1 says what of it is left.
 
 - The owner chose to run a spike first (comment on #44). It ran on the host on 2026-12-13 on Docker Desktop 29.10.1;
   section 11 holds its results. They replace the inferences of the first draft that the spike measured, and settle
@@ -752,6 +753,10 @@ same under (A) and (B); each option adds its own track before the keys are allow
   dockerd accepts the listener as its mirror, and whether its containerd store honours mirrors for other registries.
   *Tests:* unit tests against an `httptest` registry (methods refused, push paths refused, a wrong digest never cached
   or served, tags not cached, client credentials dropped); a fuzz target for the path parser; `proxyconf_test.go`.
+  - **Built (#64), but for the daemon check:** the listener is `emu-goproxy`'s container port 3248, unpublished
+    (D-430); tokens per D-431; cache, tags and bounds per D-432; the fuzz target is `FuzzParseImagePath`. The test
+    that dockerd accepts the listener as its mirror, and the containerd store question, need a daemon and move to the
+    step that points the session VM's daemon at the route.
 - **C7. Verify stage (M).** Needs C5, C6. `verifyArgs` and `createVerifyNet` start the sidecar on the run's network
   when `verify_docker` is set; the "not run" rule of decision 8; the run key and the pulled digests of the D-130
   amendment.

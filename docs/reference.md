@@ -2656,6 +2656,31 @@ URLs back to PyPI's on `git add` (D-118). The commit holds PyPI's lock while the
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
 
+### Container images
+
+The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`
+(D-430 to D-432). It is a listener of its own, container port 3248, whose root is the registry API's `/v2/`: a daemon
+takes a mirror as a scheme, host and port, with no path. No session is pointed at it yet, and the port is not
+published on the host.
+
+- GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
+  NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
+  and any other path 404, so push, the catalog, tag lists and logins fail.
+- The public default registry only, anonymously. The proxy asks `auth.docker.io` for a pull-only token per repository
+  and keeps it until it expires. It sends nothing of the client's request upstream, credentials included. A repository
+  the registry refuses (missing or private) is 404; private images are not served.
+- Manifests and blobs named by digest are cached under `$EMU_STATE/gomod/oci/` (the same 10 GiB bound), filed by
+  digest, and stored only once their bytes match it. A tag passes through uncached: a GET is served only when its bytes
+  match the digest the registry names, and a HEAD is the registry's HEAD. A HEAD of a blob not in the cache is the
+  registry's HEAD too, so it downloads nothing.
+- A manifest is at most 4 MiB and a blob at most 2 GiB. An answer over its bound, a manifest that is not an OCI or
+  Docker schema 2 index or manifest, or content that does not match its digest is 502 and never cached.
+- Downloads share the 8 slots above. Each request is logged as for the other routes.
+
+The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` and the
+registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
+other registry is not served.
+
 ### Reading the proxy log
 
 `emu denied --json` and `emu allowed --json` print a JSON array with one object per logged request, `[]` when the log
@@ -2839,6 +2864,7 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
 3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
 set it, and the pools, clear of the default instance's (3128-3247).
+Its image route listens on container port 3248 (see [Container images](#container-images)) and is not published.
 
 ### Adding a toolchain
 

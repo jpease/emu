@@ -33,7 +33,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412
@@ -3388,6 +3388,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - No proxy or host port reaches the recorded trees, the manifest or the digest. npm's hidden lockfile keeps the
     lock's URLs, a global install writes none, and neither `npm ls --parseable --long` nor `pip freeze` prints a URL.
   - Rejected: the registry hosts on the dev listener (reopens publishing).
+- **Amended (#64):** the same container serves container images read-only, on a listener of its own whose root is
+  `/v2/` (D-430), with its own token handling (D-431) and digest-checked cache (D-432).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -7374,3 +7376,84 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   helper alone: emu's own proxy reads the same mount the same way.
 - **Consequence:** with no lag the first check passes and nothing waits. The proxy image must ship `sha256sum` and a
   `sleep` that takes fractions (GNU coreutils); the integration tests run the command on the pinned image.
+
+### The registry proxy serves container images read-only on a listener of its own whose root is `/v2/` (#64) {#D-430}
+
+- **Decision (#64, step C6 of docs/design-docker-tests.md, the image source of its section 6; implementer: the port
+  and the hosts):** `emu-goproxy` serves the image registry API's read paths on a second listener, container
+  port 3248 (`goproxy.ImagePort`), whose root is `/v2/`, beside the module and package routes on 3150 (D-111, D-117).
+  - It answers GET and HEAD of `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and
+    `/v2/NAME/blobs/DIGEST`, and nothing else: another method is 405, another path 404, so push, the catalog, tag
+    lists and logins fail. `/v2/` is answered by the proxy itself with `Docker-Distribution-API-Version`.
+  - NAME, TAG and DIGEST follow the distribution specification's grammar (lower-case name components with `.`, `_`,
+    `__` or dashes between them, at most 255 bytes; a tag of at most 128; a `sha256` or `sha512` digest in lower-case
+    hex), checked on the escaped path, so no escape, empty or dot-led element passes (`parseImagePath`, with the fuzz
+    target `FuzzParseImagePath`).
+  - It serves the public default registry only: the API `registry-1.docker.io`, its token service `auth.docker.io`,
+    and the hosts its API redirects blob downloads to, `production.cloudflare.docker.com` and
+    `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com` [INFERENCE: the redirect hosts
+    are the ones the registry documents for firewalls; a missing one shows as a refused host in the proxy's log at the
+    first pull]. They join `allow-goproxy.txt`; no session list has them.
+  - The port follows the last Linux VM slot's listeners (3172-3247, D-400). It is not published on the host and no
+    session is pointed at it yet: the session VM's daemon is wired to it as its mirror separately, with the check that
+    dockerd accepts it.
+  - The health check (`emu-goproxy --check`) asks both listeners; either listener failing ends the process.
+- **Reason:** dockerd's `registry-mirrors` takes a mirror as a scheme, host and port whose root serves `/v2/`, so the
+  route cannot sit under a path prefix of the existing listener (docs/design-docker-tests.md section 6). Serving it from the same container keeps
+  D-117's one proxy, one cache and one egress listener, and it moves with the proxy stack unchanged.
+- **Consequence:** a Docker daemon can pull public images of the default registry without reaching a registry host it
+  could push to. An image of any other registry is not served. The route counts against the proxy's 10 GiB cache and
+  its 8 download slots, shared with sessions and verify runs.
+- **Rejected:** a path prefix (`/oci/REGISTRY/v2/`) on port 3150 (dockerd refuses a mirror with a path); a container
+  of its own (a second cache, network and egress listener for the same job); the registry hosts on the dev list
+  (reopens pushing, D-117).
+
+### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
+
+- **Decision (implementer):** the proxy asks the registry with a fixed request: its own User-Agent, for a manifest a
+  fixed Accept naming the OCI and Docker index and manifest types, and a pull token. Nothing of the client's request
+  is forwarded: not its Authorization, cookies or other headers.
+  - The token is anonymous. On the registry's 401 the proxy asks the configured token service
+    (`https://auth.docker.io/token`, service `registry.docker.io`), never the realm the challenge names, for the scope
+    `repository:NAME:pull` alone, and retries once. It keeps the token per repository for the life the service gives
+    (60 s to 1 h, less 10 s), at most 256 repositories.
+  - A 401 or 403 after a fresh token, which the registry gives a repository that does not exist or is not public, is
+    404, the registry's own 404 passes through, and every other failure (the token service's included) is 502.
+- **Reason:** a client credential sent upstream would be the session's, and a token the proxy fetched for one client
+  must not carry more than a public pull. A fixed realm keeps a registry answer from choosing where the proxy sends
+  its next request. Mapping the "missing or private" 401 to 404 keeps it out of verify's fetch error count (D-181) and
+  keeps the client from starting a login against the proxy.
+- **Consequence:** private images are not served until a host-held credential (D-116) is wired to them, as for the
+  package registries (D-117).
+
+### The image route caches by digest after checking it, passes tags through and bounds what it reads (#64) {#D-432}
+
+- **Decision (implementer):**
+  - **Cache.** A manifest or blob named by digest is cached in the proxy's cache under
+    `oci/<registry host>/<manifests|blobs>/<algorithm>/<hex>`, filed by digest alone, so two repositories share a
+    layer. A blob is hashed as it is written and renamed into place only when its hash is the digest
+    (`cache.storeChecked`); a manifest is read whole and checked before it is stored. Bytes that do not match are
+    removed, answered 502 and fetched again on the next request.
+  - **Tags.** A manifest asked by tag passes through uncached. A GET reads it whole and serves it with the digest of
+    its bytes, and only when that equals the digest the registry claims in `Docker-Content-Digest`. A HEAD is the
+    registry's HEAD, answered with the digest the registry names (the client checks it when it fetches by digest): a
+    registry may not count a HEAD against its anonymous pull limit, and a pull resolves its tag by HEAD.
+  - **HEAD of a blob** in the cache is served from it; one not in the cache is the registry's HEAD, so a client's
+    check does not download a layer. A HEAD of a manifest by digest fills the cache, as the client fetches it next.
+  - **Media type.** A manifest's `Content-Type` comes from the manifest itself: its `mediaType`, which must be an OCI or
+    Docker index or manifest, or for an OCI manifest without one, `manifests` (index) or `config` (manifest). A body
+    that is not a schema 2 manifest is 502 and never cached. The cached file holds the type on its first line and the
+    manifest after it, so a hit is served from the file in place, never held in memory.
+  - **Bounds.** A manifest is at most 4 MiB (the size the distribution specification requires a registry to accept),
+    a blob at most 2 GiB (the registry routes' package bound, which the upstream client's 15-minute limit can fetch),
+    the request path at most 512 bytes and a token answer 64 KiB. A blob whose announced length is over the bound is
+    refused before any byte is stored. Fills share the 8 download slots and the single-flight of the other routes;
+    tag GETs take a slot too. A manifest is held whole only while it is fetched, so at most 8 are in memory.
+- **Reason:** the cache is shared by every session and verify run, so it may hold only what the digest names
+  (docs/design-docker-tests.md section 6). A tag moves, so caching it would serve a stale image. Keeping the type in
+  the manifest's own file keeps one file per object, which the cache's pruning removes whole, and the container's
+  256 MiB holds however many clients ask for cached manifests at once.
+- **Consequence:** a blob is served only once it is downloaded whole, so a client waits for a large layer's download
+  before its first byte. A layer over 2 GiB cannot be pulled through the route.
+- **Rejected:** checking the digest again on every serve (the cache is written only by the proxy, and rehashing a
+  layer on each hit costs its read); passing a tag's HEAD as a GET (counts against the pull limit on every pull).
