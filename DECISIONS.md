@@ -7390,10 +7390,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     hex), checked on the escaped path, so no escape, empty or dot-led element passes (`parseImagePath`, with the fuzz
     target `FuzzParseImagePath`).
   - It serves the public default registry only: the API `registry-1.docker.io`, its token service `auth.docker.io`,
-    and the hosts its API redirects blob downloads to, `production.cloudflare.docker.com` and
-    `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com` [INFERENCE: the redirect hosts
-    are the ones the registry documents for firewalls; a missing one shows as a refused host in the proxy's log at the
-    first pull]. They join `allow-goproxy.txt`; no session list has them.
+    and the hosts its API redirects blob downloads to, `production.cloudflare.docker.com`,
+    `production.cloudfront.docker.com` and
+    `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com` (Docker's allowlist page,
+    https://docs.docker.com/desktop/enterprise/allow-list/, lists the CloudFront host as the Pull/Push blob host;
+    docker/hub-feedback issue #2442 reports the Cloudflare and R2 hosts as anonymous-pull redirect targets; a missing
+    one shows as a refused host in the proxy's log at the first pull). They join `allow-goproxy.txt`; no session list has them.
   - The port follows the last Linux VM slot's listeners (3172-3247, D-400). It is not published on the host and no
     session is pointed at it yet: the session VM's daemon is wired to it as its mirror separately, with the check that
     dockerd accepts it.

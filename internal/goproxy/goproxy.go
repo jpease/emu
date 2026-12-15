@@ -45,7 +45,7 @@ const (
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
 	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
-		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageR2Host}
+		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host}
 }
 
 // sumDBName is the one checksum database served at /sumdb/NAME/: the go command's default GOSUMDB.
@@ -99,7 +99,7 @@ func Default(dir string, egress *url.URL) Config {
 		Images:         &url.URL{Scheme: "https", Host: ImageHost},
 		ImageToken:     &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
 		ImageService:   ImageService,
-		ImageRedirects: []string{"https://" + ImageCDNHost, "https://" + ImageR2Host},
+		ImageRedirects: []string{"https://" + ImageCDNHost, "https://" + ImageCloudFrontHost, "https://" + ImageR2Host},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyURL(egress),
 			ForceAttemptHTTP2:     true,

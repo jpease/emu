@@ -38,10 +38,11 @@ const ImagePort = 3248
 // goproxy listener allows them; no session's listener allows any of them, so nothing reaches the registry but this
 // read-only route.
 const (
-	ImageHost      = "registry-1.docker.io"
-	ImageTokenHost = "auth.docker.io"
-	ImageCDNHost   = "production.cloudflare.docker.com"
-	ImageR2Host    = "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"
+	ImageHost           = "registry-1.docker.io"
+	ImageTokenHost      = "auth.docker.io"
+	ImageCDNHost        = "production.cloudflare.docker.com"
+	ImageCloudFrontHost = "production.cloudfront.docker.com"
+	ImageR2Host         = "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"
 	// ImageService is the service an anonymous pull token is asked for.
 	ImageService = "registry.docker.io"
 )

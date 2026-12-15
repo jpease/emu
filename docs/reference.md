@@ -2677,8 +2677,8 @@ published on the host.
   Docker schema 2 index or manifest, or content that does not match its digest is 502 and never cached.
 - Downloads share the 8 slots above. Each request is logged as for the other routes.
 
-The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` and the
-registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
+The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
+`production.cloudfront.docker.com` and the registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
 other registry is not served.
 
 ### Reading the proxy log
