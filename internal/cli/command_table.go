@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jpease/emu/internal/driver"
@@ -433,6 +434,14 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			},
 			{name: "rm", summary: "delete a trial golden, or an older golden", usage: vmGoldenRmUsage, parse: parseGoldenRm, operands: []valueHint{text("name")}},
 			{name: "ls", summary: "list the golden images and mark the one sessions clone", usage: vmGoldenLsUsage, parse: bare(vm.GoldenLsCommand{})},
+			{
+				name: "linux", summary: "pull and verify the pinned Linux guest image and make the Linux golden from it", usage: vmGoldenLinuxUsage,
+				parse: parseGoldenLinux,
+				flags: []flagSpec{
+					{"--file", file("ARCHIVE"), "use a locally built disk archive instead of the published image (no pin checks it)"},
+					{"--disk-gb", text("N"), "the golden's disk size in GB (default 32)"},
+				},
+			},
 		}},
 	}},
 }, hidden: []commandSpec{
@@ -461,6 +470,35 @@ func parseGoldenProvision(args []string) (Command, error) {
 		return nil, err
 	}
 	return vm.GoldenProvisionCommand{Trial: trial}, nil
+}
+
+// parseGoldenLinux parses `emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.
+func parseGoldenLinux(args []string) (Command, error) {
+	var o vm.GoldenLinuxCommand
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--file" && args[i] != "--disk-gb" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, sys.UsageError{Msg: args[i] + " needs a value"}
+		}
+		if args[i] == "--file" {
+			o.File = args[i+1]
+		} else {
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n < 4 || n > 2048 {
+				return nil, sys.UsageError{Msg: "--disk-gb wants a whole number of GB from 4 to 2048, got " + args[i+1]}
+			}
+			o.DiskGB = n
+		}
+		i++
+	}
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return o, nil
 }
 
 // parseGoldenRm parses `emu vm golden rm NAME`.

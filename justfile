@@ -5,7 +5,7 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 import? 'private.just'
 
 # Scripts that run as root on the host or in the macOS VM guest; they stay Bash (system bash 3.2 compatible).
-scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh"
+scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh vm/host/guest/linux/build.sh vm/host/guest/linux/provision.sh vm/host/guest/linux/guest.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh"
 
 # Signing identity for the macOS binaries. "-" (the default) signs ad hoc. The release workflow sets EMU_SIGN_IDENTITY to
 # a Developer ID Application identity, which also gets the hardened runtime and a secure timestamp.
@@ -65,6 +65,27 @@ vm-check:
     codesign -dv bin/emu-vm
     codesign -d --entitlements - bin/emu-vm
     codesign -d --entitlements - --xml bin/emu-vm | grep -q com.apple.security.virtualization || { echo "bin/emu-vm lacks com.apple.security.virtualization" >&2; exit 1; }
+
+# Build the Linux guest image offline from the pinned inputs (vm/host/guest/linux/build.sh, docs/design-vm-driver.md 10)
+# in one privileged arm64 container capped at 2 CPUs and 4 GB, as the release workflow does on its runner. OUT gets
+# disk.tar.xz, manifest, packages and assets; BASE, a local copy of the pinned Debian tarball, saves the download.
+# Try the result with emu vm golden linux --file OUT/disk.tar.xz.
+# Build the Linux guest image locally (one capped, privileged Docker container).
+linux-image out base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    assets="$(go run ./ci/image-assets emu-linux)"
+    mkdir -p {{quote(out)}}
+    out="$(cd {{quote(out)}} && pwd)"
+    args=(-v "$PWD:/src:ro" -v "$out:/out")
+    base_arg=""
+    if [ -n {{quote(base)}} ]; then
+      args+=(-v "$(cd "$(dirname {{quote(base)}})" && pwd)/$(basename {{quote(base)}}):/base.tar.xz:ro")
+      base_arg=/base.tar.xz
+    fi
+    docker run --rm --name emu-linux-image --privileged --cpus 2 --memory 4g "${args[@]}" \
+      debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 bash -c \
+      'apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends ca-certificates curl gpg fdisk mount e2fsprogs util-linux xz-utils >/dev/null && /src/vm/host/guest/linux/build.sh /out "$0" $1' "$assets" "$base_arg"
 
 # Unit tests of emu-vm's argument parsing, stop logic and locks, and of emu-confirm's document checks and wording; they
 # boot no VM and open no window.

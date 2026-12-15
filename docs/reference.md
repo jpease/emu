@@ -1260,7 +1260,8 @@ A watcher still listed after its session's container is gone is a bug; check `em
 - It removes a verify run's sibling stage (`$EMU_STATE/siblings/emu-verify-…`) whose container is gone, as a killed
   `emu verify` leaves. A stage under ten minutes old, or whose container exists, is kept.
 - On the macOS VM route it deletes a stray scratch bundle in `vm_dir` (`verify-PID.bundle`, `provision-PID.bundle`,
-  `doctor-PID.bundle`) once the process named in it is gone and its VM's lock is free.
+  `doctor-PID.bundle`, and `linux-PID.bundle` from `emu vm golden linux`) once the process named in it is gone and
+  its VM's lock is free.
 
 ## Implementation and environment
 
@@ -4115,6 +4116,49 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
   each repo you set up. `emu host check REPO` reports a profile that differs from the one the new build would write and
   exits non-zero. `emu host run` also rewrites the profile at its next launch.
 
+## Linux guest image
+
+emu builds its own arm64 Linux image for the Linux VMs of the #62 plan (docs/design-vm-driver.md section 10,
+DECISIONS D-390 to D-394). No session uses it yet: the Linux session driver (#109) will clone the golden made from it.
+
+- **What is in it.** Debian 13 genericcloud arm64, customised by `vm/host/guest/linux/provision.sh`:
+  - the accounts `admin` (passwordless sudo, emu's login for root steps) and `agent` (no sudo), keys only from the
+    root-owned `/etc/ssh/emu-keys/USER`, and an sshd that takes only those two users, by key, with remote forwards
+    only on ports 3128-3131 of the loopback;
+  - the guest filter (nftables, `/etc/emu/guest.nft`): inbound only the host's ssh and DHCP, outbound only replies
+    and DHCP, loaded before the network, and sshd does not start without it;
+  - Docker Engine at pinned versions, off at boot, with its proxy and every login's proxy variables set to the
+    session tunnel's `http://127.0.0.1:3128`;
+  - `console=hvc0` with `serial-getty@hvc0` masked, no host keys, an empty `/etc/machine-id`, and cloud-init for the
+    golden's first boot only;
+  - `/etc/emu/manifest` (the pinned inputs and installed versions) and `/etc/emu/packages` (every package);
+  - `/usr/local/libexec/emu-guest/guest.sh`, run as root: `seal` (the golden's first boot), `session-id` (the boot's
+    session identity from stdin into `/run/emu/session-id`, then a fresh host key, printed) and `check` (one `ok:` or
+    `FAIL:` line per check, exit 1 on a failure; it starts dockerd for its checks and stops it again).
+- **`linux-image.pin`.** At most one line, `<asset digest> <repository>@sha256:<manifest digest>`. The asset digest is
+  the digest of `vm/host/guest/linux` (`go run ./ci/image-assets emu-linux`). A line for other assets than the
+  binary's means no published image matches it.
+- **Publishing.** `.github/workflows/release-linux-image.yml` builds the image on a `v*` tag and pushes it to
+  `ghcr.io/<owner>/emu-linux` as an OCI artifact (one `disk.tar.xz` layer, annotation `dev.emu.assets`). Its summary
+  prints the `linux-image.pin` line; commit it on main. Run by hand (Actions, release-linux-image, Run workflow) on
+  any branch, it only builds and keeps the disk as a workflow artifact for 7 days, unless `build_only` is unchecked.
+  A pull request that changes `vm/host/guest/linux/` or the workflow also runs the build, and never publishes.
+  The package must be public for emu's anonymous pull.
+- **Building it yourself.** `just linux-image OUT [BASE]` runs `vm/host/guest/linux/build.sh` in one privileged arm64
+  Docker container (2 CPUs, 4 GB) and writes `OUT/disk.tar.xz`, `OUT/manifest`, `OUT/packages` and `OUT/assets`.
+  BASE is a local copy of the pinned Debian tarball. It takes about 3 minutes plus downloads. Two builds of the same
+  sources give the same asset digest, manifest and package list and the same files, but not the same disk bytes
+  (D-390).
+- **`emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.** Pulls the pinned image by digest, refuses it unless the
+  manifest, its assets annotation and the disk match, and makes `vm_dir/linux-golden-<digest>.bundle` with
+  `emu-vm linux-create`: a sparse disk of N GB (default 32), and a seed with a host key made on the host (pinned in
+  `linux-golden-<digest>.bundle.known_hosts` before the guest first runs) and the `admin` and `agent` keys from
+  `~/.config/emu/vm/linux/`. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
+  cloud-init and powers itself off. `--file` takes an archive from `just linux-image` instead, which no pin checks.
+  It refuses when `linux-image.pin` names no image for the binary's sources. It needs no sudo and no vm-pf: the
+  first boot reaches no network, and the guest filter is up from its start. It works in `vm_dir/linux-PID.work`
+  (0700) and `vm_dir/linux-PID.bundle`; a killed run's are deleted by the next run (and the bundle by `emu reap`).
+
 ## Updating pins
 
 These steps move emu's pinned versions forward. What is pinned:
@@ -4122,6 +4166,14 @@ These steps move emu's pinned versions forward. What is pinned:
 - Every base image (`image/Dockerfile`, the Squid image in `compose.yaml`) is pinned `tag@sha256:digest`.
 - The agent CLIs (`claude-code`, `codex`, `gemini-cli`) are pinned by `image/clis/package.json` and `package-lock.json`: exact versions, plus the version and integrity hash of every package they pull in. They are installed with `npm ci --ignore-scripts`. Only `claude-code`'s own postinstall runs, through `npm rebuild`, to put its native binary in place.
 - Hex and rebar3 are pinned in `image/Dockerfile` (`HEX_VERSION`, `EMU_REBAR3_VERSION`, `REBAR3_SHA512`).
+- The Linux guest image's inputs are pinned in `vm/host/guest/linux/image.env`: the Debian base by its published
+  sha512 and sha256, a snapshot.debian.org timestamp, Docker's repository key by fingerprint and each Docker package by
+  exact version. `just pins` does not check them. To bump, take a newer dated build from
+  `https://cloud.debian.org/images/cloud/trixie/` (its line in `SHA512SUMS`, and `sha256sum` of the tarball and of its
+  `disk.raw`), a snapshot timestamp just after it, and Docker versions at least 7 days old from
+  `https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/`. Build it (`just linux-image OUT`), check
+  it in a VM (`emu vm golden linux --file OUT/disk.tar.xz`, then `guest.sh check` in a clone), and the next release
+  publishes it.
 
 Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are apt packages and an extension's npm packages (see `image/extensions/README.md`).
 

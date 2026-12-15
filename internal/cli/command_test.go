@@ -83,6 +83,7 @@ var commandLines = []struct {
 	{[]string{"vm", "golden", "provision"}, "usage: emu vm golden provision "},
 	{[]string{"vm", "golden", "rm"}, "usage: emu vm golden rm "},
 	{[]string{"vm", "golden", "ls"}, "usage: emu vm golden ls\n"},
+	{[]string{"vm", "golden", "linux"}, "usage: emu vm golden linux "},
 }
 
 // Parsing is pure, so a nil Command with a help UsageError means nothing ran: main prints the usage before it
@@ -257,6 +258,24 @@ func TestBuildArgsLabelImage(t *testing.T) {
 	want := []string{"build", "--label", "emu=1", "--label", "emu.assets=abc123", "-t", "emu:latest", "/r/image"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("got %v, want %v", args, want)
+	}
+}
+
+// emu vm golden linux takes an optional --file and a --disk-gb within linux-create's sizes, and no operand.
+func TestParseGoldenLinuxArgs(t *testing.T) {
+	cmd, err := ParseCommand([]string{"vm", "golden", "linux", "--disk-gb", "16", "--file", "out/disk.tar.xz"})
+	if err != nil || cmd != (vm.GoldenLinuxCommand{File: "out/disk.tar.xz", DiskGB: 16}) {
+		t.Errorf("linux --disk-gb --file: %v, %v", cmd, err)
+	}
+	if cmd, err = ParseCommand([]string{"vm", "golden", "linux"}); err != nil || cmd != (vm.GoldenLinuxCommand{}) {
+		t.Errorf("linux: %v, %v", cmd, err)
+	}
+	for _, args := range [][]string{
+		{"--file"}, {"--disk-gb"}, {"--disk-gb", "3"}, {"--disk-gb", "2049"}, {"--disk-gb", "8g"}, {"extra"},
+	} {
+		if cmd, err := ParseCommand(append([]string{"vm", "golden", "linux"}, args...)); err == nil {
+			t.Errorf("%v parsed as %v", args, cmd)
+		}
 	}
 }
 
