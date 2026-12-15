@@ -15,10 +15,10 @@ import (
 )
 
 // checkSessionImage refuses a container session whose policy image extension is not built (or was not built by emu
-// build NAME), and notes one built on an earlier base image. The macOS routes run no image: they note the key and
-// go on.
+// build NAME), and notes one built on an earlier base image. A Linux VM session runs the Linux golden's copy of the
+// image, which its driver checks (DECISIONS D-412). The macOS routes run no image: they note the key and go on.
 func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kind, root string, n imageext.Name) error {
-	if n == "" {
+	if n == "" || kind == workspace.KindLinuxVM {
 		return nil
 	}
 	if !kind.Linux() {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/proxy"
@@ -56,23 +57,28 @@ var (
 
 // sessionPlan is one boot of a clone, decided before a slot is taken.
 type sessionPlan struct {
-	slug     repo.Slug
-	repo     string
-	vmDir    string
-	golden   string
-	vmName   string // the guest OS, "macOS" or "Linux", in messages
-	size     vmSize
-	tool     tool.Tool // "" for a recovery boot, which runs no tool
-	command  []string
-	env      []string            // the session's environment, NAME=value: policy env, the EMU_ variables, provider keys not held
-	keys     tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
-	creds    []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
-	net      proxy.NetProfile
-	class    proxy.Class     // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
-	ports    proxy.HostPorts // the proxy's published ports, the tunnel's slot listener among them (proxyPort)
-	hosts    []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
-	keysPort int             // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
-	goproxy  int             // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
+	slug    repo.Slug
+	repo    string
+	vmDir   string
+	golden  string
+	vmName  string // the guest OS, "macOS" or "Linux", in messages
+	size    vmSize
+	tool    tool.Tool // "" for a recovery boot, which runs no tool
+	command []string
+	// image is the guest's image ID a Linux VM session's tool runs in (D-411): the session image's, or the policy
+	// extension's (imageName); "" on the macOS VM route and for a recovery boot. shm is its container's /dev/shm.
+	image     string
+	imageName imageext.Name
+	shm       sys.Mem
+	env       []string            // the session's environment, NAME=value: policy env, the EMU_ variables, provider keys not held
+	keys      tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
+	creds     []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
+	net       proxy.NetProfile
+	class     proxy.Class     // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
+	ports     proxy.HostPorts // the proxy's published ports, the tunnel's slot listener among them (proxyPort)
+	hosts     []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
+	keysPort  int             // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
+	goproxy   int             // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
 	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
@@ -120,11 +126,15 @@ func (d *Driver) basePlan(slug repo.Slug, repoRoot, trial string) (sessionPlan, 
 	return sessionPlan{slug: slug, repo: repoRoot, vmDir: vmDir, golden: g, vmName: d.plat.name}, nil
 }
 
-// runBase is basePlan for an emu run session, whose fresh macOS clone needs a golden with the identity daemon (#187).
+// runBase is basePlan for an emu run session, whose fresh macOS clone needs a golden with the identity daemon (#187)
+// and whose Linux clone a golden holding this emu's session image (D-412).
 func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, trial)
-	if err != nil || d.plat.linux {
+	switch {
+	case err != nil:
 		return p, err
+	case d.plat.linux:
+		return p, checkGoldenImages(p.golden)
 	}
 	return p, checkSessionIDGolden(p.golden)
 }
@@ -166,6 +176,9 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if p.size, err = d.sizeFor(*o, m.Repo); err != nil {
 		return sessionPlan{}, err
 	}
+	if err := d.planImage(ctx, &p, o); err != nil {
+		return sessionPlan{}, err
+	}
 	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
 	if err != nil {
 		return sessionPlan{}, err
@@ -175,13 +188,6 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	if err := d.planEgress(&p, o.Net, o.Tool); err != nil {
 		return sessionPlan{}, err
-	}
-	if o.Given["--shm"] {
-		if d.plat.linux {
-			sys.Info("note: --shm does not apply to a Linux VM (its /dev/shm is the guest's own, sized by its memory); ignored")
-		} else {
-			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
-		}
 	}
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
 		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks), prov)
@@ -203,6 +209,27 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	p.publish = s.Publish
 	return p, nil
+}
+
+// planImage sets a Linux VM session's container image (D-411, D-412): the golden's copy of the session image, or of the
+// policy's image extension, with the container's /dev/shm size. The macOS VM route runs no image and has no /dev/shm
+// to size.
+func (d *Driver) planImage(ctx context.Context, p *sessionPlan, o *driver.RunOptions) error {
+	if !d.plat.linux {
+		if o.Given["--shm"] {
+			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
+		}
+		return nil
+	}
+	id, note, err := resolveSessionImage(ctx, d.c.ConfigDir, p.golden, o.Image)
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		sys.Info("%s", note)
+	}
+	p.image, p.imageName, p.shm = id, o.Image, o.ShmOr(d.Defaults().Shm)
+	return nil
 }
 
 // planLimits sets the session's limits and run settings from o: timeout and deadline, disk floor, idle timeout, its
@@ -283,6 +310,9 @@ func (p sessionPlan) banner() string {
 	}
 	if p.mcp != nil {
 		b += "; MCP servers " + strings.Join(p.mcp.Names(), ", ") + " through the host's MCP gateway"
+	}
+	if p.imageName != "" {
+		b += "; image=" + p.imageName.Tag()
 	}
 	return b + driver.IdleBanner(p.idle, p.tty)
 }
@@ -875,12 +905,30 @@ type pushStep struct {
 	run  func(context.Context) error
 }
 
-// rootInstalls are the steps that install a root-owned file or directory under /private/var through the admin's sudo
-// (the GitHub context, the commit hooks, the import pre-check, a tool's MCP file): each reads only its own stdin and
-// writes only its own path, outside HOME and the clone, so none waits for the agent's files or leaves anything for
-// them, and the agent's home.tar cannot reach what they write.
+// rootInstalls are the steps that install a root-owned file or directory under the layout's varDir through the admin's
+// sudo (the GitHub context, the commit hooks, the import pre-check, a tool's MCP file): each reads only its own stdin
+// and writes only its own path, outside HOME and the clone, so none waits for the agent's files or leaves anything for
+// them, and the agent's home.tar cannot reach what they write. A Linux guest starts its Docker first, for the
+// session's container (dockerIn).
 func (s *session) rootInstalls() []pushStep {
-	return []pushStep{{"github.context.in", s.githubContextIn}, {"hooks", s.hooksIn}, {"precheck", s.precheckIn}, {"mcp.file", s.mcpFileIn}}
+	steps := []pushStep{{"github.context.in", s.githubContextIn}, {"hooks", s.hooksIn}, {"precheck", s.precheckIn}, {"mcp.file", s.mcpFileIn}}
+	if s.p.image != "" {
+		steps = append([]pushStep{{"docker.start", s.dockerIn}}, steps...)
+	}
+	return steps
+}
+
+// dockerIn starts the guest's Docker and checks that it holds the session's image (D-411).
+func (s *session) dockerIn(ctx context.Context) error {
+	if err := s.push.ssh(ctx, s.p.admin, dockerReadyCommand(s.p.image), cmdIO{}); err != nil {
+		return sys.Errorf("the guest's Docker did not start or lacks the session image %s: %v (run: emu vm golden linux)", s.p.image, err)
+	}
+	return nil
+}
+
+// container is how the guest runs the session's container (D-411).
+func (p *sessionPlan) container() containerRun {
+	return containerRun{image: p.image, tty: p.tty, shm: p.shm, cpus: p.size.cpus, context: p.ghContext != ""}
 }
 
 // runSteps runs steps in order and stops at the first failure.
@@ -1078,13 +1126,18 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 }
 
 // runTool runs the tool as the agent over ssh, with a terminal when emu has one (ssh forwards resizes, and ^C
-// reaches the tool through it), and returns its exit status. The timeout, the idle timeout (no output on ssh's
-// stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The tool's spawn ends
-// session.start (driver.ToolSpawned).
+// reaches the tool through it), and returns its exit status. On a Linux guest the agent's tool runs in the session
+// image's container, which only root may start, so its ssh is the admin's (D-411). The timeout, the idle timeout (no
+// output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The
+// tool's spawn ends session.start (driver.ToolSpawned).
 func (s *session) runTool(ctx context.Context) int {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), sshMode{tty: s.p.tty}, s.lay().toolCommand(s.p.command)),
+	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
+	if s.p.image != "" {
+		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
+	}
+	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
 		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)

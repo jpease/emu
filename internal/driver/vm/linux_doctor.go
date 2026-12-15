@@ -7,6 +7,7 @@ import (
 
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/linuximage"
 	"github.com/jpease/emu/internal/policy"
 )
@@ -22,13 +23,18 @@ func linuxDoctor(c *config.Config) (bool, []string) {
 	if err != nil {
 		return true, []string{err.Error()}
 	}
-	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, p.LinuxVMRoute, want)
+	wantImage, err := dockerdriver.ImageAssets()
+	if err != nil {
+		return true, []string{err.Error()}
+	}
+	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, p.LinuxVMRoute, want, wantImage)
 }
 
 // linuxRouteProblems checks what a Linux VM session needs on the host before it boots: vm_dir, its newest Linux
-// golden made from this emu's image sources (want, the asset digest), the golden's host key pin, and the admin's and
-// agent's keys. It applies when route is on or vm_dir holds a Linux golden.
-func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want string) (bool, []string) {
+// golden made from this emu's image sources (want, the asset digest) holding the session image of this emu's
+// (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys. It applies when route is on or
+// vm_dir holds a Linux golden.
+func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want, wantImage string) (bool, []string) {
 	g := ""
 	if vmDir != "" {
 		var err error
@@ -50,7 +56,7 @@ func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want string) (boo
 	case g == "":
 		problems = append(problems, "vm_dir holds no Linux golden "+fix)
 	default:
-		problems = append(problems, linuxGoldenProblems(g, want)...)
+		problems = append(problems, linuxGoldenProblems(g, want, wantImage)...)
 	}
 	for _, f := range []string{k.admin(), k.admin() + ".pub", k.agent(), k.agent() + ".pub"} {
 		if !exists(f) {
@@ -60,8 +66,9 @@ func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want string) (boo
 	return true, problems
 }
 
-// linuxGoldenProblems is what is wrong with golden g: its host key pin, and the image sources it records against want.
-func linuxGoldenProblems(g, want string) []string {
+// linuxGoldenProblems is what is wrong with golden g: its host key pin, the image sources it records against want, and
+// the session image it holds against wantImage.
+func linuxGoldenProblems(g, want, wantImage string) []string {
 	const fix = "(run: emu vm golden linux)"
 	var problems []string
 	if b, err := os.ReadFile(linuxKnownHosts(g)); err != nil {
@@ -77,6 +84,9 @@ func linuxGoldenProblems(g, want string) []string {
 		problems = append(problems, err.Error())
 	case strings.TrimSpace(string(b)) != want:
 		problems = append(problems, filepath.Base(g)+" was made from Linux image sources "+strings.TrimSpace(string(b))+", this emu's are "+want+" "+fix)
+	}
+	if why := goldenImagesProblem(g, wantImage); why != "" {
+		problems = append(problems, why+" "+fix)
 	}
 	return problems
 }

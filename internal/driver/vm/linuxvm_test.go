@@ -86,7 +86,8 @@ func TestLinuxLayoutCommands(t *testing.T) {
 	l := &linuxLayout
 	cmds := []string{l.installScript(), l.mcpFileScript(), l.siblingsScript(), l.selfCheck(), l.filterProbe(),
 		l.homeTarCommand(nil), l.repoTarCommand(), l.toolCommand([]string{"bash"}), l.envAndCleanCommand(), l.homeSeedCommand(),
-		l.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), l.verifyScript()}
+		l.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), l.verifyScript(),
+		l.containerToolCommand(containerRun{image: "sha256:x", shm: 1 << 30}, []string{"bash"})}
 	for _, c := range cmds {
 		for _, bad := range []string{"/Users", "/private/var", "wheel", "/usr/sbin/chown", "stat -f", "nc -z -G", "^$d"} {
 			if strings.Contains(c, bad) {
@@ -94,7 +95,8 @@ func TestLinuxLayoutCommands(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{l.installScript(), l.mcpFileScript(), l.siblingsScript(), l.selfCheck(), filterScriptNFT, homeTarScriptGNU, toolScript(l.env)} {
+	for _, s := range []string{l.installScript(), l.mcpFileScript(), l.siblingsScript(), l.selfCheck(), filterScriptNFT, homeTarScriptGNU, toolScript(l.env),
+		containerScript, containerToolScript(l.env)} {
 		if out, err := exec.Command("/bin/bash", "-n", "-c", s).CombinedOutput(); err != nil {
 			t.Errorf("bash -n: %v\n%s\n%s", err, out, s)
 		}
@@ -117,8 +119,11 @@ func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
 // emu vm doctor's Linux part applies with the route on or a Linux golden in vm_dir, and names each thing a Linux VM
 // session would lack: vm_dir, a golden, its host key pin, image sources matching this emu's, the keys.
 func TestLinuxDoctor(t *testing.T) {
-	const want = "0123456789abcdef"
-	setup := func(t *testing.T, pin, assets string, keys bool) (linuxKeys, string) {
+	const want, wantImage = "0123456789abcdef", "abcdef0123456789"
+	images := func(assets string) goldenImages {
+		return goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: assets}}
+	}
+	setup := func(t *testing.T, pin, assets string, keys bool, image string) (linuxKeys, string) {
 		t.Helper()
 		vmDir, k := t.TempDir(), linuxKeys{dir: t.TempDir()}
 		if pin != "" {
@@ -130,6 +135,11 @@ func TestLinuxDoctor(t *testing.T) {
 			if assets != "" {
 				writeFile(t, linuxGoldenAssets(g), assets+"\n")
 			}
+			if image != "" {
+				if err := writeGoldenImages(g, images(image)); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		if keys {
 			for _, f := range []string{k.admin(), k.admin() + ".pub", k.agent(), k.agent() + ".pub"} {
@@ -139,30 +149,33 @@ func TestLinuxDoctor(t *testing.T) {
 		return k, vmDir
 	}
 	good := hostKeyAlias + " " + goldenHostKey + "\n"
-	if applies, _ := linuxRouteProblems(linuxKeys{dir: t.TempDir()}, t.TempDir(), false, want); applies {
+	if applies, _ := linuxRouteProblems(linuxKeys{dir: t.TempDir()}, t.TempDir(), false, want, wantImage); applies {
 		t.Error("applies with the route off and no Linux golden")
 	}
-	k, vmDir := setup(t, good, want, true)
-	if applies, p := linuxRouteProblems(k, vmDir, false, want); !applies || len(p) != 0 {
+	k, vmDir := setup(t, good, want, true, wantImage)
+	if applies, p := linuxRouteProblems(k, vmDir, false, want, wantImage); !applies || len(p) != 0 {
 		t.Errorf("a good golden with the route off: applies %v, problems %q", applies, p)
 	}
 	for _, tc := range []struct {
-		name, pin, assets string
-		keys, noVMDir     bool
-		want              string
+		name, pin, assets, image string
+		keys, noVMDir            bool
+		want                     string
 	}{
 		{name: "no vm_dir", keys: true, noVMDir: true, want: "vm_dir is unset"},
 		{name: "no golden", keys: true, want: "vm_dir holds no Linux golden (run: emu vm golden linux)"},
-		{name: "no pin", pin: "\n", assets: want, keys: true, want: "pins no host key for " + hostKeyAlias},
-		{name: "no image sources", pin: good, keys: true, want: "records no image sources"},
-		{name: "other image sources", pin: good, assets: "fedcba9876543210", keys: true, want: "was made from Linux image sources fedcba9876543210, this emu's are " + want},
-		{name: "no keys", pin: good, assets: want, want: "admin_ed25519 is missing"},
+		{name: "no pin", pin: "\n", assets: want, image: wantImage, keys: true, want: "pins no host key for " + hostKeyAlias},
+		{name: "no image sources", pin: good, image: wantImage, keys: true, want: "records no image sources"},
+		{name: "other image sources", pin: good, assets: "fedcba9876543210", image: wantImage, keys: true, want: "was made from Linux image sources fedcba9876543210, this emu's are " + want},
+		{name: "no session image", pin: good, assets: want, keys: true, want: "holds no session image (made before emu loaded one into the Linux golden) (run: emu vm golden linux)"},
+		{name: "stale session image", pin: good, assets: want, image: "fedcba9876543210", keys: true,
+			want: "holds the session image emu:latest built from image sources fedcba9876543210, this emu's are " + wantImage + " (image.pin) (run: emu vm golden linux)"},
+		{name: "no keys", pin: good, assets: want, image: wantImage, want: "admin_ed25519 is missing"},
 	} {
-		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys)
+		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys, tc.image)
 		if tc.noVMDir {
 			vmDir = ""
 		}
-		applies, p := linuxRouteProblems(k, vmDir, true, want)
+		applies, p := linuxRouteProblems(k, vmDir, true, want, wantImage)
 		if !applies || len(p) == 0 || !strings.Contains(strings.Join(p, "\n"), tc.want) {
 			t.Errorf("%s: applies %v, problems %q; want %q", tc.name, applies, p, tc.want)
 		}

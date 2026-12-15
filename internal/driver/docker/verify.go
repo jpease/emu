@@ -22,7 +22,7 @@ import (
 )
 
 // verifyArgs is the `docker run` of one verify job in image, named name, on network (createVerifyNet), with deadline
-// as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (hardenArgs) with a
+// as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (HardenArgs) with a
 // session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
 // for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, and mounts (verifyMounts), the include copy and
 // the siblings. Nothing else of the host: no HOME or workspace volume, no provider keys. A job with verify_allow hosts
@@ -34,7 +34,7 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 		"--cpus", job.CPUs, "--memory", mem, "--memory-swap", mem, "--pids-limit", "2048", "--ulimit", "nofile=8192:8192"}
 	a = append(a, cpusetArgs(cpuset)...)
 	a = append(a, shmArgs(job.Shm)...)
-	a = append(a, hardenArgs()...)
+	a = append(a, HardenArgs()...)
 	a = append(a, "--mount", "type=volume,destination=/work", "--tmpfs", "/home/agent:size=1g,mode=1777,exec",
 		"--label", "emu=1", "--label", slugLabel(job.Slug), "--label", deadlineLabel+"="+deadline.String())
 	a = append(a, instanceLabelArgs()...)

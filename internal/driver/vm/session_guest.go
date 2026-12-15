@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -268,6 +269,116 @@ exit $rc`
 
 func (l layout) toolCommand(argv []string) string {
 	return bashScript(nil, toolScript(l.env), append([]string{l.repo}, argv...)...)
+}
+
+// containerRun is how a Linux guest runs a session's or a verify run's container (D-411): the guest image ID, a
+// terminal or not, its /dev/shm, the VM's CPUs (CARGO_BUILD_JOBS, as the container route sets its own) and whether the
+// session has a GitHub context, whose guide the image's entrypoint points the tool at.
+type containerRun struct {
+	image   string
+	tty     bool
+	shm     sys.Mem
+	cpus    int
+	context bool
+}
+
+// sessionContainer names the one container a Linux guest runs at a time.
+const sessionContainer = "emu-session"
+
+// containerScript runs as root through the admin's sudo (the agent has no Docker): $1 the image, $2 -i or -it, then
+// docker run's options up to "--", the root-owned paths each mounted read-only when the guest has it up to "--", and
+// the container's command. A container an earlier run left under the name is removed first. The container is removed
+// when the script ends, so nothing of the agent's runs on once its session has ended:
+//   - on SIGHUP (a terminal's hangup when the tool's ssh ends) and SIGTERM, which interrupt the wait at once: docker
+//     runs in the background, its stdin kept (<&0, which a background job without job control would lose);
+//   - when the ssh session's own process (the first ancestor named sshd*) is gone: without a terminal nothing signals
+//     the script when ssh is lost, so a watchdog checks every second, its output away from the session's.
+//
+// TERM is the login's.
+const containerScript = `img=$1 io=$2
+shift 2
+opts=()
+while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
+shift
+while [ $# -gt 0 ] && [ "$1" != -- ]; do if [ -e "$1" ]; then opts+=(-v "$1:$1:ro"); fi; shift; done
+shift
+end() { /usr/bin/docker rm -f ` + sessionContainer + ` >/dev/null 2>&1; }
+end
+p=$PPID
+while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+  c=$(ps -o comm= -p "$p" 2>/dev/null)
+  case "${c##*/}" in sshd*) break ;; esac
+  p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+done
+trap 'end; exit 129' HUP
+trap 'end; exit 143' TERM
+/usr/bin/docker run --name ` + sessionContainer + ` "${opts[@]}" -e "TERM=${TERM:-xterm-256color}" "$io" "$img" "$@" <&0 &
+run=$!
+if [ -n "$p" ] && [ "$p" -gt 1 ]; then
+  (while kill -0 "$p" 2>/dev/null && kill -0 "$run" 2>/dev/null; do sleep 1; done
+   if kill -0 "$run" 2>/dev/null; then end; fi) </dev/null >/dev/null 2>&1 &
+fi
+wait "$run"
+rc=$?
+end
+exit "$rc"`
+
+// containerOptions are the container's docker run options: removed when it ends, docker's init as its first process,
+// never pulled (the golden holds the image), the container route's hardening, process and file limits and /dev/shm,
+// the guest's network (its loopback carries the tunnel's ends; the guest's own filter confines the rest), the accounts'
+// homes (the agent's HOME and workspace, and the siblings beside it) at their guest paths, the session identity
+// read-only, and the container route's proxy and locale variables with the tunnel's guest end as the proxy.
+func (l layout) containerOptions(r containerRun) []string {
+	a := []string{"--rm", "--init", "--pull", "never", "--network", "host"}
+	a = append(a, dockerdriver.HardenArgs()...)
+	a = append(a, "--pids-limit", "2048", "--ulimit", "nofile=8192:8192", "--shm-size", r.shm.Docker(),
+		"-v", l.users+":"+l.users, "-v", sessionIDDir+":"+sessionIDDir+":ro", "-e", "LANG=C.UTF-8")
+	proxyURL := "http://" + guestPort
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		a = append(a, "-e", k+"="+proxyURL)
+	}
+	const no = "localhost,127.0.0.1,::1"
+	a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1", "-e", "CARGO_BUILD_JOBS="+strconv.Itoa(max(r.cpus, 1)))
+	if r.context {
+		a = append(a, "-e", "EMU_CONTEXT="+l.context)
+	}
+	return a
+}
+
+// sessionIDDir is where the Linux guest keeps its session identity (D-393), which the agent reads.
+const sessionIDDir = "/run/emu"
+
+// containerCommand is the remote command line, for the guest admin's login, that runs cmd in r's container.
+func (l layout) containerCommand(r containerRun, cmd []string) string {
+	mode := "-i"
+	if r.tty {
+		mode = "-it"
+	}
+	w := append([]string{"/usr/bin/sudo", "-n", "/bin/bash", "-c", containerScript, "emu", r.image, mode}, l.containerOptions(r)...)
+	w = append(append(w, "--", l.hooks, l.context, l.login, l.precheck, l.geminiMCP, l.ompMCPDir, "--"), cmd...)
+	return "cd / && " + remoteCommand(w...)
+}
+
+// containerToolScript is what a session's container runs as the agent after the image's entrypoint: the tool in the
+// workspace with the session's environment, the file env, which it deletes once read. A missing workspace exits 125
+// and a missing tool 127, as toolScript does; whatever the tool leaves running ends with the container.
+func containerToolScript(env string) string {
+	return `cd "$1" || exit 125
+shift
+if [ -f ` + env + ` ]; then set -a; . ` + env + `; set +a; rm -f ` + env + `; fi
+exec "$@"`
+}
+
+// containerToolCommand runs the session's tool, argv, in r's container.
+func (l layout) containerToolCommand(r containerRun, argv []string) string {
+	return l.containerCommand(r, append([]string{"/bin/bash", "-c", containerToolScript(l.env), "emu", l.repo}, argv...))
+}
+
+// dockerReadyCommand starts the guest's Docker, off at boot (D-394), over the admin's login and fails unless it holds
+// image, the golden's copy of the session image.
+func dockerReadyCommand(image string) string {
+	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c",
+		`/usr/bin/systemctl start docker.service && [ "$(/usr/bin/docker image inspect --format '{{.Id}}' "$1")" = "$1" ]`, "emu", image)
 }
 
 // guestCommand is what the session runs: the tool with its arguments or, for shell, bash unless tool arguments

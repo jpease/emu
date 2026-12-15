@@ -64,10 +64,10 @@ var _ driver.Driver = (*Driver)(nil)
 func (d *Driver) Kind() workspace.Kind { return d.plat.kind }
 
 // Defaults is empty for the macOS VMs, which have no built-in --mem or --cpus (DECISIONS D-043); a Linux VM gets the
-// container route's memory (D-403).
+// container route's memory (D-403) and, for the session's container in it, the container route's /dev/shm (D-411).
 func (d *Driver) Defaults() driver.Defaults {
 	if d.plat.linux {
-		return driver.Defaults{Mem: linuxDefaultMem}
+		return driver.Defaults{Mem: linuxDefaultMem, Shm: dockerdriver.Driver{}.Defaults().Shm}
 	}
 	return driver.Defaults{}
 }
@@ -116,8 +116,11 @@ func golden(vmDir, trial string) (string, error) {
 // golden has.
 func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 	g, err := d.golden(vmDir, trial)
-	if err != nil || d.plat.linux {
+	if err != nil {
 		return g, err
+	}
+	if d.plat.linux {
+		return g, checkGoldenImages(g)
 	}
 	return g, checkSessionIDGolden(g)
 }

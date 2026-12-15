@@ -147,11 +147,11 @@ func helperArgs(flags ...string) []string {
 	a := append([]string{"run", "--rm"}, flags...)
 	a = append(a, helperLimitArgs(helperName(), time.Now())...)
 	a = append(a, "--network", "none", "--entrypoint", "")
-	return append(a, hardenArgs()...)
+	return append(a, HardenArgs()...)
 }
 
-// hardenArgs are applied to every container this tool starts.
-func hardenArgs() []string {
+// HardenArgs are applied to every container this tool starts, here and in a Linux VM session's guest (DECISIONS D-411).
+func HardenArgs() []string {
 	return []string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 		"--user", "1000:1000", "--tmpfs", "/tmp:size=1g,mode=1777,exec"}
 }

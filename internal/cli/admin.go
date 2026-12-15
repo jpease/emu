@@ -114,7 +114,7 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
-  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it
+  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
 `
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.
@@ -308,10 +308,11 @@ key, Xcode and runtime exists. Takes a VM slot.
 
 List the golden images in vm_dir, oldest first: name, publication time (UTC), the digest of what provisioning put in
 them, and state; then the trial goldens (emu vm golden provision --trial). The newest golden is the one every session
-clones; an older one is deleted by the next provision. Then the scratch bundles of a provision, doctor, verify or
-Linux golden run (provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle, linux-PID.bundle): one whose process is
-gone and whose lock is free is marked stray, and the next emu reap, emu vm golden provision or emu vm doctor deletes
-it. Boots nothing. The Linux goldens (emu vm golden linux) are not listed.
+clones; an older one is deleted by the next provision. Then the Linux goldens (emu vm golden linux; MACOS column
+linux, DIGEST that of their disk archive and session images), the newest marked as the one Linux VM sessions clone.
+Then the scratch bundles of a provision, doctor, verify or Linux golden run (provision-PID.bundle, doctor-PID.bundle,
+verify-PID.bundle, linux-PID.bundle): one whose process is gone and whose lock is free is marked stray, and the next
+emu reap, emu vm golden provision or emu vm doctor deletes it. Boots nothing.
 `
 	vmGoldenLinuxUsage = `usage: emu vm golden linux [--file ARCHIVE] [--disk-gb N]
 
@@ -319,8 +320,12 @@ Make the Linux golden image from emu's published Linux guest image: pull the ima
 emu's image sources by its manifest digest, refuse it unless its manifest, its assets annotation and its disk match,
 and create vm_dir/linux-golden-<digest>.bundle from it with emu-vm linux-create. The golden's first boot gets a seed
 with a host key made here (pinned beside the golden in linux-golden-<digest>.bundle.known_hosts) and the admin's and
-agent's keys (~/.config/emu/vm/linux/); cloud-init installs them, disables itself, and the guest powers off. Nothing
-happens when the golden exists. The Linux session route that clones it is not there yet.
+agent's keys (~/.config/emu/vm/linux/); cloud-init installs them, disables itself, and the guest powers off. A
+second boot loads this host's session image (emu:latest, which must be built from this emu's sources: emu build
+refresh) and every image extension built on it into the guest's Docker, recorded in
+linux-golden-<digest>.bundle.images; Linux VM sessions run their tool in a container of it. The digest covers the
+archive and those images. Nothing happens when that golden exists; a new one replaces the older Linux goldens.
+Run it again after emu build refresh or emu build NAME: sessions refuse a golden without this emu's session image.
 
   --file ARCHIVE   use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz) instead of the
                    published image; no pin checks it

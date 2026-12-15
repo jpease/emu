@@ -38,7 +38,7 @@ func TestVerifyArgs(t *testing.T) {
 		{"run", "--rm", "-i"},
 		{"--network", "emu-verify-x-vnet"},
 		{"--cpus", "2"}, {"--shm-size", "1024m"}, {"--memory", "4096m"}, {"--memory-swap", "4096m"}, {"--pids-limit", "2048"},
-		hardenArgs(),
+		HardenArgs(),
 		{"--mount", "type=volume,destination=/work"},
 		{"--tmpfs", "/home/agent:size=1g,mode=1777,exec"},
 		{"--label", deadlineLabel + "=1795000000"},

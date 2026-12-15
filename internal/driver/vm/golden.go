@@ -99,6 +99,7 @@ func (m images) removeBundle(g, verb string) bool {
 	_ = os.Remove(m.treesFile(g))
 	_ = os.Remove(linuxKnownHosts(b))
 	_ = os.Remove(linuxGoldenAssets(b))
+	_ = os.Remove(linuxGoldenImages(b))
 	_ = os.Remove(b + sessionIDMarker)
 	_ = os.Remove(b + ".session-id-read") // the marker of goldens made before the per-boot host key
 	_ = os.Remove(b + ".session-id")      // the marker of older LaunchDaemon goldens
@@ -127,8 +128,8 @@ func withDigest(goldens []string, digest string) string {
 // listGoldens writes `emu vm golden ls`: each golden in m, oldest first, then the trial goldens, then the Linux goldens
 // (emu vm golden linux), then the scratch bundles a provision, doctor or verify run made, with its publication
 // (scratch: start) time and age, the guest's macOS ("linux" for a Linux golden), the digest of its inputs (a Linux
-// golden's: of its disk archive) and its state. The newest golden of each OS is the one its sessions clone; held
-// reports a bundle's emu-vm lock (lockHeld) and alive whether a pid runs (pidAlive).
+// golden's: of its disk archive and session images, linuxGoldenName) and its state. The newest golden of each OS is
+// the one its sessions clone; held reports a bundle's emu-vm lock (lockHeld) and alive whether a pid runs (pidAlive).
 func listGoldens(w io.Writer, m images, now time.Time, held func(bundle string) (bool, error), alive func(pid int) (bool, error)) error {
 	gs, err := m.goldens()
 	if err != nil {
