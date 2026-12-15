@@ -3465,6 +3465,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `--no-deps` installs the venv without checking semgrep's declared ranges. A scan's results, its rule `paths`
     globs and the `semgrep mcp` tools are unchanged with the overrides.
   - Each override is dropped once a semgrep release allows a fixed version.
+- **Amended (#100):** `semgrep mcp` does not run in a session, so the #21 reason above holds for gates only.
+  - At startup, for every transport (stdio included), it fetches OAuth authorization-server metadata from
+    semgrep.dev. The proxy refuses that host, and the server exits before it reads stdin.
+  - It also exports OpenTelemetry traces and logs to telemetry.semgrep.dev despite `SEMGREP_SEND_METRICS=off`; the
+    proxy refuses those too.
+  - Scans with local rule files work. semgrep stays in the base image for them.
+  - Rejected: allowlisting semgrep.dev (it would also open registry rules and telemetry); patching semgrep in the
+    image. Revisit once a semgrep release skips the lookup for the stdio transport.
 
 ### `emu build` takes explicit targets: refresh, all, base or extension names (#179, #244) {#D-120}
 

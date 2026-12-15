@@ -132,7 +132,8 @@ emu's own included, needs no extension.
 `semgrep` is in the base image too, pinned by hash in `image/semgrep-requirements.txt`. It adds 353 MB
 (`/opt/semgrep`, semgrep 1.188.0 on arm64). Metrics and the version check are off. Local rule files
 (`semgrep --config rules/`) work. Registry rules (`--config auto`, `p/...`) need semgrep.dev, which is not on the
-allowlist. `semgrep mcp` can run as a repo's `.mcp.json` stdio server.
+allowlist. `semgrep mcp` does not run as a repo's `.mcp.json` stdio server: at startup it fetches OAuth metadata from
+semgrep.dev, the proxy refuses it, and the server exits (D-119, #100).
 
 A tool moves to the base image once a second template would need it. A repo that needs another version of one can
 still install it in its extension: `/usr/local/bin` is the extension's to overwrite.
