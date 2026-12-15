@@ -213,7 +213,7 @@ func newRig(t *testing.T) *rig {
 	r.slug = slug
 	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
 		assets: func() (string, error) { return testAssets, nil }, ensureProxy: func(context.Context, *config.Config) error { return nil },
-		reconfigure: func(context.Context) error {
+		reconfigure: func(context.Context, map[string]string) error {
 			conf, _ := os.ReadFile(filepath.Join(proxy.ProxyDir(c), "sessions", "sessions.conf"))
 			r.mu.Lock()
 			r.proxyConfs = append(r.proxyConfs, string(conf))

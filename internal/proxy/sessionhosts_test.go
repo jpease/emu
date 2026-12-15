@@ -6,10 +6,13 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/tool"
 )
@@ -99,7 +102,8 @@ func TestStartSessionDropsStaleSubnet(t *testing.T) {
 
 // Per-session hosts are applied with squid -k reconfigure, never by recreating the proxy: they are not among the files
 // the digest covers, so a running proxy stays up to date for planUp while sessions start and end. A start or end that
-// changes nothing (no session has hosts) does not reconfigure.
+// changes nothing (no session has hosts) does not reconfigure. Each reconfigure is given exactly the files on disk,
+// which the proxy must see before it parses them (D-422).
 func TestSessionHostsReconfigureNotRecreate(t *testing.T) {
 	ps, err := ParsePools("10.1.0.0/16", "10.2.0.0/16", "10.3.0.0/16")
 	if err != nil {
@@ -121,7 +125,13 @@ func TestSessionHostsReconfigureNotRecreate(t *testing.T) {
 	dir := sessionsDirOf(proxyDir)
 	reconfigures := 0
 	var reconfigureErr error // stays nil: every step here reconfigures successfully
-	reconfigure := func(context.Context) error { reconfigures++; return reconfigureErr }
+	reconfigure := func(_ context.Context, files map[string]string) error {
+		reconfigures++
+		if onDisk, err := filesOnDisk(dir, files); !onDisk || err != nil || files[sessionsConf] == "" {
+			t.Errorf("reconfigure %d was given files that are not the sessions directory's: %v %v", reconfigures, onDisk, err)
+		}
+		return reconfigureErr
+	}
 	apply := func(change func(sessionState) sessionState) {
 		t.Helper()
 		if err := applySessions(context.Background(), dir, change, reconfigure); err != nil {
@@ -178,7 +188,7 @@ func TestApplySessionsRestoresOnFailedReconfigure(t *testing.T) {
 	start := func(st sessionState) sessionState {
 		return startSession(st, "emu-a-net", netip.MustParsePrefix("10.1.0.16/28"), []Host{"hub.example"})
 	}
-	fail := func(context.Context) error { return errors.New("squid: FATAL") }
+	fail := func(context.Context, map[string]string) error { return errors.New("squid: FATAL") }
 	if err := applySessions(context.Background(), dir, start, fail); err == nil {
 		t.Fatal("a failed reconfigure was not an error")
 	}
@@ -189,14 +199,87 @@ func TestApplySessionsRestoresOnFailedReconfigure(t *testing.T) {
 		t.Errorf("state = %v, %v; want unchanged", st, err)
 	}
 	ok := 0
-	if err := applySessions(context.Background(), dir, start, func(context.Context) error { ok++; return nil }); err != nil || ok != 1 {
+	if err := applySessions(context.Background(), dir, start, func(context.Context, map[string]string) error { ok++; return nil }); err != nil || ok != 1 {
 		t.Errorf("retry: %v, %d reconfigures", err, ok)
 	}
 	bad := func(st sessionState) sessionState {
 		return startSession(st, "../x", netip.MustParsePrefix("10.1.0.32/28"), []Host{"a.example"})
 	}
-	if err := applySessions(context.Background(), dir, bad, func(context.Context) error { return nil }); err == nil {
+	if err := applySessions(context.Background(), dir, bad, func(context.Context, map[string]string) error { return nil }); err == nil {
 		t.Error("a network name that is no file name was accepted")
+	}
+}
+
+// The reconfigure waits until the proxy container's view of the sessions directory, a bind mount that can lag behind
+// the host's renames (#123), reads as emu wrote it, and only then parses and reconfigures: a sessions.conf missing at
+// first, or a list still holding an earlier holder's hosts, is waited for; one that never shows fails after the bound
+// and names the files, with Squid never run. The script runs here in place of the container, with a squid that logs.
+func TestReconfigureWaitsForTheFilesWritten(t *testing.T) {
+	if out, err := exec.Command("sha256sum", "--version").Output(); err != nil || !strings.Contains(string(out), "GNU coreutils") {
+		t.Skip("needs GNU sha256sum, as in the proxy image")
+	}
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "squid.log")
+	if err := os.WriteFile(filepath.Join(bin, "squid"), []byte("#!/bin/sh\necho \"$*\" >> '"+log+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := renderSessions(setSlot(sessionState{}, 0, []Host{"old.example"}, false))
+	files := renderSessions(setSlot(sessionState{}, 0, []Host{"new.example"}, false))
+	args := reconfigureArgs("emu-proxy", files)
+	if len(args) != 9 || !slices.Equal(args[:4], []string{"exec", "emu-proxy", "sh", "-c"}) || args[6] != sessionsMount ||
+		args[7] != sessionsChecklist(files) || args[8] != strconv.Itoa(sessionsSeenChecks) {
+		t.Fatalf("reconfigureArgs = %q", args)
+	}
+	// run runs the container's command on dir with a bound of checks, and returns its output and the squid calls.
+	run := func(dir string, checks int) (out, calls string, err error) {
+		t.Helper()
+		_ = os.Remove(log)
+		b, err := exec.Command(args[2], args[3], args[4], args[5], dir, args[7], strconv.Itoa(checks)).CombinedOutput()
+		c, _ := os.ReadFile(log)
+		return string(b), string(c), err
+	}
+	const parsed = "-k parse\n-k reconfigure\n"
+
+	dir := t.TempDir()
+	if err := writeSessionFiles(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	if out, calls, err := run(dir, 1); err != nil || calls != parsed {
+		t.Errorf("files already seen: %v, squid ran %q; output %s", err, calls, out)
+	}
+
+	// The container sees no sessions.conf, then the earlier holder's list, then what was written.
+	lagging := t.TempDir()
+	if err := writeSessionFiles(lagging, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(lagging, sessionsConf)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		done <- writeSessionFiles(lagging, files)
+	}()
+	if out, calls, err := run(lagging, 50); err != nil || calls != parsed {
+		t.Errorf("files seen late: %v, squid ran %q; output %s", err, calls, out)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// The slot's list keeps the earlier holder's hosts: sessions.conf reads as written, as the slot's rules are the same,
+	// and the list alone is named.
+	stale := t.TempDir()
+	if err := writeSessionFiles(stale, old); err != nil {
+		t.Fatal(err)
+	}
+	out, calls, err := run(stale, 2)
+	if err == nil || calls != "" {
+		t.Fatalf("files never seen: %v, squid ran %q; want a failure before squid", err, calls)
+	}
+	if list := slotKey(0) + ".txt"; !strings.Contains(out, list+": FAILED") || strings.Contains(out, sessionsConf+": FAILED") {
+		t.Errorf("the failure names other files than %s: %s", list, out)
 	}
 }
 
