@@ -60,7 +60,6 @@ func portEnv(h HostPorts) map[string]int {
 		ProxyPortKeysEnv:    h.Of(ListenerKeys),
 		ProxyPortMCPEnv:     h.Of(ListenerMCP),
 		ProxyPortGoProxyEnv: h.GoProxy(),
-		ProxyPortImageEnv:   h.Image(),
 	}
 	for s := range MacVMSlots {
 		first, last := vmPortEnvs(s)

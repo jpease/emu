@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-500
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -7205,8 +7205,6 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   variable as the switch (the owner's other host settings are policy keys, and a test instance has its own policy).
 - **Amended (#110):** the Linux VM route no longer needs the Docker stack for its proxy: its sessions use their
   instance's proxy VM (D-460). The host's Docker still builds and holds the images the goldens and the proxy VM load.
-- **Amended (#111):** the highest published port is now the image route's, the base plus 120 (D-471), so
-  `EMU_PORT_BASE` takes 1024 to 65415.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7466,8 +7464,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   (reopens pushing, D-117).
 - **Amended (#127):** a repo table's `allow_dev`, `allow_llm` and `verify_allow` refuse these hosts, as they refuse
   the package registry hosts (D-182).
-- **Amended (#111):** compose publishes the route at the port base plus 120 (`EMU_PORT_IMAGE`) for the Linux VMs'
-  tunnels, and a Docker session's engine pulls through it as its registry mirror (D-471).
+- **Amended (#111):** a Linux VM session's or verify run's Docker engine pulls through the route as its registry
+  mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
+  unpublished on the host.
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -7775,6 +7774,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   back; nothing in the session VM changes.
 - **Rejected:** the session VM reaching the proxy VM directly (a jump through the host's ssh: the session VM would
   reach the proxy VM's sshd); host TCP ports; the forwarders on the host (the keys would stay outside the VM boundary).
+- **Amended (#111):** a Docker session's or `verify_docker` run's tunnel forwards the guest's `127.0.0.1:3132`, its
+  engine's registry mirror, to `l-3248.sock` (D-471).
 
 ### The proxy VM has a supervisor of its own: started on demand, stopped when idle, booted again after a crash (#110) {#D-464}
 
@@ -7933,27 +7934,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   loopback (rootlesskit's host loopback, left on) so nested containers reach the session's proxy there, and every
   other connection it makes for them is a socket of the agent's in the guest, which the guest's filter drops. pasta
   would do the same faster, but it was not measured, and throughput is not what these sessions need.
-- **R1 to R6, reassessed for a rootless engine in the session's own VM.** R1 to R5 relaxed an outer container's
-  profile so a rootless daemon could run inside it on a shared kernel; here the daemon runs directly in the guest, so
-  there is no outer profile to relax, but what each granted is what rootlessness itself needs, now on a kernel that
-  holds only this session:
-  - R1 (no seccomp filter on the daemon) and R2 (unmasked `/proc`, `/sys`): the daemon's processes run without a
-    seccomp filter in the guest as the agent's uid, as every agent process there did before; nested containers get
-    the engine's default seccomp profile and masked paths unless the agent asks otherwise (`--privileged`), which
-    then reaches only the engine's user namespace.
-  - R3 (SETUID/SETGID) and R4 (no `no-new-privileges`): `newuidmap` and `newgidmap` (uidmap) carry the privilege to
-    write id maps, and they map only the ranges `/etc/subuid` and `/etc/subgid` grant the agent. They are
-    set-user-ID root as Debian ships them (mode 4755, no file capabilities); `guest.sh check` fails an image where
-    either is anything else.
-  - R5 (`/dev/net/tun`): slirp4netns opens its tap device inside the engine's own user and network namespace.
-  - R6 (AppArmor allowing user namespaces, needed on the #58 spike's Ubuntu guest): not needed. On Debian 13's
-    kernel the rootless engine and its nested containers started with no AppArmor change (measured); Ubuntu's
-    `apparmor_restrict_unprivileged_userns` restriction is what R6 answered there. `guest.sh check` fails an image
-    whose `kernel.unprivileged_userns_clone` is not 1 or whose `apparmor_restrict_unprivileged_userns` is not 0, where
-    they exist.
-
-  So the agent's code reaches unprivileged user namespaces with every capability inside them (T2 of
-  docs/design-docker-tests.md), but only in this VM, which holds nothing else, and never as root of the guest.
+- **The sidecar's R1 to R6** (design 5.1, section 12) are not carried over, and nothing replaces them: the session's
+  VM is the boundary (D-476).
 - **What holds, measured in a session (#111):** the agent has no sudo; a `--privileged` nested container's uid map
   starts `0 1000 1` (its root is the agent); it cannot write the guest's `/usr` through `-v /:/host` or the guest's
   `/proc/1` with `--pid host`, cannot add a link to the guest's network with `--network host`, and has no direct
@@ -7966,7 +7948,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   image and its volume reaping are not built.
 - **Rejected:** giving the session container root's engine (root in the guest: the agent could unload the guest's
   filter, the first version of this change); the R1-R6 sidecar on root's engine (the relaxations again, around a
-  kernel that holds nothing else); the agent in the guest's docker group (the same root); pasta (above).
+  kernel that holds nothing else, D-476); the agent in the guest's docker group (the same root); pasta (above).
 
 ### A Docker session's engine pulls through the tunnel: its proxy is the session's, its mirror the image route (#111) {#D-471}
 
@@ -7977,9 +7959,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `http://127.0.0.1:3132` (dockerd allows plain HTTP on the loopback); the bridge `172.17.0.1/16` and every other
     network from `172.18.0.0/16` in /24s, inside the engine's namespace, so NO_PROXY can name them; and the cgroupfs
     driver, since the agent has no systemd user manager.
-  - The tunnel forwards the guest's `127.0.0.1:3132` to the Go module proxy's image route (D-430), whose container
-    port 3248 compose publishes at the port base plus 120 (`EMU_PORT_IMAGE`, `HostPorts.Image`). sshd's
-    `PermitListen` gains 3132, and `--publish` refuses that port as it refuses the tunnel's others.
+  - The tunnel forwards the guest's `127.0.0.1:3132` to the image route (D-430) of the instance's proxy VM, as it
+    forwards the proxy's and the Go module proxy's ports: to the relay's socket for the route's port 3248,
+    `$EMU_TMP/proxyvm/l-3248.sock`, which the relay forwards to the proxy VM's loopback, where its compose override
+    publishes the route (D-463). The port is not published on the host. sshd's `PermitListen` gains 3132, and
+    `--publish` refuses that port as it refuses the tunnel's others.
   - An `llm` session's engine has no mirror: a pull goes through the session's `llm` listener, which has no registry
     host, and fails unless the repo's `allow_llm` names one.
 - **Measured (#111, macOS 27.2, Docker Engine 29.10.1 with the containerd image store):** the engine took the route as
@@ -7987,13 +7971,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   manifests and blobs, asked with `?ns=docker.io`). With the route failing, the engine fell back to
   `registry-1.docker.io` through its proxy, which Squid refused: closed. A pull of an image on another registry
   (`ghcr.io/...`) never reached the route and was refused at the proxy. The blobs came from
-  `production.cloudfront.docker.com`, which the route allows (#129).
+  `production.cloudfront.docker.com`, which the route allows (#129). Again through the proxy VM (after #110, with
+  vm-pf not loaded, so the guest's filter alone confined the session VM): the proxy VM's Go module proxy logged the
+  tag's HEAD, the manifests and the blobs of `busybox:1.37`, all from the relay (the client its egress network's
+  gateway, 172.29.254.1). From the session, a pull of `registry-1.docker.io/library/busybox:1.37` (a registry the
+  mirror does not serve), a TCP connection to `registry-1.docker.io` without the proxy and a CONNECT to it through the
+  session's proxy (403) all failed.
 - **Reason:** the tunnel is the session's one way out, and the image route is the only registry path that cannot push
-  (D-117, T4 of the design). Keeping the mirror's address with the tunnel's other ports means moving the proxy (#110)
-  changes only the forward's host end.
-- **Consequence:** the proxy's port span grows to 120, so `EMU_PORT_BASE` takes 1024 to 65415, and the first `emu up`
-  after the upgrade recreates the proxy stack (refused while sessions are live). The Linux image's sources change, so
-  a golden needs an image built from them.
+  (D-117, T4 of the design). The proxy VM (#110) holds the Linux VM route's proxy services, so the engine's pulls go
+  where its other traffic goes: no guest gets a way out of its own, no host port is published for it, and host pf
+  gains nothing (D-466). Keeping the mirror's address with the tunnel's other ports made the move change only the
+  forward's host end.
+- **Consequence:** the route's fills go out as the proxy VM's Go module proxy's: through Squid's goproxy listener and
+  its parent, the host's egress forward (D-466), and into the proxy VM's cache, not the Docker stack's. The Linux
+  image's sources change, so a golden needs an image built from them.
+- **Rejected:** publishing the route on the host at the port base plus 120 and forwarding to that port (this entry's
+  first version, before #110): the Linux VM route no longer uses the Docker stack's proxy, and a host port is reachable
+  by every local process.
 
 ### Nested containers reach the network only through the session's proxy, at slirp4netns's gateway (#111) {#D-472}
 
@@ -8035,8 +8029,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `verify_docker` itself: a result stored by another engine runs again once.
   - The result names the images the run's engine held when the command ended, as `NAME@DIGEST`
     (`VerifyResult.Images`, in the report line and in `--json`), read from the engine itself: the route's log cannot
-    tell VMs apart (D-186's tunnels all reach it from the host). Branch code drives the engine, so the list is
-    information, not a check.
+    tell VMs apart (every tunnel reaches it through the proxy VM's relay). Branch code drives the engine, so the list
+    is information, not a check.
 - **Measured (#111):** a command that pulls through the route and runs a container passed, and the report named
   `busybox@sha256:…`; the same repo with the file the command tests removed was flagged.
 - **Consequence:** container and macOS VM routes leave a `verify_docker` run unready, as before (D-360). Tags resolve
@@ -8069,6 +8063,49 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Measured (#111):** a compose service's 0700 directory owned by its uid 1234 (subordinate id 101233) came back
   through `emu import`, from a session's end and from a killed session's recovered clone.
 - **Consequence:** the step costs one ssh call per export; it is not a boundary (the files were the agent's work).
+
+### The sidecar's R1 to R6 are not needed in a Docker session's VM, and nothing replaces them: the VM is the boundary (#111) {#D-476}
+
+- **Decision (implementer, on the owner's engine-VM shape and D-470's rootless engine):** a Docker session on the
+  Linux VM route applies none of the sidecar's settings R1 to R6 (docs/design-docker-tests.md 5.1 and section 12) and
+  none of their narrowing steps: no seccomp profile or `SystemCallFilter` on `emu-docker.service`, no AppArmor
+  profile, no outer container around the engine. Item by item:
+  - R1 (`seccomp=unconfined`) and R2 (`systempaths=unconfined`) relaxed an outer container so rootlesskit could clone
+    into a user namespace and nested containers could mount `/proc`. There is no outer container: dockerd runs in the
+    guest as the agent's uid, with no seccomp filter. Nested containers get the engine's default seccomp profile and
+    masked paths unless the agent asks otherwise (`--privileged`), which then reaches only the engine's user
+    namespace.
+  - R3 (`SETUID`, `SETGID`) and R4 (no `no-new-privileges`) let the id-map helpers' privilege take effect in the
+    sidecar. In the guest it is the helpers' own: `newuidmap` and `newgidmap` are set-user-ID root as Debian ships
+    them, and map only the ranges `/etc/subuid` and `/etc/subgid` grant the agent (its line alone). What the sidecar's
+    image had to guarantee (no other way to switch uid, step C3), `guest.sh check` checks: both helpers `4755
+    root:root` with no file capabilities.
+  - R5 (`/dev/net/tun`): slirp4netns opens its tap device inside the engine's own user and network namespace; nothing
+    is granted.
+  - R6 (an AppArmor profile allowing user namespaces) answered Ubuntu's `apparmor_restrict_unprivileged_userns` on the
+    #58 spike's guest. Debian 13's kernel has no such restriction: the engine and its nested containers started with
+    no AppArmor change (measured). `guest.sh check` fails an image whose `kernel.unprivileged_userns_clone` is not 1
+    or whose `apparmor_restrict_unprivileged_userns` is not 0, where they exist.
+- **Reason:** R1 to R6 were the cost of a daemon on the shared Docker Desktop kernel (design 2.5 and T2), which holds
+  every session, emu's Squid, key forwarders and MCP gateways: a kernel bug reached through the relaxed sidecar would
+  reach all of them, so the design kept each relaxation as narrow as measured and proposed a seccomp profile to narrow
+  R1 further. A Docker session's kernel is its own VM's, which holds this session alone: since #110 the proxy, the key
+  forwarders and the MCP gateways run in the proxy VM (D-460, D-463), so no provider key, MCP token or other session
+  is in it, and what is (the session's workspace, HOME and logins) the agent holds already. A kernel escape from a
+  nested container gets root in that VM, and what confines it then is outside the guest and holds whatever its kernel
+  does: the VM itself; the host's pf, where no rule names a guest and guest-to-guest traffic is dropped (D-463,
+  D-466); the tunnel, whose forwards end only on the session's sockets on the host, the proxy VM relay's (the image
+  route's included) and its key forwarder's and MCP gateway's (D-463, D-471); and emu-vm's memory and deadline. A
+  filter in the guest would make such an escape less likely, not change where it ends. Without a kernel bug the agent
+  is not root in the guest (D-470), so the guest's own filter (D-392) still confines the engine and its containers.
+- **Consequence:** the agent's code reaches unprivileged user namespaces with every capability inside them (T2), and
+  every system call through a `--privileged` nested container, but only in its own VM, and never as the guest's root
+  without a kernel bug. `guest.sh check` keeps what R3, R4 and R6 guarded true of every image: the helpers' modes, the
+  subordinate ranges and the user namespace switches.
+- **Rejected:** a seccomp filter on `emu-docker.service`, inherited by every nested container (the narrowing step of
+  design 5.1): it must keep namespace creation, the core of T2, so it trims only its edges, it was never measured
+  against compose, BuildKit and the Testcontainers reaper, and it is one more profile to keep in step with the engine;
+  the engine in a container in the guest under R1 to R5 (the sidecar again, for a kernel that holds nothing else).
 
 ### The network sweep removes a key forwarder or MCP network whose session network is gone (#128) {#D-495}
 

@@ -1,17 +1,18 @@
 //go:build integration || vm
 
-// Docker in a Linux session VM (D-470 to D-475) against real VMs, as the Linux VM tests run (linux_integration_test.go:
+// Docker in a Linux session VM (D-470 to D-476) against real VMs, as the Linux VM tests run (linux_integration_test.go:
 // the instance's policy turns linux_route = "vm" on and its vm_dir holds a Linux golden made from this checkout's
 // vm/host/guest/linux, whose sshd lets the tunnel forward the image route's port). The dev sessions and the verify run
-// pull public images of the default registry through emu's image route, so the host needs the internet. A session's
-// VM is 2 GiB (1 GiB each for the session and the engine); the verify run's is the instance's mem plus 1 GiB.
+// pull public images of the default registry through the image route in the instance's proxy VM (D-463, D-471), so
+// the host needs the internet. A session's VM is 2 GiB (1 GiB each for the session and the engine); the verify run's
+// is the instance's mem plus 1 GiB; the proxy VM beside them 2 GiB.
 //
 //	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVMDocker'
 package vm
 
 import (
+	"context"
 	"errors"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,6 +115,10 @@ docker compose run --rm writer
 test "$(cat out/written.txt)" = from-compose
 docker compose down
 if docker pull -q ` + dockerITOther + ` >/dev/null 2>&1; then echo "pulled an image of another registry"; exit 1; fi
+if docker pull -q registry-1.docker.io/library/` + dockerITImage + ` >/dev/null 2>&1; then echo "pulled from the registry past the image route"; exit 1; fi
+if curl -s --noproxy '*' --max-time 5 -o /dev/null https://registry-1.docker.io/v2/; then echo "reached the registry directly"; exit 1; fi
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://registry-1.docker.io/v2/ || true)
+test "$c" = 403 || { echo "CONNECT registry-1.docker.io through the session's proxy: $c"; exit 1; }
 docker build --progress=plain -t emu-it-cache1 . 2>&1 | tail -3
 docker build --progress=plain --build-arg N=2 -t emu-it-cache2 . 2>&1 | tail -3
 count=$(docker run --rm emu-it-cache2 cat /count)
@@ -155,28 +160,39 @@ docker run --rm --privileged --network host ` + dockerITImage + ` sh -c '! nc -w
 if curl -s --noproxy '*' --max-time 5 -o /dev/null https://1.1.1.1; then echo "direct egress from the session"; exit 1; fi
 echo docker-checks-passed`
 
+// imageRouteLog is the lines of the proxy VM's Go module proxy log (its image route's requests among them) that hold
+// path.
+func (x *vmIT) imageRouteLog(path string) string {
+	x.t.Helper()
+	g, admin := x.proxyGuest()
+	out, err := g.output(context.Background(), admin, remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c",
+		`/usr/bin/docker logs emu-goproxy 2>&1 | grep -aF -- "$1" || true`, "emu", path))
+	if err != nil {
+		x.t.Fatalf("reading the proxy VM's Go module proxy log: %v", err)
+	}
+	return out
+}
+
 // A dev session of a repo with docker = true drives the agent's own rootless Docker engine (D-470): compose with a
 // bind mount and a mapped port, a BuildKit build, a Testcontainers-style start with Ryuk's cleanup, nested containers
 // confined to the session's proxy, and no way to root in the guest (dockerCheckScript); the engine's pulls go through
-// emu's image route (D-471), which logs them. What nested containers wrote into the workspace, one directory as
-// another id that only it could read, is exported (D-475). An llm session's engine has no image source: a pull is
-// refused, while a build from scratch works. A session of the same repo without the key has no socket. Nothing is
-// left.
+// emu's image route in the proxy VM (D-471), which logs them, and a pull or connection that bypasses it fails. What
+// nested containers wrote into the workspace, one directory as another id that only it could read, is exported
+// (D-475). An llm session's engine has no image source: a pull is refused, while a build from scratch works. A session
+// of the same repo without the key has no socket. Nothing is left.
 func TestLinuxVMDocker(t *testing.T) {
 	x := newLinuxIT(t)
 	root, slug := x.dockerRepo("docker")
 	dir := root.String()
 	x.mustRun(root, shell(proxy.NetDev, "bash check.sh"))
 	x.noVMLeft(slug)
-	logs, err := exec.Command("docker", "logs", proxy.GoProxyContainer()).CombinedOutput()
-	if err != nil {
-		t.Fatalf("the Go module proxy's log: %v\n%s", err, logs)
+	if log := x.imageRouteLog("/v2/library/busybox/"); log == "" {
+		t.Errorf("the proxy VM's image route logged no pull of %s", dockerITImage)
+	} else {
+		t.Logf("the proxy VM's image route:\n%s", log)
 	}
-	if !strings.Contains(string(logs), "/v2/library/busybox/") {
-		t.Errorf("the image route logged no pull of %s", dockerITImage)
-	}
-	if strings.Contains(string(logs), "/v2/jpease/emu-keyproxy/") {
-		t.Errorf("the engine asked the image route, which serves the default registry only, for %s", dockerITOther)
+	if log := x.imageRouteLog("/v2/jpease/emu-keyproxy/"); log != "" {
+		t.Errorf("the engine asked the image route, which serves the default registry only, for %s:\n%s", dockerITOther, log)
 	}
 	if err := x.importWork(root); err != nil {
 		t.Fatalf("import after compose wrote into the workspace as root: %v", err)

@@ -2730,9 +2730,10 @@ URLs back to PyPI's on `git add` (D-118). The commit holds PyPI's lock while the
 
 The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`
 (D-430 to D-432). It is a listener of its own, container port 3248, whose root is the registry API's `/v2/`: a daemon
-takes a mirror as a scheme, host and port, with no path. It is published on the host at the port base plus 120 (3248
-by default) for the Linux VMs' tunnels: a Linux VM session or verify run with Docker on `dev` uses it as its engine's
-registry mirror ([Linux VM route](#linux-vm-route), D-471).
+takes a mirror as a scheme, host and port, with no path. The port is not published on the host. The Linux VM route's
+proxy VM publishes it on its own loopback for its relay, and a Linux VM session or verify run with Docker on `dev`
+reaches it there, through its tunnel and the relay, as its engine's registry mirror ([Linux VM route](#linux-vm-route),
+D-471).
 
 - GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
@@ -2937,10 +2938,10 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
   the Swift list.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. Its image route (see [Container images](#container-images)) is published at 3248, and a Linux VM's tunnel
-forwards its guest port 3132 to it when the VM's Docker engine pulls. `EMU_PORT_BASE=N` moves them all by N-3128 (N
-from 1024 to 65415). A named instance (`EMU_INSTANCE`) must set it, and the pools, clear of the default instance's
-(3128-3248).
+3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
+set it, and the pools, clear of the default instance's (3128-3247).
+Its image route listens on container port 3248 (see [Container images](#container-images)) and is not published: a
+Linux VM's Docker engine reaches the proxy VM's through the relay.
 
 ### Adding a toolchain
 
@@ -4344,7 +4345,7 @@ How a session runs (docs/design-vm-driver.md section 11):
   (or when the host's Docker cannot report that extension), each with `emu vm golden linux` (D-412): after `emu build
   refresh` or `emu build NAME`, make the golden again.
 
-**Docker in a session (`docker`, `verify_docker`, `docker_mem`; D-470 to D-475).** A repo whose `[repo]` table sets
+**Docker in a session (`docker`, `verify_docker`, `docker_mem`; D-470 to D-476).** A repo whose `[repo]` table sets
 `docker = true` gets a rootless Docker Engine of the agent's own in its session's VM; a repo without it gets no
 socket, as above. The engine runs as the agent's uid (rootlesskit, slirp4netns), so neither the agent nor anything it
 starts is root in the guest: the guest's own filter stays loaded, and `docker run --privileged` gives only the root of
@@ -4362,10 +4363,12 @@ the engine's user namespace, which is the agent's uid.
 - The engine's images, containers and build cache live in `/var/lib/emu-docker` (not in HOME) and go with the clone.
 - The engine's configuration is emu's (`/etc/emu-docker/daemon.json`, root-owned, written before it starts): its pulls
   and BuildKit's fetches go through the session's tunnel to the proxy, on the session's lists. On `dev` its registry
-  mirror is emu's read-only image route ([Container images](#container-images)) through the tunnel's `127.0.0.1:3132`, so public
-  images of the default registry pull while the registry's hosts stay off every session's list; a pull from any other
-  registry goes to the proxy and is refused unless the repo's `allow_dev` names its hosts. On `llm` there is no mirror:
-  a pull fails unless `allow_llm` names the registry's hosts.
+  mirror is emu's read-only image route ([Container images](#container-images)) in the proxy VM, which the tunnel
+  forwards the guest's `127.0.0.1:3132` to through the relay's socket for it, so public images of the default registry
+  pull while the registry's hosts stay off every session's list. A pull from any other registry, or one naming the
+  registry's own host (`registry-1.docker.io/...`), goes to the proxy and is refused unless the repo's `allow_dev`
+  names its hosts. On `llm` there is no mirror: a pull fails unless `allow_llm` names the registry's hosts. Every pull
+  leaves the guest through the proxy VM; the guest has no other way out.
 - Containers the agent starts have no direct connection and no DNS outside their own networks: their traffic leaves
   through slirp4netns as the agent's own connections, which the guest's filter drops, and the guest has no resolver.
   They reach the session's proxy, with its lists, at `10.0.2.2:3128`. `10.0.2.2` is slirp4netns's gateway to the
@@ -4410,7 +4413,8 @@ proxy, and each session's key forwarder and MCP gateway.
   Go module cache).
 - **How sessions reach it.** Through the host only. The proxy VM's relay, an ssh as its admin, forwards owner-only
   sockets in `$EMU_TMP/proxyvm/` (`~/.cache/emu/proxyvm/`) to the listeners in the guest; a session's tunnel forwards
-  its guest ports to those sockets instead of the host ports the Docker stack publishes. A session's key forwarder and
+  its guest ports to those sockets instead of the host ports the Docker stack publishes (with Docker, its port 3132 to
+  the image route's `l-3248.sock`). A session's key forwarder and
   MCP gateway run as containers in the proxy VM, their keys and tokens sent on the starting ssh's stdin, and its
   tunnel reaches them through a socket of the session's own. Per-session hosts (`allow_llm`, `allow_dev` in a `[repo]`
   table, `verify_allow`) are copied into the proxy VM and applied with `squid -k reconfigure`.

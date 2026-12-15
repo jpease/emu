@@ -11,9 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 )
 
 // The agent's engine's configuration (D-471) sends its pulls and fetches through the tunnel's proxy port, and names the
@@ -51,29 +54,32 @@ func TestDockerDaemonConfig(t *testing.T) {
 	}
 }
 
-// A session with Docker forwards the guest's mirror port to the image route's host port on its tunnel, a dev session
-// and a verify run alike; one without forwards no such port.
+// A session with Docker forwards the guest's mirror port to the proxy VM relay's socket for the image route (D-471), a
+// dev session and a verify run alike, so its engine's pulls leave through the proxy VM; one without forwards no such
+// port, and none forwards it to a host TCP port.
 func TestTunnelForwardsImageRoute(t *testing.T) {
-	ports := proxy.PortsAt(6128)
-	mirror := "-R " + imageMirrorForward(ports.Image())
+	d := NewLinux(&config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"})
+	mirror := "-R " + guestImageMirror + ":/t/tmp/proxyvm/l-" + strconv.Itoa(goproxy.ImagePort) + ".sock "
+	class := proxy.ClassOf(tool.ToolShell, false)
 	for _, tc := range []struct {
 		name string
 		p    sessionPlan
 		want bool
 	}{
-		{"dev session with Docker", sessionPlan{mirror: true, docker: true, ports: ports, goproxy: ports.GoProxy()}, true},
-		{"verify run with Docker", sessionPlan{mirror: true, docker: true, registryOnly: true, ports: ports, goproxy: ports.GoProxy()}, true},
-		{"llm session with Docker", sessionPlan{docker: true, ports: ports}, false},
-		{"session without Docker", sessionPlan{ports: ports, goproxy: ports.GoProxy()}, false},
+		{"dev session with Docker", sessionPlan{net: proxy.NetDev, class: class, mirror: true, docker: true}, true},
+		{"verify run with Docker", sessionPlan{mirror: true, docker: true, registryOnly: true}, true},
+		{"verify run with Docker and hosts", sessionPlan{mirror: true, docker: true, registryOnly: true, hosts: []proxy.Host{"a.example"}}, true},
+		{"llm session with Docker", sessionPlan{net: proxy.NetLLM, class: class, docker: true}, false},
+		{"session without Docker", sessionPlan{net: proxy.NetDev, class: class}, false},
 	} {
-		s := &session{p: tc.p, slot: slot{pool: &linuxSlots}}
+		s := &session{d: d, p: tc.p, slot: slot{pool: &linuxSlots}}
 		args := strings.Join(sshArgs(login{user: "agent", key: "k"}, "kh", "h", s.tunnelMode(), ""), " ")
-		if got := strings.Contains(args, mirror+" "); got != tc.want {
+		if got := strings.Contains(args, mirror); got != tc.want {
 			t.Errorf("%s: forwards the image route %v, want %v: %s", tc.name, got, tc.want, args)
 		}
-	}
-	if imageMirrorForward(ports.Image()) != "127.0.0.1:3132:127.0.0.1:"+strconv.Itoa(6128+3248-3128) {
-		t.Errorf("the forward: %s", imageMirrorForward(ports.Image()))
+		if strings.Contains(args, guestImageMirror+":127.0.0.1:") {
+			t.Errorf("%s: forwards the mirror's port to a host port: %s", tc.name, args)
+		}
 	}
 	if err := checkTunnelPorts([]int{guestImageMirrorPort}); err == nil || !strings.Contains(err.Error(), "image route") {
 		t.Errorf("publishing the mirror's guest port: %v", err)

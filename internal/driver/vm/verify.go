@@ -179,7 +179,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
-	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 && !p.mirror {
+	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 {
 		if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
 			return sessionPlan{}, err
 		}
@@ -190,8 +190,8 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 }
 
 // verifyLinuxPlan adds to p what a Linux VM verify run needs: the golden's copy of the job's image with the repo's
-// shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route's
-// published ports, the only way its engine pulls (D-473).
+// shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route as
+// its mirror, the only way its engine pulls (D-473).
 func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job importer.VerifyJob) error {
 	pol, err := policy.LoadPolicy(d.c.ConfigDir)
 	if err != nil {
@@ -211,8 +211,7 @@ func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job import
 		mem = &job.DockerMem
 	}
 	p.planDocker(mem, true)
-	p.ports, err = proxy.HostPortsFromEnv(d.getenv)
-	return err
+	return nil
 }
 
 // verifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.

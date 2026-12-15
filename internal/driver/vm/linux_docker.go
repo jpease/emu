@@ -10,7 +10,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Docker in a Linux session VM (DECISIONS D-470 to D-475). A repo whose policy sets docker = true gets a Docker
+// Docker in a Linux session VM (DECISIONS D-470 to D-476). A repo whose policy sets docker = true gets a Docker
 // Engine of the agent's own: rootless dockerd, run as the agent's uid by a system unit the admin starts, in a user and
 // mount namespace of rootlesskit's; its containers' network namespace is rootlesskit's, behind slirp4netns, while
 // dockerd itself stays in the guest's (rootlesskit's detached network namespace). Its socket is shared into the
@@ -20,13 +20,15 @@ import (
 //
 // What the engine reaches is set here, in one place: its daemon configuration (dockerDaemonConfig), written root-owned
 // before the engine starts. dockerd's own pulls and BuildKit's fetches leave from the guest's network as the agent:
-// its proxy is the tunnel's guestPort, and its registry mirror the Go module proxy's read-only image route (D-430),
-// which the tunnel forwards to the guest's guestImageMirror when the session has the registry proxy (dev, and every
-// verify run). Nested containers reach the same proxy at nestedProxy, slirp4netns's gateway to the guest's loopback;
-// anything else they send leaves through slirp4netns as the agent's own connections, which the guest's filter drops.
+// its proxy is the tunnel's guestPort, and its registry mirror the Go module proxy's read-only image route (D-430) in
+// the proxy VM, which the tunnel forwards the guest's guestImageMirror to through the relay's socket when the session
+// has the registry proxy (dev, and every verify run): both leave the guest only through the proxy VM (D-463).
+// Nested containers reach the same proxy at nestedProxy, slirp4netns's gateway to the guest's loopback; anything else
+// they send leaves through slirp4netns as the agent's own connections, which the guest's filter drops.
 
 const (
-	// guestImageMirror is the guest's end of the tunnel's forward to the image route: the engine's registry mirror.
+	// guestImageMirror is the guest's end of the tunnel's forward to the image route, through the proxy VM relay's
+	// socket for its port: the engine's registry mirror.
 	guestImageMirror = "127.0.0.1:3132"
 	// guestImageMirrorPort is guestImageMirror's port, which --publish refuses (checkTunnelPorts).
 	guestImageMirrorPort = 3132
@@ -98,11 +100,6 @@ func dockerDaemonConfig(mirror bool) string {
 	}
 	b, _ := json.MarshalIndent(c, "", "  ") // a struct of strings cannot fail to encode
 	return string(b) + "\n"
-}
-
-// imageMirrorForward is the tunnel's -R to the image route: the guest's guestImageMirror to the host's port.
-func imageMirrorForward(port int) string {
-	return guestImageMirror + ":127.0.0.1:" + strconv.Itoa(port)
 }
 
 // dockerEngineScript runs as root (the admin's sudo) in place of dockerReadyCommand's for a session or verify run

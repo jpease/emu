@@ -54,18 +54,13 @@ func (h HostPorts) Of(l Listener) int { return h.base + l.Port - SquidPortLLM }
 // GoProxy is the host port of the Go module proxy, which the macOS VM route's tunnel forwards a dev guest's port to.
 func (h HostPorts) GoProxy() int { return h.base + goproxy.Port - SquidPortLLM }
 
-// Image is the host port of the Go module proxy's image route (goproxy.ImagePort, D-430), which a Linux VM's tunnel
-// forwards the guest's registry mirror port to when its Docker engine pulls (D-471).
-func (h HostPorts) Image() int { return h.base + goproxy.ImagePort - SquidPortLLM }
-
 // proxyPortEnv names the compose.yaml variables holding the published ports: the keys and mcp listeners', the Go
-// module proxy's and its image route's, and the first and last of the VM slots' verify listeners (D-191). vmPortEnvs
-// names those of each VM slot's range.
+// module proxy's, and the first and last of the VM slots' verify listeners (D-191). vmPortEnvs names those of each VM
+// slot's range.
 const (
 	ProxyPortKeysEnv          = "EMU_PORT_KEYS"
 	ProxyPortMCPEnv           = "EMU_PORT_MCP"
 	ProxyPortGoProxyEnv       = "EMU_PORT_GOPROXY"
-	ProxyPortImageEnv         = "EMU_PORT_IMAGE"
 	proxyPortVMVerifyFirstEnv = "EMU_PORT_VMVERIFY_FIRST"
 	proxyPortVMVerifyLastEnv  = "EMU_PORT_VMVERIFY_LAST"
 	proxyPortVMLinuxFirstEnv  = "EMU_PORT_VMLINUX_FIRST"

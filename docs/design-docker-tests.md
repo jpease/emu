@@ -2,7 +2,7 @@
 
 Status: proposal, revised after the spike. Step C6, the image route of section 6, is built (D-430 to D-432). On the
 engine-VM shape the owner chose (#62: one Linux VM per session), Docker in a session and in verify is built on the
-Linux VM route without the sidecar (#111, D-470 to D-475); section 13 says what that shape changed in this design.
+Linux VM route without the sidecar (#111, D-470 to D-476); section 13 says what that shape changed in this design.
 
 - The owner chose to run a spike first (comment on #44). It ran on the host on 2026-12-13 on Docker Desktop 29.10.1;
   section 11 holds its results. They replace the inferences of the first draft that the spike measured, and settle
@@ -361,7 +361,7 @@ nothing today (D-159). Section 7.2 closes both.
 ### 5.1 Option 1: a daemon per session, in a sidecar container
 
 **Replaced on the engine-VM shape (#111):** there is no sidecar. A session's own Linux VM runs a rootless engine as the
-agent, and the session's container gets its socket; R1 to R6 are reassessed in section 13 and D-470. Items 5, 6, 8,
+agent, and the session's container gets its socket; R1 to R6 are reassessed in section 13 and D-476. Items 5, 6, 8,
 9, 10 and 13 below carry over in the form section 13 gives them.
 
 **How it works, end to end.** For a repo whose policy sets `docker = true` (section 7.1), on the container route:
@@ -976,15 +976,15 @@ the backend extends `emu-vm` instead (D-370).
 
 The owner's shape for #62 is one Linux VM per container session, cloned from emu's Linux golden and deleted at its
 end, with the session's tool in a container of the session image inside it (D-400, D-411). Docker in a session and in
-verify is built on that route (D-470 to D-475). Against this design:
+verify is built on that route (D-470 to D-476). Against this design:
 
 | Part of this design | On the engine-VM shape |
 |---|---|
 | Option 1's sidecar (5.1), rootless Docker (decision 3) | No sidecar, but rootless Docker stands: the session's VM runs rootless dockerd as the agent's uid (rootlesskit, slirp4netns), in a unit the admin starts, beside root's engine for the session container; with `docker = true` the container gets its socket (D-470). |
-| R1 to R5 (5.1) and R6 (section 12) | No outer container to relax; what each granted is what rootlessness needs in the guest itself (unprivileged user namespaces, the id-map helpers, a tap device), on a kernel that holds only this session. R6 is not needed: Debian's kernel does not restrict user namespaces (D-470). |
+| R1 to R5 (5.1) and R6 (section 12) | Not applied, nor the seccomp profile proposed to narrow R1: there is no outer container to relax, and what each granted is what rootlessness needs in the guest itself (unprivileged user namespaces, the id-map helpers, a tap device), on a kernel that holds only this session. The VM is the boundary; `guest.sh check` keeps the helpers' modes and the user namespace switches. R6 is not needed: Debian's kernel does not restrict user namespaces (D-476). |
 | The socket volume at the same path (5.1 item 5) | The engine's runtime directory `/run/emu-docker`, mounted into the container at the same path; the container shares the guest's `/home`, so workspace binds resolve alike. |
 | `DOCKER_HOST`, `TESTCONTAINERS_HOST_OVERRIDE`, NO_PROXY (item 6) | Set; the override is `127.0.0.1`, since rootlesskit publishes ports on the guest's loopback, which the container shares. The docker CLI and its plugins come from the guest, at the engine's pinned versions, not from the session image (item 12). |
-| The daemon's egress (item 7, decision 4) | The engine's proxy is the session's tunnel; its mirror is the image route through the tunnel's `127.0.0.1:3132` on `dev` and in verify, none on `llm` (D-471). Other registries go to the proxy and its lists. |
+| The daemon's egress (item 7, decision 4) | The engine's proxy is the session's tunnel; its mirror is the image route in the proxy VM, through the tunnel's `127.0.0.1:3132` and the relay's socket for it, on `dev` and in verify, none on `llm` (D-471, D-463). Other registries go to the proxy and its lists. |
 | Nested proxy and NO_PROXY (item 8) | slirp4netns's gateway `10.0.2.2` to the guest's loopback, and the CLI's `proxies` setting written at the tool's start, with the engine's fixed networks in NO_PROXY; everything else leaves as the agent's own connections, which the guest's filter drops (D-472). |
 | The nested self-check and its image (item 13) | The engine's start checks from a container made of the guest's own bash, timeout and getent, imported and removed again; no self-check image is built (C3 not needed). |
 | Volumes and reaping (items 4, 14; 7.2; D-159 amendment) | Nothing outlives the VM; the engine is stopped and files nested containers wrote under other ids are given back to the agent before every Linux export, recovery included (D-475). C4 not needed. |
