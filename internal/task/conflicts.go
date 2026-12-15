@@ -255,14 +255,15 @@ func (s *conflictScan) newer(a, b string) bool {
 // mergeHost merges each wanted side against the checked-out branch, and each pushed one, to know whether the
 // checked-out branch holds it: such a pushed side is left out of the sides it returns. A pushed side is held when the
 // merge leaves the checked-out branch's tree or, failing that, under the landed check's patch-id rule (D-301), which
-// finds a squash merge the checked-out branch changed again since; it is then not merged, so no conflict is reported.
+// finds a squash merge the checked-out branch changed again since, or its closing-reference rule (D-440), which finds a
+// squash of a version the host rebased; it is then not merged, so no conflict is reported.
 func (s *conflictScan) mergeHost(m *importer.Merger, repo string, sides []ConflictSide, pushed map[ConflictSide]bool,
 	wanted func(ConflictSide) bool) []ConflictSide {
 	kept := sides[:0]
 	host := *s.doc.Host
 	for _, a := range sides {
 		if pushed[a] {
-			if r, err := m.Merge(host.Commit, a.Commit); (err == nil && r.Held) || importer.PatchesHeld(repo, a.Commit, host.Commit) {
+			if r, err := m.Merge(host.Commit, a.Commit); (err == nil && r.Held) || importer.Landed(repo, a.Branch, a.Commit, host.Commit) {
 				continue
 			}
 		}

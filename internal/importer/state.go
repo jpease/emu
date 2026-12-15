@@ -141,9 +141,10 @@ func BranchStateOf(repo string, slug repopkg.Slug, task *repopkg.TaskName, branc
 // workspace's refs they are, and so which commands AllowedActions carries.
 func statuses(repo string, heads []head, rec *reviewedRecord, sc scope) []BranchStatus {
 	cur, up := resolve(repo, "HEAD"), resolve(repo, "@{upstream}")
+	host := hostNames(repo)
 	out := make([]BranchStatus, len(heads))
 	for i, h := range heads {
-		out[i] = statusOf(repo, h, rec, cur, up, sc)
+		out[i] = statusOf(repo, h, rec, cur, up, nameForm(h.branch, host), sc)
 	}
 	sc.landed.save()
 	return out
@@ -169,23 +170,36 @@ func isAncestor(repo, sha, tip string) bool {
 
 // inBranch reports whether tip holds sha: sha is an ancestor of tip, merging sha into tip with drivers off
 // (hostDrivers) would change nothing (git merge-tree leaves tip's own tree), as after an `emu land --apply` the owner
-// committed, a cherry-pick or a squash, or tip holds sha's commits or their squash under the same patch ids
-// (PatchesHeld, #71): a rebase or squash that later commits of tip changed again. False when tip is "".
-func inBranch(repo, sha, tip string, c *landedCache) bool {
+// committed, a cherry-pick or a squash, tip holds sha's commits or their squash under the same patch ids
+// (PatchesHeld, #71): a rebase or squash that later commits of tip changed again, or one commit of tip closes an issue
+// sha's commits close, or names name, and changes every path sha changes (closedIn, #98): a squash of a branch the host
+// rebased and resolved a conflict in. name is the branch's name for that rule, "" for none (nameForm). False when tip
+// is "".
+func inBranch(repo, sha, tip, name string, c *landedCache) bool {
 	if tip == "" {
 		return false
 	}
-	if held, ok := c.get(sha, tip); ok {
+	key := landedKey(tip, name)
+	if held, ok := c.get(sha, key); ok {
 		return held
 	}
-	held := inBranchNow(repo, sha, tip)
-	c.put(sha, tip, held)
+	held := inBranchNow(repo, sha, tip, name)
+	c.put(sha, key, held)
 	return held
+}
+
+// landedKey is the second half of a landed cache key: the checked tip, and the name the closing-reference rule
+// matched by when there is one, since the answer depends on it too.
+func landedKey(tip, name string) string {
+	if name == "" {
+		return tip
+	}
+	return tip + " " + name
 }
 
 // inBranchNow is inBranch computed: git merge-tree and the patch ids cost processes and a merge per branch, seconds
 // in all on a large repo with many imported branches (docs/design-host-tasks.md section 4.5).
-func inBranchNow(repo, sha, tip string) bool {
+func inBranchNow(repo, sha, tip, name string) bool {
 	if isAncestor(repo, sha, tip) {
 		return true
 	}
@@ -196,7 +210,7 @@ func inBranchNow(repo, sha, tip string) bool {
 	if m, err := mergeTree(repo, drivers, tip, sha); err == nil && !m.conflicted && m.tree == treeOf(repo, tip) {
 		return true
 	}
-	return PatchesHeld(repo, sha, tip)
+	return PatchesHeld(repo, sha, tip) || closedIn(repo, name, sha, tip)
 }
 
 // pairCache is answers about pairs of commits, kept in a file under $EMU_STATE. An answer is a function of the two
@@ -284,12 +298,15 @@ func (c *pairCache[V]) write(answers map[string]V) {
 	}
 }
 
-// landedCache is the answers inBranch gave for (branch tip, checked tip) pairs (D-158).
+// landedCache is the answers inBranch gave for (branch tip, checked tip) pairs (D-158), the checked tip keyed with
+// the name the closing-reference rule matched by (landedKey).
 type landedCache = pairCache[bool]
 
 // landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
-// answers, kept before drivers were turned off, and version 2 had no patch-id rule (#71).
-const landedVersion = 3
+// answers, kept before drivers were turned off, version 2 had no patch-id rule (#71), version 3 no
+// closing-reference rule (#98), version 4 a looser one (a keyword or name anywhere in a message, no revert check) and
+// version 5 one that missed a later commit undoing one of the branch's files.
+const landedVersion = 6
 
 // loadLanded reads the landed cache at path; "" keeps none (nil).
 func loadLanded(path string) *landedCache {
@@ -307,13 +324,15 @@ func verifyClass(r *VerifyResult) string {
 	return VerifyPassed
 }
 
-func statusOf(repo string, h head, rec *reviewedRecord, cur, up string, sc scope) BranchStatus {
+// statusOf is h's status against the checked-out tip cur and its upstream's tip up; name is h's name for the
+// closing-reference rule of the landed check ("" for none, nameForm).
+func statusOf(repo string, h head, rec *reviewedRecord, cur, up, name string, sc scope) BranchStatus {
 	s := BranchStatus{Branch: sys.SanitizeLine(h.branch), Ref: h.branch, Commit: h.sha, State: StateImported, Verify: verifyClass(h.verify),
 		VerifyState: verifyDoc(h.verify).State, AllowedActions: []sys.Action{}, Untrusted: true}
 	switch {
-	case inBranch(repo, h.sha, up, sc.landed):
+	case inBranch(repo, h.sha, up, name, sc.landed):
 		s.State = StatePushed
-	case inBranch(repo, h.sha, cur, sc.landed):
+	case inBranch(repo, h.sha, cur, name, sc.landed):
 		s.State = StateLanded
 	case sc.published.publishedSHA(h.branch) == h.sha:
 		s.State = StatePublished

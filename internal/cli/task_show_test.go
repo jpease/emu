@@ -8,6 +8,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 func mustTaskName(t *testing.T, s string) repo.TaskName {
@@ -76,6 +77,7 @@ func TestParseTaskLs(t *testing.T) {
 			taskLsCommand(task.ListOptions{RepoArg: "/r", Names: []repo.TaskName{mustTaskName(t, "b"), mustTaskName(t, "a"), mustTaskName(t, "c")},
 				Wait: sys.Timeout(90 * time.Minute)})},
 		{[]string{"task", "ls", "--wait", "45"}, taskLsCommand(task.ListOptions{RepoArg: ".", Wait: sys.Timeout(45 * time.Second)})},
+		{[]string{"task", "ls", "--all", "/r"}, taskLsCommand(task.ListOptions{RepoArg: "/r", All: true})},
 	} {
 		if got, err := ParseCommand(tc.args); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%v = %#v, %v; want %#v", tc.args, got, err, tc.want)
@@ -83,8 +85,37 @@ func TestParseTaskLs(t *testing.T) {
 	}
 	for _, bad := range [][]string{
 		{"task", "ls", "a", "b"}, {"task", "ls", "--state"}, {"task", "ls", "--state", "done"}, {"task", "ls", "--state", ""},
-		{"task", "ls", "--all"}, {"task", "ls", "--names"}, {"task", "ls", "--names", ", "}, {"task", "ls", "--names", "A"},
+		{"task", "ls", "--every"}, {"task", "ls", "--names"}, {"task", "ls", "--names", ", "}, {"task", "ls", "--names", "A"},
 		{"task", "ls", "--wait"}, {"task", "ls", "--wait", "0"}, {"task", "ls", "--wait", "-5m"}, {"task", "ls", "--wait", "soon"},
+	} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
+func TestParseTaskForget(t *testing.T) {
+	a, b := mustTaskName(t, "a"), mustTaskName(t, "b")
+	term := workspace.SurfaceTerminal
+	for _, tc := range []struct {
+		args []string
+		want Command
+	}{
+		{[]string{"task", "forget", "a"}, taskForgetCommand(task.ForgetOptions{Names: []repo.TaskName{a}, RepoArg: ".", Surface: term})},
+		{[]string{"task", "forget", "a", "/r"}, taskForgetCommand(task.ForgetOptions{Names: []repo.TaskName{a}, RepoArg: "/r", Surface: term})},
+		{[]string{"task", "forget", "--names", "a,b", "/r", "--names", "b a"},
+			taskForgetCommand(task.ForgetOptions{Names: []repo.TaskName{a, b}, RepoArg: "/r", Surface: term})},
+		{[]string{"task", "forget", "--landed"}, taskForgetCommand(task.ForgetOptions{Landed: true, RepoArg: ".", Surface: term})},
+		{[]string{"task", "forget", "/r", "--landed"}, taskForgetCommand(task.ForgetOptions{Landed: true, RepoArg: "/r", Surface: term})},
+	} {
+		if got, err := ParseCommand(tc.args); err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%v = %#v, %v; want %#v", tc.args, got, err, tc.want)
+		}
+	}
+	for _, bad := range [][]string{
+		{"task", "forget"}, {"task", "forget", "A"}, {"task", "forget", "a", "/r", "x"}, {"task", "forget", "--landed", "a", "/r"},
+		{"task", "forget", "--landed", "--names", "a"}, {"task", "forget", "--names", "a", "b", "/r"}, {"task", "forget", "--names"},
+		{"task", "forget", "--force", "a"},
 	} {
 		if _, err := ParseCommand(bad); err == nil {
 			t.Errorf("%v accepted", bad)

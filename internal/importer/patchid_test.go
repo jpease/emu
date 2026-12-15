@@ -69,7 +69,7 @@ func TestPatchesHeld(t *testing.T) {
 			if got := PatchesHeld(r, feat, tip); got != c.want {
 				t.Errorf("PatchesHeld = %v, want %v", got, c.want)
 			}
-			if got := inBranchNow(r, feat, tip); got != c.want {
+			if got := inBranchNow(r, feat, tip, ""); got != c.want {
 				t.Errorf("inBranchNow = %v, want %v", got, c.want)
 			}
 		})

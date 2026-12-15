@@ -13,33 +13,38 @@ import (
 )
 
 const (
-	taskUsage = `usage: emu task <start|ls|conflicts|status|result|send|cancel>
+	taskUsage = `usage: emu task <start|ls|conflicts|status|result|send|cancel|forget>
 
 Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
 Tasks are the repository's: run in a linked worktree with no policy [repo] table of its own, every command names the
 tasks of its main checkout.
 `
-	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]
+	taskLsUsage = `usage: emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]
 
 List every task of the repo, by name: its state (queued, running, waiting, ended, imported or refused), when it
 started and, while it runs, when its session's deadline ends it, how many branches were imported from its workspace
 and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise), and,
-once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches.
+once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches. A finished
+task whose last state is more than 14 days old and whose work the conflict check cannot place on the checked-out
+branch (a branch of it conflicts with that branch, or its merges could not be worked out) is left out and named on a
+last line; --all lists it.
 
   --json          print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
                   (null unless running), branches (a count; null when unreadable), unchanged and superseded (counts
                   of the branches left out of branches), verify (null with no branch), conflicts (a count; null
-                  while queued or running, or when unreadable), notes}], untrusted and
-                  notes; with --wait also finished (the names of the tasks that finished). detail is the session's
+                  while queued or running, or when unreadable), notes}], hidden (the names of the tasks left out
+                  as above), untrusted and notes; with --wait also finished (the names of the tasks that finished). detail is the session's
                   text (an import refusal can quote paths it wrote); the object is marked "untrusted": true. Without
                   --json, the details are printed between BEGIN and END lines when stdout is not a terminal.
-  --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused
+  --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused; it still leaves
+                  out the tasks above unless --all is given
   --names NAMES   list only these tasks: names separated by commas or spaces, each one the repo must have
   --wait DUR      first wait, up to DUR (90m, 8h, 30s or seconds), until one of the listed tasks (every task without
                   --names, whatever --state) that was queued or running is neither, then list them and the ones that
                   finished. Exits 0 when one finished, 3 when the wait ran out first, 4 at once when none was queued
                   or running (nothing to wait for).
+  --all           also list the finished tasks left out above; --names lists the tasks it names whatever their age
   repo            the git repository (default: the one containing the current directory)
 `
 	taskConflictsUsage = `usage: emu task conflicts [--json] [repo]
@@ -180,6 +185,36 @@ Stop task NAME's session and keep its workspace: nothing is imported, and 'emu i
 back later. A waiting task has no session; it is ended. A queued task is taken off the queue and ended: its session
 never starts, and it held no machine slot. A task that is not queued, running or waiting is left as it is.
 `
+	taskForgetUsage = `usage: emu task forget NAME [repo]
+       emu task forget --names NAMES [repo]
+       emu task forget --landed [repo]
+
+Retire finished tasks of the repo, so they leave 'emu task ls' and every conflict check. A task goes as 'emu rm' removes
+a task workspace: its clone and HOME, then its record, which frees its name. When every branch of its work (those not
+still at a commit it was seeded with, and not superseded by another task's branch) is landed or pushed, its imported
+refs under refs/agent/<task workspace>/ and the review, publish and verify records of them go too; otherwise they
+stay, as 'emu rm' leaves them.
+
+  NAME           the task to forget
+  --names NAMES  the tasks to forget, separated by commas or spaces; it may be given more than once. Named tasks go
+                 together or not at all: one the repo lacks, or one that is queued, running or waiting for an answer,
+                 is in use, or holds work 'emu import --task NAME' has not brought back refuses the command, naming
+                 each
+  --landed       forget every task of the repo that has a landed (or pushed) branch and no branch of work that is
+                 neither; every other task is listed as kept, with the reason
+  repo           the git repository (default: the one containing the current directory)
+
+A branch is landed when the checked-out branch holds it: as an ancestor, as a merge that would change nothing, as
+the same patch ids (a rebase or squash), or as one commit, not reverted later, that changes every file the branch
+changes and either has a line starting with a closing keyword for an issue the branch's commits close the same way
+('Closes #N') or is a merge of the branch ("Merge branch 'NAME'", "Merge pull request #N from OWNER/NAME"). The issue
+numbers come from the session's own commits, so check 'emu task status NAME' before --landed.
+
+The checks run again once emu holds the tasks' locks, and only that answer counts. The tasks then go one at a time,
+refs first: a failure keeps that task (its refs already deleted when only its workspace could not be removed, and
+'emu task forget NAME' finishes it) and the others still go. Nothing is landed or pushed, and no host branch is
+touched.
+`
 	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume [--base BRANCH]] NAME REPO PROMPT
 
 The detached process emu task start leaves running. It is not meant to be run by hand.
@@ -299,6 +334,8 @@ func parseTaskLs(args []string) (Command, error) {
 		switch {
 		case sys.IsHelp(a):
 			return nil, sys.UsageError{Help: true}
+		case a == "--all":
+			o.All = true
 		case a == "--state" || a == "--names" || a == "--wait":
 			if i+1 >= len(rest) {
 				return nil, sys.UsageError{Msg: a + " needs a value"}
@@ -337,11 +374,7 @@ func setTaskLsOption(o *task.ListOptions, opt, v string) error {
 		if err != nil {
 			return sys.UsageError{Msg: "--names: " + err.Error()}
 		}
-		for _, n := range names {
-			if !slices.Contains(o.Names, n) {
-				o.Names = append(o.Names, n)
-			}
-		}
+		o.Names = addNames(o.Names, names)
 	case "--wait":
 		d, err := sys.ParseTimeout(v)
 		if err != nil {
@@ -403,6 +436,63 @@ func parseTaskCancel(args []string) (Command, error) {
 	return taskCancelCommand{Name: name, RepoArg: repoOperand(pos), Surface: workspace.SurfaceTerminal}, nil
 }
 
+// parseTaskForget parses `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget
+// --landed [repo]`, options in any position. --names may be given more than once; the names add up, each kept once.
+// With --names or --landed the one operand is the repo.
+func parseTaskForget(args []string) (Command, error) {
+	o := taskForgetCommand{RepoArg: ".", Surface: workspace.SurfaceTerminal}
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case sys.IsHelp(a):
+			return nil, sys.UsageError{Help: true}
+		case a == "--landed":
+			o.Landed = true
+		case a == "--names":
+			if i+1 >= len(args) {
+				return nil, sys.UsageError{Msg: a + " needs a value"}
+			}
+			i++
+			names, err := task.ParseNames(args[i])
+			if err != nil {
+				return nil, sys.UsageError{Msg: "--names: " + err.Error()}
+			}
+			o.Names = addNames(o.Names, names)
+		case strings.HasPrefix(a, "-"):
+			return nil, sys.UsageError{Msg: "unknown option: " + a}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	switch {
+	case o.Landed && o.Names != nil:
+		return nil, sys.UsageError{Msg: "--landed takes no task names"}
+	case o.Landed || o.Names != nil:
+		if len(pos) > 1 {
+			return nil, sys.UsageError{Msg: "unexpected argument: " + pos[1]}
+		}
+		o.RepoArg = repoOperand(append([]string{""}, pos...))
+		return o, nil
+	}
+	name, err := taskOperands(pos)
+	if err != nil {
+		return nil, err
+	}
+	o.Names, o.RepoArg = []repo.TaskName{name}, repoOperand(pos)
+	return o, nil
+}
+
+// addNames is names with each of more not already in it added, in order.
+func addNames(names, more []repo.TaskName) []repo.TaskName {
+	for _, n := range more {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // parseTaskRunner parses the hidden `emu task runner`.
 func parseTaskRunner(args []string) (Command, error) {
 	o, err := task.ParseRunner(args)
@@ -446,6 +536,8 @@ type taskSendCommand task.SendOptions
 type taskCancelCommand task.CancelOptions
 
 type taskRunnerCommand task.RunnerOptions
+
+type taskForgetCommand task.ForgetOptions
 
 func (o taskStartCommand) Exec(c *config.Config) error {
 	h, err := task.StdHost(c)
@@ -509,4 +601,12 @@ func (o taskRunnerCommand) Exec(c *config.Config) error {
 		return err
 	}
 	return task.Runner(h, task.RunnerOptions(o))
+}
+
+func (o taskForgetCommand) Exec(c *config.Config) error {
+	h, err := task.StdHost(c)
+	if err != nil {
+		return err
+	}
+	return task.Forget(h, task.ForgetOptions(o))
 }

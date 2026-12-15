@@ -1,4 +1,4 @@
-// Package task is `emu task start`, `ls`, `status`, `result`, `send` and `cancel` (docs/design-host-tasks.md sections 4.4,
+// Package task is `emu task start`, `ls`, `status`, `result`, `send`, `cancel` and `forget` (docs/design-host-tasks.md sections 4.4,
 // 4.7, 5.1 to 5.5): a task session started for a host agent that returns at once, runs on without its caller, and imports
 // itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap (D-127), opens the task's
 // workspace (workspace.OpenTask) and leaves the rest to a runner: emu itself, started detached as emu watch is
@@ -65,6 +65,8 @@ type Host struct {
 	Report   func(t workspace.Task) (importer.ReviewDoc, error)
 	Drafts   func(t workspace.Task) (int, error)
 	Handoff  func(t workspace.Task) ([]byte, error)
+	// Backend is what emu task forget removes the workspaces of the tasks of the repo at root with (#98).
+	Backend func(root repo.Path) workspace.TaskBackend
 }
 
 // StdHost is this process's host.
@@ -94,6 +96,7 @@ func StdHost(c *config.Config) (Host, error) {
 		Report:   func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
 		Drafts:   func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
 		Handoff:  func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
+		Backend:  func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
 	}, nil
 }
 

@@ -359,6 +359,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				{"--state", choice("STATE", "queued", "running", "waiting", "ended", "imported", "refused"), "list only the tasks in this state"},
 				{"--names", text("NAMES"), "list only these tasks (names separated by commas or spaces)"},
 				{"--wait", text("DUR"), "first wait up to DUR until one of the listed tasks that was queued or running is neither"},
+				{"--all", valueHint{}, "also list finished tasks over 14 days old whose work the conflict check cannot place"},
 			},
 		},
 		{
@@ -385,6 +386,12 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{
 			name: "cancel", summary: "stop a task's session and keep its workspace", usage: taskCancelUsage,
 			parse: parseTaskCancel, operands: []valueHint{text("NAME"), dir("repo")},
+		},
+		{
+			name: "forget", summary: "retire finished tasks: their workspace, record and, once their work landed, imported refs", usage: taskForgetUsage,
+			parse: parseTaskForget, operands: []valueHint{text("NAME"), dir("repo")},
+			flags: []flagSpec{{"--names", text("NAMES"), "forget these tasks (names separated by commas or spaces)"},
+				{"--landed", valueHint{}, "forget every task whose work landed"}},
 		},
 	}, hidden: []commandSpec{
 		{name: "runner", summary: "the detached process emu task start leaves running", usage: taskRunnerUsage, parse: parseTaskRunner},

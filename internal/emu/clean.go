@@ -199,6 +199,11 @@ func CleanTasks(c *config.Config, root repo.Path, force bool) ([]workspace.TaskC
 	return workspace.CleanTasks(c, parent, taskDrivers{c: c, root: root}, force), nil
 }
 
+// TaskBackend is workspace.TaskBackend over emu's backends for the tasks of the repo at root (emu task forget, #98).
+func TaskBackend(c *config.Config, root repo.Path) workspace.TaskBackend {
+	return taskDrivers{c: c, root: root}
+}
+
 // taskDrivers is workspace.TaskBackend over emu's backends. Each call lists the backends again, under the task
 // workspace's lock that CleanTasks holds.
 type taskDrivers struct {

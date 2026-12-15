@@ -86,7 +86,8 @@ type SessionEvent struct {
 	RemoteRef  string   `json:"remote_ref,omitempty"` // land, mode push: the branch it was pushed as, refs/heads/emu/<task>/<sha12>
 	SendBytes  *int     `json:"send_bytes,omitempty"` // send: byte length of the text, never the text
 	SendSHA256 string   `json:"send_sha256,omitempty"`
-	Base       string   `json:"base,omitempty"` // send: the host branch --base resets the task's workspace to (D-300)
+	Base       string   `json:"base,omitempty"`    // send: the host branch --base resets the task's workspace to (D-300)
+	Dropped    bool     `json:"dropped,omitempty"` // forget: the task's imported refs were deleted too (#98)
 }
 
 // ImportedBranch is one branch of an import as the record keeps it. Branch is the agent's name for it (untrusted).

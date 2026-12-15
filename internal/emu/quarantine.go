@@ -335,6 +335,9 @@ func taskSummary(e workspace.SessionEvent) string {
 	if e.Base != "" {
 		f = append(f, "--base "+sys.SanitizeLine(e.Base))
 	}
+	if e.Dropped {
+		f = append(f, "refs deleted")
+	}
 	return strings.Join(f, " ")
 }
 

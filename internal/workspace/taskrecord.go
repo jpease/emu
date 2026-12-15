@@ -23,6 +23,7 @@ const (
 	ActionStart  = "start"
 	ActionSend   = "send"
 	ActionCancel = "cancel"
+	ActionForget = "forget"
 	ActionLand   = "land"
 	ActionCall   = "call"
 )
@@ -73,6 +74,14 @@ func NoteTaskStart(c *config.Config, a TaskAction, tool, model string, yolo bool
 
 // NoteTaskCancel records that task a.Task was cancelled.
 func NoteTaskCancel(c *config.Config, a TaskAction) { NoteSession(c, a.event(ActionCancel)) }
+
+// NoteTaskForget records that task a.Task was forgotten (emu task forget, #98): its workspace and record removed, and
+// with dropped its imported refs too.
+func NoteTaskForget(c *config.Config, a TaskAction, dropped bool) {
+	e := a.event(ActionForget)
+	e.Dropped = dropped
+	NoteSession(c, e)
+}
 
 // NoteTaskSend records that text was sent to task a.Task: its byte length and SHA-256, never the text (owner
 // decision, #266), so the record holds no prompts and still proves what was sent; and base, the host branch the send

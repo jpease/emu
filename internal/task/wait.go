@@ -48,13 +48,14 @@ func ParseNames(raw string) ([]repo.TaskName, error) {
 // ListWait is the list of the repo's tasks that names selects (nil: every task), in state ("": every state), after
 // waiting up to wait for one of them that was queued or running when the call began to finish (Active); root is the
 // repo and parent its slug. It also returns how many tasks the wait watched: 0 when none of the selected tasks was
-// queued or running, so there was nothing to wait for and it answered at once.
+// queued or running, so there was nothing to wait for and it answered at once. hide leaves the tasks the conflict
+// check cannot place out of the list (Listing; emu task ls without --all or --names, #98).
 //
 // The wait watches every selected task whatever state filters, so a task that finished is named in Finished even
 // when the filter leaves it out of the list. Each look reads the repo's task records again, every WaitPoll; their
 // branches are read once, for the answer. Every name must exist when the call begins; a record removed during the
 // wait counts as finished (finishedOf).
-func (h Host) ListWait(root repo.Path, parent repo.Slug, names []repo.TaskName, state string, wait time.Duration) (WaitDoc, int, error) {
+func (h Host) ListWait(root repo.Path, parent repo.Slug, names []repo.TaskName, state string, wait time.Duration, hide bool) (WaitDoc, int, error) {
 	deadline := time.Now().Add(wait)
 	var watched []repo.TaskName
 	for first := true; ; first = false {
@@ -69,7 +70,7 @@ func (h Host) ListWait(root repo.Path, parent repo.Slug, names []repo.TaskName, 
 		done := finishedOf(ts, watched, now)
 		left := time.Until(deadline)
 		if len(done) > 0 || len(watched) == 0 || left <= 0 {
-			return WaitDoc{ListDoc: h.Listing(root, parent, ts, state, now), Finished: done}, len(watched), nil
+			return WaitDoc{ListDoc: h.Listing(root, parent, ts, state, now, hide), Finished: done}, len(watched), nil
 		}
 		time.Sleep(min(WaitPoll, left))
 	}

@@ -13,14 +13,20 @@ import (
 )
 
 // ListOptions is a parsed emu task ls: the repo, the one state to list ("": every state), the tasks to list (nil:
-// every task), the wait on them (#53, D-260) and the output form.
+// every task), the wait on them (#53, D-260), whether to list the tasks the conflict check cannot place too (All,
+// #98) and the output form.
 type ListOptions struct {
 	RepoArg string
 	State   string
 	Names   []repo.TaskName
 	Wait    sys.Timeout // 0: no wait; else wait up to Wait for a selected task to finish, and exit by the outcome
+	All     bool
 	JSON    bool
 }
+
+// HideAfter is how long after its last recorded state a finished task the conflict check cannot place stays in
+// emu task ls without --all (#98, DECISIONS D-442).
+const HideAfter = 14 * 24 * time.Hour
 
 // The exit statuses of emu task ls --wait that are no failure (D-260): 0 is a selected task finished.
 const (
@@ -82,11 +88,15 @@ type ListEntry struct {
 	Notes     []string `json:"notes"`
 }
 
-// ListDoc is `emu task ls --json`: the repo's tasks by name, and notes on the conflict check that concern every task.
+// ListDoc is `emu task ls --json`: the repo's tasks by name, the names of those left out as unplaced (Hidden, #98),
+// and notes on the conflict check that concern every task.
 type ListDoc struct {
-	Tasks     []ListEntry `json:"tasks"`
-	Untrusted bool        `json:"untrusted"`
-	Notes     []string    `json:"notes"`
+	Tasks []ListEntry `json:"tasks"`
+	// Hidden names the tasks left out because they finished more than HideAfter ago and the conflict check cannot
+	// place their work (unplaced); emu task ls --all lists them. Always empty for task_list and with --names.
+	Hidden    []string `json:"hidden"`
+	Untrusted bool     `json:"untrusted"`
+	Notes     []string `json:"notes"`
 }
 
 // List prints every task of the repo, or those o.Names selects, or those in state o.State. With o.Wait it first
@@ -97,7 +107,7 @@ func List(h Host, o ListOptions) error {
 	if err != nil {
 		return err
 	}
-	d, watched, err := h.ListWait(r.root, r.parent, o.Names, o.State, o.Wait.Duration())
+	d, watched, err := h.ListWait(r.root, r.parent, o.Names, o.State, o.Wait.Duration(), o.Names == nil && !o.All)
 	if err != nil {
 		return err
 	}
@@ -126,9 +136,9 @@ func List(h Host, o ListOptions) error {
 // Listing is the list of tasks ts of the repo at root, keeping only those in state ("": all) as a reader takes them
 // at now; parent is the repo's slug. When a kept task is finished, the conflict check (scanConflicts) takes every
 // finished task of the repo. Only the kept tasks' branches are read, and those of every finished task for the check;
-// each once.
-func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, state string, now time.Time) ListDoc {
-	d := ListDoc{Tasks: []ListEntry{}, Untrusted: true, Notes: []string{}}
+// each once. With hide, a kept task the check cannot place (unplaced) is named in Hidden instead of listed.
+func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, state string, now time.Time, hide bool) ListDoc {
+	d := ListDoc{Tasks: []ListEntry{}, Hidden: []string{}, Untrusted: true, Notes: []string{}}
 	var kept []workspace.Task
 	finished := false
 	for _, t := range ts {
@@ -163,14 +173,35 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 			n, u := len(work), len(unchanged)
 			e.Branches, e.Unchanged, e.Verify = &n, &u, verifyOf(work)
 		}
-		if cs := scan.of(e.Name); cs != nil {
+		cs := scan.of(e.Name)
+		if cs != nil {
 			n := len(cs)
 			e.Conflicts = &n
+		}
+		if hide && unplaced(t, st, cs, now) {
+			d.Hidden = append(d.Hidden, e.Name)
+			continue
 		}
 		e.Notes = append(e.Notes, scan.notes[e.Name]...)
 		d.Tasks = append(d.Tasks, e)
 	}
 	return d
+}
+
+// unplaced reports whether task t, in state st at now with conflicts cs (scanConflicts' of; nil when not known), is
+// one emu task ls leaves out without --all (#98, D-442): finished, its last state recorded more than HideAfter ago,
+// and with work the conflict check cannot place on the checked-out branch: a branch that conflicts with it, or
+// conflicts that could not be worked out. A task whose branches are all landed, unchanged or superseded, or merge
+// cleanly with the checked-out branch, stays listed.
+func unplaced(t workspace.Task, st string, cs []Conflict, now time.Time) bool {
+	last := t.Status.Updated
+	if last.IsZero() {
+		last = t.Created
+	}
+	if Active(st) || now.Sub(last) <= HideAfter {
+		return false
+	}
+	return cs == nil || slices.ContainsFunc(cs, func(c Conflict) bool { return c.A.Host || c.B.Host })
 }
 
 // verifyOf folds the verify results of a task's branches into one (ListEntry.Verify); nil for no branch.
@@ -193,7 +224,7 @@ func verifyOf(bs []importer.BranchStatus) *string {
 }
 
 func (d ListDoc) text() string {
-	if len(d.Tasks) == 0 {
+	if len(d.Tasks) == 0 && len(d.Hidden) == 0 {
 		return "no tasks\n"
 	}
 	var out, details strings.Builder
@@ -208,6 +239,14 @@ func (d ListDoc) text() string {
 		for _, n := range e.Notes {
 			fmt.Fprintf(&out, "note: task %s: %s\n", e.Name, n)
 		}
+	}
+	if n := len(d.Hidden); n > 0 {
+		what := fmt.Sprintf("%d tasks", n)
+		if n == 1 {
+			what = "1 task"
+		}
+		fmt.Fprintf(&out, "hidden: %s (%s) finished over %d days ago with work the conflict check cannot place on the checked-out branch; "+
+			"emu task ls --all lists them, emu task forget retires them\n", what, strings.Join(d.Hidden, ", "), int(HideAfter/(24*time.Hour)))
 	}
 	out.WriteString(notesText(d.Notes))
 	return out.String()

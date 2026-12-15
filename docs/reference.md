@@ -100,7 +100,7 @@ Arguments after `--` go to the tool. For `shell` they are the command to run ins
 as `emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, because a first argument
 starting with `-` cannot be a program; the `try:` line names the right form (D-114).
 
-`emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
+`emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | task forget (NAME | --names NAMES | --landed) [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
 
 `-h`/`--help` on any command prints that command's usage and exits 0 before it does anything, with or without
 Docker. An unexpected argument exits 2 with the same usage.
@@ -458,7 +458,8 @@ emu schedule rm deps
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168, D-190, D-192, D-193, D-231, D-260, D-280 and D-281 in [DECISIONS.md](../DECISIONS.md).
+D-127, D-135 to D-152, D-168, D-190, D-192, D-193, D-231, D-260, D-280, D-281 and D-440 to D-442 in
+[DECISIONS.md](../DECISIONS.md).
 Before a repo's first task, go through [Running tasks for a repo](#running-tasks-for-a-repo).
 
 ```sh
@@ -470,6 +471,7 @@ emu task status fix-login --json ~/src/app
 emu task result fix-login --json ~/src/app
 emu task send fix-login --text "Use postgres" ~/src/app
 emu task cancel fix-login ~/src/app
+emu task forget --landed ~/src/app
 emu review --task fix-login --branch feat ~/src/app
 emu import --task fix-login ~/src/app
 emu land --task fix-login --branch fix-login ~/src/app   # after your confirmation: see Landing a commit
@@ -612,6 +614,36 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     started`) before its runner can take a slot, and its runner is stopped and waited for. It held no slot, so none
     frees, and nothing ran. Cancel prints `task NAME: ended; taken off the queue before its session started: nothing
     ran and no machine slot was held`. A runner that took its slot a moment before is cancelled as a running task.
+- **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
+  [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check (#98, D-441).
+  - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](#removing-workspaces)): its clone
+    and HOME on every backend, then its record, which frees the name. It must not be queued, running or waiting for
+    an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
+    (`try: emu import --task NAME REPO`).
+  - When every branch of its work (not at a seed, not superseded) is `landed` or `pushed`, its imported refs under
+    `refs/agent/<task workspace>/` go too, with the reviewed, published and verify records of them: `forgot task NAME
+    (workspace SLUG): its workspace, record and imported refs (N branches)`. A ref is deleted only while it still names
+    the commit the check read; one already gone counts as deleted, and one that moved keeps all of the task's refs.
+    Otherwise they stay, as `emu rm` leaves them: `...; its imported refs under refs/agent/SLUG/ stay, as N branches
+    of its work are not landed`.
+  - `--landed` trusts the landed check, so a branch the check calls `landed` wrongly loses its refs with the task;
+    see the branch `state` `landed` under [Listing workspaces](#listing-workspaces) for what the closing-reference
+    form takes as a landing, and `emu task status NAME` to see each branch's state first.
+  - The check runs twice: once to choose the tasks, and again once emu holds the repo's tasks lock and each chosen
+    task's workspace lock, which keeps imports and sessions off them. Only the second answer counts: a task whose
+    refs moved to work not landed in between is kept (`--landed`) or keeps its refs (named).
+  - Named tasks (`NAME`, or `--names` as for `emu task ls`, repeatable) go together or not at all: a name the repo
+    lacks, or one task in the way at either check, refuses the command, naming each, and nothing is forgotten.
+  - `--landed` takes every task of the repo with at least one `landed` or `pushed` branch and no other branch of
+    work, and prints `kept task NAME: <reason>` for each other task.
+  - Once checked, the tasks go one at a time, each its refs first, then its workspace and record. A failure stops
+    that task alone; the others still go, and the command exits 1 naming it. Refs that cannot be deleted keep the
+    whole task (`cannot forget task NAME (workspace SLUG): ...; nothing of it was removed`). A workspace the backend
+    cannot remove keeps the workspace and record, its refs of landed work already deleted (`cannot remove task NAME
+    ...; its imported refs were deleted, ...`); `emu task forget NAME` finishes it (`--landed` keeps it, as it has
+    no branch left).
+  - Each forgotten task writes a `forget` line to the session record; `emu log` adds `refs deleted` when its refs
+    went. No tool of the control surface runs it.
 - **send:** `emu task send NAME --text TEXT [--base BRANCH] [repo]` answers a `waiting` task, follows up an
   `imported` one, or continues an `ended` one whose session exited non-zero and was not cancelled, such as one a
   provider's rate limit stopped (design sections 5.4 and 13, D-151, D-280). It delivers TEXT by resuming the tool's
@@ -679,8 +711,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     as `ended` (`detail`: `no answer came within the waiting cap of 1h0m0s; the workspace is kept`) once it has
     waited longer than 1 hour, well under a session's 8 h default deadline. `send` then refuses, and
     `emu import --task NAME REPO` brings the work back. The cap is a constant of emu, not a policy key.
-- **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [repo]` lists every task of the repo, by name, from the records under
-  `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "untrusted": true, "notes": [...]}`.
+- **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` lists every task of the repo, by name, from the records under
+  `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "hidden": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
   `{"name", "repo", "state", "detail", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "conflicts", "notes"}`.
   - `state`, `detail`, `cause`, `retry_at` and the three times are the ones `emu task status` reports (see
@@ -697,9 +729,17 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     The top-level `notes` holds the check's notes that concern every task (a detached HEAD, another task's
     unreadable branches); an entry's `notes` holds those about its own branches.
   - `--state STATE` keeps the tasks in that state (`queued`, `running`, `waiting`, `ended`, `imported` or `refused`).
+    It still leaves out the tasks the conflict check cannot place (below) unless `--all` is given too.
   - `--names NAMES` keeps the tasks named, separated by commas or spaces; it may be given more than once. A name the
     repo lacks refuses the command (exit 1) before it prints anything.
   - `--wait DUR` waits first; see **Waiting on tasks from a shell** below.
+  - Left out (#98, D-442): a finished task whose last state (`updated_at`, else its start) is more than 14 days old
+    and whose work the conflict check cannot place on the checked-out branch: a branch of it conflicts with that
+    branch, or its conflicts are `null`. `hidden` names them, and the text form ends with
+    `hidden: N tasks (NAME, ...) finished over 14 days ago with work the conflict check cannot place on the checked-out branch; ...`.
+    `--all` lists them, and so does `--names` for the tasks it names. A task whose branches all landed, or merge
+    cleanly with the checked-out branch, is never left out, and a task left out still takes part in the conflict check
+    of the others. `task_list` lists every task, with `hidden` empty.
   - `detail` is session text, so the object is marked `"untrusted": true`. Without `--json` each task is one line,
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with a
     cause reads `task NAME: ended (rate limited, retry after 2026-12-14T17:24:00Z), started ...` (`provider error`
@@ -770,10 +810,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`
   and merges it with `git merge-tree` against the checked-out branch (what `emu land` lands into) and against each
   other such branch, with the host's filters and merge drivers off, as `emu land` works a merge out.
-  - Left out: a `landed` branch, which the checked-out branch holds (rebased or squashed copies count, see the
-    branch states); a `pushed` one (in the upstream) whose merge against the checked-out branch shows that branch holds
-    it too; a branch still at the commit its task was seeded from; and a superseded branch (see **Superseded
-    branches**).
+  - Left out: a `landed` branch, which the checked-out branch holds (rebased or squashed copies count, and so does a
+    squash of a version rebased on the host that closes the branch's issue, see the branch states); a `pushed` one
+    (in the upstream) whose merge against the checked-out branch shows that branch holds it too; a branch still at
+    the commit its task was seeded from; and a superseded branch (see **Superseded branches**).
   - The seeds are the commits the task's base branch and its trunk named when its first session
     started (see **Unchanged branches**). Without them a task stacked on another task's branch would report that
     branch's conflicts as its own. A task started before emu recorded its seeds has none, and its unchanged base
@@ -1549,7 +1589,22 @@ emu computes each branch's state on the host from refs and its own records, neve
     as after a cherry-pick or after you commit an `emu land --apply`, or the branch holds its commits as other commits
     with the same patch ids: each of the branch's own commits rebased or cherry-picked there, or one commit there that
     squashes them, though later commits changed the same lines again (#71, D-301; see **Superseded branches** for the
-    patch ids).
+    patch ids). Or one commit there since their merge base carries a closing line for an issue the branch's own
+    commits close by such a line, or is a merge of the branch, and changes every file the branch changes, whatever
+    else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a conflict
+    in (#98, D-440).
+    - A closing line starts a line of the message (the subject, a body line or a trailer), after at most `* ` or `- `
+      as a GitHub squash lists the branch's commits: a GitHub closing keyword (`Closes`, `Fixes`, `Resolves` and their
+      forms), `:` or spaces, then `#N`. A keyword inside a sentence (`This does not close #98`), on a quoted (`> `) or
+      indented line, a bare `#N` and another repository's `OWNER/NAME#N` do not count.
+    - A merge of the branch is a subject that reads exactly `Merge branch 'NAME'`, optionally followed by
+      ` into OTHER`, or `Merge pull request #N from OWNER/NAME`. The name anywhere else does not count, and never when
+      it is the checked-out branch's or its upstream's. A merge commit is compared with its first parent.
+    - Reverted: a later commit's message has `This reverts commit <id>` for it, as `git revert` writes, or its change
+      to those files undoes it exactly. A revert reverted again still counts as reverted.
+    - The issue numbers come from the branch's own commits, which the session wrote: a session that writes another
+      task's issue (or a host commit that closes the same issue and touches the same files) makes the branch read as
+      `landed` though its own change is not there. Check `emu task status NAME` before `emu task forget --landed`.
   - `pushed`: that branch's upstream holds the tip the same way. A branch with no upstream configured is never
     `pushed`.
   - `unimported`: the branch has no imported ref. The work still sits in the workspace (`unimported` above), and
@@ -1646,6 +1701,8 @@ refuses while one of them is running (`try: emu task cancel NAME REPO`) or holds
 the task's own workspace, discards it. When the task's record names another repository than the one now at its path
 (see [Workspace identity](#workspace-identity)), `emu import --task` refuses that work, so the refusal names
 `emu rm --archive '<dir>' <slug>` instead. So does the refusal of the repo's own workspace without `--force`.
+`emu task forget` removes chosen finished tasks under the same rules, and their imported refs too once their work
+landed (see **forget** under [Delegated tasks](#delegated-tasks)).
 
 #### Archiving before removal (`--archive`)
 
@@ -1828,7 +1885,7 @@ Each event adds its own fields:
   through), `blocked` (the blocking paths found), `secret_scan` (`clean`, `findings`, `failed`, `skipped` or
   `not-run`) and `untrusted`. An import refused before its branches were assessed records only the error.
 - `outbox`: `filed` (`file`, `sha256`, `issue` URL, `untrusted`), and `error` when filing stopped.
-- `task`: one task action. It has `action` (`start`, `cancel`, `send`, `land`, `call`), `surface` (`terminal`, or
+- `task`: one task action. It has `action` (`start`, `cancel`, `send`, `land`, `forget`, `call`), `surface` (`terminal`, or
   `control` for the host agent's control surface), `task` (the task's name) and `workspace` (the task workspace's
   slug). Its `slug` is the repo's own. Each action adds fields:
   - `start` adds `tool`, `model` (when the caller picked one from `task_tools`) and `yolo` (true when the task runs the
@@ -1836,6 +1893,7 @@ Each event adds its own fields:
   - `land` adds `branch` (the imported branch, the session's name), `commit`, `mode` (`merge` or `apply`) and
     `confirmed` (how the owner confirmed).
   - `send` adds `send_bytes` and `send_sha256`: the text's length and hash, never the text.
+  - `forget` adds `dropped`: true when the task's imported refs were deleted with it (#98).
   - `call` is one tool call on the control surface (`emu host serve`). It is written for every call, refused ones and
     unknown tools too. It has `call` (the tool); `task` and `workspace` when the call named a task the repo has (`task`
     alone when the repo has none of that name, neither when the name was invalid); `branch` and `commit` (the branch a
@@ -1843,7 +1901,8 @@ Each event adds its own fields:
     the verb's own line as well (`start via control`).
 
   `emu task start` and `emu task cancel` write their own lines. A cancel of a task that is not queued, running or
-  waiting is not an action. The land and send verbs write theirs through the same record API.
+  waiting is not an action. The land and send verbs write theirs through the same record API, and `emu task forget`
+  one `forget` line per task it forgot, with `dropped` (`refs deleted` in `emu log`) when its imported refs went too.
 
 Sessions and imports in a task workspace carry the task's name in `emu log`.
 
