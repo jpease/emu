@@ -187,7 +187,7 @@ func resolvedTempDir(t *testing.T) string {
 
 // emu denied --allow --repo adds the host to the repo's table, creating the table at the end of the file and keeping
 // the rest as written; the global lists stay as they were, a second add is refused, and a registry host D-117 keeps
-// off every list is refused without touching the file.
+// off every list or an image registry host (D-430) is refused without touching the file.
 func TestDeniedAllowRepo(t *testing.T) {
 	c := allowConfig(t)
 	root := resolvedTempDir(t)
@@ -218,6 +218,10 @@ func TestDeniedAllowRepo(t *testing.T) {
 	reg := deniedAllowCommand{host: "pypi.org", net: proxy.NetDev, root: root}
 	if err := reg.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
 		t.Errorf("registry host: %v", err)
+	}
+	img := deniedAllowCommand{host: "registry-1.docker.io", net: proxy.NetDev, root: root}
+	if err := img.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err == nil || !strings.Contains(err.Error(), "read-only image route") {
+		t.Errorf("image registry host: %v", err)
 	}
 	if b2, _ := os.ReadFile(path); string(b2) != want {
 		t.Error("a refused add must not change policy.toml")

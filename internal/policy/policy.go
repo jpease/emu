@@ -439,9 +439,10 @@ func resolveSettings(s policySettings, inRepo bool) (settings, error) {
 }
 
 // resolveRepoHosts checks a [repo] table's allow_llm or allow_dev entries (D-182) as the global keys are checked, and
-// refuses a registry host that D-117 keeps off every session's list: a session that reached it directly could publish
-// there. A held key's provider API host is not refused here: the per-session rules come after the held-key refusals,
-// so such a session still reaches it only through its forwarder.
+// refuses a registry host that D-117 keeps off every session's list or an image registry host the image route serves
+// (D-430): a session that reached it directly could publish or push there. A held key's provider API host is not
+// refused here: the per-session rules come after the held-key refusals, so such a session still reaches it only
+// through its forwarder.
 func resolveRepoHosts(key string, entries []string, check func(key string, err error)) []proxy.Host {
 	var out []proxy.Host
 	for _, e := range entries {
