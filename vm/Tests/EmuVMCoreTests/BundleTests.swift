@@ -84,6 +84,12 @@ final class BundleTests: XCTestCase {
         return p
     }
 
+    // Linux disks are cached with full synchronization (#135); macOS disks keep the framework's default (D-500).
+    func testDiskAttachmentModeByPlatform() {
+        XCTAssertEqual(Platform.linux.diskAttachmentMode, .cachedFullSync)
+        XCTAssertEqual(Platform.macOS.diskAttachmentMode, .frameworkDefault)
+    }
+
     func testCreateLinuxBundle() throws {
         let image = try raw(1 << 20)
         fm.createFile(atPath: path("seed.iso"), contents: Data("cidata".utf8))

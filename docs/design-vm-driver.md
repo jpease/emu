@@ -939,7 +939,9 @@ sections 2 to 5.
        guest powers off by itself (the image build's first boot does once cloud-init is done). A requested, forced or
        deadline stop, or an error, keeps it for the next boot; `clone` never copies it (D-384).
      - `clone` writes a generic machine identifier for a Linux golden and a Mac one for a macOS golden.
-     - `run` configures the generic platform: EFI boot with the bundle's variable store, the raw disk on virtio-blk,
+     - `run` configures the generic platform: EFI boot with the bundle's variable store, the raw disk (and the seed,
+       read-only) on virtio-blk with the framework's `.cached` caching mode and `.full` synchronization (D-500; a
+       macOS disk keeps the default),
        NAT with the bundle's MAC, entropy, a traditional memory balloon, and the virtio console when asked. There are
        no shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and `--console`,
        `--console-max` and `--balloon` for a macOS one (status 2).

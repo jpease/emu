@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-500
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -6971,6 +6971,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   for macOS.
 - **Rejected:** inferring the platform from the bundle's files (the spike); a platform flag on `run` (the caller
   could disagree with the bundle).
+- **Amended (#135):** the platform also picks how disk images are attached: a Linux bundle's disk and seed are
+  attached with `cachingMode: .cached` and `synchronizationMode: .full`, a macOS bundle's disk as before (D-500).
 
 ### The balloon target is read from a file on SIGUSR2 (#107) {#D-381}
 
@@ -7646,3 +7648,30 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Making the session teardown disconnect every container on its MCP network before removing it: only a test ever
     attaches one, and the teardown would then pull a network from under a container emu does not own.
   - A sweep of the tests' instance at the end of `TestMain`: it would hide a leak the test should report.
+
+### Linux guest disks use the framework's cached mode with full synchronization (#135) {#D-500}
+
+- **Decision:** `emu-vm` attaches a Linux bundle's `Disk.img` and `Seed.iso` with
+  `VZDiskImageStorageDeviceAttachment(url:readOnly:cachingMode: .cached, synchronizationMode: .full)`. A macOS
+  bundle's disk keeps `VZDiskImageStorageDeviceAttachment(url:readOnly:)`, the framework's default. The mode is
+  chosen from the bundle's platform (D-380) in code; neither the start line nor the bundle records it.
+- **Observed (#135, while testing #110):** with the host swapping heavily (load average 65-185, 3.5 of 4 GB swap in
+  use), the proxy VM's Debian guest logged `EXT4-fs error … iget: checksum invalid`, remounted its root read-only,
+  then oopsed (`pc : 0x0`), with zeroed module code, and panicked. A second run, eight busy loops in the guest while
+  the host swapped, ended in `corrupted stack end detected inside scheduler`. #110's health check now reboots a
+  proxy VM whose Squid stops answering, with `kernel.panic_on_oops=1`; session VMs have no such detection.
+- **Reason:** Apple's `VZDiskImageCachingMode` documentation
+  (https://developer.apple.com/documentation/virtualization/vzdiskimagecachingmode) defines `.automatic` (the
+  framework chooses, the default when no mode is given), `.uncached` (the host's cache is bypassed) and `.cached`
+  (the host caches the image's data). Other Virtualization.framework front ends moved Linux guests to `.cached`
+  after zeroed pages under host memory pressure; these reports are not verified here, and `.cached` is the cheapest
+  candidate to ship before the spike. `synchronizationMode: .full` keeps the guest's flushes as real flushes to
+  the host's storage (`VZDiskImageSynchronizationMode`), so a guest fsync still means what ext4's journal expects;
+  `.fsync` or `.none` would trade that for speed on a disk whose integrity is the problem.
+- **Unknown:** whether `.cached` alone stops the corruption, and whether the guest's 4 KiB pages matter: reports
+  show 16 KiB-page guests avoiding the crash, but a 16K kernel breaks some software built for 4K pages.
+- **Consequence:** a capped A/B spike (#135) will reproduce the corruption under host memory pressure and count
+  crashes for 4K + default, 4K + `.cached` and 16K + `.cached`; a 16K kernel is taken only if `.cached` alone does
+  not stop it. macOS guests stay on the default until a measurement says otherwise.
+- **Rejected:** `.cached` for macOS guests too (no failure observed there, and it would change a measured
+  configuration unmeasured); recording the mode in the start line or the bundle (it follows from the platform).
