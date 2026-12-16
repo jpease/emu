@@ -896,7 +896,7 @@ func TestDoctorFloorRefusesBeforeTheProxy(t *testing.T) {
 	boots := 0
 	r.d.ensureProxy = func(context.Context, *config.Config) error { boots++; return nil }
 	r.vmFree = sys.GiB
-	err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
+	err := r.d.doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
 	if err == nil || !strings.Contains(err.Error(), "vm_dir's volume") {
 		t.Errorf("doctor below the floor: %v", err)
 	}
