@@ -7941,6 +7941,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - ssh's dynamic `-R` (SOCKS), which Squid cannot use as a parent;
   - keeping `up`'s kill of guest states only on a not-up to up change. It kept the proxy VM's connections alive across
     a session start. Those connections are now the host's own, which `pfctl -k` of guest addresses does not touch.
+- **Amended (#139):** a failed lookup, or a lookup whose every public address fails to connect, is tried again each
+  second for up to 20 s before the 502. The refusal in `serve.log` gives the last error and the number of tries, and
+  a later try that connects logs the error before it. In one root run of the Linux VM suite, two tests a minute apart
+  each got 502 for all five CONNECTs to github.com their guest's self-check made a second apart, while the host
+  reached it right after; the forward kept no reason. Squid hands a parent's 502 to its client and tries no other path
+  (one parent, `never_direct`), so one failed lookup or dial on the host, which can fail for seconds while its network
+  changes, was the client's answer. Stopping a boot also ends the lookups and dials it waits on.
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -62,17 +63,33 @@ const (
 	egressPort      = "443"            // the one port it dials: Squid's SSL_ports
 	egressHeaderMax = 16 << 10         // bytes of one CONNECT request, its headers included
 	egressHeaderAge = 10 * time.Second // to read that request
-	egressDialWait  = 20 * time.Second // to look the name up and connect
+	egressDialWait  = 20 * time.Second // to look the name up and connect, every try included
+	egressRetryGap  = time.Second      // from a try that failed to the next
 )
+
+// errNoPublic is why a name gets 403: none of its addresses is one the forward dials.
+var errNoPublic = errors.New("no public IPv4 address")
 
 // egressServer is the supervisor's egress forward for one proxy VM.
 type egressServer struct {
 	ln     net.Listener
 	lookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	dial   func(ctx context.Context, network, address string) (net.Conn, error)
+	wait   time.Duration      // egressDialWait
+	gap    time.Duration      // egressRetryGap
+	ctx    context.Context    // every lookup's and dial's, ended by close
+	stop   context.CancelFunc // ends ctx
 	wg     sync.WaitGroup
 	mu     sync.Mutex
 	open   map[net.Conn]struct{} // nil once closed
+}
+
+// newEgress is a forward, not yet serving, that looks names up with lookup and connects with dial.
+func newEgress(lookup func(context.Context, string, string) ([]netip.Addr, error),
+	dial func(context.Context, string, string) (net.Conn, error)) *egressServer {
+	ctx, stop := context.WithCancel(context.Background())
+	return &egressServer{lookup: lookup, dial: dial, wait: egressDialWait, gap: egressRetryGap, ctx: ctx, stop: stop,
+		open: map[net.Conn]struct{}{}}
 }
 
 // startEgress serves the forward on the Unix socket sock, made mode 600, with the host's resolver and network.
@@ -86,16 +103,18 @@ func startEgress(sock string) (*egressServer, error) {
 		_ = ln.Close()
 		return nil, err
 	}
-	s := &egressServer{ln: ln, lookup: net.DefaultResolver.LookupNetIP, dial: (&net.Dialer{}).DialContext,
-		open: map[net.Conn]struct{}{}}
+	s := newEgress(net.DefaultResolver.LookupNetIP, (&net.Dialer{}).DialContext)
+	s.ln = ln
 	s.wg.Add(1)
 	go s.serve()
 	return s, nil
 }
 
-// close stops the forward and ends every connection it carries: a stopped proxy VM keeps none open.
+// close stops the forward and ends every connection it carries, and every lookup and dial it waits on: a stopped
+// proxy VM keeps none open.
 func (s *egressServer) close() {
 	_ = s.ln.Close()
+	s.stop()
 	s.mu.Lock()
 	for c := range s.open {
 		_ = c.Close()
@@ -161,11 +180,19 @@ func (s *egressServer) serveConn(c net.Conn) {
 	}
 	host, status := egressTarget(req)
 	var up net.Conn
+	var why error
 	if status == 0 {
-		up, status = s.connect(host)
+		up, status, why = s.connect(host)
 	}
 	if status != 0 {
-		sys.Info("the proxy VM's egress forward refused CONNECT %s: %d %s", sys.SanitizeLine(req.Host), status, http.StatusText(status))
+		if s.ctx.Err() != nil {
+			return // closed: the boot ended, and Squid with it
+		}
+		reason := ""
+		if why != nil {
+			reason = ": " + sys.SanitizeLine(why.Error())
+		}
+		sys.Info("the proxy VM's egress forward refused CONNECT %s: %d %s%s", sys.SanitizeLine(req.Host), status, http.StatusText(status), reason)
 		_, _ = io.WriteString(c, "HTTP/1.1 "+strconv.Itoa(status)+" "+http.StatusText(status)+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return
 	}
@@ -205,25 +232,50 @@ func egressTarget(req *http.Request) (string, int) {
 }
 
 // connect looks host up and connects to port egressPort of its first public IPv4 address that answers, within
-// egressDialWait: 403 when it has none, 502 when none answers.
-func (s *egressServer) connect(host string) (net.Conn, int) {
-	ctx, cancel := context.WithTimeout(context.Background(), egressDialWait)
+// s.wait: 403 when it has none, 502 when none answers, each with the reason. A try whose lookup fails, or whose every
+// dial fails, is made again s.gap later while s.wait lasts: the host's resolver and network fail for seconds while
+// the host's network changes (#139), and Squid hands its client a 502 as the answer.
+func (s *egressServer) connect(host string) (net.Conn, int, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, s.wait)
 	defer cancel()
+	var failed error
+	for n := 1; ; n++ {
+		up, status, err := s.try(ctx, host)
+		if status != http.StatusBadGateway {
+			if up != nil && failed != nil {
+				sys.Info("the proxy VM's egress forward reached %s at try %d, after: %s", host, n, sys.SanitizeLine(failed.Error()))
+			}
+			return up, status, err
+		}
+		failed = err
+		gap := time.NewTimer(s.gap)
+		select {
+		case <-ctx.Done():
+			gap.Stop()
+			return nil, status, fmt.Errorf("%w (tries: %d in %s)", err, n, s.wait)
+		case <-gap.C:
+		}
+	}
+}
+
+// try is one lookup of host and a dial of each of its public IPv4 addresses in turn, until one answers.
+func (s *egressServer) try(ctx context.Context, host string) (net.Conn, int, error) {
 	addrs, err := s.lookup(ctx, "ip4", host)
 	if err != nil {
-		return nil, http.StatusBadGateway
+		return nil, http.StatusBadGateway, err
 	}
-	status := http.StatusForbidden
+	status, err := http.StatusForbidden, errNoPublic
 	for _, a := range addrs {
 		if !egressPublic(a) {
 			continue
 		}
-		status = http.StatusBadGateway
-		if up, err := s.dial(ctx, "tcp4", net.JoinHostPort(a.Unmap().String(), egressPort)); err == nil {
-			return up, 0
+		up, derr := s.dial(ctx, "tcp4", net.JoinHostPort(a.Unmap().String(), egressPort))
+		if derr == nil {
+			return up, 0, nil
 		}
+		status, err = http.StatusBadGateway, derr
 	}
-	return nil, status
+	return nil, status, err
 }
 
 // closeWrite ends c's sending side, so the other end reads EOF while c can still read.

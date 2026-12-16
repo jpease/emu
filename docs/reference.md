@@ -4468,8 +4468,9 @@ for it (`emu vm golden linux`).
   replaced at each boot, lets nothing out either. What Squid's rules allow goes to Squid's one parent, a forward the
   relay's ssh carries to emu's supervisor on the host, which connects as you, with the host's network: only to port 443
   of a host name, at its public IPv4 addresses (no private, shared, loopback, link-local, documentation or
-  benchmarking range). Only the Squid container reaches that forward. Its names are resolved by emu on the host, with
-  the host's resolver, over the same ssh.
+  benchmarking range). A name it cannot look up, or none of whose addresses answers, is tried again each second for
+  up to 20 s before Squid gets 502, and `serve.log` says why. Only the Squid container reaches that forward. Its
+  names are resolved by emu on the host, with the host's resolver, over the same ssh.
 - **When it runs.** The first VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
   serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
   to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops, or its Squid
