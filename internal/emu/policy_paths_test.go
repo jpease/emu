@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -474,7 +473,7 @@ func TestDockerSessionRefused(t *testing.T) {
 		}
 		d := docker.Driver{Config: c}
 		_, err = resolveRun(context.Background(), c, o, root, d)
-		want := policy.DockerRefusal("docker", d.Kind(), runtime.GOOS)
+		want := policy.DockerRefusal("docker", d.Kind())
 		switch {
 		case tc.refused && (err == nil || err.Error() != want.Error()):
 			t.Errorf("%q: %v, want %v", tc.table, err, want)

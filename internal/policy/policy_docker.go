@@ -12,8 +12,8 @@ import (
 )
 
 // dockerRefused is the note `emu policy show` puts beside a docker or verify_docker that is on, on every route but the
-// Linux VM route: its sessions and verify runs are refused (DECISIONS D-360, D-470).
-const dockerRefused = " (refused until emu has its engine VM)"
+// Linux VM route: its sessions and verify runs are refused (DECISIONS D-360, D-470, D-512).
+const dockerRefused = " (refused: only the Linux VM route has an engine)"
 
 // resolveDocker checks the repo-only docker, verify_docker and docker_mem keys (DECISIONS D-360,
 // docs/design-docker-tests.md section 7): in-session Docker for the repo's sessions and tasks and for its verify runs,
@@ -51,23 +51,20 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 }
 
 // DockerRefusal is why a session (key docker) or a verify run (key verify_docker) of a repo whose policy turns the
-// key on cannot have its Docker engine, on a backend of kind on a host running goos (a runtime.GOOS value), or nil on
-// the Linux VM route, whose session VMs start their own engine (DECISIONS D-470). Every other route refuses (D-012,
-// D-360): an engine inside Docker Desktop's VM would share that kernel with every other container. A Linux host has no
-// engine VM (it is a macOS design, so an engine there runs on the host's own kernel) and no reaper emu installs to stop
-// an engine at its deadline. The macOS VM route has no Docker engine at all. The refusal names the precondition; no
-// command gets past it, only taking the key out of the policy does.
-func DockerRefusal(key string, kind workspace.Kind, goos string) error {
+// key on cannot have its Docker engine, on a backend of kind, or nil on the Linux VM route, whose session VMs start
+// their own engine (DECISIONS D-470). The container route, a Linux host's alone since D-512, refuses (D-012, D-360):
+// it has no engine VM (a macOS design, so an engine there runs on the host's own kernel) and no reaper emu installs to
+// stop an engine at its deadline. The macOS VM route has no Docker engine at all. The refusal names the
+// precondition; no command gets past it, only taking the key out of the policy does.
+func DockerRefusal(key string, kind workspace.Kind) error {
 	what := "policy key " + key + " (repo-only) asks for in-session Docker"
-	switch {
-	case kind == workspace.KindLinuxVM:
+	switch kind {
+	case workspace.KindLinuxVM:
 		return nil
-	case kind == workspace.KindMacOS:
-		what += `, which the macOS VM route has no engine for: it is for the container route (route = "container"), and needs emu's engine VM there`
-	case goos != "darwin":
-		what += ", which needs an isolated engine emu does not have on " + goos + ": the engine VM is a macOS design, so an engine here would share the host's own kernel, and emu installs no reaper here to stop it at its deadline"
+	case workspace.KindMacOS:
+		what += `, which the macOS VM route has no engine for: it is for the Linux route (route = "container"), whose Linux VMs start their own`
 	default:
-		what += ", which needs emu's engine VM, not built yet: until then a session's Docker engine would share Docker Desktop's kernel with every other container"
+		what += ", which needs an isolated engine emu does not have on a Linux host: the engine VM is a macOS design, so an engine here would share the host's own kernel, and emu installs no reaper here to stop it at its deadline"
 	}
 	return sys.RefuseNoTry(what + "; remove " + key + " from the repo's table in policy.toml to go on without Docker")
 }

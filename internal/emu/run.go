@@ -629,7 +629,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 		return resolvedRun{}, err
 	}
 	if o.Docker {
-		if err := policy.DockerRefusal("docker", d.Kind(), runtime.GOOS); err != nil {
+		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
 			return resolvedRun{}, err
 		}
 	}

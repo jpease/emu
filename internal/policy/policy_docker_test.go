@@ -85,28 +85,26 @@ func TestPolicyDockerRejects(t *testing.T) {
 }
 
 // Off the Linux VM route, every session and verify run that asks for Docker is refused, and the refusal names the
-// precondition: on a macOS host's container route, on a Linux host (no engine VM, so the host's own kernel, and no
-// reaper), and on the macOS VM route, which has no engine at all. No command gets past it, so it has no try line. The
-// Linux VM route, whose session VMs start their own engine (D-470), refuses neither key.
+// precondition: on a Linux host's container route (no engine VM, so the host's own kernel, and no reaper), and on the
+// macOS VM route, which has no engine at all. No command gets past it, so it has no try line. The Linux VM route,
+// whose session VMs start their own engine (D-470), refuses neither key.
 func TestDockerRefusal(t *testing.T) {
 	for _, key := range []string{"docker", "verify_docker"} {
-		if err := DockerRefusal(key, workspace.KindLinuxVM, "darwin"); err != nil {
+		if err := DockerRefusal(key, workspace.KindLinuxVM); err != nil {
 			t.Errorf("the Linux VM route refuses %s: %v", key, err)
 		}
 	}
 	for _, tc := range []struct {
 		name, key string
 		kind      workspace.Kind
-		goos      string
 		want      []string
 	}{
-		{"macOS container route", "docker", workspace.KindContainer, "darwin", []string{"needs emu's engine VM, not built yet", "Docker Desktop's kernel"}},
-		{"Linux host", "docker", workspace.KindContainer, "linux", []string{"isolated engine emu does not have on linux", "host's own kernel", "no reaper"}},
-		{"Linux host, verify run", "verify_docker", workspace.KindContainer, "linux", []string{"on linux", "host's own kernel"}},
-		{"macOS VM route", "docker", workspace.KindMacOS, "darwin", []string{"macOS VM route has no engine", `route = "container"`, "engine VM"}},
-		{"macOS VM route, verify run", "verify_docker", workspace.KindMacOS, "darwin", []string{"macOS VM route has no engine"}},
+		{"Linux host", "docker", workspace.KindContainer, []string{"isolated engine emu does not have on a Linux host", "host's own kernel", "no reaper"}},
+		{"Linux host, verify run", "verify_docker", workspace.KindContainer, []string{"on a Linux host", "host's own kernel"}},
+		{"macOS VM route", "docker", workspace.KindMacOS, []string{"macOS VM route has no engine", `route = "container"`, "Linux VMs start their own"}},
+		{"macOS VM route, verify run", "verify_docker", workspace.KindMacOS, []string{"macOS VM route has no engine"}},
 	} {
-		err := DockerRefusal(tc.key, tc.kind, tc.goos)
+		err := DockerRefusal(tc.key, tc.kind)
 		var r sys.Refusal
 		if !errors.As(err, &r) || r.Try != "" {
 			t.Errorf("%s: %#v is not a refusal without a try line", tc.name, err)
