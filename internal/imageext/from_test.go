@@ -25,7 +25,9 @@ FROM go
 COPY --from=uv /uv /uv
 COPY --from=0 /x /x
 COPY --from=${GO_IMAGE} /y /y
-FROM scratch`, want: []FromImage{{"golang:1@sha256:aa", "GO_IMAGE"}, {"ghcr.io/astral-sh/uv:0@sha256:bb", "UV_IMAGE"}}},
+COPY --from=golang:1@sha256:aa /z /z
+FROM scratch`, want: []FromImage{{"golang:1@sha256:aa", "GO_IMAGE"}, {"ghcr.io/astral-sh/uv:0@sha256:bb", "UV_IMAGE"},
+			{"golang:1@sha256:aa", ""}}},
 		{name: "extension on the base", text: `ARG BASE
 ARG TOOL
 FROM ${TOOL} AS tool
