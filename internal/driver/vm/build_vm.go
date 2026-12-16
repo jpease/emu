@@ -84,7 +84,7 @@ type BuildSpec struct {
 type BuildVM struct {
 	s      *session
 	store  registry.Store
-	loaded []string // the IDs of the images loaded into its Docker
+	loaded []string // the images its Docker holds under a tag (loadedKey): loaded, or built there
 	online bool
 }
 
@@ -219,17 +219,18 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 	}
 	var load []registry.Tagged
 	for _, t := range spec.Loads {
-		if !slices.Contains(b.loaded, t.Image.ID()) {
+		if k := loadedKey(t.Image.ID(), t.Tag); !slices.Contains(b.loaded, k) {
 			sys.Info("loading %s into the build VM's Docker", t.Tag)
 			load = append(load, t)
+			b.loaded = append(b.loaded, k)
 		}
 	}
 	if len(load) > 0 {
 		if err := streamArchive(ctx, s.g, s.p.admin, b.store, load); err != nil {
+			b.loaded = slices.DeleteFunc(b.loaded, func(k string) bool {
+				return slices.ContainsFunc(load, func(t registry.Tagged) bool { return k == loadedKey(t.Image.ID(), t.Tag) })
+			})
 			return registry.Image{}, err
-		}
-		for _, t := range load {
-			b.loaded = append(b.loaded, t.Image.ID())
 		}
 	}
 	pr, pw := io.Pipe()
@@ -241,10 +242,14 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 	}
 	im, err := b.save(ctx, spec.Tag)
 	if err == nil {
-		b.loaded = append(b.loaded, im.ID()) // its Docker holds it under its tag: an extension's base needs no load
+		b.loaded = append(b.loaded, loadedKey(im.ID(), spec.Tag)) // an extension's base built here needs no load
 	}
 	return im, err
 }
+
+// loadedKey names an image the build VM's Docker holds under a tag: a build takes an image by its tag, so one loaded
+// under another tag is not there for it.
+func loadedKey(id, tag string) string { return id + " " + tag }
 
 // save streams `docker save` of tag from the guest into the host's image cache.
 func (b *BuildVM) save(ctx context.Context, tag string) (registry.Image, error) {
