@@ -280,8 +280,28 @@ func (ib *imageBuilds) planHelper(ctx context.Context, h *dockerdriver.HelperIma
 		spec: BuildSpec{Tag: ref, Dockerfile: dockerfile, Args: slices.Concat([]string{"--label", "emu=1"}, instance.Labels()),
 			Offline: true, Context: func(w io.Writer) error { _, err := w.Write(src.Bytes()); return err }},
 		froms: froms,
-		done:  func(im registry.Image) error { return ib.tag(ref, im) },
+		done: func(im registry.Image) error {
+			if err := checkHelper(ref, im); err != nil {
+				return err
+			}
+			return ib.tag(ref, im)
+		},
 	})
+	return nil
+}
+
+// checkHelper refuses a helper image the build VM made unless it is what its build asked for: an entrypoint (the
+// helper's binary) and the labels emu=1 and this instance's name, which emu's prunes and the reaper go by.
+func checkHelper(ref string, im registry.Image) error {
+	switch {
+	case len(im.Entrypoint) == 0:
+		return sys.Errorf("the build VM's %s has no ENTRYPOINT; not tagged", ref)
+	case im.Labels["emu"] != "1":
+		return sys.Errorf("the build VM's %s is not labelled emu=1; not tagged", ref)
+	case im.Labels[instance.NameLabel] != instance.Name():
+		return sys.Errorf("the build VM's %s is labelled %s=%q, not this instance's %q; not tagged", ref, instance.NameLabel,
+			im.Labels[instance.NameLabel], instance.Name())
+	}
 	return nil
 }
 

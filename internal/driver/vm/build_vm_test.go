@@ -19,6 +19,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
@@ -98,8 +99,12 @@ type fakeBuilder struct {
 func (f fakeBuilder) Build(_ context.Context, spec BuildSpec) (registry.Image, error) {
 	*f.events = append(*f.events, fmt.Sprintf("build %s offline=%v", spec.Tag, spec.Offline))
 	sum := sha256.Sum256([]byte(spec.Tag))
+	labels := map[string]string{dockerdriver.LabelAssets: f.assets, "emu": "1"}
+	if n := instance.Name(); n != "" {
+		labels[instance.NameLabel] = n
+	}
 	return registry.Image{Ref: registry.Ref{Digest: "sha256:" + hex.EncodeToString(sum[:])},
-		Labels: map[string]string{dockerdriver.LabelAssets: f.assets}}, nil
+		Entrypoint: []string{"/" + spec.Tag}, Labels: labels}, nil
 }
 
 func (f fakeBuilder) Online(_ context.Context, hosts []proxy.Host) error {
@@ -190,6 +195,28 @@ func TestTakeFroms(t *testing.T) {
 	want := []string{"--build-arg", "GO_IMAGE=" + tag, "--build-context", "quay.io/org/tool@" + d + "=docker-image://" + tag}
 	if err != nil || !slices.Equal(spec.Args, want) || len(spec.Loads) != 2 || len(pulled) != 2 {
 		t.Errorf("pinned FROMs: %v; args %q, %d loads, pulled %v", err, spec.Args, len(spec.Loads), pulled)
+	}
+}
+
+// A helper image the build VM made is tagged only with its entrypoint and the labels emu=1 and the instance's name.
+func TestCheckHelper(t *testing.T) {
+	good := registry.Image{Entrypoint: []string{"/emu-keyproxy"}, Labels: map[string]string{"emu": "1"}}
+	if n := instance.Name(); n != "" {
+		good.Labels[instance.NameLabel] = n
+	}
+	if err := checkHelper("emu-keyproxy:x", good); err != nil {
+		t.Errorf("a helper as built: %v", err)
+	}
+	noEntry := good
+	noEntry.Entrypoint = nil
+	unlabelled := good
+	unlabelled.Labels = map[string]string{}
+	other := good
+	other.Labels = map[string]string{"emu": "1", instance.NameLabel: "elsewhere"}
+	for name, im := range map[string]registry.Image{"ENTRYPOINT": noEntry, "emu=1": unlabelled, "elsewhere": other} {
+		if err := checkHelper("emu-keyproxy:x", im); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
