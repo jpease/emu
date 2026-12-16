@@ -992,3 +992,4 @@ verify is built on that route (D-470 to D-476). Against this design:
 | Verify (5.2, decision 8, D-130 amendment) | The verify run's VM runs the agent's engine; not run when it does not start; the key has the engine's sources; the result names the pulled images, read from the engine, since the route cannot tell VMs apart (D-473). |
 | Threat model T2 (4.4) | The agent's code reaches user namespaces with full capabilities inside them, but only in its own VM and never as root of the guest; the guest's filter, the host's vm-pf, the tunnel, Squid's lists and emu-vm's limits all still apply (D-470). |
 | The Linux host and the macOS VM route (7.1, decision 2) | Unchanged: refused. So is the container route on macOS. |
+| The public-tracker rule (decision 10, D-100 amendment) | Not widened to Docker sessions (owner, #69): the amendment answered a sidecar on the shared kernel, and a Docker session's kernel is its own VM's (D-476). |

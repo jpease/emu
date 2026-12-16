@@ -2807,6 +2807,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Refuse always: blocks deliberate manual runs.
   - A `--allow-public-tracker` flag: a flag is what an agent driving emu would pass.
   - Reusing `unattended_overrides`: it covers only runs without a terminal, and `--yolo` at a terminal is also refused.
+- **Amended (#69, owner):** the rule is not widened to sessions of a repo with `docker = true`. The Docker design
+  (docs/design-docker-tests.md, section 8, decision 10) planned to treat such a session like one outside `--net llm`,
+  because its sidecar would have given a public tracker's text a wider surface of the shared kernel to aim at. Docker
+  was built on a VM per session instead: the kernel a Docker session reaches is its own VM's, which holds no key and
+  no other session (D-476), and its nested containers leave only through the session's proxy (D-472). On `llm` the
+  rule stays silent with or without the key.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 
@@ -3698,6 +3704,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#40):** a caller may now queue a start on a full cap with `emu task start --wait` (`task_start` with `wait`
   `"true"`): the start still returns at once, with the task `queued`, and its detached runner takes a slot when one
   frees. Without `--wait` a full cap still refuses. A send is never queued (D-192).
+- **Amended (#111):** a task of a repo with `docker = true` gets the engine on `llm` too (D-470), with no image source
+  there: the image route is the engine's mirror on `dev` only, so a pull on `llm` fails unless the repo's `allow_llm`
+  names the registry's hosts (D-471). A repo whose tasks pull images sets `task_net = "dev"`.
 
 ### D-045 stands: no `emu push`, and pushing stays the owner's (#259) {#D-128}
 
@@ -4179,6 +4188,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the scratch under `/tmp` (a 1 GiB tmpfs) or in HOME (exported with the agent's files on the macOS route).
 - **Amended (#41):** the run is no longer bounded by the session alone. emu-verify stops the command at the import
   run's limit (30 minutes, or the repo's `verify_timeout`), staged beside it as `verify-timeout`, and exits 124 (D-191).
+- **Amended (#111):** the rejection of a container at the agent's demand stands for the host. With a repo's
+  `docker = true` on the Linux VM route, the agent starts containers itself on the rootless engine in its own VM
+  (D-470). They stay inside that VM, whose memory (`mem` plus `docker_mem`, D-474), deadline and egress are set from
+  the host (D-476).
 
 ### The task control surface is `emu host serve` behind one owner-only socket, with the thin MCP front `emu-taskctl` (#259, #261, #268) {#D-146}
 
@@ -4726,6 +4739,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#27):** a named instance (`EMU_INSTANCE`, D-187) has its own proxy, and its objects carry
   `emu.instance.name`. Every listing, `CountLive` included, now keeps to the instance's own objects; within the default
   instance the hash rule above still applies, and `CountLive` still counts every default-instance session.
+- **Amended (#111):** a Docker session adds nothing for the reap to find. The agent's engine, its containers, images
+  and volumes are in the session's own Linux VM and go with its clone (D-470, D-475); the socket volume and the volume
+  sweep of the Docker design (docs/design-docker-tests.md, section 8, decision 10) were not built. "Volumes are not
+  reaped" stands.
 
 ### Tracing is off by default, writes each span as it ends, and takes no free-form text (#294, #295) {#D-160}
 
@@ -4933,6 +4950,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   images (they change independently: a keyproxy edit must not invalidate the session image's pin).
 - **Amended (#112, D-512):** on macOS `emu build` pulls a pinned helper into emu's image cache and tags it there, and
   builds an unpinned one in a build VM; `emu up` starts the proxy VM, which loads them from that cache.
+- **Amended (#111):** Docker in a session added no helper image. The sidecar and self-check images of the Docker
+  design (docs/design-docker-tests.md, section 8, decision 10) were not built: the rootless engine is part of the
+  Linux guest image, which has its own pin (`linux-image.pin`, D-390, D-394), and the engine's start check uses a
+  container made of the guest's own tools (D-472).
 
 ### The workspace push shares one ssh connection per login and runs the root installs beside the agent's steps (#307) {#D-164}
 
@@ -5491,6 +5512,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#41):** "nothing else" is the default. A repo's `verify_allow` lists hosts the run also reaches through
   emu's proxy: on the container route Squid joins the run's network (`-vhnet`) and allows those hosts to its subnet
   alone, on the macOS VM route the slot's verify listener does. GitHub stays out unless the owner lists it (D-191).
+- **Amended (#111):** a `verify_docker` run on the Linux VM route also reaches the registry proxy's read-only image
+  route (D-430), as its engine's mirror and its only image source (D-473). The run key gains `verify_docker` and the
+  engine's sources, so an earlier result runs again once.
 
 ### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
 
