@@ -4486,7 +4486,8 @@ for it (`emu vm golden linux`).
   each warning first with the count of emu's live VMs; `emu reap` clears what a killed supervisor left. `emu doctor`
   and `emu vm doctor` show its state.
 - **Its log.** On macOS `emu denied` and `emu allowed` read the proxy VM's Squid log, and refuse with `emu up` as the
-  fix while the proxy VM is not running. On a Linux host they read the Docker stack's.
+  fix while the proxy VM is not running; when it runs but its log cannot be read, the fix is `emu vm proxy stop`, then
+  `emu up`. On a Linux host they read the Docker stack's, and an unreadable one is fixed by `emu up`.
 
 **`emu vm doctor`** checks this route too, on macOS: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
