@@ -420,6 +420,29 @@ func TestProxyVMRefusesWithoutSetup(t *testing.T) {
 	}
 }
 
+// A supervisor that never runs (its start fails silently, or it dies before writing its state) leaves ensure a reason
+// that says so and where it looked, not "no reason recorded" beside a log that does not exist.
+func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
+	releaseUseForTest(t)
+	t.Cleanup(func() { releaseUseForTest(t) })
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
+	d := NewLinux(c)
+	d.fx.clk = newAutoClock()
+	p := d.proxyVM()
+	old := spawnProxyVM
+	t.Cleanup(func() { spawnProxyVM = old })
+	spawnProxyVM = func(proxyVM) error { return nil }
+	_, err := p.ensure(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "never started: it wrote no state to "+p.stateFile()+" and no log to "+p.logFile()) {
+		t.Errorf("no supervisor, no log: %v", err)
+	}
+	writeFile(t, p.logFile(), "emu: cannot open the policy\n")
+	if _, err := p.ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "never wrote its state") ||
+		!strings.Contains(err.Error(), "its log: "+p.logFile()) {
+		t.Errorf("no supervisor state, a log: %v", err)
+	}
+}
+
 // A proxy VM counts against the Linux VMs' memory cap but not the machine cap, and holds the vm-pf rules up but no
 // session clone back from the reaper (D-464).
 func TestProxySlotsAccounting(t *testing.T) {

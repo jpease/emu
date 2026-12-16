@@ -259,7 +259,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 			return st, nil
 		case !up && (spawned == 0 || clk.now().Sub(spawnedAt) > 10*time.Second):
 			if spawned >= 2 {
-				return st, sys.Errorf("the proxy VM did not start: %s (its log: %s)", orUnknown(st.Error), p.logFile())
+				return st, sys.Errorf("the proxy VM did not start: %s", p.whyNotStarted(st))
 			}
 			if err := p.spawn(); err != nil {
 				return st, err
@@ -271,7 +271,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 			said = true
 		}
 		if clk.now().After(deadline) {
-			return st, sys.Errorf("the proxy VM was not ready within %s: %s (its log: %s)", proxyVMReadyWait, orUnknown(st.Error), p.logFile())
+			return st, sys.Errorf("the proxy VM was not ready within %s: %s", proxyVMReadyWait, p.whyNotStarted(st))
 		}
 		select {
 		case <-ctx.Done():
@@ -279,6 +279,20 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 		case <-clk.after(proxyVMPoll):
 		}
 	}
+}
+
+// whyNotStarted says why the proxy VM st describes is not ready: the supervisor's recorded failure, with its log; or,
+// when no supervisor ever wrote the state (it never ran, or died before its first line), that, and whether it left a
+// log.
+func (p proxyVM) whyNotStarted(st proxyState) string {
+	switch {
+	case st.Error != "" || st.PID != 0:
+		return orUnknown(st.Error) + " (its log: " + p.logFile() + ")"
+	case exists(p.logFile()):
+		return "its supervisor (emu vm proxy serve) never wrote its state to " + p.stateFile() + "; its log: " + p.logFile()
+	}
+	return "its supervisor (emu vm proxy serve) never started: it wrote no state to " + p.stateFile() + " and no log to " +
+		p.logFile()
 }
 
 func orUnknown(s string) string {

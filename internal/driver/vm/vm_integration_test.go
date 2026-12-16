@@ -291,6 +291,15 @@ func TestVMDiskFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	// The proxy VM's state is the state directory's too: the supervisor this process runs for the instance's own (the
+	// doctor in newVMIT started it) stops first, and the session starts one for this state; it stops again at the end,
+	// so the next test starts the instance's own once more. Both share the bundle in vm_dir.
+	stopSupervisor(t)
+	releaseUse()
+	t.Cleanup(func() {
+		stopSupervisor(t)
+		releaseUse()
+	})
 	x.c.StateDir = state
 	root, slug := x.appleRepo("floor")
 	free, err := sys.VolumeFree(vmDir)
