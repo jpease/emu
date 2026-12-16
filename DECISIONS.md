@@ -7924,9 +7924,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     names a guest's address, and `up` kills the guest addresses' states at every run. Root in any guest gets no direct
     egress.
   - The proxy VM's `squid.conf` is the Docker stack's, rendered from the same policy, plus one parent:
-    `cache_peer 172.29.254.1 parent 3127 0 no-query no-digest no-netdb-exchange default` and `never_direct allow all`
-    (`proxy.VMSquidConf`). Squid's own rules decide what goes there, unchanged: CONNECT to port 443 of an allowlisted
-    name, no IP literal, no name resolving to a private address. Nothing goes direct.
+    `cache_peer 172.29.254.1 parent 3127 0 no-query no-digest no-netdb-exchange default name=emu_host` and
+    `never_direct allow all` (`proxy.VMSquidConf`). Squid's own rules decide what goes there, unchanged: CONNECT to
+    port 443 of an allowlisted name, no IP literal, no name resolving to a private address. Nothing goes direct.
   - 172.29.254.1:3127, the egress network's gateway, where the Squid container reaches it, is the relay's `-R` to an
     owner-only socket of the supervisor, `$EMU_TMP/proxyvm/egress.sock`. The proxy VM's sshd drop-in sets
     `GatewayPorts clientspecified` and `PermitListen 127.0.0.1:3129 172.29.254.1:3127` (D-462). The guest's filter
