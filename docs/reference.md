@@ -426,7 +426,7 @@ emu schedule rm deps
     or `just install` for the reaper.
 - **reap:** `emu reap` cleans up what dead sessions leave behind.
   - With no reachable daemon it exits 0. It logs one line (`emu reap: the Docker daemon (...) is not reachable`)
-    when `DOCKER_HOST` or `DOCKER_CONTEXT` is set, and nothing when neither is (Docker Desktop is not running).
+    when `DOCKER_HOST` or `DOCKER_CONTEXT` is set, and nothing when neither is (no daemon is running).
   - An unattended run (the LaunchAgent's) logs that line once, remembered in `reap-unreachable` in the state
     directory until the daemon answers or the line changes, so `emu-reap.log` does not grow by a line per tick. Any
     error `emu reap` exits with is handled the same way (`reap-error`).
@@ -3505,14 +3505,14 @@ Every container session sets these variables. Neither the host environment nor p
 
 `EMU_CONTEXT` is always set, since every session gets the guide there (`emu-guide.md`). `EMU_PRECHECK` is set only when the session has the helper ([Import pre-check in the session](#import-pre-check-in-the-session)).
 
-A container session is pinned to as many of the Docker VM's cores as `--cpus` rounded up (`--cpuset-cpus`), next to its `--cpus` quota. Tools that read the CPU affinity report that count: `nproc`, Python's `os.process_cpu_count()` and `len(os.sched_getaffinity(0))`, Node's `os.availableParallelism()`, Rust's `available_parallelism()`. With `--cpus 3` they report 3. With `--cpus 2.5` they report 3, and the quota still holds the session to 2.5 CPUs.
+On a Linux host a container session is pinned to as many of the Docker daemon's cores as `--cpus` rounded up (`--cpuset-cpus`), next to its `--cpus` quota. Tools that read the CPU affinity report that count: `nproc`, Python's `os.process_cpu_count()` and `len(os.sched_getaffinity(0))`, Node's `os.availableParallelism()`, Rust's `available_parallelism()`. With `--cpus 3` they report 3. With `--cpus 2.5` they report 3, and the quota still holds the session to 2.5 CPUs.
 
 - emu reads the VM's core count (`docker info`) and the sets of the running emu containers (label `emu.cpuset`) at each start, and picks the cores they use least, lowest first. Two concurrent sessions get different cores while the VM has enough. When it runs out, sessions share the least-used cores, and each session's quota still bounds its use.
 - Task sessions and the verify container of `emu import` get a set the same way. Helper containers do not.
 - When `--cpus` rounded up is the VM's core count or more, the session gets no set and `nproc` reports all the VM's cores. emu prints a note saying so.
 - Python's `os.cpu_count()`, Node's `os.cpus()` and psutil's `cpu_count()` ignore the set and report the VM's cores. pytest-xdist's `-n auto` uses psutil when psutil is installed. Give such tools the count from `EMU_CPUS` instead, for example `pytest -n "$EMU_CPUS"` (round it down first when `--cpus` is fractional).
 
-`/proc/meminfo` reports the Docker VM, not the session's memory cap. To size parallel work, read `EMU_CPUS`, `EMU_MEM_BYTES` or the cgroup files (`/sys/fs/cgroup/memory.max`, `cpu.max`).
+On a Linux host `/proc/meminfo` reports the host's memory, and in a Linux VM the VM's, not the session's memory cap. To size parallel work, read `EMU_CPUS`, `EMU_MEM_BYTES` or the cgroup files (`/sys/fs/cgroup/memory.max`, `cpu.max`).
 
 A macOS VM session sets the same variables after the repo's policy `env`, with `EMU_ROUTE=vm` and the VM's vCPUs and memory. There `sysctl hw.ncpu` and `hw.memsize` report the same values. `--shm` does not apply to it.
 
@@ -4414,14 +4414,13 @@ one ([Policy file](#policy-file)).
   Before the tool starts, its container writes that proxy into the docker CLI's `proxies` setting
   (`~/.docker/config.json`), which the CLI gives the containers and builds it starts, with NO_PROXY
   the loopback and the engine's networks (`172.17.0.0/16`, `172.18.0.0/16`). Services of a stack that call each other
-  by name need those names in the stack's own NO_PROXY (for compose, an `environment:` entry `NO_PROXY: db,cache,...`
-  on each service that calls them), or the call goes to the proxy, which has no such host on its list. The engine's start checks this
-  from a container on its default bridge, and a failure refuses the session.
+  by name need those names in the stack's own NO_PROXY (for compose, an `environment:` entry
+  `NO_PROXY: db,cache,...` on each service that calls them), or the call goes to the proxy, which has no such host on
+  its list. The engine's start checks this from a container on its default bridge, and a failure refuses the session.
 - **Testcontainers.** `TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1` and the socket path above are set for it. Its reaper
-  (Ryuk) is itself an image to pull, so it follows the profile's image rule above, and it mounts the socket at the path
-  above. The spike's matrix passed with Ryuk emptying the nested engine at the end of a run
-  ([design-docker-tests.md](design-docker-tests.md), section 12). `TESTCONTAINERS_RYUK_DISABLED` is Testcontainers'
-  setting, not emu's. At the session's end emu stops the engine anyway.
+  (Ryuk) is an image pulled under the profile's image rule above, and it mounts the socket at the path above.
+  `TESTCONTAINERS_RYUK_DISABLED` is Testcontainers' setting, not emu's. emu stops the engine at the session's end
+  regardless.
 - The VM gets `mem` plus `docker_mem` (default: as much again, so a 12 GiB VM at the defaults), under
   `linux_vm_mem`; the banner names the engine's share. Nested containers' own `--memory` and `--cpus` are not
   enforced (the rootless engine runs without cgroups); the VM's size bounds them.
@@ -4580,4 +4579,4 @@ Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are ap
    - A changed Squid pin or `squid.conf.in` recreates the proxy on the next `emu run`/`emu up` when no sessions are live (`emu reload` otherwise).
    - For the macOS VM route, `agentCLIs` in `internal/driver/vm/golden_tools.go` carries the same versions. A test checks them against `image/clis`, and checks that every locked package has an integrity value. Run `emu vm golden provision` to publish a golden with them.
 
-After each Docker Desktop update, also run `just integration`. A Desktop update can change how `--internal` networks, the isolated gateway mode (`gateway_mode_ipv4=isolated`) or `docker exec` behave, and the session isolation depends on all three.
+On a Linux host, after each Docker Engine update, also run `just integration`. An update can change how `--internal` networks, the isolated gateway mode (`gateway_mode_ipv4=isolated`) or `docker exec` behave, and the session isolation depends on all three.
