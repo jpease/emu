@@ -293,13 +293,17 @@ func (ib *imageBuilds) slotHosts() ([]proxy.Host, error) {
 	for _, j := range slices.Concat(ib.jobs, slices.Collect(maps.Values(ib.exts))) {
 		regs = append(regs, j.registries...)
 	}
-	return registryHosts(regs)
+	return buildHosts(regs)
 }
 
-// registryHosts are the hosts a pull from each of regs reaches: Docker Hub's API, token service and blob CDN, GitHub's
-// registry and its blob host, and any other registry's own host only (a blob host it redirects to goes in allow_dev).
-func registryHosts(regs []string) ([]proxy.Host, error) {
-	var names []string
+// debianArchive are the Debian archive's hosts, which every build VM gets for apt-get (D-512) and no session does.
+var debianArchive = []string{"deb.debian.org", "security.debian.org"}
+
+// buildHosts are a build VM's slot hosts: the Debian archive's, then those a pull from each of regs reaches: Docker
+// Hub's API, token service and blob CDN, GitHub's registry and its blob host, and any other registry's own host only
+// (a blob host it redirects to goes in allow_dev).
+func buildHosts(regs []string) ([]proxy.Host, error) {
+	names := slices.Clone(debianArchive)
 	for _, r := range regs {
 		switch r {
 		case "docker.io":

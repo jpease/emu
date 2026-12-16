@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,20 +9,59 @@ import (
 	"testing"
 	"time"
 
+	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 )
 
-// The build VM's slot opens each registry's pull hosts: Docker Hub's API, token service and blob CDN, GitHub's
-// registry and blob host, and another registry's own host without its port.
-func TestRegistryHosts(t *testing.T) {
-	got, err := registryHosts([]string{"ghcr.io", "docker.io", "quay.io:443", "docker.io"})
+// The build VM's slot opens the Debian archive and each registry's pull hosts: Docker Hub's API, token service and
+// blob CDN, GitHub's registry and blob host, and another registry's own host without its port.
+func TestBuildHosts(t *testing.T) {
+	got, err := buildHosts([]string{"ghcr.io", "docker.io", "quay.io:443", "docker.io"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []proxy.Host{"auth.docker.io", "ghcr.io", "pkg-containers.githubusercontent.com", "production.cloudflare.docker.com",
-		"quay.io", "registry-1.docker.io"}
+	want := []proxy.Host{"auth.docker.io", "deb.debian.org", "ghcr.io", "pkg-containers.githubusercontent.com",
+		"production.cloudflare.docker.com", "quay.io", "registry-1.docker.io", "security.debian.org"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// The Debian archive is a build VM's alone (D-512): every build slot has it, even with no registry, and no shipped
+// list a session's slot or listener takes names it.
+func TestDebianArchiveIsBuildOnly(t *testing.T) {
+	got, err := buildHosts(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range debianArchive {
+		if !slices.Contains(got, proxy.Host(h)) {
+			t.Errorf("a build slot lacks %s: %v", h, got)
+		}
+	}
+	lists, err := fs.Glob(shipped.Assets, "proxy/allow-*.txt")
+	if err != nil || len(lists) == 0 {
+		t.Fatalf("no shipped allowlists: %v", err)
+	}
+	for _, l := range lists {
+		b, err := fs.ReadFile(shipped.Assets, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hosts, err := proxy.ParseHosts(l, string(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range debianArchive {
+			if slices.Contains(hosts, proxy.Host(h)) {
+				t.Errorf("%s gives sessions %s", l, h)
+			}
+		}
+	}
+	o := driver.RunOptions{Net: proxy.NetDev}
+	if hosts := o.RepoHosts(); slices.ContainsFunc(hosts, func(h proxy.Host) bool { return slices.Contains(debianArchive, string(h)) }) {
+		t.Errorf("a session's own slot hosts include the Debian archive: %v", hosts)
 	}
 }
 

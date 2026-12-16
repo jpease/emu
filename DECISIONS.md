@@ -8308,6 +8308,22 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `emu schedule rm` finds a schedule's running session by its repo's workspace lock, on any route, and stops it with
     SIGTERM to the emu command that holds it.
   - The docker driver's restart check counts only container sessions.
+  - `emu build` on macOS keeps every image in the host's image cache (`<host state>/images`, shared by instances), with
+    a record per local tag. An image `image.pin` pins for this binary's sources is pulled into it and tagged. Any
+    other (`--local`, a checkout's changed sources, an image extension) is built in a build VM: one throwaway Linux VM
+    per `emu build`, cloned from the build bundle (`linux-build-<digest>.bundle`, the Linux golden's disk after its
+    first boot and before its images, which `emu vm golden linux` keeps), in a Linux slot under `linux_vm_mem`, booted
+    and checked as a session is. Its root Docker builds with the host network namespace; `docker save` brings the
+    image back, which emu checks (an extension as before) and then tags. The goldens and the proxy VM load from the
+    cache.
+  - The build VM's egress is the tunnel to the proxy VM's dev listener of its slot: the dev profile's lists, plus on
+    its slot the registries of the Dockerfiles' `FROM` and `COPY --from` images (Docker Hub's API, token and blob
+    hosts; GitHub's registry and its blob host; any other registry's own host) and the Debian archive
+    (`deb.debian.org`, `security.debian.org`, for `apt-get`; owner, on #112). No session's slot gets the Debian
+    archive from emu. RUN steps get the proxy as Docker's proxy build arguments and a dev session's registry-proxy
+    settings as build arguments a Dockerfile may declare without a default (`image/Dockerfile` does for npm and uv).
+  - With no session image for this binary's sources (a development checkout), `emu vm golden linux` makes the build
+    bundle only and names `emu build base && emu vm golden linux`.
 - **Reason:** a session on the container route shared Docker Desktop's kernel with every other session, the proxy and
   the host's other containers (D-012). With the Linux route in Linux VMs, the proxy in the proxy VM (D-460, D-511)
   and the images pulled by emu's own client (D-510), nothing of a session's needs Docker Desktop on macOS. One route
