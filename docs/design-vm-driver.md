@@ -1714,8 +1714,8 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 - The egress forward (`proxyvm_egress.go`, D-466) is the proxy VM's only way out: Squid's squid.conf gains
   `cache_peer 172.29.254.1 parent 3127` and `never_direct allow all` (`proxy.VMSquidConf`), the guest's filter lets
   only Squid's address reach that port and nothing out of the uplink, and the supervisor dials, as the owner, only
-  port 443 of a host name's public IPv4 addresses for each CONNECT. Stopping a boot closes every connection it
-  carries.
+  port 443 of a host name's public IPv4 addresses for each CONNECT, trying a failed lookup or dial again each second
+  for up to 20 s (#139). Stopping a boot closes every connection it carries.
 - In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
   the variables of `proxy.VMComposeEnv`, all under `/var/lib/emu-proxy`; the key forwarders and MCP gateways as
   `docker run` containers of the session's ssh (`sidecarScript`); the DNS relay as the transient unit
