@@ -7989,6 +7989,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     offline, each allowed one waits the forward's 20 s, about 40 s, and the refused two are answered at once; with a
     proxy that accepts the connection and never answers, the first check makes five tries of 25 s with a second between
     them, 129 s, and each of the other three one try, 75 s: about 3 min 24 s, and 25 s more for each further check.
+- **Amended (#153):** each address's dial gets 5 s of its own within the 20 s. The dial had no timeout of its own, so
+  an address whose SYN is dropped held the whole 20 s and the name's other addresses were never tried, though one of
+  them would have answered. The addresses are still dialled in order, one at a time, and a dial that fails sooner
+  (refused, no route) moves on at once.
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 

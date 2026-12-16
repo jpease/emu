@@ -64,6 +64,7 @@ const (
 	egressHeaderMax = 16 << 10         // bytes of one CONNECT request, its headers included
 	egressHeaderAge = 10 * time.Second // to read that request
 	egressDialWait  = 20 * time.Second // to look the name up and connect, every try included
+	egressAddrWait  = 5 * time.Second  // to connect to one address: a black-holed one must not use up egressDialWait (#153)
 	egressRetryGap  = time.Second      // from a try that failed to the next
 )
 
@@ -76,6 +77,7 @@ type egressServer struct {
 	lookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	dial   func(ctx context.Context, network, address string) (net.Conn, error)
 	wait   time.Duration      // egressDialWait
+	addr   time.Duration      // egressAddrWait
 	gap    time.Duration      // egressRetryGap
 	ctx    context.Context    // every lookup's and dial's, ended by close
 	stop   context.CancelFunc // ends ctx
@@ -88,8 +90,8 @@ type egressServer struct {
 func newEgress(lookup func(context.Context, string, string) ([]netip.Addr, error),
 	dial func(context.Context, string, string) (net.Conn, error)) *egressServer {
 	ctx, stop := context.WithCancel(context.Background())
-	return &egressServer{lookup: lookup, dial: dial, wait: egressDialWait, gap: egressRetryGap, ctx: ctx, stop: stop,
-		open: map[net.Conn]struct{}{}}
+	return &egressServer{lookup: lookup, dial: dial, wait: egressDialWait, addr: egressAddrWait, gap: egressRetryGap,
+		ctx: ctx, stop: stop, open: map[net.Conn]struct{}{}}
 }
 
 // startEgress serves the forward on the Unix socket sock, made mode 600, with the host's resolver and network.
@@ -234,7 +236,8 @@ func egressTarget(req *http.Request) (string, int) {
 // connect looks host up and connects to port egressPort of its first public IPv4 address that answers, within
 // s.wait: 403 when it has none, 502 when none answers, each with the reason. A try whose lookup fails, or whose every
 // dial fails, is made again s.gap later while s.wait lasts: the host's resolver and network fail for seconds while
-// the host's network changes (#139), and Squid hands its client a 502 as the answer.
+// the host's network changes (#139), and Squid hands its client a 502 as the answer. Each address's dial has its own
+// s.addr within that, so a host with several addresses is not given up on at the first that never answers (#153).
 func (s *egressServer) connect(host string) (net.Conn, int, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.wait)
 	defer cancel()
@@ -258,7 +261,10 @@ func (s *egressServer) connect(host string) (net.Conn, int, error) {
 	}
 }
 
-// try is one lookup of host and a dial of each of its public IPv4 addresses in turn, until one answers.
+// try is one lookup of host and a dial of each of its public IPv4 addresses in turn, until one answers. Each dial is
+// cut off after s.addr, or when ctx ends: an address whose SYN is dropped would otherwise hold ctx's whole budget and
+// the host's other addresses would never be tried (#153). A dial that fails sooner, refused or without a route, moves
+// on at once.
 func (s *egressServer) try(ctx context.Context, host string) (net.Conn, int, error) {
 	addrs, err := s.lookup(ctx, "ip4", host)
 	if err != nil {
@@ -269,7 +275,9 @@ func (s *egressServer) try(ctx context.Context, host string) (net.Conn, int, err
 		if !egressPublic(a) {
 			continue
 		}
-		up, derr := s.dial(ctx, "tcp4", net.JoinHostPort(a.Unmap().String(), egressPort))
+		dctx, cancel := context.WithTimeout(ctx, s.addr)
+		up, derr := s.dial(dctx, "tcp4", net.JoinHostPort(a.Unmap().String(), egressPort))
+		cancel()
 		if derr == nil {
 			return up, 0, nil
 		}
