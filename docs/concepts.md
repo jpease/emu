@@ -101,12 +101,17 @@ What the cleanup commands delete:
 Egress means outbound network traffic from the session. emu sends all of it through one proxy and lets it reach only
 hostnames on an allowlist.
 
-**Network.** Each session gets its own `--internal` Docker network (`<session>-net`). It is a /28 from its class's slice
-of a per-profile pool. `emu run` creates it, joins the proxy to it and removes it at the end. `emu reap` removes any
-that a killed `emu run` left. Sessions therefore cannot reach each other's listening services.
+**Network.** On a Linux host each session gets its own `--internal` Docker network (`<session>-net`). It is a /28 from
+its class's slice of a per-profile pool. `emu run` creates it, joins the proxy to it and removes it at the end. `emu
+reap` removes any that a killed `emu run` left. Sessions therefore cannot reach each other's listening services.
 
-**Proxy.** The only route out is the Squid proxy (`emu-proxy`): CONNECT to port 443, to allowlisted hostnames only.
-Squid serves each listener only to its own profile's sessions, so an `llm` session cannot use the `dev` listener.
+On macOS each session runs in a VM of its own (the Linux route in a Linux VM, D-512). The guest's own filter and the
+host's pf allow it nothing but its ssh tunnel to the session's slot of listeners in the proxy VM, so sessions cannot
+reach each other there either ([Linux VM route](reference.md#linux-vm-route)).
+
+**Proxy.** The only route out is the Squid proxy: CONNECT to port 443, to allowlisted hostnames only. It is the
+`emu-proxy` container on a Linux host and runs in the proxy VM on macOS (D-460 to D-467). Squid serves each listener
+only to its own profile's sessions, so an `llm` session cannot use the `dev` listener.
 
 **Per-tool lists.** Each session reaches its own tool's vendor hosts and no other vendor's:
 
@@ -128,7 +133,7 @@ session's own subnet, or on the listeners of each such macOS VM session's slot
 ([Hosts for one repo](reference.md#hosts-for-one-repo)).
 
 **Go modules** come from emu's Go module proxy. A `dev` session's network also gets the shared `emu-goproxy` container
-(on the macOS VM route, a tunnel port) as its `GOPROXY`. It answers only GET and HEAD for the module proxy protocol. It
+(on the VM routes, a tunnel port) as its `GOPROXY`. It answers only GET and HEAD for the module proxy protocol. It
 fetches public modules and checksums from `proxy.golang.org`, `sum.golang.org` and `storage.googleapis.com` through
 Squid's own `goproxy` listener. None of those hosts is on a session's list, so a session cannot upload to Google Cloud
 Storage, where module zips live.
@@ -187,7 +192,12 @@ The session container runs with:
 - a read-only root filesystem, `--cap-drop ALL`, `no-new-privileges`, uid 1000;
 - `/tmp` as a 1g tmpfs;
 - `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
-- `--cpuset-cpus` with 3 of the Docker VM's cores, the ones the running sessions use least, so `nproc` reports 3.
+- `--cpuset-cpus` with 3 of the Docker daemon's cores, the ones the running sessions use least, so `nproc` reports 3
+  (Linux host).
+
+On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's
+memory and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor
+there.
 
 **Helper containers** (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest)
 have no network and the same hardening. They run with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and
@@ -220,9 +230,10 @@ deadline even when the watcher is gone too. To remove it:
 Volumes and the agent's home have no size limit. Instead, `emu run` keeps a free-space floor (`--min-free`, default
 10g) on the disk the session writes to:
 
-- For containers: Docker's disk (the VM filesystem holding every volume).
-- On the macOS VM route: `vm_dir`'s volume (the clone) and the state directory's volume (the store). There, `emu-vm`
-  itself also stops the VM below the floor.
+- On a Linux host: Docker's disk (the filesystem holding every volume).
+- On the VM routes (macOS): `vm_dir`'s volume (the clone) and the state directory's volume (the store). There, `emu-vm`
+  itself also stops the VM below the floor. A Docker session's engine keeps its images, containers and build cache in
+  the clone, so they count against the same floor.
 
 **Enforcement.** Below the floor a session refuses to start. Once it runs, a 1-second poll kills it when free space
 drops below the floor, whatever filled the disk.
@@ -690,16 +701,38 @@ can rewrite it. It holds no prompts, keys or draft text. See
 
 ## What a session cannot do
 
-A session has no Docker daemon and no socket, and emu runs no supervised service containers. These cannot run in a
-session, so a repo marks the stages that need them host-only:
+By default a session has no Docker daemon and no socket, and emu runs no supervised service containers. A repo that
+needs them either turns Docker on (below) or marks those stages host-only:
 
 - `docker compose` (up, config checks, e2e stacks);
 - `docker build`, `docker run`, `docker exec`, `docker info`;
 - stages that depend on a daemon: boot checks of built images, compose or CSP lanes, conformance runs, Docker-based
   cross-platform checks, runner images.
 
-A database or other server a gate needs has to run as a process inside the session, not as a sibling container. It is
-installed through the per-repo image extension; the `web-test` template's `emu-pg` starts PostgreSQL.
+A database or other server a gate needs can run as a process inside the session, installed through the per-repo image
+extension; the `web-test` template's `emu-pg` starts PostgreSQL.
+
+**Docker in a session.** The owner can give a repo's sessions a Docker engine of their own with the policy key
+`docker = true` (and its verify runs one with `verify_docker`). Only the Linux VM route on macOS serves it (D-470);
+every other route refuses the session, since a Linux host's engine would share the host's kernel. What it does and
+does not hold:
+
+- **Not root.** The engine is rootless and runs as the agent's uid. `docker run --privileged` gives the root of the
+  engine's user namespace, which is that uid, never root in the guest; the guest's filter stays loaded (D-470, D-476).
+- **The VM is the boundary.** Nested containers share the session VM's kernel and nothing else: no other session, no
+  host Docker. A kernel escape from one reaches only its own VM, which the guest's filter, the host's pf, the tunnel and
+  Squid's lists still confine.
+- **Egress is the session's.** Nested containers have no direct connection and no DNS; they reach the session's proxy
+  and its lists, as the agent does. On `dev`, public images of the default registry come through emu's read-only image
+  route and no registry host is on any session's list; on `llm` a pull fails unless `allow_llm` names the hosts
+  (D-471, D-472).
+- **Limits are the VM's.** Nested `--memory` and `--cpus` are not enforced; `docker_mem` is added to the VM's memory,
+  which bounds everything (D-474).
+- **Nothing outlives the VM.** The engine is stopped and the files its containers wrote under other ids are given back
+  to the agent before every export, recovery included, so they reach `emu import` like any other work (D-475).
+
+The mechanics, the image source per profile and the `NO_PROXY` rule are in
+[Docker in a session](reference.md#docker-in-a-session).
 
 Licensed read-only datasets (for example a multi-GB audio corpus) stay host-only, and corpus QA runs on the host and in
 CI. There are two reasons: the licence, and the fact that a `dev` session can send any file it reads to an allowlisted
@@ -720,7 +753,8 @@ host.
   `home_seed`; see [Owner config in HOME](reference.md#owner-config-in-home) and
   [MCP servers in a session](reference.md#mcp-servers-in-a-session).
 - capturing linked worktrees on export (D-058);
-- Docker as the only container backend (D-005).
+- Docker as the container backend (D-005). On macOS it is superseded: the Linux route runs in Linux VMs (D-512), and
+  Docker serves the container route on a Linux host.
 
 Where this page does not describe a mechanism, treat it as not yet available.
 
@@ -862,26 +896,22 @@ The proxy log is rotated once above 8 MiB, to one `access.log.0`; `emu denied` a
 happens only when the proxy is started or replaced, at `emu reload`, and after `emu denied` / `emu allowed`. A session
 start that finds the proxy up does not check it, so a long-lived proxy grows its log until one of those runs.
 
-### Docker Desktop limits
+### Docker host limits
 
-Docker Desktop's VM memory, CPU and disk caps (Settings > Resources) are the ceiling for all containers. Keep the sum of
-container caps below it. They do not bound native processes on the host.
-
-The VM's disk image grows on the host volume holding it (Disk image location), up to Docker's disk usage limit. Set that
-limit below the volume's free space, or Docker's disk can fill the host volume before `--min-free` sees it fill.
+On a Linux host the container route's sessions are ordinary containers of the host's Docker daemon. The daemon's disk
+is shared by every volume; set Docker's data root on a volume with room, or Docker's disk can fill the host volume
+before `--min-free` sees it fill. Container caps do not bound native processes on the host.
 
 ### Shared kernel
 
-Docker-route sessions share Docker Desktop's single Linux kernel with everything else in its VM: other containers such
-as CI runners and databases, and Squid. Docker Desktop also shares `/Users`, `/Volumes`, `/private`, `/tmp` and
-`/var/folders` with that VM by default.
+On macOS no session shares a kernel with another or with the host: each runs in a VM of its own (D-512), and so does
+its Docker engine when the owner turns one on. Nested containers share only that VM's kernel.
 
-A kernel escape from a session (no added capabilities, default seccomp, uid 1000) would reach all of it. The session
-network's bridge has no address in the VM's root namespace (`gateway_mode_ipv4=isolated`). That keeps sessions off
-services listening there, but does not stop a kernel escape.
-
-A dedicated engine VM (Lima or Colima, no host mounts) would stop it. It is deferred, and DECISIONS.md lists the triggers
-for taking it up again (D-012).
+On a Linux host the container route's sessions share the host's kernel with everything else on it: other containers,
+Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000)
+would reach all of it. The session network's bridge has no address in the host's root namespace
+(`gateway_mode_ipv4=isolated`). That keeps sessions off services listening there, but does not stop a kernel escape.
+That is why a Linux host's route refuses `docker = true` (D-012, D-470).
 
 ### Non-interactive runs
 

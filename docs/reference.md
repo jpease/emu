@@ -4364,12 +4364,29 @@ How a session runs (docs/design-vm-driver.md section 11):
   (or when the host's Docker cannot report that extension), each with `emu vm golden linux` (D-412): after `emu build
   refresh` or `emu build NAME`, make the golden again.
 
-**Docker in a session (`docker`, `verify_docker`, `docker_mem`; D-470 to D-476).** A repo whose `[repo]` table sets
-`docker = true` gets a rootless Docker Engine of the agent's own in its session's VM; a repo without it gets no
-socket, as above. The engine runs as the agent's uid (rootlesskit, slirp4netns), so neither the agent nor anything it
-starts is root in the guest: the guest's own filter stays loaded, and `docker run --privileged` gives only the root of
-the engine's user namespace, which is the agent's uid.
+### Docker in a session
 
+*(`docker`, `verify_docker`, `docker_mem`; D-470 to D-476.)* A repo whose `[repo]` table sets `docker = true` gets a
+rootless Docker Engine of the agent's own in its session's VM; a repo without it gets no socket, as above. The engine
+runs as the agent's uid (rootlesskit, slirp4netns), so neither the agent nor anything it starts is root in the guest:
+the guest's own filter stays loaded, and `docker run --privileged` gives only the root of the engine's user namespace,
+which is the agent's uid. Only the owner turns it on, in the host's policy file ([Policy file](#policy-file)):
+
+```toml
+[repo."/abs/path/to/repo"]
+docker = true        # sessions and tasks; verify_docker = true is the same for verify runs
+docker_mem = "4g"    # optional: the engine's memory, added to the VM's
+```
+
+Only this route serves the switches. A Linux host's container route and the macOS VM route refuse a session that sets
+one ([Policy file](#policy-file)).
+
+- **Images, by profile.** Every pull leaves the guest through the proxy VM and the session's lists. On `dev` the
+  engine's registry mirror is the read-only image route ([Container images](#container-images)): public images of the
+  default registry pull anonymously, private ones and pushes do not, and `registry-1.docker.io` itself is on no
+  session's list. A pull from another registry needs that registry's hosts in the repo's `allow_dev`. On `llm` there is
+  no mirror: a pull fails unless `allow_llm` names the registry's hosts. Verify runs use the image route only, plus
+  `verify_allow` hosts.
 - A session or verify run with Docker refuses a golden made from an image older than Docker sessions (its sshd does
   not let the tunnel forward the image route's port 3132, or it has no rootless engine) before its tunnel opens, with
   `emu vm golden linux`.
@@ -4397,8 +4414,14 @@ the engine's user namespace, which is the agent's uid.
   Before the tool starts, its container writes that proxy into the docker CLI's `proxies` setting
   (`~/.docker/config.json`), which the CLI gives the containers and builds it starts, with NO_PROXY
   the loopback and the engine's networks (`172.17.0.0/16`, `172.18.0.0/16`). Services of a stack that call each other
-  by name need those names in the stack's own NO_PROXY. The engine's start checks this from a container on its default
-  bridge, and a failure refuses the session.
+  by name need those names in the stack's own NO_PROXY (for compose, an `environment:` entry `NO_PROXY: db,cache,...`
+  on each service that calls them), or the call goes to the proxy, which has no such host on its list. The engine's start checks this
+  from a container on its default bridge, and a failure refuses the session.
+- **Testcontainers.** `TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1` and the socket path above are set for it. Its reaper
+  (Ryuk) is itself an image to pull, so it follows the profile's image rule above, and it mounts the socket at the path
+  above. The spike's matrix passed with Ryuk emptying the nested engine at the end of a run
+  ([design-docker-tests.md](design-docker-tests.md), section 12). `TESTCONTAINERS_RYUK_DISABLED` is Testcontainers'
+  setting, not emu's. At the session's end emu stops the engine anyway.
 - The VM gets `mem` plus `docker_mem` (default: as much again, so a 12 GiB VM at the defaults), under
   `linux_vm_mem`; the banner names the engine's share. Nested containers' own `--memory` and `--cpus` are not
   enforced (the rootless engine runs without cgroups); the VM's size bounds them.
@@ -4410,7 +4433,9 @@ the engine's user namespace, which is the agent's uid.
   run". The run's key includes the Linux image's sources, and the report names the images the engine held at the end
   (`with Docker images NAME@DIGEST`).
 
-**Slots and the memory cap.** Linux VMs do not count against the two macOS VMs. They take one of four slots of their
+### Slots and the memory cap
+
+Linux VMs do not count against the two macOS VMs. They take one of four slots of their
 own (`$EMU_HOST_STATE/vm/linux-slots/0` to `3`, MACs `02:65:6d:75:02:01` to `:04`), shared by every instance, and a
 session starts only while the memory of every running Linux VM, its own included, fits under the global
 `linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
@@ -4419,7 +4444,9 @@ once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
 
-**The proxy VM.** The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy: each emu instance has
+### The proxy VM
+
+The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy: each emu instance has
 a proxy VM of its own (DECISIONS D-460 to D-467 and D-511, docs/design-vm-driver.md section 13), one Linux VM that
 holds only emu's proxy services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same
 rules), the Go module proxy, and each session's key forwarder and MCP gateway. A macOS VM session needs a Linux golden
