@@ -1996,6 +1996,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** Docker Hub has no `rust:1.100.1*` tag; its `1.100` tags stop at `1.100.0`. So the pin can only follow the
   rolling tag, and the newer digest brings the current bookworm packages. When Docker Hub publishes 1.100.1, rerun
   `just pins` and bump the pin again.
+- **Amended (#112):** the Rust, Node and Go copy stages follow their `-trixie` tags (`rust:1-trixie`,
+  `node:26-trixie`, `golang:1.27-trixie`, each pinned by its index digest), as the final stage's `elixir` image
+  already did, so every input of the image is Debian 13; the helper images pin the same Go image.
 
 ### Apple repos run on the VM driver (#61 steps 6-7) {#D-073}
 
@@ -2693,8 +2696,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:**
   - An existing image keeps its modes until `emu build`.
   - The fuzz seeds are the only fuzzing `just test` does.
-  - The setuid allowlist is the Debian bookworm base's. A new package that adds a setuid binary fails the test until
-    reviewed.
+  - The setuid allowlist is the Debian base's (trixie, the final stage's; #112). A new package that adds a setuid
+    binary fails the test until reviewed.
   - `just audit` skips an image that is not built.
   - `toolchain` must be raised by hand on a Go advisory.
 - **Rejected:**

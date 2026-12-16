@@ -5,9 +5,9 @@
 # Base images are pinned by digest, the agent CLIs by a lockfile (image/clis), Hex, rebar3 and the shared tools by
 # version and sha256; bump with `just pins`, docs/reference.md "Updating pins".
 ARG ELIXIR_IMAGE=elixir:1.20-otp-29@sha256:0395f3c3e99a7c16128010a72f0225af6a04a64d0c504b2209c115c65f7cbb3a
-ARG NODE_IMAGE=node:26-bookworm@sha256:0a7c0471c10988ef5ab64718fa58bf8d5be578b4d20cf42b10b5fa6ccda39ae1
-ARG GO_IMAGE=golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
-ARG RUST_IMAGE=rust:1-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+ARG NODE_IMAGE=node:26-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff
+ARG GO_IMAGE=golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+ARG RUST_IMAGE=rust:1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb
 
 FROM ${NODE_IMAGE} AS node
