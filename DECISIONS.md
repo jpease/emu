@@ -7990,8 +7990,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the connection and start again, not that the guest's network is not confined. Any other mismatch (an allowed site
   refused or unanswered, a denied one let through or answered 502, the filter, direct internet, the host's ports, the
   Go module proxy) is a confinement failure and exits 1, which wins when both occur. Only 502 counts: Squid relays the
-  parent's non-200 reply as it is, and answers 503 or 504 when it cannot reach or wait for the parent, which is the
-  proxy VM's own way out and not the host's upstream.
+  parent's non-200 reply as it is.
+  - Measured on a live proxy VM (#160), no state gave an allowed CONNECT 503 or 504. With the relay's ssh gone it got
+    no status at all, at once, until the supervisor had started the relay again about 3 s later, which the first
+    check's tries cover. With the forward's socket gone while the relay was up it got a 502 at once, Squid's own, which
+    the check cannot tell from the forward's by the status line; only a stopped proxy VM closes the forward, and a
+    session start then waits for a new one, so no session's check runs in that state.
   - The forward answers that 502 only once its whole 20 s budget is spent, so the guest's CONNECT waits for a status
     line for that budget plus 5 s, derived from it (`selfCheckConnectWait`); it had waited 8 s, which read an offline
     host as no answer. Only a proxy that says nothing waits that long: a refused CONNECT is answered at once.
