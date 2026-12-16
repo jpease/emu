@@ -7972,6 +7972,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   reached it right after; the forward kept no reason. Squid hands a parent's 502 to its client and tries no other path
   (one parent, `never_direct`), so one failed lookup or dial on the host, which can fail for seconds while its network
   changes, was the client's answer. Stopping a boot also ends the lookups and dials it waits on.
+- **Amended (#152):** the session's self-check tells that 502 apart from a confinement failure. An allowed site whose
+  CONNECT gets 502 is an upstream failure: the script prints its own line naming the site and exits 3 when no other
+  check failed, and the session is refused with a message that names the host's network or the site and says to check
+  the connection and start again, not that the guest's network is not confined. Any other mismatch (an allowed site
+  refused or unanswered, a denied one let through or answered 502, the filter, direct internet, the host's ports, the
+  Go module proxy) is a confinement failure and exits 1, which wins when both occur. Only 502 counts: Squid relays the
+  parent's non-200 reply as it is, and answers 503 or 504 when it cannot reach or wait for the parent, which is the
+  proxy VM's own way out and not the host's upstream.
+  - The forward answers that 502 only once its whole 20 s budget is spent, so the guest's CONNECT waits for a status
+    line for that budget plus 5 s, derived from it (`selfCheckConnectWait`); it had waited 8 s, which read an offline
+    host as no answer. Only a proxy that says nothing waits that long: a refused CONNECT is answered at once.
+  - The first check's five tries, which cover a tunnel still coming up (no answer), end at once on a 502 from an
+    allowed site, the forward's final answer; every other mismatch keeps them.
+  - Worst cases of a dev-profile self-check of a claude session (four CONNECTs, two of them allowed): with the host
+    offline, each allowed one waits the forward's 20 s, about 40 s, and the refused two are answered at once; with a
+    proxy that accepts the connection and never answers, the first check makes five tries of 25 s with a second between
+    them, 129 s, and each of the other three one try, 75 s: about 3 min 24 s, and 25 s more for each further check.
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 

@@ -876,7 +876,9 @@ func (s *session) closeTunnel() {
 }
 
 // selfCheck runs the egress check over the guest admin's login (#202), never the agent's. Its return ends the
-// tunnel's span: the check's traffic went through the forward, or the tunnel's ssh has exited.
+// tunnel's span: the check's traffic went through the forward, or the tunnel's ssh has exited. A check that failed
+// only because the proxy could not reach an allowed host (selfCheckUpstreamExit) is told apart from a confinement
+// failure: the session is refused either way, as the allowed path was not shown to work.
 func (s *session) selfCheck(ctx context.Context) error {
 	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
 	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.class), cmdIO{})
@@ -887,6 +889,9 @@ func (s *session) selfCheck(ctx context.Context) error {
 	if err != nil {
 		if s.ctx.Err() != nil {
 			return s.ctx.Err()
+		}
+		if statusOf(err) == selfCheckUpstreamExit {
+			return sys.Errorf("the guest's self-check failed (see above): the proxy could not reach a site the %s profile allows for %s sessions, so the host's network or that site is down; check the host's network connection and start the session again; nothing ran", s.p.net, s.p.class)
 		}
 		return sys.Errorf("the guest's self-check failed (see above): its network is not confined as the %s profile requires for %s sessions; nothing ran", s.p.net, s.p.class)
 	}

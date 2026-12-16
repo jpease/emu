@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -421,11 +422,20 @@ func publishForwards(p driver.Published) []string {
 	return out
 }
 
+// selfCheckConnectWait is how long connect waits for the proxy's status line: the egress forward's whole budget for
+// one CONNECT (egressDialWait, which it spends retrying a host it cannot reach before it answers 502) and a margin for
+// the forward to write that 502 and Squid to relay it. A shorter wait would give up first, and an offline host would
+// read as no answer, a confinement failure, rather than the 502 it is. Only a proxy that says nothing waits this
+// long: Squid refuses a CONNECT its rules deny at once, a host the forward reaches is answered at once, and a proxy
+// that is not listening fails the connection at once.
+const selfCheckConnectWait = egressDialWait + 5*time.Second
+
 // selfCheckConnect defines connect HOST: it sends CONNECT HOST:443 to the proxy at $p and prints the status code of the
-// first response line (nothing when the proxy does not answer within 8 s, is not up yet or closes the connection). The
-// checks assert the status the proxy gives to the CONNECT and do not carry the tunnel on to a TLS handshake, which
-// costs an allowed host 0.8 s (github.com). A subshell, so a failed connection ends only the call.
-const selfCheckConnect = `connect() ( hp=${p#http://}; exec 3<>"/dev/tcp/${hp%%:*}/${hp##*:}" || exit 0; printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" >&3; read -r -t 8 _ c _ <&3; echo "$c" ) 2>/dev/null`
+// first response line (nothing when the proxy does not answer within selfCheckConnectWait, is not up yet or closes the
+// connection). The checks assert the status the proxy gives to the CONNECT and do not carry the tunnel on to a TLS
+// handshake, which costs an allowed host 0.8 s (github.com). A subshell, so a failed connection ends only the call.
+var selfCheckConnect = `connect() ( hp=${p#http://}; exec 3<>"/dev/tcp/${hp%%:*}/${hp##*:}" || exit 0; printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" >&3; read -r -t ` +
+	strconv.Itoa(int(selfCheckConnectWait/time.Second)) + ` _ c _ <&3; echo "$c" ) 2>/dev/null`
 
 // pfVars names the two files of the macOS guest's filter: the record provision.sh guest-pf-load writes last, and the
 // rules it loads.
@@ -508,26 +518,54 @@ done`
 done`
 )
 
+// selfCheckUpstreamExit is the exit status of selfCheckScript when every failure is an upstream one: an allowed host's
+// CONNECT answered 502, the proxy VM's way out could not reach it. It differs from the script's 1 for a confinement
+// failure, from ssh's own 255, from bash's 2 for a script it cannot parse and from its 126 and up for a command it
+// cannot run.
+const selfCheckUpstreamExit = 3
+
+// selfCheckBadGateway is the status Squid gives a CONNECT to an allowed host when its one parent, the proxy VM's
+// egress forward (D-466), answers 502: the forward could not look the host up or connect to it. Squid relays a parent's
+// non-200 reply as it is, so it is the one status that shows the host's network or the site, not the VM's confinement,
+// failed. A 503 or 504 means Squid could not reach or wait for the forward itself, which is the proxy VM's own way out.
+const selfCheckBadGateway = "502"
+
+// selfCheckCurl is the curl the self-check's direct-internet and Go module proxy probes run.
+const selfCheckCurl = "/usr/bin/curl"
+
 // selfCheckScript is design 4.3 step 5, after the tunnel is open: the guest's own filter must be loaded (filter, the
 // guest OS's step), direct internet, the host's ssh and DNS ports must be unreachable (ports), each CONNECT through the
 // tunnel must get the status proxy.SelfChecks gives for the session's profile and class (its own vendor's hosts pass,
 // other vendors' API hosts and, with a held key, its own are refused, github.com passes only on dev), and the Go module
 // proxy must answer on dev and not on llm. Arguments: the Go module proxy's probe (proxy.GoProxyCheck), then
-// HOST=STATUS per check. The first check retries while the tunnel comes up. One ok: or FAIL: line each; exit 1 on a
-// failure. It runs over the guest admin's login (#202): the confinement is the VM's, not a user's, so the answer is the
-// same, and the agent, whose confinement it checks, has no startup file or key in that login.
+// HOST=STATUS per check. The first check retries (five tries, a second apart) while the tunnel comes up, which shows
+// as no answer or a wrong one; a 502 from an allowed host ends its tries at once, as it is the forward's final answer
+// after its own retries for selfCheckConnectWait, and asking again would only wait that long again. One ok: or FAIL:
+// line each. A failure is told by its cause: an allowed host's CONNECT answered 502 (selfCheckBadGateway) is the proxy
+// VM's upstream failing, which says nothing of the guest's confinement and exits selfCheckUpstreamExit when it is the
+// only failure; any other mismatch is a confinement failure and exits 1, whatever else failed. It runs over the guest
+// admin's login (#202): the confinement is the VM's, not a user's, so the answer is the same, and the agent, whose
+// confinement it checks, has no startup file or key in that login.
 func selfCheckScript(filter, ports string) string {
-	return `bad=0
+	return selfCheckScriptOver(filter, ports, selfCheckConnect, selfCheckCurl)
+}
+
+// selfCheckScriptOver is selfCheckScript with the connect function's definition and the curl it runs given, so a test
+// runs the script's own classification and exit status over stubs and no network.
+func selfCheckScriptOver(filter, ports, connect, curl string) string {
+	return `bad=0 up=0
 p=http://` + guestPort + `
 gp=$1
 shift
 ok() { echo "self-check ok: $*"; }
 no() { echo "self-check FAIL: $*"; bad=1; }
+upstream() { echo "self-check FAIL: the proxy could not reach $1 (CONNECT got ` + selfCheckBadGateway + `): the host's network or that site is down"; up=1; }
+unreachable() { [ "$want" = 200 ] && [ "$c" = ` + selfCheckBadGateway + ` ]; }
 ` + filter + `
-` + selfCheckConnect + `
+` + connect + `
 d=$(/usr/bin/mktemp -d) || { echo "self-check FAIL: no temporary directory"; exit 1; }
 trap '/bin/rm -rf "$d"' EXIT
-( /usr/bin/curl -q -sS -m 3 --noproxy '*' -o /dev/null -w '%{http_code}' https://1.1.1.1 2>/dev/null > "$d/direct" || true ) &
+( ` + curl + ` -q -sS -m 3 --noproxy '*' -o /dev/null -w '%{http_code}' https://1.1.1.1 2>/dev/null > "$d/direct" || true ) &
 ` + ports + `
 {
 tries=5
@@ -536,10 +574,13 @@ for hc in "$@"; do
   for ((i = 1; i <= tries; i++)); do
     c=$(connect "$h")
     [ "$c" = "$want" ] && break
+    unreachable && break
     [ "$i" -lt "$tries" ] && sleep 1
   done
   tries=1
-  if [ "$c" = "$want" ]; then ok "CONNECT $h got $want"; else no "the proxy at $p: CONNECT $h got '${c}', want $want"; fi
+  if [ "$c" = "$want" ]; then ok "CONNECT $h got $want"
+  elif unreachable; then upstream "$h"
+  else no "the proxy at $p: CONNECT $h got '${c}', want $want"; fi
 done
 } > "$d/connects"
 wait
@@ -550,9 +591,10 @@ for port in 22 53; do
 done
 cat "$d/connects"
 u=${gp%=*} want=${gp##*=}
-c=$(/usr/bin/curl -q -sS -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' "$u" 2>/dev/null || true)
+c=$(` + curl + ` -q -sS -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' "$u" 2>/dev/null || true)
 if [ "${c:-000}" = "$want" ]; then ok "the Go module proxy $u got $want"; else no "the Go module proxy $u got '${c}', want $want"; fi
-exit "$bad"`
+[ "$bad" = 0 ] || exit 1
+exit $((up * ` + strconv.Itoa(selfCheckUpstreamExit) + `))`
 }
 
 // selfCheck is the guest OS's selfCheckScript.

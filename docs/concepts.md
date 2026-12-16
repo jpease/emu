@@ -165,7 +165,9 @@ And these must hold:
   instead, and pass another host of its list.
 - `github.com` passes only on `dev`.
 
-A failure refuses the session; `self-check FAIL:` lines say which check failed. `emu run` notes when the running
+A failure refuses the session; `self-check FAIL:` lines say which check failed. On the VM route, an allowed host that
+the proxy could not reach (its CONNECT got 502: the host was offline or its network changing) is reported as that, not as
+a confinement failure: check the host's network connection and start the session again. `emu run` notes when the running
 engine's version differs from the one in `$EMU_STATE/verified.json`. `just integration`, which runs as its own emu
 instance, records the version it passed on in the default instance's `verified.json` (`~/.local/state/emu`): the only
 file a test run writes outside its instance.
