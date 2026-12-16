@@ -254,6 +254,13 @@ func TestContainerScript(t *testing.T) {
 	}
 }
 
+// lostSSHBound is how long TestContainerScriptLostSSH waits for each event it polls for. The test goes on the moment
+// the event happens, so the bound only ends a hang; how soon it happens is host speed, which has no ceiling: the
+// container runs only after a fresh copy of the test binary has started (macOS vets a new executable at its first run)
+// and the script has spawned its first `docker rm`, `ps` and `docker run`, and the watchdog removes it at its next
+// one-second tick, with another spawn.
+const lostSSHBound = time.Minute
+
 // Without a terminal nothing signals containerScript when ssh is lost: its watchdog removes the container once the
 // ssh session's process, its first ancestor named sshd*, is gone.
 func TestContainerScriptLostSSH(t *testing.T) {
@@ -276,14 +283,14 @@ func TestContainerScriptLostSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }()
-	for deadline := time.Now().Add(5 * time.Second); !exists(filepath.Join(dir, "pid")); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(lostSSHBound); !exists(filepath.Join(dir, "pid")); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the container never ran: %q", dockerCalls(dir))
 		}
 	}
 	_ = cmd.Process.Kill() // ssh lost: the session's process ends, the script lives on
 	_ = cmd.Wait()
-	for deadline := time.Now().Add(5 * time.Second); len(dockerCalls(dir)) < 3; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(lostSSHBound); len(dockerCalls(dir)) < 3; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the container was not removed after ssh was lost: %q", dockerCalls(dir))
 		}
