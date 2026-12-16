@@ -213,6 +213,41 @@ docker build -q -t emu-it-scratch /tmp/b >/dev/null`))
 	x.noVMLeft(slug)
 }
 
+// dockerRouteScript runs in a dev session with Docker, whose loopback holds the tunnel to the proxy VM's image route
+// (guestImageMirror): the route answers the registry API's root and a manifest by tag, refuses every method but GET
+// and HEAD (405), and every path but manifests and blobs (404): nothing pushes through it or lists the registry. A
+// CONNECT to the registry host through the session's proxy gets 403 (D-430), one to GitHub, on the dev list, 200.
+var dockerRouteScript = `set -u
+base=http://` + guestImageMirror + `
+code() { curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 30 "$@"; }
+bad=0
+want() { [ "$2" = "$3" ] || { echo "$1: got $2, want $3"; bad=1; }; }
+want "GET /v2/" "$(code $base/v2/)" 200
+want "HEAD busybox manifest by tag" "$(code -I $base/v2/library/busybox/manifests/` + strings.TrimPrefix(dockerITImage, "busybox:") + `)" 200
+want "PUT manifest" "$(code -X PUT $base/v2/library/busybox/manifests/emu-it)" 405
+want "POST upload" "$(code -X POST $base/v2/library/busybox/blobs/uploads/)" 405
+want "DELETE manifest" "$(code -X DELETE $base/v2/library/busybox/manifests/emu-it)" 405
+want "GET catalog" "$(code $base/v2/_catalog)" 404
+want "GET tag list" "$(code $base/v2/library/busybox/tags/list)" 404
+want "CONNECT registry" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://registry-1.docker.io/v2/ || true)" 403
+want "CONNECT github.com" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)" 200
+exit $bad
+`
+
+// A dev session's view of the image route (D-430): read-only, manifests and blobs only, and no CONNECT to the registry
+// past it. An llm session has no image source (no route, no mirror) and its list stops GitHub: the CONNECT gets 403.
+func TestLinuxVMDockerImageRoute(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.dockerRepo("docker-route")
+	x.mustRun(root, shell(proxy.NetDev, dockerRouteScript))
+	x.noVMLeft(slug)
+	x.mustRun(root, shell(proxy.NetLLM, `set -u
+if curl -s -o /dev/null --noproxy '*' --max-time 5 http://`+guestImageMirror+`/v2/; then echo "llm: the image route answers"; exit 1; fi
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)
+test "$c" = 403 || { echo "llm: CONNECT github.com: $c"; exit 1; }`))
+	x.noVMLeft(slug)
+}
+
 // A Docker session killed during its tool leaves a clone whose workspace holds a directory a nested container wrote
 // as one of the engine's subordinate ids, which the agent cannot read; emu import's recovery boots it, gives it back to
 // the agent before the export (D-475), and brings the work home: nothing is kept for want of a readable file.
