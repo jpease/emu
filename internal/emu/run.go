@@ -80,7 +80,8 @@ const RunUsage = `usage: emu run [options] [claude|codex|gemini|omp|shell] [repo
                    ask; without a terminal, or with --no-input, --fresh needs it
   --include PATH   copy an untracked/ignored path, relative to the repo root, into the workspace (repeatable; never .git)
   --force-linux    run Apple-platform-looking repos in the Linux container instead of a macOS VM
-  --wait           on the macOS VM route, queue while both VM slots are in use instead of refusing (other routes: no effect)
+  --wait           on the VM routes, queue instead of refusing when no slot is free (macOS VM: both VM slots; Linux VM: the
+                   four Linux slots and linux_vm_mem); no effect on the container route
   --golden NAME    on the macOS VM route, clone the trial golden NAME (emu vm golden provision --trial NAME) instead of
                    the newest golden; the container route refuses it
   --issue N        stage issue N of the repo's policy issues_repo, fetched with the host's gh, read-only in the session
