@@ -177,6 +177,37 @@ func TestPullRefusesWhatTheDigestsDoNotName(t *testing.T) {
 	}
 }
 
+// A cached config whose bytes changed (same size) is not trusted: Cached refuses it, and a pull fetches it again and
+// reads the registry's, so a damaged cache never gives an image other labels or layers.
+func TestPullFetchesACorruptedCachedConfigAgain(t *testing.T) {
+	r := newFakeRegistry(t)
+	idx, _ := r.index(t)
+	s := r.store(t)
+	im, err := s.Pull(context.Background(), r.ref(idx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(s.blobPath(im.Config.Digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Replace(good, []byte("0123456789abcdef"), []byte("fedcba9876543210"), 1)
+	if err := os.WriteFile(s.blobPath(im.Config.Digest), bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Cached(r.ref(idx)); err == nil {
+		t.Error("Cached took a config whose digest changed")
+	}
+	r.requests = 0
+	again, err := s.Pull(context.Background(), r.ref(idx))
+	if err != nil || again.Labels["emu.assets"] != "0123456789abcdef" || r.requests != 1 {
+		t.Errorf("pull over a changed config: %v, labels %v, %d requests (want the config fetched again)", err, again.Labels, r.requests)
+	}
+	if b, _ := os.ReadFile(s.blobPath(im.Config.Digest)); !bytes.Equal(b, good) {
+		t.Error("the cache still holds the changed config")
+	}
+}
+
 // image.pin and compose.yaml name images by digest, with or without a host and a tag; a Docker Hub name without a
 // slash is under library/. A reference without a digest names nothing fixed and is refused.
 func TestParseRef(t *testing.T) {
@@ -192,7 +223,8 @@ func TestParseRef(t *testing.T) {
 			t.Errorf("%s: %v, %v, %s; want %s at %s", tc.in, r, err, r.apiBase(), tc.want, tc.api)
 		}
 	}
-	for _, bad := range []string{"ubuntu/squid:6.6", "ghcr.io/o/emu@sha256:abc", "-x@" + d, "UPPER/case@" + d} {
+	for _, bad := range []string{"ubuntu/squid:6.6", "ghcr.io/o/emu@sha256:abc", "-x@" + d, "UPPER/case@" + d,
+		"ghcr.io/o/../emu@" + d, "ghcr.io/./emu@" + d, "ghcr.io/o//emu@" + d, "ghcr.io/o/emu/@" + d, "ghcr.io/o/..@" + d} {
 		if _, err := ParseRef(bad); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

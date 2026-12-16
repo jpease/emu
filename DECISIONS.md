@@ -8183,7 +8183,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **The cache** is `<EMU_HOST_STATE>/images/blobs/sha256/<hex>`, shared by every instance. Every manifest, config and
     layer is written through a temporary file and renamed only once its size and sha256 are the ones that named it,
     within bounds (manifest 4 MiB, config 8 MiB, layer 16 GiB). A blob already there is not fetched again, so a proxy VM
-    boot that pulls its images sends no request once it has them. A pull and a load set each blob's time to now.
+    boot that pulls its images sends no request once it has them; a cached manifest, config or other blob of at most
+    8 MiB is hashed again first and fetched again when it no longer matches. A pull and a load set each blob's time to
+    now.
   - **The load.** The archive is what `docker save` writes: `oci-layout`, `index.json` (each image's manifest
     annotated with its full name and tag, for the containerd image store), Docker's `manifest.json` (config, tag,
     layers, for Docker's own store) and each blob once. It is written from the cache into the admin's ssh to `sudo
@@ -8195,7 +8197,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     config's `diff_ids`, which is what the guest's `docker image inspect` lists after the load.
   - **Pruning.** After a golden is published and after a proxy VM's images are loaded, the cache loses each blob that
     no image this binary pins uses (read from the cache alone) and that nothing pulled or loaded for 7 days, and any
-    temporary file as old. A prune that fails only says so.
+    temporary file as old; each blob's time is read again just before it is removed, so one another process used since
+    the listing stays. A prune that fails only says so. An archive removes a blob that no longer matches only while it
+    is still the file it read.
 - **Reason:** a fresh install must make a Linux golden and boot the proxy VM with no Docker Desktop (#112). The host's
   Docker held these images only as a copy of what the registry serves by digest; the client checks the same digests
   Docker's pull did, and the guest's `docker load` checks each layer against its `diff_id` again.

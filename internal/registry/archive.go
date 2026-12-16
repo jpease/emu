@@ -99,8 +99,13 @@ func (s Store) writeBlob(tw *tar.Writer, d Descriptor) error {
 		return err
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); n != d.Size || got != d.Digest {
-		_ = os.Remove(p)
-		return fmt.Errorf("the image cache's %s changed since it was checked (%d bytes, digest %s); removed it, pull again", d.Digest, n, got)
+		// A pull may have replaced the file meanwhile with a checked copy: only the file read here goes.
+		if opened, err := f.Stat(); err == nil {
+			if now, err := os.Stat(p); err == nil && os.SameFile(opened, now) {
+				_ = os.Remove(p)
+			}
+		}
+		return fmt.Errorf("the image cache's %s changed since it was checked (%d bytes, digest %s); pull again", d.Digest, n, got)
 	}
 	return nil
 }

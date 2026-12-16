@@ -57,7 +57,8 @@ const (
 var (
 	digestShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// refShape is [host/]path[:tag]@sha256:<hex>: lower-case path components, as image.pin and compose.yaml write them.
-	refShape = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$`)
+	// Each component starts with a letter or digit, so none is empty, "." or "..".
+	refShape = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$`)
 )
 
 // Ref is an image by digest: the registry host, the repository and the digest of an index or a manifest.
@@ -319,15 +320,24 @@ func (s Store) manifest(ctx context.Context, ss *Session, r Ref, digest string) 
 	return b, s.save(bytes.NewReader(b), Descriptor{Digest: digest, Size: int64(len(b))})
 }
 
-// blob makes the cache hold d of r's repository, at most limit bytes: from the cache, or fetched and checked.
+// blob makes the cache hold d of r's repository, at most limit bytes: from the cache, or fetched and checked. A cached
+// blob of at most maxConfig bytes (a config, a small layer) is hashed again, as its content is read from the cache
+// next; a larger one is taken by its size and hashed when an archive reads it (WriteArchive). A cached blob that does
+// not match is fetched again.
 func (s Store) blob(ctx context.Context, ss *Session, r Ref, d Descriptor, limit int64) error {
 	if !digestShape.MatchString(d.Digest) || d.Size <= 0 || d.Size > limit {
 		return fmt.Errorf("%s: a blob of digest %.80q and size %d", r, d.Digest, d.Size)
 	}
 	p := s.blobPath(d.Digest)
 	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() == d.Size {
-		touch(p)
-		return nil
+		if d.Size > maxConfig {
+			touch(p)
+			return nil
+		}
+		if b, err := os.ReadFile(p); err == nil && digestOf(b) == d.Digest {
+			touch(p)
+			return nil
+		}
 	}
 	body, err := ss.Get(ctx, r.apiBase()+"/blobs/"+d.Digest, "")
 	if err != nil {
@@ -412,7 +422,12 @@ func (s Store) Prune(keep []Image, age time.Duration) (int64, error) {
 		if err != nil || !info.Mode().IsRegular() || used["sha256:"+e.Name()] || info.ModTime().After(cutoff) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Another process may have pulled or loaded the blob since the listing: its time says so.
+		p := filepath.Join(dir, e.Name())
+		if now, err := os.Stat(p); err != nil || now.ModTime().After(cutoff) {
+			continue
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}
