@@ -114,6 +114,12 @@ ARG REBAR3_SHA512=33bbd38c624f179a507ea0db611217aa3e9d99b6e65a96cdaebd933224e73a
 RUN mix local.hex "$HEX_VERSION" --force \
  && mix local.rebar rebar3 "https://github.com/erlang/rebar3/releases/download/$EMU_REBAR3_VERSION/rebar3" --sha512 "$REBAR3_SHA512" --force
 
+# A build VM (emu build on macOS, D-512) passes a dev session's settings for emu's registry proxy, its only way to npm
+# and PyPI; elsewhere they are unset and npm and uv use their own registries.
+ARG npm_config_registry
+ARG npm_config_audit
+ARG UV_DEFAULT_INDEX
+
 # Agent CLIs: installed from image/clis/package-lock.json (exact versions and integrity values for the whole tree),
 # with install scripts off. @anthropic-ai/claude-code is the one package that needs its postinstall (it replaces the
 # bin stub with the platform's native binary), so `npm rebuild` runs it alone. omp (@oh-my-pi/pi-coding-agent) is a

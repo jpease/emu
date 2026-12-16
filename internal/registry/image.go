@@ -119,6 +119,10 @@ type Image struct {
 	// layer against and what the loaded image's RootFS lists.
 	DiffIDs []string
 	Labels  map[string]string // the config's labels
+	// Entrypoint, User and Env are the config's, which emu build checks an image extension's against its base's.
+	Entrypoint []string
+	User       string
+	Env        []string
 }
 
 // ID is the image's config digest: the image ID Docker's own image store gives it on the host.
@@ -167,7 +171,10 @@ type configDoc struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
 	Config       struct {
-		Labels map[string]string `json:"Labels"`
+		Labels     map[string]string `json:"Labels"`
+		Entrypoint []string          `json:"Entrypoint"`
+		User       string            `json:"User"`
+		Env        []string          `json:"Env"`
 	} `json:"config"`
 	RootFS struct {
 		Type    string   `json:"type"`
@@ -261,6 +268,7 @@ func (s Store) readConfig(im *Image) error {
 		}
 	}
 	im.DiffIDs, im.Labels = c.RootFS.DiffIDs, c.Config.Labels
+	im.Entrypoint, im.User, im.Env = c.Config.Entrypoint, c.Config.User, c.Config.Env
 	return nil
 }
 

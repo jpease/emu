@@ -247,7 +247,7 @@ func isBase(ref string) bool { return ref == "${"+BaseArg+"}" || ref == "$"+Base
 
 // checkArgs checks that every pin is a declared ARG (a pin nothing reads would be recorded on the image yet change
 // nothing) and that every ARG without a default gets a value: a pin, a default before the first FROM (vals holds
-// both), or one emu build or BuildKit sets.
+// both), or one emu build (PassedArgs) or BuildKit sets.
 func checkArgs(ins []instruction, pins []Pin, vals map[string]string, bad func(instruction, string, ...any)) {
 	declared := map[string]bool{}
 	for _, in := range ins {
@@ -258,7 +258,7 @@ func checkArgs(ins []instruction, pins []Pin, vals map[string]string, bad func(i
 			k, _, hasDefault := strings.Cut(f, "=")
 			declared[k] = true
 			_, known := vals[k]
-			if !hasDefault && !known && k != BaseArg && !slices.Contains(platformArgs, k) {
+			if !hasDefault && !known && k != BaseArg && !slices.Contains(platformArgs, k) && !slices.Contains(PassedArgs, k) {
 				bad(in, "ARG %s has no default and no pin; add %s=VALUE to the pins file", k, k)
 			}
 		}

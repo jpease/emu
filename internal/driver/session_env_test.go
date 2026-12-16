@@ -107,6 +107,19 @@ func TestPathRecord(t *testing.T) {
 	}
 }
 
+// A build VM passes a dev session's registry settings as build arguments, which an extension may declare without a
+// default: imageext.PassedArgs names exactly those settings.
+func TestImageExtPassedArgsAreTheRegistrySettings(t *testing.T) {
+	var names []string
+	for _, kv := range RegistryEnv(&RunOptions{Net: proxy.NetDev}, "http://127.0.0.1:3131") {
+		name, _, _ := strings.Cut(kv, "=")
+		names = append(names, name)
+	}
+	if !slices.Equal(names, imageext.PassedArgs) {
+		t.Errorf("RegistryEnv sets %v; imageext.PassedArgs = %v", names, imageext.PassedArgs)
+	}
+}
+
 // An image extension may not set any variable a session sets itself: imageext's list covers reservedEnv, and
 // every variable SessionEnv sets.
 func TestImageExtOwnsEverySessionVariable(t *testing.T) {

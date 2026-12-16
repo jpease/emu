@@ -278,7 +278,7 @@ func TestLinuxVMSessionImage(t *testing.T) {
 		if err != nil || !ok || want.String() != gi.Base.Pulled {
 			t.Fatalf("the golden holds %s, image.pin pins %q (%v, %v): run emu vm golden linux as the instance %q", gi.Base.Pulled, p.Ref(), ok, err, testinstance.Name)
 		}
-	} else if id, ok := imageext.ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
+	} else if id, ok := imageext.StoreImages(imageStore(x.c)).ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
 		t.Fatalf("the golden holds %s of %s, the host %q (%v): run emu vm golden linux as the instance %q", gi.Base.Host, gi.Base.Ref, id, ok, testinstance.Name)
 	}
 	root, _ := x.linuxRepo("image")

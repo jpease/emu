@@ -3,29 +3,63 @@ package imageext
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
 )
 
 // imageInfo is the part of `docker image inspect` the checks read.
 type imageInfo struct {
 	ID     string `json:"Id"`
-	Config struct {
-		Labels     map[string]string
-		Entrypoint []string
-		User       string
-		Env        []string // NAME=value, the base's included
-	}
+	Config imageConfig
 	RootFS struct {
 		Layers []string
 	}
 }
 
-// inspect reads ref from the local image store; nil when it is not there. ctx is the trace parent of the docker run.
-func inspect(ctx context.Context, ref string) *imageInfo {
+type imageConfig struct {
+	Labels     map[string]string
+	Entrypoint []string
+	User       string
+	Env        []string // NAME=value, the base's included
+}
+
+// Images is where the host keeps the images emu builds and pulls for its sessions: the host's Docker on a Linux host,
+// emu's own image store on macOS, which has no Docker (D-512).
+type Images struct{ store *registry.Store }
+
+// HostImages is this host's: emu's image store under hostStateDir on macOS, else the host's Docker.
+func HostImages(hostStateDir string) Images {
+	if runtime.GOOS == "darwin" {
+		return StoreImages(registry.HostStore(hostStateDir))
+	}
+	return Images{}
+}
+
+// StoreImages is the images of s, by their local tags.
+func StoreImages(s registry.Store) Images { return Images{store: &s} }
+
+// Answers is nil when the images can be asked: always for the store, while the daemon answers for the host's Docker.
+func (im Images) Answers(ctx context.Context) error {
+	if im.store != nil {
+		return nil
+	}
+	return docker.NeedDocker(ctx)
+}
+
+// inspect reads ref from the images; nil when it is not there. ctx is the trace parent of the docker run.
+func (im Images) inspect(ctx context.Context, ref string) *imageInfo {
+	if im.store != nil {
+		i, err := im.store.Local(ref)
+		if err != nil {
+			return nil
+		}
+		return infoOf(i)
+	}
 	out, err := sys.OutputCmd(ctx, docker.Docker("image", "inspect", "--format", "{{json .}}", ref))
 	if err != nil {
 		return nil
@@ -37,9 +71,16 @@ func inspect(ctx context.Context, ref string) *imageInfo {
 	return &info
 }
 
-// ImageID is ref's local image ID; ok is false when the image is not in the local store.
-func ImageID(ctx context.Context, ref string) (id string, ok bool) {
-	info := inspect(ctx, ref)
+// infoOf is i as the checks read it: Docker's image ID is the config's digest, and its layers the uncompressed ones.
+func infoOf(i registry.Image) *imageInfo {
+	info := &imageInfo{ID: i.ID(), Config: imageConfig{Labels: i.Labels, Entrypoint: i.Entrypoint, User: i.User, Env: i.Env}}
+	info.RootFS.Layers = i.DiffIDs
+	return info
+}
+
+// ImageID is ref's image ID; ok is false when the images do not hold it.
+func (im Images) ImageID(ctx context.Context, ref string) (id string, ok bool) {
+	info := im.inspect(ctx, ref)
 	if info == nil {
 		return "", false
 	}
@@ -59,9 +100,15 @@ const (
 
 // Check reports the state of n's image against the base image base and the definition under configDir. A definition
 // that cannot be read (removed since the build) is not compared.
-func Check(ctx context.Context, configDir string, n Name, base string) State {
+func (im Images) Check(ctx context.Context, configDir string, n Name, base string) State {
 	def, _ := DefDigest(Dir(configDir, n))
-	return judge(n, def, inspect(ctx, base), inspect(ctx, n.Tag()))
+	return judge(n, def, im.inspect(ctx, base), im.inspect(ctx, n.Tag()))
+}
+
+// CheckBuilt checks built, the image a build VM made of e, as Build checks its staged image (verifyStaged), against
+// the base image base among im.
+func (im Images) CheckBuilt(ctx context.Context, e Extension, base string, built registry.Image) error {
+	return verifyStaged(e, im.inspect(ctx, base), infoOf(built))
 }
 
 // judge is Check on inspected images and the definition's current digest def ("" when unknown); nil is an image the
@@ -124,8 +171,8 @@ func (s State) Short(n Name) string {
 
 // BuiltPins is the pins n's local image was built with (its emu.pin.NAME labels, by NAME); nil when the image is not
 // in the local store.
-func BuiltPins(ctx context.Context, n Name) map[string]string {
-	info := inspect(ctx, n.Tag())
+func (im Images) BuiltPins(ctx context.Context, n Name) map[string]string {
+	info := im.inspect(ctx, n.Tag())
 	if info == nil {
 		return nil
 	}

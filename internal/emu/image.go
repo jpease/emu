@@ -25,7 +25,8 @@ func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kin
 		sys.Info("note: the policy's image key applies on the container route only; this %s session does not use %s", kind, n.Tag())
 		return nil
 	}
-	s := imageext.Check(ctx, c.ConfigDir, n, c.Image)
+	im := imageext.HostImages(c.HostStateDir)
+	s := im.Check(ctx, c.ConfigDir, n, c.Image)
 	if err := s.Err(n); err != nil {
 		return err
 	}
@@ -33,7 +34,7 @@ func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kin
 		sys.Info("%s", w)
 	}
 	if s != imageext.Missing {
-		warnPinDrift(ctx, root, n)
+		warnPinDrift(ctx, im, root, n)
 	}
 	return nil
 }
@@ -55,7 +56,8 @@ func imageRows(c *config.Config, ws []workspace.Info) []imageRow {
 	if err != nil {
 		return nil // workStates already reported it
 	}
-	dockerUp := docker.NeedDocker(context.Background()) == nil
+	im := imageext.HostImages(c.HostStateDir)
+	known := im.Answers(context.Background()) == nil
 	var rows []imageRow
 	for _, w := range ws {
 		n := p.RepoImage(w.Repo)
@@ -63,8 +65,8 @@ func imageRows(c *config.Config, ws []workspace.Info) []imageRow {
 			continue
 		}
 		state := "unknown (Docker is not running)"
-		if dockerUp {
-			state = imageext.Check(context.Background(), c.ConfigDir, n, c.Image).Short(n)
+		if known {
+			state = im.Check(context.Background(), c.ConfigDir, n, c.Image).Short(n)
 		}
 		rows = append(rows, imageRow{w.Slug.String(), n.Tag(), state})
 	}
@@ -90,7 +92,8 @@ func renderImages(rows []imageRow) string {
 // command that removes it; none when Docker is not running or there are none. A tag a running build holds is no
 // leftover.
 func stagingNotes(c *config.Config) []string {
-	if docker.NeedDocker(context.Background()) != nil {
+	// A macOS host has no staging tags: its build VM tags an extension only once it checked out (D-512).
+	if Drivers(c).Container == nil || docker.NeedDocker(context.Background()) != nil {
 		return nil
 	}
 	refs, err := imageext.LeftoverStaging(imageext.LockDir(c.TmpDir))

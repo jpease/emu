@@ -119,7 +119,7 @@ func buildExtension(c *config.Config, n imageext.Name) error {
 	if err != nil {
 		return err
 	}
-	baseID, ok := imageext.ImageID(context.Background(), c.Image)
+	baseID, ok := imageext.Images{}.ImageID(context.Background(), c.Image)
 	if !ok {
 		return sys.Refuse(fmt.Sprintf("base image %s not found", c.Image), "emu build base")
 	}
@@ -194,14 +194,19 @@ func outdated(names []string, state func(imageext.Name) imageext.State) []string
 	return picked
 }
 
-// outdatedDefined is outdated over the extensions defined under the config directory, against the local base.
-func outdatedDefined(c *config.Config) ([]string, error) {
+// outdatedDefined is outdated over the extensions defined under the config directory, against the base in im. With
+// baseChanges (the run is about to give the base tag another image) one on the current base is out of date too.
+func outdatedDefined(c *config.Config, im imageext.Images, baseChanges bool) ([]string, error) {
 	names, err := imageext.Defined(c.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
 	return outdated(names, func(n imageext.Name) imageext.State {
-		return imageext.Check(context.Background(), c.ConfigDir, n, c.Image)
+		s := im.Check(context.Background(), c.ConfigDir, n, c.Image)
+		if baseChanges && s == imageext.Current {
+			return imageext.Stale
+		}
+		return s
 	}), nil
 }
 

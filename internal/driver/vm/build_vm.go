@@ -1,0 +1,255 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/registry"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+)
+
+// The build VM (D-512): on macOS, `emu build` runs Docker's builder in a throwaway clone of the build bundle, the Linux
+// golden's disk before its session images were loaded (linux-build-<digest>.bundle, kept by emu vm golden linux). The
+// clone boots as a session's does: a Linux slot under linux_vm_mem, the vm-pf rules, the neighbour check, its own host
+// key, the self-check. Its only network is the tunnel to the instance's proxy VM: the dev listener of its slot, whose
+// rule adds the registries the build's Dockerfiles pull their base images from, and the registry proxy. The guest's
+// root Docker (its daemon's proxy is the tunnel, the golden's /etc/docker/daemon.json) builds each image with the host's
+// network namespace, so RUN steps reach the same proxy, and `docker save` brings the image into the host's image cache,
+// where the goldens and the proxy VM load it from.
+
+// buildVMPurpose names the build VM's scratch bundle and its slot's holder.
+const buildVMPurpose = "linux-builder"
+
+// buildVMLimit bounds a build VM's life: emu-vm's deadline, past every build of one emu build.
+const buildVMLimit = 4 * time.Hour
+
+// linuxBuildPrefix starts a build bundle's name; linuxBuildPattern matches one.
+const linuxBuildPrefix = "linux-build-"
+
+var linuxBuildPattern = regexp.MustCompile(`^` + linuxBuildPrefix + `[0-9a-f]{12}\.bundle$`)
+
+// linuxBuildName names the build bundle of the Linux image whose disk archive has digest archiveDigest.
+func linuxBuildName(archiveDigest string) string {
+	return linuxBuildPrefix + strings.TrimPrefix(archiveDigest, "sha256:")[:12] + ".bundle"
+}
+
+// newestBuildBundle is the build bundle build VMs clone, "" when vm_dir has none: the newest by its host key pin, as
+// the Linux goldens are found (linuxGoldens).
+func newestBuildBundle(m images) (string, error) {
+	names, err := m.bundles(linuxBuildPattern)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	newestAt, newestName := time.Time{}, ""
+	for _, n := range names {
+		fi, err := os.Stat(linuxKnownHosts(m.golden(n)))
+		if err == nil && fi.ModTime().After(newestAt) {
+			newestAt, newestName = fi.ModTime(), n
+		}
+	}
+	if newestName == "" {
+		return "", nil
+	}
+	return m.golden(newestName), nil
+}
+
+// BuildSpec is one image a build VM builds.
+type BuildSpec struct {
+	Tag        string                // the image's tag in the guest, as `docker build -t` takes it
+	Dockerfile string                // the Dockerfile's path in the context
+	Args       []string              // docker build's other arguments: --build-arg, --label, --target
+	Context    func(io.Writer) error // writes the build context, a tar stream
+	// Base is an image of the host's cache the build takes by its tag (an image extension's FROM ${BASE}): loaded into
+	// the guest's Docker first, once per build VM. nil for none.
+	Base *registry.Tagged
+}
+
+// BuildVM is a running build VM.
+type BuildVM struct {
+	s      *session
+	store  registry.Store
+	loaded []string // the IDs of the images loaded into its Docker
+}
+
+// StartBuildVM boots a build VM whose slot's rule adds hosts, the registries its builds pull from, to the dev
+// profile's lists; d is the Linux VM driver. It refuses, as a session does, when the host is not set up, the proxy VM
+// does not start, or no Linux slot is free within the memory cap. Close ends it.
+func (d *Driver) StartBuildVM(ctx context.Context, hosts []proxy.Host) (*BuildVM, error) {
+	if !d.plat.linux {
+		return nil, errors.New("a build VM is a Linux VM")
+	}
+	p, err := d.buildPlan(ctx, hosts)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.ensureProxy(ctx, d.c); err != nil {
+		return nil, err
+	}
+	s := d.newSession(ctx, p)
+	s.clone = images{dir: p.vmDir}.scratchOf(buildVMPurpose, d.pid)
+	b := &BuildVM{s: s, store: imageStore(d.c)}
+	if err := b.start(ctx); err != nil {
+		b.Close()
+		return nil, err
+	}
+	return b, nil
+}
+
+// buildPlan is the build VM's boot: the newest build bundle, the instance's Linux VM size, the dev profile and shell
+// class (no provider key, no LLM vendor), the registries' hosts on its slot, the admin's login and emu-vm's deadline.
+func (d *Driver) buildPlan(ctx context.Context, hosts []proxy.Host) (sessionPlan, error) {
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if err := d.proxyVMSetUp(ctx, vmDir); err != nil {
+		return sessionPlan{}, err
+	}
+	bundle, err := newestBuildBundle(images{dir: vmDir})
+	if err != nil {
+		return sessionPlan{}, err
+	}
+	if bundle == "" {
+		return sessionPlan{}, sys.Refuse("vm_dir holds no build bundle, the Linux golden's disk build VMs clone", "emu vm golden linux")
+	}
+	p := sessionPlan{slug: repo.Slug{S: "emu-build"}, vmDir: vmDir, golden: bundle, vmName: d.plat.name,
+		net: proxy.NetDev, class: proxy.ClassOf(tool.ToolShell, false), hosts: hosts, floor: sys.DefaultMinFree}
+	if p.size, err = d.sizeFor(driver.RunOptions{}, ""); err != nil {
+		return sessionPlan{}, err
+	}
+	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
+		return sessionPlan{}, err
+	}
+	if p.admin, err = d.admin(); err != nil {
+		return sessionPlan{}, err
+	}
+	p.deadline = d.fx.clk.now().Add(buildVMLimit)
+	return p, nil
+}
+
+// start boots the clone, gives its slot the registries' hosts, opens the tunnel, watches the confinement, runs the
+// self-check of a dev session and starts the guest's Docker.
+func (b *BuildVM) start(ctx context.Context) error {
+	s := b.s
+	if err := s.boot(ctx, "", buildVMPurpose, false); err != nil {
+		return err
+	}
+	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
+		return sys.Errorf("the proxy VM did not take the build's registries: %v", err)
+	}
+	if err := s.openTunnel(ctx); err != nil {
+		return err
+	}
+	s.watchEgress()
+	if err := sys.InSpan(ctx, "self-check", s.selfCheck, sys.WaitsOn(s.tunnelUp.ID())); err != nil {
+		return err
+	}
+	if err := s.g.ssh(ctx, s.p.admin, dockerStartCommand(), cmdIO{}); err != nil {
+		return fmt.Errorf("start Docker in the build VM: %w", err)
+	}
+	return nil
+}
+
+// buildArgs are the arguments every build gets: the host's network namespace, so RUN steps reach the tunnel's proxy on
+// the guest's loopback, that proxy as the predefined proxy arguments (never kept in the image), and a dev session's
+// registry settings for emu's registry proxy, which a Dockerfile takes by declaring them as ARG.
+func buildArgs() []string {
+	args := []string{"--network", "host"}
+	for _, kv := range append(proxyBuildArgs(), driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)...) {
+		args = append(args, "--build-arg", kv)
+	}
+	return args
+}
+
+// proxyBuildArgs are Docker's predefined proxy build arguments, pointing at the tunnel.
+func proxyBuildArgs() []string {
+	proxyURL := "http://" + guestPort
+	return []string{"HTTP_PROXY=" + proxyURL, "HTTPS_PROXY=" + proxyURL, "http_proxy=" + proxyURL, "https_proxy=" + proxyURL,
+		"NO_PROXY=" + guestNoProxy, "no_proxy=" + guestNoProxy}
+}
+
+// buildCommand is the admin's command that builds spec from the context on its stdin.
+func buildCommand(spec BuildSpec) string {
+	argv := []string{"/usr/bin/sudo", "-n", "/usr/bin/docker", "build", "-t", spec.Tag}
+	if spec.Dockerfile != "" {
+		argv = append(argv, "-f", spec.Dockerfile)
+	}
+	argv = slices.Concat(argv, buildArgs(), spec.Args, []string{"-"})
+	return remoteCommand(argv...)
+}
+
+// Build builds spec in the guest's Docker, its output on the owner's terminal, saves the image into the host's
+// image cache and returns it, untagged there: the caller checks it, then tags it.
+func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, error) {
+	s := b.s
+	if spec.Base != nil && !slices.Contains(b.loaded, spec.Base.Image.ID()) {
+		sys.Info("loading %s into the build VM's Docker", spec.Base.Tag)
+		if err := streamArchive(ctx, s.g, s.p.admin, b.store, []registry.Tagged{*spec.Base}); err != nil {
+			return registry.Image{}, err
+		}
+		b.loaded = append(b.loaded, spec.Base.Image.ID())
+	}
+	pr, pw := io.Pipe()
+	go func() { _ = pw.CloseWithError(spec.Context(pw)) }()
+	err := s.g.ssh(ctx, s.p.admin, buildCommand(spec), cmdIO{stdin: pr})
+	_ = pr.Close()
+	if err != nil {
+		return registry.Image{}, b.lost(fmt.Errorf("building %s in the build VM: %w", spec.Tag, err))
+	}
+	return b.save(ctx, spec.Tag)
+}
+
+// save streams `docker save` of tag from the guest into the host's image cache.
+func (b *BuildVM) save(ctx context.Context, tag string) (registry.Image, error) {
+	pr, pw := io.Pipe()
+	type imported struct {
+		ims []registry.Image
+		err error
+	}
+	done := make(chan imported, 1)
+	go func() {
+		ims, err := b.store.Import(pr)
+		_ = pr.CloseWithError(err)
+		done <- imported{ims, err}
+	}()
+	serr := b.s.g.ssh(ctx, b.s.p.admin, remoteCommand("/usr/bin/sudo", "-n", "/usr/bin/docker", "save", tag), cmdIO{stdout: pw})
+	_ = pw.CloseWithError(serr)
+	r := <-done
+	switch {
+	case serr != nil:
+		return registry.Image{}, b.lost(fmt.Errorf("docker save of %s in the build VM: %w", tag, serr))
+	case r.err != nil:
+		return registry.Image{}, fmt.Errorf("the image %s from the build VM: %w", tag, r.err)
+	case len(r.ims) != 1:
+		return registry.Image{}, fmt.Errorf("docker save of %s wrote %d images", tag, len(r.ims))
+	}
+	return r.ims[0], nil
+}
+
+// lost is err, or why the build VM stopped under it when emu stopped it: its floor, its egress confinement.
+func (b *BuildVM) lost(err error) error {
+	switch {
+	case b.s.egressLost.Load():
+		return sys.Errorf("the build VM lost its egress confinement (see above), so emu stopped it")
+	case b.s.breached.Load():
+		return sys.Errorf("vm_dir's volume went below its free-space floor during the build, so emu stopped the build VM")
+	}
+	return err
+}
+
+// Close stops and deletes the build VM, its slot and its hosts released.
+func (b *BuildVM) Close() {
+	b.s.teardown(context.WithoutCancel(b.s.ctx), false)
+	b.s.close()
+}

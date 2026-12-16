@@ -209,7 +209,7 @@ func (d *Driver) planImage(ctx context.Context, p *sessionPlan, o *driver.RunOpt
 		}
 		return nil
 	}
-	id, note, err := resolveSessionImage(ctx, d.c.ConfigDir, p.golden, o.Image)
+	id, note, err := resolveSessionImage(ctx, d.c, p.golden, o.Image)
 	if err != nil {
 		return err
 	}

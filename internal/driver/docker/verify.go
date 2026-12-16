@@ -186,7 +186,7 @@ func verifyImageReady(ctx context.Context, c *config.Config, ext imageext.Name) 
 	if ext == "" {
 		return ensureImage(ctx, c)
 	}
-	return imageext.Check(ctx, c.ConfigDir, ext, c.Image).Err(ext)
+	return imageext.HostImages(c.HostStateDir).Check(ctx, c.ConfigDir, ext, c.Image).Err(ext)
 }
 
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only

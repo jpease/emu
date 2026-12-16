@@ -98,8 +98,8 @@ func majorOf(v string) string {
 }
 
 // warnPinDrift prints pinDrift's warnings for the session image n of the repo at root.
-func warnPinDrift(ctx context.Context, root string, n imageext.Name) {
-	for _, w := range pinDrift(root, n, imageext.BuiltPins(ctx, n)) {
+func warnPinDrift(ctx context.Context, im imageext.Images, root string, n imageext.Name) {
+	for _, w := range pinDrift(root, n, im.BuiltPins(ctx, n)) {
 		sys.Info("%s", w)
 	}
 }

@@ -366,10 +366,31 @@ func buildArgs(c *config.Config, assets string) []string {
 	return append(a, "-t", c.Image, filepath.Join(c.Root, "image"))
 }
 
+// Exec builds o's targets: on macOS into emu's image store, in a build VM (D-512); on a Linux host in its Docker.
 func (o buildCommand) Exec(c *config.Config) error {
 	if !o.all && !o.refresh && !o.base && len(o.names) == 0 {
 		return noTarget(c)
 	}
+	var err error
+	if macOSHost {
+		err = vmdriver.BuildImages(context.Background(), c, vmdriver.ImageBuild{
+			Base: o.all || o.refresh || o.base, Refresh: o.refresh, Local: o.local,
+			Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
+			Each:       buildEach,
+		})
+	} else {
+		err = o.dockerBuild(c)
+	}
+	if o.base {
+		if left, lerr := outdatedDefined(c, imageext.HostImages(c.HostStateDir), false); lerr == nil && len(left) > 0 {
+			fmt.Fprintf(os.Stderr, "note: image extensions on an earlier base until rebuilt: %s; run: emu build refresh\n", strings.Join(left, ", "))
+		}
+	}
+	return err
+}
+
+// dockerBuild is Exec on a Linux host: the base, then the extensions, in the host's Docker.
+func (o buildCommand) dockerBuild(c *config.Config) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
@@ -378,27 +399,21 @@ func (o buildCommand) Exec(c *config.Config) error {
 			return err
 		}
 	}
-	names, err := o.extensions(c)
+	names, err := o.extensions(c, imageext.Images{}, false)
 	if err != nil {
 		return err
 	}
-	err = buildEach(names, func(n imageext.Name) error { return buildExtension(c, n) })
-	if o.base {
-		if left, lerr := outdatedDefined(c); lerr == nil && len(left) > 0 {
-			fmt.Fprintf(os.Stderr, "note: image extensions on an earlier base until rebuilt: %s; run: emu build refresh\n", strings.Join(left, ", "))
-		}
-	}
-	return err
+	return buildEach(names, func(n imageext.Name) error { return buildExtension(c, n) })
 }
 
-// extensions is what o builds after the base: every defined extension for all, the outdated ones for refresh, else
-// the names given.
-func (o buildCommand) extensions(c *config.Config) ([]string, error) {
+// extensions is what o builds after the base: every defined extension for all, the outdated ones in im for refresh
+// (see outdatedDefined for baseChanges), else the names given.
+func (o buildCommand) extensions(c *config.Config, im imageext.Images, baseChanges bool) ([]string, error) {
 	switch {
 	case o.all:
 		return imageext.Defined(c.ConfigDir)
 	case o.refresh:
-		names, err := outdatedDefined(c)
+		names, err := outdatedDefined(c, im, baseChanges)
 		if err == nil && len(names) == 0 {
 			fmt.Println("no image extension needs a rebuild")
 		}

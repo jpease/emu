@@ -77,7 +77,7 @@ func TestSessionImageExtension(t *testing.T) {
 		t.Errorf("extension: %q %q %v", id, note, err)
 	}
 	_, _, err := sessionImage(gi, "web-test", "", "sha256:def")
-	if err == nil || !strings.Contains(err.Error(), "does not report emu-web-test:latest") ||
+	if err == nil || !strings.Contains(err.Error(), "image cache holds no emu-web-test:latest") ||
 		sys.RefusalOf(err.Error()).Try != "emu build web-test, then emu vm golden linux" {
 		t.Errorf("extension the host cannot report: %v", err)
 	}
