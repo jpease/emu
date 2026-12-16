@@ -2,10 +2,47 @@
 
 // The VM driver against real VMs (docs/design-vm-driver.md, step 6 acceptance). Opt-in: they boot macOS clones of
 // the newest golden, load the vm-pf anchor and need the proxy, so they run only with `-tags vm` on a host where
-// `emu vm doctor` passes, with vm_dir, mem and cpus set in policy.toml and bin/emu-vm built (`just build`). Each
-// session runs the `shell` tool, which needs no agent CLI.
+// `emu vm doctor` passes and bin/emu-vm is built (`just build`). Each session runs the `shell` tool, which needs no
+// agent CLI.
 //
-//	GOCACHE=... go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run 'TestVM'
+// They run as the emu instance "it" (testinstance.Settings; EMU_IT_INSTANCE with its own EMU_PORT_BASE and
+// EMU_NET_POOL_* names another), as the Linux suite does (linux_integration_test.go), never as the owner's default
+// instance: the macOS route leaves through the proxy VM (D-511), whose supervisor runs in the test process, and the
+// default instance's own sessions and its `emu down`, `emu reload` and `emu vm proxy stop` must not meet it. They
+// skip unless the instance's vm_dir holds a macOS golden. The instance's config directory (EMU_CONFIG, default
+// ~/.config/emu-it) needs:
+//
+//   - policy.toml: vm_dir, cpus, and mem = "4g" or more (a macOS guest boots with 4 GiB at least). The Linux suite's
+//     policy has mem = "2g": TestLinuxVMMemoryCap's cap of 5 GiB fits a 2 GiB session and the proxy VM's 2 GiB, and
+//     refuses a 4 GiB one at once. So one instance serves both suites with two config directories: the Linux suite's
+//     (mem = "2g") and one for this suite (EMU_CONFIG), whose policy.toml has the same vm_dir and mem = "4g" and
+//     whose vm is a link to the Linux one's.
+//   - vm/: the keys the golden's guest trusts (below) beside vm/linux, the Linux golden's keys.
+//   - in vm_dir, the instance's Linux golden (`emu vm golden linux` as the instance, as for the Linux suite) for the
+//     proxy VM, which every macOS session leaves through.
+//
+// No emu command puts a macOS golden into another instance. `emu vm golden create` and `emu vm golden provision` as
+// the instance make one from the IPSW (60 GiB, with the manual Setup Assistant step); a golden made by the default
+// instance serves too, as an APFS clone of its bundle, its sidecar files and the keys it trusts. What a golden is
+// bound to is the keys of the config directory that made it: the admin and agent public keys in the guest's
+// authorized_keys, the base's host key (the config directory's vm/known_hosts pins it, until a session's boot
+// replaces it) and the admin's account name (vm/admin-user). Nothing in it names an instance, a path or a port: the
+// guest's proxy is the session's own tunnel to 127.0.0.1:3128. So, with DIR the default instance's vm_dir, VM_DIR the
+// test instance's (on the same APFS volume, or the copy is of the whole disk image), CONF the default instance's
+// config directory and IT_CONF the test instance's, and NAME the newest golden-DATE-DIGEST.bundle:
+//
+//	cp -c -R DIR/NAME DIR/NAME.macos DIR/NAME.session-host-key DIR/NAME.trees VM_DIR/
+//	mkdir -p -m 700 IT_CONF/vm
+//	cp -c CONF/vm/{admin_ed25519,admin_ed25519.pub,agent_ed25519,agent_ed25519.pub,known_hosts,admin-user,guest-macos} IT_CONF/vm/
+//
+// A session refuses a golden without its .session-host-key sidecar; .macos and .trees only feed `emu vm doctor` and
+// the next provision's report. The clone shares the default's blocks until a guest writes to them, as every session's
+// clone of it does.
+//
+// A test boots one macOS VM, or two (TestVMThirdSessionRefusedAndQueued, TestVMRepoHostsPerSlot,
+// TestVMGuestToGuestBlocked, TestVMLeaseSpoofRecorded: both slots), each with the proxy VM beside it.
+//
+//	go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run 'TestVM'
 package vm
 
 import (
@@ -14,7 +51,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,25 +58,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
 
-// newVMIT is the macOS VM driver on this host, with emu-vm taken from the checkout's bin/.
+// newVMIT is the macOS VM driver of the instance "it" on this host, with emu-vm taken from the checkout's bin/. It
+// skips unless the instance's vm_dir holds a macOS golden, and fails before starting the proxy VM when the instance's
+// policy cannot size a macOS VM.
 func newVMIT(t *testing.T) *vmIT {
 	t.Helper()
-	c, err := config.LoadConfig()
-	if err != nil {
-		t.Fatal(err)
+	c, p := enterTestInstance(t)
+	gs, err := images{dir: p.VMDir}.goldens()
+	if newest(gs) == "" {
+		t.Skipf("no macOS golden in vm_dir %q (%v): make one as the instance %q, or clone the default instance's with its keys (the header of vm_integration_test.go)", p.VMDir, err, testinstance.Name)
 	}
-	_, file, _, _ := runtime.Caller(0)
-	c.ExeDir = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
+	if _, err := vmSizeFor(c, driver.RunOptions{}, ""); err != nil {
+		t.Fatalf("the instance %q's policy %s cannot size a macOS VM: %v (a macOS VM needs mem = \"4g\" or more, which the Linux suite's policy does not have: give this suite an EMU_CONFIG of its own, see the header of vm_integration_test.go)", testinstance.Name, filepath.Join(c.ConfigDir, policy.PolicyFile), err)
+	}
 	d := New(c)
 	if err := d.Doctor(context.Background(), repo.Path{}, sys.DefaultMinFree); err != nil {
 		t.Fatalf("the host cannot run VM sessions: %v", err)
