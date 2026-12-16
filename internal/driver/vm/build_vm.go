@@ -115,15 +115,18 @@ func (d *Driver) buildPlan(ctx context.Context) (sessionPlan, error) {
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if err := d.proxyVMSetUp(ctx, vmDir); err != nil {
-		return sessionPlan{}, err
-	}
 	bundle, err := newestBuildBundle(images{dir: vmDir})
 	if err != nil {
 		return sessionPlan{}, err
 	}
 	if bundle == "" {
 		return sessionPlan{}, sys.Refuse("vm_dir holds no build bundle, the Linux golden's disk build VMs clone", "emu vm golden linux")
+	}
+	if err := d.pfSetUp(ctx); err != nil {
+		return sessionPlan{}, err
+	}
+	if problems := d.vmTool(ctx, d.exe()); len(problems) > 0 {
+		return sessionPlan{}, sys.Errorf("%s", strings.Join(problems, "; "))
 	}
 	p := sessionPlan{slug: repo.Slug{S: "emu-build"}, vmDir: vmDir, golden: bundle, vmName: d.plat.name,
 		net: proxy.NetDev, class: proxy.ClassOf(tool.ToolShell, false), floor: sys.DefaultMinFree}

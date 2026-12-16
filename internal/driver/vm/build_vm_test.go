@@ -21,6 +21,7 @@ import (
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // The Debian archive is a build VM's alone (D-512): every build slot has it, and no shipped list a session's slot or
@@ -197,6 +198,60 @@ func TestOfflineBuildCommand(t *testing.T) {
 	cmd := buildCommand(BuildSpec{Tag: "emu-goproxy:x", Offline: true})
 	if !strings.Contains(cmd, "--network none") || strings.Contains(cmd, "PROXY") || strings.Contains(cmd, "registry") {
 		t.Errorf("offline build: %s", cmd)
+	}
+}
+
+// A checkout's first emu build base runs with a build bundle and no Linux golden (CONTRIBUTING's flow, D-512): the
+// build VM's plan takes the build bundle, checking vm-pf and emu-vm rather than a golden, and the proxy VM it goes
+// online through clones the build bundle. A golden, once there, is the proxy VM's base again; with neither, the
+// proxy VM refuses naming emu vm golden linux.
+func TestBuildWithOnlyABuildBundle(t *testing.T) {
+	r := newRig(t)
+	d := *r.d
+	d.plat = &linux
+	if err := os.RemoveAll(filepath.Join(r.vmDir, testLinuxGolden)); err != nil {
+		t.Fatal(err)
+	}
+	build := filepath.Join(r.vmDir, linuxBuildName("sha256:0123456789abcdef"))
+	writeFile(t, linuxKnownHosts(build), "PIN")
+	if err := os.MkdirAll(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.buildPlan(context.Background())
+	if err != nil || p.golden != build || p.net != proxy.NetDev || len(p.hosts) != 0 {
+		t.Fatalf("buildPlan: %+v, %v; want the build bundle, dev, no hosts before Online", p, err)
+	}
+	pv := d.proxyVM()
+	if err := d.proxyVMSetUp(context.Background(), r.vmDir); err != nil {
+		t.Errorf("the proxy VM refuses with a build bundle: %v", err)
+	}
+	if b, err := pv.base(r.vmDir); err != nil || b != build {
+		t.Errorf("proxy VM base %q, %v; want the build bundle", b, err)
+	}
+	golden := filepath.Join(r.vmDir, testLinuxGolden)
+	writeFile(t, linuxKnownHosts(golden), "PIN")
+	if err := os.MkdirAll(golden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := pv.base(r.vmDir); err != nil || b != golden {
+		t.Errorf("proxy VM base %q, %v; want the golden once there is one", b, err)
+	}
+	for _, b := range []string{golden, build} {
+		if err := errors.Join(os.Remove(linuxKnownHosts(b)), os.RemoveAll(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ref sys.Refusal
+	if err := pv.noGolden(r.vmDir); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+		t.Errorf("neither a golden nor a build bundle: %v", err)
+	}
+	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
+	writeFile(t, linuxKnownHosts(build), "PIN")
+	if err := os.MkdirAll(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.buildPlan(context.Background()); !errors.As(err, &ref) || ref.Try != "emu vm install" {
+		t.Errorf("a build VM with a drifted vm-pf: %v; want a refusal naming emu vm install", err)
 	}
 }
 

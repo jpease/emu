@@ -8346,7 +8346,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     proxy build arguments and a dev session's registry-proxy settings as build arguments a Dockerfile may declare
     without a default (`image/Dockerfile` does for npm and uv).
   - With no session image for this binary's sources (a development checkout), `emu vm golden linux` makes the build
-    bundle only and names `emu build base && emu vm golden linux`.
+    bundle only and names `emu build base && emu vm golden linux`. A build VM then needs no golden (its plan checks
+    the build bundle, vm-pf and emu-vm), and the proxy VM clones the newest build bundle when vm_dir holds no Linux
+    golden: it needs only the Debian disk and its service images (amends D-461).
   - The helper images build first, offline (owner, on #112). The proxy VM runs them, so a checkout whose helpers no
     pin names and emu build has not made has no proxy VM to build anything through. Their Dockerfiles need only the
     pinned Go image and the standard library (`go mod init`, no modules, `FROM scratch`). The host pulls that Go
