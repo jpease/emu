@@ -890,6 +890,21 @@ func TestHelperDriftRefusesTheSession(t *testing.T) {
 	}
 }
 
+// A session below its --min-free floor is refused before the proxy VM boots (#149).
+func TestDoctorFloorRefusesBeforeTheProxy(t *testing.T) {
+	r := newRig(t)
+	boots := 0
+	r.d.ensureProxy = func(context.Context, *config.Config) error { boots++; return nil }
+	r.vmFree = sys.GiB
+	err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
+	if err == nil || !strings.Contains(err.Error(), "vm_dir's volume") {
+		t.Errorf("doctor below the floor: %v", err)
+	}
+	if boots != 0 {
+		t.Errorf("the proxy VM booted %d time(s) before the floor refusal", boots)
+	}
+}
+
 // With no golden in vm_dir the check refuses before the proxy starts, and names --force-linux beside emu vm doctor.
 func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	if runtime.GOOS != "darwin" {

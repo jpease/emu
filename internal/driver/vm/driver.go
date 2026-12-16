@@ -125,7 +125,8 @@ func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 
 // Doctor refuses unless a session can start now (design 4.3 step 2): the proxy is up, emu-vm is installed and
 // entitled, vm_dir holds a golden image (on macOS with the identity daemon, #187), the agent key and the host key pin
-// exist, vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's.
+// exist, vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's (the last is
+// checked before the proxy VM starts, so a refused session boots nothing).
 func (d *Driver) Doctor(ctx context.Context, p repo.Path, minFree sys.Size) error {
 	if err := hostSupport(d.plat.linux); err != nil {
 		return err
@@ -139,6 +140,9 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 		return err
 	}
 	if err := d.beforeProxy(ctx, vmDir); err != nil {
+		return err
+	}
+	if err := d.checkFree(vmDir, minFree); err != nil {
 		return err
 	}
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
@@ -162,7 +166,7 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	if len(problems) > 0 {
 		return sys.Refuse("the "+d.plat.name+" VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
 	}
-	return d.checkFree(vmDir, minFree)
+	return nil
 }
 
 // beforeProxy refuses before the proxy VM starts, which both VM routes' sessions leave through (D-511): a route that is
