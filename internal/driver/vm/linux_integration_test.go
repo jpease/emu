@@ -39,11 +39,13 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
@@ -253,9 +255,10 @@ test ! -e "$HOME/$lib"; test "$(cat "$HOME/deep/$lib/y")" = deep; test "$(cat "$
 	x.noVMLeft(slug)
 }
 
-// The agent's tools come from the session image (D-410, D-411): the container runs the golden's copy of this host's
-// session image, whose agent CLIs answer, and its only way out is the tunnel to the proxy: direct connections fail,
-// and the proxy gives the llm profile's answer to a CONNECT.
+// The agent's tools come from the session image (D-410, D-411): the container runs the golden's copy of the session
+// image (the one image.pin pins, pulled by digest, D-510, or else this host's), whose agent CLIs answer, and its only
+// way out is the tunnel to the proxy: direct connections fail, and the proxy gives the llm profile's answer to a
+// CONNECT.
 func TestLinuxVMSessionImage(t *testing.T) {
 	x := newLinuxIT(t)
 	vmDir, err := x.d.vmDir()
@@ -270,7 +273,16 @@ func TestLinuxVMSessionImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := imageext.ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
+	if gi.Base.Pulled != "" {
+		p, ok, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
+		var want registry.Ref
+		if err == nil && ok {
+			want, err = registry.ParseRef(p.Ref())
+		}
+		if err != nil || !ok || want.String() != gi.Base.Pulled {
+			t.Fatalf("the golden holds %s, image.pin pins %q (%v, %v): run emu vm golden linux as the instance %q", gi.Base.Pulled, p.Ref(), ok, err, testinstance.Name)
+		}
+	} else if id, ok := imageext.ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
 		t.Fatalf("the golden holds %s of %s, the host %q (%v): run emu vm golden linux as the instance %q", gi.Base.Host, gi.Base.Ref, id, ok, testinstance.Name)
 	}
 	root, _ := x.linuxRepo("image")

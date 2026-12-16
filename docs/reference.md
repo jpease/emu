@@ -4288,18 +4288,23 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   `linux-golden-<digest>.bundle.known_hosts` before the guest first runs) and the `admin` and `agent` keys from
   `~/.config/emu/vm/linux/`. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
   cloud-init and powers itself off. A second boot, in a Linux slot of its own (2 CPUs, 2 GB, under `linux_vm_mem`, at
-  most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker save` on the host,
-  `docker load` in the guest; D-410): this host's session image (`emu:latest`) and every image extension built on
-  it (`emu build NAME`; one built on an earlier base is named and left out). They are recorded in
-  `linux-golden-<digest>.bundle.images` (tag, the host's and the guest's image ID, the base's asset digest, an
-  extension's definition). The digest in the name covers the archive and the host's image IDs: the same inputs find
-  the golden made already, and a new golden deletes the older Linux goldens. `--file` takes an archive from `just
+  most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker load` in the guest;
+  D-410). The session image (`emu:latest`) is the one `image.pin` pins for this emu's `image/` sources, pulled by
+  digest with emu's own registry client into the image cache, `~/.local/state/emu-host-shared/images/` (D-510): no
+  Docker is needed on the host. When no pin names this emu's sources (a checkout whose `image/` changed since the
+  release), it is the host Docker's `emu:latest` instead, by `docker save`. Every image extension built on the host's
+  base (`emu build NAME`) is loaded too, from the host's Docker (one built on an earlier base is named and left out;
+  all of them when Docker is not running). They are recorded in `linux-golden-<digest>.bundle.images` (tag, the host
+  image's ID or a pulled image's config digest and its pinned reference, the guest's image ID, the base's asset
+  digest, an extension's definition). The digest in the name covers the archive and those IDs: the same inputs find
+  the golden made already, and a new golden deletes the older Linux goldens. Once a golden is published, the image
+  cache loses what no image this emu pins uses and nothing used for 7 days. `--file` takes an archive from `just
   linux-image` instead, which no pin checks. It refuses when `linux-image.pin` names no image for the binary's sources,
-  and when the host's session image was not built from this emu's sources (run `emu build refresh` first). It needs
-  no sudo and no vm-pf: the guest's own filter lets nothing out, and the load boot reaches the guest only by its
-  pinned host key. It works in `vm_dir/linux-PID.work` (0700) and `vm_dir/linux-PID.bundle`; a killed run's are
-  deleted by the next run (and the bundle by `emu reap`). With a 7 GB session image it took about
-  70 s and the golden 7.7 GB on disk, 6.4 GB of it the image.
+  and, with no session image pinned, when the host's session image was not built from this emu's sources (run `emu
+  build refresh` first). It needs no sudo and no vm-pf: the guest's own filter lets nothing out, and the load boot
+  reaches the guest only by its pinned host key. It works in `vm_dir/linux-PID.work` (0700) and
+  `vm_dir/linux-PID.bundle`; a killed run's are deleted by the next run (and the bundle by `emu reap`). With a 7 GB
+  session image it took about 70 s and the golden 7.7 GB on disk, 6.4 GB of it the image.
 - **`emu vm golden ls`** lists the Linux goldens after the macOS ones (`MACOS` column `linux`, `DIGEST` that of the
   archive and session images), the newest marked as the one Linux VM sessions clone. `emu vm golden rm NAME` deletes
   an older one with its `.known_hosts`, `.assets` and `.images`; the newest stays.
@@ -4407,10 +4412,10 @@ proxy, and each session's key forwarder and MCP gateway.
 
 - **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
   the newest Linux golden, kept between boots: its disk holds the Go module cache. Its first boot loads the proxy's
-  images from this host's Docker: Squid at `compose.yaml`'s pinned digest (pulled here when missing) and the Go module
-  proxy, key forwarder and MCP gateway images built from this emu's sources; each copy must have the host image's
-  layers. `<bundle>.json` records them. A new Linux golden or a changed image makes the bundle again (and empties the
-  Go module cache).
+  images: Squid at `compose.yaml`'s pinned digest and the Go module proxy, key forwarder and MCP gateway images for
+  this emu's sources, each pulled by digest into the image cache when `image.pin` pins it (D-510), else built in this
+  host's Docker. Each copy must have the image's layers. `<bundle>.json` records them. A new Linux golden or a changed
+  image makes the bundle again (and empties the Go module cache).
 - **How sessions reach it.** Through the host only. The proxy VM's relay, an ssh as its admin, forwards owner-only
   sockets in `$EMU_TMP/proxyvm/` (`~/.cache/emu/proxyvm/`) to the listeners in the guest; a session's tunnel forwards
   its guest ports to those sockets instead of the host ports the Docker stack publishes (with Docker, its port 3132 to

@@ -23,6 +23,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/linuximage"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -31,7 +32,7 @@ import (
 // emu writes, and booted once. On that boot cloud-init installs the seed's host key and the admin's and agent's keys,
 // guest.sh seal disables cloud-init and empties the machine id, and the guest powers itself off, which is when emu-vm
 // deletes the seed (D-384). The host key is made here, so it is pinned before the guest first runs. A second boot
-// loads the host's session images into the guest's Docker (loadImages, D-410).
+// loads the session images into the guest's Docker (loadImages, D-410, D-510).
 const (
 	linuxGoldenPrefix = "linux-golden-"
 	linuxDefaultDisk  = 32 // GB: the golden's disk, sparse; every clone has the same size
@@ -75,7 +76,8 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 	if disk == 0 {
 		disk = linuxDefaultDisk
 	}
-	gi, err := hostSessionImages(ctx, c)
+	st := imageStore(c)
+	gi, err := sessionImages(ctx, c, st)
 	if err != nil {
 		return err
 	}
@@ -84,10 +86,21 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		return err
 	}
 	g := linuxGolden{img: images{dir: p.VMDir}, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
-		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi}
+		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi, store: st}
 	if o.File != "" {
-		return g.fromFile(ctx, o.File)
+		err = g.fromFile(ctx, o.File)
+	} else {
+		err = g.fromLinuxPin(ctx, want)
 	}
+	if err == nil {
+		pruneImageCache(c, st)
+	}
+	return err
+}
+
+// fromLinuxPin makes the golden from the Linux image linux-image.pin pins for the binary's asset digest want, refused
+// when it pins none for them.
+func (g linuxGolden) fromLinuxPin(ctx context.Context, want string) error {
 	pin, ok, err := linuximage.Pinned(shipped.LinuxImagePin, want)
 	if err != nil {
 		return err
@@ -116,7 +129,8 @@ type linuxGolden struct {
 	mem       *memCap // the Linux VMs' memory cap, for the load boot's 2 GB
 	assets    string  // the binary's asset digest for the image
 	diskGB    int
-	images    goldenImages // the host's session images to load (hostSessionImages); the guest IDs come from the load
+	images    goldenImages   // the session images to load (sessionImages); the guest IDs come from the load
+	store     registry.Store // the image cache the pulled ones are in
 }
 
 // linuxKnownHosts is the known_hosts file beside a Linux golden that pins its host key (made at its creation).

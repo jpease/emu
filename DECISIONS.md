@@ -36,7 +36,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -7340,6 +7340,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a tar of the images on the seed ISO (ISO 9660's 4 GiB file limit; the seed is the golden's first
   boot's); a pull in the guest (no egress, and #120 wants none at session start); the images in the Linux image built
   in CI (the session image is released and pinned apart, and extensions are the owner's).
+- **Amended (#112):** the base image comes from its registry, not the host's Docker, when `image.pin` pins one for
+  this binary's `image/` sources: emu's registry client pulls it by digest into the host's image cache and streams it
+  into the guest's `docker load` (D-510). The record's `host_id` is then the image's config digest and `pulled` names
+  the image by digest. Extensions, and a base no pin names, still come from the host's Docker as above.
 
 ### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
 
@@ -7712,6 +7716,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** Squid and the Go binaries installed in the Linux image: Debian's Squid is not the pinned image (another
   version and layout), and every change to the key forwarder or the Go module proxy would need a new Linux image and a
   release (D-390); a pull in the guest (registry egress of its own).
+- **Amended (#112):** Squid, and each helper image `image.pin` pins for this binary's sources, is pulled by digest into
+  the host's image cache and loaded from it (D-510); its record's layers come from its config's `diff_ids`, which the
+  guest's copy must match as before. Only a helper no pin names is still built and saved by the host's Docker.
 
 ### The proxy VM's configuration goes in over the admin's ssh; its filter lets nothing out; emu answers its DNS (#110) {#D-462}
 
@@ -8158,3 +8165,53 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   not stop it. macOS guests stay on the default until a measurement says otherwise.
 - **Rejected:** `.cached` for macOS guests too (no failure observed there, and it would change a measured
   configuration unmeasured); recording the mode in the start line or the bundle (it follows from the platform).
+
+### The Linux VMs' pinned images come from their registries through emu's own client, not the host's Docker (#112) {#D-510}
+
+- **Decision (owner, on #112: emu's Go registry client pulls pinned images by digest into a verified blob cache, then
+  streams them as an OCI tar into the guest's `docker load`; implementer: how):**
+  - **Which images.** The session image and each helper image (key forwarder, MCP gateway, Go module proxy) whose
+    `image.pin` line names this binary's asset digest for it (D-162, D-163; `EMU_REGISTRY` moves the repository as it
+    does for `emu build`), and Squid at `compose.yaml`'s digest. An image no pin names for this binary (its sources
+    changed since the release) and every image extension still come from the host's Docker, as before.
+  - **The client** (`internal/registry`) fetches over https only, answering a registry's bearer challenge anonymously
+    (the code that fetched the Linux image, D-390, moved there). For an index it takes the one `linux/arm64` manifest
+    (variant `v8` or none); the manifest must be schema 2 with a config and 1 to 512 layers of the OCI or Docker tar
+    layer types (uncompressed, gzip, zstd; foreign layers refused), and the config must say `linux`/`arm64` and list
+    one `diff_id` per layer. A pulled published image must carry the `emu.assets` label its pin names, the check
+    `emu build` makes.
+  - **The cache** is `<EMU_HOST_STATE>/images/blobs/sha256/<hex>`, shared by every instance. Every manifest, config and
+    layer is written through a temporary file and renamed only once its size and sha256 are the ones that named it,
+    within bounds (manifest 4 MiB, config 8 MiB, layer 16 GiB). A blob already there is not fetched again, so a proxy VM
+    boot that pulls its images sends no request once it has them; a cached manifest, config or other blob of at most
+    8 MiB is hashed again first and fetched again when it no longer matches. A pull and a load set each blob's time to
+    now.
+  - **The load.** The archive is what `docker save` writes: `oci-layout`, `index.json` (each image's manifest
+    annotated with its full name and tag, for the containerd image store), Docker's `manifest.json` (config, tag,
+    layers, for Docker's own store) and each blob once. It is written from the cache into the admin's ssh to `sudo
+    docker load -q`; every blob is hashed again as it is read, and one that changed is removed from the cache and fails
+    the load. The guest's tags are given in the archive, so no temporary host tag or retag is needed.
+  - **Records.** A pulled image's `host_id` (the golden's `.images`, the proxy bundle's `.json`) is its config digest,
+    the ID Docker's own store gives it, and `pulled` names it by digest; the golden's name and the proxy bundle's
+    rebuild follow from them as from a host image ID. A pulled service image's layers digest is computed from its
+    config's `diff_ids`, which is what the guest's `docker image inspect` lists after the load.
+  - **Pruning.** After a golden is published and after a proxy VM's images are loaded, the cache loses each blob that
+    no image this binary pins uses (read from the cache alone) and that nothing pulled or loaded for 7 days, and any
+    temporary file as old; each blob's time is read again just before it is removed, so one another process used since
+    the listing stays. A prune that fails only says so. An archive removes a blob that no longer matches only while it
+    is still the file it read.
+- **Reason:** a fresh install must make a Linux golden and boot the proxy VM with no Docker Desktop (#112). The host's
+  Docker held these images only as a copy of what the registry serves by digest; the client checks the same digests
+  Docker's pull did, and the guest's `docker load` checks each layer against its `diff_id` again.
+- **Measured (2026-12-15, the development host, macOS 27.3, the instance `w112`, `DOCKER_HOST` pointing at no
+  socket):** `emu vm golden linux --file` with the pinned session image took 148 s end to end, the pull into an empty
+  cache included (1.7 GB of blobs); its load boot loaded the image in 38 s, and the golden's disk took 7892 MiB, 6558
+  MiB of it the image. Squid and the two pinned helper images (79 MB of compressed blobs) pulled into an empty cache
+  in 8 s; their archive loaded into Docker Desktop 29.10.2's containerd store, and each loaded image's layer list gave
+  the digest computed from its config.
+- **Consequence:** the Linux VM route needs the host's Docker only to build an image no pin names and for image
+  extensions, until `emu build` builds in a Linux VM (#112's next part). The cache holds about one copy of the
+  pinned images (1.7 GB for the session image) beside the goldens, which hold their own.
+- **Rejected:** a pull in the guest (the golden's load boot and the proxy VM have no egress but Squid's, D-410,
+  D-461); a third-party registry library (emu has one dependency, and the pull needs only manifests and blobs by
+  digest); only `index.json` or only `manifest.json` in the archive (each image store reads one of them).

@@ -1617,26 +1617,32 @@ images), D-411 (the session's container), D-412 (the drift refusals), D-413 (ver
 
 ### 12.1 The golden's images
 
-`emu vm golden linux` reads, before anything else, what it will load (`hostSessionImages`): the instance's session
-image (`config.Config.Image`), refused unless `emu build` made it from this binary's `image/` sources (the container
-route's `CheckImage`) and it is `linux/arm64`, and each extension under the config directory's `images/` whose
-`emu-NAME:latest` is current or edited on that base. After the seed's first boot (10.3), `loadImages` boots the
-scratch bundle again:
+`emu vm golden linux` reads, before anything else, what it will load (`sessionImages`): the instance's session image
+(`config.Config.Image`) and each extension under the config directory's `images/` whose `emu-NAME:latest` is current
+or edited on the host's base. The session image is the published one `image.pin` pins for this binary's `image/`
+sources, pulled by digest for `linux/arm64` into the host's image cache by `internal/registry` (D-510); with no such
+pin, the host's image, refused unless `emu build` made it from those sources (the container route's `CheckImage`)
+and it is `linux/arm64`. Extensions always come from the host's Docker, and are left out when it does not answer.
+After the seed's first boot (10.3), `loadImages` boots the scratch bundle again:
 
 1. a Linux slot (`linuxSlots.sessionSlot`, not waiting, under `linux_vm_mem`), its MAC set on the bundle;
 2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline and a console file in the work directory;
 3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit; the neighbour check is
    answered by the slot's MAC, since the host key is this golden's alone until it is published;
-4. `sudo systemctl start docker.service`; on the host, a temporary tag `emu-golden-load:PID-N` from each image ID the
-   record holds, then `docker save --platform linux/arm64` of those tags piped into `sudo docker load -q` over the
-   admin's ssh; in the guest each temporary tag becomes the image's tag (`loadInto`), and the host's go again;
+4. `sudo systemctl start docker.service`; a pulled image goes as the cache's archive (`registry.WriteArchive`:
+   `oci-layout`, `index.json`, `manifest.json` and the blobs, each hashed again as it is read) piped into `sudo docker
+   load -q` over the admin's ssh, tagged in the archive. For the host's images, a temporary tag
+   `emu-golden-load:PID-N` from each image ID the record holds, then `docker save --platform linux/arm64` of those tags
+   piped into a second load; in the guest each temporary tag becomes the image's tag (`loadInto`), and the host's go
+   again;
 5. `sudo docker image inspect` of each tag for the guest's ID and labels (`recordGuestIDs`): the labels must be the
    record's (`emu.assets`; `emu.image`, `emu.def`, `emu.base`) or the run fails; the IDs are recorded (a
    single-platform save makes a manifest of its own, so they are not the host's);
 6. Docker stopped, `fstrim /`, a clean shutdown, and the golden's MAC put back.
 
-`<golden>.images` records, per image, the tag, the host's ID, the guest's ID, and the base's `emu.assets` or an
-extension's `emu.def` and `emu.base`.
+`<golden>.images` records, per image, the tag, the host's ID (a pulled image's config digest, with `pulled`, its
+reference by digest), the guest's ID, and the base's `emu.assets` or an extension's `emu.def` and `emu.base`. Once the
+golden is published, `pruneImageCache` drops the cached blobs no pinned image uses and nothing used for 7 days.
 
 ### 12.2 A session
 

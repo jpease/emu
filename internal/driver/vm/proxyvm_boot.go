@@ -54,8 +54,8 @@ func (p proxyVM) boot(ctx context.Context, n int) (*proxyBoot, error) {
 	return b, nil
 }
 
-// preparedBundle is what prepare found: the golden, the host's service images, the bundle's record and whether the
-// bundle was made afresh.
+// preparedBundle is what prepare found: the golden, the service images (wantProxyImages), the bundle's record and
+// whether the bundle was made afresh.
 type preparedBundle struct {
 	golden string
 	want   proxyImages
@@ -63,8 +63,8 @@ type preparedBundle struct {
 	fresh  bool
 }
 
-// prepare checks the route is set up and makes or keeps the bundle (proxyBundle) for the newest golden and the host's
-// service images.
+// prepare checks the route is set up and makes or keeps the bundle (proxyBundle) for the newest golden and the service
+// images.
 func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, err error) {
 	d := p.d
 	vmDir, err := d.vmDir()
@@ -77,7 +77,7 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 	if pb.golden, err = d.golden(vmDir, ""); err != nil {
 		return pb, err
 	}
-	if pb.want, err = wantProxyImages(ctx, d.c); err != nil {
+	if pb.want, err = wantProxyImages(ctx, d.c, imageStore(d.c)); err != nil {
 		return pb, err
 	}
 	b.bundle = p.bundle(vmDir)

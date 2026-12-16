@@ -109,6 +109,26 @@ func publishedFor(name, assets, registry string) (p Published, ok bool, err erro
 	return p, true, nil
 }
 
+// PinnedSessionImage is the published session image image.pin pins for this binary's image/ sources, from registry
+// when it is not "" (RegistryEnv's value); ok is false when none is pinned for them.
+func PinnedSessionImage(registry string) (p Published, ok bool, err error) {
+	want, err := ImageAssets()
+	if err != nil {
+		return Published{}, false, err
+	}
+	return publishedFor("", want, registry)
+}
+
+// Pinned is the published image image.pin pins for the binary's sources of h, from registry when it is not ""
+// (RegistryEnv's value); ok is false when none is pinned for them.
+func (h *HelperImage) Pinned(registry string) (p Published, ok bool, err error) {
+	digest, err := h.Digest(shipped.Assets)
+	if err != nil {
+		return Published{}, false, err
+	}
+	return publishedFor(h.repo, digest, registry)
+}
+
 // SessionImageName is the name of the published session image (the last component of its repository); the helper
 // images are named by their HelperImage repositories.
 const SessionImageName = "emu"

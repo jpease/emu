@@ -19,6 +19,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -201,6 +202,12 @@ func TestLayersDigest(t *testing.T) {
 	}
 	if d2, _ := layersDigest(`["sha256:` + strings.Repeat("b", 64) + `","sha256:` + strings.Repeat("a", 64) + `"]`); d2 == d {
 		t.Error("the layers' order does not count")
+	}
+	// A pulled image's record takes its layers from its config's diff_ids: the guest's copy, inspected after the load,
+	// must give the same digest, or every boot would refuse the copy.
+	pulled := pulledProxyImage(roleSquid, registry.Image{DiffIDs: []string{"sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)}})
+	if pulled.Layers != d {
+		t.Errorf("a pulled image's layers %s, the guest's inspect gives %s", pulled.Layers, d)
 	}
 	for _, bad := range []string{"", "null", "[]", `["sha256:xyz"]`, `{"a":1}`} {
 		if _, err := layersDigest(bad); err == nil {
