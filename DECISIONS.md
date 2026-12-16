@@ -33,13 +33,13 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
-- **MCP gateway**: D-029, D-113, D-460, D-463
+- **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -551,6 +551,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - Gemini's held-key settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json`) comes from
     golden provisioning (`provision.sh gemini-settings`). `gemini -p` with a held key needs a golden provisioned with
     that step.
+- **Superseded in part (#112, D-511):** the forwarder no longer runs on the host. It runs in the instance's proxy VM as
+  the Linux VM route's does (D-463), leaving through that Squid's `keys` listener; the socket under `$EMU_TMP`, the
+  `-R 127.0.0.1:3129` and the key on stdin are as above. `just build` builds no `emu-keyproxy` any more.
 
 ### The key forwarder holds a Claude subscription token (#181) {#D-024}
 
@@ -911,6 +914,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - A flag on `emu outbox` sharing its `--yes`.
   - Logging a changed definition only.
   - Rotating the audit log, which lets a session erase its trail.
+- **Amended (#112, D-511):** on both VM routes the gateway runs in the instance's proxy VM (D-463), no longer as a
+  host process, and leaves through that Squid's `mcp` listener.
 
 ## Import
 
@@ -2355,7 +2360,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   4. **VM route.** Session start compares the installed `vm-pf` with the shipped copy, as `emu vm doctor` does, and
      refuses on a difference, naming `emu vm install`. `emu-keyproxy --version` prints the asset digest that
      `just build` injects with `-ldflags -X`. A VM session that holds a key refuses a forwarder whose digest is not
-     the binary's.
+     the binary's. (Retired by D-511: the forwarder is the proxy VM's image, checked by its layers, D-461, and
+     `--version` is gone.)
 - **Reason:** Each of these ran on older code than `emu version` described, with no notice. The proxy case fails open:
   a host removed from `allow_dev` stayed reachable until the owner remembered to run `emu reload`.
 - **Consequence:**
@@ -5382,6 +5388,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Building from source in a Homebrew formula: it needs Go, Swift and Xcode on every user's machine.
   - A universal or Intel build: Intel is untested.
+- **Amended (#112, D-511):** the tarball no longer holds `emu-keyproxy` or `emu-mcpgw`: the macOS VM route's key
+  forwarder and MCP gateway run in the proxy VM.
 
 ### `emu install` copies the binaries and loads the reaper LaunchAgent (#10) {#D-180}
 
@@ -5398,6 +5406,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the agent by hand.
 - **Rejected:** a second plist writer in the justfile and in Go (they would drift); symlinks into the unpacked tarball
   (the reaper would depend on a directory the user may delete or that is on a volume launchd cannot read).
+- **Amended (#112, D-511):** `emu-keyproxy` and `emu-mcpgw` are no longer installed. `emu install` names either when an
+  earlier emu left it in `~/.local/bin` and leaves it; `just uninstall` lists and removes them after the installed
+  files, and the test keeps that list equal to the installed files followed by those two.
 
 ### Verify reaches emu's read-only registry proxy and nothing else (#15, replaces D-056's `--network none`) {#D-181}
 
@@ -5863,6 +5874,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   plus 43, so `EMU_PORT_BASE` accepts 1024 to 65492 and a named instance keeps clear of 3128-3171 (D-191).
 - **Amended (#110):** on the Linux VM route the Linux slots' listeners are the proxy VM's Squid's, which a slot's repo
   hosts reach by copying the per-session files into the guest (D-465).
+- **Amended (#112, D-511):** the macOS slots' listeners a session's tunnel reaches are the proxy VM's too, through the
+  relay's socket for each port, as the Linux slots' are (D-463); their ports in the guest are the container ports
+  above, whatever `EMU_PORT_BASE` says. The rules and leases are unchanged, and a slot's repo hosts reach that Squid
+  as D-465 says.
 
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
@@ -7670,7 +7685,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     emu renders for the Docker stack, so its rules are the Docker stack's (D-012's consequence), and the Go module
     proxy with its image route (#64);
   - each session's key forwarder and MCP gateway, as containers of their images (D-463).
-  The container route and the macOS VM route keep the Docker stack; moving them is #112.
+  The container route and the macOS VM route keep the Docker stack; moving them is #112. (Amended by D-511: the macOS
+  VM route uses the proxy VM too; only the container route keeps the Docker stack.)
 - **The MCP gateway moves too:** it holds the MCP servers' access tokens, key material as much as the provider keys,
   and leaves through Squid's mcp listener. Left on the host, every Linux VM session with an MCP server would still need
   the Docker stack's mcp listener for it, and its tokens would stay outside the VM boundary the keys moved behind. In
@@ -7781,6 +7797,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   back; nothing in the session VM changes.
 - **Rejected:** the session VM reaching the proxy VM directly (a jump through the host's ssh: the session VM would
   reach the proxy VM's sshd); host TCP ports; the forwarders on the host (the keys would stay outside the VM boundary).
+- **Amended (#112, D-511):** a macOS VM session's tunnel, key forwarder and MCP gateway work the same way, and the
+  relay forwards the macOS slots' listeners and verify listeners too.
 - **Amended (#111):** a Docker session's or `verify_docker` run's tunnel forwards the guest's `127.0.0.1:3132`, its
   engine's registry mirror, to `l-3248.sock` (D-471).
 
@@ -8215,3 +8233,43 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a pull in the guest (the golden's load boot and the proxy VM have no egress but Squid's, D-410,
   D-461); a third-party registry library (emu has one dependency, and the pull needs only manifests and blobs by
   digest); only `index.json` or only `manifest.json` in the archive (each image store reads one of them).
+
+### The macOS VM route leaves through the proxy VM too: its tunnels, key forwarder and MCP gateway (#112) {#D-511}
+
+- **Decision (owner, on #112: the macOS VM route moves onto the proxy VM, its tunnels to relay sockets as D-463, the
+  key forwarder and MCP gateway as proxy-VM sidecars, the macOS slots' listeners with them; implementer: how):**
+  - A macOS VM session's and verify run's tunnel forwards each guest port to the proxy VM relay's socket for its
+    listener (`tunnelMode`): the slot's listener for its profile and class (slots 0 and 1, D-188), the slot's verify
+    listener, the Go module proxy. The relay (`proxy.VMRelayPorts`) forwards every VM slot's listeners, the macOS
+    slots' included, and still not the `keys` or `mcp` listener.
+  - The key forwarder and the MCP gateway of a macOS session are the proxy VM's sidecars (D-463): the same containers,
+    stdin and sockets as a Linux session's. The host processes (D-023, the gateway of docs/design-mcp-gateway.md 5.2)
+    are gone, with `emu-keyproxy --version` (D-085) and the binaries in `just bins`, the release tarball and `emu
+    install`. `emu install` names an `emu-keyproxy` or `emu-mcpgw` an earlier emu left in `~/.local/bin` and leaves
+    it; `just uninstall` removes them.
+  - `emu vm golden provision`'s package tunnel (npm, pip) ends on the relay's sockets for slot 0's or 1's dev listener
+    and the Go module proxy, with the proxy VM ready.
+  - The proxy VM is the macOS driver's too (`Driver.proxyVM` boots it as the Linux platform): a macOS session starts
+    its supervisor and holds its use lock, and its watch restarts the sidecars after a reboot of the proxy VM (D-464).
+    Its slot is taken outside `linux_vm_mem`, which only Linux VMs reserve it under (D-464).
+  - A VM route uses the proxy VM, and so needs a Linux golden, once `linux_route = "vm"` or `vm_dir` holds a macOS
+    golden (`usesProxyVM`). `emu vm doctor` then checks the Linux golden and the proxy VM, and `emu doctor` has a "VM
+    routes' proxy VM" line. A macOS session with no Linux golden is refused naming `emu vm golden linux`.
+  - `emu denied` and `emu allowed` read the proxy VM's Squid log (over the admin's ssh, in the proxy container, rotated
+    after the read as the Docker stack's is) beside the Docker stack's when each can be read, and merge the entries in
+    time order. A proxy VM entry's session is named from its listener's slot, its client being the egress network's
+    gateway (D-462). A log that cannot be read is left out with a note; none readable is the error it was.
+- **Reason:** the forwarders hold provider keys and MCP tokens: on the host they were outside the VM boundary the Linux
+  route's moved behind (D-460), and every macOS session needed the Docker stack and Docker Desktop for Squid. With
+  both VM routes on the proxy VM, only the container route uses the Docker stack.
+- **Consequence:**
+  - The macOS VM route needs a Linux golden and boots a 2 GB proxy VM beside its macOS VMs; the proxy VM's first boot
+    loads its service images (D-461, D-510).
+  - `TestVMMCPGatewaySession`, which built a host gateway trusting a fake MCP server on the host's loopback, is gone:
+    the gateway in the proxy VM leaves through Squid and the host's egress forward, which refuses private addresses
+    (D-466). The session's gateway wiring stays covered by the unit tests with a fake proxy VM.
+  - The Docker stack's restart check still counts running VM sessions (D-085), which no longer use it; the container
+    route's own cutover removes that check with the stack.
+- **Rejected:** the host forwarders leaving through the proxy VM's `keys` and `mcp` listeners over relay sockets (the
+  keys stay outside the VM boundary, and the relay would carry the listeners only the proxy VM's own sidecars should
+  reach); a second proxy VM for the macOS route (a second Squid with the same rules, cache and boot cost).

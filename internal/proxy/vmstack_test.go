@@ -35,15 +35,15 @@ func TestSquidImage(t *testing.T) {
 	}
 }
 
-// The relay forwards every Linux VM slot's listeners and verify listener and the Go module proxy's two ports, and no
-// macOS slot's listener: those stay the Docker stack's.
+// The relay forwards every VM slot's listeners and verify listener, macOS and Linux alike (D-511), and the Go module
+// proxy's two ports; never the keys or mcp listener.
 func TestVMRelayPorts(t *testing.T) {
 	ports := VMRelayPorts()
-	want := LinuxVMSlots*(vmSlotListeners+1) + 2
+	want := VMSlots*(vmSlotListeners+1) + 2
 	if len(ports) != want {
 		t.Fatalf("%d ports, want %d", len(ports), want)
 	}
-	for s := MacVMSlots; s < VMSlots; s++ {
+	for s := range VMSlots {
 		for _, p := range []int{VMListener(s, NetLLM, ClassOf(tool.ToolShell, false)).Port, VMListener(s, NetDev, ClassOf(tool.ToolClaude, true)).Port, VMVerifyListener(s).Port} {
 			if !slices.Contains(ports, p) {
 				t.Errorf("slot %d's port %d is not relayed", s, p)
@@ -53,11 +53,6 @@ func TestVMRelayPorts(t *testing.T) {
 	for _, p := range []int{goproxy.Port, goproxy.ImagePort} {
 		if !slices.Contains(ports, p) {
 			t.Errorf("the Go module proxy's port %d is not relayed", p)
-		}
-	}
-	for s := range MacVMSlots {
-		if p := VMListener(s, NetLLM, ClassOf(tool.ToolShell, false)).Port; slices.Contains(ports, p) {
-			t.Errorf("macOS slot %d's port %d is relayed", s, p)
 		}
 	}
 	if slices.Contains(ports, SquidPortKeys) || slices.Contains(ports, SquidPortMCP) {

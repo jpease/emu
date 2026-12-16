@@ -96,9 +96,6 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 	if err := d.ensureProxy(ctx, d.c); err != nil {
 		return job.NotRun("emu's registry proxy, the verify run's only network, did not start: " + err.Error())
 	}
-	if p.goproxy, err = goproxyPort(d.getenv); err != nil {
-		return job.NotRun(err.Error())
-	}
 	sl, busy, err := d.verifySlot(job, p.size)
 	if err != nil {
 		return job.NotRun(err.Error())
@@ -179,11 +176,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
-	if p.hosts = driver.VerifyHosts(job); len(p.hosts) > 0 {
-		if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
-			return sessionPlan{}, err
-		}
-	}
+	p.hosts = driver.VerifyHosts(job)
 	p.registryOnly, p.floor = true, sys.DefaultMinFree
 	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil

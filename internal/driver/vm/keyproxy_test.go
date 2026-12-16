@@ -16,6 +16,7 @@ import (
 
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
@@ -63,8 +64,8 @@ func TestKeySocket(t *testing.T) {
 	}
 }
 
-// The forwarder's command line and environment never hold the key; a bearer key is presented as one.
-func TestKeyArgsAndEnv(t *testing.T) {
+// The forwarder's command line never holds the key; a bearer key is presented as one.
+func TestKeyArgs(t *testing.T) {
 	bearer := keyArgs(heldKey(t, tool.ToolClaude, "ANTHROPIC_AUTH_TOKEN="+fakeKey), nil, "/t/keyproxy.sock")
 	if want := []string{"--provider", "anthropic", "--auth", "bearer", "--socket", "/t/keyproxy.sock", "--exit-on-stdin-eof"}; !reflect.DeepEqual(bearer, want) {
 		t.Errorf("bearer args %q, want %q", bearer, want)
@@ -77,18 +78,15 @@ func TestKeyArgsAndEnv(t *testing.T) {
 	if want := []string{"--provider", "gemini", "--socket", "/t/keyproxy.sock", "--exit-on-stdin-eof"}; !reflect.DeepEqual(plain, want) {
 		t.Errorf("default-auth args %q, want %q", plain, want)
 	}
-	if got, want := keyEnv(3130), []string{"HTTPS_PROXY=http://127.0.0.1:3130"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("keyEnv %q, want %q", got, want)
-	}
 }
 
 // Only the tunnel forwards the guest's key port, to the socket; the tool's and plain connections forward nothing.
 func TestTunnelForwardsKeys(t *testing.T) {
 	l := login{user: "agent", key: "/k/agent"}
-	m := sshMode{forward: tunnelForward(3130), keys: keyForward("/t/keyproxy.sock")}
+	m := sshMode{forward: guestPort + ":/t/l-3135.sock", keys: keyForward("/t/keyproxy.sock")}
 	tunnel := sshArgs(l, "/k/known", "g", m, "")
 	common := tunnel[:slices.Index(tunnel, "PermitLocalCommand=no")+1]
-	want := []string{"-N", "-T", "-R", "127.0.0.1:3128:127.0.0.1:3130", "-R", "127.0.0.1:3129:/t/keyproxy.sock",
+	want := []string{"-N", "-T", "-R", "127.0.0.1:3128:/t/l-3135.sock", "-R", "127.0.0.1:3129:/t/keyproxy.sock",
 		"-l", "agent", "--", "g"}
 	if !reflect.DeepEqual(tunnel[len(common):], want) {
 		t.Errorf("tunnel tail %q, want %q", tunnel[len(common):], want)
@@ -183,14 +181,14 @@ func TestSessionPlanCodexKey(t *testing.T) {
 	}
 }
 
-// A session with a held key starts the forwarder before the VM, gives it the key on stdin only, forwards the guest's
-// key port to its socket, sends the guest only the URL and placeholder, and ends it (stdin closed, socket directory
-// gone) before the export. Nothing the session leaves on the host holds the key.
+// A session with a held key starts the forwarder in the proxy VM before its own VM (D-511), gives it the key on stdin
+// only, forwards the guest's key port to its socket, sends the guest only the URL and placeholder, and ends it (stdin
+// closed, socket directory gone) before the export. Nothing the session leaves on the host holds the key.
 func TestSessionHoldsKey(t *testing.T) {
 	r := keyRig(t, "ANTHROPIC_API_KEY="+fakeKey)
 	var dirMode fs.FileMode
 	r.onTool = func(*fakeProc) {
-		if fi, err := os.Stat(filepath.Dir(r.starts[0].args[slices.Index(r.starts[0].args, "--socket")+1])); err == nil {
+		if fi, err := os.Stat(filepath.Dir(sidecarSocket(r.starts[0]))); err == nil {
 			dirMode = fi.Mode().Perm()
 		}
 	}
@@ -203,17 +201,17 @@ func TestSessionHoldsKey(t *testing.T) {
 		t.Errorf("events %q", r.log())
 	}
 	kp := r.starts[0]
-	sock := kp.args[slices.Index(kp.args, "--socket")+1]
-	// The forwarder leaves through the keys listener (3130); the guest's tunnel reaches the held claude dev listener,
-	// which refuses api.anthropic.com (#186).
-	if kp.name != r.d.keyproxyExe() || !kp.setpgid || !reflect.DeepEqual(kp.env, []string{"HTTPS_PROXY=http://127.0.0.1:3130"}) ||
-		strings.Contains(strings.Join(kp.args, " "), fakeKey) {
+	sock := sidecarSocket(kp)
+	// The forwarder runs in the proxy VM, as its admin, and leaves through Squid's keys listener there (3130); the
+	// guest's tunnel reaches the relay's socket for the held claude dev listener, which refuses api.anthropic.com
+	// (#186).
+	if remote := kp.args[len(kp.args)-1]; !isSidecar(kp, roleKeyProxy) || !kp.setpgid || !strings.Contains(remote, " "+strconv.Itoa(proxy.SquidPortKeys)+" --provider ") ||
+		kp.args[slices.Index(kp.args, "-l")+1] != linuxAdmin || strings.Contains(strings.Join(kp.args, " "), fakeKey) {
 		t.Errorf("forwarder %+v", kp)
 	}
-	held := proxy.PortsAt(proxy.DefaultPortBase).Of(proxy.VMListener(0, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)))
-	fwd := "127.0.0.1:3128:127.0.0.1:" + strconv.Itoa(held)
+	fwd := guestPort + ":" + r.d.proxyVM().sock(proxy.VMListener(0, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port)
 	if !slices.ContainsFunc(r.starts, func(s procSpec) bool { return slices.Contains(s.args, fwd) }) {
-		t.Errorf("no tunnel forwards %s (the vm0-dev-claude-held listener)", fwd)
+		t.Errorf("no tunnel forwards %s (the relay's socket for the vm0-dev-claude-held listener)", fwd)
 	}
 	if filepath.Dir(filepath.Dir(sock)) != r.c.TmpDir || dirMode != 0o700 {
 		t.Errorf("socket %s: its directory, mode %v during the session, is not a 0700 one in EMU_TMP %s", sock, dirMode, r.c.TmpDir)
@@ -280,32 +278,17 @@ func TestSessionWithoutKey(t *testing.T) {
 		t.Fatalf("rc %d, err %v", rc, err)
 	}
 	for _, s := range r.starts {
-		if s.name == r.d.keyproxyExe() {
+		if isSidecar(s, roleKeyProxy) {
 			t.Errorf("started the key forwarder %q", s.args)
 		}
 	}
-	// The dev session's tunnel forwards the proxy and the Go module proxy, nothing else.
+	// The dev session's tunnel forwards the proxy and the Go module proxy, each to the relay's socket, nothing else.
 	tun := strings.Join(r.starts[1].args, " ")
-	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+goproxyForward(proxy.PortsAt(proxy.DefaultPortBase).GoProxy())+" ") {
+	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+guestGoProxy+":"+r.d.proxyVM().sock(goproxy.Port)+" ") {
 		t.Errorf("tunnel has %d -R: %q", n, tun)
 	}
 	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GOPROXY=" + goproxyURL + ",direct"})) {
 		t.Errorf("the dev guest's env lacks GOPROXY:\n%s", env)
-	}
-}
-
-// A forwarder built from other assets than the binary's is refused before it is started, with the install named.
-func TestKeyproxyVersionMismatchRefuses(t *testing.T) {
-	r := keyRig(t, "ANTHROPIC_API_KEY="+fakeKey)
-	r.keyVersion = "old-assets"
-	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "key forwarder") || !strings.Contains(err.Error(), "just install") {
-		t.Fatalf("err %v; want the forwarder's version mismatch refused, naming just install", err)
-	}
-	for _, s := range r.starts {
-		if s.name == r.d.keyproxyExe() {
-			t.Errorf("the mismatched forwarder was started: %+v", s)
-		}
 	}
 }
 

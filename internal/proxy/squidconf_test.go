@@ -297,8 +297,8 @@ func TestSquidConfRotatesToOneLog(t *testing.T) {
 	if !slices.Equal(rotate, []string{"logfile_rotate 1"}) {
 		t.Errorf("logfile_rotate lines = %q, want one: logfile_rotate 1", rotate)
 	}
-	if !strings.Contains(conf, "access_log stdio:"+accessLogDir+"/access.log logformat=emu\n") {
-		t.Errorf("access_log is not in %s, in the emu format", accessLogDir)
+	if !strings.Contains(conf, "access_log stdio:"+AccessLogDir+"/access.log logformat=emu\n") {
+		t.Errorf("access_log is not in %s, in the emu format", AccessLogDir)
 	}
 }
 

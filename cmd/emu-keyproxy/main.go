@@ -5,7 +5,7 @@
 // session, whose tunnel forwards a guest port to the socket. A request under /cred/NAME/ goes to that credential's
 // host; any other to the provider whose path allowlist names its path.
 //
-// usage: emu-keyproxy (--provider anthropic|openai|gemini|chatgpt [--auth bearer|api-key|oauth])... (--credential JSON)... [--provider-tools web_search,web_fetch,code_execution] [--allow-betas name-YYYY-MM-DD,...] [--port N | --socket PATH] [--exit-on-stdin-eof] | --version
+// usage: emu-keyproxy (--provider anthropic|openai|gemini|chatgpt [--auth bearer|api-key|oauth])... (--credential JSON)... [--provider-tools web_search,web_fetch,code_execution] [--allow-betas name-YYYY-MM-DD,...] [--port N | --socket PATH] [--exit-on-stdin-eof]
 //
 // --auth applies to the --provider before it. --provider-tools names the provider-side tools the forwarder lets through
 // (the host policy's provider_tools); every other one is refused, as are remote MCP servers and stored objects.
@@ -36,15 +36,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 )
 
-// assets is the digest of the emu assets this forwarder was built with (just build sets it with -ldflags -X); the VM
-// driver compares it with the emu binary's before it runs the forwarder.
-var assets = "unknown"
-
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println(assets)
-		return
-	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "emu-keyproxy:", err)
 		os.Exit(1)

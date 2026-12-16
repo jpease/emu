@@ -72,7 +72,7 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 		return pb, err
 	}
 	if why := d.notSetUp(vmDir); why != "" {
-		return pb, sys.Refuse("the Linux VM route is not set up: "+why, d.plat.setUp)
+		return pb, sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none: "+why, d.plat.setUp)
 	}
 	if pb.golden, err = d.golden(vmDir, ""); err != nil {
 		return pb, err

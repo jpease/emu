@@ -141,7 +141,6 @@ type rig struct {
 	sockets         map[string]string // the control socket each labelled guest command rode ("" none), the last one per label
 	muxExits        []string          // "USER SOCKET" of each shared connection the session asked to exit
 	buildKiB        string            // what the guest's size script prints; "FAIL" makes it exit 1
-	keyVersion      string            // what the fake emu-keyproxy --version prints; "" is testAssets
 	homeTar         string            // what the guest's home.tar command writes; "HOMETAR" when empty
 	bridgeAfter     int               // polls of vmnet's bridge that find it absent; above 0 its arrival is an event
 	bridgePolls     int
@@ -183,9 +182,6 @@ func (r *rig) log() []string {
 
 const testGolden = "golden-20261126-000000-0123456789ab.bundle"
 
-// testAssets is the asset digest the rig's driver has and its key forwarder reports unless a test sets keyVersion.
-const testAssets = "assets-1"
-
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	base := t.TempDir()
@@ -211,8 +207,8 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.slug = slug
-	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242, getenv: func(string) string { return "" },
-		assets: func() (string, error) { return testAssets, nil }, ensureProxy: func(context.Context, *config.Config) error { return nil },
+	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242,
+		ensureProxy: func(context.Context, *config.Config) error { return nil },
 		reconfigure: func(context.Context, map[string]string) error {
 			conf, _ := os.ReadFile(filepath.Join(proxy.ProxyDir(c), "sessions", "sessions.conf"))
 			r.mu.Lock()
@@ -255,6 +251,7 @@ func newRig(t *testing.T) *rig {
 			signals: func(ch chan<- os.Signal) func() { r.sigs = ch; return func() {} },
 		}}
 	writeFile(t, r.d.keys().adminUser(), "admin\n") // emu vm golden create writes it; every session needs the admin's login
+	r.proxyVMReady()
 	r.labels = map[string]string{
 		"true":                    "ssh ready",
 		macLayout.filterProbe():   "ssh ready", // the probe that proves ssh and reads the filter's state
@@ -401,16 +398,6 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		r.event("tar %s", strings.TrimSuffix(filepath.Base(dst), ".tar.tmp"))
 		writeFile(r.t, dst, "TAR "+strings.Join(args[slices.Index(args, "--")+1:], " "))
 		return nil
-	case name == r.d.keyproxyExe() && slices.Equal(args, []string{"--version"}):
-		r.mu.Lock()
-		v := r.keyVersion
-		r.mu.Unlock()
-		if v == "" {
-			v = testAssets
-		}
-		return out(v + "\n")
-	case name == r.d.gatewayExe() && slices.Equal(args, []string{"--version"}):
-		return out(testAssets + "\n")
 	case name != sshPath:
 		r.event("run %s %q", name, args)
 		return nil
@@ -576,7 +563,7 @@ func (r *rig) start(s procSpec) (proc, error) {
 			}
 		}
 		_, _ = io.WriteString(s.io.stdout, `{"bundle":"`+s.args[1]+`","mac":"02:65:6d:75:00:01","pid":1,"platform":"macos","proto":"`+startLineProtocol+`","stages":{"call_ns":1,"callback_ns":1,"config_ns":1}}`+"\n")
-	case s.name == r.d.keyproxyExe():
+	case isSidecar(s, roleKeyProxy):
 		p.name = "keyproxy"
 		r.event("start keyproxy")
 		if r.keyFails {
@@ -604,8 +591,8 @@ func (r *rig) start(s procSpec) (proc, error) {
 				p.exit(137)
 			}
 		}
-		_, _ = io.WriteString(s.io.stdout, `{"listening":"`+s.args[slices.Index(s.args, "--socket")+1]+`"}`+"\n")
-	case s.name == r.d.gatewayExe():
+		_, _ = io.WriteString(s.io.stdout, `{"listening":"`+sidecarSocket(s)+`"}`+"\n")
+	case isSidecar(s, roleMCPGW):
 		return r.startGateway(s, p)
 	case s.name == sshPath && !r.startPinned(s.args): // ssh exits 255 when host-key verification fails
 		p.name = "ssh"
@@ -721,6 +708,39 @@ func (r *rig) hostKeyPinned(known string) bool {
 	}
 	b, err := os.ReadFile(known)
 	return err == nil && slices.Contains(strings.Split(string(b), "\n"), hostKeyAlias+" "+key)
+}
+
+// proxyVMReady makes the instance's proxy VM ready as its supervisor would publish it, held by a supervisor of this
+// test (its run lock), so the sessions' sidecars start at once on the fake proxy VM.
+func (r *rig) proxyVMReady() {
+	pv := r.d.proxyVM()
+	if err := os.MkdirAll(pv.dir(), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	f, err := os.OpenFile(pv.runLock(), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = f.Close() })
+	if err := pv.writeState(proxyState{Boot: 1, Ready: true, Host: "192.168.64.9"}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// isSidecar reports whether s is the proxy VM admin's ssh that runs a sidecar of role (sidecarCommand).
+func isSidecar(s procSpec, role string) bool {
+	return s.name == sshPath && len(s.args) > 0 && strings.Contains(s.args[len(s.args)-1], "emu.proxyvm.sidecar") &&
+		strings.Contains(s.args[len(s.args)-1], proxyGuestTag(role))
+}
+
+// sidecarSocket is the host socket a sidecar's ssh forwards to the sidecar's (its -L), which the session's tunnel
+// forwards the guest's port to.
+func sidecarSocket(s procSpec) string {
+	spec := s.args[slices.Index(s.args, "-L")+1]
+	return spec[:strings.Index(spec, ":")]
 }
 
 // startPinned records the known_hosts file of a started ssh, the tunnel or the tool, and reports whether its

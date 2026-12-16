@@ -41,12 +41,17 @@ holds the export bundle, `repo.tar`, `home.tar` and the last status probe.
 
 ```sh
 emu vm install               # once, needs sudo: the root-owned pf helper vm-pf and the sudoers rule for its four commands (`up`, `down`, `check`, and the read-only `neighbours`)
+emu vm golden linux          # the Linux golden the proxy VM clones: sessions leave through it
 emu vm golden create [IPSW]  # the base image in vm_dir, with one manual Setup Assistant step
 emu vm golden provision      # provision a clone of the base and publish it as the golden sessions clone
 emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitlement and the golden (boots a throwaway clone)
 ```
 
 `vm-pf` is a small helper that loads the packet filter (`pf`) rules for the VMs' network.
+
+A session's traffic, its key forwarder and its MCP gateway go through the instance's proxy VM, a small Linux VM cloned
+from the Linux golden that the first session boots (see [The proxy VM](reference.md#linux-vm-route)). Golden
+provisioning reaches npm and PyPI through it too, so make the Linux golden before `emu vm golden provision`.
 
 ### Disk space and time
 

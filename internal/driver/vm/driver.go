@@ -14,13 +14,11 @@ import (
 	"strings"
 	"time"
 
-	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
-	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -40,22 +38,22 @@ type Driver struct {
 	pfPoll      time.Duration                                            // the session's vm-pf check interval; zero is 5 s
 	idLimit     time.Duration                                            // the wait for the guest's session identity; zero is sessionIDWait
 	verifyLimit time.Duration                                            // a verify command's time limit; zero is the job's driver.VerifyLimit
-	ensureProxy func(ctx context.Context, c *config.Config) error        // starts the shared proxy and sets its host-port variables
-	reconfigure func(ctx context.Context, files map[string]string) error // applies a change to the VM slots' repo hosts (proxy.Reconfigure)
+	ensureProxy func(ctx context.Context, c *config.Config) error        // makes the instance's proxy VM ready
+	reconfigure func(ctx context.Context, files map[string]string) error // applies a change to the VM slots' repo hosts to its Squid
 	vmTool      func(ctx context.Context, exe string) []string           // emu-vm's install and entitlement problems
-	getenv      func(key string) string                                  // the proxy's host-port variables EnsureProxy set
-	assets      func() (string, error)                                   // the digest of this binary's embedded assets, as emu version prints it
 	pid         int                                                      // names this process's clones
 }
 
-// New is the VM driver on this host.
+// New is the macOS VM route's driver on this host. Both VM routes' proxy is the instance's proxy VM (D-460, D-511): a
+// session or verify run makes it ready, and a change to a slot's repo hosts goes to its Squid.
 func New(c *config.Config) *Driver {
 	d := &Driver{c: c, plat: &macOS, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
-		vmTool: emuVMProblems, getenv: os.Getenv, pid: os.Getpid(), reconfigure: proxy.Reconfigure,
-		assets: func() (string, error) { return config.AssetDigest(shipped.Assets) }}
-	d.ensureProxy = func(ctx context.Context, c *config.Config) error {
-		return dockerdriver.EnsureProxy(ctx, c, dockerdriver.CountLive(d.LiveSessions))
+		vmTool: emuVMProblems, pid: os.Getpid()}
+	d.ensureProxy = func(ctx context.Context, _ *config.Config) error {
+		_, err := d.proxyVM().ensure(ctx)
+		return err
 	}
+	d.reconfigure = func(ctx context.Context, files map[string]string) error { return d.proxyVM().reconfigure(ctx, files) }
 	return d
 }
 
@@ -797,25 +795,6 @@ func (d *Driver) idWait() time.Duration {
 		return d.idLimit
 	}
 	return sessionIDWait
-}
-
-// tunnelPort is the host listener a tunnel from VM slot slot forwards to (design 5.5, #186, D-188): the proxy's VM
-// listener of that slot for profile n and class c, published from EMU_PORT_BASE as EnsureProxy published it.
-func tunnelPort(slot int, n proxy.NetProfile, c proxy.Class, getenv func(string) string) (int, error) {
-	h, err := proxy.HostPortsFromEnv(getenv)
-	if err != nil {
-		return 0, err
-	}
-	return h.Of(proxy.VMListener(slot, n, c)), nil
-}
-
-// keysPort is the host port of the proxy's keys listener, the host key forwarder's egress.
-func keysPort(getenv func(string) string) (int, error) {
-	h, err := proxy.HostPortsFromEnv(getenv)
-	if err != nil {
-		return 0, err
-	}
-	return h.Of(proxy.ListenerKeys), nil
 }
 
 // vmSizeFor is the VM size of a session on repoRoot: --mem and --cpus from the flags or policy. The VMs have no

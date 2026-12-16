@@ -123,8 +123,8 @@ func TestSessionOrder(t *testing.T) {
 			t.Errorf("emu-vm run %q: %s want %s", vm.args, flag, want)
 		}
 	}
-	if tun := r.starts[1]; !slices.Contains(tun.args, "127.0.0.1:3128:127.0.0.1:3141") {
-		t.Errorf("dev tunnel %q; want the vm0-dev-claude listener (3141)", tun.args)
+	if tun := r.starts[1]; !slices.Contains(tun.args, guestPort+":"+r.d.proxyVM().sock(3141)) {
+		t.Errorf("dev tunnel %q; want the relay's socket for the vm0-dev-claude listener (3141)", tun.args)
 	}
 	if !slices.Contains(r.toolArg, "-T") || slices.Contains(r.toolArg, "-tt") || !strings.Contains(r.toolArg[len(r.toolArg)-1], "claude") {
 		t.Errorf("tool without a terminal: %q", r.toolArg)
@@ -757,11 +757,11 @@ func TestNoBuiltInVMSize(t *testing.T) {
 	}
 }
 
-// Each VM slot, profile and class has its own published VM listener (D-188); EMU_PORT_BASE moves them all; the keys
-// listener sits at base+2.
-func TestTunnelPort(t *testing.T) {
-	env := map[string]string{}
-	get := func(k string) string { return env[k] }
+// Each macOS VM slot, profile and class has its own listener in the proxy VM (D-188), at its container port whatever
+// the instance's EMU_PORT_BASE, and a macOS session's tunnel ends on the relay's socket for it (D-511).
+func TestMacOSTunnelEndsOnTheSlotListener(t *testing.T) {
+	d := New(&config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"})
+	pv := d.proxyVM()
 	cases := []struct {
 		net  proxy.NetProfile
 		c    proxy.Class
@@ -775,26 +775,15 @@ func TestTunnelPort(t *testing.T) {
 		{proxy.NetDev, proxy.ClassOf(tool.ToolCodex, true), 3144},
 		{proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), 3149},
 	}
-	for _, base := range []int{0, 1000} {
-		if base > 0 {
-			env["EMU_PORT_BASE"] = strconv.Itoa(3128 + base)
-		}
-		for _, tc := range cases {
-			if got, err := tunnelPort(0, tc.net, tc.c, get); err != nil || got != tc.want+base {
-				t.Errorf("base +%d slot 0 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+base)
-			}
-			// Slot 1's listeners follow the Go module proxy's ports, 20 above slot 0's.
-			if got, err := tunnelPort(1, tc.net, tc.c, get); err != nil || got != tc.want+20+base {
-				t.Errorf("base +%d slot 1 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+20+base)
+	t.Setenv("EMU_PORT_BASE", "4128")
+	for _, tc := range cases {
+		// Slot 1's listeners follow the Go module proxy's ports, 20 above slot 0's.
+		for n, want := range []int{tc.want, tc.want + 20} {
+			s := &session{d: d, slot: slot{pool: &macSlots, n: n}, p: sessionPlan{net: tc.net, class: tc.c}}
+			if got := s.tunnelMode().forward; got != guestPort+":"+pv.sock(want) {
+				t.Errorf("slot %d %s %s: %q, want the socket for %d", n, tc.net, tc.c, got, want)
 			}
 		}
-		if got, err := keysPort(get); err != nil || got != 3130+base {
-			t.Errorf("base +%d keys: %d, %v", base, got, err)
-		}
-	}
-	env["EMU_PORT_BASE"] = "x"
-	if _, err := tunnelPort(0, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), get); err == nil {
-		t.Error("bad port base accepted")
 	}
 }
 
@@ -1239,8 +1228,8 @@ func TestSessionRepoHostsOnItsSlot(t *testing.T) {
 	} else if strings.Contains(r.proxyConfs[1], "myportname") {
 		t.Errorf("after the session the proxy still allows: %q", r.proxyConfs[1])
 	}
-	if !slices.Contains(r.tunnelArgs(), "127.0.0.1:3128:127.0.0.1:3161") {
-		t.Errorf("tunnel %q; want slot 1's vm1-dev-claude listener (3161)", r.tunnelArgs())
+	if !slices.Contains(r.tunnelArgs(), guestPort+":"+r.d.proxyVM().sock(3161)) {
+		t.Errorf("tunnel %q; want the relay's socket for slot 1's vm1-dev-claude listener (3161)", r.tunnelArgs())
 	}
 	if started.VMSlot == nil || *started.VMSlot != 1 {
 		t.Errorf("the session record's slot: %v, want 1", started.VMSlot)

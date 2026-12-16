@@ -394,7 +394,8 @@ path (owner decision 2).
       exception is a key the forwarder holds (*as implemented*, #137). That key goes on the stdin of a host
       `emu-keyproxy`, which listens on an owner-only Unix socket under `$EMU_TMP`. The env file gets the tool's base
       URL `http://127.0.0.1:3129` and the placeholder instead (D-023: the macOS VM route's key forwarder runs on the
-      host behind a Unix socket).
+      host behind a Unix socket). Since #112 the forwarder is a container in the proxy VM, behind the same socket
+      (D-511, section 13).
 
       Guest scripts come from `wsscript` and run as `agent` with `bash -c`. Once `home.tar` is in, the agent's ssh
       login runs its shell startup files first. So the include extraction and the context and `home_seed` refreshes
@@ -1682,11 +1683,11 @@ container on a real VM, and a pull of the published Linux image (the image was b
 
 ## 13. The proxy VM (#110)
 
-The Linux VM route's sessions reach the providers and registries through a proxy VM of their emu instance's own, not
-the Docker stack, which the container route and the macOS VM route keep until #112. Decisions: D-460 (what it holds,
-the MCP gateway included), D-461 (the bundle and its images), D-462 (configuration, filter and DNS), D-463 (the
-relay and the sidecars), D-464 (lifecycle and slots), D-465 (per-session hosts), D-466 (the egress forward), D-467 (the
-commands). Code: `internal/driver/vm/proxyvm*.go`, `internal/proxy/vmstack.go`, `vm/host/vm-pf`.
+The VM routes' sessions, Linux and macOS (#112), reach the providers and registries through a proxy VM of their emu
+instance's own, not the Docker stack, which only the container route keeps. Decisions: D-460 (what it holds, the MCP
+gateway included), D-461 (the bundle and its images), D-462 (configuration, filter and DNS), D-463 (the relay and the
+sidecars), D-464 (lifecycle and slots), D-465 (per-session hosts), D-466 (the egress forward), D-467 (the commands),
+D-511 (the macOS VM route). Code: `internal/driver/vm/proxyvm*.go`, `internal/proxy/vmstack.go`, `vm/host/vm-pf`.
 
 ### 13.1 What runs where
 
@@ -1701,10 +1702,10 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 ```
 
 - The session's tunnel keeps its guest ports and its slot, profile and class (D-188, D-411); only the host end of each
-  forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`linuxTunnelMode`).
+  forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`tunnelMode`).
   A Docker session's or `verify_docker` run's tunnel adds the guest's 3132, its engine's registry mirror, to the
   image route's socket (#111, D-471).
-- The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per Linux slot listener (each slot's
+- The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per VM slot listener (each slot's
   18 VM listeners and its verify listener), the Go module proxy's port and its image route's (3248, a Docker session's
   mirror, #111), and the `-R`s of the DNS answers and the egress forward. ExitOnForwardFailure makes a socket it
   cannot make fail the start.

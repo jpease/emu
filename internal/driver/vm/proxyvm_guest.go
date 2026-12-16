@@ -269,9 +269,13 @@ for f in "$S"/*.txt; do
 done
 `
 
+// proxyContainer is the Squid container in the proxy VM: the default instance's name, as the guest holds one stack
+// (proxy.VMComposeEnv).
+const proxyContainer = "emu-proxy"
+
 func proxyReconfigureCommand() string {
 	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c",
-		proxyReconfigureScript+remoteCommand(proxy.ReconfigureCommand("emu-proxy")...), "emu")
+		proxyReconfigureScript+remoteCommand(proxy.ReconfigureCommand(proxyContainer)...), "emu")
 }
 
 // sessionsTar is a tar of the per-session files, flat.

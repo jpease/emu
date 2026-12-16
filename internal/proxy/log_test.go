@@ -74,10 +74,48 @@ func sh(script string) func() ([]byte, error) {
 	return func() ([]byte, error) { return exec.Command("/bin/sh", "-c", script).Output() }
 }
 
+// printOne is printProxyLog of one log, read by read, its sessions named by who.
+func printOne(w *bytes.Buffer, read func() ([]byte, error), who SessionOf, q LogQuery, now time.Time) (int, error) {
+	hidden, _, err := printProxyLog(w, []LogSource{{Name: "the proxy", Read: read, Who: who}}, q, now)
+	return hidden, err
+}
+
+// The Docker stack's log and the proxy VM's are merged in time order, each entry's session named by its own log's
+// resolver (D-511); a log that cannot be read is left out with a note naming it, and only when none can be read does
+// the read fail.
+func TestProxyLogMergesItsSources(t *testing.T) {
+	docker := "1700000000.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://c1/ - - -\n1700000004.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://c2/ - - -\n"
+	vm := "1700000002.0 1 172.29.254.1 TCP_DENIED/403 0 CONNECT v1:443 - - - 3141\n"
+	named := func(name string) SessionOf { return func(string, int, time.Time) string { return name } }
+	srcs := []LogSource{{Name: "the Docker stack's proxy", Read: sh("printf '%s' '" + docker + "'"), Who: named("container")},
+		{Name: "the proxy VM", Read: sh("printf '%s' '" + vm + "'"), Who: named("vm")}}
+	var b bytes.Buffer
+	if _, notes, err := printProxyLog(&b, srcs, LogQuery{Count: 40, JSON: true}, logNow); err != nil || len(notes) != 0 {
+		t.Fatalf("%v, notes %q", err, notes)
+	}
+	var got []LogEntry
+	if err := json.Unmarshal(b.Bytes(), &got); err != nil || len(got) != 3 {
+		t.Fatalf("decoded %+v, %v", got, err)
+	}
+	if got[0].URL != "http://c1/" || got[1].URL != "v1:443" || got[1].Session != "vm" || got[2].Session != "container" {
+		t.Errorf("merged %+v; want c1, v1 (the proxy VM's), c2 in time order", got)
+	}
+	srcs[0].Read = sh("echo 'Error: No such container: emu-proxy' >&2; exit 1")
+	b.Reset()
+	_, notes, err := printProxyLog(&b, srcs, LogQuery{Count: 40}, logNow)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "the Docker stack's proxy") || !strings.Contains(b.String(), "v1:443") {
+		t.Errorf("one log unreadable: %v, notes %q, out %q", err, notes, b.String())
+	}
+	srcs[1].Read = sh("exit 125")
+	if _, _, err := printProxyLog(&b, srcs, LogQuery{Count: 40}, logNow); err == nil {
+		t.Error("no log readable, and no error")
+	}
+}
+
 func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
 	for _, asJSON := range []bool{true, false} {
 		var b bytes.Buffer
-		_, err := printProxyLog(&b, sh("echo 'Error: No such container: emu-proxy' >&2; exit 1"), LogQuery{Count: 40, JSON: asJSON}, logNow)
+		_, err := printOne(&b, sh("echo 'Error: No such container: emu-proxy' >&2; exit 1"), nil, LogQuery{Count: 40, JSON: asJSON}, logNow)
 		var r sys.Refusal
 		if !errors.As(err, &r) || r.Try != "emu up" || !strings.Contains(r.What, "No such container") {
 			t.Errorf("json=%v: err = %v, want a sys.Refusal with the docker error and try %q", asJSON, err, "emu up")
@@ -86,10 +124,10 @@ func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
 			t.Errorf("json=%v: stdout = %q, want nothing", asJSON, b.String())
 		}
 		b.Reset()
-		if _, err := printProxyLog(&b, sh("exit 125"), LogQuery{Count: 40, JSON: asJSON}, logNow); err == nil || b.Len() != 0 {
+		if _, err := printOne(&b, sh("exit 125"), nil, LogQuery{Count: 40, JSON: asJSON}, logNow); err == nil || b.Len() != 0 {
 			t.Errorf("json=%v: exit 125: err = %v, stdout %q", asJSON, err, b.String())
 		}
-		if _, err := printProxyLog(&b, func() ([]byte, error) { return nil, errors.New("docker: not found") }, LogQuery{Count: 40, JSON: asJSON}, logNow); err == nil || b.Len() != 0 {
+		if _, err := printOne(&b, func() ([]byte, error) { return nil, errors.New("docker: not found") }, nil, LogQuery{Count: 40, JSON: asJSON}, logNow); err == nil || b.Len() != 0 {
 			t.Errorf("json=%v: start failure: err = %v, stdout %q", asJSON, err, b.String())
 		}
 	}
@@ -97,7 +135,7 @@ func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
 
 func TestNoMatchIsAnEmptyLogNotAnError(t *testing.T) {
 	var b bytes.Buffer
-	if _, err := printProxyLog(&b, sh("exit 1"), LogQuery{Count: 40, JSON: true}, logNow); err != nil || strings.TrimSpace(b.String()) != "[]" {
+	if _, err := printOne(&b, sh("exit 1"), nil, LogQuery{Count: 40, JSON: true}, logNow); err != nil || strings.TrimSpace(b.String()) != "[]" {
 		t.Errorf("grep no match: %q, %v; want [] and no error", b.String(), err)
 	}
 }
@@ -111,14 +149,14 @@ func TestProxyLogNamesTheSession(t *testing.T) {
 		return ""
 	}
 	var b bytes.Buffer
-	if _, err := printProxyLog(&b, sh("printf '%s' '"+accessLog+"'"), LogQuery{Count: 40, Who: who}, logNow); err != nil {
+	if _, err := printOne(&b, sh("printf '%s' '"+accessLog+"'"), who, LogQuery{Count: 40}, logNow); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), " 172.18.0.3 - TCP_DENIED") || !strings.Contains(b.String(), " 172.18.0.4 emu-claude-x-1 TCP_DENIED") {
 		t.Errorf("text = %q", b.String())
 	}
 	b.Reset()
-	if _, err := printProxyLog(&b, sh("printf '%s' '"+accessLog+"'"), LogQuery{Count: 40, JSON: true, Who: who}, logNow); err != nil {
+	if _, err := printOne(&b, sh("printf '%s' '"+accessLog+"'"), who, LogQuery{Count: 40, JSON: true}, logNow); err != nil {
 		t.Fatal(err)
 	}
 	var got []LogEntry
@@ -166,7 +204,7 @@ func TestProxyLogCrossDay(t *testing.T) {
 	today := time.Date(2026, 11, 30, 9, 30, 0, 0, time.Local)
 	log := fmt.Sprintf("%d.0 1 10.0.0.1 TCP_DENIED/403 0 GET http://a/ - - -\n%d.0 1 10.0.0.1 TCP_DENIED/403 0 GET http://b/ - - -\n", yesterday.Unix(), today.Unix())
 	var b bytes.Buffer
-	if _, err := printProxyLog(&b, sh("printf '%s' '"+log+"'"), LogQuery{Count: 40}, today.Add(time.Hour)); err != nil {
+	if _, err := printOne(&b, sh("printf '%s' '"+log+"'"), nil, LogQuery{Count: 40}, today.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	want := "2026-11-29 23:44:00 10.0.0.1 - TCP_DENIED http://a/\n09:30:00 10.0.0.1 - TCP_DENIED http://b/\n"
@@ -197,7 +235,7 @@ func urls(t *testing.T, q LogQuery) (urls []string, hidden int) {
 	t.Helper()
 	q.JSON = true
 	var b bytes.Buffer
-	hidden, err := printProxyLog(&b, sh("printf '%s' '"+filterLog+"'"), q, logNow)
+	hidden, err := printOne(&b, sh("printf '%s' '"+filterLog+"'"), filterWho, q, logNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,16 +251,16 @@ func urls(t *testing.T, q LogQuery) (urls []string, hidden int) {
 
 // VM background traffic is labelled, hidden when asked (with a count) and kept otherwise.
 func TestProxyLogVMBackground(t *testing.T) {
-	got, hidden := urls(t, LogQuery{Count: 40, Who: filterWho, HideBackground: true})
+	got, hidden := urls(t, LogQuery{Count: 40, HideBackground: true})
 	if want := "http://a1/ http://b1/ http://a2/"; strings.Join(got, " ") != want || hidden != 2 {
 		t.Errorf("hidden: %v, %d hidden; want %s, 2", got, hidden, want)
 	}
-	got, hidden = urls(t, LogQuery{Count: 40, Who: filterWho})
+	got, hidden = urls(t, LogQuery{Count: 40})
 	if len(got) != 5 || hidden != 0 {
 		t.Errorf("shown: %v, %d hidden", got, hidden)
 	}
 	var b bytes.Buffer
-	if _, err := printProxyLog(&b, sh("printf '%s' '"+filterLog+"'"), LogQuery{Count: 40, Who: filterWho}, logNow); err != nil {
+	if _, err := printOne(&b, sh("printf '%s' '"+filterLog+"'"), filterWho, LogQuery{Count: 40}, logNow); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), " 172.20.0.1 vm-background TCP_DENIED sylvan.apple.com:443\n") {
@@ -232,7 +270,7 @@ func TestProxyLogVMBackground(t *testing.T) {
 
 // The count applies after the filters: dropped background entries never push the wanted ones out.
 func TestProxyLogCountAfterFilters(t *testing.T) {
-	got, _ := urls(t, LogQuery{Count: 2, Who: filterWho, HideBackground: true})
+	got, _ := urls(t, LogQuery{Count: 2, HideBackground: true})
 	if want := "http://b1/ http://a2/"; strings.Join(got, " ") != want {
 		t.Errorf("last 2 = %v, want %s", got, want)
 	}
@@ -240,11 +278,11 @@ func TestProxyLogCountAfterFilters(t *testing.T) {
 
 // A session filter keeps that session's entries (and never the background, whatever HideBackground says).
 func TestProxyLogSessionFilter(t *testing.T) {
-	got, _ := urls(t, LogQuery{Count: 40, Who: filterWho, Sessions: map[string]bool{"sess-a": true}})
+	got, _ := urls(t, LogQuery{Count: 40, Sessions: map[string]bool{"sess-a": true}})
 	if want := "http://a1/ http://a2/"; strings.Join(got, " ") != want {
 		t.Errorf("sess-a = %v, want %s", got, want)
 	}
-	got, _ = urls(t, LogQuery{Count: 40, Who: filterWho, Sessions: map[string]bool{}})
+	got, _ = urls(t, LogQuery{Count: 40, Sessions: map[string]bool{}})
 	if len(got) != 0 {
 		t.Errorf("empty set = %v, want none", got)
 	}
@@ -287,7 +325,7 @@ func TestProxyLogReadsAcrossRotation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeAccessLogs(t, tc.rotated, cur)
 			var b bytes.Buffer
-			if _, err := printProxyLog(&b, readLogDir(dir, "TCP_DENIED"), LogQuery{Count: 40, JSON: true}, logNow); err != nil {
+			if _, err := printOne(&b, readLogDir(dir, "TCP_DENIED"), nil, LogQuery{Count: 40, JSON: true}, logNow); err != nil {
 				t.Fatal(err)
 			}
 			var es []LogEntry
@@ -305,11 +343,11 @@ func TestProxyLogReadsAcrossRotation(t *testing.T) {
 	}
 	dir := writeAccessLogs(t, old, cur)
 	var b bytes.Buffer
-	if _, err := printProxyLog(&b, readLogDir(dir, "TCP_TUNNEL"), LogQuery{Count: 40, JSON: true}, logNow); err != nil || !strings.Contains(b.String(), "ok-old.example:443") {
+	if _, err := printOne(&b, readLogDir(dir, "TCP_TUNNEL"), nil, LogQuery{Count: 40, JSON: true}, logNow); err != nil || !strings.Contains(b.String(), "ok-old.example:443") {
 		t.Errorf("allowed after rotation: %v %s", err, b.String())
 	}
 	// Nothing matching in either file is an empty log, as before.
-	if _, err := printProxyLog(&b, readLogDir(dir, "TCP_NOPE"), LogQuery{Count: 40}, logNow); err != nil {
+	if _, err := printOne(&b, readLogDir(dir, "TCP_NOPE"), nil, LogQuery{Count: 40}, logNow); err != nil {
 		t.Errorf("no match: %v", err)
 	}
 }

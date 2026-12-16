@@ -131,7 +131,7 @@ func TestVerifyRunsInAThrowawayClone(t *testing.T) {
 						fwd = append(fwd, a+" "+s.args[i+1])
 					}
 				}
-				if want := []string{"-R " + guestGoProxy + ":127.0.0.1:3150"}; !reflect.DeepEqual(fwd, want) {
+				if want := []string{"-R " + guestGoProxy + ":" + r.d.proxyVM().sock(3150)}; !reflect.DeepEqual(fwd, want) {
 					t.Errorf("the tunnel forwards %q, want the registry proxy alone %q", fwd, want)
 				}
 			}
@@ -193,7 +193,8 @@ func TestVerifyHostsOnTheSlotsVerifyListener(t *testing.T) {
 			fwd = append(fwd, a+" "+r.tunnelArgs()[i+1])
 		}
 	}
-	if want := []string{"-R " + guestPort + ":127.0.0.1:3170", "-R " + guestGoProxy + ":127.0.0.1:3150"}; !slices.Equal(slices.Sorted(slices.Values(fwd)), slices.Sorted(slices.Values(want))) {
+	pv := r.d.proxyVM()
+	if want := []string{"-R " + guestPort + ":" + pv.sock(3170), "-R " + guestGoProxy + ":" + pv.sock(3150)}; !slices.Equal(slices.Sorted(slices.Values(fwd)), slices.Sorted(slices.Values(want))) {
 		t.Errorf("the tunnel forwards %q, want slot 0's verify listener and the registry proxy %q", fwd, want)
 	}
 	if exists(r.hostsLease(0)) {

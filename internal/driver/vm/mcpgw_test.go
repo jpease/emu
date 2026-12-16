@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcprun"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -34,7 +37,21 @@ func (r *rig) startGateway(s procSpec, p *fakeProc) (proc, error) {
 		p.exit(1)
 		return p, nil
 	}
-	writeFile(r.t, s.args[slices.Index(s.args, "--socket")+1], "")
+	// The sidecar's ssh makes the host socket; the gateway behind it answers once it listens (awaitAnswer).
+	ln, err := net.Listen("unix", sidecarSocket(s))
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(c, "HTTP/1.0 404 Not Found\r\n\r\n")
+			_ = c.Close()
+		}
+	}()
 	// The caller closes its copies of the pipes' ends once start returns, as it would after a fork.
 	inFD, err := syscall.Dup(int(s.io.stdin.(*os.File).Fd()))
 	if err != nil {
@@ -49,6 +66,7 @@ func (r *rig) startGateway(s procSpec, p *fakeProc) (proc, error) {
 		b, _ := io.ReadAll(in)
 		_ = in.Close()
 		_ = out.Close()
+		_ = ln.Close()
 		r.mcpIn <- string(b)
 		p.exit(0)
 	}()
@@ -78,16 +96,15 @@ func mcpPlan(t *testing.T, r *rig) *mcprun.Plan {
 	return p
 }
 
-// A session with MCP servers starts the gateway before the VM, gives it its configuration and the token on stdin
-// only, forwards the guest's MCP port to its socket, points claude at it, and ends it (stdin closed, socket directory
-// gone) before the export. Nothing the session leaves on the host holds the token.
+// A session with MCP servers starts the gateway in the proxy VM before its own VM (D-511), gives it its configuration
+// and the token on stdin only, forwards the guest's MCP port to its socket, points claude at it, and ends it (stdin
+// closed, socket directory gone) before the export. Nothing the session leaves on the host holds the token.
 func TestSessionMCPGateway(t *testing.T) {
 	r := keyRig(t, "UNRELATED=1")
 	var dirMode fs.FileMode
 	var sock string
 	r.onTool = func(*fakeProc) {
-		i := slices.IndexFunc(r.starts, func(s procSpec) bool { return s.name == r.d.gatewayExe() })
-		sock = r.starts[i].args[slices.Index(r.starts[i].args, "--socket")+1]
+		sock = sidecarSocket(r.starts[slices.IndexFunc(r.starts, func(s procSpec) bool { return isSidecar(s, roleMCPGW) })])
 		if fi, err := os.Stat(filepath.Dir(sock)); err == nil {
 			dirMode = fi.Mode().Perm()
 		}
@@ -100,8 +117,10 @@ func TestSessionMCPGateway(t *testing.T) {
 		"signal tunnel TERM", "ssh kill agent"}) {
 		t.Errorf("events %q", r.log())
 	}
-	gw := r.starts[slices.IndexFunc(r.starts, func(s procSpec) bool { return s.name == r.d.gatewayExe() })]
-	if !gw.setpgid || !slices.Equal(gw.env, []string{"HTTPS_PROXY=http://127.0.0.1:3131"}) || !slices.Equal(gw.args, []string{"--socket", sock}) {
+	// The gateway runs as the MCP gateway image's container in the proxy VM, leaving through Squid's mcp listener there.
+	gw := r.starts[slices.IndexFunc(r.starts, func(s procSpec) bool { return isSidecar(s, roleMCPGW) })]
+	if remote := gw.args[len(gw.args)-1]; !gw.setpgid || !strings.Contains(remote, " "+strconv.Itoa(proxy.SquidPortMCP)+" --socket ") ||
+		!strings.Contains(gw.args[slices.Index(gw.args, "-l")+1], linuxAdmin) {
 		t.Errorf("gateway %+v", gw)
 	}
 	if filepath.Dir(filepath.Dir(sock)) != r.c.TmpDir || dirMode != 0o700 || !strings.HasPrefix(filepath.Base(filepath.Dir(sock)), "mcp-") {

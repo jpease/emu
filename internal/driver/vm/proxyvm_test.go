@@ -226,6 +226,19 @@ func TestLayersDigest(t *testing.T) {
 	}
 }
 
+// emu denied does not show the supervisor's health probe, which Squid denies every 10 s, and shows a session's request
+// for the same host on another port.
+func TestProxyVMLogDropsTheHealthProbes(t *testing.T) {
+	log := "1700000000.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:443 - HIER_NONE/- - 3128\n" +
+		"1700000001.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT example.com:443 - HIER_NONE/- - 3141\n" +
+		"1700000002.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:8443 - HIER_NONE/- - 3141\n"
+	want := "1700000001.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT example.com:443 - HIER_NONE/- - 3141\n" +
+		"1700000002.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:8443 - HIER_NONE/- - 3141\n"
+	if got := string(withoutProbes(log)); got != want {
+		t.Errorf("withoutProbes = %q, want %q", got, want)
+	}
+}
+
 // A Linux VM session's tunnel ends every forward to the proxy on the proxy VM relay's socket for the slot's listener of
 // its profile and class (D-463), its key forwarder's and MCP gateway's on their own sockets, and a verify run's on the
 // slot's verify listener; none on a host TCP port.
@@ -234,7 +247,7 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	d := NewLinux(c)
 	pv := d.proxyVM()
 	s := &session{d: d, slot: slot{pool: &linuxSlots, n: 1}, keys: &keyProc{sock: "/t/keys/keyproxy.sock"}, mcp: &mcpProc{sock: "/t/mcp/mcpgw.sock"},
-		p: sessionPlan{net: proxy.NetDev, class: proxy.ClassOf(tool.ToolClaude, true), goproxy: 1}}
+		p: sessionPlan{net: proxy.NetDev, class: proxy.ClassOf(tool.ToolClaude, true)}}
 	m := s.tunnelMode()
 	if want := guestPort + ":" + pv.sock(proxy.VMListener(3, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port); m.forward != want {
 		t.Errorf("forward %q, want %q", m.forward, want)

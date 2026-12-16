@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
-	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
@@ -241,34 +241,28 @@ func needsProxy(tools []policy.VMTool) bool {
 	return slices.ContainsFunc(tools, func(t policy.VMTool) bool { return t.Kind == policy.VMToolNPM || t.Kind == policy.VMToolPip })
 }
 
-// provisionPorts are the host ports the provisioning tunnel forwards the guest's ports to: the proxy's (guestPort) and
-// the registry proxy's (guestGoProxy). The zero value is no tunnel.
-type provisionPorts struct{ proxy, registry int }
+// provisionForwards are the provisioning tunnel's -R forwards: the guest's proxy port (guestPort) and its registry
+// proxy port (guestGoProxy), each to a socket of the proxy VM's relay. The zero value is no tunnel.
+type provisionForwards struct{ proxy, registry string }
 
-// packagePorts are the provisioning tunnel's host ports from VM slot slot, which the caller holds, with the proxy and
-// the registry proxy started (EnsureProxy starts both, one compose project): the slot's dev profile VM listener for a
-// tool-less (shell) session, which reaches the dev hosts and no registry or vendor host, and the registry proxy, as a
-// dev session's tunnel has them. A repo's hosts that a killed session left on the slot's listeners are dropped first
-// (D-188). None when the tool set installs no package.
-func (e *env) packagePorts(tools []policy.VMTool, slot int) (provisionPorts, error) {
+// packageForwards are the provisioning tunnel's forwards from VM slot slot, which the caller holds, with the instance's
+// proxy VM ready (D-511): to the relay's socket for the slot's dev profile VM listener for a tool-less (shell)
+// session, which reaches the dev hosts and no registry or vendor host, and to the registry proxy's, as a dev session's
+// tunnel has them. A repo's hosts that a killed session left on the slot's listeners are dropped first (D-188). None
+// when the tool set installs no package.
+func (e *env) packageForwards(ctx context.Context, tools []policy.VMTool, slot int) (provisionForwards, error) {
 	if !needsProxy(tools) {
-		return provisionPorts{}, nil
+		return provisionForwards{}, nil
 	}
-	if err := dockerdriver.EnsureProxy(context.Background(), e.c, dockerdriver.CountLive(New(e.c).LiveSessions)); err != nil {
-		return provisionPorts{}, err
+	pv := New(e.c).proxyVM()
+	if _, err := pv.ensure(ctx); err != nil {
+		return provisionForwards{}, err
 	}
-	if err := proxy.EndSlotHosts(context.Background(), e.c, slot, proxy.Reconfigure); err != nil {
-		return provisionPorts{}, err
+	if err := proxy.EndSlotHosts(ctx, e.c, slot, pv.reconfigure); err != nil {
+		return provisionForwards{}, err
 	}
-	web, err := tunnelPort(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), os.Getenv)
-	if err != nil {
-		return provisionPorts{}, err
-	}
-	reg, err := goproxyPort(os.Getenv)
-	if err != nil {
-		return provisionPorts{}, err
-	}
-	return provisionPorts{proxy: web, registry: reg}, nil
+	web := proxy.VMListener(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port
+	return provisionForwards{proxy: guestPort + ":" + pv.sock(web), registry: guestGoProxy + ":" + pv.sock(goproxy.Port)}, nil
 }
 
 // provisionRegistry is the registry settings provisioning's npm and pip installs run with, as NAME=VALUE: a dev
@@ -507,12 +501,12 @@ for p in "$@"; do
 done
 exit "$bad"`
 
-// provisionTunnel forwards, for the package installs, the guest's proxy port to the dev profile's host listener and
-// its registry proxy port to the registry proxy, as a dev session's tunnel does, and returns once both guest ports
+// provisionTunnel forwards, for the package installs, the guest's proxy port to the dev profile's listener and its
+// registry proxy port to the registry proxy (fw), as a dev session's tunnel does, and returns once both guest ports
 // accept a connection over the admin's login (retried while ssh sets the forwards up). It fails, with the tunnel
 // ended, when the tunnel's ssh exits first or a port never listens. stop closes the tunnel.
-func provisionTunnel(ctx context.Context, fx effects, g guest, l login, ports provisionPorts) (stop func(), err error) {
-	m := sshMode{forward: tunnelForward(ports.proxy), goproxy: goproxyForward(ports.registry)}
+func provisionTunnel(ctx context.Context, fx effects, g guest, l login, fw provisionForwards) (stop func(), err error) {
+	m := sshMode{forward: fw.proxy, goproxy: fw.registry}
 	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: g.args(l, m, ""), io: cmdIO{stdout: io.Discard}})
 	if err != nil {
 		return nil, fmt.Errorf("ssh tunnel: %w", err)

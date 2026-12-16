@@ -118,8 +118,8 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
   vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
-  vm proxy status                     show whether this instance's proxy VM (the Linux VM route's Squid, Go module proxy and key forwarders) runs
-  vm proxy stop                       shut this instance's proxy VM down; the next Linux VM session starts it again
+  vm proxy status                     show whether this instance's proxy VM (the VM routes' Squid, Go module proxy and key forwarders) runs
+  vm proxy stop                       shut this instance's proxy VM down; the next VM session starts it again
 `
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.
@@ -259,15 +259,15 @@ other checks are reported but do not decide the exit status.
 	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
 
 The VM routes' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
-Apple-platform repo's session (and, with linux_route = "vm", every Linux session) clones, and the Linux VM route's
-proxy VM. 'emu vm <command> --help' describes one.
+Apple-platform repo's session (and, with linux_route = "vm", every Linux session) clones, and the VM routes' proxy
+VM. 'emu vm <command> --help' describes one.
 `
 	vmProxyUsage = `usage: emu vm proxy <status|stop>
 
-The Linux VM route's proxy VM (linux_route = "vm"): one Linux VM per emu instance that holds Squid, the Go module
-proxy and each session's key forwarder and MCP gateway, cloned from the newest Linux golden into
-vm_dir/linux-proxy/ with those services' images loaded. The first Linux VM session starts it, it is booted again when
-it stops while sessions use it, and it stops after 10 minutes without one; emu down stops it too.
+The VM routes' proxy VM: one Linux VM per emu instance that holds Squid, the Go module proxy and each macOS or Linux
+VM session's key forwarder and MCP gateway, cloned from the newest Linux golden (emu vm golden linux) into
+vm_dir/linux-proxy/ with those services' images loaded. The first VM session starts it, it is booted again when it
+stops while sessions use it, and it stops after 10 minutes without one; emu down stops it too.
 `
 	vmProxyStatusUsage = `usage: emu vm proxy status
 
@@ -276,11 +276,11 @@ service images it holds, and its supervisor's log.
 `
 	vmProxyStopUsage = `usage: emu vm proxy stop
 
-Shut this instance's proxy VM down and end its supervisor; a Linux VM session that runs or starts boots it again.
+Shut this instance's proxy VM down and end its supervisor; a VM session that runs or starts boots it again.
 `
 	vmProxyServeUsage = `usage: emu vm proxy serve [--idle DURATION]
 
-The proxy VM's supervisor, which a Linux VM session starts detached; it exits at once when one runs. --idle is how
+The proxy VM's supervisor, which a VM session starts detached; it exits at once when one runs. --idle is how
 long it runs without a session before it stops the proxy VM (default 10m).
 `
 	vmInstallUsage = `usage: emu vm install

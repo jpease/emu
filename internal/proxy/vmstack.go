@@ -17,11 +17,11 @@ import (
 	"github.com/jpease/emu/internal/goproxy"
 )
 
-// The proxy VM (driver/vm, DECISIONS D-460, D-462) runs this package's compose project, compose.yaml unchanged, in a
-// Linux VM of its own for the Linux VM route's sessions: the same squid.conf, allowlists and per-session files, the
+// The proxy VM (driver/vm, DECISIONS D-460, D-462, D-511) runs this package's compose project, compose.yaml unchanged,
+// in a Linux VM of its own for both VM routes' sessions: the same squid.conf, allowlists and per-session files, the
 // same Go module proxy, with an override file (VMComposeOverride) and variables (VMComposeEnv) for the guest. Inside
 // the guest every listener is published on the guest's loopback at its container port (the default port base), and
-// the host reaches the Linux VM slots' listeners and the Go module proxy's two ports through the proxy VM's relay.
+// the host reaches every VM slot's listeners and the Go module proxy's two ports through the proxy VM's relay.
 
 // SquidImage is the image the proxy service of compose names, which carries its pinned digest: the line `image: REF`
 // of the service `proxy` under `services:`.
@@ -49,11 +49,12 @@ func SquidImage(compose string) (string, error) {
 }
 
 // VMRelayPorts are the guest loopback ports the proxy VM's relay forwards to the host (container ports, published at
-// the default base inside the guest): every Linux VM slot's VM listeners and its verify listener, the Go module
-// proxy's port and its image route's.
+// the default base inside the guest): every VM slot's VM listeners and its verify listener, the macOS slots' and the
+// Linux slots' (D-511), the Go module proxy's port and its image route's. The keys and mcp listeners are not among
+// them: only the forwarders in the proxy VM leave through those.
 func VMRelayPorts() []int {
 	var ports []int
-	for s := MacVMSlots; s < VMSlots; s++ {
+	for s := range VMSlots {
 		for _, p := range vmProfiles {
 			for _, c := range classes {
 				ports = append(ports, VMListener(s, p, c).Port)

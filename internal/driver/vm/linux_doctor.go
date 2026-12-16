@@ -12,8 +12,8 @@ import (
 	"github.com/jpease/emu/internal/policy"
 )
 
-// linuxDoctor is emu vm doctor's part for the Linux VM route: whether it applies (linux_route = "vm", or vm_dir holds
-// a Linux golden) and what stops its sessions.
+// linuxDoctor is emu vm doctor's part for the Linux golden: whether it applies (the VM routes use the proxy VM, which
+// clones it, usesProxyVM, or vm_dir holds a Linux golden) and what stops the Linux VM sessions and the proxy VM.
 func linuxDoctor(c *config.Config) (bool, []string) {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {
@@ -27,14 +27,27 @@ func linuxDoctor(c *config.Config) (bool, []string) {
 	if err != nil {
 		return true, []string{err.Error()}
 	}
-	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, p.LinuxVMRoute, want, wantImage)
+	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, usesProxyVM(p), want, wantImage)
 }
 
-// linuxRouteProblems checks what a Linux VM session needs on the host before it boots: vm_dir, its newest Linux
-// golden made from this emu's image sources (want, the asset digest) holding the session image of this emu's
-// (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys. It applies when route is on or
-// vm_dir holds a Linux golden.
-func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want, wantImage string) (bool, []string) {
+// usesProxyVM reports whether this host's VM routes use the instance's proxy VM (D-460, D-511): the Linux VM route is
+// on, or vm_dir holds a macOS golden, whose sessions reach Squid through the proxy VM too.
+func usesProxyVM(p *policy.Policy) bool {
+	if p.LinuxVMRoute {
+		return true
+	}
+	if p.VMDir == "" {
+		return false
+	}
+	gs, err := images{dir: p.VMDir}.goldens()
+	return err == nil && newest(gs) != ""
+}
+
+// linuxRouteProblems checks what a Linux VM, a session's or the proxy VM, needs on the host before it boots: vm_dir,
+// its newest Linux golden made from this emu's image sources (want, the asset digest) holding the session image of
+// this emu's (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys. It applies when need is
+// set (usesProxyVM) or vm_dir holds a Linux golden.
+func linuxRouteProblems(k linuxKeys, vmDir string, need bool, want, wantImage string) (bool, []string) {
 	g := ""
 	if vmDir != "" {
 		var err error
@@ -45,7 +58,7 @@ func linuxRouteProblems(k linuxKeys, vmDir string, route bool, want, wantImage s
 			g = images{dir: vmDir}.golden(g)
 		}
 	}
-	if !route && g == "" {
+	if !need && g == "" {
 		return false, nil
 	}
 	const fix = "(run: emu vm golden linux)"

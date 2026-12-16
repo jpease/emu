@@ -170,12 +170,12 @@ file a test run writes outside its instance.
 MCP (Model Context Protocol) servers give the agent extra tools. emu reaches remote ones through a gateway.
 
 **No credentials.** The OAuth tokens of `[mcp_server]` tables stay in `$EMU_STATE/mcp/tokens.env` on the host. They
-reach only the MCP gateway, on its stdin. The gateway is `<session>-mcp` on docker, and a host process behind the
-tunnel's guest port 3130 on the macOS VM route.
+reach only the MCP gateway, on its stdin. The gateway is `<session>-mcp` on docker, and a container in the proxy VM
+behind the tunnel's guest port 3130 on the VM routes.
 
 **Egress.** The gateway leaves only through Squid's `mcp` listener, from its own `<session>-mcpnet` network in the MCP
-pool (or the published port on the VM route). No session can use that listener, so enabling a server adds no host to
-any session's allowlist.
+pool (or the proxy VM's own network on the VM routes). No session can use that listener, so enabling a server adds no
+host to any session's allowlist.
 
 Read tools are forwarded. Write tools are queued for `emu mcp file` on the host. See
 [MCP servers in a session](reference.md#mcp-servers-in-a-session).
