@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,7 +12,10 @@ import (
 	"time"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/proxy"
 )
 
@@ -62,6 +67,34 @@ func TestDebianArchiveIsBuildOnly(t *testing.T) {
 	o := driver.RunOptions{Net: proxy.NetDev}
 	if hosts := o.RepoHosts(); slices.ContainsFunc(hosts, func(h proxy.Host) bool { return slices.Contains(debianArchive, string(h)) }) {
 		t.Errorf("a session's own slot hosts include the Debian archive: %v", hosts)
+	}
+}
+
+// Two emu builds of one extension never race to tag it: while one holds its build lock, the other's build refuses
+// before it starts a build VM.
+func TestExtensionBuildTakesItsLock(t *testing.T) {
+	c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), Image: "emu:latest"}
+	release, err := imageext.LockBuild(imageext.LockDir(c.TmpDir), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ib := &imageBuilds{c: c, st: imageStore(c)}
+	err = ib.run(context.Background(), buildJob{ext: &imageext.Extension{Name: "web"}})
+	if err == nil || !strings.Contains(err.Error(), "another emu build web is running") || ib.vm != nil {
+		t.Errorf("a second build of web: %v (build VM %v)", err, ib.vm)
+	}
+}
+
+// A checkout whose session image is not published and not built yet has no base for the golden: errNoBase, which
+// makes emu vm golden linux make the build bundle only.
+func TestSessionBaseUnbuilt(t *testing.T) {
+	if _, pinned, err := dockerdriver.PinnedSessionImage(""); err != nil || pinned {
+		t.Skipf("image.pin pins this binary's session image (%v): the base is pulled", err)
+	}
+	c := &config.Config{HostStateDir: t.TempDir(), Image: "emu:latest"}
+	if _, err := sessionBase(context.Background(), c, imageStore(c)); !errors.Is(err, errNoBase) {
+		t.Errorf("no cached base: %v", err)
 	}
 }
 

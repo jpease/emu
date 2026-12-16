@@ -258,9 +258,15 @@ func (ib *imageBuilds) planExtension(n imageext.Name) {
 }
 
 // run builds j in the build VM, starting it for the run's first build, and checks and tags the image. An extension's
-// job takes the cache's base image: its ID in the labels, the image loaded into the build VM's Docker first.
+// job holds the extension's build lock throughout, so two emu builds of it never race to tag it, and takes the
+// cache's base image: its ID in the labels, the image loaded into the build VM's Docker first.
 func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 	if e := j.ext; e != nil {
+		release, err := imageext.LockBuild(imageext.LockDir(ib.c.TmpDir), e.Name)
+		if err != nil {
+			return err
+		}
+		defer release()
 		base, err := ib.st.Local(ib.c.Image)
 		if errors.Is(err, fs.ErrNotExist) {
 			return sys.Refuse(fmt.Sprintf("base image %s not found", ib.c.Image), "emu build base")

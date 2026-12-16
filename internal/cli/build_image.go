@@ -24,6 +24,12 @@ const buildUsage = `usage: emu build [--local] TARGET...
 
 There is no default target. After an emu update or a pin edit, run emu build refresh.
 
+On macOS emu build needs no Docker: images go into emu's image cache (the host state directory's images/), pulled by
+emu's registry client, or built in a build VM, a throwaway Linux VM cloned from the build bundle emu vm golden linux
+keeps. The build VM's network is the proxy VM's dev allowlists, the registries the Dockerfiles pull from, and
+deb.debian.org and security.debian.org. Run emu vm golden linux afterwards so the golden holds the new images. On a
+Linux host emu build pulls and builds in the host's Docker.
+
 base pulls the Linux agent image published for this binary's image/ assets (image.pin among emu's sources: a
 repository and a sha256 manifest digest per image) by digest from the registry, $EMU_REGISTRY
 in place of the pinned repository when set, refuses it unless its emu.assets label is this binary's digest of the
@@ -47,8 +53,11 @@ whose image emu did not build, is left alone.
 
 NAME builds emu-NAME:latest on the local emu:latest from ~/.config/emu/images/NAME/: its Dockerfile (ARG BASE,
 final stage FROM ${BASE}) and its pins file (NAME=VALUE build arguments, recorded on the image as emu.pin.* labels).
-emu checks both before building, builds to emu-NAME:building and tags it :latest only when the image sits on the
-current emu:latest with its ENTRYPOINT; a failed build leaves emu-NAME:latest as it was. A repo's sessions run it
+emu checks both before building, builds it (on a Linux host to emu-NAME:building, on macOS in the build VM) and tags
+it :latest only when the image sits on the current emu:latest with its ENTRYPOINT; a failed build leaves
+emu-NAME:latest as it was; a second emu build NAME refuses while one runs. A
+Dockerfile may declare ARG npm_config_registry, UV_DEFAULT_INDEX, GOPROXY or another dev session registry setting
+without a default; on macOS the build VM passes emu's registry proxy for it. A repo's sessions run it
 when its [repo] table in policy.toml says image = "NAME". Templates: image/extensions/ among emu's assets (path in
 the error when NAME is undefined).
 

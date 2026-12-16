@@ -63,17 +63,15 @@ throttled claude) can outlast the limit; give its repo a longer `idle_timeout` o
 ### Routes
 
 An Apple-platform repo (see [apple.md](apple.md)) runs in a per-session macOS VM cloned from the golden image. Any
-other repo runs in a Linux Docker container.
+other repo takes the Linux route: on macOS a Linux VM of its own (see [Linux VM route](#linux-vm-route)), on a Linux
+host a Docker container (D-512).
 
-- `--force-linux` sends an Apple-platform repo to the Linux route for one run (containers, or Linux VMs with
-  `linux_route = "vm"`).
+- `--force-linux` sends an Apple-platform repo to the Linux route for one run.
 - The repo policy key `route = "container" | "macos"` replaces detection for every command that picks a route
   (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`). Precedence is `--force-linux`, then the key, then detection.
 - The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it until a slot frees, saying so once. `--wait` has no effect on the container route.
-- With the global `linux_route = "vm"`, the Linux route runs each session in a Linux VM of its own instead of a
-  container (see [Linux VM route](#linux-vm-route)). It is off by default.
 
 ### When a session ends
 
@@ -1225,11 +1223,14 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
 one. It changes nothing and starts no session, VM or build. It exits 1 when a required check is missing; `--json`
 prints the checks as a document (see [Exit codes](#exit-codes)).
 
-- **Container route, on every platform:** the `docker` CLI, the daemon, `docker buildx` (BuildKit, which
+- **Container route, on a Linux host:** the `docker` CLI, the daemon, `docker buildx` (BuildKit, which
   `docker build` needs), `docker compose` (which starts the proxy), and the image built from this binary's assets
-  (`emu build refresh`). Each fix is worded for the platform: Docker Desktop (or Homebrew's `docker-buildx` and
-  `docker-compose`) on macOS, Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin` packages
-  elsewhere.
+  (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin`
+  packages.
+- **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
+  (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
+  this instance's workspace volumes of the container route an earlier emu used, `Docker volumes` names them with the
+  `docker volume rm` command, to run after bringing their work back with that earlier emu (D-512).
 - **macOS also:** Xcode and Swift 6 (they build `emu-vm`); `emu-vm` beside `emu` and signed; `vm-pf` and its
   sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
@@ -3157,8 +3158,7 @@ allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS 
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
 machine_cap = 2                 # task sessions, schedule ticks and VMs at once; global only
-linux_route = "container"       # "vm": the Linux route's sessions in Linux VMs (see Linux VM route); global only
-linux_vm_mem = "24g"            # memory the Linux session VMs get at once, every instance's; global only
+linux_vm_mem = "24g"            # memory the Linux VMs (sessions, builds) get at once, every instance's; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
 home_seed = [                  # copied into the session's HOME at every start; global only
   { from = "~/.claude/CLAUDE.md" },
@@ -3275,8 +3275,8 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
 - `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's (D-360, D-474; [design-docker-tests.md](design-docker-tests.md), section 7).
   - Neither switch goes with `route = "macos"`: the macOS VM route has no Docker engine.
-  - **Only the Linux VM route (`linux_route = "vm"`) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route), D-470).
-  - **On every other route a session or verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on macOS's container route, an engine in Docker Desktop's VM would share its kernel with every other container; on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
+  - **Only the Linux VM route (the Linux route on macOS) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route), D-470).
+  - **On every other route a session or verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
   - `emu policy show` lists a switch that is on as `true`, on other routes than the Linux VM route as `true (refused until emu has its engine VM)`, and `docker_mem` when set, or its default (`6g (as mem)`) when a switch is on.
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
 - `verify_report` (needs `verify`) is `FORMAT:PATH`: the test report the verify command writes. With it, `emu import` compares the branch's failures with the base's and flags only new ones; see [Comparing with the base's report](#comparing-with-the-bases-report). `junit` (JUnit XML) is the only format. PATH is relative to the checkout and may not leave it.
@@ -3307,7 +3307,7 @@ Each of these is an error inside a `[repo]` table.
 ### Tasks and unattended runs
 
 - `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and VMs in use (macOS and Linux) run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
-- `linux_route` (global only, `"container"` or `"vm"`, default `"container"`) is the route switch of the Linux route: with `"vm"` its sessions run in Linux VMs of their own instead of containers (D-400). `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory those VMs get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route).
+- `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory the Linux VMs (sessions, verify runs, build VMs) get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route). `linux_route` is gone (D-512): a policy that sets it is refused, naming the line to delete.
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
 - `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it (D-139).
 - `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can (D-154). See [Delegated tasks](#delegated-tasks).
@@ -4322,14 +4322,14 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
 
 ## Linux VM route
 
-With the global policy key `linux_route = "vm"` (DECISIONS D-400 to D-405), every session of the Linux route runs in a
-Linux VM of its own, cloned from the newest Linux golden (`emu vm golden linux`) and deleted at the session's end,
-instead of a Docker container. `--force-linux` and `route = "container"` take it too; Apple repos keep the macOS VM
-route. The default, `"container"`, keeps containers. `emu policy show` prints `linux_route` and `linux_vm_mem`.
+On macOS (DECISIONS D-400 to D-405, D-512) every session of the Linux route runs in a Linux VM of its own, cloned from
+the newest Linux golden (`emu vm golden linux`) and deleted at the session's end. `--force-linux` and
+`route = "container"` take it too; Apple repos keep the macOS VM route. A Linux host runs the route in Docker
+containers. The `linux_route` key is gone: a policy that sets it is refused, naming the line to delete.
+`emu policy show` prints `linux_vm_mem`.
 
-**Do not turn it on before the root checks below have passed on your host.** Until then the guest is confined by its
-own nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404),
-which no release before this route's has published: see Publishing under [Linux guest image](#linux-guest-image).
+**Run the root checks below once on your host.** Until they pass, the guest is known to be confined by its own
+nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404).
 
 How a session runs (docs/design-vm-driver.md section 11):
 
@@ -4453,14 +4453,13 @@ for it (`emu vm golden linux`).
   and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
   VM session does not count it.
 - **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
-  stop` shuts it down (a running session boots it again). `emu down` and `emu reload` stop it; `emu reap` clears what a
-  killed supervisor left. `emu doctor` and `emu vm doctor` show it while `linux_route = "vm"` or vm_dir holds a macOS
-  golden.
-- **Its log.** `emu denied` and `emu allowed` read the proxy VM's Squid log beside the Docker stack's, each when it can
-  be read, and merge the entries in time order. A log that cannot be read (the proxy VM stopped, Docker not running) is
-  left out with a note on stderr.
+  stop` shuts it down (a running session boots it again). `emu up` starts it; `emu down` and `emu reload` stop it,
+  each warning first with the count of emu's live VMs; `emu reap` clears what a killed supervisor left. `emu doctor`
+  and `emu vm doctor` show its state.
+- **Its log.** On macOS `emu denied` and `emu allowed` read the proxy VM's Squid log, and refuse with `emu up` as the
+  fix while the proxy VM is not running. On a Linux host they read the Docker stack's.
 
-**`emu vm doctor`** checks this route too, when `linux_route = "vm"` or vm_dir holds a Linux golden: vm_dir is set
+**`emu vm doctor`** checks this route too, on macOS: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
 made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
 emu's image sources, its `.images` holds a session image built from this emu's sources, and the admin's and agent's
@@ -4468,8 +4467,8 @@ keys exist. It prints `Linux golden: OK`, or each problem with `emu vm golden li
 emu recorded its image sources or loaded the session image fails the check; make a new one.
 
 **Root checks before turning it on.** These need root and are yours to run once, with a Linux clone running: start
-`emu run shell` on a Linux repo as an instance whose policy sets `linux_route = "vm"` (the tests' instance `it` will
-do), which runs `vm-pf up` itself, and keep its shell open.
+`emu run shell` on a Linux repo (as the tests' instance `it`, for example), which runs `vm-pf up` itself, and keep its
+shell open.
 
 1. `sudo /usr/local/libexec/emu-vm/vm-pf check` exits 0 (state up).
 2. In the session's shell: `curl -m 5 --noproxy '*' https://1.1.1.1` and
@@ -4498,7 +4497,7 @@ do), which runs `vm-pf up` itself, and keep its shell open.
 
 **Tests.** `go test -tags vm ./internal/driver/vm/ -run '^TestLinuxVM'` (and `just integration`, which builds with the
 `integration` tag) boot Linux VMs as the instance `it`: its config directory (`~/.config/emu-it`, or `EMU_CONFIG`)
-must set `vm_dir` and `linux_route = "vm"`, and its vm_dir must hold a Linux golden made from the instance's session
+must set `vm_dir`, and its vm_dir must hold a Linux golden made from the instance's session
 image (`emu-it.emu:latest`); otherwise they skip. They run a session round trip with import, the agent CLIs and the
 egress from the container, an image extension (when the golden holds one; `EMU_IT_EXT_CHECK` is a command proving
 it is that image), a verify run with `go test`, the refusal of a golden with a stale session image, crash cleanup at

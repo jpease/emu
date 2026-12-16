@@ -109,6 +109,22 @@ opt-in and not part of `just check`. They need:
 `TestImageHasNoWorldWritableFiles` and `TestImageSetuidBinariesAreKnown` run `find` over the built image in a
 network-less container. `just test` checks the Dockerfile's side of the first one statically.
 
+### The Linux route in a checkout (macOS)
+
+On macOS a session's image comes from the Linux golden, which loads it from emu's image cache (D-512). When a branch
+changes `image/` or a helper's sources, `image.pin` has no published image for them, so the first golden can't hold
+one. Build it in a build VM and make the golden again:
+
+```sh
+emu vm golden linux                       # makes the build bundle only, and names the next command
+emu build base                            # builds emu:latest and the helpers in a build VM (with --local: always)
+emu vm golden linux                       # the golden, with those images in it
+```
+
+The build VM counts as a Linux VM against `linux_vm_mem`. Its network is the proxy VM's dev allowlists, the registries
+the Dockerfiles pull from, and the Debian archive. The docker package's integration tests below still need a Docker
+engine; they test the container route, which runs on Linux hosts.
+
 ### Your emu stays running
 
 The docker and proxy packages' integration tests run as an emu instance of their own (`TestMain`,

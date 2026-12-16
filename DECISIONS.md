@@ -4899,6 +4899,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A registry lookup at build or refresh time: needs the network at build time, and trusts a tag again.
   - Publishing from a developer machine: the owner chose the release workflow only.
   - Letting the workflow commit the pin: needs `contents: write`, which the owner did not grant.
+- **Amended (#112, D-512):** on macOS the pull goes into emu's image cache through emu's registry client (D-510), not
+  `docker pull`, and the fallback build runs in a build VM, its image checked and tagged in that cache.
 
 ### The helper images are published and pinned by the same workflow and format, one image.pin line each (#323) {#D-163}
 
@@ -4926,6 +4928,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   image whose digest differs from the binary's is refused and never tagged.
 - **Rejected:** a second pin file or format for the helpers (D-162's line carries everything); one digest for all four
   images (they change independently: a keyproxy edit must not invalidate the session image's pin).
+- **Amended (#112, D-512):** on macOS `emu build` pulls a pinned helper into emu's image cache and tags it there, and
+  builds an unpinned one in a build VM; `emu up` starts the proxy VM, which loads them from that cache.
 
 ### The workspace push shares one ssh connection per login and runs the root installs beside the agent's steps (#307) {#D-164}
 
@@ -7367,6 +7371,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   this binary's `image/` sources: emu's registry client pulls it by digest into the host's image cache and streams it
   into the guest's `docker load` (D-510). The record's `host_id` is then the image's config digest and `pulled` names
   the image by digest. Extensions, and a base no pin names, still come from the host's Docker as above.
+- **Amended (#112, D-510, D-512):** every image comes from emu's image cache, not the host's Docker: a pinned one
+  pulled into it, any other the one `emu build` made in a build VM and tagged there (the record names that tag), each
+  streamed into the guest as an OCI archive. With no session image for this binary's sources the run makes only the
+  build bundle (the scratch golden after its first boot, before this load, cloned to `linux-build-<digest>.bundle`)
+  and names `emu build base`; every run keeps that bundle beside the golden.
 
 ### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
 
@@ -7744,6 +7753,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112):** Squid, and each helper image `image.pin` pins for this binary's sources, is pulled by digest into
   the host's image cache and loaded from it (D-510); its record's layers come from its config's `diff_ids`, which the
   guest's copy must match as before. Only a helper no pin names is still built and saved by the host's Docker.
+- **Amended (#112, D-510, D-512):** the service images come from emu's image cache: pinned ones pulled there, an
+  unpinned helper the one `emu build` made in a build VM, refused naming `emu build base` when the cache lacks it.
+  Layers are read from the cached image's config.
 
 ### The proxy VM's configuration goes in over the admin's ssh; its filter lets nothing out; emu answers its DNS (#110) {#D-462}
 
@@ -8242,6 +8254,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a pull in the guest (the golden's load boot and the proxy VM have no egress but Squid's, D-410,
   D-461); a third-party registry library (emu has one dependency, and the pull needs only manifests and blobs by
   digest); only `index.json` or only `manifest.json` in the archive (each image store reads one of them).
+- **Amended (#112, D-512):** an image no pin names and every image extension come from the same cache, under the tag
+  `emu build` gave it in a build VM; the host's Docker is no longer read on macOS, and pruning keeps every tagged image.
 
 ### The macOS VM route leaves through the proxy VM too: its tunnels, key forwarder and MCP gateway (#112) {#D-511}
 

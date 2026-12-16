@@ -18,12 +18,9 @@ import (
 // throughout, so `emu build base` (or `all`, `refresh`) leaves the staging tag alone; a second build of e refuses to start.
 func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 	staging := e.Name.StagingTag()
-	release, ok, err := lockStaging(lockDir, e.Name)
+	release, err := LockBuild(lockDir, e.Name)
 	if err != nil {
 		return err
-	}
-	if !ok {
-		return sys.Errorf("another emu build %s is running; wait for it to finish", e.Name)
 	}
 	defer release()
 	_ = docker.DockerQuiet(context.Background(), "image", "rm", staging)                    // a tag a killed build left behind

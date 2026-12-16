@@ -25,7 +25,8 @@ Two differences between the backends shape the interface:
 - **What enforces the caps after `emu run` dies.** For containers, the `com.emu.reap` LaunchAgent and the per-session
   watcher. For a VM, `emu-vm` itself.
 
-`emu run` needs Docker on both the container and VM routes, because the Squid proxy runs in a container.
+On macOS `emu run` needs no Docker: every VM session's egress goes through the proxy VM (D-511, D-512). The container
+route, and with it the Docker stack's proxy, runs on Linux hosts only.
 
 ## 2. The driver interface
 
@@ -1535,9 +1536,9 @@ published yet; the fetch is tested against a local TLS registry); vm-pf with a L
 
 ## 11. The Linux session VM driver (#109)
 
-The Linux route's sessions can run in a Linux VM of their own, each cloned from the Linux golden (section 10.3) and
-deleted at its end, behind the global policy key `linux_route = "vm"`, off by default until the cutover (#112).
-Decisions: D-400 (the route switch, the driver and the proxy slots), D-401 (the guest's layout and checks), D-402
+On macOS the Linux route's sessions run in a Linux VM of their own, each cloned from the Linux golden (section 10.3)
+and deleted at its end (D-512; the `linux_route` switch is gone). Decisions: D-400 (the driver and the proxy slots),
+D-401 (the guest's layout and checks), D-402
 (slots and the memory cap), D-403 (sizes), D-404 (the image's session tools), D-405 (identity and host key pins).
 
 ### 11.1 One driver, two platforms
@@ -1622,9 +1623,10 @@ images), D-411 (the session's container), D-412 (the drift refusals), D-413 (ver
 (`config.Config.Image`) and each extension under the config directory's `images/` whose `emu-NAME:latest` is current
 or edited on the host's base. The session image is the published one `image.pin` pins for this binary's `image/`
 sources, pulled by digest for `linux/arm64` into the host's image cache by `internal/registry` (D-510); with no such
-pin, the host's image, refused unless `emu build` made it from those sources (the container route's `CheckImage`)
-and it is `linux/arm64`. Extensions always come from the host's Docker, and are left out when it does not answer.
-After the seed's first boot (10.3), `loadImages` boots the scratch bundle again:
+pin, the one `emu build` made from those sources in a build VM and tagged in the same cache (D-512). Extensions come
+from that cache too. With no base at all, it makes the build bundle only (below) and names `emu build base`. After
+the seed's first boot (10.3), it clones the scratch bundle to the build bundle `linux-build-<digest>.bundle`, which
+build VMs clone; then `loadImages` boots the scratch bundle again:
 
 1. a Linux slot (`linuxSlots.sessionSlot`, not waiting, under `linux_vm_mem`), its MAC set on the bundle;
 2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline and a console file in the work directory;
@@ -1651,7 +1653,7 @@ The session of 11.2 with these changes:
 
 - The plan (`planImage`) reads the golden's record: `checkGoldenImages` refuses a base built from other sources than
   `ImageAssets` (also in the driver's doctor), and `sessionImage` picks the base or the repo's extension, refusing one
-  the golden lacks, one the host's Docker cannot report, or one whose host image changed since.
+  the golden lacks, one the host's image cache does not hold, or one whose host image changed since.
 - `rootInstalls` starts with `docker.start`: the admin starts Docker and checks the guest holds the image ID, in the
   lane beside the agent's HOME and clone.
 - `runTool` runs `containerToolCommand` over the admin's ssh: `containerScript` (as root through `sudo -n bash`)
