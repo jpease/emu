@@ -167,10 +167,12 @@ And these must hold:
 
 A failure refuses the session; `self-check FAIL:` lines say which check failed. On the VM route, an allowed host that
 the proxy could not reach (its CONNECT got 502: the host was offline or its network changing) is reported as that, not as
-a confinement failure: check the host's network connection and start the session again. `emu run` notes when the running
-engine's version differs from the one in `$EMU_STATE/verified.json`. `just integration`, which runs as its own emu
-instance, records the version it passed on in the default instance's `verified.json` (`~/.local/state/emu`): the only
-file a test run writes outside its instance.
+a confinement failure: check the host's network connection and start the session again. The container route does the
+same when an allowed host's CONNECT gets 503 within the helper's 8 s wait (the proxy has no route out, so the lookup
+fails at once); a lookup or connection that takes longer than the wait shows as no answer, which stays a confinement
+failure. `emu run` notes when the running engine's version differs from the one in `$EMU_STATE/verified.json`.
+`just integration`, which runs as its own emu instance, records the version it passed on in the default instance's
+`verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
 
 ### Remote MCP servers
 

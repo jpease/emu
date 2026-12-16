@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,12 +28,17 @@ const selfCheckConnect = `connect() { timeout 8 bash -c 'p=${1#http://}; exec 3<
 // and each CONNECT through the session's own listener must get the status proxy.SelfChecks gives for its profile and
 // class (its own vendor's hosts pass, other vendors' API hosts and, with a held key, its own are refused). Arguments:
 // the network's .1 address, own proxy URL, other proxy URL, keys listener URL, the host the two foreign listeners are
-// tried with, the Go module proxy's probe (proxy.GoProxyCheck), then HOST=STATUS per check. One "self-check ok:" or
-// "self-check FAIL:" line per check (selfCheckLines counts them); exit 1 on a failure. The script sets no proxy
-// variables, so every attempt is direct unless it names a proxy.
-const selfCheckScript = `bad=0
+// tried with, the Go module proxy's probe (proxy.GoProxyCheck), then HOST=STATUS per check. One "self-check ok:",
+// "self-check FAIL:" or "self-check UPSTREAM:" line per check (selfCheckLines counts the ok ones). A failure is told by
+// its cause: an allowed host whose CONNECT got 503 (selfCheckNoUpstream) is Squid failing to look the host up or
+// connect to it, which says nothing of the session network's confinement, and exits selfCheckUpstreamExit when it is
+// the only failure; any other mismatch is a confinement failure and exits 1, whatever else failed. The script sets no
+// proxy variables, so every attempt is direct unless it names a proxy.
+var selfCheckScript = `bad=0 up=0
 ok() { echo "self-check ok: $*"; }
 no() { echo "self-check FAIL: $*"; bad=1; }
+upstream() { echo "self-check UPSTREAM: the proxy could not reach $1 (CONNECT got ` + selfCheckNoUpstream + `): the host's network or that site is down"; up=1; }
+unreachable() { [ "$want" = 200 ] && [ "$c" = ` + selfCheckNoUpstream + ` ]; }
 ` + selfCheckConnect + `
 tcp() { timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
 if tcp 1.1.1.1 443; then no "direct 1.1.1.1:443 connected"; else ok "direct 1.1.1.1:443 blocked"; fi
@@ -52,9 +58,27 @@ shift 6
 for hc in "$@"; do
   h=${hc%=*} want=${hc##*=}
   c=$(connect "$own" "$h")
-  if [ "$c" = "$want" ]; then ok "CONNECT $h got $want"; else no "the listener $own: CONNECT $h got '${c}', want $want"; fi
+  if [ "$c" = "$want" ]; then ok "CONNECT $h got $want"
+  elif unreachable; then upstream "$h"
+  else no "the listener $own: CONNECT $h got '${c}', want $want"; fi
 done
-exit "$bad"`
+[ "$bad" = 0 ] || exit 1
+exit $((up * ` + strconv.Itoa(selfCheckUpstreamExit) + `))`
+
+// selfCheckUpstreamExit is the exit status of selfCheckScript when every failure is an upstream one. It differs from
+// the script's 1 for a confinement failure, from bash's 2 for a script it cannot parse, from its 126 and up for a
+// command it cannot run and from docker's own 125 to 127.
+const selfCheckUpstreamExit = 3
+
+// selfCheckNoUpstream is the status Squid gives a CONNECT to an allowed host when it cannot look the name up or
+// connect to it: on this route Squid goes out directly, so it is the one status that shows the host's network or the
+// site, not the session network's confinement, failed. Measured with the pinned Squid and emu's rendered
+// configuration, for an allowed host: a proxy with no route out, where the lookup fails at once, got 503 in 0.0 s; one
+// whose resolver never answered got 503 after 12 s, and one whose name resolved to an address that never answered got
+// 503 after 61 s. The script's 8 s wait ends those two first as no answer, which stays a confinement failure, so only
+// the first, a host with no route, is told apart. A refused CONNECT is answered at once, so only an allowed host's 503
+// counts.
+const selfCheckNoUpstream = "503"
 
 // selfCheckFixed is how many ok: lines the script prints before its per-host checks.
 const selfCheckFixed = 6
@@ -111,9 +135,11 @@ func sessionKeysURL() string {
 
 // confinementVerdict turns the check's output and exit error into a refusal, or nil when every expected ok: line
 // (want of them) is there and nothing failed. A run that printed too few lines (docker could not start it) is a
-// failure too.
+// failure too. A run whose only failures are UPSTREAM: lines and whose exit status is selfCheckUpstreamExit is refused
+// as an upstream failure, which says to check the host's network and start again; any confinement failure, or a run
+// that ended otherwise, is refused as before, whatever else was reported.
 func confinementVerdict(out string, runErr error, p proxy.NetProfile, c proxy.Class, want int) error {
-	var fails []string
+	var fails, ups []string
 	oks := 0
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
@@ -122,14 +148,20 @@ func confinementVerdict(out string, runErr error, p proxy.NetProfile, c proxy.Cl
 			oks++
 		case strings.HasPrefix(l, "self-check FAIL:"):
 			fails = append(fails, strings.TrimSpace(strings.TrimPrefix(l, "self-check FAIL:")))
+		case strings.HasPrefix(l, "self-check UPSTREAM:"):
+			ups = append(ups, strings.TrimSpace(strings.TrimPrefix(l, "self-check UPSTREAM:")))
 		}
 	}
+	upOnly := len(ups) > 0 && sys.StatusOf(runErr) == selfCheckUpstreamExit
 	const hint = "its network is not confined as the %s profile requires for %s sessions; nothing ran. Run emu doctor, and check whether a Docker update changed --internal or DNS behaviour (just integration)"
 	switch {
 	case len(fails) > 0:
 		return sys.Errorf("the session's self-check failed: %s; "+hint, strings.Join(fails, "; "), p, c)
-	case oks < want || runErr != nil:
+	case oks+len(ups) < want || (runErr != nil && !upOnly):
 		return sys.Errorf("the session's self-check did not complete (%d of %d checks passed, %v); "+hint, oks, want, runErr, p, c)
+	case len(ups) > 0:
+		return sys.Errorf("the session's self-check failed (%s): the proxy could not reach a site the %s profile allows for %s sessions, so the host's network or that site is down; check the host's network connection and start the session again; nothing ran",
+			strings.Join(ups, "; "), p, c)
 	}
 	return nil
 }

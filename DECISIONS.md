@@ -275,6 +275,18 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
   Cost of the check on Docker 29.10.1 (`emu run shell --net llm|dev -- true`, three runs each): `llm` 0.22-0.43 s,
   `dev` 0.75-1.29 s (`dev` adds the `github.com` CONNECT that succeeds). The first run of each was the slowest.
+- **Amended (#159):** the container route's check tells an allowed host the proxy could not reach from a confinement
+  failure, as the VM routes' does (D-466, #152). An allowed host whose CONNECT gets 503 is an upstream failure: the
+  script prints a `self-check UPSTREAM:` line naming the host and exits 3 when no other check failed, and the session
+  is refused with a message that names the host's network or the site and says to check the connection and start
+  again, not that the network is not confined. Any other mismatch is a confinement failure and exits 1, which wins when
+  both occur. Only 503 counts, and only for a host that is allowed: a refused CONNECT is answered at once.
+  - Squid here goes out directly, so its own failure to look the host up or connect to it is the status, 503 (not the
+    VM route's 502). With the pinned Squid and the rendered configuration, an allowed host's CONNECT got 503 in 0.0 s
+    from a proxy with no route out (an `--internal` network only), 503 after 12 s from one whose resolver never
+    answered, and 503 after 61 s from one whose name resolved to an address that never answered. The helper's wait
+    for a status line is still 8 s, so the last two stay as they were, no answer and a confinement failure.
+  - No offline Linux host was tried.
 
 ### Dedicated engine VM for emu (!D) {#D-012}
 
