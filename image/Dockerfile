@@ -21,6 +21,10 @@ FROM ${UV_IMAGE} AS uv
 
 FROM ${ELIXIR_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
+# apt over https: emu's proxy passes no plain HTTP, and a build VM (emu build on macOS, D-512) reaches the Debian
+# archive only through it. Extensions inherit these sources.
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && ! grep -E '^URIs:.*http://' /etc/apt/sources.list.d/debian.sources
 # socat: exec relay binary for `emu run --publish` on the docker route; its only use.
 # git-lfs: gives a session's Git LFS files the content the host copies in (D-185); it never fetches.
 RUN apt-get update && apt-get install -y --no-install-recommends \

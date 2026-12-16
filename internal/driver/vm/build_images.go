@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,10 +41,10 @@ type ImageBuild struct {
 
 // buildJob is one image the build VM builds, and what follows: check and tag it.
 type buildJob struct {
-	spec       BuildSpec
-	ext        *imageext.Extension // an extension's job takes the base its labels and build arguments name in run
-	registries []string
-	done       func(registry.Image) error
+	spec  BuildSpec
+	ext   *imageext.Extension  // an extension's job takes the base its labels and build arguments name in run
+	froms []imageext.FromImage // the images its Dockerfile pulls, which run pulls on the host and loads
+	done  func(registry.Image) error
 }
 
 // imageBuilder is a build VM as imageBuilds drives it.
@@ -196,14 +195,14 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 	if err != nil {
 		return false, err
 	}
-	regs, err := imageext.FromRegistries(string(df), nil, "")
+	froms, err := imageext.FromImages(string(df), nil, "")
 	if err != nil {
 		return false, fmt.Errorf("image/Dockerfile: %w", err)
 	}
 	args := slices.Concat([]string{"--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets}, instance.Labels())
 	ib.jobs = append(ib.jobs, buildJob{
-		spec:       BuildSpec{Tag: c.Image, Args: args, Context: func(w io.Writer) error { return tarFS(w, src) }},
-		registries: regs,
+		spec:  BuildSpec{Tag: c.Image, Args: args, Context: func(w io.Writer) error { return tarFS(w, src) }},
+		froms: froms,
 		done: func(im registry.Image) error {
 			if have := im.Labels[dockerdriver.LabelAssets]; have != assets {
 				return sys.Errorf("the build VM's %s carries emu.assets %q, not this binary's %q: not tagged", c.Image, have, assets)
@@ -263,43 +262,46 @@ func (ib *imageBuilds) planHelper(ctx context.Context, h *dockerdriver.HelperIma
 	if err != nil {
 		return err
 	}
-	goImage, err := ib.goImage(ctx, dockerfile)
+	df, err := fs.ReadFile(shipped.Assets, dockerfile)
 	if err != nil {
 		return err
 	}
-	args := slices.Concat([]string{"--label", "emu=1"}, instance.Labels(), []string{"--build-arg", helperGoArg + "=" + goImage.Tag})
+	froms, err := imageext.FromImages(string(df), nil, "")
+	if err != nil {
+		return fmt.Errorf("%s: %w", dockerfile, err)
+	}
 	ib.offline = append(ib.offline, buildJob{
-		spec: BuildSpec{Tag: ref, Dockerfile: dockerfile, Args: args, Base: &goImage, Offline: true,
-			Context: func(w io.Writer) error { _, err := w.Write(src.Bytes()); return err }},
-		done: func(im registry.Image) error { return ib.tag(ref, im) },
+		spec: BuildSpec{Tag: ref, Dockerfile: dockerfile, Args: slices.Concat([]string{"--label", "emu=1"}, instance.Labels()),
+			Offline: true, Context: func(w io.Writer) error { _, err := w.Write(src.Bytes()); return err }},
+		froms: froms,
+		done:  func(im registry.Image) error { return ib.tag(ref, im) },
 	})
 	return nil
 }
 
-// helperGoArg is the helper Dockerfiles' ARG naming the Go image they build with.
-const helperGoArg = "GO_IMAGE"
-
-// goImage pulls the Go image the helper Dockerfile at dockerfile pins (its helperGoArg default, by digest) into the
-// cache, and returns it under the local tag an offline build takes it by.
-func (ib *imageBuilds) goImage(ctx context.Context, dockerfile string) (registry.Tagged, error) {
-	df, err := fs.ReadFile(shipped.Assets, dockerfile)
-	if err != nil {
-		return registry.Tagged{}, err
+// takeFroms pulls each of froms into the cache on the host and has spec load it and take it by a local tag: a build
+// argument for a reference that is one ARG, else a named build context for the reference as written. It fails when
+// one is not pinned by digest or cannot be pulled.
+func (ib *imageBuilds) takeFroms(ctx context.Context, spec *BuildSpec, froms []imageext.FromImage) error {
+	for _, f := range froms {
+		ref, err := registry.ParseRef(f.Ref)
+		if err != nil {
+			return sys.Errorf("the build of %s takes the image %s, which is not pinned by digest: emu pulls every image by"+
+				" its digest, so write it as IMAGE@sha256:<digest> (in the FROM or --from, an ARG default or a pin)", spec.Tag, f.Ref)
+		}
+		im, err := ib.pull(ctx, ref)
+		if err != nil {
+			return fmt.Errorf("%s pulls %s, which could not be pulled (check the network): %w", spec.Tag, f.Ref, err)
+		}
+		tag := "emu-build/from:" + strings.TrimPrefix(ref.Digest, "sha256:")[:20]
+		spec.Loads = append(spec.Loads, registry.Tagged{Image: im, Tag: tag})
+		if f.Arg != "" {
+			spec.Args = append(spec.Args, "--build-arg", f.Arg+"="+tag)
+		} else {
+			spec.Args = append(spec.Args, "--build-context", f.Ref+"=docker-image://"+tag)
+		}
 	}
-	args, err := imageext.PreambleArgs(string(df))
-	if err != nil {
-		return registry.Tagged{}, fmt.Errorf("%s: %w", dockerfile, err)
-	}
-	ref, err := registry.ParseRef(args[helperGoArg])
-	if err != nil {
-		return registry.Tagged{}, fmt.Errorf("%s: %s: %w", dockerfile, helperGoArg, err)
-	}
-	im, err := ib.pull(ctx, ref)
-	if err != nil {
-		return registry.Tagged{}, sys.Refuse(fmt.Sprintf("the helper images build from %s, which could not be pulled (check the network): %v", ref, err),
-			"emu build base")
-	}
-	return registry.Tagged{Image: im, Tag: "emu-build/go:" + strings.TrimPrefix(ref.Digest, "sha256:")[:12]}, nil
+	return nil
 }
 
 // planExtension plans n's build on the cache's base image, c.Image, or records why it cannot be built.
@@ -319,15 +321,15 @@ func (ib *imageBuilds) planExtension(n imageext.Name) {
 	for _, p := range e.Pins {
 		args[p.Name] = p.Value
 	}
-	regs, err := imageext.FromRegistries(string(df), args, c.Image)
+	froms, err := imageext.FromImages(string(df), args, c.Image)
 	if err != nil {
 		ib.plans[n] = fmt.Errorf("%s: %w", imageext.DockerfileName, err)
 		return
 	}
 	ib.exts[n] = buildJob{
-		spec:       BuildSpec{Tag: n.Tag(), Context: func(w io.Writer) error { return tarFS(w, os.DirFS(e.Dir)) }},
-		ext:        &e,
-		registries: regs,
+		spec:  BuildSpec{Tag: n.Tag(), Context: func(w io.Writer) error { return tarFS(w, os.DirFS(e.Dir)) }},
+		ext:   &e,
+		froms: froms,
 		done: func(im registry.Image) error {
 			if err := imageext.StoreImages(ib.st).CheckBuilt(context.Background(), e, c.Image, im); err != nil {
 				return err
@@ -359,7 +361,10 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 			return err
 		}
 		j.spec.Args = e.LabelArgs(ib.c.Image, base.ID())
-		j.spec.Base = &registry.Tagged{Image: base, Tag: ib.c.Image}
+		j.spec.Loads = []registry.Tagged{{Image: base, Tag: ib.c.Image}}
+	}
+	if err := ib.takeFroms(ctx, &j.spec, j.froms); err != nil {
+		return err
 	}
 	if ib.vm == nil {
 		vm, err := ib.start(ctx)
@@ -369,7 +374,7 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 		ib.vm = vm
 	}
 	if !j.spec.Offline && !ib.online {
-		hosts, err := ib.slotHosts()
+		hosts, err := buildHosts()
 		if err != nil {
 			return err
 		}
@@ -385,40 +390,17 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 	return j.done(im)
 }
 
-// slotHosts are the hosts of every registry the run's builds pull from, for the build VM's slot.
-func (ib *imageBuilds) slotHosts() ([]proxy.Host, error) {
-	var regs []string
-	for _, j := range slices.Concat(ib.jobs, slices.Collect(maps.Values(ib.exts))) {
-		regs = append(regs, j.registries...)
-	}
-	return buildHosts(regs)
-}
-
 // debianArchive are the Debian archive's hosts, which every build VM gets for apt-get (D-512) and no session does.
 var debianArchive = []string{"deb.debian.org", "security.debian.org"}
 
-// buildHosts are a build VM's slot hosts: the Debian archive's, then those a pull from each of regs reaches: Docker
-// Hub's API, token service and blob CDN, GitHub's registry and its blob host, and any other registry's own host only
-// (a blob host it redirects to goes in allow_dev).
-func buildHosts(regs []string) ([]proxy.Host, error) {
-	names := slices.Clone(debianArchive)
-	for _, r := range regs {
-		switch r {
-		case "docker.io":
-			names = append(names, "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com")
-		case "ghcr.io":
-			names = append(names, "ghcr.io", "pkg-containers.githubusercontent.com")
-		default:
-			host, _, _ := strings.Cut(r, ":")
-			names = append(names, host)
-		}
-	}
-	slices.Sort(names)
+// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's. A build pulls no
+// image in the guest (takeFroms), so it needs no registry's.
+func buildHosts() ([]proxy.Host, error) {
 	var hosts []proxy.Host
-	for _, n := range slices.Compact(names) {
+	for _, n := range debianArchive {
 		h, err := proxy.ParseHost(n)
 		if err != nil {
-			return nil, fmt.Errorf("registry %s: %w", n, err)
+			return nil, err
 		}
 		hosts = append(hosts, h)
 	}

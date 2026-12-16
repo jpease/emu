@@ -22,13 +22,13 @@ import (
 // The build VM (D-512): on macOS, `emu build` runs Docker's builder in a throwaway clone of the build bundle, the Linux
 // golden's disk before its session images were loaded (linux-build-<digest>.bundle, kept by emu vm golden linux). The
 // clone boots as a session's does: a Linux slot under linux_vm_mem, the vm-pf rules, the neighbour check, its own host
-// key. It boots with no network at all, as a session before its tunnel: an offline build (the helper images, from the
-// Go image loaded in from the host's cache) runs then, with `--network none`. Online gives it its only network, the
-// tunnel to the instance's proxy VM: the dev listener of its slot, whose rule adds the registries the build's
-// Dockerfiles pull their base images from and the Debian archive, and the registry proxy; the self-check follows. The
-// guest's root Docker (its daemon's proxy is the tunnel, the golden's /etc/docker/daemon.json) builds each online
-// image with the host's network namespace, so RUN steps reach the same proxy. `docker save` brings each image into
-// the host's image cache, where the goldens and the proxy VM load it from.
+// key. Every image a build's FROM or --from names is pulled on the host into its cache by emu's registry client and
+// loaded in under a local tag (BuildKit's registry resolver in the guest's Docker does not take a proxy), so the guest
+// never pulls. It boots with no network at all, as a session before its tunnel: an offline build (the helper images)
+// runs then, with `--network none`. Online gives it its only network, the tunnel to the instance's proxy VM: the dev
+// listener of its slot, whose rule adds the Debian archive, and the registry proxy; the self-check follows. The
+// guest's root Docker builds each online image with the host's network namespace, so RUN steps reach that proxy.
+// `docker save` brings each image into the host's image cache, where the goldens and the proxy VM load it from.
 
 // buildVMPurpose names the build VM's scratch bundle and its slot's holder.
 const buildVMPurpose = "linux-builder"
@@ -72,11 +72,11 @@ type BuildSpec struct {
 	Dockerfile string                // the Dockerfile's path in the context
 	Args       []string              // docker build's other arguments: --build-arg, --label, --target
 	Context    func(io.Writer) error // writes the build context, a tar stream
-	// Base is an image of the host's cache the build takes by its tag (an image extension's FROM ${BASE}, the helper
-	// images' Go image): loaded into the guest's Docker first, once per build VM. nil for none.
-	Base *registry.Tagged
-	// Offline builds with no network (`--network none`, no proxy or registry arguments): every image it takes is
-	// Base or an earlier stage. Else the build VM must be Online.
+	// Loads are the images of the host's cache the build takes by their tags (an image extension's FROM ${BASE}, every
+	// image a FROM or --from pulls): loaded into the guest's Docker first, each once per build VM.
+	Loads []registry.Tagged
+	// Offline builds with no network (`--network none`, no proxy or registry arguments). Else the build VM must be
+	// Online.
 	Offline bool
 }
 
@@ -161,7 +161,7 @@ func (b *BuildVM) Online(ctx context.Context, hosts []proxy.Host) error {
 	}
 	s.p.hosts = hosts
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
-		return sys.Errorf("the proxy VM did not take the build's registries: %v", err)
+		return sys.Errorf("the proxy VM did not take the build's hosts: %v", err)
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
@@ -214,12 +214,20 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 	if !spec.Offline && !b.online {
 		return registry.Image{}, fmt.Errorf("building %s needs the build VM's network, which it does not have", spec.Tag)
 	}
-	if spec.Base != nil && !slices.Contains(b.loaded, spec.Base.Image.ID()) {
-		sys.Info("loading %s into the build VM's Docker", spec.Base.Tag)
-		if err := streamArchive(ctx, s.g, s.p.admin, b.store, []registry.Tagged{*spec.Base}); err != nil {
+	var load []registry.Tagged
+	for _, t := range spec.Loads {
+		if !slices.Contains(b.loaded, t.Image.ID()) {
+			sys.Info("loading %s into the build VM's Docker", t.Tag)
+			load = append(load, t)
+		}
+	}
+	if len(load) > 0 {
+		if err := streamArchive(ctx, s.g, s.p.admin, b.store, load); err != nil {
 			return registry.Image{}, err
 		}
-		b.loaded = append(b.loaded, spec.Base.Image.ID())
+		for _, t := range load {
+			b.loaded = append(b.loaded, t.Image.ID())
+		}
 	}
 	pr, pw := io.Pipe()
 	go func() { _ = pw.CloseWithError(spec.Context(pw)) }()

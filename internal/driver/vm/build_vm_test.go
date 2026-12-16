@@ -23,24 +23,10 @@ import (
 	"github.com/jpease/emu/internal/registry"
 )
 
-// The build VM's slot opens the Debian archive and each registry's pull hosts: Docker Hub's API, token service and
-// blob CDN, GitHub's registry and blob host, and another registry's own host without its port.
-func TestBuildHosts(t *testing.T) {
-	got, err := buildHosts([]string{"ghcr.io", "docker.io", "quay.io:443", "docker.io"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []proxy.Host{"auth.docker.io", "deb.debian.org", "ghcr.io", "pkg-containers.githubusercontent.com",
-		"production.cloudflare.docker.com", "quay.io", "registry-1.docker.io", "security.debian.org"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-}
-
-// The Debian archive is a build VM's alone (D-512): every build slot has it, even with no registry, and no shipped
-// list a session's slot or listener takes names it.
+// The Debian archive is a build VM's alone (D-512): every build slot has it, and no shipped list a session's slot or
+// listener takes names it.
 func TestDebianArchiveIsBuildOnly(t *testing.T) {
-	got, err := buildHosts(nil)
+	got, err := buildHosts()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +110,8 @@ func (f fakeBuilder) Close() { *f.events = append(*f.events, "close") }
 
 // emu build base in a checkout whose helpers are neither pinned nor built (D-512): the Go image comes into the host's
 // cache first, the helpers build in the build VM with no network, the proxy VM is stopped so it boots with them, and
-// only then does the build VM go online, through it, for the base.
+// only then does the build VM go online, through it, for the base. Every image a Dockerfile pulls is pulled on the
+// host, never in the guest.
 func TestBuildImagesBuildsHelpersOfflineFirst(t *testing.T) {
 	assets, err := dockerdriver.ImageAssets()
 	if err != nil {
@@ -156,14 +143,52 @@ func TestBuildImagesBuildsHelpersOfflineFirst(t *testing.T) {
 		}
 		helpers = append(helpers, "build "+ref+" offline=true")
 	}
-	pull := "pull docker.io/library/golang"
-	want := slices.Concat([]string{pull, pull, pull, "start"}, helpers,
-		[]string{"stop proxy", "online", "build emu:latest offline=false", "close"})
-	if !slices.Equal(events, want) {
-		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(events, "\n"), strings.Join(want, "\n"))
+	want := slices.Concat([]string{"start"}, helpers, []string{"stop proxy", "online", "build emu:latest offline=false", "close"})
+	var pulls, rest []string
+	for _, e := range events {
+		if p, ok := strings.CutPrefix(e, "pull "); ok {
+			pulls = append(pulls, p)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	if !slices.Equal(rest, want) || !strings.HasPrefix(events[0], "pull docker.io/library/golang") {
+		t.Errorf("events:\n%s\nwant, around the pulls:\n%s", strings.Join(events, "\n"), strings.Join(want, "\n"))
+	}
+	for _, img := range []string{"docker.io/library/golang", "docker.io/library/elixir", "docker.io/library/node",
+		"docker.io/library/rust", "ghcr.io/astral-sh/uv"} {
+		if !slices.Contains(pulls, img) {
+			t.Errorf("%s was not pulled on the host: %v", img, pulls)
+		}
 	}
 	if tags, err := ib.st.LocalTags(); err != nil || len(tags) != len(helpers)+1 {
 		t.Errorf("tagged %q (%v); want the base and %d helpers", tags, err, len(helpers))
+	}
+}
+
+// A build whose Dockerfile pulls an image by tag alone is refused before anything is pulled: emu takes every image by
+// digest. A pinned one is pulled on the host and taken by a local tag, through its ARG or a named build context.
+func TestTakeFroms(t *testing.T) {
+	c := &config.Config{HostStateDir: t.TempDir()}
+	ib := newImageBuilds(c)
+	var pulled []string
+	ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
+		pulled = append(pulled, ref.String())
+		return registry.Image{Ref: ref}, nil
+	}
+	spec := BuildSpec{Tag: "emu-x:latest"}
+	err := ib.takeFroms(context.Background(), &spec, []imageext.FromImage{{Ref: "debian:trixie"}})
+	if err == nil || !strings.Contains(err.Error(), "debian:trixie, which is not pinned by digest") || len(pulled) > 0 {
+		t.Errorf("unpinned FROM: %v (pulled %v)", err, pulled)
+	}
+	d := "sha256:" + strings.Repeat("ab", 32)
+	spec = BuildSpec{Tag: "emu-x:latest"}
+	err = ib.takeFroms(context.Background(), &spec, []imageext.FromImage{{Ref: "golang:1@" + d, Arg: "GO_IMAGE"},
+		{Ref: "quay.io/org/tool@" + d}})
+	tag := "emu-build/from:" + strings.Repeat("ab", 10)
+	want := []string{"--build-arg", "GO_IMAGE=" + tag, "--build-context", "quay.io/org/tool@" + d + "=docker-image://" + tag}
+	if err != nil || !slices.Equal(spec.Args, want) || len(spec.Loads) != 2 || len(pulled) != 2 {
+		t.Errorf("pinned FROMs: %v; args %q, %d loads, pulled %v", err, spec.Args, len(spec.Loads), pulled)
 	}
 }
 

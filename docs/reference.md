@@ -2976,8 +2976,9 @@ Tools only one repo needs go in an image extension instead (below).
 On macOS `emu build` needs no Docker (D-512). It pulls a published image into the host's image cache
 (`<host state>/images`) and tags it there. It builds any other image (`--local`, changed sources, an extension) in a
 build VM: a throwaway Linux VM cloned from the build bundle `emu vm golden linux` keeps, one per `emu build`. The
-build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the registries the
-Dockerfiles pull their images from and the Debian archive (`deb.debian.org`, `security.debian.org`). Sessions never
+build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the Debian archive
+(`deb.debian.org`, `security.debian.org`). Every image a Dockerfile's `FROM` or `--from` names is pulled on the host
+by its digest and loaded into the build VM, which pulls none; one with no digest is refused. Sessions never
 get the Debian archive from emu. The helper images build first with no network at all: the host pulls their pinned Go
 image itself, and the build VM gets its tunnel only after them, since the proxy VM runs them. RUN steps of the base
 and extensions see the proxy, and a Dockerfile that declares `ARG npm_config_registry`

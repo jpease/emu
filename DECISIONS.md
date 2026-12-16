@@ -8333,18 +8333,24 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     and checked as a session is. Its root Docker builds with the host network namespace; `docker save` brings the
     image back, which emu checks (an extension as before) and then tags. The goldens and the proxy VM load from the
     cache.
+  - Every image a Dockerfile's `FROM`, `COPY --from` or `RUN --mount from=` names is pulled on the host into the cache
+    by emu's registry client, by its digest, and loaded into the build VM under a local tag: through a build argument
+    when the reference is one ARG, else a named build context. The guest pulls no image. A reference with no digest is
+    refused, naming the `IMAGE@sha256:` form. Reason: the guest's dockerd (BuildKit with the containerd image store)
+    fetched registry tokens directly, ignoring both daemon.json's proxies and a systemd proxy environment, and every
+    image is now checked by its digest in one place.
   - The build VM's egress is the tunnel to the proxy VM's dev listener of its slot: the dev profile's lists, plus on
-    its slot the registries of the Dockerfiles' `FROM` and `COPY --from` images (Docker Hub's API, token and blob
-    hosts; GitHub's registry and its blob host; any other registry's own host) and the Debian archive
-    (`deb.debian.org`, `security.debian.org`, for `apt-get`; owner, on #112). No session's slot gets the Debian
-    archive from emu. RUN steps get the proxy as Docker's proxy build arguments and a dev session's registry-proxy
-    settings as build arguments a Dockerfile may declare without a default (`image/Dockerfile` does for npm and uv).
+    its slot the Debian archive (`deb.debian.org`, `security.debian.org`, for `apt-get`; owner, on #112), and no
+    registry. No session's slot gets the Debian archive from emu. Squid passes no plain HTTP, so `image/Dockerfile`
+    switches the image's apt sources to https first; an extension inherits them. RUN steps get the proxy as Docker's
+    proxy build arguments and a dev session's registry-proxy settings as build arguments a Dockerfile may declare
+    without a default (`image/Dockerfile` does for npm and uv).
   - With no session image for this binary's sources (a development checkout), `emu vm golden linux` makes the build
     bundle only and names `emu build base && emu vm golden linux`.
   - The helper images build first, offline (owner, on #112). The proxy VM runs them, so a checkout whose helpers no
     pin names and emu build has not made has no proxy VM to build anything through. Their Dockerfiles need only the
-    pinned Go image and the standard library (`go mod init`, no modules, `FROM scratch`). So the host pulls that Go
-    image into its cache with emu's registry client, and the build VM boots with no tunnel, its egress closed by vm-pf
+    pinned Go image and the standard library (`go mod init`, no modules, `FROM scratch`). The host pulls that Go
+    image as it pulls every FROM image, and the build VM boots with no tunnel, its egress closed by vm-pf
     as a session's before its tunnel. It loads the Go image and builds each helper with `--network none`. Once they
     are checked and tagged, a running proxy VM is stopped so it boots with them. Only then does the build VM get its
     tunnel for the base and the extensions. Any `emu build` makes a helper whose tag the cache lacks. It refuses only

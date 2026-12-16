@@ -15,11 +15,19 @@ var PassedArgs = []string{"GOPROXY", "npm_config_registry", "pnpm_config_registr
 	"YARN_NPM_REGISTRY_SERVER", "YARN_UNSAFE_HTTP_WHITELIST", "BUN_CONFIG_REGISTRY", "PIP_INDEX_URL", "PIP_TRUSTED_HOST",
 	"UV_DEFAULT_INDEX"}
 
-// FromRegistries lists, sorted, the registries whose images a build of the Dockerfile text pulls: each FROM's image
-// and each COPY --from or RUN --mount from= image, its ${ARG}s expanded from the ARG defaults before the first FROM
-// and from args (the build arguments). Earlier stages, scratch and base (the tag of the local image the build takes,
-// "" for none) pull nothing. An image without a registry host is Docker Hub's, docker.io.
-func FromRegistries(text string, args map[string]string, base string) ([]string, error) {
+// FromImage is an image a build of a Dockerfile pulls.
+type FromImage struct {
+	Ref string // the reference, its ${ARG}s expanded
+	// Arg is the build argument the reference is, when the FROM or --from names one ARG alone (${NAME} or $NAME), so a
+	// build argument can replace it; "" when it is written out.
+	Arg string
+}
+
+// FromImages lists, in order and once each, the images a build of the Dockerfile text pulls: each FROM's image and
+// each COPY --from or RUN --mount from= image, its ${ARG}s expanded from the ARG defaults before the first FROM and
+// from args (the build arguments). Earlier stages, scratch and base (the tag of the local image the build takes, ""
+// for none) pull nothing.
+func FromImages(text string, args map[string]string, base string) ([]FromImage, error) {
 	ins, err := instructions(text)
 	if err != nil {
 		return nil, err
@@ -30,8 +38,7 @@ func FromRegistries(text string, args map[string]string, base string) ([]string,
 			return nil, err
 		}
 	}
-	slices.Sort(s.regs)
-	return s.regs, nil
+	return s.images, nil
 }
 
 // PreambleArgs are the ARG defaults the Dockerfile text declares before its first FROM, which its FROM lines may use.
@@ -52,7 +59,7 @@ func PreambleArgs(text string) (map[string]string, error) {
 	return s.vals, nil
 }
 
-// fromScan is FromRegistries' walk over the instructions.
+// fromScan is FromImages' walk over the instructions.
 type fromScan struct {
 	args     map[string]string
 	base     string
@@ -60,7 +67,7 @@ type fromScan struct {
 	names    []string          // the stages so far
 	count    int               // stages started so far, for numeric --from=N
 	seenFrom bool
-	regs     []string
+	images   []FromImage
 }
 
 // take reads one instruction: an ARG default before the first FROM, a FROM, or the images a COPY or RUN reads from.
@@ -95,7 +102,7 @@ func (s *fromScan) take(in instruction) error {
 	return nil
 }
 
-// add records the registry of ref unless it names an earlier stage, scratch or the base.
+// add records the image ref names unless it is an earlier stage, scratch or the base.
 func (s *fromScan) add(in instruction, ref string) error {
 	if n, err := strconv.Atoi(ref); err == nil && n >= 0 && n < s.count || slices.Contains(s.names, strings.ToLower(ref)) {
 		return nil
@@ -112,17 +119,12 @@ func (s *fromScan) add(in instruction, ref string) error {
 	case img == "" || strings.ContainsAny(img, "$ "):
 		return fmt.Errorf("line %d: %s names no image emu can tell", in.line, ref)
 	}
-	if r := registryOf(img); !slices.Contains(s.regs, r) {
-		s.regs = append(s.regs, r)
+	arg := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(ref, "${"), "$"), "}")
+	if "${"+arg+"}" != ref && "$"+arg != ref {
+		arg = ""
+	}
+	if !slices.ContainsFunc(s.images, func(f FromImage) bool { return f.Ref == img }) {
+		s.images = append(s.images, FromImage{Ref: img, Arg: arg})
 	}
 	return nil
-}
-
-// registryOf is the registry host of the image reference img: its first component when that has a dot or a port or is
-// localhost, else docker.io.
-func registryOf(img string) string {
-	if first, _, ok := strings.Cut(img, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
-		return strings.ToLower(first)
-	}
-	return "docker.io"
 }
