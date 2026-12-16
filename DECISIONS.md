@@ -8341,6 +8341,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     settings as build arguments a Dockerfile may declare without a default (`image/Dockerfile` does for npm and uv).
   - With no session image for this binary's sources (a development checkout), `emu vm golden linux` makes the build
     bundle only and names `emu build base && emu vm golden linux`.
+  - The helper images build first, offline (owner, on #112). The proxy VM runs them, so a checkout whose helpers no
+    pin names and emu build has not made has no proxy VM to build anything through. Their Dockerfiles need only the
+    pinned Go image and the standard library (`go mod init`, no modules, `FROM scratch`). So the host pulls that Go
+    image into its cache with emu's registry client, and the build VM boots with no tunnel, its egress closed by vm-pf
+    as a session's before its tunnel. It loads the Go image and builds each helper with `--network none`. Once they
+    are checked and tagged, a running proxy VM is stopped so it boots with them. Only then does the build VM get its
+    tunnel for the base and the extensions. Any `emu build` makes a helper whose tag the cache lacks. It refuses only
+    when the Go image cannot be pulled. Rejected: the previous release's helpers in front of the checkout's sessions
+    (a key forwarder and MCP gateway of other sources); a second, Squid-only proxy VM mode; a host Docker for
+    development.
 - **Reason:** a session on the container route shared Docker Desktop's kernel with every other session, the proxy and
   the host's other containers (D-012). With the Linux route in Linux VMs, the proxy in the proxy VM (D-460, D-511)
   and the images pulled by emu's own client (D-510), nothing of a session's needs Docker Desktop on macOS. One route

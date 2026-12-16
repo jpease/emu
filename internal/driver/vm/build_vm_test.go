@@ -2,7 +2,10 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +20,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/registry"
 )
 
 // The build VM's slot opens the Debian archive and each registry's pull hosts: Docker Hub's API, token service and
@@ -95,6 +99,79 @@ func TestSessionBaseUnbuilt(t *testing.T) {
 	c := &config.Config{HostStateDir: t.TempDir(), Image: "emu:latest"}
 	if _, err := sessionBase(context.Background(), c, imageStore(c)); !errors.Is(err, errNoBase) {
 		t.Errorf("no cached base: %v", err)
+	}
+}
+
+// fakeBuilder records what imageBuilds asks of a build VM, in order.
+type fakeBuilder struct {
+	events *[]string
+	assets string // the emu.assets a built base carries
+}
+
+func (f fakeBuilder) Build(_ context.Context, spec BuildSpec) (registry.Image, error) {
+	*f.events = append(*f.events, fmt.Sprintf("build %s offline=%v", spec.Tag, spec.Offline))
+	sum := sha256.Sum256([]byte(spec.Tag))
+	return registry.Image{Ref: registry.Ref{Digest: "sha256:" + hex.EncodeToString(sum[:])},
+		Labels: map[string]string{dockerdriver.LabelAssets: f.assets}}, nil
+}
+
+func (f fakeBuilder) Online(_ context.Context, hosts []proxy.Host) error {
+	*f.events = append(*f.events, "online")
+	return nil
+}
+
+func (f fakeBuilder) Close() { *f.events = append(*f.events, "close") }
+
+// emu build base in a checkout whose helpers are neither pinned nor built (D-512): the Go image comes into the host's
+// cache first, the helpers build in the build VM with no network, the proxy VM is stopped so it boots with them, and
+// only then does the build VM go online, through it, for the base.
+func TestBuildImagesBuildsHelpersOfflineFirst(t *testing.T) {
+	assets, err := dockerdriver.ImageAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), Image: "emu:latest"}
+	ib := newImageBuilds(c)
+	ib.start = func(context.Context) (imageBuilder, error) {
+		events = append(events, "start")
+		return fakeBuilder{events: &events, assets: assets}, nil
+	}
+	ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
+		events = append(events, "pull "+ref.Host+"/"+ref.Name)
+		return registry.Image{Ref: ref}, nil
+	}
+	ib.stopProxy = func() (bool, error) { events = append(events, "stop proxy"); return true, nil }
+	err = ib.build(context.Background(), ImageBuild{Base: true, Local: true,
+		Extensions: func(imageext.Images, bool) ([]string, error) { return nil, nil },
+		Each:       func([]string, func(imageext.Name) error) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var helpers []string
+	for _, h := range dockerdriver.HelperImages {
+		ref, err := h.Ref(shipped.Assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		helpers = append(helpers, "build "+ref+" offline=true")
+	}
+	pull := "pull docker.io/library/golang"
+	want := slices.Concat([]string{pull, pull, pull, "start"}, helpers,
+		[]string{"stop proxy", "online", "build emu:latest offline=false", "close"})
+	if !slices.Equal(events, want) {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(events, "\n"), strings.Join(want, "\n"))
+	}
+	if tags, err := ib.st.LocalTags(); err != nil || len(tags) != len(helpers)+1 {
+		t.Errorf("tagged %q (%v); want the base and %d helpers", tags, err, len(helpers))
+	}
+}
+
+// An offline build has no network and none of the proxy or registry arguments.
+func TestOfflineBuildCommand(t *testing.T) {
+	cmd := buildCommand(BuildSpec{Tag: "emu-goproxy:x", Offline: true})
+	if !strings.Contains(cmd, "--network none") || strings.Contains(cmd, "PROXY") || strings.Contains(cmd, "registry") {
+		t.Errorf("offline build: %s", cmd)
 	}
 }
 

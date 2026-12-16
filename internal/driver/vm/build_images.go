@@ -48,38 +48,58 @@ type buildJob struct {
 	done       func(registry.Image) error
 }
 
-// imageBuilds is one emu build's plan: the base and helper jobs, then the extensions'.
+// imageBuilder is a build VM as imageBuilds drives it.
+type imageBuilder interface {
+	Build(ctx context.Context, spec BuildSpec) (registry.Image, error)
+	Online(ctx context.Context, hosts []proxy.Host) error
+	Close()
+}
+
+// imageBuilds is one emu build's plan: the helper jobs, which need no network, then the base's and the extensions',
+// which do.
 type imageBuilds struct {
-	c     *config.Config
-	st    registry.Store
-	jobs  []buildJob
-	exts  map[imageext.Name]buildJob
-	plans map[imageext.Name]error // an extension's planning failure, reported as its build's
-	vm    *BuildVM
+	c       *config.Config
+	st      registry.Store
+	offline []buildJob // the helper images
+	jobs    []buildJob // the base image
+	exts    map[imageext.Name]buildJob
+	plans   map[imageext.Name]error // an extension's planning failure, reported as its build's
+	vm      imageBuilder
+	online  bool
+	// start boots a build VM with no network, pull pulls an image into st, stopProxy stops the instance's proxy VM
+	// (reporting whether it ran); tests replace them.
+	start     func(ctx context.Context) (imageBuilder, error)
+	pull      func(ctx context.Context, ref registry.Ref) (registry.Image, error)
+	stopProxy func() (bool, error)
+}
+
+func newImageBuilds(c *config.Config) *imageBuilds {
+	ib := &imageBuilds{c: c, st: imageStore(c), exts: map[imageext.Name]buildJob{}, plans: map[imageext.Name]error{}}
+	ib.start = func(ctx context.Context) (imageBuilder, error) { return NewLinux(c).StartBuildVM(ctx) }
+	ib.pull = func(ctx context.Context, ref registry.Ref) (registry.Image, error) { return pullRef(ctx, ib.st, ref) }
+	ib.stopProxy = func() (bool, error) { return StopProxyVM(c, false) }
+	return ib
 }
 
 // BuildImages runs b on the macOS host.
 func BuildImages(ctx context.Context, c *config.Config, b ImageBuild) error {
-	ib := &imageBuilds{c: c, st: imageStore(c), exts: map[imageext.Name]buildJob{}, plans: map[imageext.Name]error{}}
+	return newImageBuilds(c).build(ctx, b)
+}
+
+// build runs b (D-512). The helper images go first, in the build VM before it has any network: the proxy VM runs
+// them, so a checkout whose helpers no pin names and emu build has not made yet has no proxy VM to build anything
+// through. Their Dockerfiles take only the pinned Go image, which the host pulls into its cache itself, and the
+// standard library. Once they are tagged, a proxy VM that runs is stopped, so it boots with them when the build VM
+// goes online for the base and the extensions. A run that does not make the base (emu build NAME) still makes a
+// helper whose tag the cache lacks, which its proxy VM needs.
+func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
 	defer ib.close()
-	baseChanges := false
-	if b.Base {
-		var err error
-		if baseChanges, err = ib.planBase(ctx, b.Refresh, b.Local); err != nil {
-			return err
-		}
-		if err := ib.planHelpers(ctx, b.Refresh, b.Local); err != nil {
-			return err
-		}
-	}
-	names, err := b.Extensions(imageext.StoreImages(ib.st), baseChanges)
+	names, baseChanges, err := ib.plan(ctx, b)
 	if err != nil {
 		return err
 	}
-	for _, s := range names {
-		if n, err := imageext.ParseName(s); err == nil {
-			ib.planExtension(n)
-		}
+	if err := ib.runHelpers(ctx); err != nil {
+		return err
 	}
 	for _, j := range ib.jobs {
 		if err := ib.run(ctx, j); err != nil {
@@ -92,8 +112,50 @@ func BuildImages(ctx context.Context, c *config.Config, b ImageBuild) error {
 		}
 		return ib.run(ctx, ib.exts[n])
 	})
-	if baseChanges || len(ib.jobs) > 0 || len(names) > 0 {
+	if baseChanges || len(ib.offline)+len(ib.jobs) > 0 || len(names) > 0 {
 		fmt.Println("the Linux golden holds the images it was made with until: emu vm golden linux")
+	}
+	return err
+}
+
+// plan plans b's jobs: the helpers, the base, then the extensions b.Extensions picks, which it returns, with whether
+// the run gives the base tag another image.
+func (ib *imageBuilds) plan(ctx context.Context, b ImageBuild) ([]string, bool, error) {
+	if err := ib.planHelpers(ctx, b.Refresh || !b.Base, b.Local); err != nil {
+		return nil, false, err
+	}
+	baseChanges := false
+	if b.Base {
+		var err error
+		if baseChanges, err = ib.planBase(ctx, b.Refresh, b.Local); err != nil {
+			return nil, false, err
+		}
+	}
+	names, err := b.Extensions(imageext.StoreImages(ib.st), baseChanges)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, s := range names {
+		if n, err := imageext.ParseName(s); err == nil {
+			ib.planExtension(n)
+		}
+	}
+	return names, baseChanges, nil
+}
+
+// runHelpers builds the helper jobs offline, then stops a running proxy VM so it boots with them.
+func (ib *imageBuilds) runHelpers(ctx context.Context) error {
+	for _, j := range ib.offline {
+		if err := ib.run(ctx, j); err != nil {
+			return err
+		}
+	}
+	if len(ib.offline) == 0 {
+		return nil
+	}
+	ran, err := ib.stopProxy()
+	if ran {
+		fmt.Println("stopped the proxy VM: it boots with the new helper images")
 	}
 	return err
 }
@@ -201,21 +263,43 @@ func (ib *imageBuilds) planHelper(ctx context.Context, h *dockerdriver.HelperIma
 	if err != nil {
 		return err
 	}
-	df, err := fs.ReadFile(shipped.Assets, dockerfile)
+	goImage, err := ib.goImage(ctx, dockerfile)
 	if err != nil {
 		return err
 	}
-	regs, err := imageext.FromRegistries(string(df), nil, "")
-	if err != nil {
-		return fmt.Errorf("%s: %w", dockerfile, err)
-	}
-	ib.jobs = append(ib.jobs, buildJob{
-		spec: BuildSpec{Tag: ref, Dockerfile: dockerfile, Args: slices.Concat([]string{"--label", "emu=1"}, instance.Labels()),
+	args := slices.Concat([]string{"--label", "emu=1"}, instance.Labels(), []string{"--build-arg", helperGoArg + "=" + goImage.Tag})
+	ib.offline = append(ib.offline, buildJob{
+		spec: BuildSpec{Tag: ref, Dockerfile: dockerfile, Args: args, Base: &goImage, Offline: true,
 			Context: func(w io.Writer) error { _, err := w.Write(src.Bytes()); return err }},
-		registries: regs,
-		done:       func(im registry.Image) error { return ib.tag(ref, im) },
+		done: func(im registry.Image) error { return ib.tag(ref, im) },
 	})
 	return nil
+}
+
+// helperGoArg is the helper Dockerfiles' ARG naming the Go image they build with.
+const helperGoArg = "GO_IMAGE"
+
+// goImage pulls the Go image the helper Dockerfile at dockerfile pins (its helperGoArg default, by digest) into the
+// cache, and returns it under the local tag an offline build takes it by.
+func (ib *imageBuilds) goImage(ctx context.Context, dockerfile string) (registry.Tagged, error) {
+	df, err := fs.ReadFile(shipped.Assets, dockerfile)
+	if err != nil {
+		return registry.Tagged{}, err
+	}
+	args, err := imageext.PreambleArgs(string(df))
+	if err != nil {
+		return registry.Tagged{}, fmt.Errorf("%s: %w", dockerfile, err)
+	}
+	ref, err := registry.ParseRef(args[helperGoArg])
+	if err != nil {
+		return registry.Tagged{}, fmt.Errorf("%s: %s: %w", dockerfile, helperGoArg, err)
+	}
+	im, err := ib.pull(ctx, ref)
+	if err != nil {
+		return registry.Tagged{}, sys.Refuse(fmt.Sprintf("the helper images build from %s, which could not be pulled (check the network): %v", ref, err),
+			"emu build base")
+	}
+	return registry.Tagged{Image: im, Tag: "emu-build/go:" + strings.TrimPrefix(ref.Digest, "sha256:")[:12]}, nil
 }
 
 // planExtension plans n's build on the cache's base image, c.Image, or records why it cannot be built.
@@ -278,13 +362,21 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 		j.spec.Base = &registry.Tagged{Image: base, Tag: ib.c.Image}
 	}
 	if ib.vm == nil {
+		vm, err := ib.start(ctx)
+		if err != nil {
+			return err
+		}
+		ib.vm = vm
+	}
+	if !j.spec.Offline && !ib.online {
 		hosts, err := ib.slotHosts()
 		if err != nil {
 			return err
 		}
-		if ib.vm, err = NewLinux(ib.c).StartBuildVM(ctx, hosts); err != nil {
+		if err := ib.vm.Online(ctx, hosts); err != nil {
 			return err
 		}
+		ib.online = true
 	}
 	im, err := ib.vm.Build(ctx, j.spec)
 	if err != nil {

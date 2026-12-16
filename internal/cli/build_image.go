@@ -26,8 +26,9 @@ There is no default target. After an emu update or a pin edit, run emu build ref
 
 On macOS emu build needs no Docker: images go into emu's image cache (the host state directory's images/), pulled by
 emu's registry client, or built in a build VM, a throwaway Linux VM cloned from the build bundle emu vm golden linux
-keeps. The build VM's network is the proxy VM's dev allowlists, the registries the Dockerfiles pull from, and
-deb.debian.org and security.debian.org. Run emu vm golden linux afterwards so the golden holds the new images. On a
+keeps. It builds the helper images first with no network (from the Go image the host pulls), then gets its network:
+the proxy VM's dev allowlists, the registries the Dockerfiles pull from, and deb.debian.org and security.debian.org.
+Any emu build makes a missing helper. Run emu vm golden linux afterwards so the golden holds the new images. On a
 Linux host emu build pulls and builds in the host's Docker.
 
 base pulls the Linux agent image published for this binary's image/ assets (image.pin among emu's sources: a

@@ -98,8 +98,12 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		pruneImageCache(c, st)
 	}
 	if err == nil && buildOnly {
+		again := "emu vm golden linux"
+		if o.File != "" {
+			again += " --file " + o.File
+		}
 		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources, and emu build has built none from them; "+
-			"build it in a build VM, then make the golden with it", "emu build base && emu vm golden linux")
+			"build it in a build VM, then make the golden with it", "emu build base && "+again)
 	}
 	return err
 }

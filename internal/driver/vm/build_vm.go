@@ -22,11 +22,13 @@ import (
 // The build VM (D-512): on macOS, `emu build` runs Docker's builder in a throwaway clone of the build bundle, the Linux
 // golden's disk before its session images were loaded (linux-build-<digest>.bundle, kept by emu vm golden linux). The
 // clone boots as a session's does: a Linux slot under linux_vm_mem, the vm-pf rules, the neighbour check, its own host
-// key, the self-check. Its only network is the tunnel to the instance's proxy VM: the dev listener of its slot, whose
-// rule adds the registries the build's Dockerfiles pull their base images from, and the registry proxy. The guest's
-// root Docker (its daemon's proxy is the tunnel, the golden's /etc/docker/daemon.json) builds each image with the host's
-// network namespace, so RUN steps reach the same proxy, and `docker save` brings the image into the host's image cache,
-// where the goldens and the proxy VM load it from.
+// key. It boots with no network at all, as a session before its tunnel: an offline build (the helper images, from the
+// Go image loaded in from the host's cache) runs then, with `--network none`. Online gives it its only network, the
+// tunnel to the instance's proxy VM: the dev listener of its slot, whose rule adds the registries the build's
+// Dockerfiles pull their base images from and the Debian archive, and the registry proxy; the self-check follows. The
+// guest's root Docker (its daemon's proxy is the tunnel, the golden's /etc/docker/daemon.json) builds each online
+// image with the host's network namespace, so RUN steps reach the same proxy. `docker save` brings each image into
+// the host's image cache, where the goldens and the proxy VM load it from.
 
 // buildVMPurpose names the build VM's scratch bundle and its slot's holder.
 const buildVMPurpose = "linux-builder"
@@ -70,9 +72,12 @@ type BuildSpec struct {
 	Dockerfile string                // the Dockerfile's path in the context
 	Args       []string              // docker build's other arguments: --build-arg, --label, --target
 	Context    func(io.Writer) error // writes the build context, a tar stream
-	// Base is an image of the host's cache the build takes by its tag (an image extension's FROM ${BASE}): loaded into
-	// the guest's Docker first, once per build VM. nil for none.
+	// Base is an image of the host's cache the build takes by its tag (an image extension's FROM ${BASE}, the helper
+	// images' Go image): loaded into the guest's Docker first, once per build VM. nil for none.
 	Base *registry.Tagged
+	// Offline builds with no network (`--network none`, no proxy or registry arguments): every image it takes is
+	// Base or an earlier stage. Else the build VM must be Online.
+	Offline bool
 }
 
 // BuildVM is a running build VM.
@@ -80,20 +85,17 @@ type BuildVM struct {
 	s      *session
 	store  registry.Store
 	loaded []string // the IDs of the images loaded into its Docker
+	online bool
 }
 
-// StartBuildVM boots a build VM whose slot's rule adds hosts, the registries its builds pull from, to the dev
-// profile's lists; d is the Linux VM driver. It refuses, as a session does, when the host is not set up, the proxy VM
-// does not start, or no Linux slot is free within the memory cap. Close ends it.
-func (d *Driver) StartBuildVM(ctx context.Context, hosts []proxy.Host) (*BuildVM, error) {
+// StartBuildVM boots a build VM with no network; d is the Linux VM driver. It refuses, as a session does, when the
+// host is not set up or no Linux slot is free within the memory cap. Close ends it.
+func (d *Driver) StartBuildVM(ctx context.Context) (*BuildVM, error) {
 	if !d.plat.linux {
 		return nil, errors.New("a build VM is a Linux VM")
 	}
-	p, err := d.buildPlan(ctx, hosts)
+	p, err := d.buildPlan(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if err := d.ensureProxy(ctx, d.c); err != nil {
 		return nil, err
 	}
 	s := d.newSession(ctx, p)
@@ -107,8 +109,8 @@ func (d *Driver) StartBuildVM(ctx context.Context, hosts []proxy.Host) (*BuildVM
 }
 
 // buildPlan is the build VM's boot: the newest build bundle, the instance's Linux VM size, the dev profile and shell
-// class (no provider key, no LLM vendor), the registries' hosts on its slot, the admin's login and emu-vm's deadline.
-func (d *Driver) buildPlan(ctx context.Context, hosts []proxy.Host) (sessionPlan, error) {
+// class (no provider key, no LLM vendor), the admin's login and emu-vm's deadline. Online sets its slot's hosts.
+func (d *Driver) buildPlan(ctx context.Context) (sessionPlan, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
 		return sessionPlan{}, err
@@ -124,7 +126,7 @@ func (d *Driver) buildPlan(ctx context.Context, hosts []proxy.Host) (sessionPlan
 		return sessionPlan{}, sys.Refuse("vm_dir holds no build bundle, the Linux golden's disk build VMs clone", "emu vm golden linux")
 	}
 	p := sessionPlan{slug: repo.Slug{S: "emu-build"}, vmDir: vmDir, golden: bundle, vmName: d.plat.name,
-		net: proxy.NetDev, class: proxy.ClassOf(tool.ToolShell, false), hosts: hosts, floor: sys.DefaultMinFree}
+		net: proxy.NetDev, class: proxy.ClassOf(tool.ToolShell, false), floor: sys.DefaultMinFree}
 	if p.size, err = d.sizeFor(driver.RunOptions{}, ""); err != nil {
 		return sessionPlan{}, err
 	}
@@ -138,13 +140,26 @@ func (d *Driver) buildPlan(ctx context.Context, hosts []proxy.Host) (sessionPlan
 	return p, nil
 }
 
-// start boots the clone, gives its slot the registries' hosts, opens the tunnel, watches the confinement, runs the
-// self-check of a dev session and starts the guest's Docker.
+// start boots the clone, with no tunnel and so no network, and starts the guest's Docker.
 func (b *BuildVM) start(ctx context.Context) error {
 	s := b.s
 	if err := s.boot(ctx, "", buildVMPurpose, false); err != nil {
 		return err
 	}
+	if err := s.g.ssh(ctx, s.p.admin, dockerStartCommand(), cmdIO{}); err != nil {
+		return fmt.Errorf("start Docker in the build VM: %w", err)
+	}
+	return nil
+}
+
+// Online gives the build VM its network: the instance's proxy VM (started when it is not running), its slot's rule
+// adding hosts to the dev profile's lists, the tunnel, the confinement watch and a dev session's self-check.
+func (b *BuildVM) Online(ctx context.Context, hosts []proxy.Host) error {
+	s := b.s
+	if err := s.d.ensureProxy(ctx, s.d.c); err != nil {
+		return err
+	}
+	s.p.hosts = hosts
 	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
 		return sys.Errorf("the proxy VM did not take the build's registries: %v", err)
 	}
@@ -155,9 +170,7 @@ func (b *BuildVM) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "self-check", s.selfCheck, sys.WaitsOn(s.tunnelUp.ID())); err != nil {
 		return err
 	}
-	if err := s.g.ssh(ctx, s.p.admin, dockerStartCommand(), cmdIO{}); err != nil {
-		return fmt.Errorf("start Docker in the build VM: %w", err)
-	}
+	b.online = true
 	return nil
 }
 
@@ -179,13 +192,18 @@ func proxyBuildArgs() []string {
 		"NO_PROXY=" + guestNoProxy, "no_proxy=" + guestNoProxy}
 }
 
-// buildCommand is the admin's command that builds spec from the context on its stdin.
+// buildCommand is the admin's command that builds spec from the context on its stdin: offline with no network and
+// none of buildArgs.
 func buildCommand(spec BuildSpec) string {
 	argv := []string{"/usr/bin/sudo", "-n", "/usr/bin/docker", "build", "-t", spec.Tag}
 	if spec.Dockerfile != "" {
 		argv = append(argv, "-f", spec.Dockerfile)
 	}
-	argv = slices.Concat(argv, buildArgs(), spec.Args, []string{"-"})
+	net := buildArgs()
+	if spec.Offline {
+		net = []string{"--network", "none"}
+	}
+	argv = slices.Concat(argv, net, spec.Args, []string{"-"})
 	return remoteCommand(argv...)
 }
 
@@ -193,6 +211,9 @@ func buildCommand(spec BuildSpec) string {
 // image cache and returns it, untagged there: the caller checks it, then tags it.
 func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, error) {
 	s := b.s
+	if !spec.Offline && !b.online {
+		return registry.Image{}, fmt.Errorf("building %s needs the build VM's network, which it does not have", spec.Tag)
+	}
 	if spec.Base != nil && !slices.Contains(b.loaded, spec.Base.Image.ID()) {
 		sys.Info("loading %s into the build VM's Docker", spec.Base.Tag)
 		if err := streamArchive(ctx, s.g, s.p.admin, b.store, []registry.Tagged{*spec.Base}); err != nil {
@@ -207,7 +228,11 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 	if err != nil {
 		return registry.Image{}, b.lost(fmt.Errorf("building %s in the build VM: %w", spec.Tag, err))
 	}
-	return b.save(ctx, spec.Tag)
+	im, err := b.save(ctx, spec.Tag)
+	if err == nil {
+		b.loaded = append(b.loaded, im.ID()) // its Docker holds it under its tag: an extension's base needs no load
+	}
+	return im, err
 }
 
 // save streams `docker save` of tag from the guest into the host's image cache.

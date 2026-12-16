@@ -2978,7 +2978,9 @@ On macOS `emu build` needs no Docker (D-512). It pulls a published image into th
 build VM: a throwaway Linux VM cloned from the build bundle `emu vm golden linux` keeps, one per `emu build`. The
 build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the registries the
 Dockerfiles pull their images from and the Debian archive (`deb.debian.org`, `security.debian.org`). Sessions never
-get the Debian archive from emu. RUN steps see the proxy, and a Dockerfile that declares `ARG npm_config_registry`
+get the Debian archive from emu. The helper images build first with no network at all: the host pulls their pinned Go
+image itself, and the build VM gets its tunnel only after them, since the proxy VM runs them. RUN steps of the base
+and extensions see the proxy, and a Dockerfile that declares `ARG npm_config_registry`
 (or another of a dev session's registry settings, such as `UV_DEFAULT_INDEX` or `GOPROXY`) without a default gets
 emu's registry proxy for it. After `emu build`, run `emu vm golden linux` so the golden holds the new images. In a
 checkout whose session image is not published yet, the first `emu vm golden linux` makes only the build bundle and

@@ -34,6 +34,24 @@ func FromRegistries(text string, args map[string]string, base string) ([]string,
 	return s.regs, nil
 }
 
+// PreambleArgs are the ARG defaults the Dockerfile text declares before its first FROM, which its FROM lines may use.
+func PreambleArgs(text string) (map[string]string, error) {
+	ins, err := instructions(text)
+	if err != nil {
+		return nil, err
+	}
+	s := fromScan{vals: map[string]string{}}
+	for _, in := range ins {
+		if in.cmd == "FROM" {
+			break
+		}
+		if err := s.take(in); err != nil {
+			return nil, err
+		}
+	}
+	return s.vals, nil
+}
+
 // fromScan is FromRegistries' walk over the instructions.
 type fromScan struct {
 	args     map[string]string
