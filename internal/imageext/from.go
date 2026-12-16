@@ -23,10 +23,11 @@ type FromImage struct {
 	Arg string
 }
 
-// FromImages lists, in order and once each, the images a build of the Dockerfile text pulls: each FROM's image and
-// each COPY --from or RUN --mount from= image, its ${ARG}s expanded from the ARG defaults before the first FROM and
-// from args (the build arguments). Earlier stages, scratch and base (the tag of the local image the build takes, ""
-// for none) pull nothing.
+// FromImages lists, in order and once per reference and ARG, the images a build of the Dockerfile text pulls (an
+// image named through two ARGs, or through an ARG and written out, is listed for each, so each gets its
+// replacement): each FROM's image and each COPY --from or RUN --mount from= image, its ${ARG}s expanded from the ARG
+// defaults before the first FROM and from args (the build arguments). Earlier stages, scratch and base (the tag of
+// the local image the build takes, "" for none) pull nothing.
 func FromImages(text string, args map[string]string, base string) ([]FromImage, error) {
 	ins, err := instructions(text)
 	if err != nil {
@@ -123,8 +124,8 @@ func (s *fromScan) add(in instruction, ref string) error {
 	if "${"+arg+"}" != ref && "$"+arg != ref {
 		arg = ""
 	}
-	if !slices.ContainsFunc(s.images, func(f FromImage) bool { return f.Ref == img }) {
-		s.images = append(s.images, FromImage{Ref: img, Arg: arg})
+	if f := (FromImage{Ref: img, Arg: arg}); !slices.Contains(s.images, f) {
+		s.images = append(s.images, f)
 	}
 	return nil
 }
