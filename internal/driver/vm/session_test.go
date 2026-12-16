@@ -671,27 +671,41 @@ func TestExportWithoutAWorkspaceIsNoClone(t *testing.T) {
 	}
 }
 
-// A failed self-check refuses the session: the fresh clone is deleted, the pf rules unloaded, the slot released.
+// A failed self-check refuses the session: the fresh clone is deleted, the pf rules unloaded, the slot released. A
+// check that failed only upstream (selfCheckUpstreamExit) says the host's network is to blame and, as any other
+// failure, refuses the session; a confinement failure says the guest's network is not confined.
 func TestSelfCheckFailureRefuses(t *testing.T) {
-	r := newRig(t)
-	r.seed()
-	check := macLayout.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, false))
-	fail := r.d.fx.r
-	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
-		if name == sshPath && args[len(args)-1] == check {
-			r.event("ssh self-check dev")
-			return exitCode(1)
-		}
-		return fail.run(ctx, name, args, c)
-	})
-	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "self-check failed") {
-		t.Fatalf("err %v", err)
-	}
-	got := slices.DeleteFunc(r.log(), isXcrunWarm)
-	tail := []string{"signal tunnel TERM", "signal emu-vm TERM", "signal emu-vm TERM", "vm-pf down", "remove " + filepath.Base(r.clonePath(4242))}
-	if len(got) < len(tail) || !reflect.DeepEqual(got[len(got)-len(tail):], tail) || slices.Contains(got, "start ssh tool") {
-		t.Errorf("events %q", got)
+	for _, tc := range []struct {
+		name         string
+		status       int
+		want, absent string
+	}{
+		{"confinement", 1, "its network is not confined as the dev profile requires for", ""},
+		{"upstream", selfCheckUpstreamExit, "the host's network or that site is down; check the host's network connection and start the session again", "not confined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			check := macLayout.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolClaude, false))
+			fail := r.d.fx.r
+			r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+				if name == sshPath && args[len(args)-1] == check {
+					r.event("ssh self-check dev")
+					return exitCode(tc.status)
+				}
+				return fail.run(ctx, name, args, c)
+			})
+			_, err := r.runSession(r.opts())
+			if err == nil || !strings.Contains(err.Error(), "self-check failed") || !strings.Contains(err.Error(), tc.want) ||
+				!strings.Contains(err.Error(), "nothing ran") || (tc.absent != "" && strings.Contains(err.Error(), tc.absent)) {
+				t.Fatalf("err %v, want %q and not %q", err, tc.want, tc.absent)
+			}
+			got := slices.DeleteFunc(r.log(), isXcrunWarm)
+			tail := []string{"signal tunnel TERM", "signal emu-vm TERM", "signal emu-vm TERM", "vm-pf down", "remove " + filepath.Base(r.clonePath(4242))}
+			if len(got) < len(tail) || !reflect.DeepEqual(got[len(got)-len(tail):], tail) || slices.Contains(got, "start ssh tool") {
+				t.Errorf("events %q", got)
+			}
+		})
 	}
 }
 

@@ -7972,6 +7972,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   reached it right after; the forward kept no reason. Squid hands a parent's 502 to its client and tries no other path
   (one parent, `never_direct`), so one failed lookup or dial on the host, which can fail for seconds while its network
   changes, was the client's answer. Stopping a boot also ends the lookups and dials it waits on.
+- **Amended (#152):** the session's self-check tells that 502 apart from a confinement failure. An allowed host whose
+  CONNECT gets 502 is an upstream failure: the script prints its own line naming the host and exits 3 when no other
+  check failed, and the session is refused with a message that names the host's network or the site and says to check
+  the connection and start again, not that the guest's network is not confined. Any other mismatch (an allowed host
+  refused or unanswered, a denied one let through or answered 502, the filter, direct internet, the host's ports, the
+  Go module proxy) is a confinement failure and exits 1, which wins when both occur. Only 502 counts: Squid relays the
+  parent's non-200 reply as it is, and answers 503 or 504 when it cannot reach or wait for the parent, which is the
+  proxy VM's own way out and not the host's upstream.
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 
