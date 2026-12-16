@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -19,7 +20,7 @@ import (
 
 // egressFake is an egress forward whose names and network are the test's: lookups answer from addrs, and each dial
 // records its address and hands the test the far end of a pipe. It gives up on a name after a second, trying again
-// every 10 ms.
+// every 10 ms, and on an address after half a second.
 type egressFake struct {
 	s      *egressServer
 	dialed chan string
@@ -54,7 +55,7 @@ func newEgressFake(addrs map[string][]string, dialErr error) *egressFake {
 			f.far <- far
 			return near, nil
 		})
-	f.s.wait, f.s.gap = time.Second, 10*time.Millisecond
+	f.s.wait, f.s.addr, f.s.gap = time.Second, 500*time.Millisecond, 10*time.Millisecond
 	return f
 }
 
@@ -186,22 +187,130 @@ func TestEgressUnreachable(t *testing.T) {
 	}
 }
 
-// Closing the forward (the proxy VM's boot ends) ends its open tunnels at once.
-func TestEgressCloseEndsTunnels(t *testing.T) {
+// serveOn makes s serve a Unix socket in a temporary directory, as startEgress does, and returns its path.
+func serveOn(t *testing.T, s *egressServer) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "eg")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "egress.sock")
-	fake := newEgressFake(map[string][]string{"github.com": {"140.82.121.4"}}, nil)
-	s := fake.s
 	if s.ln, err = net.Listen("unix", sock); err != nil {
 		t.Fatal(err)
 	}
 	s.wg.Add(1)
 	go s.serve()
+	return sock
+}
+
+// A host with several addresses is not given up on at the first that never answers (#153): each address's dial has
+// its own timeout, so the second address is dialled after the first's, long before the whole budget is gone, and the
+// CONNECT gets its tunnel.
+func TestEgressDialsNextAddressAfterBlackHole(t *testing.T) {
+	f := newEgressFake(map[string][]string{"multi.example": {"93.184.216.34", "151.101.1.1"}}, nil)
+	f.s.wait, f.s.addr = 10*time.Second, 100*time.Millisecond
+	dial := f.s.dial
+	f.s.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "93.184.216.34:443" {
+			f.dialed <- network + " " + address
+			<-ctx.Done() // a SYN nothing answers
+			return nil, ctx.Err()
+		}
+		return dial(ctx, network, address)
+	}
+	start := time.Now()
+	c, _, got := f.request(t, "CONNECT multi.example:443 HTTP/1.1\r\nHost: multi.example:443\r\n\r\n")
+	defer func() { _ = c.Close() }()
+	took := time.Since(start)
+	if got != "HTTP/1.1 200 Connection established" {
+		t.Fatalf("status %q", got)
+	}
+	if first, second := <-f.dialed, <-f.dialed; first != "tcp4 93.184.216.34:443" || second != "tcp4 151.101.1.1:443" {
+		t.Errorf("dialled %s then %s", first, second)
+	}
+	if took < f.s.addr || took > 2*time.Second {
+		t.Errorf("took %s: want about the per-address %s, well under the budget %s", took, f.s.addr, f.s.wait)
+	}
+}
+
+// When every address is black-holed, each is dialled before the budget ends, and the CONNECT gets a 502 within it.
+func TestEgressEveryAddressBlackHoled(t *testing.T) {
+	addrs := []string{"93.184.216.34", "151.101.65.1", "104.16.0.1"}
+	f := newEgressFake(map[string][]string{"multi.example": addrs}, nil)
+	f.s.wait, f.s.addr = 600*time.Millisecond, 50*time.Millisecond
+	var mu sync.Mutex
+	dialled := map[string]int{}
+	f.s.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // a dial whose budget is gone sends no SYN
+		}
+		mu.Lock()
+		dialled[address]++
+		mu.Unlock()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	start := time.Now()
+	c, _, got := f.request(t, "CONNECT multi.example:443 HTTP/1.1\r\nHost: multi.example:443\r\n\r\n")
+	_ = c.Close()
+	if got != "HTTP/1.1 502 Bad Gateway" {
+		t.Errorf("status %q", got)
+	}
+	if took := time.Since(start); took > f.s.wait+time.Second {
+		t.Errorf("took %s: want within the budget %s", took, f.s.wait)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, a := range addrs {
+		if dialled[a+":443"] == 0 {
+			t.Errorf("%s was never dialled: %v", a, dialled)
+		}
+	}
+}
+
+// Closing the forward while a dial is in flight ends the dial at once, though neither its own timeout nor the
+// budget has run out: the per-address timeout derives from the forward's context.
+func TestEgressCloseEndsBlockedDial(t *testing.T) {
+	fake := newEgressFake(map[string][]string{"multi.example": {"93.184.216.34", "151.101.1.1"}}, nil)
+	s := fake.s
+	s.wait, s.addr = time.Minute, time.Minute
+	s.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		fake.dialed <- network + " " + address
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	sock := serveOn(t, s)
 	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(c, "CONNECT multi.example:443 HTTP/1.1\r\nHost: multi.example:443\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-fake.dialed // the dial is blocked
+	done := make(chan struct{})
+	go func() {
+		s.close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("close did not return while a dial was in flight")
+	}
+	if n, err := c.Read(make([]byte, 1)); err == nil {
+		t.Errorf("Squid's connection read %d bytes after close, want it closed", n)
+	}
+}
+
+// Closing the forward (the proxy VM's boot ends) ends its open tunnels at once.
+func TestEgressCloseEndsTunnels(t *testing.T) {
+	fake := newEgressFake(map[string][]string{"github.com": {"140.82.121.4"}}, nil)
+	s := fake.s
+	c, err := net.Dial("unix", serveOn(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
