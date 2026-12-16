@@ -38,7 +38,7 @@ let package = Package(
 @testable import Calc
 
 final class CalcTests: XCTestCase {
-    func testAdd() { XCTAssertEqual(add(2, 2), 4) }
+    func testAdd() { XCTAssertEqual(Calc.add(2, 2), 4) }
 }
 `,
 	}
