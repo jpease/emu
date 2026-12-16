@@ -31,10 +31,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 ## Topics index
 
-- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400
+- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
@@ -42,7 +42,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
@@ -167,6 +167,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   any outbound TCP through NAT (apple/container#2062, open at 1.7.1; fix PR #2509 unmerged), and they can reach the host
   gateway (#1320, open). Egress would depend on emu's own pf anchor, as on the VM route, and it has no proxy that holds
   keys.
+- **Superseded in part (#112, D-512):** on macOS there is no container backend: the Linux route runs each session in a
+  Linux VM of its own, so no session shares a kernel with another or with Docker Desktop's containers. Docker stays the
+  container backend of a Linux host.
 
 ### Clone in a volume, not a bind mount of the repo {#D-006}
 
@@ -311,6 +314,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   of each instance's own, with the same rendered rules (D-460).
 - **Amended (#111):** the engine for a repo's `docker` key is a rootless engine of the agent's own in the session's own
   Linux VM (D-470), on the Linux VM route only; the container route keeps refusing it.
+- **Superseded (#112, D-512):** emu on macOS no longer uses Docker Desktop: sessions, the proxy and the image builds
+  run in emu's own Linux VMs (a VM per session, D-400; the proxy VM, D-460; the build VM).
 
 ### Container deadline enforced by a LaunchAgent {#D-013}
 
@@ -1991,6 +1996,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** Docker Hub has no `rust:1.100.1*` tag; its `1.100` tags stop at `1.100.0`. So the pin can only follow the
   rolling tag, and the newer digest brings the current bookworm packages. When Docker Hub publishes 1.100.1, rerun
   `just pins` and bump the pin again.
+- **Amended (#112):** the Rust, Node and Go copy stages follow their `-trixie` tags (`rust:1-trixie`,
+  `node:26-trixie`, `golang:1.27-trixie`, each pinned by its index digest), as the final stage's `elixir` image
+  already did, so every input of the image is Debian 13; the helper images pin the same Go image.
 
 ### Apple repos run on the VM driver (#61 steps 6-7) {#D-073}
 
@@ -2688,8 +2696,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:**
   - An existing image keeps its modes until `emu build`.
   - The fuzz seeds are the only fuzzing `just test` does.
-  - The setuid allowlist is the Debian bookworm base's. A new package that adds a setuid binary fails the test until
-    reviewed.
+  - The setuid allowlist is the Debian base's (trixie, the final stage's; #112). A new package that adds a setuid
+    binary fails the test until reviewed.
   - `just audit` skips an image that is not built.
   - `toolchain` must be raised by hand on a Go advisory.
 - **Rejected:**
@@ -4894,6 +4902,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A registry lookup at build or refresh time: needs the network at build time, and trusts a tag again.
   - Publishing from a developer machine: the owner chose the release workflow only.
   - Letting the workflow commit the pin: needs `contents: write`, which the owner did not grant.
+- **Amended (#112, D-512):** on macOS the pull goes into emu's image cache through emu's registry client (D-510), not
+  `docker pull`, and the fallback build runs in a build VM, its image checked and tagged in that cache.
 
 ### The helper images are published and pinned by the same workflow and format, one image.pin line each (#323) {#D-163}
 
@@ -4921,6 +4931,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   image whose digest differs from the binary's is refused and never tagged.
 - **Rejected:** a second pin file or format for the helpers (D-162's line carries everything); one digest for all four
   images (they change independently: a keyproxy edit must not invalidate the session image's pin).
+- **Amended (#112, D-512):** on macOS `emu build` pulls a pinned helper into emu's image cache and tags it there, and
+  builds an unpinned one in a build VM; `emu up` starts the proxy VM, which loads them from that cache.
 
 ### The workspace push shares one ssh connection per login and runs the root installs beside the agent's steps (#307) {#D-164}
 
@@ -7220,6 +7232,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   variable as the switch (the owner's other host settings are policy keys, and a test instance has its own policy).
 - **Amended (#110):** the Linux VM route no longer needs the Docker stack for its proxy: its sessions use their
   instance's proxy VM (D-460). The host's Docker still builds and holds the images the goldens and the proxy VM load.
+- **Superseded in part (#112, D-512):** the switch is gone. On macOS the Linux route always runs in Linux VMs, and on a
+  Linux host always in containers; `Registry.All` lists only the backends the host has.
+- **Amended (#112, D-512):** the images the goldens and the proxy VM load are no longer the host Docker's.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7359,6 +7374,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   this binary's `image/` sources: emu's registry client pulls it by digest into the host's image cache and streams it
   into the guest's `docker load` (D-510). The record's `host_id` is then the image's config digest and `pulled` names
   the image by digest. Extensions, and a base no pin names, still come from the host's Docker as above.
+- **Amended (#112, D-510, D-512):** every image comes from emu's image cache, not the host's Docker: a pinned one
+  pulled into it, any other the one `emu build` made in a build VM and tagged there (the record names that tag), each
+  streamed into the guest as an OCI archive. With no session image for this binary's sources the run makes only the
+  build bundle (the scratch golden after its first boot, before this load, cloned to `linux-build-<digest>.bundle`)
+  and names `emu build base`; every run keeps that bundle beside the golden.
 
 ### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
 
@@ -7686,7 +7706,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     proxy with its image route (#64);
   - each session's key forwarder and MCP gateway, as containers of their images (D-463).
   The container route and the macOS VM route keep the Docker stack; moving them is #112. (Amended by D-511: the macOS
-  VM route uses the proxy VM too; only the container route keeps the Docker stack.)
+  VM route uses the proxy VM too. Superseded by D-512: a macOS host has no Docker stack, only the proxy VM; a Linux
+  host's container route keeps the Docker stack.)
 - **The MCP gateway moves too:** it holds the MCP servers' access tokens, key material as much as the provider keys,
   and leaves through Squid's mcp listener. Left on the host, every Linux VM session with an MCP server would still need
   the Docker stack's mcp listener for it, and its tokens would stay outside the VM boundary the keys moved behind. In
@@ -7735,6 +7756,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112):** Squid, and each helper image `image.pin` pins for this binary's sources, is pulled by digest into
   the host's image cache and loaded from it (D-510); its record's layers come from its config's `diff_ids`, which the
   guest's copy must match as before. Only a helper no pin names is still built and saved by the host's Docker.
+- **Amended (#112, D-510, D-512):** the service images come from emu's image cache: pinned ones pulled there, an
+  unpinned helper the one `emu build` made in a build VM, refused naming `emu build base` when the cache lacks it.
+  Layers are read from the cached image's config.
 
 ### The proxy VM's configuration goes in over the admin's ssh; its filter lets nothing out; emu answers its DNS (#110) {#D-462}
 
@@ -8233,6 +8257,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a pull in the guest (the golden's load boot and the proxy VM have no egress but Squid's, D-410,
   D-461); a third-party registry library (emu has one dependency, and the pull needs only manifests and blobs by
   digest); only `index.json` or only `manifest.json` in the archive (each image store reads one of them).
+- **Amended (#112, D-512):** an image no pin names and every image extension come from the same cache, under the tag
+  `emu build` gave it in a build VM; the host's Docker is no longer read on macOS, and pruning keeps every tagged image.
 
 ### The macOS VM route leaves through the proxy VM too: its tunnels, key forwarder and MCP gateway (#112) {#D-511}
 
@@ -8279,3 +8305,69 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** the host forwarders leaving through the proxy VM's `keys` and `mcp` listeners over relay sockets (the
   keys stay outside the VM boundary, and the relay would carry the listeners only the proxy VM's own sidecars should
   reach); a second proxy VM for the macOS route (a second Squid with the same rules, cache and boot cost).
+
+### On macOS the Linux route runs in Linux VMs only, and emu needs no Docker there; a Linux host keeps containers (#112) {#D-512}
+
+- **Decision (owner, on #112: a clean break, no flag and no migration; the macOS VM route and the Linux route both on
+  the proxy VM, the host compose stack removed on macOS; images pulled by emu's own client and built in a build VM;
+  implementer: how):**
+  - The host decides the Linux route. A macOS host's registry has the macOS VM driver and the Linux VM driver and no
+    container driver; a Linux host's has the container driver, and the macOS VM driver only to refuse. `linux_route`
+    is gone: a policy that sets it is refused, naming the line to delete. `--force-linux` and `route = "container"`
+    lead to the host's Linux route.
+  - `emu up` starts the instance's proxy VM on macOS, `emu down` and `emu reload` stop it (each warns with the count of
+    emu's live VMs); on a Linux host they drive the Docker stack as before. `emu denied` and `emu allowed` read the
+    host's one proxy log.
+  - `emu doctor` on macOS asks for no Docker. Its required checks are emu-vm, vm-pf and its sudoers rule, and the Linux
+    golden; it reports the proxy VM's state. When the host's Docker answers and holds this instance's volumes of the
+    container route, it names them with `docker volume rm` and says to bring their work back with the earlier emu
+    first.
+  - `emu schedule rm` finds a schedule's running session by its repo's workspace lock, on any route, and stops it with
+    SIGTERM to the emu command that holds it.
+  - The docker driver's restart check counts only container sessions.
+  - `emu build` on macOS keeps every image in the host's image cache (`<host state>/images`, shared by instances), with
+    a record per local tag. An image `image.pin` pins for this binary's sources is pulled into it and tagged. Any
+    other (`--local`, a checkout's changed sources, an image extension) is built in a build VM: one throwaway Linux VM
+    per `emu build`, cloned from the build bundle (`linux-build-<digest>.bundle`, the Linux golden's disk after its
+    first boot and before its images, which `emu vm golden linux` keeps), in a Linux slot under `linux_vm_mem`, booted
+    and checked as a session is. Its root Docker builds with the host network namespace; `docker save` brings the
+    image back, which emu checks (an extension as before) and then tags. The goldens and the proxy VM load from the
+    cache.
+  - Every image a Dockerfile's `FROM`, `COPY --from` or `RUN --mount from=` names is pulled on the host into the cache
+    by emu's registry client, by its digest, and loaded into the build VM under a local tag: through a build argument
+    when the reference is one ARG, else a named build context. The guest pulls no image. A reference with no digest is
+    refused, naming the `IMAGE@sha256:` form. Reason: the guest's dockerd (BuildKit with the containerd image store)
+    fetched registry tokens directly, ignoring both daemon.json's proxies and a systemd proxy environment, and every
+    image is now checked by its digest in one place.
+  - The build VM's egress is the tunnel to the proxy VM's dev listener of its slot: the dev profile's lists, plus on
+    its slot the Debian archive (`deb.debian.org`, `security.debian.org`, for `apt-get`; owner, on #112), and no
+    registry. No session's slot gets the Debian archive from emu. Squid passes no plain HTTP, so `image/Dockerfile`
+    switches the image's apt sources to https first; an extension inherits them. RUN steps get the proxy as Docker's
+    proxy build arguments and a dev session's registry-proxy settings as build arguments a Dockerfile may declare
+    without a default (`image/Dockerfile` does for npm and uv).
+  - With no session image for this binary's sources (a development checkout), `emu vm golden linux` makes the build
+    bundle only and names `emu build base && emu vm golden linux`. A build VM then needs no golden (its plan checks
+    the build bundle, vm-pf and emu-vm), and the proxy VM clones the newest build bundle when vm_dir holds no Linux
+    golden: it needs only the Debian disk and its service images (amends D-461).
+  - The helper images build first, offline (owner, on #112). The proxy VM runs them, so a checkout whose helpers no
+    pin names and emu build has not made has no proxy VM to build anything through. Their Dockerfiles need only the
+    pinned Go image and the standard library (`go mod init`, no modules, `FROM scratch`). The host pulls that Go
+    image as it pulls every FROM image, and the build VM boots with no tunnel, its egress closed by vm-pf
+    as a session's before its tunnel. It loads the Go image and builds each helper with `--network none`. Once they
+    are checked and tagged, a running proxy VM is stopped so it boots with them. Only then does the build VM get its
+    tunnel for the base and the extensions. Any `emu build` makes a helper whose tag the cache lacks. It refuses only
+    when the Go image cannot be pulled. Rejected: the previous release's helpers in front of the checkout's sessions
+    (a key forwarder and MCP gateway of other sources); a second, Squid-only proxy VM mode; a host Docker for
+    development.
+- **Reason:** a session on the container route shared Docker Desktop's kernel with every other session, the proxy and
+  the host's other containers (D-012). With the Linux route in Linux VMs, the proxy in the proxy VM (D-460, D-511)
+  and the images pulled by emu's own client (D-510), nothing of a session's needs Docker Desktop on macOS. One route
+  per host keeps one implementation to test there, which a switch would double.
+- **Consequence:**
+  - An existing container route workspace is not migrated and not imported by this emu: the owner imports its work
+    with the earlier emu before upgrading (README), and `emu doctor` names what is left.
+  - A macOS host needs a Linux golden for any non-Apple repo, and every session's egress goes through the proxy VM.
+  - The macOS VM route's tests and the Linux route's run on the same host setup (vm-pf, emu-vm, the goldens).
+- **Rejected:** a flag to keep the container route for one release (the owner chose a clean break); migrating Docker
+  volume workspaces into Linux VM stores (their HOME and clone layouts differ, and the owner chose an import with the
+  earlier emu instead); refusing each run on a host with leftover volumes (the doctor's report is enough).

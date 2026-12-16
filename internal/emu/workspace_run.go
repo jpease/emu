@@ -189,7 +189,7 @@ func List(c *config.Config, asJSON bool) error {
 		fmt.Print(branchesText(inv.WS, branches))
 	}
 	fmt.Print(workspace.OtherStorageText(inv.Other, inv.OtherDirs))
-	if docker.NeedDocker(context.Background()) == nil {
+	if Drivers(c).Container != nil && docker.NeedDocker(context.Background()) == nil {
 		fmt.Println("running containers:")
 		for _, c := range runningContainers() {
 			fmt.Print(sys.Sanitize("  " + c.Name + "  " + c.Status + "\n"))

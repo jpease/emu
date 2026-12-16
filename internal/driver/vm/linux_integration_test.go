@@ -1,18 +1,17 @@
 //go:build integration || vm
 
-// The Linux VM route (D-400) against real VMs. They run as the emu instance "it" (testinstance.Settings), whose
-// config directory (EMU_CONFIG, default ~/.config/emu-it) must turn the route switch on and name a vm_dir holding a
+// The Linux route's Linux VMs (D-400, D-512) against real VMs. They run as the emu instance "it"
+// (testinstance.Settings), whose config directory (EMU_CONFIG, default ~/.config/emu-it) must name a vm_dir holding a
 // Linux golden:
 //
 //	vm_dir = "/path/to/an/apfs/dir"   # 0700, yours
-//	linux_route = "vm"
 //	mem = "2g"
 //	cpus = 2
 //
 // then `EMU_INSTANCE=it EMU_PORT_BASE=4128 ... bin/emu vm golden linux [--file OUT/disk.tar.xz]` (the variables of
 // testinstance.Settings; EMU_IT_INSTANCE with its own EMU_PORT_BASE and EMU_NET_POOL_* names another instance) and
-// `just build`. Without the switch or a Linux golden they skip. They start the instance's proxy (Docker) and boot at
-// most two 2 GB Linux VMs at once.
+// `just build`. Without a Linux golden they skip. They start the instance's proxy VM and boot at most two 2 GB Linux
+// VMs at once.
 //
 // They load the vm-pf rules with sudo as a session does, and read the neighbour table through vm-pf. On a host where
 // the runner may not run sudo, EMU_VM_IT_NO_ROOT=1 answers vm-pf in the test instead and takes a lease's address
@@ -56,7 +55,7 @@ import (
 const noRootEnv = "EMU_VM_IT_NO_ROOT"
 
 // newLinuxIT is the Linux VM driver of the instance "it" on this host, with emu-vm taken from the checkout's bin/. It
-// skips unless the instance's policy turns the route switch on and its vm_dir holds a Linux golden.
+// skips unless the instance's vm_dir holds a Linux golden.
 func newLinuxIT(t *testing.T) *vmIT {
 	t.Helper()
 	t.Setenv("EMU_INSTANCE", testinstance.Name)
@@ -70,9 +69,6 @@ func newLinuxIT(t *testing.T) *vmIT {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !p.LinuxVMRoute {
-		t.Skipf("%s/policy.toml does not set linux_route = \"vm\" for the instance %q", c.ConfigDir, testinstance.Name)
 	}
 	if g, err := newestLinuxGolden(images{dir: p.VMDir}); err != nil || g == "" {
 		t.Skipf("no Linux golden in vm_dir %q (%v): run emu vm golden linux as the instance %q", p.VMDir, err, testinstance.Name)
@@ -282,7 +278,7 @@ func TestLinuxVMSessionImage(t *testing.T) {
 		if err != nil || !ok || want.String() != gi.Base.Pulled {
 			t.Fatalf("the golden holds %s, image.pin pins %q (%v, %v): run emu vm golden linux as the instance %q", gi.Base.Pulled, p.Ref(), ok, err, testinstance.Name)
 		}
-	} else if id, ok := imageext.ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
+	} else if id, ok := imageext.StoreImages(imageStore(x.c)).ImageID(context.Background(), x.c.Image); !ok || id != gi.Base.Host {
 		t.Fatalf("the golden holds %s of %s, the host %q (%v): run emu vm golden linux as the instance %q", gi.Base.Host, gi.Base.Ref, id, ok, testinstance.Name)
 	}
 	root, _ := x.linuxRepo("image")
@@ -401,7 +397,7 @@ func TestLinuxVMStaleGoldenRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "built from image sources 0000000000000000") || !strings.Contains(err.Error(), "emu vm golden linux") {
 		t.Errorf("a session on a golden with a stale session image: %v", err)
 	}
-	if _, problems := linuxDoctor(x.c); !strings.Contains(strings.Join(problems, "\n"), "0000000000000000") {
+	if problems := LinuxGoldenProblems(x.c); !strings.Contains(strings.Join(problems, "\n"), "0000000000000000") {
 		t.Errorf("emu vm doctor on a golden with a stale session image: %q", problems)
 	}
 }

@@ -12,7 +12,7 @@ import (
 func TestDoctorRefusesFirstOnLinux(t *testing.T) {
 	for _, plat := range []*platform{&macOS, &linux} {
 		err := (&Driver{plat: plat}).Doctor(context.Background(), repo.Path{}, 0*sys.GiB)
-		if err == nil || !strings.Contains(err.Error(), "needs a macOS host") {
+		if err == nil || !strings.Contains(err.Error(), "a macOS host") {
 			t.Errorf("Doctor on linux (%s): %v", plat.kind, err)
 		}
 	}

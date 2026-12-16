@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // LockDir is where the per-extension build locks live, under the emu temp directory tmpDir (the directory the
@@ -37,6 +39,18 @@ func lockStaging(lockDir string, n Name) (release func(), ok bool, err error) {
 		return nil, false, err
 	}
 	return func() { _ = f.Close() }, true, nil
+}
+
+// LockBuild takes n's build lock (lockStaging) for a build of n, refusing when another build of n holds it.
+func LockBuild(lockDir string, n Name) (release func(), err error) {
+	release, ok, err := lockStaging(lockDir, n)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, sys.Errorf("another emu build %s is running; wait for it to finish", n)
+	}
+	return release, nil
 }
 
 // stagingHeld reports whether a build of n holds its lock now. It never creates the lock file: a tag nobody ever

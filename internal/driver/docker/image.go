@@ -145,6 +145,20 @@ func (h *HelperImage) context(assets fs.FS) (*bytes.Buffer, error) {
 	return &buf, tw.Close()
 }
 
+// Source is what a build VM builds the image from (D-512): its Dockerfile's path in the context, and the context.
+func (h *HelperImage) Source(assets fs.FS) (dockerfile string, ctx *bytes.Buffer, err error) {
+	ctx, err = h.context(assets)
+	return h.dockerfile, ctx, err
+}
+
+// What names the image in messages.
+func (h *HelperImage) What() string { return h.what }
+
+// Stale picks from tags (repository:tag) those of h's repository other than current, as Prune does from Docker's.
+func (h *HelperImage) Stale(tags []string, current string) []string {
+	return h.stale(strings.Join(tags, "\n"), current)
+}
+
 // buildArgs labels the image emu=1 like the base image, so prune filters can exclude it, and with a named instance's
 // name; the context is the tar stream on stdin.
 func (h *HelperImage) buildArgs(image string) []string {

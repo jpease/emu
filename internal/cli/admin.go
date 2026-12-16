@@ -158,9 +158,9 @@ It also shows the same command's result on the commit's base, for comparison onl
 whatever the base did. The base is the merge base with the host's HEAD for --branch, and with the policy base branch
 (or origin/HEAD) for HEAD. Each base and run key (command, image and the policy inputs) runs once; the result is cached in $EMU_STATE/verify/base/.
 `
-	upUsage     = "usage: emu up\n\nStart the egress proxy and the Go module proxy (building its image when it is missing), and build the\nprovider key forwarder and MCP gateway images when they are missing.\n"
-	downUsage   = "usage: emu down\n\nStop the egress proxy and the Go module proxy, and this instance's proxy VM (linux_route = \"vm\").\n"
-	reloadUsage = "usage: emu reload\n\nRestart the proxy and the Go module proxy after editing the global allow_dev or allow_llm in policy.toml in the\nconfig directory. A [repo] table's allow_dev and allow_llm need no reload: each container session of the repo gets\nthem when it starts. This instance's proxy VM (linux_route = \"vm\") is stopped too; a running Linux VM session boots it\nagain at once with the current policy, the next one otherwise.\n"
+	upUsage     = "usage: emu up\n\nOn macOS, start this instance's proxy VM (Squid, the Go module proxy and the sessions' key forwarders and MCP\ngateways), which every session leaves through; it stops again after 10 minutes without a session. On a Linux host,\nstart the egress proxy and the Go module proxy (building its image when it is missing), and build the provider key\nforwarder and MCP gateway images when they are missing.\n"
+	downUsage   = "usage: emu down\n\nOn macOS, stop this instance's proxy VM; running sessions' watches do not start it again, the next emu run or\nemu up does. On a Linux host, stop the egress proxy and the Go module proxy.\n"
+	reloadUsage = "usage: emu reload\n\nApply an edit of the global allow_dev or allow_llm in policy.toml in the config directory. A [repo] table's allow_dev\nand allow_llm need no reload: each session of the repo gets them when it starts. On macOS the proxy VM is stopped,\nwhich renders its files at each boot: a running session boots it again at once with the current policy, the next one\notherwise. On a Linux host the proxy and the Go module proxy restart.\n"
 	// denied and allowed take the same arguments.
 	deniedUsage  = deniedAllowText
 	allowedUsage = "usage: emu allowed [--json] [N]\n\nShow the last N (default 40) allowed proxy requests: time, client address, the session that had the address\n(from the session record; - when unknown), result, url.\n\n  --json  print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method, url,\n          untrusted (always true), session (\"\" when unknown)\n"
@@ -258,9 +258,9 @@ other checks are reported but do not decide the exit status.
 
 	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
 
-The VM routes' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
-Apple-platform repo's session (and, with linux_route = "vm", every Linux session) clones, and the VM routes' proxy
-VM. 'emu vm <command> --help' describes one.
+The VMs' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
+session clones (the macOS golden for Apple-platform repos, the Linux golden for the others), and the proxy VM. 'emu vm
+<command> --help' describes one.
 `
 	vmProxyUsage = `usage: emu vm proxy <status|stop>
 

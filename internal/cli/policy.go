@@ -60,7 +60,6 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions, schedule ticks and VMs running at once (1-16); global only
-  linux_route = "container"           # "vm": the Linux route runs each session in a Linux VM (emu vm golden linux); global only
   linux_vm_mem = "24g"                # memory the Linux session VMs get at once, every instance's; global only; default half the host's
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS
@@ -106,7 +105,7 @@ no source); worktree_of, only for a linked worktree using its main repo's table,
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
-  docker = true                        # a Docker engine for the repo's sessions and tasks; refused until emu has its engine VM
+  docker = true                        # a Docker engine for the repo's sessions and tasks; Linux VM route only
   verify_docker = true                 # a Docker engine for its verify runs (needs verify, not docker); refused likewise
   docker_mem = "4g"                    # that engine's memory (default: the sessions' mem; needs docker or verify_docker)
   verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
@@ -149,9 +148,10 @@ a repo's route (run, sync, import, outbox) obeys it.
 docker and verify_docker (repo-only, true or false, default false) ask for a Docker engine of the repo's own: docker
 for its sessions and tasks, verify_docker (needs verify, not docker) for its verify runs. docker_mem (repo-only, a size
 such as 4g, needs one of them on; default the sessions' mem) is that engine's memory. Neither goes with route =
-"macos": the macOS VM route has no Docker engine. Every session and verify run that turns one on is refused until
-emu has its engine VM: an engine would otherwise share Docker Desktop's kernel, and on Linux, where the engine VM does
-not run, the host's own kernel with no reaper to stop it. emu policy show marks them refused.
+"macos": the macOS VM route has no Docker engine. Only the Linux VM route (the Linux route on macOS) serves them,
+with an engine in each session's VM; on a Linux host, where the engine VM does not run, an engine would share the
+host's own kernel with no reaper to stop it, so a session or verify run that turns one on is refused there. emu
+policy show marks them refused.
 siblings (repo-only) lists directories relative to the repo root that resolve outside it. Each is copied read-only
 into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
 sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.

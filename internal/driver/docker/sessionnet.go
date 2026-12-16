@@ -347,15 +347,7 @@ func networkNames(ns []sessionNetwork) []string {
 }
 
 // CountLive is the number of live sessions that restarting the proxy would cut off: the container sessions' networks
-// that are not abandoned, plus vmLive's count of running macOS VM sessions (nil for none). The proxy refuses to
-// restart on changed files while it is above zero.
-func CountLive(vmLive func(context.Context) (int, error)) func(context.Context) (int, error) {
-	return func(ctx context.Context) (int, error) {
-		n, err := liveSessionNetworks(ctx, time.Now())
-		if err != nil || vmLive == nil {
-			return n, err
-		}
-		v, err := vmLive(ctx)
-		return n + v, err
-	}
+// that are not abandoned. The proxy refuses to restart on changed files while it is above zero.
+func CountLive(ctx context.Context) (int, error) {
+	return liveSessionNetworks(ctx, time.Now())
 }

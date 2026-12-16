@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
-	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -145,7 +144,7 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"}, args...)...)
 	}
 	read := emptyOnNoMatch(docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)))
-	return proxy.LogSource{Name: "the proxy VM", Who: who,
+	return proxy.LogSource{Who: who,
 		Read: func() ([]byte, error) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -188,25 +187,18 @@ func withoutProbes(log string) []byte {
 	return b
 }
 
-// ProxyVMDoctor is emu doctor's and emu vm doctor's look at the instance's proxy VM: whether it applies (usesProxyVM),
-// its state in one line, and a problem when its last boot failed and no supervisor is trying again, with the
-// failure; a proxy VM that is not running is no problem, as the next VM session starts it.
-func ProxyVMDoctor(c *config.Config) (applies bool, detail, problem string) {
-	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil {
-		return true, "", err.Error()
-	}
-	if !usesProxyVM(p) {
-		return false, "", ""
-	}
+// ProxyVMDoctor is emu doctor's and emu vm doctor's look at the instance's proxy VM, which every session of a macOS
+// host leaves through (D-511, D-512): its state in one line, and a problem when its last boot failed and no supervisor
+// is trying again, with the failure; a proxy VM that is not running is no problem, as the next VM session starts it.
+func ProxyVMDoctor(c *config.Config) (detail, problem string) {
 	pv := NewLinux(c).proxyVM()
 	lines := pv.statusLines()
 	st, up, err := pv.status()
 	switch {
 	case err != nil:
-		return true, lines[0], err.Error()
+		return lines[0], err.Error()
 	case !up && st.Error != "":
-		return true, lines[0], "it failed: " + sys.SanitizeLine(st.Error) + " (log: " + pv.logFile() + ")"
+		return lines[0], "it failed: " + sys.SanitizeLine(st.Error) + " (log: " + pv.logFile() + ")"
 	}
-	return true, strings.TrimPrefix(lines[0], "proxy VM: "), ""
+	return strings.TrimPrefix(lines[0], "proxy VM: "), ""
 }

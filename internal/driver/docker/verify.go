@@ -186,7 +186,7 @@ func verifyImageReady(ctx context.Context, c *config.Config, ext imageext.Name) 
 	if ext == "" {
 		return ensureImage(ctx, c)
 	}
-	return imageext.Check(ctx, c.ConfigDir, ext, c.Image).Err(ext)
+	return imageext.HostImages(c.HostStateDir).Check(ctx, c.ConfigDir, ext, c.Image).Err(ext)
 }
 
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only
@@ -213,7 +213,7 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if job.Shm == 0 {
 		job.Shm = containerShm
 	}
-	if err := EnsureProxy(ctx, d.Config, CountLive(d.vmLive())); err != nil {
+	if err := EnsureProxy(ctx, d.Config, CountLive); err != nil {
 		return job.NotRun("emu's registry proxy, the verify run's only network, did not start: " + err.Error())
 	}
 	// The sibling stage, the network and the container below are what emu reap cleans up if this process is killed.

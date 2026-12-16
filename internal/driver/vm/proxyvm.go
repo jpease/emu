@@ -398,6 +398,21 @@ func ServeProxyVM(c *config.Config, idle time.Duration) error {
 	return NewLinux(c).proxyVM().serve(ctx, idle)
 }
 
+// StartProxyVM is emu up on macOS (D-512): the instance's proxy VM, checked as a session checks it (proxyVMSetUp),
+// started and ready. The supervisor stops it once no session has used it for its idle time.
+func StartProxyVM(ctx context.Context, c *config.Config) error {
+	d := NewLinux(c)
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return err
+	}
+	if err := d.proxyVMSetUp(ctx, vmDir); err != nil {
+		return err
+	}
+	_, err = d.proxyVM().ensure(ctx)
+	return err
+}
+
 // StopProxyVM stops the instance's proxy VM: its supervisor shuts it down and exits. With down (emu down) running
 // sessions' watches do not start it again. It reports whether one ran.
 func StopProxyVM(c *config.Config, down bool) (bool, error) {

@@ -105,19 +105,28 @@ func stopRepo(c *config.Config, slug repopkg.Slug) error {
 	} else if pid > 0 {
 		errs = append(errs, stopHolder(c, slug, pid))
 	}
-	if err := docker.NeedDocker(context.Background()); err != nil {
-		sys.Info("cannot look for container sessions (%v); a container session cannot be running without Docker", err)
-	} else {
-		stopped, err := dockerdriver.StopSessions(slug)
-		if len(stopped) > 0 {
-			sys.Info("stopped the session container(s) %s", strings.Join(stopped, ", "))
-		}
-		if err != nil {
-			errs = append(errs, sys.Errorf("cannot stop the container sessions of %s: %v", slug, err))
-		}
+	// A host with no container route (D-512) has no session containers: the lock's holder was every session.
+	if Drivers(c).Container != nil {
+		errs = append(errs, stopContainers(slug))
 	}
 	errs = append(errs, liveVMs(c, slug)...)
 	return errors.Join(errs...)
+}
+
+// stopContainers stops slug's session containers still running.
+func stopContainers(slug repopkg.Slug) error {
+	if err := docker.NeedDocker(context.Background()); err != nil {
+		sys.Info("cannot look for container sessions (%v); a container session cannot be running without Docker", err)
+		return nil
+	}
+	stopped, err := dockerdriver.StopSessions(slug)
+	if len(stopped) > 0 {
+		sys.Info("stopped the session container(s) %s", strings.Join(stopped, ", "))
+	}
+	if err != nil {
+		return sys.Errorf("cannot stop the container sessions of %s: %v", slug, err)
+	}
+	return nil
 }
 
 // liveVMs are the refusals for slug's VMs of either OS still running: stopRepo cannot stop them, emu reap and their
@@ -184,18 +193,20 @@ func stopHolder(c *config.Config, slug repopkg.Slug, pid int) error {
 // lift or discard it.
 func printQuarantined(w io.Writer, c *config.Config, root repopkg.Path, slug repopkg.Slug, tasks []workspace.Task, q workspace.Quarantine) {
 	r := sys.ShellQuote(root.String())
+	container := "" // a host with no container route (D-512) has no container workspace to inspect
+	if Drivers(c).Container != nil {
+		container = "  container route (read-only, no network): " + dockerdriver.InspectCommand(c.Image, slug) +
+			"\n    the clone is /inspect/work/repo, the HOME /inspect/home\n"
+	}
 	_, _ = fmt.Fprintf(w, `quarantined %s (workspace %s) since %s. Nothing was deleted.
 emu run, emu import, emu sync, emu clean, emu outbox --file and scheduled runs refuse it; emu gc passes it over.
 
 Inspect without running anything from it:
-  container route (read-only, no network): %s
-    the clone is /inspect/work/repo, the HOME /inspect/home
-%s  the session record: emu log %s
+%s%s  the session record: emu log %s
 
 Lift it: emu quarantine --lift %s (needs a terminal)
 Discard it: emu rm --force %s
-`, root, slug, q.Since.Local().Format(time.RFC3339), dockerdriver.InspectCommand(c.Image, slug),
-		vmStores(c, slug), r, r, r)
+`, root, slug, q.Since.Local().Format(time.RFC3339), container, vmStores(c, slug), r, r, r)
 	if len(tasks) == 0 {
 		return
 	}

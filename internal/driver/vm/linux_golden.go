@@ -78,7 +78,8 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 	}
 	st := imageStore(c)
 	gi, err := sessionImages(ctx, c, st)
-	if err != nil {
+	buildOnly := errors.Is(err, errNoBase)
+	if err != nil && !buildOnly {
 		return err
 	}
 	mem, err := NewLinux(c).memCap(vmSize{cpus: linuxFirstCPUs, memGB: linuxFirstMemGB}, false)
@@ -86,7 +87,8 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		return err
 	}
 	g := linuxGolden{img: images{dir: p.VMDir}, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
-		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi, store: st}
+		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi, store: st,
+		buildOnly: buildOnly}
 	if o.File != "" {
 		err = g.fromFile(ctx, o.File)
 	} else {
@@ -94,6 +96,14 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 	}
 	if err == nil {
 		pruneImageCache(c, st)
+	}
+	if err == nil && buildOnly {
+		again := "emu vm golden linux"
+		if o.File != "" {
+			again += " --file " + o.File
+		}
+		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources, and emu build has built none from them; "+
+			"build it in a build VM, then make the golden with it", "emu build base && "+again)
 	}
 	return err
 }
@@ -130,7 +140,10 @@ type linuxGolden struct {
 	assets    string  // the binary's asset digest for the image
 	diskGB    int
 	images    goldenImages   // the session images to load (sessionImages); the guest IDs come from the load
-	store     registry.Store // the image cache the pulled ones are in
+	store     registry.Store // the image cache they are in
+	// buildOnly makes the build bundle alone (linuxBuildName), with no session image to load: emu build makes the
+	// base in a build VM, which clones it, before a golden can hold it.
+	buildOnly bool
 }
 
 // linuxKnownHosts is the known_hosts file beside a Linux golden that pins its host key (made at its creation).
@@ -221,13 +234,15 @@ func removeWork(dir string) {
 }
 
 // create makes the golden from the verified archive: disk.raw extracted sparsely into work, the keys and the seed,
-// linux-create into a scratch bundle, the first boot, then the scratch bundle renamed to the golden's name with its
-// known_hosts beside it.
+// linux-create into a scratch bundle, the first boot, a clone of it kept as the build bundle (keepBuildBundle) unless
+// one of this disk is there already, the session images loaded, then the scratch bundle renamed to the golden's name
+// with its known_hosts beside it. With buildOnly it stops after the build bundle, and makes nothing when that is there
+// already.
 func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets string) error {
 	name := linuxGoldenName(digest, g.images)
 	golden := g.img.golden(name)
-	if exists(golden) {
-		sys.Info("%s already holds this image and these session images", golden)
+	build := g.img.golden(linuxBuildName(digest))
+	if g.made(golden, build) {
 		return nil
 	}
 	old, err := linuxGoldens(g.img)
@@ -259,6 +274,20 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
 		return err
 	}
+	if exists(linuxKnownHosts(build)) {
+		sys.Info("kept the build bundle %s: it holds this image's disk", build)
+	} else if err := g.keepBuildBundle(ctx, partial, build, known); err != nil {
+		return err
+	}
+	if g.buildOnly {
+		return nil
+	}
+	return g.publish(ctx, work, partial, golden, known, assets, old)
+}
+
+// publish loads the session images into the sealed scratch bundle partial, renames it golden and deletes the older
+// goldens old.
+func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, assets string, old []string) error {
 	sealed, _ := bundleBytes(partial)
 	start := time.Now()
 	gi := g.images
@@ -274,6 +303,56 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 	for _, o := range old {
 		g.img.removeBundle(o, "deleted the older Linux golden")
 	}
+	return nil
+}
+
+// made reports, saying so, whether golden (unless buildOnly) and the build bundle build are there already.
+func (g linuxGolden) made(golden, build string) bool {
+	switch {
+	case !exists(linuxKnownHosts(build)):
+		return false
+	case g.buildOnly:
+		sys.Info("%s already holds this image's disk", build)
+		return true
+	case exists(golden):
+		sys.Info("%s already holds this image and these session images", golden)
+		return true
+	}
+	return false
+}
+
+// keepBuildBundle clones the sealed scratch bundle partial, its first boot done and no session image loaded, to build,
+// the build bundle build VMs clone (D-512), with partial's host key pin beside it, and deletes older build bundles. An
+// APFS clone shares the disk's blocks with partial.
+func (g linuxGolden) keepBuildBundle(ctx context.Context, partial, build, known string) error {
+	old, err := g.img.bundles(linuxBuildPattern)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	tmp := g.img.scratch(buildVMPurpose)
+	if err := errors.Join(os.RemoveAll(tmp), os.RemoveAll(build), os.Remove(linuxKnownHosts(build))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := runClone(ctx, g.r, g.exe, []string{"clone", partial, tmp, "--mac", linuxGoldenMAC}); err != nil {
+		return fmt.Errorf("emu-vm clone of the build bundle: %w", err)
+	}
+	if err := restrictBundle(tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, build); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := config.WriteAtomic(linuxKnownHosts(build), []byte(known), 0o600); err != nil {
+		return err
+	}
+	for _, o := range old {
+		if g.img.golden(o) != build {
+			g.img.removeBundle(o, "deleted the older build bundle")
+		}
+	}
+	sys.Info("build bundle ready: %s", build)
 	return nil
 }
 

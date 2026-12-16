@@ -28,29 +28,17 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// Drivers is the host's backends: the docker driver runs the container route, the macOS VM driver Apple-platform
-// repos, and the Linux VM driver the Linux route's sessions while policy.toml's linux_route is "vm" (D-400).
+// Drivers is the host's backends (D-512): on macOS the macOS VM driver runs Apple-platform repos and the Linux VM
+// driver the Linux route; on Linux the docker driver runs the Linux route, and the macOS VM driver only refuses.
 func Drivers(c *config.Config) driver.Registry { return hostDrivers(c) }
 
 // hostDrivers makes Drivers' registry; a test of a whole command replaces it with stand-in backends.
 var hostDrivers = func(c *config.Config) driver.Registry {
 	vm := vmdriver.New(c)
-	return driver.Registry{Container: dockerdriver.Driver{Config: c, VM: vm}, MacOS: vm, LinuxVM: vmdriver.NewLinux(c),
-		Pinned: pinnedRoute(c), LinuxVMRoute: linuxVMRoute(c)}
-}
-
-// linuxVMRoute reads the route switch, policy.toml's global linux_route (D-400); off without a config directory.
-func linuxVMRoute(c *config.Config) func() (bool, error) {
-	return func() (bool, error) {
-		if c.ConfigDir == "" {
-			return false, nil
-		}
-		p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-		if err != nil {
-			return false, err
-		}
-		return p.LinuxVMRoute, nil
+	if runtime.GOOS == "darwin" {
+		return driver.Registry{MacOS: vm, LinuxVM: vmdriver.NewLinux(c), Pinned: pinnedRoute(c)}
 	}
+	return driver.Registry{Container: dockerdriver.Driver{Config: c}, MacOS: vm, Pinned: pinnedRoute(c)}
 }
 
 // pinnedRoute reads the policy's route key for a repo; a policy that cannot be loaded is the caller's error.
@@ -462,7 +450,11 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	return rc, reason, nil
 }
 
-// pickRun picks the backend of a session on root, checks Docker, and applies the policy to o (resolveRun).
+// needDocker is pickRun's Docker probe; tests replace it.
+var needDocker = docker.NeedDocker
+
+// pickRun picks the backend of a session on root, checks Docker when the backend is the container route's (a VM
+// session needs none, D-512), and applies the policy to o (resolveRun).
 func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug) (driver.Driver, resolvedRun, error) {
 	sctx, span := sys.StartSpan(ctx, spanRoute)
 	d, err := Drivers(c).For(sctx, root, o.ForceLinux)
@@ -470,8 +462,10 @@ func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root r
 	if err != nil {
 		return nil, resolvedRun{}, err
 	}
-	if err := sys.InSpan(ctx, spanDockerNeed, docker.NeedDocker); err != nil {
-		return nil, resolvedRun{}, err
+	if !d.Kind().VM() {
+		if err := sys.InSpan(ctx, spanDockerNeed, needDocker); err != nil {
+			return nil, resolvedRun{}, err
+		}
 	}
 	sctx, span = sys.StartSpan(ctx, spanResolveRun)
 	rp, err := resolveRun(sctx, c, o, root, d)
@@ -635,7 +629,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 		return resolvedRun{}, err
 	}
 	if o.Docker {
-		if err := policy.DockerRefusal("docker", d.Kind(), runtime.GOOS); err != nil {
+		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
 			return resolvedRun{}, err
 		}
 	}

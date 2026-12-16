@@ -171,7 +171,7 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 	if why := d.notSetUp(vmDir); why != "" {
 		if d.plat.linux {
-			return sys.Refuse("the Linux VM route (linux_route = \"vm\") is not set up: "+why+"\n  or turn it off: linux_route = \"container\" in policy.toml", d.plat.setUp)
+			return sys.Refuse("the Linux route, which runs each session in a Linux VM, is not set up: "+why, d.plat.setUp)
 		}
 		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
 	}

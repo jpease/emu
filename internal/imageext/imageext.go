@@ -212,7 +212,14 @@ func templateHint(templates, dir string) string {
 // (kept by `docker image prune --filter label!=emu=1`), emu.image, emu.base, emu.def and one emu.pin.NAME per pin; the pins
 // are also passed as the build arguments the Dockerfile declares. The build context is the extension's directory.
 func (e Extension) BuildArgs(base, baseID string) []string {
-	a := []string{"build", "--label", "emu=1", "--label", LabelImage + "=" + string(e.Name), "--label", LabelBase + "=" + baseID, "--label", LabelDef + "=" + e.Def}
+	a := append([]string{"build"}, e.LabelArgs(base, baseID)...)
+	a = append(a, docker.BuildLoadArgs()...)
+	return append(a, "-t", e.Name.StagingTag(), e.Dir)
+}
+
+// LabelArgs are BuildArgs' labels and build arguments, which a build VM's build takes too (D-512).
+func (e Extension) LabelArgs(base, baseID string) []string {
+	a := []string{"--label", "emu=1", "--label", LabelImage + "=" + string(e.Name), "--label", LabelBase + "=" + baseID, "--label", LabelDef + "=" + e.Def}
 	a = append(a, instance.Labels()...)
 	for _, p := range e.Pins {
 		a = append(a, "--label", LabelPin+p.Name+"="+p.Value)
@@ -221,6 +228,5 @@ func (e Extension) BuildArgs(base, baseID string) []string {
 	for _, p := range e.Pins {
 		a = append(a, "--build-arg", p.Name+"="+p.Value)
 	}
-	a = append(a, docker.BuildLoadArgs()...)
-	return append(a, "-t", e.Name.StagingTag(), e.Dir)
+	return a
 }

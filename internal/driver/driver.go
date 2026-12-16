@@ -164,23 +164,21 @@ type Driver interface {
 }
 
 // Registry picks backends. For is the only place a repo's platform turns into a backend. Container is the docker
-// driver, MacOS the macOS VM driver and LinuxVM the Linux VM driver (nil where there is none).
+// driver, MacOS the macOS VM driver and LinuxVM the Linux VM driver; nil where the host has none: a macOS host runs
+// the Linux route in Linux VMs only, a Linux host in containers only (D-512).
 type Registry struct {
 	Container, MacOS, LinuxVM Driver
 	// Pinned is the route the policy's route key gives p, and whether it sets one; nil: no key. An unreadable or
 	// invalid policy is an error, never a fall back to detection, which could pick the wrong route's workspace.
 	Pinned func(p repo.Path) (repo.Route, bool, error)
-	// LinuxVMRoute is the route switch (D-400): whether the Linux route runs its sessions in Linux VMs (LinuxVM) instead
-	// of containers. nil is off.
-	LinuxVMRoute func() (bool, error)
 }
 
 // For is the backend a session on p takes: --force-linux (forceLinux) wins, then the policy's route key, then
 // detection (MacOS for Apple-platform repos). Every caller goes through it, so a repo never splits across routes. ctx
-// is the trace parent of detection's git. The Linux route is Container, or LinuxVM with the route switch on.
+// is the trace parent of detection's git. The Linux route is LinuxVM where the host has it, else Container.
 func (r Registry) For(ctx context.Context, p repo.Path, forceLinux bool) (Driver, error) {
 	if forceLinux {
-		return r.linux()
+		return r.linux(), nil
 	}
 	route, ok, err := r.pinned(p)
 	if err != nil {
@@ -192,22 +190,15 @@ func (r Registry) For(ctx context.Context, p repo.Path, forceLinux bool) (Driver
 	if route == repo.RouteApple {
 		return r.MacOS, nil
 	}
-	return r.linux()
+	return r.linux(), nil
 }
 
-// linux is the Linux route's backend: LinuxVM while the route switch is on, else Container.
-func (r Registry) linux() (Driver, error) {
-	if r.LinuxVM == nil || r.LinuxVMRoute == nil {
-		return r.Container, nil
+// linux is the Linux route's backend: LinuxVM where the host has it, else Container.
+func (r Registry) linux() Driver {
+	if r.LinuxVM != nil {
+		return r.LinuxVM
 	}
-	on, err := r.LinuxVMRoute()
-	if err != nil {
-		return nil, err
-	}
-	if on {
-		return r.LinuxVM, nil
-	}
-	return r.Container, nil
+	return r.Container
 }
 
 func (r Registry) pinned(p repo.Path) (repo.Route, bool, error) {
@@ -217,13 +208,15 @@ func (r Registry) pinned(p repo.Path) (repo.Route, bool, error) {
 	return r.Pinned(p)
 }
 
-// All is every backend, in the order ls lists them. The Linux VM backend is listed whether the route switch is on or
-// not, so its workspaces stay listed, imported, cleaned and reaped once it is turned off.
+// All is every backend the host has, in the order ls lists them.
 func (r Registry) All() []Driver {
-	if r.LinuxVM == nil {
-		return []Driver{r.Container, r.MacOS}
+	var out []Driver
+	for _, d := range []Driver{r.Container, r.MacOS, r.LinuxVM} {
+		if d != nil {
+			out = append(out, d)
+		}
 	}
-	return []Driver{r.Container, r.MacOS, r.LinuxVM}
+	return out
 }
 
 // Of is the backend that listed a workspace of kind k.
@@ -236,19 +229,16 @@ func (r Registry) Of(k workspace.Kind) Driver {
 	panic("emu: no backend of kind " + string(k))
 }
 
-// ExportOrder is the backends emu import tries for p: its own, then the container backend, then, for a repo on the
-// Linux route, the Linux VM backend, which holds its workspace when the route switch was on at its last session.
+// ExportOrder is the backends emu import tries for p: its own, then the Linux route's, which holds its workspace when
+// an earlier session took --force-linux.
 func (r Registry) ExportOrder(p repo.Path) ([]Driver, error) {
 	d, err := r.For(context.Background(), p, false)
 	if err != nil {
 		return nil, err
 	}
 	out := []Driver{d}
-	if d != r.Container {
-		out = append(out, r.Container)
-	}
-	if r.LinuxVM != nil && d != r.MacOS && d != r.LinuxVM {
-		out = append(out, r.LinuxVM)
+	if l := r.linux(); l != nil && l != d {
+		out = append(out, l)
 	}
 	return out, nil
 }

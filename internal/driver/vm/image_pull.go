@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
@@ -21,20 +19,15 @@ import (
 // (D-510): the session image and the helper images from image.pin when it pins this binary's sources for them, and
 // Squid from compose.yaml. emu's registry client pulls each into a cache of checked blobs shared by every instance,
 // and the guest's `docker load` reads them from an archive streamed over the admin's ssh. An image image.pin does not
-// pin for this binary (its sources changed since the release, or an image extension) still comes from the host's
-// Docker.
+// pin for this binary (its sources changed since the release, or an image extension) is the one emu build made in
+// the build VM, in the same cache under its tag (D-512).
 
-// imageCacheAge is how long a cached blob no pinned image uses stays after it was last pulled or loaded: long enough
-// for another emu binary on the host (an older install, a checkout) to keep its images between its runs.
+// imageCacheAge is how long a cached blob no pinned or tagged image uses stays after it was last pulled or loaded: long
+// enough for another emu binary on the host (an older install, a checkout) to keep its images between its runs.
 const imageCacheAge = 7 * 24 * time.Hour
 
-// imagePullLimit bounds one request of a pull: a layer of several GB on a slow link.
-const imagePullLimit = 2 * time.Hour
-
-// imageStore is the host's cache of pulled images, under the host state directory every instance shares.
-func imageStore(c *config.Config) registry.Store {
-	return registry.Store{Dir: filepath.Join(c.HostStateDir, "images"), Client: registry.Client{HTTP: &http.Client{Timeout: imagePullLimit}}}
-}
+// imageStore is the host's image cache, under the host state directory every instance shares.
+func imageStore(c *config.Config) registry.Store { return registry.HostStore(c.HostStateDir) }
 
 // pullPublished pulls p, a published image image.pin pins, and refuses it unless its emu.assets label is the asset
 // digest p was pinned for, the check `emu build` makes of a pulled image (D-163).
@@ -111,10 +104,16 @@ func pinnedRefs(c *config.Config) ([]registry.Ref, error) {
 	return append(refs, squid), nil
 }
 
-// pruneImageCache removes from the cache what none of this binary's pinned images uses and nothing pulled or loaded
-// for imageCacheAge. A failure is only noted: the cache stays as it was.
+// pruneImageCache removes from the cache what none of this binary's pinned images uses, nor any image the cache tags
+// (emu build's, every instance's), and nothing pulled or loaded for imageCacheAge. A failure is only noted: the cache
+// stays as it was.
 func pruneImageCache(c *config.Config, st registry.Store) {
 	refs, err := pinnedRefs(c)
+	if err != nil {
+		sys.Info("image cache not pruned: %v", err)
+		return
+	}
+	tags, err := st.LocalTags()
 	if err != nil {
 		sys.Info("image cache not pruned: %v", err)
 		return
@@ -122,6 +121,11 @@ func pruneImageCache(c *config.Config, st registry.Store) {
 	var keep []registry.Image
 	for _, r := range refs {
 		if im, err := st.Cached(r); err == nil {
+			keep = append(keep, im)
+		}
+	}
+	for _, t := range tags {
+		if im, err := st.Local(t); err == nil {
 			keep = append(keep, im)
 		}
 	}

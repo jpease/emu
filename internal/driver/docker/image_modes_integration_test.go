@@ -46,7 +46,7 @@ func TestImageHasNoWorldWritableFiles(t *testing.T) {
 	}
 }
 
-// knownSetid are the setuid and setgid files of the Debian bookworm base and its packages that the image installs.
+// knownSetid are the setuid and setgid files of the Debian trixie base and its packages that the image installs.
 // Sessions run with no capabilities and no-new-privileges, so none can act; a new entry here is a review, not a
 // formality: a build that adds a setuid file (a package, an extension) must be looked at.
 var knownSetid = []string{

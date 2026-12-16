@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -100,7 +99,7 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 	v.CPUs, v.Mem, v.Verifier = opts.CPUs, opts.MemOr(d.Defaults().Mem), d
 	path := repopkg.Path{Root: root}
 	opts.Include = nil // the --include flag is a session's own
-	if err := policy.DockerRefusal("verify_docker", d.Kind(), runtime.GOOS); v.Docker && err != nil {
+	if err := policy.DockerRefusal("verify_docker", d.Kind()); v.Docker && err != nil {
 		v.Unready = err.Error()
 	} else if v.Include, err = checkedIncludes(path, &opts, repopkg.BuildOf(context.Background(), root, opts.BuildOutput)); err != nil {
 		v.Unready = err.Error()

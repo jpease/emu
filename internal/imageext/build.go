@@ -18,12 +18,9 @@ import (
 // throughout, so `emu build base` (or `all`, `refresh`) leaves the staging tag alone; a second build of e refuses to start.
 func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 	staging := e.Name.StagingTag()
-	release, ok, err := lockStaging(lockDir, e.Name)
+	release, err := LockBuild(lockDir, e.Name)
 	if err != nil {
 		return err
-	}
-	if !ok {
-		return sys.Errorf("another emu build %s is running; wait for it to finish", e.Name)
 	}
 	defer release()
 	_ = docker.DockerQuiet(context.Background(), "image", "rm", staging)                    // a tag a killed build left behind
@@ -33,7 +30,7 @@ func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 	if err := b.Run(); err != nil {
 		return err
 	}
-	if err := verifyStaged(e, inspect(context.Background(), base), inspect(context.Background(), staging)); err != nil {
+	if err := verifyStaged(e, Images{}.inspect(context.Background(), base), Images{}.inspect(context.Background(), staging)); err != nil {
 		return err
 	}
 	return docker.Docker("tag", staging, e.Name.Tag()).Run()
@@ -44,7 +41,7 @@ func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 // its ENV sets none of the variables emu owns.
 func verifyStaged(e Extension, base, built *imageInfo) error {
 	if s := judge(e.Name, e.Def, base, built); s != Current {
-		return sys.Errorf("%s was built but is %s: it does not sit on the local base image; emu build needs Docker's default builder, which sees local images; %s is unchanged",
+		return sys.Errorf("%s was built but is %s: it does not sit on the local base image, which the build must take (Docker's default builder sees it); %s is unchanged",
 			e.Name.StagingTag(), s.Short(e.Name), e.Name.Tag())
 	}
 	if !slices.Equal(built.Config.Entrypoint, base.Config.Entrypoint) {

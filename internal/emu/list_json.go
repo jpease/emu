@@ -191,7 +191,7 @@ func listJSON(c *config.Config, inv workspace.Inventory) error {
 		images = imageRows(c, inv.WS)
 	}
 	var containers []ContainerDoc
-	if docker.NeedDocker(context.Background()) == nil {
+	if Drivers(c).Container != nil && docker.NeedDocker(context.Background()) == nil {
 		containers = runningContainers()
 	}
 	sessions, notes := vmSessions(context.Background(), Drivers(c), inv.WS)

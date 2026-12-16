@@ -12,54 +12,37 @@ import (
 	"github.com/jpease/emu/internal/policy"
 )
 
-// linuxDoctor is emu vm doctor's part for the Linux golden: whether it applies (the VM routes use the proxy VM, which
-// clones it, usesProxyVM, or vm_dir holds a Linux golden) and what stops the Linux VM sessions and the proxy VM.
-func linuxDoctor(c *config.Config) (bool, []string) {
+// LinuxGoldenProblems is emu doctor's and emu vm doctor's part for the Linux golden, which every VM of a macOS host
+// but the macOS sessions' clones (D-511, D-512): what stops the Linux VM sessions, the proxy VM and the build VM.
+func LinuxGoldenProblems(c *config.Config) []string {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {
-		return true, []string{err.Error()}
+		return []string{err.Error()}
 	}
 	want, err := linuximage.Assets(shipped.Assets)
 	if err != nil {
-		return true, []string{err.Error()}
+		return []string{err.Error()}
 	}
 	wantImage, err := dockerdriver.ImageAssets()
 	if err != nil {
-		return true, []string{err.Error()}
+		return []string{err.Error()}
 	}
-	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, usesProxyVM(p), want, wantImage)
-}
-
-// usesProxyVM reports whether this host's VM routes use the instance's proxy VM (D-460, D-511): the Linux VM route is
-// on, or vm_dir holds a macOS golden, whose sessions reach Squid through the proxy VM too.
-func usesProxyVM(p *policy.Policy) bool {
-	if p.LinuxVMRoute {
-		return true
-	}
-	if p.VMDir == "" {
-		return false
-	}
-	gs, err := images{dir: p.VMDir}.goldens()
-	return err == nil && newest(gs) != ""
+	return linuxRouteProblems(linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, p.VMDir, want, wantImage)
 }
 
 // linuxRouteProblems checks what a Linux VM, a session's or the proxy VM, needs on the host before it boots: vm_dir,
 // its newest Linux golden made from this emu's image sources (want, the asset digest) holding the session image of
-// this emu's (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys. It applies when need is
-// set (usesProxyVM) or vm_dir holds a Linux golden.
-func linuxRouteProblems(k linuxKeys, vmDir string, need bool, want, wantImage string) (bool, []string) {
+// this emu's (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys.
+func linuxRouteProblems(k linuxKeys, vmDir string, want, wantImage string) []string {
 	g := ""
 	if vmDir != "" {
 		var err error
 		if g, err = newestLinuxGolden(images{dir: vmDir}); err != nil {
-			return true, []string{err.Error()}
+			return []string{err.Error()}
 		}
 		if g != "" {
 			g = images{dir: vmDir}.golden(g)
 		}
-	}
-	if !need && g == "" {
-		return false, nil
 	}
 	const fix = "(run: emu vm golden linux)"
 	var problems []string
@@ -76,7 +59,7 @@ func linuxRouteProblems(k linuxKeys, vmDir string, need bool, want, wantImage st
 			problems = append(problems, f+" is missing "+fix)
 		}
 	}
-	return true, problems
+	return problems
 }
 
 // linuxGoldenProblems is what is wrong with golden g: its host key pin, the image sources it records against want, and

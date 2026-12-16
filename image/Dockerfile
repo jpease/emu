@@ -5,9 +5,9 @@
 # Base images are pinned by digest, the agent CLIs by a lockfile (image/clis), Hex, rebar3 and the shared tools by
 # version and sha256; bump with `just pins`, docs/reference.md "Updating pins".
 ARG ELIXIR_IMAGE=elixir:1.20-otp-29@sha256:0395f3c3e99a7c16128010a72f0225af6a04a64d0c504b2209c115c65f7cbb3a
-ARG NODE_IMAGE=node:26-bookworm@sha256:0a7c0471c10988ef5ab64718fa58bf8d5be578b4d20cf42b10b5fa6ccda39ae1
-ARG GO_IMAGE=golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
-ARG RUST_IMAGE=rust:1-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+ARG NODE_IMAGE=node:26-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff
+ARG GO_IMAGE=golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+ARG RUST_IMAGE=rust:1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb
 
 FROM ${NODE_IMAGE} AS node
@@ -21,6 +21,10 @@ FROM ${UV_IMAGE} AS uv
 
 FROM ${ELIXIR_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
+# apt over https: emu's proxy passes no plain HTTP, and a build VM (emu build on macOS, D-512) reaches the Debian
+# archive only through it. Extensions inherit these sources.
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && ! grep -E '^URIs:.*http://' /etc/apt/sources.list.d/debian.sources
 # socat: exec relay binary for `emu run --publish` on the docker route; its only use.
 # git-lfs: gives a session's Git LFS files the content the host copies in (D-185); it never fetches.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -113,6 +117,12 @@ ARG EMU_REBAR3_VERSION=3.28.0
 ARG REBAR3_SHA512=33bbd38c624f179a507ea0db611217aa3e9d99b6e65a96cdaebd933224e73af271c4d348171698f69c907dcf4f246757c8ea925a4153048bfdb6c7c5ca0835cf
 RUN mix local.hex "$HEX_VERSION" --force \
  && mix local.rebar rebar3 "https://github.com/erlang/rebar3/releases/download/$EMU_REBAR3_VERSION/rebar3" --sha512 "$REBAR3_SHA512" --force
+
+# A build VM (emu build on macOS, D-512) passes a dev session's settings for emu's registry proxy, its only way to npm
+# and PyPI; elsewhere they are unset and npm and uv use their own registries.
+ARG npm_config_registry
+ARG npm_config_audit
+ARG UV_DEFAULT_INDEX
 
 # Agent CLIs: installed from image/clis/package-lock.json (exact versions and integrity values for the whole tree),
 # with install scripts off. @anthropic-ai/claude-code is the one package that needs its postinstall (it replaces the
