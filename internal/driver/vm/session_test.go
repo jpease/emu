@@ -23,6 +23,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -123,8 +124,8 @@ func TestSessionOrder(t *testing.T) {
 			t.Errorf("emu-vm run %q: %s want %s", vm.args, flag, want)
 		}
 	}
-	if tun := r.starts[1]; !slices.Contains(tun.args, "127.0.0.1:3128:127.0.0.1:3141") {
-		t.Errorf("dev tunnel %q; want the vm0-dev-claude listener (3141)", tun.args)
+	if tun := r.starts[1]; !slices.Contains(tun.args, guestPort+":"+r.d.proxyVM().sock(3141)) {
+		t.Errorf("dev tunnel %q; want the relay's socket for the vm0-dev-claude listener (3141)", tun.args)
 	}
 	if !slices.Contains(r.toolArg, "-T") || slices.Contains(r.toolArg, "-tt") || !strings.Contains(r.toolArg[len(r.toolArg)-1], "claude") {
 		t.Errorf("tool without a terminal: %q", r.toolArg)
@@ -757,11 +758,11 @@ func TestNoBuiltInVMSize(t *testing.T) {
 	}
 }
 
-// Each VM slot, profile and class has its own published VM listener (D-188); EMU_PORT_BASE moves them all; the keys
-// listener sits at base+2.
-func TestTunnelPort(t *testing.T) {
-	env := map[string]string{}
-	get := func(k string) string { return env[k] }
+// Each macOS VM slot, profile and class has its own listener in the proxy VM (D-188), at its container port whatever
+// the instance's EMU_PORT_BASE, and a macOS session's tunnel ends on the relay's socket for it (D-511).
+func TestMacOSTunnelEndsOnTheSlotListener(t *testing.T) {
+	d := New(&config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"})
+	pv := d.proxyVM()
 	cases := []struct {
 		net  proxy.NetProfile
 		c    proxy.Class
@@ -775,26 +776,15 @@ func TestTunnelPort(t *testing.T) {
 		{proxy.NetDev, proxy.ClassOf(tool.ToolCodex, true), 3144},
 		{proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), 3149},
 	}
-	for _, base := range []int{0, 1000} {
-		if base > 0 {
-			env["EMU_PORT_BASE"] = strconv.Itoa(3128 + base)
-		}
-		for _, tc := range cases {
-			if got, err := tunnelPort(0, tc.net, tc.c, get); err != nil || got != tc.want+base {
-				t.Errorf("base +%d slot 0 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+base)
-			}
-			// Slot 1's listeners follow the Go module proxy's ports, 20 above slot 0's.
-			if got, err := tunnelPort(1, tc.net, tc.c, get); err != nil || got != tc.want+20+base {
-				t.Errorf("base +%d slot 1 %s %s: %d, %v; want %d", base, tc.net, tc.c, got, err, tc.want+20+base)
+	t.Setenv("EMU_PORT_BASE", "4128")
+	for _, tc := range cases {
+		// Slot 1's listeners follow the Go module proxy's ports, 20 above slot 0's.
+		for n, want := range []int{tc.want, tc.want + 20} {
+			s := &session{d: d, slot: slot{pool: &macSlots, n: n}, p: sessionPlan{net: tc.net, class: tc.c}}
+			if got := s.tunnelMode().forward; got != guestPort+":"+pv.sock(want) {
+				t.Errorf("slot %d %s %s: %q, want the socket for %d", n, tc.net, tc.c, got, want)
 			}
 		}
-		if got, err := keysPort(get); err != nil || got != 3130+base {
-			t.Errorf("base +%d keys: %d, %v", base, got, err)
-		}
-	}
-	env["EMU_PORT_BASE"] = "x"
-	if _, err := tunnelPort(0, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false), get); err == nil {
-		t.Error("bad port base accepted")
 	}
 }
 
@@ -921,6 +911,41 @@ func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "mem = \"16g\"\ncpus = 4\n")
 	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") || !strings.Contains(err.Error(), "--force-linux") || proxied {
 		t.Errorf("vm_dir unset: %v (proxied %v)", err, proxied)
+	}
+}
+
+// A macOS session leaves through the proxy VM, a clone of the Linux golden (D-511): with none, the session check refuses
+// at once, naming emu vm golden linux, rather than after the proxy VM's supervisor gives up; and so does golden
+// provisioning's package tunnel. An outdated vm-pf is refused before the proxy VM starts too, its boot loading the rules.
+func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Doctor refuses a non-macOS host first (TestDoctorRefusesFirstOnLinux); the checks after it need a macOS host")
+	}
+	r := newRig(t)
+	proxied := false
+	r.d.ensureProxy = func(context.Context, *config.Config) error { proxied = true; return nil }
+	if err := os.RemoveAll(filepath.Join(r.vmDir, testLinuxGolden)); err != nil {
+		t.Fatal(err)
+	}
+	err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
+	var ref sys.Refusal
+	if !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, "no Linux golden image in "+r.vmDir) {
+		t.Errorf("no Linux golden: %v; want a refusal naming emu vm golden linux", err)
+	}
+	e := goldenEnv(r)
+	npm := policy.VMTool{Name: "prettier", Kind: policy.VMToolNPM, Version: "3.0.0"}
+	if _, err := e.packageForwards(context.Background(), []policy.VMTool{npm}, 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+		t.Errorf("provisioning without a Linux golden: %v; want a refusal naming emu vm golden linux", err)
+	}
+	if err := os.Mkdir(filepath.Join(r.vmDir, testLinuxGolden), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); !errors.As(err, &ref) || ref.Try != "emu vm install" {
+		t.Errorf("drifted vm-pf: %v; want a refusal naming emu vm install", err)
+	}
+	if proxied {
+		t.Error("the proxy VM started before a refusal")
 	}
 }
 
@@ -1239,8 +1264,8 @@ func TestSessionRepoHostsOnItsSlot(t *testing.T) {
 	} else if strings.Contains(r.proxyConfs[1], "myportname") {
 		t.Errorf("after the session the proxy still allows: %q", r.proxyConfs[1])
 	}
-	if !slices.Contains(r.tunnelArgs(), "127.0.0.1:3128:127.0.0.1:3161") {
-		t.Errorf("tunnel %q; want slot 1's vm1-dev-claude listener (3161)", r.tunnelArgs())
+	if !slices.Contains(r.tunnelArgs(), guestPort+":"+r.d.proxyVM().sock(3161)) {
+		t.Errorf("tunnel %q; want the relay's socket for slot 1's vm1-dev-claude listener (3161)", r.tunnelArgs())
 	}
 	if started.VMSlot == nil || *started.VMSlot != 1 {
 		t.Errorf("the session record's slot: %v, want 1", started.VMSlot)

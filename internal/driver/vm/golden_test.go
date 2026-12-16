@@ -810,7 +810,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 	}
 	defer s.release()
 	in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
-	_, err = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionPorts{})
+	_, err = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionForwards{})
 	if err == nil || !strings.Contains(err.Error(), "printed no UDID") {
 		t.Fatalf("err %v; want the fake guest's missing simulator", err)
 	}
@@ -824,7 +824,7 @@ func TestProvisionRunsUnderVMPF(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.release()
-	if _, err := e.bootAndProvision(context.Background(), s2, e.img.scratch("provision"), &in, provisionPorts{}); err == nil || !strings.Contains(err.Error(), "up exited 1") {
+	if _, err := e.bootAndProvision(context.Background(), s2, e.img.scratch("provision"), &in, provisionForwards{}); err == nil || !strings.Contains(err.Error(), "up exited 1") {
 		t.Fatalf("err %v; want vm-pf up's failure", err)
 	}
 	if got := r.log(); slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "ssh ") }) || got[len(got)-1] != "vm-pf down" {
@@ -844,7 +844,7 @@ func TestProvisionOpensTheTunnelAfterTheGuestFilter(t *testing.T) {
 	}
 	defer s.release()
 	in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
-	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionPorts{proxy: 3130, registry: 3133})
+	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, testForwards)
 	events := r.log()
 	filter := slices.IndexFunc(events, func(e string) bool { return strings.HasPrefix(e, "ssh ") && strings.Contains(e, "guest-pf") })
 	tunnel := slices.Index(events, "start ssh tunnel")
@@ -853,10 +853,14 @@ func TestProvisionOpensTheTunnelAfterTheGuestFilter(t *testing.T) {
 	}
 	args := tunnelArgs(r)
 	forwards := func(f string) bool { i := slices.Index(args, f); return i > 0 && args[i-1] == "-R" }
-	if !forwards("127.0.0.1:3128:127.0.0.1:3130") || !forwards("127.0.0.1:3131:127.0.0.1:3133") || strings.Count(strings.Join(args, " "), "-R ") != 2 {
-		t.Errorf("tunnel %q; want the guest's 3128 to the dev listener and its 3131 to the registry proxy, nothing else", args)
+	if !forwards(testForwards.proxy) || !forwards(testForwards.registry) || strings.Count(strings.Join(args, " "), "-R ") != 2 {
+		t.Errorf("tunnel %q; want the guest's 3128 to the dev listener's relay socket and its 3131 to the registry proxy's, nothing else", args)
 	}
 }
+
+// testForwards are a provisioning tunnel's forwards to the relay's sockets of slot 0's dev listener and the registry
+// proxy, as packageForwards makes them.
+var testForwards = provisionForwards{proxy: guestPort + ":/s/proxyvm/l-3149.sock", registry: guestGoProxy + ":/s/proxyvm/l-3150.sock"}
 
 // The tunnel step fails on its own, with the cause, when the forwards are not up: before the first install can fail
 // obscurely. A tunnel whose ssh exited, or whose guest port never listens, is ended and fails the provisioning.
@@ -878,7 +882,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 			}
 			defer s.release()
 			in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
-			_, err = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionPorts{proxy: 3130, registry: 3133})
+			_, err = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, testForwards)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err %v; want %q", err, tc.want)
 			}
@@ -900,7 +904,7 @@ func TestProvisionTunnelProbesBothPorts(t *testing.T) {
 	}
 	defer s.release()
 	in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
-	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionPorts{proxy: 3130, registry: 3133})
+	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, testForwards)
 	events := r.log()
 	if n := strings.Count(strings.Join(events, "\n"), "ssh tunnel check"); n != 1 {
 		t.Fatalf("events %q; want one tunnel check", events)
@@ -927,7 +931,7 @@ func tunnelArgs(r *rig) []string {
 
 // provisionWith runs bootAndProvision on a fresh rig whose guest answers every step, with tools (their downloads in
 // files) and ports, and returns the rig.
-func provisionWith(t *testing.T, tools []policy.VMTool, files map[string][]string, ports provisionPorts) *rig {
+func provisionWith(t *testing.T, tools []policy.VMTool, files map[string][]string, ports provisionForwards) *rig {
 	t.Helper()
 	r := newRig(t)
 	e := goldenEnv(r)
@@ -947,7 +951,7 @@ func provisionWith(t *testing.T, tools []policy.VMTool, files map[string][]strin
 
 // The npm and pip installs and the agent CLIs' get a dev session's registry settings at the guest's end of the
 // tunnel's forward to the registry proxy. What reaches the guest, the manifest among it, is the same whichever host
-// port the registry proxy has, and names none.
+// socket the registry proxy has, and names none.
 func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 	graph := policy.VMTool{Name: "@colbymchenry/codegraph", Version: "1.6.5", Kind: policy.VMToolNPM, Bin: []string{"codegraph"}}
 	semgrep := policy.VMTool{Name: "semgrep", Version: "1.136.0", Kind: policy.VMToolPip, Bin: []string{"semgrep"}}
@@ -961,8 +965,8 @@ func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 		}
 		return out
 	}
-	a := provisionWith(t, tools, nil, provisionPorts{proxy: 3130, registry: 3133})
-	b := provisionWith(t, tools, nil, provisionPorts{proxy: 3140, registry: 3143})
+	a := provisionWith(t, tools, nil, testForwards)
+	b := provisionWith(t, tools, nil, provisionForwards{proxy: guestPort + ":/o/proxyvm/l-3149.sock", registry: guestGoProxy + ":/o/proxyvm/l-3150.sock"})
 	got := installs(a)
 	if len(got) != 3 {
 		t.Fatalf("installs %q; want tool-npm, tool-pip and agent-clis", got)
@@ -974,12 +978,12 @@ func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 				t.Errorf("%s\nlacks %s", c, s)
 			}
 		}
-		if strings.Contains(c, "3133") {
-			t.Errorf("%s names the registry proxy's host port", c)
+		if strings.Contains(c, "l-3150.sock") {
+			t.Errorf("%s names the registry proxy's host socket", c)
 		}
 	}
 	if !slices.Equal(got, installs(b)) {
-		t.Errorf("the installs depend on the host port:\n%q\n%q", got, installs(b))
+		t.Errorf("the installs depend on the host socket:\n%q\n%q", got, installs(b))
 	}
 	if m := a.stdins["manifest"]; m == "" || m != b.stdins["manifest"] || strings.Contains(m, "127.0.0.1") {
 		t.Errorf("manifest %q and %q; want one, the same for both, naming no proxy", m, b.stdins["manifest"])
@@ -996,9 +1000,9 @@ func TestProvisionWithoutPackagesOpensNoTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &env{}
-	ports, err := e.packagePorts(tools, 0)
-	if err != nil || ports != (provisionPorts{}) {
-		t.Fatalf("ports %+v, %v; want none", ports, err)
+	ports, err := e.packageForwards(context.Background(), tools, 0)
+	if err != nil || ports != (provisionForwards{}) {
+		t.Fatalf("forwards %+v, %v; want none", ports, err)
 	}
 	dir := t.TempDir()
 	files := map[string][]string{"just": {filepath.Join(dir, "just.tgz")}, "bash": {filepath.Join(dir, "tarball")},
@@ -2181,7 +2185,7 @@ func TestProvisionGuestHasAFloor(t *testing.T) {
 	defer s.release()
 	in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
 	clone := e.img.scratch("provision")
-	_, _ = e.bootAndProvision(context.Background(), s, clone, &in, provisionPorts{})
+	_, _ = e.bootAndProvision(context.Background(), s, clone, &in, provisionForwards{})
 	vm := r.starts[0]
 	if i := slices.Index(vm.args, "--min-free"); i < 0 || vm.args[i+1] != strconv.FormatInt(int64(sys.DefaultMinFree), 10) {
 		t.Errorf("emu-vm run %q; want --min-free %d", vm.args, sys.DefaultMinFree)

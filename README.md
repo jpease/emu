@@ -226,8 +226,8 @@ binary, and the work in workspaces is deleted for good.
    names in `~/.config/emu/policy.toml`. It holds `base.bundle`, the goldens and any trial. `emu vm golden rm` never
    deletes the newest golden, so remove the directory itself.
 
-3. Remove the LaunchAgent and the nine binaries (`emu`, `emu-vm`, `emu-confirm`, `emu-keyproxy`, `emu-mcpgw`,
-   `emu-taskctl` and the three `emu-precheck-*`):
+3. Remove the LaunchAgent and the seven binaries (`emu`, `emu-vm`, `emu-confirm`, `emu-taskctl` and the three
+   `emu-precheck-*`), and the `emu-keyproxy` and `emu-mcpgw` an older emu installed:
 
    ```sh
    just uninstall dry-run                    # lists them; just uninstall asks first, just uninstall yes does not

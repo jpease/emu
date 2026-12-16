@@ -10,20 +10,7 @@ package vm
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
-	"encoding/pem"
 	"fmt"
-	"math/big"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,10 +24,6 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
-	"github.com/jpease/emu/internal/mcpauth"
-	"github.com/jpease/emu/internal/mcpgw"
-	"github.com/jpease/emu/internal/mcprun"
-	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -308,6 +291,15 @@ func TestVMDiskFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	// The proxy VM's state is the state directory's too: the supervisor this process runs for the instance's own (the
+	// doctor in newVMIT started it) stops first, and the session starts one for this state; it stops again at the end,
+	// so the next test starts the instance's own once more. Both share the bundle in vm_dir.
+	stopSupervisor(t)
+	releaseUse()
+	t.Cleanup(func() {
+		stopSupervisor(t)
+		releaseUse()
+	})
 	x.c.StateDir = state
 	root, slug := x.appleRepo("floor")
 	free, err := sys.VolumeFree(vmDir)
@@ -542,213 +534,4 @@ func TestVMLeaseSpoofRecorded(t *testing.T) {
 	t.Logf("design 5.4 lease spoof on host macOS %s: bootpd %s a lease for slot 1's address %q under slot 0's MAC "+
 		"(slot 0 leases before %q, after %q)", host, verdict, theirs, before, after)
 	wg.Wait()
-}
-
-// mcpITTools is the fake MCP server's tools/list result: one read tool and one write tool.
-const mcpITTools = `[{"name":"get_item","description":"Read an item.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}}}},` +
-	`{"name":"create_item","description":"Create an item.","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}}}]`
-
-// mcpITScript runs in the guest: a read call through the gateway's tunnel (the guest's 127.0.0.1:3130) must return
-// the fake server's result, a write call the queued result, and a server the plan does not serve a 404. The guest's
-// HTTP proxy variables are bypassed: the tunnel is on its loopback.
-const mcpITScript = `
-call() {
-  curl -sS --noproxy '*' -m 20 -X POST "http://` + guestMCP + `/$1/mcp" -H 'Content-Type: application/json' \
-    -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-11-25' -d "$2"
-}
-out=$(call fake '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_item","arguments":{"id":"7"}}}')
-case $out in *fake-read-result*) ;; *) echo "READ: $out"; exit 11;; esac
-out=$(call fake '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_item","arguments":{"title":"t"}}}')
-case $out in *"NOT RUN"*) ;; *) echo "WRITE: $out"; exit 12;; esac
-code=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 20 -X POST "http://` + guestMCP + `/other/mcp" -d '{}')
-test "$code" = 404 || { echo "UNLISTED: $code"; exit 13; }
-`
-
-// mcpITRequest is what the fake server saw of one request: the method, the tool and the SHA-256 of the
-// Authorization header, so the token never sits in a record.
-type mcpITRequest struct{ method, tool, auth string }
-
-// mcpITServer is the fake MCP server the plan names as https://localhost/mcp: the gateway the test builds trusts only
-// its certificate and dials the server's real address (internal/mcpgw/transport_integration.go).
-type mcpITServer struct {
-	mu   sync.Mutex
-	reqs []mcpITRequest
-}
-
-func (s *mcpITServer) requests() []mcpITRequest {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.reqs)
-}
-
-func (s *mcpITServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var msg struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	sum := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-	s.mu.Lock()
-	s.reqs = append(s.reqs, mcpITRequest{msg.Method, msg.Params.Name, hex.EncodeToString(sum[:])})
-	s.mu.Unlock()
-	if len(msg.ID) == 0 {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	result := `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}`
-	switch msg.Method {
-	case "tools/list":
-		result = `{"tools":` + mcpITTools + `}`
-	case "tools/call":
-		result = `{"content":[{"type":"text","text":"fake-read-result"}]}`
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, msg.ID, result)
-}
-
-// startMCPITServer serves s on an ephemeral loopback port with a fresh self-signed certificate for localhost and
-// returns the certificate's PEM and the listener's host:port.
-func startMCPITServer(t *testing.T, s *mcpITServer) ([]byte, string) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12})
-	if err != nil {
-		t.Fatalf("the fake MCP server cannot listen: %v", err)
-	}
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), ln.Addr().String()
-}
-
-// useMCPITGateway builds the gateway with the integration tag, trusting certPEM only, dialing addr for every server
-// and carrying this test binary's assets digest (checkHelper compares it), into a scratch directory that becomes the
-// driver's ExeDir: it holds a link to bin/emu-vm and the test gateway, so bin/emu-mcpgw stays the production one.
-func (x *vmIT) useMCPITGateway(certPEM []byte, addr string) {
-	t := x.t
-	t.Helper()
-	digest, err := x.d.assets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	ldflags := "-s -w -X github.com/jpease/emu/internal/mcpgw.testCA=" + base64.StdEncoding.EncodeToString(certPEM) +
-		" -X github.com/jpease/emu/internal/mcpgw.testDial=" + addr + " -X main.assets=" + digest
-	build := exec.Command("go", "build", "-tags", "integration", "-ldflags", ldflags, "-o", filepath.Join(dir, "emu-mcpgw"), "./cmd/emu-mcpgw")
-	build.Dir = filepath.Join(x.c.ExeDir, "..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the test gateway: %v\n%s", err, out)
-	}
-	if err := os.Symlink(filepath.Join(x.c.ExeDir, "emu-vm"), filepath.Join(dir, "emu-vm")); err != nil {
-		t.Fatal(err)
-	}
-	x.c.ExeDir = dir
-}
-
-// mcpITPlan is the plan emu run makes for the fake server "fake" (get_item read, create_item write, both approved)
-// with a valid login holding token. Its state, the queue and audit log the gateway's events land in, is scratch.
-func mcpITPlan(t *testing.T, slug repo.Slug, token string) (*mcprun.Plan, string) {
-	t.Helper()
-	state := t.TempDir()
-	url := "https://localhost/mcp"
-	st := mcpauth.PlainStore{Path: filepath.Join(t.TempDir(), "tokens.env")}
-	if err := mcpauth.Save(st, "fake", mcpauth.Record{URL: url, AccessToken: token, Issued: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	v, err := mcpgw.Decode([]byte(`{"tools":` + mcpITTools + `}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, _ := v.(*mcpgw.Object).Get("tools")
-	tools, _ := list.([]any)
-	approved := map[string]mcpgw.Approval{}
-	for _, tl := range tools {
-		clean, err := mcpgw.CleanTool(tl.(*mcpgw.Object))
-		if err != nil {
-			t.Fatal(err)
-		}
-		name, _ := clean.Get("name")
-		approved[name.(string)] = mcpgw.Approval{Hash: mcpgw.DefinitionHash(clean), Props: mcpgw.SchemaProps(clean)}
-	}
-	if err := mcpstate.SaveApprovals(state, "fake", approved); err != nil {
-		t.Fatal(err)
-	}
-	rf := &mcpauth.Refresher{Store: st, StateDir: state, Now: time.Now}
-	s := mcprun.Server{Gateway: mcpgw.Server{Name: "fake", URL: url, Read: []string{"get_item"}, Write: []string{"create_item"}},
-		Auth: mcpauth.Server{Name: "fake", URL: url}}
-	p, err := mcprun.Prepare(context.Background(), state, slug, []mcprun.Server{s}, false, false, rf, func(msg string) { t.Log(msg) })
-	if err != nil || p == nil {
-		t.Fatalf("plan %v, err %v", p, err)
-	}
-	return p, state
-}
-
-// One gateway tool call end to end through a VM session (#231): the host gateway starts before the VM, the guest's
-// 127.0.0.1:3130 reaches it through the tunnel, a read call returns the fake server's result with the owner's token
-// added, a write call is queued in the repo's queue and never reaches the server, and a server the plan does not
-// serve gets 404. The token is in nothing the gateway left on the host (queue, audit log). The fake server listens on
-// an ephemeral port of the host, which the test gateway is linked to dial (mcpgw.testDial), and the gateway build
-// needs the Go toolchain.
-func TestVMMCPGatewaySession(t *testing.T) {
-	x := newVMIT(t)
-	fake := &mcpITServer{}
-	certPEM, addr := startMCPITServer(t, fake)
-	x.useMCPITGateway(certPEM, addr)
-	root, slug := x.appleRepo("mcp")
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
-	token := "mcptest" + hex.EncodeToString(b)
-	var state string
-	x.mcp, state = mcpITPlan(t, slug, token)
-	// --net llm: emu starts no MCP gateway for a dev session unless policy sets mcp_dev.
-	x.mustRun(root, shell(proxy.NetLLM, mcpITScript))
-
-	wantAuth := sha256.Sum256([]byte("Bearer " + token))
-	var reads int
-	for _, r := range fake.requests() {
-		switch r.tool {
-		case "create_item":
-			t.Error("the write call reached the fake server")
-		case "get_item":
-			reads++
-			if r.auth != hex.EncodeToString(wantAuth[:]) {
-				t.Error("the read call reached the fake server without the token")
-			}
-		}
-	}
-	if reads == 0 {
-		t.Error("no read call reached the fake server")
-	}
-	queued, err := mcpstate.ListQueued(mcpstate.QueueDir(state, slug))
-	if err != nil || len(queued) != 1 || queued[0].Tool != "create_item" || queued[0].Status != "queued" {
-		t.Errorf("queue = %+v, %v; want the one create_item call", queued, err)
-	}
-	for _, dir := range []string{mcpstate.QueueDir(state, slug), mcpstate.AuditDir(state, slug)} {
-		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				if b, _ := os.ReadFile(p); strings.Contains(string(b), token) {
-					t.Errorf("%s holds the token", p)
-				}
-			}
-			return nil
-		})
-	}
 }

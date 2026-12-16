@@ -1921,9 +1921,10 @@ prints one line per event, with agent-chosen names sanitized. `--json` prints th
 are none).
 
 `emu denied` and `emu allowed` add the session that had each client address at the time, taken from the `start` and
-`end` lines. A macOS VM's requests reach the proxy through its published ports, from the `emu-egress` network's gateway
-address. While a macOS session's `start` and `end` lines cover the time, those requests are that session's. Otherwise
-they are the guest's own background traffic (see [Customising the allowlist](#customising-the-allowlist)).
+`end` lines. A macOS VM's requests reach the proxy VM's Squid through its relay, from the gateway address of the proxy
+VM's egress network. While a macOS session's `start` and `end` lines cover the time, those requests are that
+session's. Otherwise they are the guest's own background traffic (see [Customising the
+allowlist](#customising-the-allowlist)).
 
 ### Quarantine
 
@@ -2297,10 +2298,11 @@ forwarder for the session. The forwarder holds the key, and the session gets the
 tool's base-URL setting.
 
 - **Docker route.** The forwarder is a container (`<session>-keys`) on the session's internal network.
-- **macOS VM route.** The forwarder is a host process (`emu-keyproxy`, built beside `emu` by `just build`). It listens
-  on a Unix socket under `$EMU_TMP` (directory mode 700, socket mode 600, no TCP port), which the session's ssh tunnel
-  forwards to the guest's `127.0.0.1:3129`. It sends upstream through the same Squid listener as the guest. It exits
-  when `emu run` ends (or dies), and removes its socket.
+- **VM routes (macOS and Linux).** The forwarder is a container of the key forwarder's image in the instance's proxy
+  VM (see [The proxy VM](#linux-vm-route)), started by the session over the proxy VM admin's ssh with the key on that
+  ssh's stdin. An owner-only Unix socket under `$EMU_TMP` (directory mode 700, socket mode 600, no TCP port) is
+  forwarded to it, and the session's ssh tunnel forwards the guest's `127.0.0.1:3129` to that socket. It sends
+  upstream through the proxy VM's `keys` listener. It ends when `emu run` ends (or dies).
 
 | Tool | Session environment | Forwarder upstream |
 |---|---|---|
@@ -2465,7 +2467,7 @@ token store (#110) uses the same encrypted-store code (`internal/secretstore`, o
 
 A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. `--net dev` sessions use
 the token without ever holding it. The session's key forwarder holds the value: the same `<session>-keys` container or
-host `emu-keyproxy` as for provider keys, started for a credential alone too. The session gets a base URL at the
+proxy VM container as for provider keys, started for a credential alone too. The session gets a base URL at the
 forwarder and a placeholder. `llm` sessions get no credential.
 
 ```toml
@@ -2775,7 +2777,8 @@ traffic), result and url. The time is `HH:MM:SS` for requests of today and `YYYY
 Squid's access.log is rotated (`squid -k rotate` once it is above 8 MiB) to a single `access.log.0`, so the log holds
 at most about 16 MiB. The check runs where a docker call is already paid: when `emu up` or a session start had to start
 or replace the proxy (never when it found it up), at `emu reload`, and after `emu denied` / `emu allowed` read the log.
-Both commands read `access.log.0` and then `access.log`, so recent entries survive a rotation.
+Both commands read `access.log.0` and then `access.log`, so recent entries survive a rotation. They read the proxy VM's
+log the same way, over its admin's ssh, and rotate it the same way after the read ([The proxy VM](#linux-vm-route)).
 
 `emu denied [--session NAME] [--repo PATH] [--all] [N]` shows the last N denied requests that pass its filters. The
 filters apply before the cut, so entries they drop never push the wanted ones out.
@@ -3084,11 +3087,8 @@ A container session, and every helper that runs the image, refuses with `emu bui
 label is missing or is not the binary's, as after a pin bump and `just install` without a rebuild. `emu build refresh`
 uses the same label to decide whether the base is current.
 
-On the macOS VM route a session refuses when:
-
-- the installed `vm-pf` differs from the copy this binary ships (`emu vm install`).
-- `emu-keyproxy --version` (the asset digest it was built with, set by `just build`) is not the binary's `emu version`
-  digest (`just install`).
+On the VM routes a session refuses when the installed `vm-pf` differs from the copy this binary ships (`emu vm
+install`). The key forwarder and the MCP gateway are the proxy VM's images, checked by their layers when it boots.
 
 ### Reclaiming disk space
 
@@ -3422,7 +3422,7 @@ The tool inside the session reads `.mcp.json`, so a server it declares runs in t
 - **Approval.** `emu mcp tools NAME` lists the server's tools with their class, the server's annotation claims and suggested TOML. `emu mcp tools NAME --approve [TOOL...]` (at a terminal) records the hash of each tool's cleaned definition in `$EMU_STATE/mcp/approved/NAME.json`. A session sees a tool only while its definition matches the approval.
 - **The session.** `emu run` starts a gateway for a session whose repo enables at least one server with a valid login. A server without a login is left out, with a note naming `emu mcp login`.
   - On the docker route the gateway is the container `<session>-mcp`: image `emu-mcpgw:<digest>`, 128 MiB, 1 CPU, 64 pids, the session's hardening, labelled for `emu watch` and `emu reap`. It sits on the session's network and on `<session>-mcpnet`, a /28 from the MCP pool whose only other member is the proxy. The session reaches it at `http://<session>-mcp:8080/NAME/mcp`, and the name is in its `NO_PROXY`.
-  - On the macOS VM route it is the host process `emu-mcpgw`, built by `just build`; its `--version` must match emu's assets. It listens on `mcpgw.sock` in a fresh mode 700 `$EMU_TMP/mcp-<pid>.*` directory, which the tunnel forwards to the guest's `127.0.0.1:3130` (`--publish 3130` is refused).
+  - On the VM routes it is a container of the MCP gateway's image in the instance's proxy VM, started over the proxy VM admin's ssh. An owner-only `mcpgw.sock` in a fresh mode 700 `$EMU_TMP/mcp-<pid>.*` directory is forwarded to it, and the tunnel forwards the guest's `127.0.0.1:3130` to that socket (`--publish 3130` is refused).
   - Configuration and access tokens reach the gateway on stdin only. It refreshes tokens at 80% of their lifetime or on a 401, leaves only through the proxy's `mcp` listener, and exits with `emu run`.
 - **The tool's configuration.** Server names get an `emu-` prefix.
   - claude gets `--mcp-config '{"mcpServers":{"emu-NAME":{"type":"http","url":".../NAME/mcp"}}}'` ahead of its own arguments (the repo's stdio servers still load).
@@ -4405,10 +4405,11 @@ once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
 
-**The proxy VM.** The Linux VM route's sessions do not use the Docker stack's proxy: each emu instance has a proxy VM
-of its own (DECISIONS D-460 to D-467, docs/design-vm-driver.md section 13), one Linux VM that holds only emu's proxy
-services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same rules), the Go module
-proxy, and each session's key forwarder and MCP gateway.
+**The proxy VM.** The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy: each emu instance has
+a proxy VM of its own (DECISIONS D-460 to D-467 and D-511, docs/design-vm-driver.md section 13), one Linux VM that
+holds only emu's proxy services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same
+rules), the Go module proxy, and each session's key forwarder and MCP gateway. A macOS VM session needs a Linux golden
+for it (`emu vm golden linux`).
 
 - **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
   the newest Linux golden, kept between boots: its disk holds the Go module cache. Its first boot loads the proxy's
@@ -4429,7 +4430,7 @@ proxy, and each session's key forwarder and MCP gateway.
   of a host name, at its public IPv4 addresses (no private, shared, loopback, link-local, documentation or
   benchmarking range). Only the Squid container reaches that forward. Its names are resolved by emu on the host, with
   the host's resolver, over the same ssh.
-- **When it runs.** The first Linux VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
+- **When it runs.** The first VM session (or verify run) starts it, through a detached supervisor (`emu vm proxy
   serve`, log `~/.local/state/emu/vm/proxy/serve.log`); a boot takes well under a minute, the first one a little more
   to load the images; the log is rotated to `serve.log.1` past 1 MiB. It is booted again when it stops, or its Squid
   stops answering the supervisor's probe every 10 s three times in a row, while sessions use it (a running session's
@@ -4438,17 +4439,21 @@ proxy, and each session's key forwarder and MCP gateway.
   and the sessions say why, and the next `emu run` tries again. It takes one of four
   proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, not counted
   for `machine_cap`. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
-  and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again.
+  and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
+  VM session does not count it.
 - **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
   stop` shuts it down (a running session boots it again). `emu down` and `emu reload` stop it; `emu reap` clears what a
-  killed supervisor left. `emu doctor` and `emu vm doctor` show it while `linux_route = "vm"`.
-- **Not yet.** `emu denied` and `emu allowed` read the Docker stack's log, not the proxy VM's.
+  killed supervisor left. `emu doctor` and `emu vm doctor` show it while `linux_route = "vm"` or vm_dir holds a macOS
+  golden.
+- **Its log.** `emu denied` and `emu allowed` read the proxy VM's Squid log beside the Docker stack's, each when it can
+  be read, and merge the entries in time order. A log that cannot be read (the proxy VM stopped, Docker not running) is
+  left out with a note on stderr.
 
 **`emu vm doctor`** checks this route too, when `linux_route = "vm"` or vm_dir holds a Linux golden: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
 made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
 emu's image sources, its `.images` holds a session image built from this emu's sources, and the admin's and agent's
-keys exist. It prints `Linux VM route: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before
+keys exist. It prints `Linux golden: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before
 emu recorded its image sources or loaded the session image fails the check; make a new one.
 
 **Root checks before turning it on.** These need root and are yours to run once, with a Linux clone running: start

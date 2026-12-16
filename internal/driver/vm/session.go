@@ -81,15 +81,11 @@ type sessionPlan struct {
 	keys      tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
 	creds     []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
 	net       proxy.NetProfile
-	class     proxy.Class     // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
-	ports     proxy.HostPorts // the proxy's published ports, the tunnel's slot listener among them (proxyPort)
-	hosts     []proxy.Host    // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
-	keysPort  int             // the keys listener's host port, the key forwarder's egress; 0 without a forwarder
-	goproxy   int             // the Go module proxy's host port, which the tunnel forwards guestGoProxy to; 0 on llm
+	class     proxy.Class  // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
+	hosts     []proxy.Host // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
 	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
-	mcpPort      int          // the mcp listener's host port, the gateway's egress; 0 without a gateway
 	// mcpFile is the tool's MCP configuration file, installed at mcpFilePath: gemini's settings (the layout's
 	// geminiMCP) or omp's .mcp.json (its ompMCP); nil for every other session.
 	mcpFile     []byte
@@ -146,24 +142,10 @@ func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, e
 	return p, checkSessionIDGolden(p.golden)
 }
 
-// planEgress sets the plan's egress class from its tool and held keys, the published ports among which its slot's VM
-// listener is the one its tunnel reaches, with a held key or credential the keys listener its forwarder leaves through
-// (#186), and on dev the Go module proxy's port (#237).
-func (d *Driver) planEgress(p *sessionPlan, n proxy.NetProfile, t tool.Tool) error {
+// planEgress sets the plan's egress class from its tool and held keys: which of its slot's VM listeners its tunnel
+// reaches (#186). A held key's forwarder leaves through the proxy VM's keys listener.
+func (d *Driver) planEgress(p *sessionPlan, t tool.Tool) {
 	p.class = proxy.ClassFor(t, p.keys.Providers())
-	var err error
-	if p.ports, err = proxy.HostPortsFromEnv(d.getenv); err != nil {
-		return err
-	}
-	if n == proxy.NetDev {
-		if p.goproxy, err = goproxyPort(d.getenv); err != nil {
-			return err
-		}
-	}
-	if len(p.keys) > 0 || len(p.creds) > 0 {
-		p.keysPort, err = keysPort(d.getenv)
-	}
-	return err
 }
 
 // sessionPlan resolves an emu run session. Seed recorded the repo; the size comes from the flags or policy.
@@ -193,9 +175,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if prov, err = d.holdKeys(ctx, &p, s, prov); err != nil {
 		return sessionPlan{}, err
 	}
-	if err := d.planEgress(&p, o.Net, o.Tool); err != nil {
-		return sessionPlan{}, err
-	}
+	d.planEgress(&p, o.Tool)
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
 		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
@@ -210,9 +190,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
 	p.hosts = o.RepoHosts()
-	if err := d.planMCP(&p, s.MCP); err != nil {
-		return sessionPlan{}, err
-	}
+	d.planMCP(&p, s.MCP)
 	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
 		return sessionPlan{}, err
@@ -821,17 +799,12 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	}
 }
 
-// proxyPort is the host port of the listener the session's tunnel reaches: its slot's VM listener for its profile
-// and class.
-func (s *session) proxyPort() int {
-	return s.p.ports.Of(proxy.VMListener(s.slot.proxySlot(), s.p.net, s.p.class))
-}
-
-// openTunnel forwards the guest's 127.0.0.1:3128 to the proxy's VM listener for the session's slot, profile and class
-// on the host, and nothing else out (design 5.2, #186, D-188): the guest cannot change the slot, profile or class,
-// and egress ends with this ssh. With a held key it also forwards the guest's guestKeys to the key forwarder's socket,
-// and on dev the guest's guestGoProxy to the Go module proxy, with Docker also its guestImageMirror to the proxy's
-// image route (D-471). The same ssh forwards the session's published ports in, from its host address only (#108), so
+// openTunnel forwards the guest's 127.0.0.1:3128 to the proxy VM's listener for the session's slot, profile and class,
+// through the relay's socket for it on the host, and nothing else out (design 5.2, #186, D-188, D-463, D-511): the
+// guest cannot change the slot, profile or class, and egress ends with this ssh. With a held key it also forwards the
+// guest's guestKeys to the key forwarder's socket, and on dev the guest's guestGoProxy to the Go module proxy, with
+// Docker also its guestImageMirror to the proxy's image route (D-471). The same ssh forwards the session's published
+// ports in, from its host address only (#108), so
 // they close with it at the session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
 // (with verify_docker its guestImageMirror too) and, when the run has verify_allow hosts (D-191), its guestPort to the
 // slot's verify listener; without them its guestPort leads nowhere.
@@ -848,46 +821,22 @@ func (s *session) openTunnel(ctx context.Context) error {
 	return nil
 }
 
-// tunnelMode is what openTunnel's ssh forwards. On the Linux VM route each forward to the proxy ends on the proxy VM
-// relay's socket for the listener's port (D-463), not on a port the Docker stack publishes.
+// tunnelMode is what openTunnel's ssh forwards: each forward to the proxy ends on the proxy VM relay's socket for the
+// listener's port (D-463, D-511), on either VM route. A Docker engine whose registry mirror is the image route (the
+// Linux VM route's) also gets the guest's guestImageMirror forwarded to the relay's socket for that route's port, so
+// its pulls leave through the proxy VM like everything else (D-471).
 func (s *session) tunnelMode() sshMode {
-	if s.d.plat.linux {
-		return s.linuxTunnelMode()
-	}
-	if s.p.registryOnly && len(s.p.hosts) > 0 {
-		return sshMode{forward: tunnelForward(s.p.ports.Of(proxy.VMVerifyListener(s.slot.proxySlot()))), goproxy: goproxyForward(s.p.goproxy)}
-	}
-	if s.p.registryOnly {
-		return sshMode{forward: goproxyForward(s.p.goproxy)}
-	}
-	m := sshMode{forward: tunnelForward(s.proxyPort()), publish: publishForwards(s.p.publish)}
-	if s.keys != nil {
-		m.keys = keyForward(s.keys.sock)
-	}
-	if s.mcp != nil {
-		m.mcp = mcpForward(s.mcp.sock)
-	}
-	if s.p.goproxy != 0 {
-		m.goproxy = goproxyForward(s.p.goproxy)
-	}
-	return m
-}
-
-// linuxTunnelMode is tunnelMode's forwards to the proxy VM relay's sockets. A Docker engine whose registry mirror is
-// the image route also gets the guest's guestImageMirror forwarded to the relay's socket for that route's port, so its
-// pulls leave through the proxy VM like everything else (D-471).
-func (s *session) linuxTunnelMode() sshMode {
 	pv := s.d.proxyVM()
 	to := func(guest string, port int) string { return guest + ":" + pv.sock(port) }
-	m := s.linuxForwards(to)
+	m := s.proxyForwards(to)
 	if s.p.mirror {
 		m.mirror = to(guestImageMirror, goproxy.ImagePort)
 	}
 	return m
 }
 
-// linuxForwards is linuxTunnelMode without the image route; to names the relay's socket for a listener's port.
-func (s *session) linuxForwards(to func(guest string, port int) string) sshMode {
+// proxyForwards is tunnelMode without the image route; to names the relay's socket for a listener's port.
+func (s *session) proxyForwards(to func(guest string, port int) string) sshMode {
 	slot := s.slot.proxySlot()
 	if s.p.registryOnly {
 		m := sshMode{forward: to(guestGoProxy, goproxy.Port)}

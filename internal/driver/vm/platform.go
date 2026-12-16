@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,13 +41,6 @@ var (
 func NewLinux(c *config.Config) *Driver {
 	d := New(c)
 	d.plat = &linux
-	// The Linux VM route's proxy is its instance's proxy VM (D-460): a session or verify run makes it ready, and a
-	// change to a Linux slot's repo hosts goes to its Squid.
-	d.ensureProxy = func(ctx context.Context, _ *config.Config) error {
-		_, err := d.proxyVM().ensure(ctx)
-		return err
-	}
-	d.reconfigure = func(ctx context.Context, files map[string]string) error { return d.proxyVM().reconfigure(ctx, files) }
 	return d
 }
 

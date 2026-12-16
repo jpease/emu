@@ -34,7 +34,7 @@ type slotPool struct {
 var (
 	macSlots   = slotPool{sub: "slots", count: proxy.MacVMSlots, macPrefix: "02:65:6d:75:00", what: "macOS VM"}
 	linuxSlots = slotPool{sub: "linux-slots", count: proxy.LinuxVMSlots, proxyFirst: proxy.MacVMSlots, macPrefix: "02:65:6d:75:02", what: "Linux VM"}
-	// proxySlots are the proxy VMs' (proxyvm.go, D-464): one per emu instance whose Linux VM sessions run, up to four
+	// proxySlots are the proxy VMs' (proxyvm.go, D-464): one per emu instance whose VM sessions run, up to four
 	// instances at once. Like every guest they get no egress from the host's pf (D-466); they have no proxy listeners.
 	proxySlots = slotPool{sub: "proxy-slots", count: proxyVMSlots, proxyFirst: -1, macPrefix: "02:65:6d:75:03", what: "proxy VM"}
 )

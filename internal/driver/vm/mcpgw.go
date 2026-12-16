@@ -3,26 +3,24 @@ package vm
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/mcprun"
-	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
-// A VM session whose repo's policy enables MCP servers runs the MCP gateway (cmd/emu-mcpgw) as a host process, as it
-// runs the key forwarder (keyproxy.go, docs/design-mcp-gateway.md 5.2): it holds the MCP access tokens, listens on an
-// owner-only Unix socket under EMU_TMP, and the session's tunnel forwards the guest's guestMCP to that socket (-R). The
-// gateway leaves through the proxy's mcp listener on the host, which no session's tunnel reaches.
+// A VM session whose repo's policy enables MCP servers runs the MCP gateway (cmd/emu-mcpgw) in the proxy VM, as it
+// runs the key forwarder (keyproxy.go, proxyvm_sidecar.go, docs/design-mcp-gateway.md 5.2, D-463, D-511): it holds the
+// MCP access tokens, an owner-only Unix socket under EMU_TMP is forwarded to it, and the session's tunnel forwards the
+// guest's guestMCP to that socket (-R). The gateway leaves through the proxy VM's mcp listener, which no session's
+// tunnel reaches.
 
 // guestMCP is the guest's end of the forward to the gateway; the tool's MCP configuration points at it.
 const guestMCP = "127.0.0.1:3130"
@@ -60,36 +58,18 @@ func (l layout) mcpFileCommand(path string) string {
 	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", l.mcpFileScript(), "emu", path)
 }
 
-func (d *Driver) gatewayExe() string { return filepath.Join(d.c.ExeDir, "emu-mcpgw") }
-
 // mcpForward is the tunnel's -R to the gateway: the guest's guestMCP to the socket sock on the host.
 func mcpForward(sock string) string { return guestMCP + ":" + sock }
 
 // mcpArgs is the gateway's command line, which never holds a token.
 func mcpArgs(sock string) []string { return []string{"--socket", sock} }
 
-// mcpEnv is the gateway's whole environment: its egress, the proxy's mcp listener on the host at port.
-func mcpEnv(port int) []string { return []string{"HTTPS_PROXY=http://127.0.0.1:" + strconv.Itoa(port)} }
-
-// mcpPort is the host port of the proxy's mcp listener, the gateway's egress.
-func mcpPort(getenv func(string) string) (int, error) {
-	h, err := proxy.HostPortsFromEnv(getenv)
-	if err != nil {
-		return 0, err
-	}
-	return h.Of(proxy.ListenerMCP), nil
-}
-
-// planMCP adds the session's gateway to p: the gateway's egress port, the tool's arguments ahead of its own, for
-// gemini the settings file, whose variable replaces the held key's (the file carries its auth selection too), and for
-// omp the .mcp.json of the plugin directory its --plugin-dir names.
-func (d *Driver) planMCP(p *sessionPlan, m *mcprun.Plan) error {
+// planMCP adds the session's gateway to p: the tool's arguments ahead of its own, for gemini the settings file, whose
+// variable replaces the held key's (the file carries its auth selection too), and for omp the .mcp.json of the plugin
+// directory its --plugin-dir names.
+func (d *Driver) planMCP(p *sessionPlan, m *mcprun.Plan) {
 	if m == nil {
-		return nil
-	}
-	var err error
-	if p.mcpPort, err = mcpPort(d.getenv); err != nil {
-		return err
+		return
 	}
 	m.Config.Session, m.Config.Route = filepath.Base(d.clones(p.vmDir).path(p.slug, d.pid)), "vm"
 	p.mcp = m
@@ -108,7 +88,6 @@ func (d *Driver) planMCP(p *sessionPlan, m *mcprun.Plan) error {
 	if len(p.command) > 0 && p.tool != tool.ToolShell {
 		p.command = slices.Concat(p.command[:1], args, p.command[1:])
 	}
-	return nil
 }
 
 // mcpProc is a running gateway: the directory of its socket, the write end of its stdin, which emu holds open for the
@@ -119,61 +98,20 @@ type mcpProc struct {
 	p     proc
 	stdin *os.File
 	live  *mcprun.Live
-	boot  string // the proxy VM boot it runs in (proxyState.bootKey), on the Linux VM route
+	boot  string // the proxy VM boot it runs in (proxyState.bootKey)
 }
 
-// startMCP starts the gateway in its own process group, feeds it its configuration and tokens, and waits until its
-// socket exists. The socket's directory is a fresh 0700 one under EMU_TMP named for this process, so a sweep removes
-// it if emu is killed; the gateway exits at its stdin's end of input.
+// startMCP starts the session's gateway in the proxy VM (runMCPVM), its socket forwarded to one in a fresh 0700
+// directory under EMU_TMP named for this process (newMCPProc).
 func (s *session) startMCP(ctx context.Context) error {
 	if s.p.mcp == nil {
 		return nil
-	}
-	if s.d.plat.linux {
-		return s.startMCPVM(ctx)
-	}
-	if err := s.d.checkHelper(ctx, s.d.gatewayExe(), "MCP gateway"); err != nil {
-		return err
 	}
 	mp, err := s.newMCPProc()
 	if err != nil {
 		return err
 	}
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		_ = inR.Close()
-		_ = inW.Close()
-		return err
-	}
-	stderr := &tailWriter{w: io.Discard}
-	p, err := s.d.fx.start.start(procSpec{ctx: ctx, name: s.d.gatewayExe(), args: mcpArgs(mp.sock), env: mcpEnv(s.p.mcpPort),
-		io: cmdIO{stdin: inR, stdout: outW, stderr: stderr}, setpgid: true})
-	_, _ = inR.Close(), outW.Close()
-	if err != nil {
-		_, _ = inW.Close(), outR.Close()
-		return fmt.Errorf("starting the MCP gateway %s (just build makes it beside emu): %w", s.d.gatewayExe(), err)
-	}
-	mp.p, mp.stdin = p, inW
-	warn := func(msg string) { fmt.Fprintf(os.Stderr, "emu: MCP gateway: %s\n", msg) }
-	if mp.live, err = s.p.mcp.Serve(inW, outR, warn); err != nil {
-		go func() { _, _ = io.Copy(io.Discard, outR) }()
-		// A gateway that already exited refused its stdin: its own reason says more than the broken pipe.
-		if !exited(p) {
-			select {
-			case <-p.done():
-			case <-s.d.fx.clk.after(5 * time.Second):
-			}
-		}
-		if exited(p) {
-			return gatewayExited(p, stderr)
-		}
-		return err
-	}
-	return s.awaitSocket(ctx, mp, stderr)
+	return s.runMCPVM(ctx, mp)
 }
 
 // newMCPProc is the session's gateway before it starts: a fresh 0700 directory under EMU_TMP ("mcp" is one of
@@ -196,32 +134,6 @@ func (s *session) newMCPProc() (*mcpProc, error) {
 func gatewayExited(p proc, stderr *tailWriter) error {
 	return sys.Errorf("the MCP gateway exited (status %d) before it listened: %s", p.status(),
 		sys.Sanitize(strings.TrimSpace(stderr.String())))
-}
-
-// awaitSocket polls for the gateway's socket until it exists, the gateway exits, or keyStartTimeout passes.
-func (s *session) awaitSocket(ctx context.Context, mp *mcpProc, stderr *tailWriter) (err error) {
-	_, poll := sys.StartPoll(ctx, "mcp.await-socket")
-	defer func() { poll.End(err) }()
-	deadline := s.d.fx.clk.now().Add(keyStartTimeout)
-	for {
-		poll.Probe()
-		_, serr := os.Stat(mp.sock)
-		poll.Probed(serr == nil)
-		if serr == nil {
-			return nil
-		}
-		if exited(mp.p) {
-			return gatewayExited(mp.p, stderr)
-		}
-		if !s.d.fx.clk.now().Before(deadline) {
-			return sys.Errorf("the MCP gateway did not listen within %s", keyStartTimeout)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-s.d.fx.clk.after(100 * time.Millisecond):
-		}
-	}
 }
 
 // stopMCP ends the gateway: closing its stdin makes it exit; SIGKILL follows when it lingers. It then reports the

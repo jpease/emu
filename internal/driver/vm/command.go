@@ -210,14 +210,14 @@ func (DoctorCommand) Exec(c *config.Config) error {
 		msgs = append(msgs, fmt.Sprintf("the golden image is not ready:\n  %s", strings.Join(golden, "\n  ")))
 	}
 	if applies, linux := linuxDoctor(c); applies && len(linux) > 0 {
-		msgs = append(msgs, fmt.Sprintf("the Linux VM route is not ready:\n  %s", strings.Join(linux, "\n  ")))
+		msgs = append(msgs, fmt.Sprintf("the Linux golden (the Linux VM route's sessions and both VM routes' proxy VM clone it) is not ready:\n  %s", strings.Join(linux, "\n  ")))
 	} else if applies {
-		fmt.Println("Linux VM route: OK")
+		fmt.Println("Linux golden: OK")
 	}
 	if applies, detail, problem := ProxyVMDoctor(c); applies && problem != "" {
-		msgs = append(msgs, "the Linux VM route's proxy VM: "+problem+"; the next Linux VM session boots it again, or run: emu vm proxy status")
+		msgs = append(msgs, "the VM routes' proxy VM: "+problem+"; the next VM session boots it again, or run: emu vm proxy status")
 	} else if applies {
-		fmt.Println("Linux VM route's proxy VM: " + detail)
+		fmt.Println("VM routes' proxy VM: " + detail)
 	}
 	if len(msgs) > 0 {
 		return sys.Errorf("%s", strings.Join(msgs, "\n"))

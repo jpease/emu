@@ -4,7 +4,7 @@
 // own container beside a docker session, or on an owner-only Unix socket as a host process for a macOS VM session.
 // It writes events (audit entries, queued calls, token requests) as JSON lines on stdout and writes no file.
 //
-// usage: emu-mcpgw [--port N | --socket PATH] | --version
+// usage: emu-mcpgw [--port N | --socket PATH]
 //
 // HTTPS_PROXY must name the egress proxy. The process exits when stdin reaches end of input, so a gateway whose stdin
 // is held by emu ends with the emu process that started it.
@@ -31,14 +31,7 @@ import (
 // Port is the gateway's TCP port in its container.
 const Port = 8080
 
-// assets is the digest of the emu assets this gateway was built with (set with -ldflags -X).
-var assets = "unknown"
-
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println(assets)
-		return
-	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "emu-mcpgw:", err)
 		os.Exit(1)

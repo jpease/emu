@@ -10,6 +10,7 @@ package vm
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 var itSupervisor struct {
 	sync.Mutex
 	idle time.Duration // 0: proxyVMIdle
+	dir  string        // the proxy VM state directory it serves
 	stop context.CancelFunc
 	done chan struct{}
 	err  error
@@ -36,13 +38,18 @@ var itSupervisor struct {
 func init() { spawnProxyVM = itSpawn }
 
 // itSpawn runs the supervisor in this process with p's driver's effects (its vm-pf answers and neighbour check), unless
-// one runs already.
+// one runs already. One that runs for another state directory is an error, not a supervisor for p: a test that moves
+// the state directory stops it first (stopSupervisor).
 func itSpawn(p proxyVM) error {
 	itSupervisor.Lock()
 	defer itSupervisor.Unlock()
 	if itSupervisor.done != nil && !isClosed(itSupervisor.done) {
+		if itSupervisor.dir != p.dir() {
+			return fmt.Errorf("the test process's proxy VM supervisor serves %s, not %s", itSupervisor.dir, p.dir())
+		}
 		return nil
 	}
+	itSupervisor.dir = p.dir()
 	d := NewLinux(p.d.c)
 	d.fx, d.pfHelper = p.d.fx, p.d.pfHelper
 	ctx, cancel := context.WithCancel(context.Background())

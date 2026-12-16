@@ -182,7 +182,7 @@ func TestProvisionBootDoesNotWaitForTheFilter(t *testing.T) {
 	defer s.release()
 	r.pfStates = []string{filterPending}
 	in := inputs{admin: "admin", xcode: "/Applications/Xcode.app", xcodeBuild: "17A1", macOS: guestOS{"27.2.1", "26B131"}}
-	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionPorts{})
+	_, _ = e.bootAndProvision(context.Background(), s, e.img.scratch("provision"), &in, provisionForwards{})
 	if r.pfProbes != 0 {
 		t.Errorf("provisioning asked %d times for the filter's state", r.pfProbes)
 	}

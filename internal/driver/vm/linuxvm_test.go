@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -113,6 +114,35 @@ func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
 	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, &memCap{limit: 4, mine: 6})
 	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, more than linux_vm_mem's 4 GiB") {
 		t.Fatalf("err %v (ctx %v); want the size refused at once, naming linux_vm_mem", err, ctx.Err())
+	}
+}
+
+// The proxy VM, and so a Linux golden, is needed once either VM route is in use (D-511): with linux_route = "vm", or
+// with a macOS golden in vm_dir, whose sessions leave through it too; with neither, the doctors leave it out.
+func TestUsesProxyVM(t *testing.T) {
+	vmDir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		p    *policy.Policy
+		want bool
+	}{
+		{"no VM route", &policy.Policy{}, false},
+		{"vm_dir without a golden", &policy.Policy{VMDir: vmDir}, false},
+		{"the Linux VM route", &policy.Policy{LinuxVMRoute: true}, true},
+	} {
+		if got := usesProxyVM(tc.p); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(vmDir, testGolden), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !usesProxyVM(&policy.Policy{VMDir: vmDir}) {
+		t.Error("a macOS golden in vm_dir does not need the proxy VM")
+	}
+	want, wantImage := "0123456789abcdef", "fedcba9876543210"
+	if applies, p := linuxRouteProblems(linuxKeys{dir: t.TempDir()}, vmDir, true, want, wantImage); !applies || !strings.Contains(strings.Join(p, "\n"), "no Linux golden") {
+		t.Errorf("a macOS golden without a Linux one: applies %v, problems %q; want the missing Linux golden named", applies, p)
 	}
 }
 

@@ -430,11 +430,11 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{name: "install", summary: "install the pf helper vm-pf and its sudoers rule", usage: vmInstallUsage, parse: bare(vm.InstallCommand{})},
 		{name: "uninstall", summary: "remove vm-pf and its sudoers rule", usage: vmUninstallUsage, parse: bare(vm.UninstallCommand{})},
 		{name: "doctor", summary: "verify vm-pf, its sudoers rule, the pf state, emu-vm and the golden image", usage: vmDoctorUsage, parse: bare(vm.DoctorCommand{})},
-		{name: "proxy", summary: "the Linux VM route's proxy VM: Squid, the Go module proxy and the key forwarders", usage: vmProxyUsage, sub: []commandSpec{
+		{name: "proxy", summary: "the VM routes' proxy VM: Squid, the Go module proxy and the key forwarders", usage: vmProxyUsage, sub: []commandSpec{
 			{name: "status", summary: "show whether this instance's proxy VM runs, where, and what it holds", usage: vmProxyStatusUsage, parse: bare(vm.ProxyStatusCommand{})},
-			{name: "stop", summary: "shut this instance's proxy VM down; the next Linux VM session starts it again", usage: vmProxyStopUsage, parse: bare(vm.ProxyStopCommand{})},
+			{name: "stop", summary: "shut this instance's proxy VM down; the next VM session starts it again", usage: vmProxyStopUsage, parse: bare(vm.ProxyStopCommand{})},
 		}, hidden: []commandSpec{
-			{name: "serve", summary: "the proxy VM's supervisor, which a Linux VM session starts detached", usage: vmProxyServeUsage, parse: parseProxyServe},
+			{name: "serve", summary: "the proxy VM's supervisor, which a VM session starts detached", usage: vmProxyServeUsage, parse: parseProxyServe},
 		}},
 		{name: "golden", summary: "the golden image sessions clone", usage: vmGoldenUsage, sub: []commandSpec{
 			{

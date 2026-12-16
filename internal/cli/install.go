@@ -27,9 +27,14 @@ and loads the LaunchAgent again with the DOCKER_HOST, DOCKER_CONTEXT and EMU_* s
 // installFiles are the binaries emu install copies, in the order just uninstall lists them. emu finds the others
 // beside itself, and a host tool's MCP configuration names ~/.local/bin/emu-taskctl.
 var installFiles = []string{
-	"emu", "emu-vm", "emu-confirm", "emu-keyproxy", "emu-mcpgw", "emu-taskctl",
+	"emu", "emu-vm", "emu-confirm", "emu-taskctl",
 	"emu-precheck-linux-arm64", "emu-precheck-linux-amd64", "emu-precheck-darwin-arm64",
 }
+
+// retiredFiles are binaries an earlier emu installed that this one no longer ships: the macOS VM route's host key
+// forwarder and MCP gateway, which run in the proxy VM now (D-511). emu install names any it finds and leaves them;
+// just uninstall removes them with the rest.
+var retiredFiles = []string{"emu-keyproxy", "emu-mcpgw"}
 
 type installCommand struct{ dryRun bool }
 
@@ -107,6 +112,11 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 		}
 		_, _ = fmt.Fprintf(w, "Copied %d files into %s.\n", len(installFiles), dstDir)
 	}
+	for _, f := range retiredFiles {
+		if p := filepath.Join(dstDir, f); fileExists(p) {
+			_, _ = fmt.Fprintf(w, "note: %s is left from an earlier emu and no longer used (the key forwarder and MCP gateway run in the proxy VM); remove it: rm %s\n", p, p)
+		}
+	}
 	// Unload the old definition first: bootstrap refuses a label that is already loaded.
 	if err := a.Uninstall(schedule.ReapLabel); err != nil {
 		return err
@@ -120,6 +130,12 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 	}
 	_, _ = fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the container image).")
 	return nil
+}
+
+// fileExists reports whether p names a file, a link to one included.
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // missingInstallFiles are the installFiles that dir does not hold.

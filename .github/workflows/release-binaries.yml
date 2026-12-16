@@ -85,7 +85,7 @@ jobs:
         run: |
           just vm-check
           bin/emu version
-          for f in bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl bin/emu-precheck-darwin-arm64; do
+          for f in bin/emu bin/emu-vm bin/emu-confirm bin/emu-taskctl bin/emu-precheck-darwin-arm64; do
             codesign --verify --strict "$f"
           done
           if [ -n "${EMU_SIGN_IDENTITY:-}" ]; then
@@ -95,7 +95,7 @@ jobs:
         if: env.NOTARY_KEY_BASE64 != '' && env.EMU_SIGN_IDENTITY != ''
         run: |
           mkdir -p "$RUNNER_TEMP/notarize/$NAME"
-          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl bin/emu-precheck-darwin-arm64 "$RUNNER_TEMP/notarize/$NAME/"
+          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-taskctl bin/emu-precheck-darwin-arm64 "$RUNNER_TEMP/notarize/$NAME/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize/$NAME" "$RUNNER_TEMP/notarize.zip"
           echo "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m
@@ -103,7 +103,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p "dist/$NAME"
-          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-keyproxy bin/emu-mcpgw bin/emu-taskctl \
+          cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-taskctl \
             bin/emu-precheck-linux-arm64 bin/emu-precheck-linux-amd64 bin/emu-precheck-darwin-arm64 LICENSE README.md "dist/$NAME/"
           cat > "dist/$NAME/INSTALL.txt" <<'EOF'
           Unpack this directory anywhere, then run from inside it:
@@ -113,7 +113,7 @@ jobs:
               emu build refresh
 
           emu install copies emu and the binaries beside it into ~/.local/bin (they must stay together: emu finds emu-vm,
-          emu-confirm, emu-keyproxy, emu-mcpgw and the emu-precheck-* helpers beside itself) and loads the reaper
+          emu-confirm, emu-taskctl and the emu-precheck-* helpers beside itself) and loads the reaper
           LaunchAgent (com.emu.reap), which ends sessions at their deadline. Put ~/.local/bin on your PATH. Run
           ./emu install --dry-run first to see what it would do. If macOS blocks a binary that a browser downloaded, run
           xattr -dr com.apple.quarantine on this directory. The macOS VM route also needs `sudo emu vm install` once.

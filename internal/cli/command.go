@@ -427,10 +427,10 @@ func (downCommand) Exec(c *config.Config) error {
 		return err
 	}
 	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "down", "stops")
-	// The proxy VM stays down too: a running Linux VM session's watch does not start it again (DECISIONS D-467).
+	// The proxy VM stays down too: a running VM session's watch does not start it again (DECISIONS D-467).
 	ran, verr := vmdriver.StopProxyVM(c, true)
 	if ran {
-		fmt.Println("proxy VM stopped; running Linux VM sessions have no proxy until the next emu run starts it")
+		fmt.Println("proxy VM stopped; running VM sessions have no proxy until the next emu run starts it")
 	}
 	return errors.Join(verr, proxy.DockerCompose(c, "down"))
 }
@@ -487,8 +487,7 @@ func (o proxyLogCommand) Exec(c *config.Config) error {
 		}
 		fmt.Fprintf(os.Stderr, "warning: cannot read the session record: %v\n", err)
 	}
-	q := proxy.LogQuery{Kind: o.kind, Count: o.lines, JSON: o.json, HideBackground: o.hideBackground,
-		Who: workspace.Resolver(evs, proxy.EgressGateway())}
+	q := proxy.LogQuery{Kind: o.kind, Count: o.lines, JSON: o.json, HideBackground: o.hideBackground}
 	if filtered {
 		var slug repo.Slug
 		if o.repo != "" {
@@ -502,7 +501,16 @@ func (o proxyLogCommand) Exec(c *config.Config) error {
 		}
 		q.Sessions = workspace.FilterSessions(evs, o.session, slug, o.repo != "")
 	}
-	return proxy.ProxyLog(q)
+	// The container route's requests are in the Docker stack's log; both VM routes' in the proxy VM's, whose tunnels
+	// reach Squid from its egress network's gateway (D-511).
+	var srcs []proxy.LogSource
+	if docker.NeedDocker(context.Background()) == nil {
+		srcs = append(srcs, proxy.DockerLog(o.kind, workspace.Resolver(evs, proxy.EgressGateway())))
+	}
+	if s, ok := vmdriver.ProxyVMLog(c, o.kind, workspace.Resolver(evs, proxy.VMEgressGateway.String())); ok {
+		srcs = append(srcs, s)
+	}
+	return proxy.ProxyLog(q, srcs)
 }
 
 type logCommand struct {

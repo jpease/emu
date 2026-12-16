@@ -1,14 +1,11 @@
 package vm
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,13 +17,13 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// A VM session whose env file holds a forwarded tool's key runs the key forwarder (cmd/emu-keyproxy) as a host
-// process: it holds the key, listens on an owner-only Unix socket under EMU_TMP, and the session's tunnel forwards
-// the guest's guestKeys to that socket (-R). No host TCP port carries the key (design §8 item 9): another local user
-// can neither enter the socket's directory nor open the socket. The forwarder leaves through the proxy's keys
-// listener on the host, the one listener that serves its provider's API host for a held-key session: the guest's
-// own listener (the tunnel's) refuses that host (#186). The forwarder itself sends only to its provider's fixed host
-// and only on its allowlisted paths.
+// A VM session whose env file holds a forwarded tool's key runs the key forwarder (cmd/emu-keyproxy) in the proxy VM
+// (proxyvm_sidecar.go, D-463, D-511): it holds the key, an owner-only Unix socket under EMU_TMP is forwarded to it, and
+// the session's tunnel forwards the guest's guestKeys to that socket (-R). No host TCP port carries the key (design §8
+// item 9): another local user can neither enter the socket's directory nor open the socket. The forwarder leaves
+// through the proxy VM's keys listener, the one listener that serves its provider's API host for a held-key session:
+// the guest's own listener (the tunnel's) refuses that host (#186). The forwarder itself sends only to its provider's
+// fixed host and only on its allowlisted paths.
 
 // guestKeys is the guest's end of the forward to the key forwarder; the tool's base URL points at it.
 const guestKeys = "127.0.0.1:3129"
@@ -42,31 +39,6 @@ const maxSocketPath = 103
 
 // keyStartTimeout bounds the wait for the forwarder to listen.
 const keyStartTimeout = 30 * time.Second
-
-func (d *Driver) keyproxyExe() string { return filepath.Join(d.c.ExeDir, "emu-keyproxy") }
-
-// checkKeyproxy refuses a forwarder built from other assets than this binary's: `emu-keyproxy --version` prints the
-// asset digest it was built with (just build passes it), and one left beside emu by an older install would hold the
-// provider key with older code.
-func (d *Driver) checkKeyproxy(ctx context.Context) error {
-	return d.checkHelper(ctx, d.keyproxyExe(), "key forwarder")
-}
-
-// checkHelper refuses the host helper exe (what in messages) when its --version is not this binary's asset digest.
-func (d *Driver) checkHelper(ctx context.Context, exe, what string) error {
-	want, err := d.assets()
-	if err != nil {
-		return err
-	}
-	var out bytes.Buffer
-	if err := d.fx.r.run(ctx, exe, []string{"--version"}, cmdIO{stdout: &out, stderr: io.Discard}); err != nil {
-		return sys.Errorf("the %s %s does not report its version (%v); it is older than this emu binary; run: just install", what, exe, err)
-	}
-	if have := strings.TrimSpace(out.String()); have != want {
-		return sys.Errorf("the %s %s was built from other assets (%q) than this emu binary's (%q); run: just install", what, exe, have, want)
-	}
-	return nil
-}
 
 // keySocket is the forwarder's socket in dir, a fresh owner-only directory. A path macOS cannot bind, or one with a
 // colon (ssh's -R would split it there), is refused; EMU_TMP must then move somewhere shorter.
@@ -103,9 +75,6 @@ func keyArgs(ks tool.HeldKeys, creds []driver.Credential, sock string) []string 
 	return append(a, "--socket", sock, "--exit-on-stdin-eof")
 }
 
-// keyEnv is the forwarder's whole environment: its egress, the proxy's keys listener on the host at port.
-func keyEnv(port int) []string { return []string{"HTTPS_PROXY=http://127.0.0.1:" + strconv.Itoa(port)} }
-
 // withKeyEnv is env, without the provider keys (HoldKeys removed them), with what the guest gets in their place and
 // for the credentials: the forwarder's URLs and the placeholders. Any of their names env already sets (policy env) is
 // dropped, so the guest's env file defines each once.
@@ -125,25 +94,16 @@ type keyProc struct {
 	sock  string
 	p     proc
 	stdin *os.File
-	boot  string // the proxy VM boot it runs in (proxyState.bootKey), on the Linux VM route
+	boot  string // the proxy VM boot it runs in (proxyState.bootKey)
 }
 
-// startKeys starts the forwarder for the plan's held keys and credentials, in its own process group (^C at the
-// terminal is the tool's), writes their values to its stdin and waits until it listens. The socket's directory is a
-// fresh 0700 one under EMU_TMP named for this process, so a sweep removes it if emu is killed; the forwarder itself
-// exits at its stdin's end of input and removes its socket.
+// startKeys starts the forwarder for the plan's held keys and credentials in the proxy VM (runKeysVM), its socket
+// forwarded to one in a fresh 0700 directory under EMU_TMP named for this process ("keys" is one of config's temp
+// kinds), so a sweep removes it if emu is killed.
 func (s *session) startKeys(ctx context.Context) error {
-	ks, creds := s.p.keys, s.p.creds
-	if len(ks) == 0 && len(creds) == 0 {
+	if len(s.p.keys) == 0 && len(s.p.creds) == 0 {
 		return nil
 	}
-	if s.d.plat.linux {
-		return s.startKeysVM(ctx)
-	}
-	if err := s.d.checkKeyproxy(ctx); err != nil {
-		return err
-	}
-	// "keys" is one of config's temp kinds, which SweepTemp removes once this process is gone.
 	dir, err := s.d.c.MkTemp(config.TempKeys, 0o700)
 	if err != nil {
 		return err
@@ -153,36 +113,7 @@ func (s *session) startKeys(ctx context.Context) error {
 	if kp.sock, err = keySocket(dir); err != nil {
 		return err
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	started, stderr := make(chan struct{}), &tailWriter{w: io.Discard}
-	p, err := s.d.fx.start.start(procSpec{ctx: ctx, name: s.d.keyproxyExe(), args: keyArgs(ks, creds, kp.sock), env: keyEnv(s.p.keysPort),
-		io: cmdIO{stdin: r, stdout: &startLine{ch: started}, stderr: stderr}, setpgid: true})
-	_ = r.Close()
-	if err != nil {
-		_ = w.Close()
-		return fmt.Errorf("starting the key forwarder %s (just build makes it beside emu): %w", s.d.keyproxyExe(), err)
-	}
-	kp.p, kp.stdin = p, w
-	// A failed write means the forwarder has already gone; the wait below reports why.
-	_, werr := io.WriteString(w, ks.Stdin()+driver.CredentialStdin(creds))
-	select {
-	case <-started:
-	case <-p.done():
-	case <-s.d.fx.clk.after(keyStartTimeout):
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	switch {
-	case isClosed(started): // also when it listened as the wait ran out
-		return werr
-	case exited(p):
-		return sys.Errorf("the key forwarder exited (status %d) before it listened: %s", p.status(),
-			sys.Sanitize(strings.TrimSpace(stderr.String())))
-	}
-	return sys.Errorf("the key forwarder did not listen within %s", keyStartTimeout)
+	return s.runKeysVM(ctx, kp)
 }
 
 func isClosed(ch <-chan struct{}) bool {

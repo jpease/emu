@@ -22,8 +22,6 @@ just vm-check      # print bin/emu-vm's signature; fails without com.apple.secur
 It makes:
 
 - `bin/emu`;
-- `bin/emu-keyproxy`, the macOS VM route's host key forwarder;
-- `bin/emu-mcpgw`, the MCP gateway;
 - `bin/emu-taskctl`, the MCP front a host agent's tool starts;
 - `bin/emu-vm`, the Swift VM tool in `vm/`;
 - `bin/emu-confirm`, the `emu land` window;

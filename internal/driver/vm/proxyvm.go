@@ -25,11 +25,11 @@ import (
 )
 
 // The proxy VM (DECISIONS D-460 to D-467, docs/design-vm-driver.md section 13): one long-lived Linux VM per emu
-// instance that holds only emu's proxy services for the Linux VM route's sessions: Squid and the Go module proxy (the
+// instance that holds only emu's proxy services for both VM routes' sessions (D-511): Squid and the Go module proxy (the
 // proxy's compose project, run in the guest's Docker from images loaded into it), and each session's key forwarder and
 // MCP gateway (sidecar containers, proxyvm_sidecar.go). A session VM reaches it only through the host: its tunnel's
 // -R forwards end on owner-only Unix sockets on the host, which the proxy VM's relay (one ssh with -L forwards) carries
-// on to the guest's loopback ports. The container route and the macOS VM route keep the Docker stack (#112 moves them).
+// on to the guest's loopback ports. The container route keeps the Docker stack.
 //
 // No session owns it. A detached process of its own, `emu vm proxy serve` (the supervisor), boots it, sets it up,
 // keeps the relay and the host's DNS answers for it, restarts it when it stops while sessions use it, and stops it once
@@ -55,10 +55,19 @@ const (
 	proxyVMRetries = 3
 )
 
-// proxyVM is the Linux VM driver's view of its instance's proxy VM.
+// proxyVM is the instance's proxy VM as the Linux VM driver sees it: a Linux VM cloned from the Linux golden.
 type proxyVM struct{ d *Driver }
 
-func (d *Driver) proxyVM() proxyVM { return proxyVM{d: d} }
+// proxyVM is the instance's proxy VM, which both VM routes' sessions use (D-511): seen through d with the Linux
+// platform, whose golden, keys and checks it boots with, whichever route d runs.
+func (d *Driver) proxyVM() proxyVM {
+	if d.plat.linux {
+		return proxyVM{d: d}
+	}
+	l := *d
+	l.plat = &linux
+	return proxyVM{d: &l}
+}
 
 // dir is the instance's proxy VM state directory: the supervisor's run lock, the sessions' use lock, the state the
 // supervisor publishes and its log.
@@ -250,7 +259,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 			return st, nil
 		case !up && (spawned == 0 || clk.now().Sub(spawnedAt) > 10*time.Second):
 			if spawned >= 2 {
-				return st, sys.Errorf("the proxy VM did not start: %s (its log: %s)", orUnknown(st.Error), p.logFile())
+				return st, sys.Errorf("the proxy VM did not start: %s", p.whyNotStarted(st))
 			}
 			if err := p.spawn(); err != nil {
 				return st, err
@@ -258,11 +267,11 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 			spawned, spawnedAt = spawned+1, clk.now()
 		}
 		if !said {
-			sys.Info("starting the proxy VM (Squid, the Go module proxy, the key forwarders) for the Linux VM route")
+			sys.Info("starting the proxy VM (Squid, the Go module proxy, the key forwarders) for the VM routes")
 			said = true
 		}
 		if clk.now().After(deadline) {
-			return st, sys.Errorf("the proxy VM was not ready within %s: %s (its log: %s)", proxyVMReadyWait, orUnknown(st.Error), p.logFile())
+			return st, sys.Errorf("the proxy VM was not ready within %s: %s", proxyVMReadyWait, p.whyNotStarted(st))
 		}
 		select {
 		case <-ctx.Done():
@@ -270,6 +279,20 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 		case <-clk.after(proxyVMPoll):
 		}
 	}
+}
+
+// whyNotStarted says why the proxy VM st describes is not ready: the supervisor's recorded failure, with its log; or,
+// when no supervisor ever wrote the state (it never ran, or died before its first line), that, and whether it left a
+// log.
+func (p proxyVM) whyNotStarted(st proxyState) string {
+	switch {
+	case st.Error != "" || st.PID != 0:
+		return orUnknown(st.Error) + " (its log: " + p.logFile() + ")"
+	case exists(p.logFile()):
+		return "its supervisor (emu vm proxy serve) never wrote its state to " + p.stateFile() + "; its log: " + p.logFile()
+	}
+	return "its supervisor (emu vm proxy serve) never started: it wrote no state to " + p.stateFile() + " and no log to " +
+		p.logFile()
 }
 
 func orUnknown(s string) string {
@@ -501,7 +524,7 @@ const (
 // returns with the use lock held exclusively. A relay whose ssh exits is started again.
 func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (string, *os.File) {
 	clk := p.d.fx.clk
-	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(proxy.VMRelayPorts()[0])) }}
+	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(healthProbePort())) }}
 	var idleSince time.Time
 	for {
 		select {
@@ -574,6 +597,12 @@ func (h *proxyHealth) dead(now time.Time) bool {
 	return h.misses >= proxyHealthMisses
 }
 
+// healthProbeHost is what squidAnswers CONNECTs to.
+const healthProbeHost = "emu-health.invalid:443"
+
+// healthProbePort is the listener the supervisor's probe reaches Squid on: the relay's first.
+func healthProbePort() int { return proxy.VMRelayPorts()[0] }
+
 // squidAnswers reports whether Squid gives a status line, within 5 s, to a CONNECT through the relay's socket sock: the
 // host on no list gets 403 without a lookup (the .invalid name never resolves), so the probe needs no DNS and reaches
 // nothing outside.
@@ -584,7 +613,7 @@ func squidAnswers(sock string) bool {
 	}
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := io.WriteString(c, "CONNECT emu-health.invalid:443 HTTP/1.1\r\nHost: emu-health.invalid:443\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(c, "CONNECT "+healthProbeHost+" HTTP/1.1\r\nHost: "+healthProbeHost+"\r\n\r\n"); err != nil {
 		return false
 	}
 	line, err := bufio.NewReader(c).ReadString('\n')

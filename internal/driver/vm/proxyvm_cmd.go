@@ -1,15 +1,20 @@
 package vm
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -38,7 +43,7 @@ func (p proxyVM) statusLines() []string {
 	case up:
 		out = append(out, fmt.Sprintf("proxy VM: starting (supervisor pid %d, boot %d)", st.PID, st.Boot))
 	default:
-		out = append(out, "proxy VM: not running (the first Linux VM session starts it)")
+		out = append(out, "proxy VM: not running (the first VM session starts it)")
 	}
 	switch {
 	case st.Ready:
@@ -92,7 +97,7 @@ func (ProxyStopCommand) Exec(c *config.Config) error {
 	return err
 }
 
-// ProxyServeCommand is the hidden `emu vm proxy serve [--idle DURATION]`, which a Linux VM session starts detached.
+// ProxyServeCommand is the hidden `emu vm proxy serve [--idle DURATION]`, which a VM session starts detached.
 type ProxyServeCommand struct{ Idle time.Duration }
 
 func (o ProxyServeCommand) Exec(c *config.Config) error { return ServeProxyVM(c, o.Idle) }
@@ -118,15 +123,80 @@ func (d *Driver) reapProxyVM() error {
 	return nil
 }
 
-// ProxyVMDoctor is emu doctor's and emu vm doctor's look at the instance's proxy VM: whether it applies (linux_route =
-// "vm"), its state in one line, and a problem when its last boot failed and no supervisor is trying again, with the
-// failure; a proxy VM that is not running is no problem, as the next Linux VM session starts it.
+// proxyLogLimit bounds what one read of the proxy VM's access log returns: two logs of proxy.AccessLogCapKiB, and what
+// a long-lived proxy writes between rotations.
+const proxyLogLimit = 64 << 20
+
+// ProxyVMLog is the proxy VM's Squid access log of kind, for emu denied and emu allowed, its sessions named by who;
+// ok is false when no proxy VM is ready to be asked. It is read, and rotated after the read as the Docker stack's is,
+// over the admin's ssh in the proxy container (D-511). The lines are the guest's, so an emu with no proxy VM running
+// has none to show.
+func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSource, bool) {
+	pv := NewLinux(c).proxyVM()
+	st, up, err := pv.status()
+	if err != nil || !up || !st.Ready {
+		return proxy.LogSource{}, false
+	}
+	g, admin, err := pv.guest(st)
+	if err != nil {
+		return proxy.LogSource{}, false
+	}
+	docker := func(args []string) string {
+		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"}, args...)...)
+	}
+	read := emptyOnNoMatch(docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)))
+	return proxy.LogSource{Name: "the proxy VM", Who: who,
+		Read: func() ([]byte, error) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			out, errOut := &sys.CapBuffer{Left: proxyLogLimit, OnOver: cancel}, &sys.CapBuffer{Left: 4 << 10, OnOver: func() {}}
+			err := g.ssh(ctx, admin, read, cmdIO{stdout: out, stderr: errOut})
+			switch {
+			case out.Over:
+				return nil, errGuestOutputCap
+			case err != nil:
+				// Not the ssh's exit status, which logOutput would take for grep's when it is 1: the read failed.
+				return nil, errors.New(cmp.Or(sys.Sanitize(strings.TrimSpace(string(errOut.Bytes()))), err.Error()))
+			}
+			return withoutProbes(string(out.Bytes())), nil
+		},
+		Rotate: func() {
+			_ = g.ssh(context.Background(), admin, docker(proxy.RotateLogArgs(proxyContainer, proxy.AccessLogDir, proxy.AccessLogCapKiB)),
+				cmdIO{stdout: io.Discard, stderr: io.Discard})
+		}}, true
+}
+
+// emptyOnNoMatch is the remote command that runs cmd, a docker exec of grep, and succeeds with no output when grep
+// matched nothing: exit 1 and nothing on stderr. docker exits 1 too when the container is missing or the daemon fails,
+// with the reason on stderr, which is passed on with the status.
+func emptyOnNoMatch(cmd string) string {
+	return `{ e=$(` + cmd + ` 2>&1 >&3 3>&-); s=$?; } 3>&1; if [ "$s" -eq 1 ] && [ -z "$e" ]; then exit 0; fi; ` +
+		`[ -z "$e" ] || printf '%s\n' "$e" >&2; exit "$s"`
+}
+
+// withoutProbes is the access log lines of log but the supervisor's health probes (squidAnswers), one every 10 s
+// while the proxy VM runs, which Squid denies and logs: a CONNECT to healthProbeHost on the listener the probe uses,
+// the method, URL and listener port being the 6th, 7th and 11th fields (proxy.ParseLog).
+func withoutProbes(log string) []byte {
+	port := strconv.Itoa(healthProbePort())
+	var b []byte
+	for l := range strings.Lines(log) {
+		if f := strings.Fields(l); len(f) < 11 || f[5] != "CONNECT" || f[6] != healthProbeHost || f[10] != port {
+			b = append(b, l...)
+		}
+	}
+	return b
+}
+
+// ProxyVMDoctor is emu doctor's and emu vm doctor's look at the instance's proxy VM: whether it applies (usesProxyVM),
+// its state in one line, and a problem when its last boot failed and no supervisor is trying again, with the
+// failure; a proxy VM that is not running is no problem, as the next VM session starts it.
 func ProxyVMDoctor(c *config.Config) (applies bool, detail, problem string) {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {
 		return true, "", err.Error()
 	}
-	if !p.LinuxVMRoute {
+	if !usesProxyVM(p) {
 		return false, "", ""
 	}
 	pv := NewLinux(c).proxyVM()

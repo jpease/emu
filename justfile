@@ -18,21 +18,18 @@ default:
 # Check the tools, then build every binary (see bins).
 build: preflight bins
 
-# Build bin/emu, bin/emu-keyproxy and bin/emu-mcpgw (the key forwarder and the MCP gateway a macOS VM session runs on
-# the host), bin/emu-taskctl (the MCP front a host agent's tool starts for emu host serve), bin/emu-vm, bin/emu-confirm
-# (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts into a session
-# (#281): one static binary per session platform (linux containers on either architecture, the macOS VM guest), each
-# bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the pre-checks
-# are built: signing it later would change that hash.
+# Build bin/emu, bin/emu-taskctl (the MCP front a host agent's tool starts for emu host serve), bin/emu-vm,
+# bin/emu-confirm (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts
+# into a session (#281): one static binary per session platform (linux containers on either architecture, the macOS VM
+# guest), each bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the
+# pre-checks are built: signing it later would change that hash.
 # Build all the binaries without the tool check (the release workflow runs this).
 bins: emu-vm emu-confirm
     go build -o bin/emu ./cmd/emu
     [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
-    go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-keyproxy ./cmd/emu-keyproxy
-    go build -ldflags "-X main.assets=$(bin/emu version | awk '{print $NF}')" -o bin/emu-mcpgw ./cmd/emu-mcpgw
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
     for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$(shasum -a 256 bin/emu | cut -d' ' -f1)" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done
-    [ "{{sign_id}}" = "-" ] || for f in emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-darwin-arm64; do codesign -f -s "{{sign_id}}" {{sign_opts}} "bin/$f"; done
+    [ "{{sign_id}}" = "-" ] || for f in emu-taskctl emu-precheck-darwin-arm64; do codesign -f -s "{{sign_id}}" {{sign_opts}} "bin/$f"; done
 
 # Check go, just, Swift/Xcode, docker and ~/.local/bin on PATH, and say what is missing, before anything compiles.
 # `build` (so `install`) runs it first.
@@ -105,9 +102,10 @@ vm-test-if-swift:
 install: build
     "{{justfile_directory()}}/bin/emu" install
 
-# Boots out the com.emu.reap LaunchAgent and deletes it and the nine binaries in ~/.local/bin, after listing them and
-# asking (dry-run: only list; yes: no question). It leaves emu's Docker objects, state, cache, config, Keychain item and
-# the VM route's pf helper (`sudo emu vm uninstall`); README, "Uninstalling", has the order and the commands.
+# Boots out the com.emu.reap LaunchAgent and deletes it and the binaries in ~/.local/bin (with emu-keyproxy and
+# emu-mcpgw, which an emu before D-511 installed), after listing them and asking (dry-run: only list; yes: no
+# question). It leaves emu's Docker objects, state, cache, config, Keychain item and the VM route's pf helper (`sudo emu
+# vm uninstall`); README, "Uninstalling", has the order and the commands.
 # Undo `install`: remove the reaper LaunchAgent and the binaries (`just uninstall dry-run` only lists them).
 uninstall mode="":
     #!/usr/bin/env bash
@@ -117,7 +115,7 @@ uninstall mode="":
     plist="$HOME/Library/LaunchAgents/$label.plist"
     bin="$HOME/.local/bin"
     found=()
-    for f in emu emu-vm emu-confirm emu-keyproxy emu-mcpgw emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64 emu-precheck-darwin-arm64; do
+    for f in emu emu-vm emu-confirm emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64 emu-precheck-darwin-arm64 emu-keyproxy emu-mcpgw; do
       if [ -e "$bin/$f" ] || [ -L "$bin/$f" ]; then found+=("$bin/$f"); fi
     done
     echo "This removes:"

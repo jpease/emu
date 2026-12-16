@@ -362,14 +362,14 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 		return err
 	}
 	defer s.release()
-	ports, err := e.packagePorts(in.tools, s.n)
+	fw, err := e.packageForwards(ctx, in.tools, s.n)
 	if err != nil {
 		return err
 	}
 	clone := e.img.scratch("provision")
 	var trees map[string]string
 	if err := sys.InSpan(ctx, "golden.boot-provision", func(ctx context.Context) (err error) {
-		trees, err = e.bootAndProvision(ctx, s, clone, &in, ports)
+		trees, err = e.bootAndProvision(ctx, s, clone, &in, fw)
 		return err
 	}); err != nil {
 		return err
@@ -494,7 +494,7 @@ func (e *env) provisionPreflight(ctx context.Context) (string, error) {
 // profile's proxy, through a tunnel to them, their only way out, with a dev session's registry settings
 // (provisionRegistry). The clone is deleted unless all of that succeeded. A base whose macOS is not recorded gets it
 // from the guest here, into in. trees are the resolved dependency trees of the vm_tools packages, by name.
-func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *inputs, ports provisionPorts) (trees map[string]string, err error) {
+func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *inputs, fw provisionForwards) (trees map[string]string, err error) {
 	sys.Status("provision: cloning %s", e.img.base())
 	if err := sys.InSpan(ctx, "golden.clone", func(ctx context.Context) error {
 		return e.cloneFrom(ctx, e.img.base(), clone, s)
@@ -542,8 +542,8 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 	}
 	defer func() { _ = plog.Close() }()
 	pr := provisioner{g: g, admin: admin, agent: login{user: agentUser, key: e.keys.agent()}, in: *in, trees: map[string]string{}, log: plog}
-	if ports != (provisionPorts{}) {
-		open, stop := tunnelStep(ctx, e.fx, g, admin, ports)
+	if fw != (provisionForwards{}) {
+		open, stop := tunnelStep(ctx, e.fx, g, admin, fw)
 		defer stop()
 		pr.tunnel, pr.registry = open, provisionRegistry()
 	}
@@ -558,10 +558,10 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 // tunnelStep is the provisioning step that opens the tunnel to the proxy and the registry proxy (provisioner.tunnel),
 // and what stops the tunnel it opened. The tunnel lives for the rest of the run, so it takes the run's ctx, not the
 // step's.
-func tunnelStep(ctx context.Context, fx effects, g guest, l login, ports provisionPorts) (open func(context.Context) error, stop func()) {
+func tunnelStep(ctx context.Context, fx effects, g guest, l login, fw provisionForwards) (open func(context.Context) error, stop func()) {
 	stopTunnel := func() {}
 	open = func(context.Context) error {
-		s, err := provisionTunnel(ctx, fx, g, l, ports)
+		s, err := provisionTunnel(ctx, fx, g, l, fw)
 		if err == nil {
 			stopTunnel = s
 		}

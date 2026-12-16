@@ -88,6 +88,26 @@ func TestInstallCopiesTheBinariesAndLoadsTheReaperAfterUnloadingTheOldOne(t *tes
 	}
 }
 
+// A key forwarder or MCP gateway binary an earlier emu installed is named for removal and left in place: emu install
+// deletes nothing it did not copy (D-511).
+func TestInstallNamesRetiredBinaries(t *testing.T) {
+	src, dst := binDir(t), t.TempDir()
+	old := filepath.Join(dst, "emu-keyproxy")
+	if err := os.WriteFile(old, []byte("old forwarder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runInstall(&out, &recordingAgents{}, src, dst, "/logs", dst, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "rm "+old) || strings.Contains(out.String(), "emu-mcpgw") {
+		t.Errorf("output does not name %s alone for removal:\n%s", old, out.String())
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("emu install removed %s: %v", old, err)
+	}
+}
+
 func TestInstallFromTheInstalledDirectoryCopiesNothingButReloadsTheReaper(t *testing.T) {
 	dir := binDir(t)
 	a := &recordingAgents{}
@@ -116,7 +136,7 @@ func TestInstallDryRunChangesNothingAndShowsTheAgent(t *testing.T) {
 	if len(a.calls) != 0 {
 		t.Errorf("a dry run called the scheduler: %v", a.calls)
 	}
-	for _, want := range []string{"Would copy 9 files", "<string>reap</string>", "<key>RunAtLoad</key>\n\t<true/>", "<key>EMU_STATE</key>", "/LaunchAgents/com.emu.reap.plist"} {
+	for _, want := range []string{"Would copy 7 files", "<string>reap</string>", "<key>RunAtLoad</key>\n\t<true/>", "<key>EMU_STATE</key>", "/LaunchAgents/com.emu.reap.plist"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry-run output lacks %q:\n%s", want, out.String())
 		}
@@ -174,7 +194,8 @@ func TestParseInstall(t *testing.T) {
 	}
 }
 
-// just uninstall removes the files emu install copies; the two lists must not drift apart.
+// just uninstall removes the files emu install copies and the retired ones an earlier emu did; the lists must not drift
+// apart.
 func TestInstallFilesAreTheFilesJustUninstallRemoves(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "justfile"))
 	if err != nil {
@@ -185,8 +206,8 @@ func TestInstallFilesAreTheFilesJustUninstallRemoves(t *testing.T) {
 		t.Fatal("no `for f in emu ...` loop in the justfile")
 	}
 	for _, loop := range m {
-		if got := strings.Fields(loop[1]); !slices.Equal(got, installFiles) {
-			t.Errorf("justfile loop lists %v, installFiles is %v", got, installFiles)
+		if got, want := strings.Fields(loop[1]), slices.Concat(installFiles, retiredFiles); !slices.Equal(got, want) {
+			t.Errorf("justfile loop lists %v, want installFiles then retiredFiles %v", got, want)
 		}
 	}
 }

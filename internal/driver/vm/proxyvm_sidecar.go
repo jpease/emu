@@ -13,17 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
-// A Linux VM session's key forwarder and MCP gateway run in the proxy VM (D-463), each a container of its service image
-// (proxyvm_images.go) started by the session over the proxy VM admin's ssh, as root, on the guest's network: its
+// A VM session's key forwarder and MCP gateway run in the proxy VM (D-463, D-511), each a container of its service
+// image (proxyvm_images.go) started by the session over the proxy VM admin's ssh, as root, on the guest's network: its
 // values (the provider keys, the credentials, the MCP tokens and configuration) go on that ssh's stdin, which the
-// container reads and the session holds open, as it does for the host process on the macOS VM route (keyproxy.go,
-// mcpgw.go); they are never in an argument, a file or the environment. The container listens on a Unix socket in a
+// container reads and the session holds open (keyproxy.go, mcpgw.go); they are never in an argument, a file or the
+// environment. The container listens on a Unix socket in a
 // fresh directory of the guest's /run that only the admin may enter, and the same ssh forwards an owner-only socket
 // on the host to it (-L), which the session's tunnel forwards the guest's port to, as before. The container leaves
 // through Squid's keys or mcp listener on the guest's loopback. Closing the stdin ends it; the ssh's end (the
@@ -67,7 +66,7 @@ func sidecarDir(kind string) (string, error) {
 // sidecarStart is one start of a sidecar in the proxy VM: the ssh that runs it and forwards hostSock to its socket.
 type sidecarStart struct {
 	kind     string // "keys", "mcp": its directory's prefix
-	image    string // the role whose guest tag it runs
+	image    string // the image it runs, a tag in the proxy VM's Docker
 	egress   int    // Squid's listener in the guest
 	sockName string // its socket's name in its directory
 	hostSock string
@@ -88,24 +87,9 @@ func (p proxyVM) startSidecar(ctx context.Context, st proxyState, sc sidecarStar
 		return nil, err
 	}
 	name := "emu-" + filepath.Base(dir)
-	remote := sidecarCommand(name, dir, proxyGuestTag(sc.image), sc.egress, sc.args(dir+"/"+sc.sockName))
+	remote := sidecarCommand(name, dir, sc.image, sc.egress, sc.args(dir+"/"+sc.sockName))
 	return p.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: g.args(admin, sshMode{local: []string{sc.hostSock + ":" + dir + "/" + sc.sockName}}, remote),
 		io: cmdIO{stdin: sc.stdin, stdout: sc.stdout, stderr: sc.stderr}, setpgid: true})
-}
-
-// startKeysVM starts the session's key forwarder in the proxy VM, its socket forwarded to a fresh owner-only directory
-// under EMU_TMP, as startKeys does on the host.
-func (s *session) startKeysVM(ctx context.Context) error {
-	dir, err := s.d.c.MkTemp(config.TempKeys, 0o700)
-	if err != nil {
-		return err
-	}
-	kp := &keyProc{dir: dir}
-	s.keys = kp
-	if kp.sock, err = keySocket(dir); err != nil {
-		return err
-	}
-	return s.runKeysVM(ctx, kp)
 }
 
 // runKeysVM starts the forwarder for kp's socket in the running proxy VM, writes the values to its stdin and waits
@@ -121,7 +105,7 @@ func (s *session) runKeysVM(ctx context.Context, kp *keyProc) error {
 		return err
 	}
 	started, stderr := make(chan struct{}), &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "keys", image: roleKeyProxy, egress: proxy.SquidPortKeys,
+	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "keys", image: proxyGuestTag(roleKeyProxy), egress: proxy.SquidPortKeys,
 		sockName: keySocketName, hostSock: kp.sock, args: func(sock string) []string { return keyArgs(ks, creds, sock) },
 		stdin: r, stdout: &startLine{ch: started}, stderr: stderr})
 	_ = r.Close()
@@ -148,15 +132,6 @@ func (s *session) runKeysVM(ctx context.Context, kp *keyProc) error {
 	return sys.Errorf("the key forwarder in the proxy VM did not listen within %s", keyStartTimeout)
 }
 
-// startMCPVM starts the session's MCP gateway in the proxy VM, as startMCP does on the host.
-func (s *session) startMCPVM(ctx context.Context) error {
-	mp, err := s.newMCPProc()
-	if err != nil {
-		return err
-	}
-	return s.runMCPVM(ctx, mp)
-}
-
 // runMCPVM starts the gateway for mp's socket in the running proxy VM, serves it its configuration and tokens over the
 // ssh's stdin and stdout, and waits until it answers on the socket.
 func (s *session) runMCPVM(ctx context.Context, mp *mcpProc) error {
@@ -174,7 +149,7 @@ func (s *session) runMCPVM(ctx context.Context, mp *mcpProc) error {
 		return err
 	}
 	stderr := &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "mcp", image: roleMCPGW, egress: proxy.SquidPortMCP,
+	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "mcp", image: gatewayImage(), egress: proxy.SquidPortMCP,
 		sockName: mcpSocketName, hostSock: mp.sock, args: mcpArgs, stdin: inR, stdout: outW, stderr: stderr})
 	_, _ = inR.Close(), outW.Close()
 	if err != nil {
@@ -236,14 +211,14 @@ func answers(sock string) bool {
 	return n == 1
 }
 
-// watchProxyVM keeps a Linux VM session's proxy VM side up while the session runs (D-464): every proxyVMPoll it starts
+// watchProxyVM keeps a VM session's proxy VM side up while the session runs (D-464, D-511): every proxyVMPoll it starts
 // the supervisor again when none runs (the supervisor boots the proxy VM again when it stops by itself), unless emu
 // down stopped it or one gave up less than proxyRespawnAfter ago, which it says once; and once the proxy VM is ready in
 // a later boot it starts the session's key forwarder and MCP gateway again, which went with the earlier boot. The
 // session's tunnel never notices: its forwards end on the relay's sockets, which the next boot makes again under the
 // same names.
 func (s *session) watchProxyVM() {
-	if !s.d.plat.linux || s.stopProxy != nil {
+	if s.stopProxy != nil {
 		return
 	}
 	s.stopProxy, s.proxyDone = make(chan struct{}), make(chan struct{})
