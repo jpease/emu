@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -406,11 +407,22 @@ func (o buildCommand) extensions(c *config.Config) ([]string, error) {
 	return o.names, nil
 }
 
+// macOSHost is whether this host runs macOS: its sessions leave through the proxy VM and it has no Docker stack; a
+// Linux host's leave through the Docker stack (D-512).
+var macOSHost = runtime.GOOS == "darwin"
+
 func (upCommand) Exec(c *config.Config) error {
+	if macOSHost {
+		if err := vmdriver.StartProxyVM(context.Background(), c); err != nil {
+			return err
+		}
+		fmt.Println("proxy VM up")
+		return nil
+	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
-	if err := dockerdriver.EnsureProxy(context.Background(), c, dockerdriver.CountLive(vmdriver.New(c).LiveSessions)); err != nil {
+	if err := dockerdriver.EnsureProxy(context.Background(), c, dockerdriver.CountLive); err != nil {
 		return err
 	}
 	for _, h := range dockerdriver.HelperImages {
@@ -423,57 +435,66 @@ func (upCommand) Exec(c *config.Config) error {
 }
 
 func (downCommand) Exec(c *config.Config) error {
+	if macOSHost {
+		warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "down", "stops")
+		// A running VM session's watch does not start it again (DECISIONS D-467).
+		ran, err := vmdriver.StopProxyVM(c, true)
+		if ran {
+			fmt.Println("proxy VM stopped; running VM sessions have no proxy until the next emu run or emu up starts it")
+		}
+		return err
+	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
-	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "down", "stops")
-	// The proxy VM stays down too: a running VM session's watch does not start it again (DECISIONS D-467).
-	ran, verr := vmdriver.StopProxyVM(c, true)
-	if ran {
-		fmt.Println("proxy VM stopped; running VM sessions have no proxy until the next emu run starts it")
-	}
-	return errors.Join(verr, proxy.DockerCompose(c, "down"))
+	warnLiveSessions(os.Stderr, dockerdriver.CountLive, "down", "stops")
+	return proxy.DockerCompose(c, "down")
 }
 
-// warnLiveSessions says how many sessions are live (live is the count the proxy recreate check uses, which includes
-// macOS VM sessions) and what restarting the proxy does to them. The count does not say which route they are on, so
-// one sentence covers both: a container session's network is rejoined to the proxy when it is back (`emu reload` does
-// it itself, `emu up` after `emu down`), and a VM session's tunnel keeps running; each loses its open connections and
-// the proxy is unreachable meanwhile. A container's disk floor is measured through a helper container meanwhile; a
-// session whose free space stays unmeasured for sys.UnmeasuredBound is stopped, so the command still runs.
+// warnLiveSessions says how many sessions are live (live is the count of the sessions that leave through this host's
+// proxy) and what stopping or restarting it does to them: each loses its open connections and the proxy is
+// unreachable meanwhile. On macOS a VM session's tunnel reaches the proxy VM again by itself once it is back; on Linux
+// a container session's network is rejoined to the proxy (`emu reload` does so itself, `emu up` after `emu down`),
+// and its disk floor is measured through a helper container meanwhile: a session whose free space stays unmeasured for
+// sys.UnmeasuredBound is stopped, so the command still runs.
 func warnLiveSessions(w io.Writer, live func(context.Context) (int, error), cmd, verb string) {
 	n, err := live(context.Background())
 	if err != nil {
 		_, _ = fmt.Fprintf(w, "warning: %v\n", err)
 		return
 	}
-	if n > 0 {
-		_, _ = fmt.Fprintf(w, "warning: %d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`), and a macOS VM session's tunnel reaches it again by itself. A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.\n", n, cmd, verb, sys.UnmeasuredBound)
+	if n == 0 {
+		return
 	}
+	if macOSHost {
+		_, _ = fmt.Fprintf(w, "warning: %d VM(s) of emu's live; `emu %s` %s the proxy VM, so their open connections are reset and new ones fail while it is away. A VM session's tunnel reaches it again by itself once it is back.\n", n, cmd, verb)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "warning: %d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`). A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.\n", n, cmd, verb, sys.UnmeasuredBound)
 }
 
 func (reloadCommand) Exec(c *config.Config) error {
+	if macOSHost {
+		warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "reload", "restarts")
+		// The proxy VM renders its files at each boot: stopping it is its reload. A live VM session boots it again at
+		// once (D-464), the next one otherwise.
+		ran, err := vmdriver.StopProxyVM(c, false)
+		if ran {
+			fmt.Println("proxy VM stopped; it boots again with the current policy")
+		}
+		return err
+	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
 	if err := dockerdriver.SetGoProxyImage(context.Background()); err != nil {
 		return err
 	}
-	warnLiveSessions(os.Stderr, dockerdriver.CountLive(vmdriver.New(c).LiveSessions), "reload", "restarts")
+	warnLiveSessions(os.Stderr, dockerdriver.CountLive, "reload", "restarts")
 	if err := proxy.Recreate(c, func() error { return policy.RenderProxyConfig(c) }); err != nil {
 		return err
 	}
-	if err := dockerdriver.ReconnectProxy(context.Background()); err != nil {
-		return err
-	}
-	// The proxy VM renders its files at each boot: stopping it is its reload. A live Linux VM session boots it again at
-	// once (D-464), the next one otherwise.
-	if ran, err := vmdriver.StopProxyVM(c, false); err != nil {
-		return err
-	} else if ran {
-		fmt.Println("proxy VM stopped; it boots again with the current policy")
-	}
-	return nil
+	return dockerdriver.ReconnectProxy(context.Background())
 }
 
 // Exec prints the proxy log with the session that had each client address, limited to --session and --repo. A session
@@ -501,16 +522,16 @@ func (o proxyLogCommand) Exec(c *config.Config) error {
 		}
 		q.Sessions = workspace.FilterSessions(evs, o.session, slug, o.repo != "")
 	}
-	// The container route's requests are in the Docker stack's log; both VM routes' in the proxy VM's, whose tunnels
-	// reach Squid from its egress network's gateway (D-511).
-	var srcs []proxy.LogSource
-	if docker.NeedDocker(context.Background()) == nil {
-		srcs = append(srcs, proxy.DockerLog(o.kind, workspace.Resolver(evs, proxy.EgressGateway())))
+	// A macOS host's sessions leave through the proxy VM, whose tunnels reach Squid from its egress network's gateway
+	// (D-511); a Linux host's through the Docker stack (D-512).
+	if !macOSHost {
+		return proxy.ProxyLog(q, proxy.DockerLog(o.kind, workspace.Resolver(evs, proxy.EgressGateway())))
 	}
-	if s, ok := vmdriver.ProxyVMLog(c, o.kind, workspace.Resolver(evs, proxy.VMEgressGateway.String())); ok {
-		srcs = append(srcs, s)
+	s, ok := vmdriver.ProxyVMLog(c, o.kind, workspace.Resolver(evs, proxy.VMEgressGateway.String()))
+	if !ok {
+		return sys.Refuse("the proxy VM is not running, so there is no proxy log to read", "emu up")
 	}
-	return proxy.ProxyLog(q, srcs)
+	return proxy.ProxyLog(q, s)
 }
 
 type logCommand struct {

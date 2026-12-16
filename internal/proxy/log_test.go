@@ -74,42 +74,9 @@ func sh(script string) func() ([]byte, error) {
 	return func() ([]byte, error) { return exec.Command("/bin/sh", "-c", script).Output() }
 }
 
-// printOne is printProxyLog of one log, read by read, its sessions named by who.
+// printOne is printProxyLog of the log read by read, its sessions named by who.
 func printOne(w *bytes.Buffer, read func() ([]byte, error), who SessionOf, q LogQuery, now time.Time) (int, error) {
-	hidden, _, err := printProxyLog(w, []LogSource{{Name: "the proxy", Read: read, Who: who}}, q, now)
-	return hidden, err
-}
-
-// The Docker stack's log and the proxy VM's are merged in time order, each entry's session named by its own log's
-// resolver (D-511); a log that cannot be read is left out with a note naming it, and only when none can be read does
-// the read fail.
-func TestProxyLogMergesItsSources(t *testing.T) {
-	docker := "1700000000.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://c1/ - - -\n1700000004.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://c2/ - - -\n"
-	vm := "1700000002.0 1 172.29.254.1 TCP_DENIED/403 0 CONNECT v1:443 - - - 3141\n"
-	named := func(name string) SessionOf { return func(string, int, time.Time) string { return name } }
-	srcs := []LogSource{{Name: "the Docker stack's proxy", Read: sh("printf '%s' '" + docker + "'"), Who: named("container")},
-		{Name: "the proxy VM", Read: sh("printf '%s' '" + vm + "'"), Who: named("vm")}}
-	var b bytes.Buffer
-	if _, notes, err := printProxyLog(&b, srcs, LogQuery{Count: 40, JSON: true}, logNow); err != nil || len(notes) != 0 {
-		t.Fatalf("%v, notes %q", err, notes)
-	}
-	var got []LogEntry
-	if err := json.Unmarshal(b.Bytes(), &got); err != nil || len(got) != 3 {
-		t.Fatalf("decoded %+v, %v", got, err)
-	}
-	if got[0].URL != "http://c1/" || got[1].URL != "v1:443" || got[1].Session != "vm" || got[2].Session != "container" {
-		t.Errorf("merged %+v; want c1, v1 (the proxy VM's), c2 in time order", got)
-	}
-	srcs[0].Read = sh("echo 'Error: No such container: emu-proxy' >&2; exit 1")
-	b.Reset()
-	_, notes, err := printProxyLog(&b, srcs, LogQuery{Count: 40}, logNow)
-	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "the Docker stack's proxy") || !strings.Contains(b.String(), "v1:443") {
-		t.Errorf("one log unreadable: %v, notes %q, out %q", err, notes, b.String())
-	}
-	srcs[1].Read = sh("exit 125")
-	if _, _, err := printProxyLog(&b, srcs, LogQuery{Count: 40}, logNow); err == nil {
-		t.Error("no log readable, and no error")
-	}
+	return printProxyLog(w, LogSource{Read: read, Who: who}, q, now)
 }
 
 func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {

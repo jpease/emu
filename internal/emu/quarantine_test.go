@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -194,8 +195,9 @@ func TestQuarantineStopsEveryTaskWorkspace(t *testing.T) {
 	}
 }
 
-// The inspection command mounts both volumes read-only, with no network, and runs nothing from them. The text names
-// the store of the VM route that holds the workspace, and no other's.
+// The inspection command mounts both volumes read-only, with no network, and runs nothing from them; a host with no
+// container route (D-512) names none. The text names the store of the VM route that holds the workspace, and no
+// other's.
 func TestQuarantinedText(t *testing.T) {
 	state := t.TempDir()
 	c := &config.Config{StateDir: state, Image: "emu:latest"}
@@ -203,6 +205,19 @@ func TestQuarantinedText(t *testing.T) {
 	linuxStore := filepath.Join(state, "vm", "linux-ws", slug.String())
 	if err := os.MkdirAll(linuxStore, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	old := hostDrivers
+	t.Cleanup(func() { hostDrivers = old })
+	hostDrivers = func(c *config.Config) driver.Registry {
+		return driver.Registry{MacOS: vm.New(c), LinuxVM: vm.NewLinux(c)}
+	}
+	var vmOnly bytes.Buffer
+	printQuarantined(&vmOnly, c, repopkg.Path{Root: "/r/app"}, slug, nil, workspace.Quarantine{})
+	if strings.Contains(vmOnly.String(), "container route") || !strings.Contains(vmOnly.String(), "Linux VM route: the store") {
+		t.Errorf("a host without a container route:\n%s", vmOnly.String())
+	}
+	hostDrivers = func(c *config.Config) driver.Registry {
+		return driver.Registry{Container: dockerdriver.Driver{Config: c}, MacOS: vm.New(c), LinuxVM: vm.NewLinux(c)}
 	}
 	var b bytes.Buffer
 	printQuarantined(&b, c, repopkg.Path{Root: "/r/app"}, slug, nil, workspace.Quarantine{})

@@ -13,13 +13,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
-	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/ghctx"
-	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
@@ -55,9 +54,10 @@ type Host struct {
 	// EndReason is why the newest session of the repo that ended at or after since ended, as the session record
 	// says ("exited" when the tool did); "" when none ended; nil skips the check.
 	EndReason func(repoRoot string, since time.Time) (string, error)
-	// Rm reads these: the names of the repo's running session containers, and a stop of one.
-	Sessions func(repoRoot string) ([]string, error)
-	Stop     func(container string) error
+	// Rm reads these: the pid of the emu command that holds the repo's workspace (its session, an import; 0 for none),
+	// and a stop of it.
+	Sessions func(repoRoot string) (int, error)
+	Stop     func(repoRoot string, pid int) error
 	// Tracker reads the repo's issues_repo, its visibility and whether its policy allows a public tracker (#211); nil
 	// skips the check.
 	Tracker func(root string) (Tracker, error)
@@ -75,7 +75,8 @@ type Tracker struct {
 
 // StdHost is this process's host: the user's home, its scheduler, the terminal, and git for the repo. It refuses
 // where StdAgents does.
-func StdHost(stateDir, configDir, hostStateDir string) (Host, error) {
+func StdHost(c *config.Config) (Host, error) {
+	stateDir, configDir, hostStateDir := c.StateDir, c.ConfigDir, c.HostStateDir
 	agents, err := StdAgents()
 	if err != nil {
 		return Host{}, err
@@ -99,7 +100,8 @@ func StdHost(stateDir, configDir, hostStateDir string) (Host, error) {
 			return p.Quiet, nil
 		},
 		Load: sysctlLoad, Cores: runtime.NumCPU(), RunCmd: runCmd, Notify: osascript, Refs: gitRefs,
-		Sessions: liveSessions, Stop: stopSession,
+		Sessions: func(root string) (int, error) { return liveSession(c, root) },
+		Stop:     func(root string, pid int) error { return stopSession(c, root, pid) },
 		Quarantined: func(root string) (string, error) {
 			return quarantined(&config.Config{StateDir: stateDir}, root)
 		},
@@ -293,15 +295,15 @@ func Remove(h Host, name string, force bool) error {
 	if h.refuseTaken(name) == nil {
 		return sys.Refuse("no schedule named "+name, "emu schedule ls")
 	}
-	live := h.liveSessions(name)
-	if len(live) > 0 {
+	repoRoot, pid := h.liveSession(name)
+	if pid > 0 {
 		ok, err := h.Console.Confirm(force, "Stop it and remove the schedule?",
-			fmt.Sprintf("schedule %s has a running session (%s) that removing it stops", name, strings.Join(live, ", ")), sys.Rerun("--force"))
+			fmt.Sprintf("schedule %s has a running session (emu, pid %d) that removing it stops", name, pid), sys.Rerun("--force"))
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return sys.Errorf("nothing changed; session %s is still running", strings.Join(live, ", "))
+			return sys.Errorf("nothing changed; the session (emu, pid %d) is still running", pid)
 		}
 	}
 	if err := h.Agents.Uninstall(Label(name)); err != nil {
@@ -312,11 +314,11 @@ func Remove(h Host, name string, force bool) error {
 			return err
 		}
 	}
-	for _, c := range live {
-		if err := h.Stop(c); err != nil {
-			return sys.Errorf("schedule %s is removed, but its session %s is still running: %v; stop it with 'docker stop %s'", name, c, err, c)
+	if pid > 0 {
+		if err := h.Stop(repoRoot, pid); err != nil {
+			return sys.Errorf("schedule %s is removed, but its session (emu, pid %d) is still running: %v; stop it with: kill %d", name, pid, err, pid)
 		}
-		sys.Info("stopped the running session %s", c)
+		sys.Info("stopped the running session (emu, pid %d)", pid)
 	}
 	sys.Info("schedule %s removed; its log %s is kept", name, h.logPath(name))
 	return nil
@@ -511,51 +513,59 @@ func lastResult(log, name string) (string, error) {
 	return "", nil
 }
 
-// liveSessions names the running session containers of schedule name's repo; none when the record is gone or the
-// host cannot say. A host that cannot be asked (Docker not running) is reported and does not block the removal.
-func (h Host) liveSessions(name string) []string {
+// liveSession is schedule name's repo and the pid of the emu command that holds its workspace; 0 when the record is
+// gone or the host cannot say, which is reported and does not block the removal.
+func (h Host) liveSession(name string) (string, int) {
 	rec, err := h.record(name)
 	if err != nil || h.Sessions == nil {
-		return nil
+		return "", 0
 	}
-	live, err := h.Sessions(rec.Repo)
+	pid, err := h.Sessions(rec.Repo)
 	if err != nil {
 		sys.Info("cannot check for a running session of %s: %v", rec.Repo, err)
-		return nil
+		return "", 0
 	}
-	return live
+	return rec.Repo, pid
 }
 
-// liveSessions is this emu instance's running session containers of the repo at root: those labelled with its slug.
-func liveSessions(root string) ([]string, error) {
+// liveSession is the pid of the emu command of this instance that holds the workspace of the repo at root, on any
+// route: its session's emu run (or an import), which ends the session on SIGTERM.
+func liveSession(c *config.Config, root string) (int, error) {
+	slug, err := repoSlug(root)
+	if err != nil {
+		return 0, err
+	}
+	return workspace.LockHolder(c, slug)
+}
+
+// sessionStopWait is how long stopSession waits for the session's emu run to let go of the workspace: its export and
+// the VM's shutdown included.
+const sessionStopWait = 3 * time.Minute
+
+// stopSession sends SIGTERM to pid, the holder of the workspace of the repo at root, and waits until it lets go.
+func stopSession(c *config.Config, root string, pid int) error {
+	slug, err := repoSlug(root)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	for deadline := time.Now().Add(sessionStopWait); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if p, err := workspace.LockHolder(c, slug); err == nil && p != pid {
+			return nil
+		}
+	}
+	return sys.Errorf("it still holds the workspace after %s", sessionStopWait)
+}
+
+// repoSlug is the workspace slug of the repo at root.
+func repoSlug(root string) (repo.Slug, error) {
 	r, err := repo.ResolveRepo(context.Background(), root)
 	if err != nil {
-		return nil, err
+		return repo.Slug{}, err
 	}
-	slug, err := repo.SlugOf(r)
-	if err != nil {
-		return nil, err
-	}
-	if err := dockercli.NeedDocker(context.Background()); err != nil {
-		return nil, err
-	}
-	out, err := dockercli.Docker(append([]string{"ps", "--filter", "label=emu.slug=" + slug.String(), "--filter", "label=emu.tool"},
-		instance.List("{{.Names}}")...)...).Output()
-	if err != nil {
-		return nil, sys.Errorf("docker ps: %v", err)
-	}
-	return strings.Fields(string(out)), nil
-}
-
-// stopSession stops a container, removing it by force when the stop fails.
-func stopSession(name string) error {
-	if dockercli.DockerQuiet(context.Background(), "stop", "-t", "10", name) == nil || dockercli.DockerQuiet(context.Background(), "rm", "-f", name) == nil {
-		return nil
-	}
-	if dockercli.DockerQuiet(context.Background(), "inspect", name) != nil {
-		return nil // already gone: the signalled tick's emu run stopped it first
-	}
-	return sys.Errorf("cannot stop container %s", name)
+	return repo.SlugOf(r)
 }
 
 // checkTracker applies the public-tracker rule to a schedule that stages GitHub context outside --net llm: the

@@ -518,30 +518,30 @@ func TestRemoveWithLiveSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked string
-	var stopped []string
-	h.Sessions = func(repo string) ([]string, error) { asked = repo; return []string{"emu-abc"}, nil }
-	h.Stop = func(c string) error { stopped = append(stopped, c); return nil }
+	var stopped []int
+	h.Sessions = func(repo string) (int, error) { asked = repo; return 4242, nil }
+	h.Stop = func(_ string, pid int) error { stopped = append(stopped, pid); return nil }
 	record := filepath.Join(h.StateDir, "schedules", "nightly.json")
 	fl.calls = nil
 	// Without a terminal and without --force it refuses, naming the session, and changes nothing.
 	err := Remove(h, "nightly", false)
-	if err == nil || !strings.Contains(err.Error(), "emu-abc") || !exists(record) || len(stopped) != 0 || len(fl.calls) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "pid 4242") || !exists(record) || len(stopped) != 0 || len(fl.calls) != 0 {
 		t.Errorf("rm without --force: %v, record kept %v, stopped %v, launchctl %q", err, exists(record), stopped, fl.calls)
 	}
 	if asked != testRepo {
 		t.Errorf("sessions asked for %q, want %q", asked, testRepo)
 	}
 	// --force stops it and removes the schedule.
-	if err := Remove(h, "nightly", true); err != nil || exists(record) || !slices.Equal(stopped, []string{"emu-abc"}) {
+	if err := Remove(h, "nightly", true); err != nil || exists(record) || !slices.Equal(stopped, []int{4242}) {
 		t.Errorf("rm --force: %v, record kept %v, stopped %v", err, exists(record), stopped)
 	}
 	// A host that cannot be asked does not block the removal.
 	if err := Add(h, mustParseAdd(t, "nightly", "--every", "1h", "--yes", "--", "claude")); err != nil {
 		t.Fatal(err)
 	}
-	h.Sessions = func(string) ([]string, error) { return nil, errors.New("Docker is not running") }
+	h.Sessions = func(string) (int, error) { return 0, errors.New("the workspace lock cannot be read") }
 	if err := Remove(h, "nightly", false); err != nil || exists(record) {
-		t.Errorf("rm with Docker down: %v", err)
+		t.Errorf("rm when the session cannot be found: %v", err)
 	}
 }
 

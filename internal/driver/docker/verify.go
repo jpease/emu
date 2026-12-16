@@ -213,7 +213,7 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if job.Shm == 0 {
 		job.Shm = containerShm
 	}
-	if err := EnsureProxy(ctx, d.Config, CountLive(d.vmLive())); err != nil {
+	if err := EnsureProxy(ctx, d.Config, CountLive); err != nil {
 		return job.NotRun("emu's registry proxy, the verify run's only network, did not start: " + err.Error())
 	}
 	// The sibling stage, the network and the container below are what emu reap cleans up if this process is killed.

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,10 +134,9 @@ type LogQuery struct {
 	HideBackground bool
 }
 
-// LogSource is one Squid's access log: the Docker stack's, which the container route uses, or the proxy VM's, which
-// both VM routes use (D-511).
+// LogSource is the host's Squid access log: on macOS the proxy VM's, which both VM routes use (D-511), on Linux the
+// Docker stack's (D-512).
 type LogSource struct {
-	Name   string                 // in a note when it cannot be read
 	Read   func() ([]byte, error) // the lines of the query's kind, as readLogArgs's grep prints them
 	Who    SessionOf              // names each entry's session; nil names none
 	Rotate func()                 // bounds the log once it has been read (RotateAccessLog); nil for nothing
@@ -146,27 +144,18 @@ type LogSource struct {
 
 // DockerLog is the Docker stack's proxy log of kind, its sessions named by who.
 func DockerLog(kind string, who SessionOf) LogSource {
-	return LogSource{Name: "the Docker stack's proxy", Who: who,
+	return LogSource{Who: who,
 		Read:   func() ([]byte, error) { return docker.Docker(readLogArgs(AccessLogDir, kind)...).Output() },
 		Rotate: func() { RotateAccessLog(context.Background()) }}
 }
 
-// ProxyLog prints the log entries q selects from srcs, merged in time order, one per line or, with q.JSON, as one JSON
-// array. A source that cannot be read is left out with a note on stderr; when none can, it fails, printing nothing.
-// A count of the entries the background filter dropped goes to stderr. Each source's log is rotated after the read:
-// the entries shown came from the files as they were.
-func ProxyLog(q LogQuery, srcs []LogSource) error {
-	if len(srcs) == 0 {
-		return sys.Refuse("no proxy runs: neither the Docker stack's nor the proxy VM's log can be read", "emu up, or a VM session")
-	}
-	hidden, notes, err := printProxyLog(os.Stdout, srcs, q, time.Now())
-	for _, s := range srcs {
-		if s.Rotate != nil {
-			s.Rotate()
-		}
-	}
-	for _, n := range notes {
-		fmt.Fprintln(os.Stderr, "note: "+n)
+// ProxyLog prints the log entries q selects from src, one per line or, with q.JSON, as one JSON array. A log that
+// cannot be read fails, printing nothing. A count of the entries the background filter dropped goes to stderr. The
+// log is rotated after the read: the entries shown came from the files as they were.
+func ProxyLog(q LogQuery, src LogSource) error {
+	hidden, err := printProxyLog(os.Stdout, src, q, time.Now())
+	if src.Rotate != nil {
+		src.Rotate()
 	}
 	if err == nil && hidden > 0 {
 		fmt.Fprintf(os.Stderr, "%d macOS VM background request(s) hidden; --all shows them\n", hidden)
@@ -215,35 +204,22 @@ func RotateAccessLog(ctx context.Context) {
 	_ = docker.DockerQuiet(ctx, rotateLogArgs(AccessLogDir, AccessLogCapKiB)...)
 }
 
-// printProxyLog prints what srcs return, the grep of each log, merged in time order, as q selects it, and reports how
-// many entries it dropped as VM background traffic and a note for each source it could not read. It fails when no
-// source can be read. now decides which entries print their date.
-func printProxyLog(w io.Writer, srcs []LogSource, q LogQuery, now time.Time) (hidden int, notes []string, err error) {
-	var all []LogEntry
-	var firstErr error
-	read := 0
-	for _, s := range srcs {
-		out, err := logOutput(s.Read())
-		if err != nil {
-			firstErr = cmp.Or(firstErr, err)
-			notes = append(notes, fmt.Sprintf("%s's log was not read: %v", s.Name, err))
-			continue
-		}
-		read++
-		for _, e := range ParseLog(out, math.MaxInt) {
-			if s.Who != nil {
-				e.Session = s.Who(e.Client, e.Port, e.Time)
-				if e.Session == VMBackground {
-					e.Session, e.VMBackground = "", true
-				}
+// printProxyLog prints what src returns, the grep of its log, as q selects it, and reports how many entries it
+// dropped as VM background traffic. now decides which entries print their date.
+func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidden int, err error) {
+	out, err := logOutput(src.Read())
+	if err != nil {
+		return 0, err
+	}
+	all := ParseLog(out, math.MaxInt)
+	if src.Who != nil {
+		for i, e := range all {
+			all[i].Session = src.Who(e.Client, e.Port, e.Time)
+			if all[i].Session == VMBackground {
+				all[i].Session, all[i].VMBackground = "", true
 			}
-			all = append(all, e)
 		}
 	}
-	if read == 0 {
-		return 0, nil, firstErr
-	}
-	slices.SortStableFunc(all, func(a, b LogEntry) int { return a.Time.Compare(b.Time) })
 	// The filters run before the last-count cut, so that entries they drop never push the wanted ones out.
 	kept := []LogEntry{}
 	for _, e := range all {
@@ -258,7 +234,7 @@ func printProxyLog(w io.Writer, srcs []LogSource, q LogQuery, now time.Time) (hi
 	if len(kept) > q.Count {
 		kept = kept[len(kept)-max(q.Count, 0):]
 	}
-	return hidden, notes, printLog(w, kept, q.JSON, now)
+	return hidden, printLog(w, kept, q.JSON, now)
 }
 
 // logOutput is the grep's output, or an error when the log could not be read. grep exits 1 with no stderr when

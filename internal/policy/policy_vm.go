@@ -11,8 +11,9 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// vmDoc is the global-only keys of the VM images (#98, #99) and the Linux VM route (D-400). They are host-owned and
-// never read from a repo: a [repo] table that names one is refused as an unknown key.
+// vmDoc is the global-only keys of the VM images (#98, #99) and the Linux VMs (D-402). They are host-owned and never
+// read from a repo: a [repo] table that names one is refused as an unknown key. LinuxRoute is the removed linux_route
+// (D-400), read only to name it in the refusal.
 type vmDoc struct {
 	VMRuntimes []string    `toml:"vm_runtimes"`
 	VMTools    []vmToolDoc `toml:"vm_tools"`
@@ -20,23 +21,12 @@ type vmDoc struct {
 	LinuxVMMem *string     `toml:"linux_vm_mem"`
 }
 
-// The linux_route values (D-400): where the Linux route runs a session.
-const (
-	LinuxRouteContainer = "container" // a container in Docker Desktop's VM, the default
-	LinuxRouteVM        = "vm"        // a Linux VM of its own, cloned from emu's Linux golden
-)
-
-// parseLinuxVM checks the global linux_route and linux_vm_mem keys (D-400, D-402).
+// parseLinuxVM checks the global linux_vm_mem key (D-402) and refuses the removed linux_route (D-512): the host
+// decides the Linux route now.
 func (p *Policy) parseLinuxVM(name string, d vmDoc) []error {
 	var errs []error
 	if d.LinuxRoute != nil {
-		switch *d.LinuxRoute {
-		case LinuxRouteContainer:
-		case LinuxRouteVM:
-			p.LinuxVMRoute = true
-		default:
-			errs = append(errs, fmt.Errorf("%s: linux_route: must be %q or %q, got %q", name, LinuxRouteContainer, LinuxRouteVM, *d.LinuxRoute))
-		}
+		errs = append(errs, fmt.Errorf("%s: linux_route was removed: the Linux route runs in Linux VMs on macOS and in containers on a Linux host (DECISIONS D-512); delete the line", name))
 	}
 	if d.LinuxVMMem != nil {
 		m, err := sys.ParseMem(*d.LinuxVMMem)
@@ -49,17 +39,13 @@ func (p *Policy) parseLinuxVM(name string, d vmDoc) []error {
 	return errs
 }
 
-// LinuxSettings are linux_route and linux_vm_mem as `emu policy show` prints them.
+// LinuxSettings are linux_vm_mem as `emu policy show` prints it.
 func (p *Policy) LinuxSettings() []Effective {
-	route := Effective{"linux_route", LinuxRouteContainer, FromDefault}
-	if p.LinuxVMRoute {
-		route = Effective{"linux_route", LinuxRouteVM, FromGlobal}
-	}
 	mem := Effective{"linux_vm_mem", "(unset: half the host's memory)", FromDefault}
 	if p.LinuxVMMem > 0 {
 		mem = Effective{"linux_vm_mem", p.LinuxVMMem.String(), FromGlobal}
 	}
-	return []Effective{route, mem}
+	return []Effective{mem}
 }
 
 // vmToolDoc is one [[vm_tools]] table as written.

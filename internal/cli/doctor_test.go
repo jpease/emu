@@ -32,12 +32,14 @@ func healthy(goos string) doctorEnv {
 		PFHelper: func(context.Context) ([]string, string, error) {
 			return nil, "pf: ok", nil
 		},
-		EmuVM:       func(context.Context) []string { return nil },
-		EnvFile:     func() (string, error) { return "/home/u/.config/emu/env", nil },
-		ReapBinary:  func() (string, error) { return "/home/u/.local/bin/emu", nil },
-		ReapVersion: func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
-		OwnVersion:  func() (string, error) { return "emu v1 abc assets d1", nil },
-		ProxyVM:     func() (bool, string, string) { return false, "", "" },
+		EmuVM:           func(context.Context) []string { return nil },
+		EnvFile:         func() (string, error) { return "/home/u/.config/emu/env", nil },
+		ReapBinary:      func() (string, error) { return "/home/u/.local/bin/emu", nil },
+		ReapVersion:     func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
+		OwnVersion:      func() (string, error) { return "emu v1 abc assets d1", nil },
+		ProxyVM:         func() (string, string) { return "ready at 192.168.64.9", "" },
+		LinuxGolden:     func() []string { return nil },
+		LeftoverVolumes: func(context.Context) ([]string, error) { return nil, nil },
 	}
 }
 
@@ -76,15 +78,10 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		skipped  []string // checks that cannot run without it
 		required bool
 	}{
-		{"docker CLI on macOS", "darwin", func(e *doctorEnv) { e.DockerCLI = func() error { return errGone } },
-			"docker CLI", "Docker Desktop", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"}, true},
 		{"docker CLI on Linux", "linux", func(e *doctorEnv) { e.DockerCLI = func() error { return errGone } },
 			"docker CLI", "Docker Engine", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"}, true},
-		{"daemon on macOS", "darwin", dockerFails("version"), "docker daemon", "start Docker Desktop", []string{"image"}, true},
 		{"daemon on Linux", "linux", dockerFails("version"), "docker daemon", "systemctl start docker", []string{"image"}, true},
-		{"buildx on macOS", "darwin", dockerFails("buildx"), "docker buildx (BuildKit)", "brew install docker-buildx", nil, true},
 		{"buildx on Linux", "linux", dockerFails("buildx"), "docker buildx (BuildKit)", "docker-buildx-plugin", nil, true},
-		{"compose on macOS", "darwin", dockerFails("compose"), "docker compose", "brew install docker-compose", nil, true},
 		{"compose on Linux", "linux", dockerFails("compose"), "docker compose", "docker-compose-plugin", nil, true},
 		{"image", "linux", func(e *doctorEnv) {
 			e.Image = func(context.Context) error { return errors.New("image emu:latest not found") }
@@ -102,12 +99,21 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		}, "Swift 6", "update Xcode", nil, false},
 		{"emu-vm", "darwin", func(e *doctorEnv) {
 			e.EmuVM = func(context.Context) []string { return []string{"emu-vm beside emu: no such file"} }
-		}, "emu-vm", "just install", nil, false},
+		}, "emu-vm", "just install", nil, true},
 		{"pf helper", "darwin", func(e *doctorEnv) {
 			e.PFHelper = func(context.Context) ([]string, string, error) {
 				return []string{"/usr/local/libexec/emu/vm-pf: not installed"}, "", nil
 			}
-		}, "pf helper vm-pf and its sudoers rule", "emu vm install", nil, false},
+		}, "pf helper vm-pf and its sudoers rule", "emu vm install", nil, true},
+		{"Linux golden", "darwin", func(e *doctorEnv) {
+			e.LinuxGolden = func() []string { return []string{"vm_dir holds no Linux golden (run: emu vm golden linux)"} }
+		}, "Linux golden", "emu vm golden linux", nil, true},
+		{"proxy VM failed", "darwin", func(e *doctorEnv) {
+			e.ProxyVM = func() (string, string) { return "not running", "it failed: no Linux golden" }
+		}, "proxy VM", "emu vm proxy status", nil, false},
+		{"leftover container route volumes", "darwin", func(e *doctorEnv) {
+			e.LeftoverVolumes = func(context.Context) ([]string, error) { return []string{"emu-ws-a-1", "emu-home-a-1"}, nil }
+		}, "Docker volumes", "docker volume rm emu-ws-a-1 emu-home-a-1", nil, false},
 		{"srt", "darwin", func(e *doctorEnv) { e.Look = func(string) (string, error) { return "", errGone } },
 			"srt (sandbox-runtime)", "npm install -g @anthropic-ai/sandbox-runtime", nil, false},
 		{"srt too old", "darwin", func(e *doctorEnv) {
@@ -194,6 +200,11 @@ func TestDoctorHealthyAndPlatformGating(t *testing.T) {
 				t.Errorf("linux asked about vm-pf")
 			}
 			return nil, "", nil
+		}
+		if goos == "darwin" {
+			// A macOS host needs no Docker (D-512): none installed is no problem.
+			env.DockerCLI = func() error { return errGone }
+			env.Docker = func(context.Context, ...string) (string, error) { t.Error("darwin ran docker"); return "", errGone }
 		}
 		var report strings.Builder
 		checks := runDoctor(context.Background(), env)

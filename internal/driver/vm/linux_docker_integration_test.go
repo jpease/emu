@@ -1,7 +1,7 @@
 //go:build integration || vm
 
 // Docker in a Linux session VM (D-470 to D-476) against real VMs, as the Linux VM tests run (linux_integration_test.go:
-// the instance's policy turns linux_route = "vm" on and its vm_dir holds a Linux golden made from this checkout's
+// the instance's vm_dir holds a Linux golden made from this checkout's
 // vm/host/guest/linux, whose sshd lets the tunnel forward the image route's port). The dev sessions and the verify run
 // pull public images of the default registry through the image route in the instance's proxy VM (D-463, D-471), so
 // the host needs the internet. A session's VM is 2 GiB (1 GiB each for the session and the engine); the verify run's

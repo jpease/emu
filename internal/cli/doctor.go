@@ -56,8 +56,9 @@ func parseDoctor(args []string) (Command, error) {
 // The routes and features a check belongs to, in report order.
 const (
 	doctorContainer = "container route"
+	doctorLinuxVM   = "Linux route (Linux VMs)"
 	doctorVM        = "macOS VM route"
-	doctorProxyVM   = "VM routes' proxy VM"
+	doctorLeftover  = "earlier container route"
 	doctorHost      = "host tools (emu host)"
 	doctorReaper    = "reaper"
 	doctorCreds     = "credentials"
@@ -99,9 +100,15 @@ type doctorEnv struct {
 	// Run runs a host command, output combined; Look finds one on PATH.
 	Run  func(ctx context.Context, name string, args ...string) (string, error)
 	Look func(name string) (string, error)
-	// PFHelper and EmuVM are the macOS VM route's own checks (vm doctor's): the problems found, and the pf state.
+	// PFHelper and EmuVM are the VMs' own checks (vm doctor's): the problems found, and the pf state.
 	PFHelper func(ctx context.Context) (problems []string, state string, err error)
 	EmuVM    func(ctx context.Context) []string
+	// LinuxGolden is what stops the Linux golden, which the Linux route's sessions, the proxy VM and the build VM clone
+	// (vm.LinuxGoldenProblems).
+	LinuxGolden func() []string
+	// LeftoverVolumes is this instance's emu volumes in the host's Docker, the workspaces of the container route a
+	// macOS host no longer has (D-512).
+	LeftoverVolumes func(ctx context.Context) ([]string, error)
 	// EnvFile is the env file's path and the error of looking at it: nil when it exists.
 	EnvFile func() (path string, err error)
 	// ReapBinary is the program the reap agent's plist runs; ReapVersion runs `<program> version`, output trimmed.
@@ -109,8 +116,8 @@ type doctorEnv struct {
 	ReapVersion func(ctx context.Context, program string) (string, error)
 	// OwnVersion is the version line of the binary that asks (what `emu version` prints).
 	OwnVersion func() (string, error)
-	// ProxyVM is the VM routes' proxy VM (vm.ProxyVMDoctor): whether a VM route uses it, its state, and a problem.
-	ProxyVM func() (applies bool, detail, problem string)
+	// ProxyVM is the proxy VM (vm.ProxyVMDoctor): its state, and a problem.
+	ProxyVM func() (detail, problem string)
 }
 
 // swiftMajor is the lowest Swift major version vm/Package.swift (tools version 6.0) builds with.
@@ -124,9 +131,23 @@ func firstLine(out string) string {
 	return line
 }
 
-// runDoctor makes every check that applies on env.GOOS. A check whose prerequisite is missing is skipped, not
-// repeated as a second failure.
+// runDoctor makes every check that applies on env.GOOS: a macOS host runs its sessions in VMs, a Linux host in
+// containers (D-512). A check whose prerequisite is missing is skipped, not repeated as a second failure.
 func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
+	var out []doctorCheck
+	if env.GOOS == "darwin" {
+		out = macosChecks(ctx, env)
+	} else {
+		out = containerChecks(ctx, env)
+	}
+	if env.GOOS == "linux" {
+		out = append(out, linuxReaperCheck(env.ReapScheduled(ctx)))
+	}
+	return append(out, envFileCheck(env.EnvFile))
+}
+
+// containerChecks are a Linux host's container route: the docker CLI, its daemon, buildx, compose and the image.
+func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	var out []doctorCheck
 	add := func(c doctorCheck) { out = append(out, c) }
 	// Every container route check is required.
@@ -139,8 +160,6 @@ func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
 	found := func(name, detail string) doctorCheck {
 		return doctorCheck{Route: doctorContainer, Name: name, Detail: detail}
 	}
-
-	// The container route, on every platform.
 	cliErr := env.DockerCLI()
 	if cliErr != nil {
 		add(missing("docker CLI", "not found", docker.InstallHint(env.GOOS)))
@@ -177,14 +196,7 @@ func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
 			}
 		}
 	}
-
-	if env.GOOS == "darwin" {
-		out = append(out, macosChecks(ctx, env)...)
-	}
-	if env.GOOS == "linux" {
-		out = append(out, linuxReaperCheck(env.ReapScheduled(ctx)))
-	}
-	return append(out, envFileCheck(env.EnvFile))
+	return out
 }
 
 // envFileCheck reports whether the env file, where provider keys and tokens live, exists. It is not required: a
@@ -214,19 +226,13 @@ func linuxReaperCheck(scheduled bool) doctorCheck {
 			"give the job the same DOCKER_HOST, DOCKER_CONTEXT and EMU_* environment as your shell"}
 }
 
-// macosChecks are the checks that exist only on macOS: the VM route's tools and helper, srt, and the reaper's
-// LaunchAgent. None is required to run emu: Xcode and Swift are needed only to build emu from source (`just install`
-// always builds emu-vm and emu-confirm, container-only or not), so an installed emu runs without them.
+// macosChecks are a macOS host's: the VMs' tool and pf helper, the Linux golden and the proxy VM, which every session
+// needs (required), the macOS VM route's build tools, the container route's leftovers, srt, and the reaper's
+// LaunchAgent. No check asks for Docker (D-512). Xcode and Swift are needed only to build emu from source, so an
+// installed emu runs without them.
 func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
-	var out []doctorCheck
+	out := linuxVMChecks(ctx, env)
 	add := func(c doctorCheck) { out = append(out, c) }
-	problems := func(name string, p []string, fix string) {
-		if len(p) == 0 {
-			add(doctorCheck{Route: doctorVM, Name: name})
-			return
-		}
-		add(doctorCheck{Route: doctorVM, Name: name, State: checkMissing, Detail: strings.Join(p, "; "), Fix: fix})
-	}
 
 	// Xcode and Swift build emu-vm and emu-confirm (`just build`); an installed emu does not run them.
 	xcode, xerr := env.Run(ctx, "xcode-select", "-p")
@@ -248,25 +254,10 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), Detail: firstLine(ver)})
 	}
 
-	problems("emu-vm", env.EmuVM(ctx), "just install (builds, signs and links emu-vm beside emu)")
-	pf, state, err := env.PFHelper(ctx)
-	if err != nil {
-		pf = append(pf, err.Error())
-	}
-	pfCheck := doctorCheck{Route: doctorVM, Name: "pf helper vm-pf and its sudoers rule", Detail: state}
-	if len(pf) > 0 {
-		pfCheck.State, pfCheck.Detail, pfCheck.Fix = checkMissing, strings.Join(pf, "; "), "emu vm install (needs sudo; again after every emu update that changes it)"
-	}
-	add(pfCheck)
 	add(doctorCheck{Route: doctorVM, Name: "golden image", State: checkSkipped, Detail: "booting one is slow; run: emu vm doctor"})
-	if applies, detail, problem := env.ProxyVM(); applies {
-		c := doctorCheck{Route: doctorProxyVM, Name: "proxy VM", Detail: detail}
-		if problem != "" {
-			c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status, then the next VM session boots it again"
-		}
+	if c, ok := leftoverCheck(ctx, env); ok {
 		add(c)
 	}
-
 	add(srtCheck(ctx, env))
 
 	if label := reapAgent; !env.ReapLoaded() {
@@ -277,6 +268,55 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		add(reapVersionCheck(ctx, env))
 	}
 	return out
+}
+
+// linuxVMChecks are what every session of a macOS host needs (required): emu-vm and vm-pf, which run the VMs of both
+// routes, the Linux golden, and the proxy VM every session leaves through (a stopped one is no problem: the next
+// session boots it).
+func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
+	var out []doctorCheck
+	check := func(name string, p []string, fix string) {
+		c := doctorCheck{Route: doctorLinuxVM, Name: name, Required: true}
+		if len(p) > 0 {
+			c.State, c.Detail, c.Fix = checkMissing, strings.Join(p, "; "), fix
+		}
+		out = append(out, c)
+	}
+	check("emu-vm", env.EmuVM(ctx), "just install (builds, signs and links emu-vm beside emu)")
+	pf, state, err := env.PFHelper(ctx)
+	if err != nil {
+		pf = append(pf, err.Error())
+	}
+	check("pf helper vm-pf and its sudoers rule", pf, "emu vm install (needs sudo; again after every emu update that changes it)")
+	if len(pf) == 0 {
+		out[len(out)-1].Detail = state
+	}
+	check("Linux golden", env.LinuxGolden(), "emu vm golden linux")
+	detail, problem := env.ProxyVM()
+	c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
+	if problem != "" {
+		c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status, then emu up or the next session boots it again"
+	}
+	return append(out, c)
+}
+
+// leftoverCheck names the Docker volumes of this instance's earlier container route workspaces, with the command that
+// removes them, when the host's Docker answers and holds any (D-512). It is not required: emu no longer uses them.
+func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
+	if env.DockerCLI() != nil {
+		return doctorCheck{}, false
+	}
+	if _, err := env.Docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
+		return doctorCheck{}, false
+	}
+	vols, err := env.LeftoverVolumes(ctx)
+	if err != nil || len(vols) == 0 {
+		return doctorCheck{}, false
+	}
+	return doctorCheck{Route: doctorLeftover, Name: "Docker volumes", State: checkMissing,
+		Detail: fmt.Sprintf("%d volume(s) of container route workspaces and HOMEs, which this emu no longer runs or imports: %s",
+			len(vols), strings.Join(vols, " ")),
+		Fix: "bring back any work they hold with the earlier emu first (emu import), then: docker volume rm " + strings.Join(vols, " ")}, true
 }
 
 // srtCheck reports whether srt is on PATH and at least hostprofile.MinSRT.
@@ -476,10 +516,16 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 			return string(out), err
 		},
-		Look:       exec.LookPath,
-		PFHelper:   func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
-		EmuVM:      func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
-		ProxyVM:    func() (bool, string, string) { return vmdriver.ProxyVMDoctor(c) },
+		Look:        exec.LookPath,
+		PFHelper:    func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
+		EmuVM:       func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
+		LinuxGolden: func() []string { return vmdriver.LinuxGoldenProblems(c) },
+		LeftoverVolumes: func(ctx context.Context) ([]string, error) {
+			ctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			return dockerdriver.LeftoverVolumes(ctx)
+		},
+		ProxyVM:    func() (string, string) { return vmdriver.ProxyVMDoctor(c) },
 		ReapBinary: reapBinary,
 		ReapVersion: func(ctx context.Context, program string) (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, limit)

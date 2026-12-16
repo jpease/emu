@@ -25,25 +25,10 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// VMSessions counts the running macOS VM sessions, which share the egress proxy.
-type VMSessions interface {
-	LiveSessions(context.Context) (int, error)
-}
-
-// Driver is the container backend: per-repo Docker volumes for the clone and HOME, one hardened container per
-// session behind the egress proxy. VM is the macOS VM driver, whose sessions the proxy's restart check counts; nil
-// on a host with none. It is an interface, not a func, so a Driver stays comparable.
+// Driver is the container backend of a Linux host (D-512): per-repo Docker volumes for the clone and HOME, one
+// hardened container per session behind the egress proxy.
 type Driver struct {
 	Config *config.Config
-	VM     VMSessions
-}
-
-// vmLive counts the running macOS VM sessions, for CountLive; nil on a host with no VM driver.
-func (d Driver) vmLive() func(context.Context) (int, error) {
-	if d.VM == nil {
-		return nil
-	}
-	return d.VM.LiveSessions
 }
 
 func (Driver) Kind() workspace.Kind { return workspace.KindContainer }
@@ -97,7 +82,7 @@ func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error
 		return err
 	}
 	sctx, span = sys.StartSpan(ctx, spanProxyEnsure)
-	err = EnsureProxy(sctx, d.Config, CountLive(d.vmLive()))
+	err = EnsureProxy(sctx, d.Config, CountLive)
 	span.End(err)
 	if err != nil {
 		return err

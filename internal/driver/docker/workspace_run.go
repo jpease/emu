@@ -47,6 +47,17 @@ func containerInventory(docker dockerOutput, needSizes bool) ([]workspace.Info, 
 	return ws, other, nil
 }
 
+// LeftoverVolumes is this instance's emu volumes (workspaces and HOMEs) in the host's Docker, which a macOS host has no
+// container route for any more (D-512): emu doctor names them with the command that removes them. ctx bounds the
+// docker run.
+func LeftoverVolumes(ctx context.Context) ([]string, error) {
+	out, err := sys.OutputCmd(ctx, dockercli.Docker(listArgs("{{.Name}}", "volume", "ls", "--filter", "label=emu=1")...))
+	if err != nil {
+		return nil, sys.Errorf("docker volume ls failed")
+	}
+	return strings.Fields(string(out)), nil
+}
+
 // volumeNames is the set of Docker volumes that exist. ctx is the trace parent of its docker run.
 func volumeNames(ctx context.Context) (map[string]bool, error) {
 	out, err := sys.OutputCmd(ctx, dockercli.Docker("volume", "ls", "-q"))
