@@ -24,19 +24,25 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The session images a Linux golden holds (DECISIONS D-410, D-412). `emu vm golden linux` loads the host's session
-// image (the pinned emu image, config.Config.Image) and every image extension built on it into the golden's Docker, in
-// a second boot after the seed's, so a session starts its container without a registry pull. <golden>.images records
-// what it loaded; the session and emu vm doctor refuse a golden whose base image was built from other image sources
-// than this emu's (image.pin's key for it), and a session refuses one whose copy of its extension is not the host's.
+// The session images a Linux golden holds (DECISIONS D-410, D-412, D-510). `emu vm golden linux` loads the session
+// image (config.Config.Image: the published image image.pin pins, pulled by emu's registry client, or the host's local
+// build when none is pinned for this binary's sources) and every image extension built on the host's base into the
+// golden's Docker, in a second boot after the seed's, so a session starts its container without a registry pull.
+// <golden>.images records what it loaded; the session and emu vm doctor refuse a golden whose base image was built
+// from other image sources than this emu's (image.pin's key for it), and a session refuses one whose copy of its
+// extension is not the host's.
 
 // goldenImage is one image in a Linux golden's Docker.
 type goldenImage struct {
-	Ref    string `json:"ref"`                 // the host's tag, which the guest's copy carries too
-	Host   string `json:"host_id"`             // the host image's ID it was saved from
+	Ref string `json:"ref"` // the image's tag, which the guest's copy carries
+	// Host is the host image's ID it was saved from, or for a pulled image its config's digest (the ID Docker's own
+	// store gives it).
+	Host   string `json:"host_id"`
+	Pulled string `json:"pulled,omitempty"`    // the published image it was pulled from, by digest; "" for the host's
 	Guest  string `json:"guest_id"`            // its ID in the guest's Docker: what a session runs
 	Assets string `json:"assets,omitempty"`    // the base image's emu.assets: the image/ sources it was built from
 	Ext    string `json:"extension,omitempty"` // an extension's name; "" for the base image
@@ -176,25 +182,44 @@ func resolveSessionImage(ctx context.Context, configDir, golden string, ext imag
 // imageIDShape is an image ID as docker image inspect prints it.
 var imageIDShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// hostSessionImages is what `emu vm golden linux` loads: the host's session image c.Image, refused unless it was built
-// from this binary's image/ sources (the container route's own check, which names emu build refresh), and each image
-// extension defined under the config directory whose image is on that base (current or edited since); the others are
-// named and left out. Every image must be arm64, the guest's architecture.
-func hostSessionImages(ctx context.Context, c *config.Config) (goldenImages, error) {
-	if err := dockercli.NeedDocker(ctx); err != nil {
-		return goldenImages{}, err
-	}
-	if err := dockerdriver.CheckImage(ctx, c); err != nil {
-		return goldenImages{}, err
-	}
-	base, err := armImage(ctx, c.Image)
-	if err != nil {
-		return goldenImages{}, err
-	}
-	gi := goldenImages{Base: goldenImage{Ref: c.Image, Host: base.ID, Assets: base.Labels[dockerdriver.LabelAssets]}}
+// sessionImages is what `emu vm golden linux` loads. The base, tagged c.Image: the published session image image.pin
+// pins for this binary's image/ sources, pulled into st (D-510); when none is pinned for them, the host's c.Image,
+// refused unless it was built from them (the container route's own check, which names emu build refresh). Then each
+// image extension defined under the config directory whose host image is on the host's base (current or edited
+// since); the others are named and left out, and all of them when the host's Docker does not answer. Every image
+// must be arm64, the guest's architecture.
+func sessionImages(ctx context.Context, c *config.Config, st registry.Store) (goldenImages, error) {
 	names, err := imageext.Defined(c.ConfigDir)
 	if err != nil {
 		return goldenImages{}, err
+	}
+	p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
+	if err != nil {
+		return goldenImages{}, err
+	}
+	var gi goldenImages
+	if pinned {
+		im, err := pullPublished(ctx, st, p)
+		if err != nil {
+			return gi, err
+		}
+		gi.Base = goldenImage{Ref: c.Image, Host: im.ID(), Pulled: im.Ref.String(), Assets: im.Labels[dockerdriver.LabelAssets]}
+	} else {
+		if err := dockercli.NeedDocker(ctx); err != nil {
+			return gi, sys.Errorf("image.pin pins no session image for this emu's image sources, so the host's Docker must hold one built from them: %v", err)
+		}
+		if err := dockerdriver.CheckImage(ctx, c); err != nil {
+			return gi, err
+		}
+		base, err := armImage(ctx, c.Image)
+		if err != nil {
+			return gi, err
+		}
+		gi.Base = goldenImage{Ref: c.Image, Host: base.ID, Assets: base.Labels[dockerdriver.LabelAssets]}
+	}
+	if len(names) > 0 && dockercli.NeedDocker(ctx) != nil {
+		sys.Info("not loading the image extensions (%s) into the Linux golden: they are built in the host's Docker, which does not answer", strings.Join(names, ", "))
+		return gi, nil
 	}
 	for _, s := range names {
 		n, err := imageext.ParseName(s)
@@ -234,11 +259,12 @@ const linuxLoadBoot = 45 * time.Minute
 
 // loadImages is the golden's second boot (D-410): in a Linux slot of its own (its MAC for the boot, under the memory
 // cap), it waits for the guest's filter and the admin's ssh with the scratch golden's host key pinned (known), starts
-// the guest's Docker, streams `docker save` of gi's images, by the host image IDs gi records, from the host into
-// `docker load` over that login (loadInto), records the guest's image IDs into gi after checking each loaded image's
-// labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly. The bundle gets
-// the golden's MAC back. No vm-pf rules and no neighbour check: the guest reaches nothing (its own filter drops
-// everything but the host's ssh), and the host key, made for this golden, is no other VM's until it is published.
+// the guest's Docker, streams gi's images into `docker load` over that login (loadInto: the pulled ones from the
+// image cache, the others by `docker save` of the host image IDs gi records), records the guest's image IDs into gi
+// after checking each loaded image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts
+// the guest down cleanly. The bundle gets the golden's MAC back. No vm-pf rules and no neighbour check: the guest
+// reaches nothing (its own filter drops everything but the host's ssh), and the host key, made for this golden, is no
+// other VM's until it is published.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
 	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.hostState, "golden linux", false, g.mem)
 	if err != nil {
@@ -283,7 +309,7 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 		return fmt.Errorf("start Docker in the golden: %w", err)
 	}
 	sys.Info("loading %s into the Linux golden's Docker", strings.Join(gi.refs(), ", "))
-	if err := loadInto(ctx, gu, admin, gi.all()); err != nil {
+	if err := loadInto(ctx, gu, admin, gi.all(), g.store); err != nil {
 		return err
 	}
 	if err := recordGuestIDs(ctx, gu, admin, gi); err != nil {
@@ -317,17 +343,43 @@ func loadTag(i int) string {
 	return instance.Image("emu-golden-load") + ":" + strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(i)
 }
 
-// loadInto streams `docker save` of the images ims, by the host image IDs they record, from the host's Docker into the
-// guest's `docker load` over l's login, then gives each loaded image its Ref as its tag in the guest. The host's
-// temporary tags (loadTag) are removed again however the load ends.
-func loadInto(ctx context.Context, gu guest, l login, ims []*goldenImage) error {
+// loadInto loads the images ims into the guest's Docker over l's login, each tagged its Ref there. A pulled one goes
+// from st's cache (streamArchive; pulled again if the cache lost it since); the others by `docker save` of the host
+// image IDs they record, from the host's Docker, then tagged in the guest. The host's temporary tags (loadTag) are
+// removed again however the load ends.
+func loadInto(ctx context.Context, gu guest, l login, ims []*goldenImage, st registry.Store) error {
+	var pulled []registry.Tagged
+	var host []*goldenImage
+	for _, im := range ims {
+		if im.Pulled == "" {
+			host = append(host, im)
+			continue
+		}
+		ref, err := registry.ParseRef(im.Pulled)
+		if err != nil {
+			return err
+		}
+		pi, err := pullRef(ctx, st, ref)
+		if err != nil {
+			return err
+		}
+		pulled = append(pulled, registry.Tagged{Image: pi, Tag: im.Ref})
+	}
+	if len(pulled) > 0 {
+		if err := streamArchive(ctx, gu, l, st, pulled); err != nil {
+			return err
+		}
+	}
+	if len(host) == 0 {
+		return nil
+	}
 	var tags, pairs []string
 	defer func() {
 		if len(tags) > 0 {
 			_ = dockercli.DockerQuiet(context.WithoutCancel(ctx), append([]string{"image", "rm"}, tags...)...)
 		}
 	}()
-	for i, im := range ims {
+	for i, im := range host {
 		t := loadTag(i)
 		if err := dockercli.DockerQuiet(ctx, "tag", im.Host, t); err != nil {
 			return fmt.Errorf("the host holds no image %s for %s any more (run emu vm golden linux again): %w", im.Host, im.Ref, err)

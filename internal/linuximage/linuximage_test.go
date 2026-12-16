@@ -17,24 +17,24 @@ import (
 
 const testAssets = "0123456789abcdef"
 
-// registry is a fake OCI registry over TLS for one repository: a token service, one manifest and its blobs. Every
+// fakeRegistry is a fake OCI registry over TLS for one repository: a token service, one manifest and its blobs. Every
 // /v2/ request without the token is answered with a bearer challenge.
-type registry struct {
+type fakeRegistry struct {
 	srv      *httptest.Server
 	name     string
 	manifest []byte
 	blobs    map[string][]byte
 }
 
-func newRegistry(t *testing.T, manifest []byte, blobs map[string][]byte) *registry {
+func newRegistry(t *testing.T, manifest []byte, blobs map[string][]byte) *fakeRegistry {
 	t.Helper()
-	r := &registry{name: "owner/emu-linux", manifest: manifest, blobs: blobs}
+	r := &fakeRegistry{name: "owner/emu-linux", manifest: manifest, blobs: blobs}
 	r.srv = httptest.NewTLSServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.srv.Close)
 	return r
 }
 
-func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
+func (r *fakeRegistry) serve(w http.ResponseWriter, req *http.Request) {
 	if req.URL.Path == "/token" {
 		if req.URL.Query().Get("scope") != "repository:"+r.name+":pull" {
 			http.Error(w, "bad scope", http.StatusBadRequest)
@@ -65,11 +65,11 @@ func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func (r *registry) pin(digest string) Pin {
+func (r *fakeRegistry) pin(digest string) Pin {
 	return Pin{Assets: testAssets, Repo: strings.TrimPrefix(r.srv.URL, "https://") + "/" + r.name, Digest: digest}
 }
 
-func (r *registry) client() Client { return Client{HTTP: r.srv.Client()} }
+func (r *fakeRegistry) client() Client { return Client{HTTP: r.srv.Client()} }
 
 // artifact is the manifest the release workflow pushes for a disk: the artifact type, the assets annotation and one
 // layer naming the disk's size and digest.
@@ -90,7 +90,7 @@ func artifact(t *testing.T, assets string, disk []byte) []byte {
 	return b
 }
 
-func fetch(t *testing.T, r *registry, p Pin) (Layer, string, error) {
+func fetch(t *testing.T, r *fakeRegistry, p Pin) (Layer, string, error) {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "disk.tar.xz")
 	l, err := r.client().Fetch(context.Background(), p, testAssets, dst)

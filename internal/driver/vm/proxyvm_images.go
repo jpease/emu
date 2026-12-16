@@ -16,17 +16,19 @@ import (
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
-	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The proxy VM's service images (D-461): Squid at compose.yaml's pinned digest, and the Go module proxy, the key
-// forwarder and the MCP gateway built from this binary's sources (their tags carry the digest of those sources). The
-// supervisor takes each from the host's Docker by its image ID, streams it into the guest's Docker over the admin's ssh
-// as the Linux golden's session images go (loadInto, D-410), and checks the copy: its layers (the uncompressed layer
-// digests, which a save and a load keep) must be the host image's. <bundle>.json records what the bundle holds; a
-// boot compares it with the host's images and the newest golden and makes the bundle again when either changed, and
-// checks the guest's image IDs against it before compose starts them.
+// The proxy VM's service images (D-461, D-510): Squid at compose.yaml's pinned digest, and the Go module proxy, the key
+// forwarder and the MCP gateway for this binary's sources. Squid, and each helper image.pin pins for this binary's
+// sources, is pulled by digest into the host's image cache (no Docker on the host); a helper it does not pin is built
+// in the host's Docker (its tag carries the digest of its sources). The supervisor streams each into the guest's
+// Docker over the admin's ssh as the Linux golden's session images go (loadInto, D-410), and checks the copy: its
+// layers (the uncompressed layer digests, which a save and a load keep and an image's config lists) must be the
+// image's. <bundle>.json records what the bundle holds; a boot compares it with the images now and the newest golden
+// and makes the bundle again when either changed, and checks the guest's image IDs against it before compose starts
+// them.
 
 // The service roles, in load order.
 const (
@@ -39,9 +41,10 @@ const (
 // proxyImage is one service image of the proxy VM.
 type proxyImage struct {
 	Role   string `json:"role"`
-	Ref    string `json:"ref"`                // the host's reference
-	Host   string `json:"host_id"`            // the host image's ID
-	Layers string `json:"layers"`             // the digest of the image's layer list on the host (layersDigest)
+	Ref    string `json:"ref"`                // the host's reference, or the pinned one of a pulled image
+	Host   string `json:"host_id"`            // the host image's ID, or a pulled image's config digest
+	Pulled string `json:"pulled,omitempty"`   // the image it was pulled from, by digest; "" for the host's
+	Layers string `json:"layers"`             // the digest of the image's layer list (layersDigest)
 	Guest  string `json:"guest_id,omitempty"` // its ID in the guest's Docker, once loaded
 }
 
@@ -50,7 +53,9 @@ type proxyImages []proxyImage
 
 // sameHost reports whether ims and o name the same roles with the same host images.
 func (ims proxyImages) sameHost(o proxyImages) bool {
-	return slices.EqualFunc(ims, o, func(a, b proxyImage) bool { return a.Role == b.Role && a.Host == b.Host && a.Layers == b.Layers })
+	return slices.EqualFunc(ims, o, func(a, b proxyImage) bool {
+		return a.Role == b.Role && a.Host == b.Host && a.Pulled == b.Pulled && a.Layers == b.Layers
+	})
 }
 
 // proxyGuestTag is the tag a service image has in the proxy VM's Docker, which compose and the sidecars run.
@@ -84,39 +89,44 @@ func writeProxyRecord(bundle string, r proxyRecord) error {
 	return config.WriteAtomic(proxyRecordPath(bundle), append(b, '\n'), 0o600)
 }
 
-// wantProxyImages are the host's service images now: Squid at compose.yaml's digest (pulled when the host lacks it,
-// as compose would), and the helper images built from this binary's sources (built when missing). Each must be arm64.
-func wantProxyImages(ctx context.Context, c *config.Config) (proxyImages, error) {
-	if err := dockercli.NeedDocker(ctx); err != nil {
-		return nil, err
-	}
-	compose, err := os.ReadFile(proxy.ComposeFile(c))
+// wantProxyImages are the service images now: Squid at compose.yaml's digest and each helper image.pin pins for this
+// binary's sources, pulled into st (already there after the first boot, so no request), and each helper it does not
+// pin from the host's Docker, built from this binary's sources when missing. Each must be arm64.
+func wantProxyImages(ctx context.Context, c *config.Config, st registry.Store) (proxyImages, error) {
+	squid, err := squidRef(c)
 	if err != nil {
 		return nil, err
 	}
-	squid, err := proxy.SquidImage(string(compose))
+	sq, err := pullRef(ctx, st, squid)
 	if err != nil {
 		return nil, err
 	}
-	if dockercli.DockerQuiet(ctx, "image", "inspect", squid) != nil {
-		if err := dockercli.DockerQuiet(ctx, "pull", "--platform", "linux/arm64", squid); err != nil {
-			return nil, sys.Errorf("pulling the proxy's image %s: %v", squid, err)
-		}
-	}
-	refs := []struct{ role, ref string }{{roleSquid, squid}}
+	out := proxyImages{pulledProxyImage(roleSquid, sq)}
+	reg := os.Getenv(dockerdriver.RegistryEnv)
 	for _, h := range []struct {
 		role string
 		img  *dockerdriver.HelperImage
 	}{{roleGoProxy, dockerdriver.GoProxyImage}, {roleKeyProxy, dockerdriver.KeyForwarderImage}, {roleMCPGW, dockerdriver.GatewayImage}} {
+		p, pinned, err := h.img.Pinned(reg)
+		if err != nil {
+			return nil, err
+		}
+		if pinned {
+			im, err := pullPublished(ctx, st, p)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, pulledProxyImage(h.role, im))
+			continue
+		}
+		if err := dockercli.NeedDocker(ctx); err != nil {
+			return nil, sys.Errorf("image.pin pins no %s image for this emu's sources, so the host's Docker must build it: %v", h.role, err)
+		}
 		ref, err := h.img.Ensure(ctx)
 		if err != nil {
 			return nil, err
 		}
-		refs = append(refs, struct{ role, ref string }{h.role, ref})
-	}
-	var out proxyImages
-	for _, r := range refs {
-		info, err := armImage(ctx, r.ref)
+		info, err := armImage(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -124,9 +134,15 @@ func wantProxyImages(ctx context.Context, c *config.Config) (proxyImages, error)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, proxyImage{Role: r.role, Ref: r.ref, Host: info.ID, Layers: layers})
+		out = append(out, proxyImage{Role: h.role, Ref: ref, Host: info.ID, Layers: layers})
 	}
 	return out, nil
+}
+
+// pulledProxyImage is the record of im, pulled for role.
+func pulledProxyImage(role string, im registry.Image) proxyImage {
+	ref := im.Ref.String()
+	return proxyImage{Role: role, Ref: ref, Host: im.ID(), Pulled: ref, Layers: layersOf(im.DiffIDs)}
 }
 
 // hostLayers is layersDigest of the host image id.
@@ -150,8 +166,13 @@ func layersDigest(js string) (string, error) {
 			return "", fmt.Errorf("not a layer digest: %.80q", l)
 		}
 	}
+	return layersOf(layers), nil
+}
+
+// layersOf is the digest of the uncompressed layer digests layers (an image config's rootfs.diff_ids), in order.
+func layersOf(layers []string) string {
 	sum := sha256.Sum256([]byte(strings.Join(layers, "\n")))
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // proxyBundle is the proxy VM's bundle for golden and the host's images want: the existing one when its record names
@@ -205,12 +226,14 @@ func (p proxyVM) loadServices(ctx context.Context, b *proxyBoot, rec proxyRecord
 	}
 	ims := make([]*goldenImage, len(want))
 	for i, im := range want {
-		ims[i] = &goldenImage{Ref: proxyGuestTag(im.Role), Host: im.Host}
+		ims[i] = &goldenImage{Ref: proxyGuestTag(im.Role), Host: im.Host, Pulled: im.Pulled}
 	}
 	sys.Info("loading the proxy VM's service images (%d)", len(want))
-	if err := loadInto(ctx, b.g, b.admin, ims); err != nil {
+	st := imageStore(p.d.c)
+	if err := loadInto(ctx, b.g, b.admin, ims, st); err != nil {
 		return err
 	}
+	pruneImageCache(p.d.c, st)
 	ids, layers, err := guestImages(ctx, b.g, b.admin, want)
 	if err != nil {
 		return err
