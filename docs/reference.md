@@ -4016,7 +4016,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Uncommitted changes are not in it.
 - It prints the result with all the kept output. It exits 1 when the result flags the commit (the command failed or timed out, or the run could not start), whatever the command's own status was. That status is in the output (`exit N`) and in `--json`. With `--json` it prints one document instead (see [Exit codes](#exit-codes)).
 - The result goes to the same `$EMU_STATE/verify/<slug>.json`, marked `"manual": true` (`emu review --json` shows `manual`; the text says `manual run`). It replaces the earlier result for that commit and leaves the other results. An import never reuses it.
-- With no `verify` key, Docker not running or the image extension not built, it stops with `error:` and `try:` lines. On the macOS VM route it does the same when the route is not set up, both VM slots are in use or the VM does not come up: `verify not run: ...` and a `try:` line.
+- With no `verify` key, or the image extension not built, it stops with `error:` and `try:` lines; on a Linux host so does Docker not running. On the VM routes it does the same when the route is not set up, the VM slots are in use or the VM does not come up: `verify not run: ...` and a `try:` line.
 
 **The base commit.** Next to each result that ran, emu shows the same command's result on the branch's base, so a failure that was already there is not mistaken for a regression: `base 3a06cefbe3dc: exit 1 too (3.2s; information only, the branch stays flagged)`.
 
@@ -4027,7 +4027,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - It runs once per base commit, command and image. The result is cached in `$EMU_STATE/verify/base/<slug>.json` (the latest 64 runs) and reused by later imports, `emu verify` and other branches on the same base. A changed `verify` command or `image` key runs it again; a rebuilt image does not. A base that did not run, or whose dependency fetches failed, is not cached.
 - The text reports show the base's exit status and duration. `emu review --json` carries its output too (`verify.base`).
 
-**When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with Docker not running or the image not built (`emu build refresh`, `emu build NAME`). On the macOS VM route it happens when the route is not set up, both VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
+**When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with the image not built (`emu build refresh`, `emu build NAME`), and on a Linux host with Docker not running. On the VM routes (macOS) it happens when the route is not set up, the VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
 
 **Comparing with the base's failures** (D-148): see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
 
