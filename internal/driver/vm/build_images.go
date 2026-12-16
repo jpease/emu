@@ -37,6 +37,9 @@ type ImageBuild struct {
 	Extensions func(im imageext.Images, baseChanges bool) ([]string, error)
 	// Each builds each of names in turn with build, reporting a failure without stopping the others.
 	Each func(names []string, build func(imageext.Name) error) error
+	// WarnRestart warns the owner about the live VMs before a run that builds helper images (which restarts the
+	// instance's proxy VM) starts its build VM, so the build VM is not among them.
+	WarnRestart func()
 }
 
 // buildJob is one image the build VM builds, and what follows: check and tag it.
@@ -96,6 +99,9 @@ func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
 	names, baseChanges, err := ib.plan(ctx, b)
 	if err != nil {
 		return err
+	}
+	if len(ib.offline) > 0 && b.WarnRestart != nil {
+		b.WarnRestart()
 	}
 	if err := ib.runHelpers(ctx); err != nil {
 		return err

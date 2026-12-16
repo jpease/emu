@@ -377,6 +377,9 @@ func (o buildCommand) Exec(c *config.Config) error {
 			Base: o.all || o.refresh || o.base, Refresh: o.refresh, Local: o.local,
 			Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
 			Each:       buildEach,
+			WarnRestart: func() {
+				warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "build", "restarts")
+			},
 		})
 	} else {
 		err = o.dockerBuild(c)
