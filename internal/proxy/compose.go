@@ -140,13 +140,22 @@ type LogSource struct {
 	Read   func() ([]byte, error) // the lines of the query's kind, as readLogArgs's grep prints them
 	Who    SessionOf              // names each entry's session; nil names none
 	Rotate func()                 // bounds the log once it has been read (RotateAccessLog); nil for nothing
+	Fix    string                 // the command that brings the log back when Read fails
 }
+
+// DockerLogFix is the fix for an unreadable Docker stack log: `emu up` starts the proxy container again.
+const DockerLogFix = "emu up"
+
+// VMLogFix is the fix for an unreadable proxy VM log: the VM is up and ready, so a stop and a start remake it. `emu up`
+// alone would find it running and change nothing.
+const VMLogFix = "emu vm proxy stop; emu up"
 
 // DockerLog is the Docker stack's proxy log of kind, its sessions named by who.
 func DockerLog(kind string, who SessionOf) LogSource {
 	return LogSource{Who: who,
 		Read:   func() ([]byte, error) { return docker.Docker(readLogArgs(AccessLogDir, kind)...).Output() },
-		Rotate: func() { RotateAccessLog(context.Background()) }}
+		Rotate: func() { RotateAccessLog(context.Background()) },
+		Fix:    DockerLogFix}
 }
 
 // ProxyLog prints the log entries q selects from src, one per line or, with q.JSON, as one JSON array. A log that
@@ -207,7 +216,8 @@ func RotateAccessLog(ctx context.Context) {
 // printProxyLog prints what src returns, the grep of its log, as q selects it, and reports how many entries it
 // dropped as VM background traffic. now decides which entries print their date.
 func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidden int, err error) {
-	out, err := logOutput(src.Read())
+	b, rerr := src.Read()
+	out, err := logOutput(b, rerr, src.Fix)
 	if err != nil {
 		return 0, err
 	}
@@ -239,7 +249,7 @@ func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidde
 
 // logOutput is the grep's output, or an error when the log could not be read. grep exits 1 with no stderr when
 // nothing matches, which is an empty log; any other failure (no proxy container, docker failing) is an error.
-func logOutput(out []byte, err error) (string, error) {
+func logOutput(out []byte, err error, fix string) (string, error) {
 	if err == nil {
 		return string(out), nil
 	}
@@ -251,7 +261,7 @@ func logOutput(out []byte, err error) (string, error) {
 	if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
 		why = sys.Sanitize(strings.TrimSpace(string(ee.Stderr)))
 	}
-	return "", sys.Refuse("cannot read the proxy log: "+why, "emu up")
+	return "", sys.Refuse("cannot read the proxy log: "+why, fix)
 }
 
 func printLog(w io.Writer, entries []LogEntry, asJSON bool, now time.Time) error {

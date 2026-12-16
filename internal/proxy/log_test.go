@@ -76,7 +76,18 @@ func sh(script string) func() ([]byte, error) {
 
 // printOne is printProxyLog of the log read by read, its sessions named by who.
 func printOne(w *bytes.Buffer, read func() ([]byte, error), who SessionOf, q LogQuery, now time.Time) (int, error) {
-	return printProxyLog(w, LogSource{Read: read, Who: who}, q, now)
+	return printProxyLog(w, LogSource{Read: read, Who: who, Fix: DockerLogFix}, q, now)
+}
+
+// A macOS proxy VM log that cannot be read names the VM's restart, not `emu up` alone, which finds the VM running.
+func TestUnreadableVMProxyLogNamesTheVMRestart(t *testing.T) {
+	var b bytes.Buffer
+	read := func() ([]byte, error) { return nil, errors.New("ssh: connection reset") }
+	_, err := printProxyLog(&b, LogSource{Read: read, Fix: VMLogFix}, LogQuery{Count: 40}, logNow)
+	var r sys.Refusal
+	if !errors.As(err, &r) || r.Try != VMLogFix || !strings.Contains(r.What, "connection reset") {
+		t.Errorf("err = %v, want a sys.Refusal with the ssh error and try %q", err, VMLogFix)
+	}
 }
 
 func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
@@ -84,8 +95,8 @@ func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
 		var b bytes.Buffer
 		_, err := printOne(&b, sh("echo 'Error: No such container: emu-proxy' >&2; exit 1"), nil, LogQuery{Count: 40, JSON: asJSON}, logNow)
 		var r sys.Refusal
-		if !errors.As(err, &r) || r.Try != "emu up" || !strings.Contains(r.What, "No such container") {
-			t.Errorf("json=%v: err = %v, want a sys.Refusal with the docker error and try %q", asJSON, err, "emu up")
+		if !errors.As(err, &r) || r.Try != DockerLogFix || !strings.Contains(r.What, "No such container") {
+			t.Errorf("json=%v: err = %v, want a sys.Refusal with the docker error and try %q", asJSON, err, DockerLogFix)
 		}
 		if b.Len() != 0 {
 			t.Errorf("json=%v: stdout = %q, want nothing", asJSON, b.String())

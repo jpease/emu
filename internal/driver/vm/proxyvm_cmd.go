@@ -144,7 +144,7 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"}, args...)...)
 	}
 	read := emptyOnNoMatch(docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)))
-	return proxy.LogSource{Who: who,
+	return proxy.LogSource{Who: who, Fix: proxy.VMLogFix,
 		Read: func() ([]byte, error) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
