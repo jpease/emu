@@ -234,9 +234,10 @@ func removeWork(dir string) {
 }
 
 // create makes the golden from the verified archive: disk.raw extracted sparsely into work, the keys and the seed,
-// linux-create into a scratch bundle, the first boot, a clone of it kept as the build bundle (keepBuildBundle), the
-// session images loaded, then the scratch bundle renamed to the golden's name with its known_hosts beside it. With
-// buildOnly it stops after the build bundle, and makes nothing when that is there already.
+// linux-create into a scratch bundle, the first boot, a clone of it kept as the build bundle (keepBuildBundle) unless
+// one of this disk is there already, the session images loaded, then the scratch bundle renamed to the golden's name
+// with its known_hosts beside it. With buildOnly it stops after the build bundle, and makes nothing when that is there
+// already.
 func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets string) error {
 	name := linuxGoldenName(digest, g.images)
 	golden := g.img.golden(name)
@@ -273,7 +274,9 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
 		return err
 	}
-	if err := g.keepBuildBundle(ctx, partial, build, known); err != nil {
+	if exists(linuxKnownHosts(build)) {
+		sys.Info("kept the build bundle %s: it holds this image's disk", build)
+	} else if err := g.keepBuildBundle(ctx, partial, build, known); err != nil {
 		return err
 	}
 	if g.buildOnly {
