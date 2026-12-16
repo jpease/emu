@@ -450,7 +450,11 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	return rc, reason, nil
 }
 
-// pickRun picks the backend of a session on root, checks Docker, and applies the policy to o (resolveRun).
+// needDocker is pickRun's Docker probe; tests replace it.
+var needDocker = docker.NeedDocker
+
+// pickRun picks the backend of a session on root, checks Docker when the backend is the container route's (a VM
+// session needs none, D-512), and applies the policy to o (resolveRun).
 func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug) (driver.Driver, resolvedRun, error) {
 	sctx, span := sys.StartSpan(ctx, spanRoute)
 	d, err := Drivers(c).For(sctx, root, o.ForceLinux)
@@ -458,8 +462,10 @@ func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root r
 	if err != nil {
 		return nil, resolvedRun{}, err
 	}
-	if err := sys.InSpan(ctx, spanDockerNeed, docker.NeedDocker); err != nil {
-		return nil, resolvedRun{}, err
+	if !d.Kind().VM() {
+		if err := sys.InSpan(ctx, spanDockerNeed, needDocker); err != nil {
+			return nil, resolvedRun{}, err
+		}
 	}
 	sctx, span = sys.StartSpan(ctx, spanResolveRun)
 	rp, err := resolveRun(sctx, c, o, root, d)

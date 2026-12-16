@@ -16,6 +16,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -193,5 +194,38 @@ func TestLiveSessionsListsTheVM(t *testing.T) {
 	got, notes = liveSessions(context.Background(), f, ws)
 	if len(got) != 0 || len(notes) != 2 || !strings.Contains(notes[0], "vm_dir unreadable") {
 		t.Errorf("failing Live: sessions %+v, notes %q", got, notes)
+	}
+}
+
+// withDefaults is a fakeBackend whose policy defaults are the zero ones, as resolveRun reads them.
+type withDefaults struct{ *fakeBackend }
+
+func (withDefaults) Defaults() driver.Defaults { return driver.Defaults{} }
+
+// A VM session needs no Docker (D-512): emu run probes Docker only when the repo's route is the container route, so
+// a Mac with Docker not running still starts its Linux VM sessions.
+func TestPickRunProbesDockerOnlyForContainers(t *testing.T) {
+	root := commitRepo(t, "a.go")
+	slug, _ := repo.SlugOf(root)
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	probes := 0
+	oldNeed, oldDrivers := needDocker, hostDrivers
+	needDocker = func(context.Context) error { probes++; return errors.New("Docker is not running") }
+	t.Cleanup(func() { needDocker, hostDrivers = oldNeed, oldDrivers })
+	for _, tc := range []struct {
+		kind  workspace.Kind
+		probe bool
+	}{{workspace.KindLinuxVM, false}, {workspace.KindContainer, true}} {
+		probes = 0
+		b := withDefaults{&fakeBackend{kind: tc.kind}}
+		if tc.kind == workspace.KindContainer {
+			hostDrivers = func(*config.Config) driver.Registry { return driver.Registry{Container: b} }
+		} else {
+			hostDrivers = func(*config.Config) driver.Registry { return driver.Registry{LinuxVM: b} }
+		}
+		_, _, err := pickRun(context.Background(), c, &driver.RunOptions{Tool: tool.ToolShell}, root, slug)
+		if got := probes > 0; got != tc.probe || (err != nil) != tc.probe {
+			t.Errorf("%s: probed Docker %v (want %v), err %v", tc.kind, got, tc.probe, err)
+		}
 	}
 }
