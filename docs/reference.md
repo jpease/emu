@@ -1229,8 +1229,8 @@ prints the checks as a document (see [Exit codes](#exit-codes)).
   packages.
 - **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
   (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
-  this instance's workspace volumes of the container route an earlier emu used, `Docker volumes` names them with the
-  `docker volume rm` command, to run after bringing their work back with that earlier emu (D-512).
+  this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, `Docker volumes` names
+  them with the `docker volume rm` command, to run after bringing their work back with that earlier emu (D-512).
 - **macOS also:** Xcode and Swift 6 (they build `emu-vm`); `emu-vm` beside `emu` and signed; `vm-pf` and its
   sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must

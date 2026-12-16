@@ -300,8 +300,9 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	return append(out, c)
 }
 
-// leftoverCheck names the Docker volumes of this instance's earlier container route workspaces, with the command that
-// removes them, when the host's Docker answers and holds any (D-512). It is not required: emu no longer uses them.
+// leftoverCheck names this instance's emu volumes (label emu=1: the container route's workspaces and HOMEs, its
+// proxy's log), with the command that removes them, when the host's Docker answers and holds any (D-512). It is not
+// required: emu no longer uses them on macOS.
 func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 	if env.DockerCLI() != nil {
 		return doctorCheck{}, false
@@ -314,7 +315,7 @@ func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	return doctorCheck{Route: doctorLeftover, Name: "Docker volumes", State: checkMissing,
-		Detail: fmt.Sprintf("%d volume(s) of container route workspaces and HOMEs, which this emu no longer runs or imports: %s",
+		Detail: fmt.Sprintf("%d emu volume(s) the container route used (workspaces, HOMEs, the proxy's log), which this emu no longer runs or imports: %s",
 			len(vols), strings.Join(vols, " ")),
 		Fix: "bring back any work they hold with the earlier emu first (emu import), then: docker volume rm " + strings.Join(vols, " ")}, true
 }
