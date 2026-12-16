@@ -510,7 +510,7 @@ const (
 // returns with the use lock held exclusively. A relay whose ssh exits is started again.
 func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (string, *os.File) {
 	clk := p.d.fx.clk
-	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(proxy.VMRelayPorts()[0])) }}
+	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(healthProbePort())) }}
 	var idleSince time.Time
 	for {
 		select {
@@ -585,6 +585,9 @@ func (h *proxyHealth) dead(now time.Time) bool {
 
 // healthProbeHost is what squidAnswers CONNECTs to.
 const healthProbeHost = "emu-health.invalid:443"
+
+// healthProbePort is the listener the supervisor's probe reaches Squid on: the relay's first.
+func healthProbePort() int { return proxy.VMRelayPorts()[0] }
 
 // squidAnswers reports whether Squid gives a status line, within 5 s, to a CONNECT through the relay's socket sock: the
 // host on no list gets 403 without a lookup (the .invalid name never resolves), so the probe needs no DNS and reaches

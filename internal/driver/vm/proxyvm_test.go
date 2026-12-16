@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -226,16 +227,73 @@ func TestLayersDigest(t *testing.T) {
 	}
 }
 
-// emu denied does not show the supervisor's health probe, which Squid denies every 10 s, and shows a session's request
-// for the same host on another port.
+// emu denied does not show the supervisor's health probe, which Squid denies every 10 s, and shows every other line:
+// a session's denials, look-alike hosts, and the probe's host in another field or on another listener.
 func TestProxyVMLogDropsTheHealthProbes(t *testing.T) {
-	log := "1700000000.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:443 - HIER_NONE/- - 3128\n" +
-		"1700000001.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT example.com:443 - HIER_NONE/- - 3141\n" +
-		"1700000002.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:8443 - HIER_NONE/- - 3141\n"
-	want := "1700000001.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT example.com:443 - HIER_NONE/- - 3141\n" +
-		"1700000002.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT emu-health.invalid:8443 - HIER_NONE/- - 3141\n"
-	if got := string(withoutProbes(log)); got != want {
-		t.Errorf("withoutProbes = %q, want %q", got, want)
+	probe := strconv.Itoa(healthProbePort())
+	line := func(method, url, user, port string) string {
+		return "1700000000.000 0 172.29.254.1 TCP_DENIED/403 0 " + method + " " + url + " " + user + " HIER_NONE/- - " + port + "\n"
+	}
+	for _, tc := range []struct {
+		name, line string
+		dropped    bool
+	}{
+		{"the probe", line("CONNECT", healthProbeHost, "-", probe), true},
+		{"the probe, no trailing newline", strings.TrimSuffix(line("CONNECT", healthProbeHost, "-", probe), "\n"), true},
+		{"a session's denial", line("CONNECT", "example.com:443", "-", probe), false},
+		{"a GET denial", line("GET", "http://example.com/", "-", "3141"), false},
+		{"another port of the host", line("CONNECT", "emu-health.invalid:8443", "-", probe), false},
+		{"another .invalid host", line("CONNECT", "emu-health2.invalid:443", "-", probe), false},
+		{"a longer name ending in it", line("CONNECT", "x.emu-health.invalid:443", "-", probe), false},
+		{"the host in the user field", line("CONNECT", "example.com:443", healthProbeHost, probe), false},
+		{"the host in a GET's URL", line("GET", "http://example.com/?"+healthProbeHost, "-", probe), false},
+		{"the probe's request on another listener", line("CONNECT", healthProbeHost, "-", "3141"), false},
+		{"a line cut short", "1700000000.000 0 172.29.254.1 TCP_DENIED/403 0 CONNECT " + healthProbeHost + "\n", false},
+	} {
+		want := tc.line
+		if tc.dropped {
+			want = ""
+		}
+		kept := line("CONNECT", "kept.example:443", "-", "3141")
+		in, out := kept+tc.line, kept+want
+		if strings.HasSuffix(tc.line, "\n") { // a line without its newline can only be the log's last
+			in, out = in+kept, out+kept
+		}
+		if got := string(withoutProbes(in)); got != out {
+			t.Errorf("%s: withoutProbes = %q, want %q", tc.name, got, out)
+		}
+	}
+}
+
+// The proxy VM's log read succeeds with no output when grep matched nothing, and fails with docker's reason when the
+// proxy container is missing or the daemon fails, both of which exit 1 too: only grep's no-match is an empty log.
+func TestEmptyOnNoMatch(t *testing.T) {
+	for _, tc := range []struct {
+		name, cmd, out, stderr string
+		status                 int
+	}{
+		{"matches", `printf 'a\nb\n'`, "a\nb\n", "", 0},
+		{"no match", `sh -c 'exit 1'`, "", "", 0},
+		{"no such container", `sh -c 'echo "Error response from daemon: No such container: emu-proxy" >&2; exit 1'`, "",
+			"Error response from daemon: No such container: emu-proxy\n", 1},
+		{"daemon down", `sh -c 'echo "Cannot connect to the Docker daemon" >&2; exit 1'`, "", "Cannot connect to the Docker daemon\n", 1},
+		{"grep's own error", `sh -c 'echo "grep: access.log: Permission denied" >&2; exit 2'`, "", "grep: access.log: Permission denied\n", 2},
+		{"docker exec failing", `sh -c 'exit 126'`, "", "", 126},
+	} {
+		cmd := exec.Command("/bin/sh", "-c", emptyOnNoMatch(tc.cmd))
+		var out, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		err := cmd.Run()
+		status := 0
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			status = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if status != tc.status || out.String() != tc.out || stderr.String() != tc.stderr {
+			t.Errorf("%s: status %d, stdout %q, stderr %q; want %d, %q, %q", tc.name, status, out.String(), stderr.String(), tc.status, tc.out, tc.stderr)
+		}
 	}
 }
 

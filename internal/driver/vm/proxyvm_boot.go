@@ -63,6 +63,14 @@ type preparedBundle struct {
 	fresh  bool
 }
 
+// noGolden refuses, naming emu vm golden linux, when vmDir holds no Linux golden for the proxy VM to clone.
+func (p proxyVM) noGolden(vmDir string) error {
+	if why := p.d.notSetUp(vmDir); why != "" {
+		return sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none: "+why, p.d.plat.setUp)
+	}
+	return nil
+}
+
 // prepare checks the route is set up and makes or keeps the bundle (proxyBundle) for the newest golden and the service
 // images.
 func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, err error) {
@@ -71,8 +79,8 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 	if err != nil {
 		return pb, err
 	}
-	if why := d.notSetUp(vmDir); why != "" {
-		return pb, sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none: "+why, d.plat.setUp)
+	if err := p.noGolden(vmDir); err != nil {
+		return pb, err
 	}
 	if pb.golden, err = d.golden(vmDir, ""); err != nil {
 		return pb, err

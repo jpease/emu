@@ -254,7 +254,12 @@ func (e *env) packageForwards(ctx context.Context, tools []policy.VMTool, slot i
 	if !needsProxy(tools) {
 		return provisionForwards{}, nil
 	}
-	pv := New(e.c).proxyVM()
+	d := New(e.c)
+	d.fx, d.pfHelper = e.fx, e.pfHelper
+	if err := d.proxyVMSetUp(ctx, e.img.dir); err != nil {
+		return provisionForwards{}, err
+	}
+	pv := d.proxyVM()
 	if _, err := pv.ensure(ctx); err != nil {
 		return provisionForwards{}, err
 	}

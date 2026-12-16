@@ -23,6 +23,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -910,6 +911,41 @@ func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "mem = \"16g\"\ncpus = 4\n")
 	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") || !strings.Contains(err.Error(), "--force-linux") || proxied {
 		t.Errorf("vm_dir unset: %v (proxied %v)", err, proxied)
+	}
+}
+
+// A macOS session leaves through the proxy VM, a clone of the Linux golden (D-511): with none, the session check refuses
+// at once, naming emu vm golden linux, rather than after the proxy VM's supervisor gives up; and so does golden
+// provisioning's package tunnel. An outdated vm-pf is refused before the proxy VM starts too, its boot loading the rules.
+func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Doctor refuses a non-macOS host first (TestDoctorRefusesFirstOnLinux); the checks after it need a macOS host")
+	}
+	r := newRig(t)
+	proxied := false
+	r.d.ensureProxy = func(context.Context, *config.Config) error { proxied = true; return nil }
+	if err := os.RemoveAll(filepath.Join(r.vmDir, testLinuxGolden)); err != nil {
+		t.Fatal(err)
+	}
+	err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB)
+	var ref sys.Refusal
+	if !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, "no Linux golden image in "+r.vmDir) {
+		t.Errorf("no Linux golden: %v; want a refusal naming emu vm golden linux", err)
+	}
+	e := goldenEnv(r)
+	npm := policy.VMTool{Name: "prettier", Kind: policy.VMToolNPM, Version: "3.0.0"}
+	if _, err := e.packageForwards(context.Background(), []policy.VMTool{npm}, 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+		t.Errorf("provisioning without a Linux golden: %v; want a refusal naming emu vm golden linux", err)
+	}
+	if err := os.Mkdir(filepath.Join(r.vmDir, testLinuxGolden), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); !errors.As(err, &ref) || ref.Try != "emu vm install" {
+		t.Errorf("drifted vm-pf: %v; want a refusal naming emu vm install", err)
+	}
+	if proxied {
+		t.Error("the proxy VM started before a refusal")
 	}
 }
 

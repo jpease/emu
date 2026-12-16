@@ -1,12 +1,14 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,12 +144,21 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 	docker := func(args []string) string {
 		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"}, args...)...)
 	}
-	// grep exits 1 when nothing matches, an empty log: the remote shell makes that a success, as logOutput would.
-	read := docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)) + `; s=$?; [ "$s" -ne 1 ] || s=0; exit "$s"`
+	read := emptyOnNoMatch(docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)))
 	return proxy.LogSource{Name: "the proxy VM", Who: who,
 		Read: func() ([]byte, error) {
-			out, err := g.capture(context.Background(), admin, read, nil, proxyLogLimit)
-			return withoutProbes(out), err
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			out, errOut := &sys.CapBuffer{Left: proxyLogLimit, OnOver: cancel}, &sys.CapBuffer{Left: 4 << 10, OnOver: func() {}}
+			err := g.ssh(ctx, admin, read, cmdIO{stdout: out, stderr: errOut})
+			switch {
+			case out.Over:
+				return nil, errGuestOutputCap
+			case err != nil:
+				// Not the ssh's exit status, which logOutput would take for grep's when it is 1: the read failed.
+				return nil, errors.New(cmp.Or(sys.Sanitize(strings.TrimSpace(string(errOut.Bytes()))), err.Error()))
+			}
+			return withoutProbes(string(out.Bytes())), nil
 		},
 		Rotate: func() {
 			_ = g.ssh(context.Background(), admin, docker(proxy.RotateLogArgs(proxyContainer, proxy.AccessLogDir, proxy.AccessLogCapKiB)),
@@ -155,13 +166,22 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 		}}, true
 }
 
+// emptyOnNoMatch is the remote command that runs cmd, a docker exec of grep, and succeeds with no output when grep
+// matched nothing: exit 1 and nothing on stderr. docker exits 1 too when the container is missing or the daemon fails,
+// with the reason on stderr, which is passed on with the status.
+func emptyOnNoMatch(cmd string) string {
+	return `{ e=$(` + cmd + ` 2>&1 >&3 3>&-); s=$?; } 3>&1; if [ "$s" -eq 1 ] && [ -z "$e" ]; then exit 0; fi; ` +
+		`[ -z "$e" ] || printf '%s\n' "$e" >&2; exit "$s"`
+}
+
 // withoutProbes is the access log lines of log but the supervisor's health probes (squidAnswers), one every 10 s
-// while the proxy VM runs: Squid denies and logs each.
+// while the proxy VM runs, which Squid denies and logs: a CONNECT to healthProbeHost on the listener the probe uses,
+// the method, URL and listener port being the 6th, 7th and 11th fields (proxy.ParseLog).
 func withoutProbes(log string) []byte {
-	probe := " CONNECT " + healthProbeHost + " "
+	port := strconv.Itoa(healthProbePort())
 	var b []byte
 	for l := range strings.Lines(log) {
-		if !strings.Contains(l, probe) {
+		if f := strings.Fields(l); len(f) < 11 || f[5] != "CONNECT" || f[6] != healthProbeHost || f[10] != port {
 			b = append(b, l...)
 		}
 	}

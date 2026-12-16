@@ -66,7 +66,7 @@ func sidecarDir(kind string) (string, error) {
 // sidecarStart is one start of a sidecar in the proxy VM: the ssh that runs it and forwards hostSock to its socket.
 type sidecarStart struct {
 	kind     string // "keys", "mcp": its directory's prefix
-	image    string // the role whose guest tag it runs
+	image    string // the image it runs, a tag in the proxy VM's Docker
 	egress   int    // Squid's listener in the guest
 	sockName string // its socket's name in its directory
 	hostSock string
@@ -87,7 +87,7 @@ func (p proxyVM) startSidecar(ctx context.Context, st proxyState, sc sidecarStar
 		return nil, err
 	}
 	name := "emu-" + filepath.Base(dir)
-	remote := sidecarCommand(name, dir, proxyGuestTag(sc.image), sc.egress, sc.args(dir+"/"+sc.sockName))
+	remote := sidecarCommand(name, dir, sc.image, sc.egress, sc.args(dir+"/"+sc.sockName))
 	return p.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: g.args(admin, sshMode{local: []string{sc.hostSock + ":" + dir + "/" + sc.sockName}}, remote),
 		io: cmdIO{stdin: sc.stdin, stdout: sc.stdout, stderr: sc.stderr}, setpgid: true})
 }
@@ -105,7 +105,7 @@ func (s *session) runKeysVM(ctx context.Context, kp *keyProc) error {
 		return err
 	}
 	started, stderr := make(chan struct{}), &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "keys", image: roleKeyProxy, egress: proxy.SquidPortKeys,
+	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "keys", image: proxyGuestTag(roleKeyProxy), egress: proxy.SquidPortKeys,
 		sockName: keySocketName, hostSock: kp.sock, args: func(sock string) []string { return keyArgs(ks, creds, sock) },
 		stdin: r, stdout: &startLine{ch: started}, stderr: stderr})
 	_ = r.Close()
@@ -149,7 +149,7 @@ func (s *session) runMCPVM(ctx context.Context, mp *mcpProc) error {
 		return err
 	}
 	stderr := &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "mcp", image: roleMCPGW, egress: proxy.SquidPortMCP,
+	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "mcp", image: gatewayImage(), egress: proxy.SquidPortMCP,
 		sockName: mcpSocketName, hostSock: mp.sock, args: mcpArgs, stdin: inR, stdout: outW, stderr: stderr})
 	_, _ = inR.Close(), outW.Close()
 	if err != nil {

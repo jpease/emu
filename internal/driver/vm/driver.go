@@ -144,10 +144,7 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
 		return err
 	}
-	problems, err := d.sessionHostProblems(ctx, vmDir)
-	if err != nil {
-		return err
-	}
+	problems := d.sessionHostProblems(ctx, vmDir)
 	g := ""
 	if len(problems) == 0 {
 		if err := sys.InSpan(ctx, "golden.session", func(context.Context) (err error) { g, err = d.sessionGolden(vmDir, ""); return err }); err != nil {
@@ -168,9 +165,9 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	return d.checkFree(vmDir, minFree)
 }
 
-// beforeProxy refuses before the proxy starts: a route that is not set up (vm_dir or its golden missing), so a repo
-// that only needs another route does not wait for compose first; and on the Linux VM route, whose proxy is a VM that
-// starting boots, an outdated vm-pf or sudoers rule (pfSetUp).
+// beforeProxy refuses before the proxy VM starts, which both VM routes' sessions leave through (D-511): a route that is
+// not set up (vm_dir or its golden missing), so a repo that only needs another route waits for nothing first; then
+// what the proxy VM's boot needs (proxyVMSetUp).
 func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 	if why := d.notSetUp(vmDir); why != "" {
 		if d.plat.linux {
@@ -178,26 +175,27 @@ func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 		}
 		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
 	}
-	if d.plat.linux {
-		return d.pfSetUp(ctx)
-	}
-	return nil
+	return d.proxyVMSetUp(ctx, vmDir)
 }
 
-// sessionHostProblems are what keeps a session from starting on the host once the proxy runs: vm_dir's checks,
-// entries of another account in it, emu-vm's install and entitlement, and on the macOS VM route vm-pf's drift (the
-// Linux VM route checked it before its proxy started).
-func (d *Driver) sessionHostProblems(ctx context.Context, vmDir string) ([]string, error) {
+// proxyVMSetUp refuses at once what would otherwise fail the proxy VM's boot only after its supervisor's retries: no
+// Linux golden in vmDir for it to clone, or an outdated vm-pf or sudoers rule (pfSetUp), whose rules its boot loads.
+func (d *Driver) proxyVMSetUp(ctx context.Context, vmDir string) error {
+	if err := d.proxyVM().noGolden(vmDir); err != nil {
+		return err
+	}
+	return d.pfSetUp(ctx)
+}
+
+// sessionHostProblems are what keeps a session from starting on the host once the proxy VM runs: vm_dir's checks,
+// entries of another account in it, and emu-vm's install and entitlement (vm-pf's setup was checked before the proxy
+// VM started, beforeProxy).
+func (d *Driver) sessionHostProblems(ctx context.Context, vmDir string) []string {
 	problems := vmDirProblems(vmDir, statfsInfo)
 	if foreign, err := foreignEntries(vmDir); err == nil && len(foreign) > 0 {
 		problems = append(problems, fmt.Sprintf("vm_dir holds entries owned by another account: %s (remove them or chown them to you)", strings.Join(foreign, ", ")))
 	}
-	problems = append(problems, d.vmTool(ctx, d.exe())...)
-	if d.plat.linux {
-		return problems, nil
-	}
-	hp, err := d.helperDrift(ctx)
-	return append(problems, hp...), err
+	return append(problems, d.vmTool(ctx, d.exe())...)
 }
 
 // setUpFiles are the host-side files a session needs that the golden's making wrote: the agent's key and the host key

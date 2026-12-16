@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -25,9 +26,10 @@ import (
 // vmIT is a VM driver on this host for the tests that boot real VMs (vm_integration_test.go, linux_integration_test.go),
 // with emu-vm taken from the checkout's bin/.
 type vmIT struct {
-	t *testing.T
-	c *config.Config
-	d *Driver
+	t   *testing.T
+	c   *config.Config
+	d   *Driver
+	mcp *mcprun.Plan // the MCP gateway plan run gives the session; nil for none
 	// hosts are the repo hosts a test gives a repo's sessions of both profiles, by its root, as its [repo] table's
 	// allow_llm would (D-182, D-188): the test leaves the owner's policy.toml alone.
 	hosts map[string][]proxy.Host
@@ -103,7 +105,7 @@ func (x *vmIT) run(root repo.Path, o *driver.RunOptions) (int, error) {
 	if err := x.d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, HomeSeed: seed}); err != nil {
 		return 0, err
 	}
-	return x.d.Run(ctx, idle, driver.Session{Opts: o, Slug: slug})
+	return x.d.Run(ctx, idle, driver.Session{Opts: o, Slug: slug, MCP: x.mcp})
 }
 
 func (x *vmIT) mustRun(root repo.Path, o *driver.RunOptions) {

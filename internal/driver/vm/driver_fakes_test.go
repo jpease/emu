@@ -182,6 +182,9 @@ func (r *rig) log() []string {
 
 const testGolden = "golden-20261126-000000-0123456789ab.bundle"
 
+// testLinuxGolden is the Linux golden in the rig's vm_dir: the proxy VM's, which a macOS session needs too (D-511).
+const testLinuxGolden = linuxGoldenPrefix + "abcdef012345.bundle"
+
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	base := t.TempDir()
@@ -198,6 +201,7 @@ func newRig(t *testing.T) *rig {
 		verifyKill: make(chan struct{})}
 	dir("vm/" + testGolden)
 	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
+	writeFile(t, linuxKnownHosts(dir("vm/"+testLinuxGolden)), "PIN")
 	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", r.vmDir))
 	writeFile(t, r.helper, "#!/bin/sh\n")
 	writeFile(t, filepath.Join(c.Root, shippedDir, helperName), "#!/bin/sh\n") // the shipped copy the installed one matches
@@ -380,6 +384,9 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		if c.stderr != nil { // 1 ns each, so the stages fit however fast the fake runs
 			_, _ = io.WriteString(c.stderr, "emu-vm: clone stages copy_ns=1 identity_ns=1 restrict_ns=1\n")
 		}
+		return nil
+	case name == "/usr/bin/sudo" && slices.Equal(args, []string{"-n", "-l"}): // pfSetUp: the sudoers rule as installed
+		_, _ = io.WriteString(c.stdout, "User u may run the following commands on h:\n    (root) NOPASSWD: "+strings.Join(grantedCommands(), ", ")+"\n")
 		return nil
 	case name == "/usr/bin/sudo":
 		r.event("vm-pf %s", args[2])

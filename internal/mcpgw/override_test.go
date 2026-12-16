@@ -13,8 +13,8 @@ import (
 )
 
 // The integration tests point the gateway at a local fake MCP server with a test CA (transport_integration.go) and
-// emu at that gateway's image (internal/driver/docker/mcpimage_integration.go). A production build must not contain
-// either override.
+// emu at that gateway's image (internal/driver/docker/mcpimage_integration.go, and in the proxy VM
+// internal/driver/vm/mcpimage_integration.go). A production build must not contain either override.
 
 // overrideNames are the identifiers and the variable the overrides are made of.
 var overrideNames = []string{"testCA", "testDial", "EMU_TEST_MCPGW_IMAGE", "testGatewayImageEnv"}
@@ -22,7 +22,7 @@ var overrideNames = []string{"testCA", "testDial", "EMU_TEST_MCPGW_IMAGE", "test
 func TestProductionBuildExcludesTestOverrides(t *testing.T) {
 	ctx := build.Default
 	ctx.BuildTags = nil
-	for _, dir := range []string{".", "../../cmd/emu-mcpgw", "../driver/docker", "../../cmd/emu"} {
+	for _, dir := range []string{".", "../../cmd/emu-mcpgw", "../driver/docker", "../driver/vm", "../../cmd/emu"} {
 		pkg, err := ctx.ImportDir(dir, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", dir, err)
@@ -39,7 +39,8 @@ func TestProductionBuildExcludesTestOverrides(t *testing.T) {
 			}
 		}
 	}
-	for dir, file := range map[string]string{".": "transport_integration.go", "../driver/docker": "mcpimage_integration.go"} {
+	for dir, file := range map[string]string{".": "transport_integration.go", "../driver/docker": "mcpimage_integration.go",
+		"../driver/vm": "mcpimage_integration.go"} {
 		pkg, err := ctx.ImportDir(dir, 0)
 		if err != nil {
 			t.Fatal(err)

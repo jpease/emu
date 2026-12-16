@@ -8254,20 +8254,26 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     Its slot is taken outside `linux_vm_mem`, which only Linux VMs reserve it under (D-464).
   - A VM route uses the proxy VM, and so needs a Linux golden, once `linux_route = "vm"` or `vm_dir` holds a macOS
     golden (`usesProxyVM`). `emu vm doctor` then checks the Linux golden and the proxy VM, and `emu doctor` has a "VM
-    routes' proxy VM" line. A macOS session with no Linux golden is refused naming `emu vm golden linux`.
+    routes' proxy VM" line. A macOS session's check, before the proxy VM starts, refuses at once when vm_dir holds no
+    Linux golden (naming `emu vm golden linux`) or vm-pf's setup is not this emu's (naming `emu vm install`), as the
+    Linux VM route's does, rather than after the supervisor's retries; so does golden provisioning's package tunnel.
   - `emu denied` and `emu allowed` read the proxy VM's Squid log (over the admin's ssh, in the proxy container, rotated
     after the read as the Docker stack's is) beside the Docker stack's when each can be read, and merge the entries in
     time order. A proxy VM entry's session is named from its listener's slot, its client being the egress network's
-    gateway (D-462). A log that cannot be read is left out with a note; none readable is the error it was.
+    gateway (D-462). A log that cannot be read is left out with a note; none readable is the error it was. grep's
+    no-match is an empty log, but a missing proxy container or a failing daemon, which exit 1 too, is a log not read.
+    The supervisor's health probe (a CONNECT to `emu-health.invalid:443` on the relay's first listener every 10 s) is
+    left out.
 - **Reason:** the forwarders hold provider keys and MCP tokens: on the host they were outside the VM boundary the Linux
   route's moved behind (D-460), and every macOS session needed the Docker stack and Docker Desktop for Squid. With
   both VM routes on the proxy VM, only the container route uses the Docker stack.
 - **Consequence:**
   - The macOS VM route needs a Linux golden and boots a 2 GB proxy VM beside its macOS VMs; the proxy VM's first boot
     loads its service images (D-461, D-510).
-  - `TestVMMCPGatewaySession`, which built a host gateway trusting a fake MCP server on the host's loopback, is gone:
-    the gateway in the proxy VM leaves through Squid and the host's egress forward, which refuses private addresses
-    (D-466). The session's gateway wiring stays covered by the unit tests with a fake proxy VM.
+  - `TestVMMCPGatewaySession` and its Linux twin run the gateway in the proxy VM as the integration build of
+    `emu-mcpgw`, loaded into its Docker and named by `EMU_TEST_MCPGW_IMAGE`, which only an emu built with the
+    `integration` or `vm` tag reads. The fake MCP server runs in the proxy VM on its loopback, which that gateway dials
+    directly: through Squid, the one parent, the host's egress forward, refuses private addresses (D-466).
   - The Docker stack's restart check still counts running VM sessions (D-085), which no longer use it; the container
     route's own cutover removes that check with the stack.
 - **Rejected:** the host forwarders leaving through the proxy VM's `keys` and `mcp` listeners over relay sockets (the
