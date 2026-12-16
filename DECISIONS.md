@@ -7924,9 +7924,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     names a guest's address, and `up` kills the guest addresses' states at every run. Root in any guest gets no direct
     egress.
   - The proxy VM's `squid.conf` is the Docker stack's, rendered from the same policy, plus one parent:
-    `cache_peer 172.29.254.1 parent 3127 0 no-query no-digest no-netdb-exchange default` and `never_direct allow all`
-    (`proxy.VMSquidConf`). Squid's own rules decide what goes there, unchanged: CONNECT to port 443 of an allowlisted
-    name, no IP literal, no name resolving to a private address. Nothing goes direct.
+    `cache_peer 172.29.254.1 parent 3127 0 no-query no-digest no-netdb-exchange default name=emu_host` and
+    `never_direct allow all` (`proxy.VMSquidConf`). Squid's own rules decide what goes there, unchanged: CONNECT to
+    port 443 of an allowlisted name, no IP literal, no name resolving to a private address. Nothing goes direct.
   - 172.29.254.1:3127, the egress network's gateway, where the Squid container reaches it, is the relay's `-R` to an
     owner-only socket of the supervisor, `$EMU_TMP/proxyvm/egress.sock`. The proxy VM's sshd drop-in sets
     `GatewayPorts clientspecified` and `PermitListen 127.0.0.1:3129 172.29.254.1:3127` (D-462). The guest's filter
@@ -7990,8 +7990,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the connection and start again, not that the guest's network is not confined. Any other mismatch (an allowed site
   refused or unanswered, a denied one let through or answered 502, the filter, direct internet, the host's ports, the
   Go module proxy) is a confinement failure and exits 1, which wins when both occur. Only 502 counts: Squid relays the
-  parent's non-200 reply as it is, and answers 503 or 504 when it cannot reach or wait for the parent, which is the
-  proxy VM's own way out and not the host's upstream.
+  parent's non-200 reply as it is.
+  - Measured on a live proxy VM (#160), no state gave an allowed CONNECT 503 or 504. With the relay's ssh gone it got
+    no status at all, at once, until the supervisor had started the relay again about 3 s later, which the first
+    check's tries cover. With the forward's socket gone while the relay was up it got a 502 at once, Squid's own, which
+    the check cannot tell from the forward's by the status line; only a stopped proxy VM closes the forward, and a
+    session start then waits for a new one, so no session's check runs in that state.
   - The forward answers that 502 only once its whole 20 s budget is spent, so the guest's CONNECT waits for a status
     line for that budget plus 5 s, derived from it (`selfCheckConnectWait`); it had waited 8 s, which read an offline
     host as no answer. Only a proxy that says nothing waits that long: a refused CONNECT is answered at once.

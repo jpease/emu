@@ -527,7 +527,8 @@ const selfCheckUpstreamExit = 3
 // selfCheckBadGateway is the status Squid gives a CONNECT to an allowed host when its one parent, the proxy VM's
 // egress forward (D-466), answers 502: the forward could not look the host up or connect to it. Squid relays a parent's
 // non-200 reply as it is, so it is the one status that shows the host's network or the site, not the VM's confinement,
-// failed. A 503 or 504 means Squid could not reach or wait for the forward itself, which is the proxy VM's own way out.
+// failed. Squid answers a 502 of its own, at once, when the forward's socket is gone, which the status line cannot tell
+// from the forward's; only a stopped proxy VM leaves that state, and no session's check runs in it (#160).
 const selfCheckBadGateway = "502"
 
 // selfCheckCurl is the curl the self-check's direct-internet and Go module proxy probes run.
