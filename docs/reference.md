@@ -455,7 +455,7 @@ emu schedule rm deps
 
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
-[docs/design-host-tasks.md](design-host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
+[docs/design/host-tasks.md](design/host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
 D-127, D-135 to D-152, D-168, D-190, D-192, D-193, D-231, D-260, D-280, D-281 and D-440 to D-442 in
 [DECISIONS.md](../DECISIONS.md).
 Before a repo's first task, go through [Running tasks for a repo](#running-tasks-for-a-repo).
@@ -1109,7 +1109,7 @@ Confinement is required (D-147, D-153): emu starts a tool only under srt, and `e
 outside it.
 
 It needs `srt` 0.0.79 or newer, because the profile uses the `{"path": ..., "literal": true}` entry form, which
-0.0.78 lacks. docs/design-host-tasks.md records testing 0.0.83. Install it with
+0.0.78 lacks. docs/design/host-tasks.md records testing 0.0.83. Install it with
 `npm install -g @anthropic-ai/sandbox-runtime` (which needs Node). For an older or unreadable `srt` version,
 `emu host setup` and `run` refuse, `emu host check` fails and `emu doctor` reports it missing. Each names the update
 command `npm install -g @anthropic-ai/sandbox-runtime@latest`.
@@ -1533,7 +1533,7 @@ Everything goes to `${TRACE_DIR:-<EMU_STATE's parent>/emu-traces}/<date>-<label>
 It refuses to start while the load average is above the core count, or while another `emu` process (other than the
 reaper) or an `emu-vm` runs. `FORCE=1` measures anyway, and the runs over the limit are flagged. A failed warm-up
 stops it; a later run that fails is recorded and left out of the reports. The baseline of both routes is in
-[session-start-baseline.md](session-start-baseline.md).
+[session-start-baseline.md](measurements/session-start-baseline.md).
 
 ## Workspaces
 
@@ -1579,7 +1579,7 @@ Each workspace in `emu ls --json` also carries these fields:
   carry `--task NAME` (`emu import --task NAME REPO`). The field's rules are under
   [Reviewing imported work](#reviewing-imported-work).
 - `"task"` and `"parent"`. For a task workspace, these are the task's name and the slug of the repo it belongs to
-  ([design](design-host-tasks.md#43-workspace)). Both are `""` for a repo's own workspace. Text `emu ls` shows the task
+  ([design](design/host-tasks.md#43-workspace)). Both are `""` for a repo's own workspace. Text `emu ls` shows the task
   as `NAME of PARENT` in its TASK column.
 - `"branches": [{"branch", "commit", "state", "verify", "verify_state", "allowed_actions", "untrusted"}]`. This says
   where each branch imported from the workspace (`refs/agent/<workspace>/*`) stands. It is `[]` when there are none, or
@@ -1751,7 +1751,7 @@ landed (see **forget** under [Delegated tasks](#delegated-tasks)).
 `emu import` holds the repo's workspace lock, so it is refused while a session for that repo is running or another emu
 command holds the repo. While it writes into the repo's git directory, it also holds that directory's lock
 (`$EMU_TMP/locks/gitdir/`), which the repo's linked worktrees share. An import from another workspace into the same git
-directory, such as another task's ([docs/design-host-tasks.md](design-host-tasks.md) section 4.3), waits for it and
+directory, such as another task's ([docs/design/host-tasks.md](design/host-tasks.md) section 4.3), waits for it and
 says so.
 
 `emu import --task NAME [repo]` imports the workspace of the repo's task NAME instead of the repo's own, to
@@ -1936,7 +1936,7 @@ allowlist](#customising-the-allowlist)).
 
 `emu quarantine` marks the workspace record (`$EMU_STATE/workspaces/<slug>.json`, `quarantine.since`). A repo with no
 workspace yet gets a record, so its first run is refused too. It marks each task workspace of the repo the same way
-([docs/design-host-tasks.md](design-host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks
+([docs/design/host-tasks.md](design/host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks
 are recorded under the main checkout (D-240), so `emu quarantine` of the main checkout covers the tasks started in its
 linked worktrees. Run in a linked worktree, it marks that worktree's own workspace, not the main checkout's tasks;
 `emu task start` and `emu task send` in the marked worktree are then refused all the same.
@@ -2075,7 +2075,7 @@ On the macOS VM route the export also warns when the `home.tar` it stored is lar
 
 - the size and the limit.
 - the roughly 7 to 29 s per GiB per session that a large HOME adds: about 7 for a few large files, about 29 for many
-  small ones (measured, see [session-start-baseline.md](session-start-baseline.md#home-size-2026-12-08-376)).
+  small ones (measured, see [session-start-baseline.md](measurements/session-start-baseline.md#home-size-2026-12-08-376)).
 - `emu clean --caches` or the policy key `home_exclude` as the remedies.
 
 This check reads the stored file's size, asks the guest nothing, and never fails or delays the export. The container
@@ -3281,7 +3281,7 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
   - Pin it to `container` and every command (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`) takes that route, so the repo's workspace never splits across routes.
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
-- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's (D-360, D-474; [design-docker-tests.md](design-docker-tests.md), section 7).
+- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's (D-360, D-474; [design/docker-tests.md](design/docker-tests.md), section 7).
   - Neither switch goes with `route = "macos"`: the macOS VM route has no Docker engine.
   - **Only the Linux VM route (the Linux route on macOS) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route), D-470).
   - **On every other route a session or verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
@@ -3346,7 +3346,7 @@ Each of these is an error inside a `[repo]` table.
   - A runtime the host lacks is an error naming what the host has of that platform. For a platform with none, the error names the install command, `xcodebuild -downloadPlatform PLATFORM`.
   - A watchOS runtime also gets a paired watch device, `agent-watch`, in the golden.
   - The golden's check prints `ok: watchOS simulator runtime 27.2 (BUILD)` for each runtime. See docs/apple.md.
-- `[[vm_tools]]` (global only) pins the tools `emu vm golden provision` installs into the macOS VM golden. They are root-owned under `/usr/local/emu-tools`, with a root-owned wrapper per command in `/usr/local/bin`, first on the agent's PATH. See docs/design-vm-driver.md, step 4.2, "Tool set".
+- `[[vm_tools]]` (global only) pins the tools `emu vm golden provision` installs into the macOS VM golden. They are root-owned under `/usr/local/emu-tools`, with a root-owned wrapper per command in `/usr/local/bin`, first on the agent's PATH. See docs/design/vm-driver.md, step 4.2, "Tool set".
   - Keys: `kind = "archive"` (the default; with `url`, `sha256` and `bin`), `"npm"` or `"pip"` (with an exact `version` and `bin`), and `check` (default `["--version"]`).
   - The unprivileged guest account `_emu-build` resolves and fetches npm and pip packages without install scripts (npm `--ignore-scripts`, pip wheels only). It fetches from npm and PyPI through emu's registry proxy with a `dev` session's registry settings. None of those settings is written into the golden.
   - `install_scripts = true` on an npm or pip entry runs that package's own install or build script (npm `rebuild`, pip from its source distribution), still as `_emu-build`. No dependency's script runs. `emu policy show` marks such an entry `(install_scripts)`.
@@ -3415,7 +3415,7 @@ A session's HOME is per repo and starts empty. The instructions, skills and agen
 MCP (Model Context Protocol) servers give an agent extra tools. Two kinds reach a session:
 
 - stdio servers from the repo's `.mcp.json`, which run inside the session;
-- remote servers from `policy.toml`, which a host-held MCP gateway serves ([design-mcp-gateway.md](design-mcp-gateway.md), #110).
+- remote servers from `policy.toml`, which a host-held MCP gateway serves ([design/mcp-gateway.md](design/mcp-gateway.md), #110).
 
 ### Servers from `.mcp.json`
 
@@ -4136,7 +4136,7 @@ commit_msg_hook = 'check-msg "$1"'
 
 ### Landing a commit
 
-`emu land` (D-149, D-150, D-157; [design-host-tasks.md](design-host-tasks.md) section 5.6) brings an imported commit, or an ordered series of them, into the checked-out branch. It does so only after the owner confirms it in a window of emu's own:
+`emu land` (D-149, D-150, D-157; [design/host-tasks.md](design/host-tasks.md) section 5.6) brings an imported commit, or an ordered series of them, into the checked-out branch. It does so only after the owner confirms it in a window of emu's own:
 
 ```sh
 emu land --branch feat ~/src/app                    # merge the tip of refs/agent/<slug>/feat, hooks off
@@ -4197,7 +4197,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 
 ### Pushing a commit for a pull request
 
-`emu land --push [--task NAME] --branch B [repo]` (D-194; [design-pr-landing.md](design-pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
+`emu land --push [--task NAME] --branch B [repo]` (D-194; [design/pr-landing.md](design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
 
 ```toml
 [repo."/Users/me/src/app"]
@@ -4262,7 +4262,7 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 
 ## Linux guest image
 
-emu builds its own arm64 Linux image for the Linux VMs of the #62 plan (docs/design-vm-driver.md section 10,
+emu builds its own arm64 Linux image for the Linux VMs of the #62 plan (docs/design/vm-driver.md section 10,
 DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
 
 - **What is in it.** Debian 13 genericcloud arm64, customised by `vm/host/guest/linux/provision.sh`:
@@ -4339,7 +4339,7 @@ containers. The `linux_route` key is gone: a policy that sets it is refused, nam
 **Run the root checks below once on your host.** Until they pass, the guest is known to be confined by its own
 nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404).
 
-How a session runs (docs/design-vm-driver.md section 11):
+How a session runs (docs/design/vm-driver.md section 11):
 
 - It is the macOS VM route's session with the Linux guest: a slot (below), a clone of the golden with the slot's MAC
   in `vm_dir/linux-sessions/<slug>-<pid>.bundle`, `emu-vm run` with the session's `--mem` and `--cpus` (default 6 GiB
@@ -4458,7 +4458,7 @@ binaries.
 ### The proxy VM
 
 The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy: each emu instance has
-a proxy VM of its own (DECISIONS D-460 to D-467 and D-511, docs/design-vm-driver.md section 13), one Linux VM that
+a proxy VM of its own (DECISIONS D-460 to D-467 and D-511, docs/design/vm-driver.md section 13), one Linux VM that
 holds only emu's proxy services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same
 rules), the Go module proxy, and each session's key forwarder and MCP gateway. A macOS VM session needs a Linux golden
 for it (`emu vm golden linux`).

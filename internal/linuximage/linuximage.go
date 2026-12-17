@@ -1,4 +1,4 @@
-// Package linuximage names, pins and fetches emu's Linux guest image (docs/design-vm-driver.md 10, DECISIONS D-390).
+// Package linuximage names, pins and fetches emu's Linux guest image (docs/design/vm-driver.md 10, DECISIONS D-390).
 // The image is built from vm/host/guest/linux, whose content digest is its asset digest, and the release workflow
 // publishes it as an OCI artifact: one manifest whose LayerMediaType layer is the compressed disk and whose
 // AssetsAnnotation names the assets it was built from. linux-image.pin names the published artifact for one asset

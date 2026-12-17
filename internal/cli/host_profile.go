@@ -30,7 +30,7 @@ const (
 	hostSetupUsage = `usage: emu host setup claude|codex|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [repo]
        emu host setup claude|codex|omp --refresh [repo]
 
-Write the lock-down profile of a host agent's tool for the repo (docs/design-host-tasks.md section 6.2): the tool's own
+Write the lock-down profile of a host agent's tool for the repo (docs/design/host-tasks.md section 6.2): the tool's own
 configuration with no shell, edit or write tool, no web tool and emu's task control surface (emu-taskctl, bound to the
 repo's socket) as its only MCP server; and the srt settings (Anthropic's sandbox-runtime) that confine the tool
 itself: the repo's tracked files readable and nothing else under the home directory, writes only to the tool's own

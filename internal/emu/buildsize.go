@@ -18,7 +18,7 @@ import (
 const defaultMaxBuild = 5 * sys.GiB
 
 // defaultMaxHome is the size of the macOS VM route's stored HOME above which a session end warns (--max-home): about
-// 7 s per GiB per session was measured (docs/session-start-baseline.md), so 1 GiB is about 10 s.
+// 7 s per GiB per session was measured (docs/measurements/session-start-baseline.md), so 1 GiB is about 10 s.
 const defaultMaxHome = sys.GiB
 
 // warnBuildSize prints the --max-build warning for a repo's workspace. It only informs: a repo with no known

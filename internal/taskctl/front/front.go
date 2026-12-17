@@ -1,4 +1,4 @@
-// Package front is the MCP front of emu's task control surface (#268, docs/design-host-tasks.md section 6.1, D-146).
+// Package front is the MCP front of emu's task control surface (#268, docs/design/host-tasks.md section 6.1, D-146).
 // The host tool starts it as an MCP server on stdio; it copies bytes between its stdio and the one Unix socket that
 // `emu host serve` listens on, outside the host tool's sandbox. It parses nothing and decides nothing, so it holds no
 // authority of its own: inside the sandbox it needs the socket and nothing else. It imports the standard library

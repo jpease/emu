@@ -50,7 +50,7 @@ func BuildSizeWarning(slug repo.Slug, size, limit sys.Size) string {
 		slug, size, limit)
 }
 
-// What 1 GiB of stored HOME adds to a macOS VM session, as measured in docs/session-start-baseline.md: about 7 s
+// What 1 GiB of stored HOME adds to a macOS VM session, as measured in docs/measurements/session-start-baseline.md: about 7 s
 // for a few large files (start and end together), about 29 s for many small ones (the start's push).
 const (
 	homeSecondsPerGiBLarge = 7

@@ -1,5 +1,5 @@
 #!/bin/bash
-# emu's Linux guest image, inside the image (docs/design-vm-driver.md 10, DECISIONS D-390). build.sh runs this file
+# emu's Linux guest image, inside the image (docs/design/vm-driver.md 10, DECISIONS D-390). build.sh runs this file
 # as root in a chroot of the pinned Debian base, with this directory copied beside it and Docker's verified repository
 # key as docker.asc in it; nothing in the image runs, it only gets files and packages:
 #   provision.sh ASSETS

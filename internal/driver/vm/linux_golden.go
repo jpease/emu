@@ -27,7 +27,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The Linux golden image (docs/design-vm-driver.md 10, DECISIONS D-390, D-391): emu's published Linux image, pulled
+// The Linux golden image (docs/design/vm-driver.md 10, DECISIONS D-390, D-391): emu's published Linux image, pulled
 // by its pinned digest and verified (linuximage.Fetch), made into an emu-vm bundle by linux-create with a NoCloud seed
 // emu writes, and booted once. On that boot cloud-init installs the seed's host key and the admin's and agent's keys,
 // guest.sh seal disables cloud-init and empties the machine id, and the guest powers itself off, which is when emu-vm

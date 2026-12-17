@@ -1,4 +1,4 @@
-// Package mcprun is emu run's side of a session's MCP gateway (docs/design-mcp-gateway.md, sections 4.3, 5 and 9):
+// Package mcprun is emu run's side of a session's MCP gateway (docs/design/mcp-gateway.md, sections 4.3, 5 and 9):
 // it decides which of the repo's MCP servers the session gets, feeds the gateway its configuration and access tokens
 // on stdin, refreshes the tokens while the session runs, and records what the gateway reports on stdout. Both routes
 // use it: the docker route's gateway is a container, the macOS VM route's a host process.

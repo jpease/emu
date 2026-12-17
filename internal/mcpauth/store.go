@@ -1,4 +1,4 @@
-// Package mcpauth is the host side of the MCP gateway's OAuth (docs/design-mcp-gateway.md, section 4): emu mcp
+// Package mcpauth is the host side of the MCP gateway's OAuth (docs/design/mcp-gateway.md, section 4): emu mcp
 // login, logout and status, and the token refresh emu run and emu mcp file call. Sessions never see any of it. Token
 // records live in one store, $EMU_STATE/mcp/tokens.env, read and written only through SecretStore: an
 // internal/secretstore store (dotenvx, key in the login Keychain) once the owner has encrypted the env file, a mode

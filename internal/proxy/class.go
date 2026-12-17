@@ -202,7 +202,7 @@ type Listener struct {
 
 func (l Listener) String() string { return l.Name + " (" + strconv.Itoa(l.Port) + ")" }
 
-// The container-only listeners, the key forwarders' listener, the MCP gateways' listener (docs/design-mcp-gateway.md,
+// The container-only listeners, the key forwarders' listener, the MCP gateways' listener (docs/design/mcp-gateway.md,
 // 5.4): the gateway sidecars reach it from their own egress network, the host's gateways and emu mcp at its published
 // port; and the Go module proxy's listener, which it alone reaches, from its own network, never published.
 var (

@@ -36,7 +36,7 @@ func ompConfig(o Options) string {
 	for i, n := range allowed {
 		allowed[i] = fmt.Sprintf("%q", n)
 	}
-	return "# emu lock-down profile for this repo (docs/design-host-tasks.md section 6.2). Edits are overwritten at the next launch.\n" +
+	return "# emu lock-down profile for this repo (docs/design/host-tasks.md section 6.2). Edits are overwritten at the next launch.\n" +
 		"bash:\n  enabled: false\n" +
 		"web_search:\n  enabled: " + web + "\n" +
 		"mcp:\n  shared: false\n  enableProjectConfig: false\n  allowedServers: [" + strings.Join(allowed, ", ") + "]\n"

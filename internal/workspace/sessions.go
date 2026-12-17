@@ -69,7 +69,7 @@ type SessionEvent struct {
 	// outbox
 	Filed []FiledDraft `json:"filed,omitempty"`
 
-	// task (docs/design-host-tasks.md section 7): Slug is the repo's own, Workspace the task's. A session or import
+	// task (docs/design/host-tasks.md section 7): Slug is the repo's own, Workspace the task's. A session or import
 	// in a task workspace carries the task's name too (emu log adds it), so a task's sessions read with its actions.
 	Action     string   `json:"action,omitempty"`     // start, send, cancel, land, or call (one control-surface tool call)
 	Surface    Surface  `json:"surface,omitempty"`    // what called: terminal or control

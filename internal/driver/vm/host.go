@@ -1,4 +1,4 @@
-// Package vm is the macOS VM backend (docs/design-vm-driver.md, section 4): the root-owned pf helper vm-pf, the
+// Package vm is the macOS VM backend (docs/design/vm-driver.md, section 4): the root-owned pf helper vm-pf, the
 // sudoers rule that runs it and `emu vm install|uninstall|doctor` (host.go, command.go), the golden image (`emu vm
 // golden create|provision`, golden*.go), and the driver (driver*.go, session*.go, store.go, recover.go), which
 // emu.Drivers puts in Registry.MacOS for Apple-platform repos.

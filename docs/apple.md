@@ -12,7 +12,7 @@ emu picks this route automatically when the repo tracks one of these files, at m
 
 `emu run --force-linux` sends such a repo to the Linux container instead.
 
-The design is in [design-vm-driver.md](design-vm-driver.md), and the decisions are in [DECISIONS.md](../DECISIONS.md).
+The design is in [design/vm-driver.md](design/vm-driver.md), and the decisions are in [DECISIONS.md](../DECISIONS.md).
 
 ## The macOS VM route
 

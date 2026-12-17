@@ -27,7 +27,7 @@ type SendOptions struct {
 }
 
 // Send delivers o.Text to task o.Name by resuming the tool's conversation in a new session on the task's own
-// workspace (docs/design-host-tasks.md sections 5.4 and 13, D-151): an answer to a waiting task, a follow-up to one
+// workspace (docs/design/host-tasks.md sections 5.4 and 13, D-151): an answer to a waiting task, a follow-up to one
 // whose work was imported, or the next turn of one whose session exited non-zero (D-280), such as one a provider's rate
 // limit stopped, whose uncommitted work is still in the workspace. It returns once the new session's runner is started,
 // as start does, printing the task's state; the runner imports the work when the session ends cleanly, as the first

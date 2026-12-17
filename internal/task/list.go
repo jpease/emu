@@ -36,7 +36,7 @@ const (
 	ExitNothingToWait = 4
 )
 
-// states are the states a reader sees (view), in the order docs/design-host-tasks.md section 4.4 gives them.
+// states are the states a reader sees (view), in the order docs/design/host-tasks.md section 4.4 gives them.
 var states = []string{workspace.TaskQueued, workspace.TaskRunning, workspace.TaskWaiting, workspace.TaskEnded, workspace.TaskImported, workspace.TaskRefused}
 
 // ParseState checks a state filter: "" (every state) or one of the six states.

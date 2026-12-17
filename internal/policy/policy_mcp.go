@@ -14,7 +14,7 @@ import (
 	"github.com/jpease/emu/internal/proxy"
 )
 
-// MCP policy limits (docs/design-mcp-gateway.md, section 3.1).
+// MCP policy limits (docs/design/mcp-gateway.md, section 3.1).
 const (
 	maxAutoBudget = 1000
 	maxMCPScopes  = 32

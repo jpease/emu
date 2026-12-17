@@ -1,6 +1,6 @@
 // swift-tools-version:6.0
-// emu-vm: the macOS VM tool behind emu's VM driver (docs/design-vm-driver.md 4.1), and emu-confirm: the owner's
-// confirmation of emu land (docs/design-host-tasks.md section 5.6). `just build` builds both into bin/ and signs them
+// emu-vm: the macOS VM tool behind emu's VM driver (docs/design/vm-driver.md 4.1), and emu-confirm: the owner's
+// confirmation of emu land (docs/design/host-tasks.md section 5.6). `just build` builds both into bin/ and signs them
 // ad hoc, emu-vm with the virtualization entitlement; `just vm-test` runs the tests.
 import PackageDescription
 

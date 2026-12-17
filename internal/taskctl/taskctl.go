@@ -1,4 +1,4 @@
-// Package taskctl is emu's task control surface (#268, docs/design-host-tasks.md sections 6.1 and 12.2, D-146,
+// Package taskctl is emu's task control surface (#268, docs/design/host-tasks.md sections 6.1 and 12.2, D-146,
 // D-147): the task verbs as typed MCP tools for a host agent. `emu host serve REPO` runs it outside the host tool's
 // sandbox on one owner-only Unix socket (Listen), and the host tool reaches it through the thin front emu-taskctl
 // (package front), which forwards bytes and decides nothing. Every check runs here.

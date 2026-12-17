@@ -1,5 +1,5 @@
 #!/bin/bash
-# vm-pf: loads and removes the host pf rules that confine emu's VM guests (docs/design-vm-driver.md, section 5): macOS
+# vm-pf: loads and removes the host pf rules that confine emu's VM guests (docs/design/vm-driver.md, section 5): macOS
 # and Linux session VMs, and the Linux VM route's proxy VM.
 # Root-owned at /usr/local/libexec/emu-vm/vm-pf, installed by `emu vm install` (vm/host/install.sh). The sudoers rule
 # /etc/sudoers.d/emu-vm lets the owner run exactly `vm-pf up`, `vm-pf down`, `vm-pf check` and `vm-pf neighbours` as

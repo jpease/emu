@@ -1,7 +1,7 @@
 // Package login holds the shared logins: one store per tool on the host, which emu alone reads and writes.
 // No session mounts a store or receives one. emu logs in from the host, refreshes ahead of expiry under the store's
 // lock, and gives each session private files that carry an access token and never a refresh token
-// (docs/design-omp-and-shared-logins.md 6.1).
+// (docs/design/omp-and-shared-logins.md 6.1).
 package login
 
 import (

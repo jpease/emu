@@ -54,7 +54,7 @@ func Quarantine(c *config.Config, o QuarantineOptions) error {
 	return err
 }
 
-// quarantine marks the repo at root (slug) and every task workspace of it (docs/design-host-tasks.md section 4.3),
+// quarantine marks the repo at root (slug) and every task workspace of it (docs/design/host-tasks.md section 4.3),
 // records the quarantine, then stops what uses each of those workspaces with stop. A zero mark means nothing was
 // marked; otherwise the error holds every task that could not be marked and everything that could not be stopped.
 func quarantine(c *config.Config, root repopkg.Path, slug repopkg.Slug, stop func(*config.Config, repopkg.Slug) error) (workspace.Quarantine, []workspace.Task, error) {

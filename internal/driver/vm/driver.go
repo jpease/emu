@@ -24,7 +24,7 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// Driver is a VM backend (docs/design-vm-driver.md, section 4): one clone of the newest golden image per session,
+// Driver is a VM backend (docs/design/vm-driver.md, section 4): one clone of the newest golden image per session,
 // booted by emu-vm, reached over ssh as the guest user agent, its egress confined to the session's proxy profile by an
 // ssh -R tunnel and the vm-pf anchor. Between sessions the workspace lives in the host store (store.go) and the clone
 // is deleted. New's is the macOS VM route, which emu.Drivers puts in Registry.MacOS: Apple-platform repos take it by

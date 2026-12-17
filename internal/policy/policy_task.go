@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultMachineCap is machine_cap when the policy sets none: two of the task sessions, schedule ticks and macOS VMs
-// the machine cap counts (docs/design-host-tasks.md section 4.7), on a workstation that may also run CI.
+// the machine cap counts (docs/design/host-tasks.md section 4.7), on a workstation that may also run CI.
 const DefaultMachineCap = 2
 
 // maxMachineCap bounds machine_cap: each counted unit is a whole session with its own CPU and memory caps.
@@ -42,7 +42,7 @@ func (p *Policy) MachineCap() int {
 }
 
 // resolveTaskNet checks the repo-only task_net key: the egress profile the repo's tasks start on. Only the owner
-// writes it; emu task start takes no profile, so a caller can never widen it (docs/design-host-tasks.md section 5.1,
+// writes it; emu task start takes no profile, so a caller can never widen it (docs/design/host-tasks.md section 5.1,
 // D-137).
 func resolveTaskNet(v *string, check func(key string, err error)) *proxy.NetProfile {
 	if v == nil {

@@ -39,7 +39,7 @@ type WorkspaceDoc struct {
 	Unimported UnimportedDoc `json:"unimported"`
 	Repo       string        `json:"repo"`
 	// Task is the task's name and Parent the slug of the repo it belongs to when the workspace is a task's
-	// (docs/design-host-tasks.md section 4.3); both are "" for a repo's own workspace.
+	// (docs/design/host-tasks.md section 4.3); both are "" for a repo's own workspace.
 	Task   string `json:"task"`
 	Parent string `json:"parent"`
 	// Branches is where each branch imported from the workspace stands (importer.BranchStates); [] when none is

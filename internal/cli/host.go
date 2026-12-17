@@ -19,7 +19,7 @@ const (
 	hostUsage = `usage: emu host <setup|check|run|serve>
 
 What a host agent (Claude Code, Codex, omp on the host) reaches emu through, and the profile that confines it
-(docs/design-host-tasks.md section 6):
+(docs/design/host-tasks.md section 6):
   setup claude|codex|omp   write the tool's lock-down profile: its configuration and the srt settings that confine it
   check                    check the profiles, whether each tool runs under srt, and what a profile cannot restrict
   run claude|codex|omp     start the tool under srt, with the control surface running outside the sandbox

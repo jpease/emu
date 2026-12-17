@@ -12,7 +12,7 @@ import (
 	repopkg "github.com/jpease/emu/internal/repo"
 )
 
-// TestBranchStatesLargeRepo times BranchStates on a big repo (#290, docs/design-host-tasks.md section 4.5). It is
+// TestBranchStatesLargeRepo times BranchStates on a big repo (#290, docs/design/host-tasks.md section 4.5). It is
 // skipped unless EMU_LARGE_REPO names a throwaway `git clone --local --no-checkout` copy of a large repo (it writes
 // refs there; never name a repo you care about). EMU_LARGE_BRANCHES is the number of imported refs (default 50).
 //

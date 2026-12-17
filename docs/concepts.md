@@ -552,7 +552,7 @@ This agent is not sandboxed, and it reads text the session wrote: `emu run -p` o
 there can be an instruction to that agent, as an issue body can be one to the session.
 
 **The task model.** A host agent does not run sessions itself. It starts a *task* for the owner and gets it back like a
-subagent's result ([design-host-tasks.md](design-host-tasks.md), [DECISIONS.md](../DECISIONS.md) D-123). The flow is:
+subagent's result ([design/host-tasks.md](design/host-tasks.md), [DECISIONS.md](../DECISIONS.md) D-123). The flow is:
 
 1. `task_start` (or `emu task start`) opens the task's own workspace, with its own clone, an empty HOME and nothing in
    the host repo. It runs one session on `--net llm` with the repo's caps and no option the caller can widen. It returns
@@ -643,7 +643,7 @@ runs, and emu cannot stop it.
 ### What an injected host agent can still do
 
 Even under the profile, a host agent that has been prompt-injected can still do the following. `emu host check` prints
-this per tool ([design-host-tasks.md](design-host-tasks.md) sections 6.2 and 12.3).
+this per tool ([design/host-tasks.md](design/host-tasks.md) sections 6.2 and 12.3).
 
 - **Send what it can read to its provider.** Everything the tool can read can leave to the provider's domain (and the
   `--domain` hosts). srt allows that domain and cannot see inside the connection. What it can read:

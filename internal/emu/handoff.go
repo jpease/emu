@@ -8,7 +8,7 @@ import (
 )
 
 // showHandoff prints, at the end of a session run at a terminal, the note its agent left for the owner
-// (docs/design-host-tasks.md section 5.3): the one file ~/emu-handoff.md, read by read (the backend's helper). It
+// (docs/design/host-tasks.md section 5.3): the one file ~/emu-handoff.md, read by read (the backend's helper). It
 // prints nothing when stdout is not a terminal (a program reading it gets the note from emu task result, fenced and
 // marked) or when the agent wrote none, and says so when the note could not be read. The text is the session's: it
 // is cut at the limit, sanitized, labelled as the agent's, and only shown.

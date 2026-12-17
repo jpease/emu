@@ -1,4 +1,4 @@
-// emu-vm: runs one macOS or Linux VM on Virtualization.framework for emu's VM driver (docs/design-vm-driver.md 4.1).
+// emu-vm: runs one macOS or Linux VM on Virtualization.framework for emu's VM driver (docs/design/vm-driver.md 4.1).
 // `emu-vm help` lists the commands. The logic that needs no VM is in EmuVMCore, where the tests cover it.
 import AppKit
 import EmuVMCore

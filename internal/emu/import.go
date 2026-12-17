@@ -42,7 +42,7 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 	if err := importTask(c, t, o.AcceptRisky, doc); err != nil {
 		return err
 	}
-	// The owner's import ends the pause a refused automatic import put the task in (docs/design-host-tasks.md 4.4).
+	// The owner's import ends the pause a refused automatic import put the task in (docs/design/host-tasks.md 4.4).
 	_, err = workspace.UpdateTaskStatus(c, t, func(s *workspace.TaskStatus) {
 		if !s.Live() {
 			*s = workspace.TaskStatus{State: workspace.TaskImported, Exit: s.Exit}
@@ -51,7 +51,7 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 	return err
 }
 
-// ImportTask brings task t's work back as refs/agent/<t.Slug>/* (docs/design-host-tasks.md section 4.3) with every
+// ImportTask brings task t's work back as refs/agent/<t.Slug>/* (docs/design/host-tasks.md section 4.3) with every
 // check emu import runs and no override: a blocked branch is refused (rule R8). The task must still exist and the
 // repo at t.Repo must still be the one it belongs to.
 func ImportTask(c *config.Config, t workspace.Task) error {

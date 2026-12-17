@@ -20,7 +20,7 @@ import (
 // omp is omp's openai-codex (ChatGPT) login. The owner's omp on the host holds it: the store's agent directory
 // is omp's own (agent.db, refresh token included), and only `omp login` and `omp token` run against it, from the host,
 // with omp's encryption off and HOME and the working directory inside the store, so omp reads no file a session could
-// have written (docs/design-omp-and-shared-logins.md 6.2). No session talks to omp: emu reads the access token with
+// have written (docs/design/omp-and-shared-logins.md 6.2). No session talks to omp: emu reads the access token with
 // `omp token` and the key forwarder holds it. The store's credential.json records that token, which is what Prepare's
 // expiry and pin checks read.
 type omp struct {

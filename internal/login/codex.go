@@ -19,7 +19,7 @@ import (
 // (codex-rs/login/src: device_code_auth.rs, server.rs, auth/manager.rs, auth/revoke.rs at rust-v0.172.0), sent from
 // the host. The store holds codex's auth.json format with "auth_mode": "chatgpt"; a session gets the same format with
 // "auth_mode": "chatgptAuthTokens", which codex treats as tokens an external host manages: it never refreshes or
-// writes them (docs/design-omp-and-shared-logins.md section 3).
+// writes them (docs/design/omp-and-shared-logins.md section 3).
 type codex struct {
 	issuer string
 	// sleep waits between device-login polls; tests replace it.

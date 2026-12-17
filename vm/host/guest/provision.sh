@@ -1,5 +1,5 @@
 #!/bin/bash
-# Golden provisioning, guest side (docs/design-vm-driver.md 4.2). `emu vm golden provision` boots a clone of the base
+# Golden provisioning, guest side (docs/design/vm-driver.md 4.2). `emu vm golden provision` boots a clone of the base
 # image, installs this file root-owned as /usr/local/libexec/emu-guest/provision.sh, and runs one verb per ssh call as
 # the guest's admin account, under `sudo -n` unless noted. Every verb is idempotent, so provisioning can run again on
 # a clone. Bash 3.2 compatible.

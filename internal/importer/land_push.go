@@ -16,7 +16,7 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// emu land --push (#43, D-194; docs/design-pr-landing.md section 6): one confirmed commit, pushed by object name to a
+// emu land --push (#43, D-194; docs/design/pr-landing.md section 6): one confirmed commit, pushed by object name to a
 // branch emu names on the remote host policy names, with the owner's git credentials, hooks off and no force. Every
 // name that reaches git is the host's or emu's: the remote and repository from policy, the effective URLs from the
 // host repo's .git/config, the base from the checked-out branch's upstream, the commit as a full object name, and the

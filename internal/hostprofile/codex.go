@@ -59,7 +59,7 @@ func tomlList(ss []string) string {
 // shell tool that sandbox mode would have confined is off.
 func codexConfig(e Env, o Options) string {
 	var b strings.Builder
-	b.WriteString("# emu lock-down profile for this repo (docs/design-host-tasks.md section 6.2). Edits are overwritten at the next launch.\n")
+	b.WriteString("# emu lock-down profile for this repo (docs/design/host-tasks.md section 6.2). Edits are overwritten at the next launch.\n")
 	b.WriteString("sandbox_mode = \"danger-full-access\"\n")
 	b.WriteString("approval_policy = \"never\"\n")
 	if o.Web {

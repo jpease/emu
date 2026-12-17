@@ -320,7 +320,7 @@ without a valid login is left out, with a note on stderr before the session star
 ### 5.2 macOS VM route: a host process behind the tunnel
 
 *Superseded (#112, D-511):* the gateway runs in the instance's proxy VM on both VM routes, a container started over
-the proxy VM admin's ssh (D-463, docs/design-vm-driver.md section 13). The socket under `$EMU_TMP`, the tunnel's
+the proxy VM admin's ssh (D-463, docs/design/vm-driver.md section 13). The socket under `$EMU_TMP`, the tunnel's
 `-R 127.0.0.1:3130` and the configuration on stdin below are unchanged; `emu-mcpgw` is no longer a host binary.
 
 On the macOS VM route the gateway runs as a host process, the way the VM key forwarder does

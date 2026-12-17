@@ -16,7 +16,7 @@ import (
 const dockerRefused = " (refused: only the Linux VM route has an engine)"
 
 // resolveDocker checks the repo-only docker, verify_docker and docker_mem keys (DECISIONS D-360,
-// docs/design-docker-tests.md section 7): in-session Docker for the repo's sessions and tasks and for its verify runs,
+// docs/design/docker-tests.md section 7): in-session Docker for the repo's sessions and tasks and for its verify runs,
 // and the memory of that engine. verify_docker needs verify (not docker), docker_mem needs one of the two switches on
 // (D-092: a key that cannot act is an error), and neither switch goes with route = "macos", whose sessions and verify
 // runs have no Docker engine. The run-time refusal is DockerRefusal.
@@ -75,7 +75,7 @@ var dockerClientNames = []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG
 
 // dockerClientVar reports whether a policy env name would redirect a session's Docker client or a Testcontainers
 // library to another engine: DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG and the whole TESTCONTAINERS_ family, refused
-// as D-155 refuses GIT_CONFIG_* (docs/design-docker-tests.md section 7.1).
+// as D-155 refuses GIT_CONFIG_* (docs/design/docker-tests.md section 7.1).
 func dockerClientVar(n string) bool {
 	return slices.Contains(dockerClientNames, n) || strings.HasPrefix(n, "TESTCONTAINERS_")
 }

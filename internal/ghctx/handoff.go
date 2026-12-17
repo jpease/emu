@@ -13,7 +13,7 @@ import (
 // HandoffFile is the handoff note: one file in the session's HOME, beside the outbox and outside the workspace, so it
 // is never exported with the work. The agent writes it at the end of its session (internal/guide): what it finished
 // and where, which step needs the host and why. It is session text: emu reads it through a helper, as it reads the
-// outbox, and only ever shows it (docs/design-host-tasks.md section 5.3).
+// outbox, and only ever shows it (docs/design/host-tasks.md section 5.3).
 const HandoffFile = "/home/agent/emu-handoff.md"
 
 // HandoffName is the note's name in HOME on every route.
@@ -72,7 +72,7 @@ var questionsHeading = regexp.MustCompile(`(?i)^#{1,3}[ \t]+questions[ \t]*:?[ \
 
 // HasQuestions reports whether the note raw (what a reader returned, at most MaxHandoffBytes+1 bytes) has a questions
 // section with something in it: the heading, then a line of text before the next heading. It is how emu reads that a session ended its turn
-// to ask (docs/design-host-tasks.md section 5.4): the one bit of the note that changes what emu does, and it only
+// to ask (docs/design/host-tasks.md section 5.4): the one bit of the note that changes what emu does, and it only
 // holds the task for its answer; the note's words never choose a command, an argument or an action (rule R5).
 func HasQuestions(raw []byte) bool {
 	if len(raw) > MaxHandoffBytes {

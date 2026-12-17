@@ -1,4 +1,4 @@
-// Package machinecap is the machine cap (docs/design-host-tasks.md section 4.7, D-127, D-136): one limit on how much
+// Package machinecap is the machine cap (docs/design/host-tasks.md section 4.7, D-127, D-136): one limit on how much
 // unattended work the host runs at once, counting task sessions, schedule ticks and the macOS VM slots in use. A task
 // or a tick holds one slot, an flock on a file under $EMU_HOST_STATE/machine/slots/, for as long as it runs; the
 // kernel drops the lock when the last process holding the file exits, so a crash never leaks a slot. Take refuses a

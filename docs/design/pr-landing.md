@@ -1,7 +1,7 @@
 # Design: land a reviewed task branch for review on the remote (#43)
 
 This document proposes how a reviewed branch, from a task or from the repo's own workspace, leaves the host for review
-on the owner's remote, so that CI runs on it before the owner merges. It is part of #38. docs/design-host-tasks.md
+on the owner's remote, so that CI runs on it before the owner merges. It is part of #38. docs/design/host-tasks.md
 section 10.2 and section 14 record the same feature as deferred (#275 there).
 
 Status: the first cut (section 6, "confirm, then push only") is built as `emu land --push` (#43, DECISIONS D-194;
@@ -21,7 +21,7 @@ Evidence used, all read on 2026-12-14:
 
 - DECISIONS.md D-030, D-045, D-054, D-055, D-056, D-066, D-080, D-081, D-104, D-109, D-123, D-125, D-126, D-128,
   D-129, D-130, D-134, D-135, D-141, D-146, D-147, D-149, D-150, D-157, D-158, D-175 and D-176;
-- docs/concepts.md ("From session to push", "GitHub access", "Host agents") and docs/design-host-tasks.md (sections
+- docs/concepts.md ("From session to push", "GitHub access", "Host agents") and docs/design/host-tasks.md (sections
   2, 3, 4.5, 5.6, 6.1, 9.4, 10.2, 11.1, 12.3 and 14);
 - docs/reference.md ("Landing a commit");
 - the code: `internal/emu/land.go` (`Land`, `planLand`, `landConfirmer`, `refuseQuarantinedLand`),
@@ -90,7 +90,7 @@ Not a goal at any stage: emu merging a pull request, reading CI results, or push
 | Landing | Merge with `core.hooksPath=/dev/null`, or `read-tree` for `--apply`, under the git directory's import lock, journaled. A clean tree is required. | `importer.PrepareLand`, `checkHostTree`, D-134, D-150 |
 | Rerun | A rerun records a landing that completed, and undoes one that had not, then lands again only behind a new confirmation. | D-150 |
 | Series | One window covers an ordered list; each commit lands with every single-landing check. | D-157 |
-| Push | The owner's `git push`. The repo's pre-push hook runs on the host, on the landed commit. | D-045, D-128, design-host-tasks 9.4 |
+| Push | The owner's `git push`. The repo's pre-push hook runs on the host, on the landed commit. | D-045, D-128, design/host-tasks 9.4 |
 | Branch state | `landed` when the checked-out branch holds the tip; `pushed` when its upstream does (ancestor, or merging would change nothing). | `importer.StateLanded`, `StatePushed`, D-158 |
 | GitHub from the host | emu runs the host's `gh` for issue context and the outbox only: always `-R <repo>`, in emu's temp directory, host pinned. Pull request operations stay host-only. | `ghctx.HostGH`, `ghEnv`, D-055, D-176 |
 | Token scope | emu warns when the host's `gh` token carries `repo` or `workflow`, and asks for a token limited to Issues. | `ghctx.WideScopes` |
@@ -99,13 +99,13 @@ Not a goal at any stage: emu merging a pull request, reading CI results, or push
 
 ### 3.1 Actors and what each controls
 
-As in design-host-tasks section 2.2:
+As in design/host-tasks section 2.2:
 
 - **The session** is assumed compromised. It controls the commits (content, messages, author and committer names and
   emails, file names), the branch name, the handoff note, verify output and its test report, and anything else it
   writes (R1).
 - **The host agent** is honest but acts on session text it reads. Under the profile it has the seven task tools and
-  nothing else; unconfined it has the owner's shell and credentials (design-host-tasks 1.2).
+  nothing else; unconfined it has the owner's shell and credentials (design/host-tasks 1.2).
 - **The owner** answers emu-confirm and runs `emu land`.
 - **emu** decides from host policy, refs and its own records.
 
@@ -201,7 +201,7 @@ them]:
 
 ### 3.6 Out of scope
 
-As in design-host-tasks 2.2: a host agent hostile from the start, and any other process running as the owner. Such a
+As in design/host-tasks 2.2: a host agent hostile from the start, and any other process running as the owner. Such a
 process can rewrite `.git/config` (and so where a remote points), the policy file, or emu itself. The repository's
 CI configuration on its own branches and its GitHub settings are the owner's.
 
@@ -566,7 +566,7 @@ On D-128, appended:
 
 > **Amended (#43, owner):** the delegated flow may end at "published": the confirmed commit on `emu/<task>/<sha12>`
 > of the owner's remote (D-045's amendment). A host agent still cannot push: `task_land_request` returns the owner
-> step, and the push happens only behind emu-confirm. Rule R7 of docs/design-host-tasks.md section 3 reads: "Pushing
+> step, and the push happens only behind emu-confirm. Rule R7 of docs/design/host-tasks.md section 3 reads: "Pushing
 > is the owner's `git push`, or `emu land --push` behind the owner's confirmation." The pull-request landing (#275 in
 > section 14) is reduced to opening the pull request (`emu land --pr`).
 
@@ -630,7 +630,7 @@ from the session's HOME for a push. The push's environment is the owner's.
 - docs/concepts.md: "From session to push", "Landing" and "What an injected host agent can still do" (a push
   publishes and runs CI; section 3.3).
 - docs/reference.md: "Landing a commit" (`--push`), the policy keys, the GitHub settings of section 3.5.
-- docs/design-host-tasks.md: R7, section 9.4, section 10.2 and section 14 point here.
+- docs/design/host-tasks.md: R7, section 9.4, section 10.2 and section 14 point here.
 - `internal/hostprofile/host-agent-guide.md`: point 3 says the agent never pushes and may offer `owner_step_push`.
 - The session guide (`internal/guide`) is unchanged: a session still has no remote.
 

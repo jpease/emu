@@ -1,4 +1,4 @@
-// Package mcpgw is the host-side MCP gateway's decision logic and HTTP handler (docs/design-mcp-gateway.md): it
+// Package mcpgw is the host-side MCP gateway's decision logic and HTTP handler (docs/design/mcp-gateway.md): it
 // serves the MCP servers a repo's policy enables to a session, adds the owner's access token, forwards read calls,
 // forwards auto calls within a budget, queues write calls for the owner, and filters what the server returns. It
 // holds access tokens only, in memory, and writes no file: what the host must record leaves as events on a writer.

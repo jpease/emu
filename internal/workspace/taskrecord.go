@@ -8,7 +8,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 )
 
-// Surface is what called for a task action (docs/design-host-tasks.md section 7): the owner's terminal, or the
+// Surface is what called for a task action (docs/design/host-tasks.md section 7): the owner's terminal, or the
 // control surface a host agent uses. The zero value is the terminal. A new caller adds its value here.
 type Surface string
 
@@ -37,7 +37,7 @@ const (
 )
 
 // How the owner confirmed a land: the values of its record's confirmed field. emu-confirm reports one after its
-// LocalAuthentication prompt succeeds (docs/design-host-tasks.md section 5.6). ConfirmedTouchID is the Touch ID
+// LocalAuthentication prompt succeeds (docs/design/host-tasks.md section 5.6). ConfirmedTouchID is the Touch ID
 // prompt; ConfirmedPassword is the system's device-owner prompt that emu-confirm shows when Touch ID is unavailable
 // or the owner chose the password there.
 const (

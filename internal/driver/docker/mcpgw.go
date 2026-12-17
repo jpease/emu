@@ -16,7 +16,7 @@ import (
 )
 
 // MCP names the session's MCP gateway container (cmd/emu-mcpgw), which holds the MCP access tokens outside the
-// session (docs/design-mcp-gateway.md, 5.1).
+// session (docs/design/mcp-gateway.md, 5.1).
 func (id SessionID) MCP() string { return id.s + "-mcp" }
 
 // MCPNetwork is the session's MCP gateway network: only the gateway and the proxy join it, and it is the gateway's

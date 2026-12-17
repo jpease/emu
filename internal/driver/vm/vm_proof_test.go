@@ -24,7 +24,7 @@ import (
 // vm/host/proof/adhoc-signing.sh with EMU_VM_PROOF_PROJECT (the Xcode project's name), EMU_VM_PROOF_RUNNER (the
 // repo's test script) and EMU_VM_PROOF_SUITE, and passes only when the script prints PROOF PASS. EMU_VM_PROOF_FULL
 // names a whole unit-test target to run as well, for the record. The golden needs the repo's tools (vm_tools: just,
-// xcodegen) and runtimes (vm_runtimes); docs/design-vm-driver.md 4.2 has the command.
+// xcodegen) and runtimes (vm_runtimes); docs/design/vm-driver.md 4.2 has the command.
 func TestVMProofAdhocSigning(t *testing.T) {
 	src, project := os.Getenv("EMU_VM_PROOF_REPO"), os.Getenv("EMU_VM_PROOF_PROJECT")
 	runner, suite := os.Getenv("EMU_VM_PROOF_RUNNER"), os.Getenv("EMU_VM_PROOF_SUITE")
