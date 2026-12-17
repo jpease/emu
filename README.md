@@ -32,6 +32,8 @@ steps. It runs on a Mac with Apple silicon; Linux hosts get a subset ([Platform 
 
 Imported work is untrusted code, so review it before you land it.
 
+Terms such as route, workspace and `--net dev` are defined in the [glossary](docs/glossary.md).
+
 ## What it stops, and what it doesn't
 
 Stops:
@@ -204,6 +206,7 @@ A route is how a session runs: a Linux VM per session (macOS), a Docker containe
   logging in, the policy file, the allowlist, `emu review`, upgrading, updating pins.
 - [docs/install.md](docs/install.md): requirements, upgrading, uninstalling, troubleshooting.
 - [docs/apple.md](docs/apple.md): the Apple-platform route (macOS, iOS and watchOS Swift).
+- [docs/glossary.md](docs/glossary.md): what route, golden, workspace, slug, `--net dev` and the other terms mean.
 - [docs/linux-vm-load.md](docs/linux-vm-load.md): what Linux VM sessions take from the host, and how to size `mem`,
   `docker_mem` and `linux_vm_mem`.
 - [DECISIONS.md](DECISIONS.md): design decisions and their reasons.
