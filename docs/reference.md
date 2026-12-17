@@ -4450,8 +4450,8 @@ once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
 
-Measured on one host ([linux-vm-load.md](linux-vm-load.md)): a working VM had written to its whole `mem` within
-minutes, `ps` showed it at up to 1.9 times that, and three 4 GiB sessions at once slowed each other by about 8 %. A
+Measured on one host ([linux-vm-load.md](linux-vm-load.md)): a Docker session's VM held its whole `mem` within 45 s of
+starting, `ps` showed it at up to 1.9 times that, and three 4 GiB sessions at once slowed each other by about 8 %. A
 Go module of emu's size built and ran its tests, race tests included, in 2 GiB; at 1 GiB the guest killed race-test
 binaries.
 

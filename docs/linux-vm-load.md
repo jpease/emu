@@ -79,15 +79,21 @@ transaction and no OOM kill.
 
 ## What a VM takes from the host
 
-- **Memory it has written.** `footprint` showed a Docker session's VM at its whole size within two minutes: 4.0, 3.0
-  and 2.0 GiB for the three sizes above. The Go sessions reached 3.1 GiB of their 4 GiB in three minutes. A Linux VM
-  has no memory balloon, so none of it goes back before the session ends.
+- **Memory it has written.** `footprint` showed a Docker session's VM at its whole size within 45 s of its process
+  starting: 3.98 GiB at 44 s for the 4 GiB VM, 3.0 GiB at 38 s for the 3 GiB one and 2.0 GiB at 29 s for the 2 GiB
+  one. That is before most of the Docker work: the guest still showed 1.5 to 1.6 GiB of memory available (its page
+  cache counts as available, which may be what the VM was filling; not checked). The Go sessions were first sampled
+  later and reached 3.1 GiB of their 4 GiB in three minutes. A Linux VM has no memory balloon, so none of it goes
+  back before the session ends.
 - **Resident size.** `ps` showed more than the VM's size: 4.5 to 4.7 GiB for a 4 GiB Go session, 3.5 GiB for a 2 GiB
   one, 1.9 GiB for a 1 GiB one, and 7.3, 5.4 and 3.7 GiB for the Docker sessions of 4, 3 and 2 GiB. The excess was
   not traced to a cause. In a repeat of the 2 GiB Docker run, `vmmap` put 2.4 GiB resident in the regions of the
   VM's process while `ps` showed 3.6 GiB. The Docker sessions wrote 3.2 to 3.4 GiB to their clones and stood 1.7 to
   3.3 GiB over their size. The host's free memory fell by 7.7 GiB during the 4 GiB Docker session and came back when
-  it ended.
+  it ended. The excess came with the footprint, not with the writes: in the 2 GiB Docker run `ps` showed 1.52 GiB, then
+  3.36 GiB 5 s later, while the guest disk grew by 0.67 GiB, and the three Docker sessions held 1.8 times their
+  footprint from the first minute to the end. The idle proxy VM showed 2.21 GiB resident for a 1.51 GiB footprint. The
+  cause is still open ([#171](https://github.com/jpease/emu/issues/171)).
 - **Disk.** A session's clone in `vm_dir` grew by 0.7 GiB with the Go workload and 3.2 to 3.4 GiB with the Docker
   workload. emu deletes it at the session's end.
 - **`emu-vm` itself** stayed at 13 MB or less.
@@ -115,8 +121,9 @@ transaction and no OOM kill.
 
 ## Sizing
 
-- **`mem` is what the host loses.** The VM writes to all of its memory within minutes of work and keeps it until the
-  session ends, whatever the tool needs. Give a session what its work needs and end idle sessions (`idle_timeout`).
+- **`mem` is what the host loses.** The VM holds all of its memory within a minute of boot in the Docker runs and keeps
+  it until the session ends, whatever the tool needs. Give a session what its work needs and end idle sessions
+  (`idle_timeout`).
   For a Go module of this size, 2 GiB ran the build, the tests and the race tests; 1 GiB killed race-test binaries.
 - **`docker_mem` defaults to as much again as `mem`.** A stack of three small containers ran in 1 GiB + 1 GiB, 12 %
   slower than in 2 GiB + 2 GiB. Set `docker_mem` to what the stack's containers hold. The engine does not enforce
