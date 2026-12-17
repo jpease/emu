@@ -15,7 +15,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Where a branch stands between the session and the push (docs/design-host-tasks.md section 4.5). Each is computed on
+// Where a branch stands between the session and the push (docs/design/host-tasks.md section 4.5). Each is computed on
 // the host from refs and emu's own records; nothing the session wrote decides one.
 const (
 	StateUnimported = "unimported" // the work is still in the workspace: no imported ref for the branch
@@ -198,7 +198,7 @@ func landedKey(tip, name string) string {
 }
 
 // inBranchNow is inBranch computed: git merge-tree and the patch ids cost processes and a merge per branch, seconds
-// in all on a large repo with many imported branches (docs/design-host-tasks.md section 4.5).
+// in all on a large repo with many imported branches (docs/design/host-tasks.md section 4.5).
 func inBranchNow(repo, sha, tip, name string) bool {
 	if isAncestor(repo, sha, tip) {
 		return true

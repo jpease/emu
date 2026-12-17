@@ -1,4 +1,4 @@
-// Command emu-mcpgw is the MCP gateway (internal/mcpgw, docs/design-mcp-gateway.md). It reads its configuration from
+// Command emu-mcpgw is the MCP gateway (internal/mcpgw, docs/design/mcp-gateway.md). It reads its configuration from
 // the first line of stdin and access tokens from the lines after it (NAME TOKEN, a later line replacing an earlier
 // one), keeps the tokens in memory only, and serves the configured MCP servers at /NAME/mcp: on one TCP port in its
 // own container beside a docker session, or on an owner-only Unix socket as a host process for a macOS VM session.

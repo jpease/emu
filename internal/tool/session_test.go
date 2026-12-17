@@ -9,7 +9,7 @@ import (
 
 const testID = "01a23847-d94f-7631-8ed8-264fea168fcd"
 
-// The resume command line of each tool is the one that was run (docs/design-host-tasks.md section 13.1), with the
+// The resume command line of each tool is the one that was run (docs/design/host-tasks.md section 13.1), with the
 // structured output the next resume reads its id from; gemini and shell are refused.
 func TestResumeArgsPerTool(t *testing.T) {
 	for _, tc := range []struct {

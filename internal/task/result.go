@@ -25,7 +25,7 @@ type ShowOptions struct {
 // within moments of opening the task.
 const startingGrace = time.Minute
 
-// StatusDoc is `emu task status --json` (docs/design-host-tasks.md section 5.2): where the task stands and what
+// StatusDoc is `emu task status --json` (docs/design/host-tasks.md section 5.2): where the task stands and what
 // emu offers next. Everything in it is emu's own record or computed from refs, except Detail, which can quote an
 // import refusal (paths and branch names the session wrote) and the branch names: Untrusted is always true, and
 // each branch carries its own. Nothing the session wrote decides AllowedActions (rule R5).

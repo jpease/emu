@@ -69,7 +69,7 @@ type Info struct {
 	LastUsed time.Time // last session or import; the creation time when none was recorded; zero when unknown
 	// Quarantined: emu quarantine froze the repo's workspaces; gc passes them over.
 	Quarantined bool
-	// Task is the task's name when this is a task workspace (docs/design-host-tasks.md section 4.3), and Parent the
+	// Task is the task's name when this is a task workspace (docs/design/host-tasks.md section 4.3), and Parent the
 	// slug of the repo it belongs to; both are zero for a repo's own workspace.
 	Task   string
 	Parent repo.Slug

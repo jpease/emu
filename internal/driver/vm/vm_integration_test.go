@@ -1,6 +1,6 @@
 //go:build vm
 
-// The VM driver against real VMs (docs/design-vm-driver.md, step 6 acceptance). Opt-in: they boot macOS clones of
+// The VM driver against real VMs (docs/design/vm-driver.md, step 6 acceptance). Opt-in: they boot macOS clones of
 // the newest golden, load the vm-pf anchor and need the proxy, so they run only with `-tags vm` on a host where
 // `emu vm doctor` passes and bin/emu-vm is built (`just build`). Each session runs the `shell` tool, which needs no
 // agent CLI.

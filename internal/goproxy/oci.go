@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// The read-only image route (DECISIONS D-430 to D-432; docs/design-docker-tests.md section 6): a listener of its own,
+// The read-only image route (DECISIONS D-430 to D-432; docs/design/docker-tests.md section 6): a listener of its own,
 // on ImagePort, whose root is the registry API's /v2/, so a Docker daemon can name it as its registry mirror (a
 // mirror is a scheme, host and port; it takes no path). It serves GET and HEAD of /v2/, /v2/NAME/manifests/REF and
 // /v2/NAME/blobs/DIGEST from the default image registry, anonymously, and nothing else: no push, no catalog, no tag

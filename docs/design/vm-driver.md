@@ -420,7 +420,7 @@ path (owner decision 2).
 5. **Workflow.** `sessionEnded` uses `Status`, which reads the stored probe.
 
 **Start cost.** These numbers come from the session-start trace: 20 warm runs of `emu run shell -- true` on a 29 KB
-fixture, on one M4 Max ([session-start-baseline.md](session-start-baseline.md)). p50 is the median and p90 the 90th
+fixture, on one M4 Max ([session-start-baseline.md](../measurements/session-start-baseline.md)). p50 is the median and p90 the 90th
 percentile.
 
 - `session.start` is 35.0 s at p50, and `emu run` takes 41.9 s end to end.
@@ -433,7 +433,7 @@ percentile.
   (2.1 s at p90) for 29 KB, so the cost is mostly a fixed cost per `ssh` call.
 
 The spike's 9.9 GB copy took 51 s. A 5 GiB HOME adds about 32 s to this push and about 15 s to the export
-([HOME size](session-start-baseline.md#home-size-2026-12-08-376)). Repo-size scaling is not measured.
+([HOME size](../measurements/session-start-baseline.md#home-size-2026-12-08-376)). Repo-size scaling is not measured.
 
 With one ssh connection per login and the root installs running alongside the agent's steps (D-164, #307),
 `workspace.in` is 3.2 s at p50 and 3.9 s at p90 on the same fixture (20 warm runs). `session.start` is then 27.8 s at
@@ -1130,7 +1130,7 @@ sections 2 to 5.
         password, hidden), its key, and `com.apple.access_ssh` with the admin added first;
      7. the agent's desktop login at boot, for `testmanagerd` (#174): a random password nobody keeps,
         `/etc/kcpassword` and loginwindow's `autoLoginUser`, with the agent's first-login Setup Assistant screens
-        marked as seen (see [apple.md](apple.md#macos-tests));
+        marked as seen (see [apple.md](../apple.md#macos-tests));
      8. the host's Xcode as a tar stream, unless the guest has the same build; `xcode-select`, license,
         `-runFirstLaunch`;
      9. the host's iOS runtime image over ssh stdin and `simctl runtime add` as the admin, unless the guest has that
@@ -1323,7 +1323,7 @@ sections 2 to 5.
 - **Export cost and size** of `repo.tar` for large repos, and the export grace added to `--deadline`: not measured.
   A large HOME is measured: about 7 to 8 s per GiB per session for one large file (a 5 GiB `home.tar` exports in
   17.8 to 20.1 s), and about 29 s per GB at session start for many small files
-  ([session-start-baseline.md](session-start-baseline.md#home-size-2026-12-08-376)). `--max-home` warns above 1g, and
+  ([session-start-baseline.md](../measurements/session-start-baseline.md#home-size-2026-12-08-376)). `--max-home` warns above 1g, and
   `home_exclude` leaves named directories out.
 - **The UI test plan**: 64 of about 83 cases passed with 0 failures before a 60-minute cap; there is no complete run
   (DECISIONS D-003).

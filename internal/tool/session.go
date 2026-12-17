@@ -12,7 +12,7 @@ import (
 
 // A task's conversation is the tool's own: emu starts the tool once with structured output (PromptArgs), reads the
 // conversation's id from it (Capture), keeps it in the task's record, and resumes that conversation by id for each
-// message sent later (ResumeArgs), as measured per tool (docs/design-host-tasks.md section 13). The id is
+// message sent later (ResumeArgs), as measured per tool (docs/design/host-tasks.md section 13). The id is
 // text the tool printed, so it is checked for its shape before it is stored and again before it is used as an
 // argument: it is never a command, a path or a flag.
 
@@ -30,7 +30,7 @@ func ParseSessionID(id string) (string, error) {
 
 // CanResume reports whether a task on t can be sent text by resuming its conversation: claude, codex and omp, which
 // were run. gemini's resume flags are known from its help only (not run, for lack of a key), and shell has no
-// conversation (docs/design-host-tasks.md section 13.3).
+// conversation (docs/design/host-tasks.md section 13.3).
 func CanResume(t Tool) bool {
 	return t == ToolClaude || t == ToolCodex || t == ToolOmp
 }
@@ -66,7 +66,7 @@ func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
 func NoResume(t Tool) error {
 	if t == ToolGemini {
 		return sys.Errorf("emu does not resume a gemini conversation: its resume flags are known from its help only and "+
-			"were never run (docs/design-host-tasks.md section 13.3); the %s tool takes no follow-up", t)
+			"were never run (docs/design/host-tasks.md section 13.3); the %s tool takes no follow-up", t)
 	}
 	return sys.Errorf("the %s tool has no conversation to resume; a task runs claude, codex or omp for follow-ups", t)
 }

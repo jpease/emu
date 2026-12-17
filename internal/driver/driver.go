@@ -74,7 +74,7 @@ type Session struct {
 	// Publish is the session's published ports on its leased address (emu run --publish, policy publish); the zero
 	// value for none. The backend stops publishing them when the session ends.
 	Publish Published
-	// MCP is the session's MCP gateway as emu run decided it (docs/design-mcp-gateway.md, section 5); nil when the
+	// MCP is the session's MCP gateway as emu run decided it (docs/design/mcp-gateway.md, section 5); nil when the
 	// repo's policy enables no server with a valid login. The backend starts the gateway, points the tool at it and
 	// stops it when the session ends.
 	MCP *mcprun.Plan

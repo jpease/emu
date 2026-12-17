@@ -3,8 +3,8 @@ import Foundation
 public let confirmUsage = """
 usage: emu-confirm < DOCUMENT
 
-Shows the owner the landing that emu land asks for (docs/design-host-tasks.md section 5.6), or the push that emu land
---push asks for (docs/design-pr-landing.md section 6), in a window, and asks for Touch ID or the login password when
+Shows the owner the landing that emu land asks for (docs/design/host-tasks.md section 5.6), or the push that emu land
+--push asks for (docs/design/pr-landing.md section 6), in a window, and asks for Touch ID or the login password when
 the owner presses Confirm. emu land runs it; it takes no arguments. DOCUMENT is emu's emu-land-confirm/3 JSON on
 stdin, at most 16 MiB: one commit to land, or an ordered series of them, each with its own report, which one
 confirmation covers (target local); or one commit to push to the owner's remote (target push).

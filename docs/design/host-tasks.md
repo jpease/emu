@@ -25,7 +25,7 @@ Decisions: DECISIONS.md D-123 to D-132, D-134, D-135 to D-147 and D-149 to D-157
 in-session commit hooks of #251.
 
 How to cite: a task of epic #259 cites this document by section number and heading, for example
-"docs/design-host-tasks.md section 5.1 (start)". Section numbers are stable. A section that stops applying keeps its
+"docs/design/host-tasks.md section 5.1 (start)". Section numbers are stable. A section that stops applying keeps its
 number and says what replaced it; new sections go at the end. Section 15 maps each task to the sections it implements.
 
 Evidence used:
@@ -140,7 +140,7 @@ These rules say what emu trusts. Each later task cites them by number.
   dialog (section 2.3). The confirmation shows the commit, the diff stat and every flag list, and covers exactly what
   it showed (section 5.6).
 - **R7. Pushing is the owner's `git push`, or `emu land --push` behind the owner's confirmation** (D-045, D-128,
-  amended by #43; D-194, docs/design-pr-landing.md).
+  amended by #43; D-194, docs/design/pr-landing.md).
 - **R8. Overrides stay a person's step** (D-066). No task verb and no control-surface tool passes `--accept-risky`,
   `--yes`, `--force` or `denied --allow`. A task's automatic import passes none, just as a schedule tick (one run of
   `emu schedule`) passes none (D-044).
@@ -277,7 +277,7 @@ session text. The states:
 - imported;
 - reviewed at tip;
 - published: `emu land --push` pushed this exact tip, and the remote branch held it then, from emu's record (#43,
-  D-194; docs/design-pr-landing.md);
+  D-194; docs/design/pr-landing.md);
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
   as after a committed `emu land --apply` (#270), or the branch's commits are there as other commits with the same
@@ -871,7 +871,7 @@ reason still holds, what changes and the new entry.
   on the host as today.
 - **Entry:** D-128.
 - **Amended (#43):** `emu land --push` pushes one confirmed commit to `emu/<task>/<sha12>` of the remote host policy
-  names (D-194, docs/design-pr-landing.md section 6). There is still no `emu push`, and a host agent still cannot push.
+  names (D-194, docs/design/pr-landing.md section 6). There is still no `emu push`, and a host agent still cannot push.
 
 ### 9.5 D-054: accepted risky paths
 
@@ -942,7 +942,7 @@ It would not help goal 1 either: the host agent keeps its host tools unless it i
 No `emu push` and no push by emu (D-045, D-128). A pull-request landing is deferred (#275).
 
 Amended (#43): the push itself is built as `emu land --push`, behind the owner's confirmation, to a branch emu names
-(D-194; docs/design-pr-landing.md section 6). Opening the pull request from emu (`emu land --pr`) stays deferred.
+(D-194; docs/design/pr-landing.md section 6). Opening the pull request from emu (`emu land --pr`) stays deferred.
 
 ### 10.3 No landing without the owner's confirmation
 
@@ -1355,7 +1355,7 @@ Each deferred issue states what un-defers it:
   it is the bottleneck, and the objections have answers.
 - #275, landing as a pull request: when a repo wants CI as a second gate before merge and the risks have mitigations.
   Reduced by #43 (D-194): `emu land --push` pushes the confirmed commit and prints the compare URL; what remains is
-  opening the pull request from emu (`emu land --pr`, docs/design-pr-landing.md section 7).
+  opening the pull request from emu (`emu land --pr`, docs/design/pr-landing.md section 7).
 - #276, dependency setup shared read-only: when per-task cold caches or missing dependencies under `--net llm` are
   measured as the cost that matters, and the trust question is settled.
 - #277, reconciling a task branch with new host commits in a session: when parallel tasks conflict often enough, or the

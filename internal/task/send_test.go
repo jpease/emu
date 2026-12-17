@@ -24,7 +24,7 @@ import (
 )
 
 // conversation is a fake tool: each first run starts a conversation under a fixed id and prints that tool's structured
-// output, each resume must name an id it knows and adds a turn to it, as the real tools do (docs/design-host-tasks.md
+// output, each resume must name an id it knows and adds a turn to it, as the real tools do (docs/design/host-tasks.md
 // section 13.1). It reads its own command line from the run options, so the test proves what emu asked of the tool.
 type conversation struct {
 	tool  tool.Tool

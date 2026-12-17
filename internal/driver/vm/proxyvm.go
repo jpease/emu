@@ -24,7 +24,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The proxy VM (DECISIONS D-460 to D-467, docs/design-vm-driver.md section 13): one long-lived Linux VM per emu
+// The proxy VM (DECISIONS D-460 to D-467, docs/design/vm-driver.md section 13): one long-lived Linux VM per emu
 // instance that holds only emu's proxy services for both VM routes' sessions (D-511): Squid and the Go module proxy (the
 // proxy's compose project, run in the guest's Docker from images loaded into it), and each session's key forwarder and
 // MCP gateway (sidecar containers, proxyvm_sidecar.go). A session VM reaches it only through the host: its tunnel's

@@ -12,7 +12,7 @@ const MaxTaskName = 32
 
 var taskNameShape = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// TaskName is a task's name (docs/design-host-tasks.md section 4.2): a short lowercase slug of letters, digits and
+// TaskName is a task's name (docs/design/host-tasks.md section 4.2): a short lowercase slug of letters, digits and
 // single hyphens, at most MaxTaskName bytes, that neither starts nor ends with a hyphen. It is checked before it
 // reaches a path, a volume name or a ref, where it is always one component; the caller sets it, never session text.
 type TaskName struct{ s string }
@@ -38,7 +38,7 @@ var hexSuffix = regexp.MustCompile(`^[0-9a-f]{6}$`)
 // is TaskSuffixLen hex digits drawn for each new task. It has a slug's shape (ParseSlug), so the workspace, its HOME,
 // its records and its import refs (refs/agent/<task slug>/*) follow every rule a repo's slug does, and it is one ref
 // component that is never the repo's own slug or a prefix of another task's. A name reused after its task was
-// removed draws a new suffix, so it never reaches the earlier task's HOME or refs (docs/design-host-tasks.md section
+// removed draws a new suffix, so it never reaches the earlier task's HOME or refs (docs/design/host-tasks.md section
 // 4.3, D-134).
 func TaskSlug(parent Slug, name TaskName, suffix string) (Slug, error) {
 	if !hexSuffix.MatchString(suffix) || name.s == "" {

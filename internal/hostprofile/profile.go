@@ -1,5 +1,5 @@
 // Package hostprofile generates and checks the lock-down profile of a host agent's tool
-// (docs/design-host-tasks.md section 6.2, D-153, D-147): for each of claude, codex and omp, the tool's own
+// (docs/design/host-tasks.md section 6.2, D-153, D-147): for each of claude, codex and omp, the tool's own
 // configuration (no shell, edit or write tools; emu's control surface as the only MCP server), an srt settings file
 // (Anthropic's sandbox-runtime, which confines the tool itself) and the environment the sandboxed tool starts with.
 // Confinement is required: a profile is always launched under srt (`emu host run`), and Check fails on a tool that

@@ -63,7 +63,7 @@ vm-check:
     codesign -d --entitlements - bin/emu-vm
     codesign -d --entitlements - --xml bin/emu-vm | grep -q com.apple.security.virtualization || { echo "bin/emu-vm lacks com.apple.security.virtualization" >&2; exit 1; }
 
-# Build the Linux guest image offline from the pinned inputs (vm/host/guest/linux/build.sh, docs/design-vm-driver.md 10)
+# Build the Linux guest image offline from the pinned inputs (vm/host/guest/linux/build.sh, docs/design/vm-driver.md 10)
 # in one privileged arm64 container capped at 2 CPUs and 4 GB, as the release workflow does on its runner. OUT gets
 # disk.tar.xz, manifest, packages and assets; BASE, a local copy of the pinned Debian tarball, saves the download.
 # Try the result with emu vm golden linux --file OUT/disk.tar.xz.

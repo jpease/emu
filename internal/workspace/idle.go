@@ -122,7 +122,7 @@ func ProveIdle(l *Lock, live []string) (Idle, error) {
 	return Idle{Slug: l.slug}, nil
 }
 
-// GitDirLock serializes imports into one git directory (docs/design-host-tasks.md section 4.3), and emu land with them
+// GitDirLock serializes imports into one git directory (docs/design/host-tasks.md section 4.3), and emu land with them
 // (TryLockGitDir): each workspace's lock lets several task workspaces of a repo, and the workspaces of its linked
 // worktrees, import at once, and each import fetches into a quarantine object directory, moves the objects in and
 // writes refs in the same git directory.

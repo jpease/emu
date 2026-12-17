@@ -44,7 +44,7 @@ type sshMode struct {
 	muxExit bool   // with mux: ask that connection to exit (-O exit) instead of running a command
 }
 
-// sshArgs is the argument list of every ssh emu runs to a guest (docs/design-vm-driver.md 5.8): the owner's
+// sshArgs is the argument list of every ssh emu runs to a guest (docs/design/vm-driver.md 5.8): the owner's
 // ~/.ssh/config and ssh-agent never apply, the host key must match the pinned known_hosts file under hostKeyAlias,
 // and nothing prompts. The zero mode forwards nothing and allocates no terminal; m.tty asks for one, and only
 // m.forward's tunnel forwards, then nothing but that one port out (and m.keys's, m.mcp's, m.goproxy's and m.mirror's

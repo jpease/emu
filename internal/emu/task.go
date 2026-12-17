@@ -20,7 +20,7 @@ import (
 // MaxPromptBytes caps a task's start prompt, which reaches the tool as one argument.
 const MaxPromptBytes = 64 << 10
 
-// TaskOptions are the emu run options of a session of a task of the repo at root (docs/design-host-tasks.md section
+// TaskOptions are the emu run options of a session of a task of the repo at root (docs/design/host-tasks.md section
 // 5.1, D-127): --net llm unless the owner's task_net for the repo gives dev, the repo's policy tool (or tl, "" for
 // none), its no-prompt mode (--yolo) unless the owner's task_yolo for the repo is false (D-139), the repo's policy
 // caps (resolveRun applies them, as for every run), a schedule tick's --idle-timeout default, and prompt as the tool's
@@ -68,7 +68,7 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model stri
 // ResumeOptions are the emu run options of a later session of a task: the options of TaskOptions, with the tool the
 // task's first session ran (never the policy's current choice: the conversation is that tool's) and its model ("" for
 // the tool's default; a model must still be on the owner's task_tools) resuming its conversation id on text
-// (docs/design-host-tasks.md section 5.4, tool.ResumeArgs).
+// (docs/design/host-tasks.md section 5.4, tool.ResumeArgs).
 func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text string) (*driver.RunOptions, error) {
 	if err := checkText("text", text); err != nil {
 		return nil, err

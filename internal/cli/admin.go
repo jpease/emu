@@ -82,7 +82,7 @@ Scheduled runs (macOS launchd; see emu schedule add --help):
   schedule rm [--force] NAME          unload a schedule's LaunchAgent and delete it (its log is kept)
   schedule resume NAME                run a schedule again after a refused import paused it
 
-Delegated tasks (a host agent's sessions; see emu task start --help and docs/design-host-tasks.md):
+Delegated tasks (a host agent's sessions; see emu task start --help and docs/design/host-tasks.md):
   task start NAME --prompt TEXT [--base BRANCH] [repo]   start task NAME detached in a workspace of its own on the repo's
                    policy tool and caps and --net llm (task_net in policy.toml may give dev); returns at once with its
                    state; a clean end imports to refs/agent/<task workspace>/*; refused when the machine cap is full

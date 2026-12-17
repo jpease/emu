@@ -1,5 +1,5 @@
 #!/bin/bash
-# emu's Linux guest, at run time (docs/design-vm-driver.md 10). provision.sh installs this file root-owned as
+# emu's Linux guest, at run time (docs/design/vm-driver.md 10). provision.sh installs this file root-owned as
 # /usr/local/libexec/emu-guest/guest.sh. Every verb runs as root: the golden's seed runs seal, and emu runs the others
 # over ssh as admin with `sudo -n`. Written to parse under bash 3.2 too, like the other guest scripts.
 #   seal         the golden's first boot, from cloud-init's runcmd: after the seed's keys are in place, disable

@@ -90,7 +90,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   16 GB per VM, macOS 27.2.1, Xcode 27.2):
   - Clone: 0.1 s and 0 MiB.
   - Cold boot to SSH: `ssh.wait` 7.3 s plus `boot` 8.6 s
-    ([session-start-baseline.md](docs/session-start-baseline.md)).
+    ([session-start-baseline.md](docs/measurements/session-start-baseline.md)).
   - Clean iOS build: 98.0 s in the guest against 38.3 s on the host, or 75.4 s on the host with `-jobs 4` to match the
     guest's 4 vCPUs (about 1.3x slower like-for-like).
   - Disk: the golden image is 47 GB allocated. Each session starts at 0 MiB and grew 3-7 GiB after build, test and
@@ -151,7 +151,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Rejected:** Docker Sandboxes (`sbx`) as the container backend (#104, #105). Its one advantage over Docker is a
   microVM kernel per session. Against it:
   - `emu run` took 8.1 s per session on sbx against 3.0 s on Docker
-    ([session-start-baseline.md](docs/session-start-baseline.md)).
+    ([session-start-baseline.md](docs/measurements/session-start-baseline.md)).
   - sbx requires a Docker account (`sbx login`), and two container backends would both need maintaining.
   - sbx's settings and global network policy are per host user. emu's lockdown (SSH agent forwarding and browser off,
     a deny-all global policy) would govern every sandbox on the host.
@@ -589,7 +589,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     stay out.
 
   The forwarder adds the beta for clients that take the placeholder for an API key. Design and evidence:
-  docs/design-omp-and-shared-logins.md.
+  docs/design/omp-and-shared-logins.md.
 - **Consequence:**
   - A subscription has no hard spend cap (#129 cannot apply). Its usage limits bound what a session can spend through
     the forwarder, and every claude session draws on the same subscription.
@@ -631,7 +631,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   With the store on the host and each session holding only an expiring access token, none of that exists. A session
   can spend the login until the token expires, but cannot keep it, refresh it, or change what another repo's session
   gets. codex treats `chatgptAuthTokens` as managed elsewhere and never refreshes or writes it
-  (docs/design-omp-and-shared-logins.md section 3). The store's file is named `credential.json`, not `auth.json`: it
+  (docs/design/omp-and-shared-logins.md section 3). The store's file is named `credential.json`, not `auth.json`: it
   is emu's file, which codex never reads, and the session's `auth.json` is a different document.
 - **Consequence:**
   - Every codex session of every repo draws on one ChatGPT account.
@@ -806,7 +806,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     would make the forwarder's path and request policy (#185) advisory.
   - `shell` gets no provider key, so it needs no vendor host (owner decision). One rule on both profiles is simpler to
     state and check (owner decision).
-  - The second network reuses the mechanism docs/design-mcp-gateway.md 5.4 chose for the MCP gateway.
+  - The second network reuses the mechanism docs/design/mcp-gateway.md 5.4 chose for the MCP gateway.
   - One `keys` listener for the three providers is enough: a forwarder sends only to its own fixed upstream, and no
     session can use the listener. The keys slice comes from each profile's pool rather than a third pool, so no new
     setting is needed.
@@ -860,7 +860,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Decision:** emu supports remote MCP (Model Context Protocol) servers only, reached through `emu-mcpgw`, a gateway
   emu owns that holds the credentials. stdio servers on the host are refused. The design is
-  docs/design-mcp-gateway.md; the real-server check is on the owner's list with #135.
+  docs/design/mcp-gateway.md; the real-server check is on the owner's list with #135.
   1. Policy lists per-server `read`, `auto` and `write` tool names. Annotations are hints shown by `emu mcp tools`.
   2. Writes are queued. The agent gets an `isError: true` "queued as mcp-ID" result at once, so unattended runs queue
      writes and the owner files them in the morning.
@@ -1102,7 +1102,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Reason:** Owner decision.
 - **Consequence:** Heavy-load results are measured under the container's cap.
 
-### VM driver design choices (#61, design in docs/design-vm-driver.md) {#D-043}
+### VM driver design choices (#61, design in docs/design/vm-driver.md) {#D-043}
 
 - **Decision:** Owner decisions on the driver design:
   - A root-owned Bash helper, `vm-pf up|down|check`, loads the pf anchor (emu's named set of packet-filter rules). It
@@ -1473,7 +1473,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     strictly deeper than it still accepts the path below.
   - `.omp/` is not an executable path (no `.omp` file is known to launch commands), so naming `.omp` accepts all of
     it.
-  - Unconfirmed: that omp reads `.omp/` and `.env` from the project comes from `docs/design-omp-and-shared-logins.md`
+  - Unconfirmed: that omp reads `.omp/` and `.env` from the project comes from `docs/design/omp-and-shared-logins.md`
     (`dirs.ts:658`), not from omp's source. The other tools' paths come from the issue's list, not from their
     documentation.
 - **Rejected:**
@@ -1771,7 +1771,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   golden's `/etc/zshenv` exports `XCODE_XCCONFIG_FILE=/etc/emu/adhoc.xcconfig`. xcodebuild(1) states that the settings
   in that file "override all other settings, including settings passed individually on the command line", so they win
   over a target's Automatic signing style and team. Status: provisioned. The proof (`TestVMProofAdhocSigning` with
-  `vm/host/proof/adhoc-signing.sh`, docs/design-vm-driver.md step 5) is written but not run.
+  `vm/host/proof/adhoc-signing.sh`, docs/design/vm-driver.md step 5) is written but not run.
 - **Consequence:** A repo cannot get real signing in a session, and a script that clears the variable loses the
   default. If the proof fails on precedence, the fallback is the issue's root-owned `xcodebuild` wrapper.
 - **Rejected:** Option 2 (every Apple repo would repeat the opt-in).
@@ -2826,7 +2826,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A `--allow-public-tracker` flag: a flag is what an agent driving emu would pass.
   - Reusing `unattended_overrides`: it covers only runs without a terminal, and `--yolo` at a terminal is also refused.
 - **Amended (#69, owner):** the rule is not widened to sessions of a repo with `docker = true`. The Docker design
-  (docs/design-docker-tests.md, section 8, decision 10) planned to treat such a session like one outside `--net llm`,
+  (docs/design/docker-tests.md, section 8, decision 10) planned to treat such a session like one outside `--net llm`,
   because its sidecar would have given a public tracker's text a wider surface of the shared kernel to aim at. Docker
   was built on a VM per session instead: the kernel a Docker session reaches is its own VM's, which holds no key and
   no other session (D-476), and its nested containers leave only through the session's proxy (D-472). On `llm` the
@@ -3639,7 +3639,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     - A task starts on `--net llm`.
     - Landing needs an owner confirmation that emu controls, showing the diff stat and every flag list.
     - Pushing stays the owner's.
-  - Design: docs/design-host-tasks.md (sections 3 to 5).
+  - Design: docs/design/host-tasks.md (sections 3 to 5).
 - **Reason:**
   - Without tasks the owner has four manual steps after a session: review, merge, host gate, push.
   - A session cannot ask a question, and `emu run` holds no channel into the tool.
@@ -3673,7 +3673,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - It puts every byte the repo's code prints into the context of the agent holding the owner's credentials. In the
     task model only a marked result crosses.
 - **Consequence:** it would not help goal 1 either: the host agent keeps its host tools unless confined (#261). See
-  docs/design-host-tasks.md section 10.1.
+  docs/design/host-tasks.md section 10.1.
 
 ### D-030 reopened: an owner-confirmed `emu land` may merge one reviewed commit (#259, #270) {#D-125}
 
@@ -3736,7 +3736,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   pull-request landing is deferred (#275).
 - **Amended (#43, owner):** the delegated flow may end at "published": the confirmed commit on `emu/<task>/<sha12>`
   of the owner's remote (D-045's amendment). A host agent still cannot push: `task_land_request` returns the owner
-  step, and the push happens only behind emu-confirm. Rule R7 of docs/design-host-tasks.md section 3 reads: "Pushing
+  step, and the push happens only behind emu-confirm. Rule R7 of docs/design/host-tasks.md section 3 reads: "Pushing
   is the owner's `git push`, or `emu land --push` behind the owner's confirmation." The pull-request landing (#275 in
   section 14) is reduced to opening the pull request (`emu land --pr`). (D-194.)
 
@@ -3844,7 +3844,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     takes.
   - Task cleanup removes a workspace only when the host holds its work. It keeps the reviewed-commit record while a
     commit it names is not landed.
-  - See docs/design-host-tasks.md section 4.3.
+  - See docs/design/host-tasks.md section 4.3.
 - **Reason:**
   - A slug made from the repo and name alone would give a name reused after removal the same HOME volume name and ref
     namespace. A HOME left behind by a failed removal would become the new task's, and the new task's import would
@@ -3873,7 +3873,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Without gitleaks, it prints that the scan was skipped and starts, as emu outbox does.
   - Nothing is opened or started before the scan passes.
   - #271 applies the same scan to `send` text.
-- **Reason:** rule R10 of docs/design-host-tasks.md: an untrusted session reads the prompt exactly as it reads `send`
+- **Reason:** rule R10 of docs/design/host-tasks.md: an untrusted session reads the prompt exactly as it reads `send`
   text. A host agent that builds a brief from what it read (a log, an env file, an earlier result) can paste a
   credential into it. Once in the session, the credential can leave through the session's egress or land in a commit.
   One rule for all incoming text is simpler to state and to check than two. A scan costs one gitleaks run, well inside
@@ -3901,7 +3901,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The cap does not refuse an interactive `emu run`, but its VM slot counts against the cap.
 - **Reason:**
   - The kernel drops a lock when the last process holding its file exits. So a runner or tick that crashes never
-    leaks a slot, and no count file or daemon needs repair. The VM slots (D-003, docs/design-vm-driver.md 4.5) work
+    leaks a slot, and no count file or daemon needs repair. The VM slots (D-003, docs/design/vm-driver.md 4.5) work
     the same way.
   - Handing the open file down closes the gap between start's check and the runner's start.
   - The default of 2 suits a workstation that also runs CI runners (#264). The right number depends on the machine,
@@ -3966,7 +3966,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Starting `emu run` as a child, as a tick does: it would need a way to name the task workspace on emu run's command
     line.
   - A daemon or a queue (D-044, D-127).
-  - Keeping the prompt under `$EMU_STATE`: records hold no prompts (docs/design-host-tasks.md section 7).
+  - Keeping the prompt under `$EMU_STATE`: records hold no prompts (docs/design/host-tasks.md section 7).
 - **Superseded in part:** a task runs in the tool's no-prompt mode unless the repo's `task_yolo` is false (D-139).
 - **Amended (#40):** a start may queue on a full cap (D-192). There is still no daemon: the queue is the task records
   and each queued task's own detached runner, which waits for a slot instead of being handed one.
@@ -3981,7 +3981,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A `send` records the text's byte length and SHA-256, never the text.
   - `emu log REPO` reads the repo's own workspace and its task workspaces (`<repo slug>.<name>-<hex>`) in one order,
     and names the task on every line of a task workspace.
-- **Reason:** the record holds no prompts, as D-104 and docs/design-host-tasks.md section 7 say. Yet it must let the
+- **Reason:** the record holds no prompts, as D-104 and docs/design/host-tasks.md section 7 say. Yet it must let the
   owner reconstruct what an injected host agent did. The hash proves what was sent.
 - **Consequence:**
   - A short or guessable text can be recovered from its hash by guessing. The owner accepts that.
@@ -4036,7 +4036,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Session text** is everything the session wrote: `detail` (which can quote an import refusal), branch names,
     commit subjects, the note. It is sanitized. The document carries `"untrusted": true`, and so does each object
     holding session text. In text mode that text is fenced when stdout is not a terminal.
-- **Reason:** rules R4 and R5 of docs/design-host-tasks.md: a host agent reads these documents, and nothing the
+- **Reason:** rules R4 and R5 of docs/design/host-tasks.md: a host agent reads these documents, and nothing the
   session wrote may decide what emu offers it or run. Reusing the review objects gives the host agent the flag lists
   and verify state in a shape it already parses, and the owner the same words in both places.
 - **Consequence:**
@@ -4330,7 +4330,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### `emu land` is confirmed in emu-confirm, a signed Swift window gated by LocalAuthentication, and that confirmation is the review (#259, #270) {#D-149}
 
 - **Decision (owner, on the form; the rest by #270):** `emu land --branch NAME [--task NAME] [--apply] [repo]`
-  (docs/design-host-tasks.md section 5.6) runs `emu-confirm`, a small Swift program in the `vm/` package. `just build`
+  (docs/design/host-tasks.md section 5.6) runs `emu-confirm`, a small Swift program in the `vm/` package. `just build`
   signs it ad hoc and `just install` copies it beside emu.
   - **No way around it.** emu finds the helper only beside its own binary. No flag, terminal answer, `--no-input`,
     setting or environment variable selects another confirmer or skips it. A missing or failing helper refuses the
@@ -4759,7 +4759,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   instance the hash rule above still applies, and `CountLive` still counts every default-instance session.
 - **Amended (#111):** a Docker session adds nothing for the reap to find. The agent's engine, its containers, images
   and volumes are in the session's own Linux VM and go with its clone (D-470, D-475); the socket volume and the volume
-  sweep of the Docker design (docs/design-docker-tests.md, section 8, decision 10) were not built. "Volumes are not
+  sweep of the Docker design (docs/design/docker-tests.md, section 8, decision 10) were not built. "Volumes are not
   reaped" stands.
 
 ### Tracing is off by default, writes each span as it ends, and takes no free-form text (#294, #295) {#D-160}
@@ -4969,7 +4969,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112, D-512):** on macOS `emu build` pulls a pinned helper into emu's image cache and tags it there, and
   builds an unpinned one in a build VM; `emu up` starts the proxy VM, which loads them from that cache.
 - **Amended (#111):** Docker in a session added no helper image. The sidecar and self-check images of the Docker
-  design (docs/design-docker-tests.md, section 8, decision 10) were not built: the rootless engine is part of the
+  design (docs/design/docker-tests.md, section 8, decision 10) were not built: the rootless engine is part of the
   Linux guest image, which has its own pin (`linux-image.pin`, D-390, D-394), and the engine's start check uses a
   container made of the guest's own tools (D-472).
 
@@ -5244,7 +5244,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The size is a stat of the stored file; the guest is not asked. The warning never fails or delays the export.
   - The container route has no equivalent: its HOME is a Docker volume, and reading its size at session end would
     need a docker call.
-- **Reason:** a 5 GiB HOME was measured (docs/session-start-baseline.md): about 32 s more at the start push and about
+- **Reason:** a 5 GiB HOME was measured (docs/measurements/session-start-baseline.md): about 32 s more at the start push and about
   15 to 16 s more at the end, so about 7 to 8 s per GiB per session. `home.tar` is stored whole and uncompressed. 1 GiB
   is the whole-GiB size that adds about 10 s per session.
 - **Consequence:** the default is a starting point from one incompressible file on one machine, not a tuned value. A
@@ -5398,7 +5398,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `home_seed` destinations are not cross-checked: a seeded file is placed again at every start.
 - **Reason:** caches can be costly to carry. Many small files cost about 29 s per GB of `home.tar` at session start
   (about 50 000 files of 20 KiB, 1.03 GB: `tar.home` 29 to 31 s against 1.4 s without them) and nothing measurable at
-  the end. One large file costs 7 to 8 s per GB, start and end together (docs/session-start-baseline.md). An owner
+  the end. One large file costs 7 to 8 s per GB, start and end together (docs/measurements/session-start-baseline.md). An owner
   whose caches are not worth that can leave them out per repo. The host does not rely on the guest honouring the list:
   `checkEntry` still refuses sparse and oversized entries in whatever `home.tar` arrives.
 - **Consequence:**
@@ -6190,7 +6190,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 ### `emu land --push` pushes one confirmed commit to an emu-named branch for a pull request (#43) {#D-194}
 
-- **Decision (owner):** the first cut of docs/design-pr-landing.md, "confirm, then push only" (section 6), with every
+- **Decision (owner):** the first cut of docs/design/pr-landing.md, "confirm, then push only" (section 6), with every
   recommendation of its section 8.2: the flag is `--push` (`--pr` later means push and open, and never changes
   meaning); CI configuration is refused unless the repo allows it; "Diff not read" is said, never enforced, for local
   landings too; the keys are repo-only `push_remote` and `push_repo`; LFS pointers are refused; the base is the
@@ -6258,7 +6258,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   workflow comes from the pushed commit. Holding the lock keeps an import from moving the refs the push checked.
 - **Consequence:**
   - What a pushed branch gets from CI is decided by the owner's GitHub settings, which emu cannot see; the reference
-    lists the advice of docs/design-pr-landing.md section 3.5.
+    lists the advice of docs/design/pr-landing.md section 3.5.
   - A commit stacked on an earlier push's commit can be pushed: the earlier commits are in R and the window, and the
     tracking ref of the earlier `emu/` branch does not refuse them. A commit on another remote's branch still does.
   - Left to the owner's live check (section 10 of the design): GitHub's behaviour for pushed branches and closing
@@ -6645,7 +6645,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   beside `ci_paths`, that a local action outside `.github/actions` (`uses: ./tools/action`, a root `action.yml` for
   `uses: ./`), a script a workflow `run:`s and the files they run count only when listed there, with an example.
 - **Reason:**
-  - The refusal closes A2w of docs/design-pr-landing.md (section 6.5): a pushed commit's workflow files decide the
+  - The refusal closes A2w of docs/design/pr-landing.md (section 6.5): a pushed commit's workflow files decide the
     triggers, branch filters, token permissions, environments and secrets a job gets. A local action decides none of
     them. It is a step of a job the base's workflow defines and gets what that job hands it, as a changed test,
     `Makefile` or script does (A2, section 3.3 item 1). Refusing local actions alone would leave the rest of A2 open
@@ -6792,7 +6792,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the repo's own HOME, which a repo driven only by tasks never has, and which holds another session's drafts when it
   does. Reusing the readers the count already uses keeps the count and the listing from disagreeing.
 - **Consequence:**
-  - R5 (docs/design-host-tasks.md) holds: the draft count decides only whether one fixed command, built from the task's
+  - R5 (docs/design/host-tasks.md) holds: the draft count decides only whether one fixed command, built from the task's
     name and the repo, is listed, as `emu outbox --json` lists `file` only while a draft is ready. No draft's name or
     text reaches an action.
   - The count includes filed and refused drafts, so the step stays listed after filing; the listing then shows each as
@@ -6955,7 +6955,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 ### Repo-only `docker`, `verify_docker` and `docker_mem` parse now and refuse until the engine VM exists (#57) {#D-360}
 
-- **Decision (owner, on #44: option (B), the engine VM first):** step C2 of docs/design-docker-tests.md (section 9.1)
+- **Decision (owner, on #44: option (B), the engine VM first):** step C2 of docs/design/docker-tests.md (section 9.1)
   adds three repo-only policy keys, with the switches and refusals of its section 7.1 and the memory of its decision 5:
   - `docker = true` gives the repo's sessions and tasks a Docker engine (the design's session sidecar). A task
     inherits it with the rest of the repo's policy; its caller cannot set or clear it (D-137).
@@ -6999,7 +6999,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 - **Decision:** a repo's policy `env` table refuses `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and any name
   starting `TESTCONTAINERS_`, for every repo, with or without `docker`, as D-155 refuses `GIT_CONFIG_*`
-  (docs/design-docker-tests.md, section 7.1). The error names the variable. Other `DOCKER_*` names (`DOCKER_BUILDKIT`,
+  (docs/design/docker-tests.md, section 7.1). The error names the variable. Other `DOCKER_*` names (`DOCKER_BUILDKIT`,
   `DOCKER_TLS_VERIFY`) and names that only contain `TESTCONTAINERS` still pass.
 - **Reason:** these choose the engine a Docker client or a Testcontainers library talks to: `DOCKER_HOST` and
   `DOCKER_CONTEXT` directly, `DOCKER_CONFIG` through the client config's current context, and the Testcontainers
@@ -7021,7 +7021,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   driver for the macOS VM route, to boot a Linux guest that runs Docker Engine. Lima and Colima are not used.
 - **Spike (#58, 2026-12-14):** Lima 2.3.1 booted a VZ Linux VM (4 vCPU, 8 GiB, 60 GiB, no mounts) as the quickest way
   to test the design. emu's Squid and key forwarder ran unchanged on it, and the rootless sidecar passed the whole
-  compatibility matrix of docs/design-docker-tests.md section 11 (nested run, BuildKit cache, compose with a workspace
+  compatibility matrix of docs/design/docker-tests.md section 11 (nested run, BuildKit cache, compose with a workspace
   bind, testcontainers with Ryuk, egress only through Squid). It also found a sixth relaxation, R6: an AppArmor
   profile that allows user namespaces for the sidecar. Warm boot to the Docker API took 6.4 s; the VM idled at
   about 0.5 % of a core and held 2 GB fresh, about 7 GB after the matrix.
@@ -7513,7 +7513,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 ### The registry proxy serves container images read-only on a listener of its own whose root is `/v2/` (#64) {#D-430}
 
-- **Decision (#64, step C6 of docs/design-docker-tests.md, the image source of its section 6; implementer: the port
+- **Decision (#64, step C6 of docs/design/docker-tests.md, the image source of its section 6; implementer: the port
   and the hosts):** `emu-goproxy` serves the image registry API's read paths on a second listener, container
   port 3248 (`goproxy.ImagePort`), whose root is `/v2/`, beside the module and package routes on 3150 (D-111, D-117).
   - It answers GET and HEAD of `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and
@@ -7535,7 +7535,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     dockerd accepts it.
   - The health check (`emu-goproxy --check`) asks both listeners; either listener failing ends the process.
 - **Reason:** dockerd's `registry-mirrors` takes a mirror as a scheme, host and port whose root serves `/v2/`, so the
-  route cannot sit under a path prefix of the existing listener (docs/design-docker-tests.md section 6). Serving it from the same container keeps
+  route cannot sit under a path prefix of the existing listener (docs/design/docker-tests.md section 6). Serving it from the same container keeps
   D-117's one proxy, one cache and one egress listener, and it moves with the proxy stack unchanged.
 - **Consequence:** a Docker daemon can pull public images of the default registry without reaching a registry host it
   could push to. An image of any other registry is not served. The route counts against the proxy's 10 GiB cache and
@@ -7591,7 +7591,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     refused before any byte is stored. Fills share the 8 download slots and the single-flight of the other routes;
     tag GETs take a slot too. A manifest is held whole only while it is fetched, so at most 8 are in memory.
 - **Reason:** the cache is shared by every session and verify run, so it may hold only what the digest names
-  (docs/design-docker-tests.md section 6). A tag moves, so caching it would serve a stale image. Keeping the type in
+  (docs/design/docker-tests.md section 6). A tag moves, so caching it would serve a stale image. Keeping the type in
   the manifest's own file keeps one file per object, which the cache's pruning removes whole, and the container's
   256 MiB holds however many clients ask for cached manifests at once.
 - **Consequence:** a blob is served only once it is downloaded whole, so a client waits for a large layer's download
@@ -8190,7 +8190,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### The sidecar's R1 to R6 are not needed in a Docker session's VM, and nothing replaces them: the VM is the boundary (#111) {#D-476}
 
 - **Decision (implementer, on the owner's engine-VM shape and D-470's rootless engine):** a Docker session on the
-  Linux VM route applies none of the sidecar's settings R1 to R6 (docs/design-docker-tests.md 5.1 and section 12) and
+  Linux VM route applies none of the sidecar's settings R1 to R6 (docs/design/docker-tests.md 5.1 and section 12) and
   none of their narrowing steps: no seccomp profile or `SystemCallFilter` on `emu-docker.service`, no AppArmor
   profile, no outer container around the engine. Item by item:
   - R1 (`seccomp=unconfined`) and R2 (`systempaths=unconfined`) relaxed an outer container so rootlesskit could clone
@@ -8343,7 +8343,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     listener, the Go module proxy. The relay (`proxy.VMRelayPorts`) forwards every VM slot's listeners, the macOS
     slots' included, and still not the `keys` or `mcp` listener.
   - The key forwarder and the MCP gateway of a macOS session are the proxy VM's sidecars (D-463): the same containers,
-    stdin and sockets as a Linux session's. The host processes (D-023, the gateway of docs/design-mcp-gateway.md 5.2)
+    stdin and sockets as a Linux session's. The host processes (D-023, the gateway of docs/design/mcp-gateway.md 5.2)
     are gone, with `emu-keyproxy --version` (D-085) and the binaries in `just bins`, the release tarball and `emu
     install`. `emu install` names an `emu-keyproxy` or `emu-mcpgw` an earlier emu left in `~/.local/bin` and leaves
     it; `just uninstall` removes them.

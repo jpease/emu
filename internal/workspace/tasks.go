@@ -20,7 +20,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Task is one task workspace of a repo (docs/design-host-tasks.md section 4.3, D-134): an emu workspace of its own,
+// Task is one task workspace of a repo (docs/design/host-tasks.md section 4.3, D-134): an emu workspace of its own,
 // keyed by the repo and the task's name, with its own clone, HOME, records and import refs, and no directory in the
 // host repo. Every backend, lock and record keys it by Slug, as a repo's own workspace is keyed by the repo's slug.
 type Task struct {
@@ -60,10 +60,10 @@ func (t Task) AtSeed(commit string) bool {
 }
 
 // RefPrefix is where emu import writes the task's branches: refs/agent/<Slug>/. Two tasks, a task and its repo's own
-// workspace, and a task and an earlier one of the same name never share it (docs/design-host-tasks.md section 4.3).
+// workspace, and a task and an earlier one of the same name never share it (docs/design/host-tasks.md section 4.3).
 func (t Task) RefPrefix() string { return "refs/agent/" + t.Slug.String() + "/" }
 
-// The task states of docs/design-host-tasks.md section 4.4.
+// The task states of docs/design/host-tasks.md section 4.4.
 const (
 	TaskQueued   = "queued"   // the start found the machine cap full; its runner waits for a slot (emu task start --wait, D-192)
 	TaskRunning  = "running"  // the runner emu task start left behind holds the task
@@ -73,7 +73,7 @@ const (
 	TaskRefused  = "refused"  // the session ended cleanly and the import refused; paused until the owner imports
 )
 
-// TaskStatus is where a task stands, kept in its record (docs/design-host-tasks.md section 4.6). Only emu writes it;
+// TaskStatus is where a task stands, kept in its record (docs/design/host-tasks.md section 4.6). Only emu writes it;
 // Detail can quote an import refusal, which names paths the session wrote, so it is session text (rule R1).
 type TaskStatus struct {
 	State    string        `json:"state,omitempty"` // one of the Task* states; "" for a task never started
@@ -124,7 +124,7 @@ func (s TaskStatus) Resumable() bool {
 }
 
 // WaitingCap is how long a task waits for an answer: a waiting task whose last word is older than this reads as ended
-// (docs/design-host-tasks.md sections 4.4 and 5.4). A waiting task holds no session, key or machine slot, since a
+// (docs/design/host-tasks.md sections 4.4 and 5.4). A waiting task holds no session, key or machine slot, since a
 // resume starts a new session for each answer, so the cap bounds how long the question stays answerable, and it is
 // shorter than a session's deadline.
 const WaitingCap = time.Hour
@@ -361,7 +361,7 @@ func lockFile(path string, wait bool) (*os.File, error) {
 	return f, nil
 }
 
-// OpenTask returns the task named name of the repo at root, making it when there is none (docs/design-host-tasks.md
+// OpenTask returns the task named name of the repo at root, making it when there is none (docs/design/host-tasks.md
 // sections 4.2 and 4.3). The name is the idempotency key: a task that exists is returned as it is, with made false,
 // and base is not looked at. A new task gets a new workspace slug, so a new clone, a new empty HOME and a new ref
 // namespace, even when an earlier task of that name was removed; it is seeded from base (nil: the branch HEAD is on),
@@ -474,7 +474,7 @@ func slugUsed(c *config.Config, slug repo.Slug) bool {
 }
 
 // QuarantineRepo is emu quarantine's mark on the repo at root (slug parent) and on every task workspace it has
-// (docs/design-host-tasks.md section 4.3). It holds the repo's tasks lock, so a task OpenTask opens is either marked
+// (docs/design/host-tasks.md section 4.3). It holds the repo's tasks lock, so a task OpenTask opens is either marked
 // here or refused by the repo's mark. It returns the repo's mark and the tasks it covered; a task it could not mark
 // is in the error, after the others are marked.
 func QuarantineRepo(c *config.Config, parent repo.Slug, root repo.Path) (Quarantine, []Task, error) {
@@ -540,7 +540,7 @@ func (r TaskCleanup) Removed() bool { return r.Kept == "" && r.Err == nil }
 // CleanTasks removes each task workspace of the repo whose slug is parent that is idle and holds no work the host
 // lacks, as gc removes a workspace (D-065, D-131): its clone, its HOME and its records, which frees the name. One
 // in use, quarantined, or holding unimported work or work that cannot be measured stays. force removes a workspace
-// holding work: it is the owner's flag, which no task verb passes (docs/design-host-tasks.md rule R8).
+// holding work: it is the owner's flag, which no task verb passes (docs/design/host-tasks.md rule R8).
 func CleanTasks(c *config.Config, parent repo.Slug, b TaskBackend, force bool) []TaskCleanup {
 	tasks := TasksOf(c, parent)
 	out := make([]TaskCleanup, len(tasks))
@@ -800,7 +800,7 @@ func cleanTask(c *config.Config, t Task, b TaskBackend, force bool) TaskCleanup 
 }
 
 // reviewedLanded reports whether every commit emu review --branch recorded for t's branches (importer's
-// reviewedRecord) is landed: an ancestor of the host repo's HEAD (docs/design-host-tasks.md section 4.5). No record
+// reviewedRecord) is landed: an ancestor of the host repo's HEAD (docs/design/host-tasks.md section 4.5). No record
 // is true; a record or repo that cannot be read is false, so the record is kept.
 func reviewedLanded(c *config.Config, t Task) bool {
 	b, err := os.ReadFile(ReviewedRecordPath(c, t.Slug))

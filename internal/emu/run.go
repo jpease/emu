@@ -391,7 +391,7 @@ func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
 	return sys.ExitError{Code: rc}
 }
 
-// RunTask runs task t's session in the task's own workspace (docs/design-host-tasks.md section 4.3), seeded from the
+// RunTask runs task t's session in the task's own workspace (docs/design/host-tasks.md section 4.3), seeded from the
 // task's base on its first run, with o as TaskOptions made it. It returns the tool's exit status and why the backend
 // ended the session (a driver.End* reason, "" when the tool exited on its own); nothing is asked and nothing imported
 // here.

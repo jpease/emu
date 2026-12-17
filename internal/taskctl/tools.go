@@ -43,7 +43,7 @@ var waitArg = argSpec{"wait_seconds", "wait up to this many seconds (a whole num
 
 var nameArg = argSpec{"name", "the task's name: 1 to 32 lowercase letters, digits and single hyphens, unique in the repo", true}
 
-// startTool is task_start: emu task start (docs/design-host-tasks.md section 5.1).
+// startTool is task_start: emu task start (docs/design/host-tasks.md section 5.1).
 func startTool() tool {
 	return tool{
 		name: "task_start",
@@ -70,7 +70,7 @@ func startTool() tool {
 	}
 }
 
-// tools is the surface: emu's task verbs (docs/design-host-tasks.md section 5) and nothing else.
+// tools is the surface: emu's task verbs (docs/design/host-tasks.md section 5) and nothing else.
 func tools() []tool {
 	return []tool{
 		startTool(),
@@ -126,7 +126,7 @@ func tools() []tool {
 	}
 }
 
-// sendTool is task_send: emu task send (docs/design-host-tasks.md section 5.4).
+// sendTool is task_send: emu task send (docs/design/host-tasks.md section 5.4).
 func sendTool() tool {
 	return tool{
 		name: "task_send",

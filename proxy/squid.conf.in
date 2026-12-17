@@ -2,7 +2,7 @@
 #   3128 "llm", 3129 "dev": container sessions of each profile, on their own internal networks.
 #   3130 "keys": the key forwarders: on the container route from their own second network, on the macOS VM route from
 #        the host (published). Its allowlist is the providers' API hosts (allow-keys.txt).
-#   3131 "mcp": the MCP gateways (docs/design-mcp-gateway.md, 5.4): on the container route from their own second
+#   3131 "mcp": the MCP gateways (docs/design/mcp-gateway.md, 5.4): on the container route from their own second
 #        network (EMU_NET_POOL_MCP, default 172.30.192.0/18), on the macOS VM route and for the host's own MCP client
 #        from the host (published). Its allowlist is the hosts of the policy's [mcp_server] urls (allow-mcp.txt); no
 #        session and no key forwarder may use it, and a gateway's network may use no other listener.

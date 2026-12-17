@@ -22,7 +22,7 @@ type publishedEntry struct {
 }
 
 // publishedRecord is the per-branch pushed commits of one workspace ($EMU_STATE/published/<slug>.json): the branch
-// state published comes from it, never from the remote (rule R5 of docs/design-host-tasks.md section 3).
+// state published comes from it, never from the remote (rule R5 of docs/design/host-tasks.md section 3).
 type publishedRecord struct {
 	Branches map[string]publishedEntry `json:"branches"`
 }

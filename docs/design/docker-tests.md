@@ -20,7 +20,7 @@ Part of #38.
 The problem in one line: a session has no Docker daemon, so a worker cannot run testcontainers, `docker compose`
 stacks, image builds or boot checks, and "fully tested in emu" falls back to the owner's host or CI (#44).
 
-How to cite: a task of this design cites it by section number and heading, for example "docs/design-docker-tests.md
+How to cite: a task of this design cites it by section number and heading, for example "docs/design/docker-tests.md
 section 5.1 (option 1)". Section numbers are stable; a section that stops applying keeps its number and says what
 replaced it, and new sections go at the end.
 
@@ -43,7 +43,7 @@ Evidence used:
   D-022, D-027, D-029, D-044, D-045, D-046, D-053, D-055, D-056, D-076, D-100, D-111, D-116, D-117, D-123, D-127,
   D-130, D-136, D-137, D-139, D-145, D-147, D-148, D-155, D-159, D-161, D-163, D-180, D-181, D-182, D-183, D-187;
 - docs/concepts.md (the threat model: "Container", "Egress", "Checks on imported commits", "What a session cannot do",
-  "Shared kernel"), docs/reference.md ("Checking the host"), docs/design-host-tasks.md (the task model);
+  "Shared kernel"), docs/reference.md ("Checking the host"), docs/design/host-tasks.md (the task model);
 - the spike of 2026-12-13 on Docker Desktop 29.10.1 (section 11). Its raw output stays with the spike report on the
   host and is not in the repository. Results it measured are cited as "spike, section 11.N".
 

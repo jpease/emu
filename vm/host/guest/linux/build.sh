@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds emu's Linux guest image offline from the pinned inputs of image.env (docs/design-vm-driver.md 10, DECISIONS
+# Builds emu's Linux guest image offline from the pinned inputs of image.env (docs/design/vm-driver.md 10, DECISIONS
 # D-390). Run as root on an arm64 Linux host: the release workflow's ubuntu-24.04-arm runner, or a privileged arm64
 # container (`just linux-image OUT`). Nothing boots: the image is customised in a chroot.
 #   build.sh OUT ASSETS [BASE]

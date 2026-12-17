@@ -14,7 +14,7 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// landConfirmer is the confirmation every landing goes through (docs/design-host-tasks.md section 5.6): emu-confirm
+// landConfirmer is the confirmation every landing goes through (docs/design/host-tasks.md section 5.6): emu-confirm
 // beside the running emu binary. Tests replace it with a fake; nothing a run is given (a flag, a terminal, an
 // environment variable) chooses another one or skips it.
 var landConfirmer = platformConfirmer
@@ -214,7 +214,7 @@ func refuseQuarantinedLand(c *config.Config, t importer.LandTarget) error {
 	return nil
 }
 
-// noteLand records j's landing as a task action (docs/design-host-tasks.md section 7): the task's, or for the repo's
+// noteLand records j's landing as a task action (docs/design/host-tasks.md section 7): the task's, or for the repo's
 // own workspace one with no task name, which emu log shows by its branch. A push is recorded with where it went, and
 // in the workspace's published record, which the branch state published reads.
 func noteLand(c *config.Config, j importer.LandJournal) {

@@ -17,7 +17,7 @@ import (
 )
 
 // A VM session whose repo's policy enables MCP servers runs the MCP gateway (cmd/emu-mcpgw) in the proxy VM, as it
-// runs the key forwarder (keyproxy.go, proxyvm_sidecar.go, docs/design-mcp-gateway.md 5.2, D-463, D-511): it holds the
+// runs the key forwarder (keyproxy.go, proxyvm_sidecar.go, docs/design/mcp-gateway.md 5.2, D-463, D-511): it holds the
 // MCP access tokens, an owner-only Unix socket under EMU_TMP is forwarded to it, and the session's tunnel forwards the
 // guest's guestMCP to that socket (-R). The gateway leaves through the proxy VM's mcp listener, which no session's
 // tunnel reaches.

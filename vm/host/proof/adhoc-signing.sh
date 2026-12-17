@@ -3,7 +3,7 @@
 # app repo whose project keeps Automatic signing, a team and keychain/app-group entitlements. It runs the repo's own,
 # unmodified recipes and fails on what the issue measured without signing: keychain entitlement errors in the tests,
 # or a build that tries to provision a team. The owner runs it through TestVMProofAdhocSigning
-# (internal/driver/vm/vm_proof_test.go); docs/design-vm-driver.md 4.2 gives the command. Bash 3.2 compatible.
+# (internal/driver/vm/vm_proof_test.go); docs/design/vm-driver.md 4.2 gives the command. Bash 3.2 compatible.
 #   adhoc-signing.sh PROJECT RUNNER SUITE [TARGET]
 #     PROJECT  the Xcode project's name: when PROJECT.xcodeproj is missing, `just generate` makes it
 #     RUNNER   the repo's test script, run as `RUNNER -t SUITE` (for example ./scripts/test)

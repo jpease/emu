@@ -1,5 +1,5 @@
-// emu-confirm: the owner's confirmation of an emu land or emu land --push (docs/design-host-tasks.md section 5.6,
-// docs/design-pr-landing.md section 6). It shows the document emu passes on stdin in a window, and Confirm passes only
+// emu-confirm: the owner's confirmation of an emu land or emu land --push (docs/design/host-tasks.md section 5.6,
+// docs/design/pr-landing.md section 6). It shows the document emu passes on stdin in a window, and Confirm passes only
 // after LocalAuthentication: Touch ID or the login password, which synthetic input from another process cannot answer.
 // `emu-confirm --help` describes it. The parsing, checks and wording are in EmuConfirmCore, where the tests cover them.
 import AppKit

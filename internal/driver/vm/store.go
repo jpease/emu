@@ -20,7 +20,7 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// store is the host-side home of the VM workspaces between sessions (docs/design-vm-driver.md 4.4, model A):
+// store is the host-side home of the VM workspaces between sessions (docs/design/vm-driver.md 4.4, model A):
 // <StateDir>/vm/ws/<slug>/ for the macOS VM route, <StateDir>/vm/linux-ws/<slug>/ for the Linux VM route (sub). It is
 // outside vm_dir, which is not backed up. Nothing in it is extracted or run on the host: export.bundle goes through emu
 // import's checks, the tars are opened only in the next guest, and home.tar is read on the host only as tar data

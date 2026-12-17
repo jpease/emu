@@ -1,6 +1,6 @@
 # Spike #262: follow-up input per tool
 
-Result: `docs/design-host-tasks.md` section 13. This directory holds what produced it.
+Result: `docs/design/host-tasks.md` section 13. This directory holds what produced it.
 
 - `timed.py LABEL SECONDS -- CMD...`: runs a one-shot command with stdin closed, records time to the first stdout
   byte, to exit, and the exit status.

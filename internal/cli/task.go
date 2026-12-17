@@ -15,7 +15,7 @@ import (
 const (
 	taskUsage = `usage: emu task <start|ls|conflicts|status|result|send|cancel|forget>
 
-Delegated tasks (docs/design-host-tasks.md): a session started for a host agent that returns at once, runs on
+Delegated tasks (docs/design/host-tasks.md): a session started for a host agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
 Tasks are the repository's: run in a linked worktree with no policy [repo] table of its own, every command names the
 tasks of its main checkout.

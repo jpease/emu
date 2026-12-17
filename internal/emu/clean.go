@@ -187,7 +187,7 @@ func planClean(c *config.Config, o CleanOptions, ws []workspace.Info, given *rep
 }
 
 // CleanTasks removes the task workspaces of the repo at root whose work the host holds, and keeps the others with the
-// reason (docs/design-host-tasks.md section 4.3, D-131): one in use, quarantined, or holding work emu import has not
+// reason (docs/design/host-tasks.md section 4.3, D-131): one in use, quarantined, or holding work emu import has not
 // brought back or that cannot be measured stays. force also removes one holding work; it is the owner's flag, which
 // no task verb passes (rule R8). A removed task's imported refs, verify record and the review of an unlanded branch
 // stay.

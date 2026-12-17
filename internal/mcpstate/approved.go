@@ -1,4 +1,4 @@
-// Package mcpstate is what the host keeps about MCP servers besides their logins (docs/design-mcp-gateway.md): the
+// Package mcpstate is what the host keeps about MCP servers besides their logins (docs/design/mcp-gateway.md): the
 // owner's tool approvals, the audit log and the queue of write calls, all under $EMU_STATE/mcp, files mode 600 in
 // mode 700 directories. The gateway writes none of it; emu run and the emu mcp commands do.
 package mcpstate

@@ -270,7 +270,7 @@ type KeyForm struct {
 
 // OmpOAuthPlaceholder is an omp session's placeholder for a held subscription token: omp 19.3.0 takes its Anthropic
 // OAuth path (Bearer and the oauth beta) only for a token containing sk-ant-oat (pi-catalog utils.ts), and its
-// API-key path, in its own identity, for anything else (docs/design-omp-and-shared-logins.md 2.3).
+// API-key path, in its own identity, for anything else (docs/design/omp-and-shared-logins.md 2.3).
 const OmpOAuthPlaceholder = "sk-ant-oat01-" + PlaceholderKey
 
 // forwardings are the tools whose keys the forwarder holds; one tool's key per session. The others keep their keys in

@@ -18,7 +18,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// slotPool is one pool of VM slots (docs/design-vm-driver.md 4.5): macSlots, Virtualization.framework's limit of two
+// slotPool is one pool of VM slots (docs/design/vm-driver.md 4.5): macSlots, Virtualization.framework's limit of two
 // macOS VMs per host, and linuxSlots, the Linux VM route's session VMs, which do not count against that limit (D-402).
 // Each pool's slots are lock files under the host state directory (config.HostStateDir), which every emu instance
 // shares: the limits and the slots' MACs are the host's, not an instance's (D-189). Each slot has a fixed MAC of the
@@ -111,7 +111,7 @@ func (p *slotPool) busy(holders []string) string {
 }
 
 // HeldSlots is what the holders of the session VMs' slots in use wrote ("<slug> <purpose>, pid N" for a session), over
-// both session pools, for the machine cap (docs/design-host-tasks.md section 4.7): a proxy VM runs no session and is
+// both session pools, for the machine cap (docs/design/host-tasks.md section 4.7): a proxy VM runs no session and is
 // not counted. Like othersIdle it takes each free slot for a moment. hostState is config.HostStateDir, so a VM of any
 // instance counts.
 func HeldSlots(hostState string) ([]string, error) {
