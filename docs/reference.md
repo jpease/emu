@@ -3316,7 +3316,7 @@ Each of these is an error inside a `[repo]` table.
 ### Tasks and unattended runs
 
 - `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and VMs in use (macOS and Linux) run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
-- `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory the Linux VMs (sessions, verify runs, build VMs) get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route). `linux_route` is gone (D-512): a policy that sets it is refused, naming the line to delete.
+- `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory the Linux VMs (sessions, verify runs, build VMs) get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route).
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
 - `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it (D-139).
 - `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can (D-154). See [Delegated tasks](#delegated-tasks).
@@ -4334,8 +4334,7 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
 On macOS (DECISIONS D-400 to D-405, D-512) every session of the Linux route runs in a Linux VM of its own, cloned from
 the newest Linux golden (`emu vm golden linux`) and deleted at the session's end. `--force-linux` and
 `route = "container"` take it too; Apple repos keep the macOS VM route. A Linux host runs the route in Docker
-containers. The `linux_route` key is gone: a policy that sets it is refused, naming the line to delete.
-`emu policy show` prints `linux_vm_mem`.
+containers. `emu policy show` prints `linux_vm_mem`.
 
 **Run the root checks below once on your host.** Until they pass, the guest is known to be confined by its own
 nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404).

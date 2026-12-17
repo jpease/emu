@@ -12,22 +12,16 @@ import (
 )
 
 // vmDoc is the global-only keys of the VM images (#98, #99) and the Linux VMs (D-402). They are host-owned and never
-// read from a repo: a [repo] table that names one is refused as an unknown key. LinuxRoute is the removed linux_route
-// (D-400), read only to name it in the refusal.
+// read from a repo: a [repo] table that names one is refused as an unknown key.
 type vmDoc struct {
 	VMRuntimes []string    `toml:"vm_runtimes"`
 	VMTools    []vmToolDoc `toml:"vm_tools"`
-	LinuxRoute *string     `toml:"linux_route"`
 	LinuxVMMem *string     `toml:"linux_vm_mem"`
 }
 
-// parseLinuxVM checks the global linux_vm_mem key (D-402) and refuses the removed linux_route (D-512): the host
-// decides the Linux route now.
+// parseLinuxVM checks the global linux_vm_mem key (D-402).
 func (p *Policy) parseLinuxVM(name string, d vmDoc) []error {
 	var errs []error
-	if d.LinuxRoute != nil {
-		errs = append(errs, fmt.Errorf("%s: linux_route was removed: the Linux route runs in Linux VMs on macOS and in containers on a Linux host (DECISIONS D-512); delete the line", name))
-	}
 	if d.LinuxVMMem != nil {
 		m, err := sys.ParseMem(*d.LinuxVMMem)
 		if err != nil || m < sys.Mem(sys.GiB) {

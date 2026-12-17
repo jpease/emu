@@ -55,9 +55,8 @@ migrate or import workspaces kept in Docker volumes. **Before upgrading, bring y
 run `emu import` (or `emu import --all`) in every repo with a container session, and land or push what you need.
 Then upgrade and:
 
-1. Delete any `linux_route = ...` line from `~/.config/emu/policy.toml`; this emu refuses the key.
-2. Run `sudo emu vm install` (once) and `emu vm golden linux`, then `emu build refresh` if you use image extensions.
-3. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
+1. Run `sudo emu vm install` (once) and `emu vm golden linux`, then `emu build refresh` if you use image extensions.
+2. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
    removes them once their work is back.
 
 ## Upgrading
@@ -145,8 +144,6 @@ emu didn't install Docker Desktop, `srt`, `dotenvx`, Go, `just` or Xcode, so the
   needs Docker.
 - **`image emu:latest was built from other assets than this emu binary's`, or `image emu:latest not found`.** Run `emu
   build refresh` (on macOS then `emu vm golden linux`). It is the step after `just install` in [Upgrading](#upgrading).
-- **`linux_route was removed`.** Delete the `linux_route` line from `~/.config/emu/policy.toml`: on macOS the Linux
-  route always runs in Linux VMs.
 - **`pulling ghcr.io/jpease/emu@sha256:... failed`.** Check your network. `emu build base --local` builds the images on
   your machine instead.
 - **`vm_dir is not set in policy.toml`, or another `vm_dir` problem.** The macOS VM route needs `vm_dir`, `mem` and `cpus`
