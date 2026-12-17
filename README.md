@@ -49,7 +49,8 @@ Doesn't stop:
 - Your model vendor's retention and training settings. emu sets and checks none of them.
 - On a Linux host, a session shares the host's kernel with everything else on it. On macOS each session has its own VM.
 
-[docs/concepts.md](docs/concepts.md) is the full threat model and its limits.
+[docs/concepts.md](docs/concepts.md) is the full threat model and its limits. If you think a session was compromised,
+[docs/incident-response.md](docs/incident-response.md) says what to do first.
 
 ## Installing
 
@@ -198,6 +199,7 @@ A route is how a session runs: a Linux VM per session (macOS), a Docker containe
 ## Documentation
 
 - [docs/concepts.md](docs/concepts.md): the threat model, what each control does, and the limits.
+- [docs/incident-response.md](docs/incident-response.md): what to do if you suspect a session was compromised.
 - [docs/reference.md](docs/reference.md): every command and flag, environment, workspaces, build output and caches,
   logging in, the policy file, the allowlist, `emu review`, upgrading, updating pins.
 - [docs/install.md](docs/install.md): requirements, upgrading, uninstalling, troubleshooting.

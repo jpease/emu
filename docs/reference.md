@@ -1863,7 +1863,8 @@ no emu command removes the others, so delete the directory once no emu VM is run
 ## Session record and quarantine
 
 emu records what ran in each repo's workspaces and what came out. `emu quarantine` stops a suspect repo's sessions and
-freezes its workspaces without deleting anything.
+freezes its workspaces without deleting anything. [incident-response.md](incident-response.md) puts these commands in
+the order to use them.
 
 ```sh
 emu log [--json] [repo]              # what ran in the repo's workspace and its task workspaces, and what came out of it
