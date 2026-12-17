@@ -37,6 +37,7 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | I want to... | Page | Section |
 | --- | --- | --- |
 | See every reference page in one list | [reference/README.md](reference/README.md) | |
+| Find the command for a task | [reference/commands.md](reference/commands.md) | |
 | Look up a command, flag or exit code | [reference/running.md](reference/running.md) | [Options](reference/running.md#options), [Exit codes](reference/running.md#exit-codes) |
 | Set run defaults for a repo or for every repo | [reference/policy-file.md](reference/policy-file.md) | [Defaults for `emu run`](reference/policy-file.md#defaults-for-emu-run) |
 | Look up a policy key's type, default and scope | [reference/policy-keys.md](reference/policy-keys.md) | |

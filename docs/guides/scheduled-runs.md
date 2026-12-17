@@ -102,6 +102,13 @@ emu schedule rm deps
 
 ## Managing schedules
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no schedule added:
+
+```text
+$ emu schedule ls
+no schedules; 'emu schedule add --help' describes adding one
+```
+
 - **Name:** 1 to 32 of `a-z`, `0-9` and `-`, not starting with `-`. `add` refuses a name that has a record or a plist
   (`try: emu schedule rm <name>`).
 - **ls:** shows, for each schedule:

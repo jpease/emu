@@ -114,6 +114,23 @@ repo's sessions, and its table's `allow_llm` and `allow_dev` count too; such a l
 `[repo."PATH"] allow_dev` (or `allow_llm`) as the source. It uses the same matching as the proxy, and `dev` includes
 everything `llm` allows. A line for a tool's provider API host adds `with a held key only through the key forwarder`.
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no `policy.toml`:
+
+```text
+$ emu policy check github.com
+llm  claude denied   no entry in the llm allowlists of claude sessions
+llm  codex  denied   no entry in the llm allowlists of codex sessions
+llm  gemini denied   no entry in the llm allowlists of gemini sessions
+llm  omp    denied   no entry in the llm allowlists of omp sessions
+llm  shell  denied   no entry in the llm allowlists of shell sessions
+dev  claude allowed  proxy/allow-dev.txt: github.com
+dev  codex  allowed  proxy/allow-dev.txt: github.com
+dev  gemini allowed  proxy/allow-dev.txt: github.com
+dev  omp    allowed  proxy/allow-dev.txt: github.com
+dev  shell  allowed  proxy/allow-dev.txt: github.com
+mcp  -      denied   no [mcp_server] url names it
+```
+
 `emu denied --allow HOST [--net llm|dev] [--repo PATH]` adds HOST to `allow_dev` (default) or `allow_llm` after a
 `[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH (its main repo's, for a linked
 worktree without a table of its own), and creates `[repo."PATH"]` at the end of the file when there is none. It keeps

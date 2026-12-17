@@ -6,6 +6,8 @@ to do.
 
 ## Run and operate
 
+- [Commands](commands.md): every `emu` command and subcommand, grouped by task, with a link to the section that
+  documents it.
 - [Running sessions](running.md): `emu run`, its options, idle timeout, routes, how a session ends, JSON output and exit
   codes.
 - [Checking the host](doctor.md): `emu doctor`, which of emu's requirements this host has and how to fix each one.

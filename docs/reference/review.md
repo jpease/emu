@@ -20,6 +20,16 @@ Contents:
 - With `--branch NAME`, it shows that branch's import report, its commits and the diff from where it left `HEAD`, through git's pager.
 - With `--task NAME`, it reviews the branches imported from the repo's task NAME (`refs/agent/<task workspace>/*`, see [Delegated tasks](../guides/delegated-tasks.md)) instead of the repo's own. It shows the same reports, with the reviewed-tip record and verify results of the task's workspace, and the commands it lists (`import`, `review`) carry `--task NAME`. A task with nothing imported yet is refused as a repo is, naming `emu import --task NAME`.
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, in a repo with nothing imported yet:
+
+```text
+$ emu review
+error: nothing imported for /path/to/repo yet (refs/agent/repo-67341f/* is empty)
+  try: emu import
+```
+
+Paths shortened: `/path/to/repo` stands for the repo's real path. The command exited 1.
+
 ## The branch view
 
 - After the commit list, `--branch` names every path some commit changed that the final diff does not show (added and removed, or changed and reverted). For each path it gives the commits and the `git -C <repo> log -p --no-ext-diff --no-textconv <revs> -- <path>` that shows it.

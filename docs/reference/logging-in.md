@@ -75,6 +75,13 @@ Rules:
 `emu login rm [--force] codex` revokes the refresh token at OpenAI (best effort) and deletes the store after asking.
 Running sessions keep their access token until it expires.
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no login stored:
+
+```text
+$ emu login ls
+no shared logins; emu login add TOOL adds one (TOOL: codex, omp)
+```
+
 Every codex session of every repo draws on the one ChatGPT account. A session can spend it until its access token
 expires, but cannot keep or refresh it.
 
