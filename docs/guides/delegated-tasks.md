@@ -337,6 +337,14 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 
 ## Imported branches and conflicts
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, in a repo with no finished task:
+
+```text
+$ emu task conflicts
+checked 0 branches of finished tasks against the checked-out branch main (9a3314496f6d) and each other
+no conflicts
+```
+
 - **Unchanged branches:** a task's import brings back every branch of its workspace, so the branch the task started
   from comes back too, and so does the trunk when the session made a branch of it, though the task wrote nothing on
   them. The first session records the commits its workspace is seeded with in the task's record: `seed`,

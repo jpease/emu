@@ -107,7 +107,8 @@ Arguments after `--` go to the tool. For `shell` they are the command to run ins
 as `emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, because a first argument
 starting with `-` cannot be a program; the `try:` line names the right form.
 
-`emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | task forget (NAME | --names NAMES | --landed) [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
+[Commands](commands.md) lists every `emu` command and subcommand with its options, grouped by task, and links each to
+the section that documents it.
 
 `-h`/`--help` on any command prints that command's usage and exits 0 before it does anything, with or without
 Docker. An unexpected argument exits 2 with the same usage.
@@ -120,6 +121,33 @@ Docker. An unexpected argument exits 2 with the same usage.
 - `emu --version` is `emu version`.
 - An unknown command prints one error line, a one-line usage and, for a close spelling, `did you mean: run?`, then
   exits 2.
+
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc:
+
+```text
+$ emu --version
+emu v0.5.1-0.20261217205053-892e2c3b03dc 892e2c3b03dc assets ed979b257a91fc1f
+```
+
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc:
+
+```text
+$ emu --help
+emu: enclosing mechanism for untrusted agents.
+
+usage: emu <command> [args]
+
+  run [tool] [repo]            run an agent on a clone of the repo
+  import [repo]                bring the agent's work back
+  review [repo]                show imported branches and their diffs without running repo code
+  land --branch NAME [repo]    bring one reviewed commit into the checked-out branch, after your confirmation
+  ls                           list workspaces
+  doctor                       check what each route needs on this host
+  version                      print the version (also emu --version)
+
+  emu help all                 every command, with its options
+  emu <command> --help         one command in full (emu help <command> is the same)
+```
 
 Design: D-114 ([DECISIONS.md](../../DECISIONS.md)).
 

@@ -257,6 +257,16 @@ for it (`emu vm golden linux`).
   fix while the proxy VM is not running; when it runs but its log cannot be read, the fix is `emu vm proxy stop`, then
   `emu up`. On a Linux host they read the Docker stack's, and an unreadable one is fixed by `emu up`.
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, before any VM session started the proxy VM:
+
+```text
+$ emu vm proxy status
+proxy VM: not running (the first VM session starts it)
+  log: ~/.local/state/emu/vm/proxy/serve.log
+```
+
+Paths shortened: `~/.local/state/emu` stands for the state directory.
+
 **`emu vm doctor`** checks this route too, on macOS: vm_dir is set
 and holds a Linux golden, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
 made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this

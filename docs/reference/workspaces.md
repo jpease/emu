@@ -32,6 +32,13 @@ Below the workspaces, `ls` lists the running emu containers (when Docker is runn
 `running macOS VM sessions:` it lists each live VM session with its route, workspace and clone. A VM is live while its
 `emu-vm` holds the clone's lock, which it does until it exits.
 
+Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no workspace yet:
+
+```text
+$ emu ls
+no workspaces
+```
+
 `emu ls --json` prints this shape:
 
 ```text
