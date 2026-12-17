@@ -16,8 +16,8 @@ a build from source. A few needs belong to a route or command whichever way you 
 - Nothing else to install. `emu install` only copies the binaries into `~/.local/bin` and loads the reaper
   LaunchAgent, so Go, `just` and Xcode are not needed, and neither is Docker: sessions, the proxy and `emu build` all
   run in Linux VMs.
-- `emu doctor` lists Xcode and Swift 6 as missing on a machine without them. They only build emu from source: ignore
-  both. They don't change its exit status.
+- `emu doctor` reports Xcode and Swift 6 as `skipped` (optional) on a machine without them: they only build emu from
+  source.
 
 ### Building from source
 

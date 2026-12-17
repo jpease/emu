@@ -234,22 +234,24 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	out := linuxVMChecks(ctx, env)
 	add := func(c doctorCheck) { out = append(out, c) }
 
-	// Xcode and Swift build emu-vm and emu-confirm (`just build`); an installed emu does not run them.
+	// Xcode and Swift build emu-vm and emu-confirm (`just build`); an installed emu does not run them, so an absent or
+	// old one is skipped (optional), never missing.
+	const sourceOnly = "optional: only needed to build emu from source (just build)"
 	xcode, xerr := env.Run(ctx, "xcode-select", "-p")
 	if xerr != nil {
-		add(doctorCheck{Route: doctorVM, Name: "Xcode", State: checkMissing, Detail: "no developer directory selected",
-			Fix: "install Xcode from the App Store or developer.apple.com, then: sudo xcode-select -s /Applications/Xcode.app"})
+		add(doctorCheck{Route: doctorVM, Name: "Xcode", State: checkSkipped,
+			Detail: "no developer directory selected; " + sourceOnly})
 	} else {
 		add(doctorCheck{Route: doctorVM, Name: "Xcode", Detail: firstLine(xcode)})
 	}
 	ver, serr := env.Run(ctx, "swift", "--version")
 	switch m := swiftVersion.FindStringSubmatch(ver); {
 	case serr != nil:
-		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkMissing, Detail: "swift not found",
-			Fix: "install Xcode (it ships Swift), which `just build` needs to build emu-vm and emu-confirm, even for container-only use"})
+		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkSkipped,
+			Detail: "swift not found; " + sourceOnly})
 	case m == nil || atoi(m[1]) < swiftMajor:
-		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkMissing, Detail: firstLine(ver),
-			Fix: "update Xcode to one with Swift " + strconv.Itoa(swiftMajor) + " or newer (vm/Package.swift needs it)"})
+		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkSkipped,
+			Detail: firstLine(ver) + "; building from source needs Swift " + strconv.Itoa(swiftMajor) + " or newer (vm/Package.swift)"})
 	default:
 		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), Detail: firstLine(ver)})
 	}

@@ -12,7 +12,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
   this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, `Docker volumes` names
   them with the `docker volume rm` command, to run after bringing their work back with that earlier emu.
-- **macOS also:** Xcode and Swift 6 (they build `emu-vm`); `emu-vm` beside `emu` and signed; `vm-pf` and its
+- **macOS also:** Xcode and Swift 6 only build emu from source, so absent or too old they are `skipped` with no fix,
+  never missing; `emu-vm` beside `emu` and signed; `vm-pf` and its
   sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
   be this binary's (`just install` replaces it). The golden image is left to `emu vm doctor`, which boots a clone.

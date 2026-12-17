@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the tools `just install` needs before it compiles anything, and prints each missing one with how to get it.
-# Exits 1 when a required tool is missing; a missing Docker or an unlisted ~/.local/bin only warns, since neither
-# stops the build.
+# Exits 1 when a required tool is missing; an unlisted ~/.local/bin only warns, since it does not stop the build.
+# macOS runs sessions in Linux VMs and needs no Docker, so this script never asks for it.
 set -u
 
 fail=0
@@ -16,7 +16,7 @@ fi
 command -v go >/dev/null 2>&1 || miss go "not on PATH" "brew install go (1.27 or newer)"
 command -v just >/dev/null 2>&1 || miss just "not on PATH" "brew install just"
 
-# emu-confirm (emu land's window) and emu-vm are Swift, and `just install` always builds both, container-only or not.
+# emu-confirm (emu land's window) and emu-vm are Swift, and `just install` always builds both.
 if ! xcode-select -p >/dev/null 2>&1; then
   miss "Xcode" "no developer directory selected" "install Xcode from the App Store or developer.apple.com, then: sudo xcode-select -s /Applications/Xcode.app"
 elif ! command -v swift >/dev/null 2>&1; then
@@ -27,8 +27,6 @@ else
     miss swift "Swift ${major:-unknown} found, vm/Package.swift needs 6 or newer" "update Xcode to one with Swift 6"
   fi
 fi
-
-command -v docker >/dev/null 2>&1 || warn docker "not on PATH" "the build does not need it, but every session does: install Docker Desktop"
 
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;

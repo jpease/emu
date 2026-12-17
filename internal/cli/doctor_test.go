@@ -58,17 +58,6 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 			}
 		}
 	}
-	runFails := func(cmd string) func(*doctorEnv) {
-		return func(e *doctorEnv) {
-			ok := e.Run
-			e.Run = func(ctx context.Context, name string, args ...string) (string, error) {
-				if name == cmd {
-					return "", errGone
-				}
-				return ok(ctx, name, args...)
-			}
-		}
-	}
 	for _, tc := range []struct {
 		name     string
 		goos     string
@@ -87,16 +76,6 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 			e.Image = func(context.Context) error { return errors.New("image emu:latest not found") }
 		},
 			"image", "emu build refresh", nil, true},
-		{"Xcode", "darwin", runFails("xcode-select"), "Xcode", "xcode-select -s", nil, false},
-		{"Swift", "darwin", runFails("swift"), "Swift 6", "install Xcode", nil, false},
-		{"old Swift", "darwin", func(e *doctorEnv) {
-			e.Run = func(_ context.Context, name string, _ ...string) (string, error) {
-				if strings.HasSuffix(name, "srt") {
-					return "0.0.83\n", nil
-				}
-				return "Swift version 5.9 (swift-5.9-RELEASE)\n", nil
-			}
-		}, "Swift 6", "update Xcode", nil, false},
 		{"emu-vm", "darwin", func(e *doctorEnv) {
 			e.EmuVM = func(context.Context) []string { return []string{"emu-vm beside emu: no such file"} }
 		}, "emu-vm", "just install", nil, true},
@@ -167,6 +146,57 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 			}
 			if want := map[bool]int{true: 1, false: 0}[tc.required]; failed != want {
 				t.Errorf("failed = %d, want %d", failed, want)
+			}
+		})
+	}
+}
+
+// Xcode and Swift only build emu from source, so a tarball install without them (or with an old Swift) has no gap:
+// they are skipped as optional, with no fix, and nothing is missing or failing.
+func TestDoctorXcodeAndSwiftAreOptional(t *testing.T) {
+	old := func(e *doctorEnv) {
+		e.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+			if strings.HasSuffix(name, "srt") {
+				return "0.0.83\n", nil
+			}
+			return "Swift version 5.9 (swift-5.9-RELEASE)\n", nil
+		}
+	}
+	absent := func(e *doctorEnv) {
+		ok := e.Run
+		e.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			if name == "swift" || name == "xcode-select" {
+				return "", errGone
+			}
+			return ok(ctx, name, args...)
+		}
+	}
+	for name, break_ := range map[string]func(*doctorEnv){"absent": absent, "old Swift": old} {
+		t.Run(name, func(t *testing.T) {
+			env := healthy("darwin")
+			break_(&env)
+			checks := runDoctor(context.Background(), env)
+			var report strings.Builder
+			if failed := printDoctor(&report, checks); failed != 0 {
+				t.Errorf("%d failed:\n%s", failed, report.String())
+			}
+			seen := 0
+			for _, c := range checks {
+				if c.State == checkMissing {
+					t.Errorf("%s missing: Xcode and Swift are optional", c.Name)
+				}
+				if c.Name == "Swift 6" {
+					seen++
+					if c.State != checkSkipped || !strings.Contains(c.Detail, "build emu from source") && !strings.Contains(c.Detail, "building from source") {
+						t.Errorf("Swift 6 = state %d, detail %q; want skipped, source-only", c.State, c.Detail)
+					}
+				}
+			}
+			if seen != 1 {
+				t.Errorf("Swift 6 reported %d times", seen)
+			}
+			if strings.Contains(report.String(), "fix: ") {
+				t.Errorf("report offers a fix for an optional tool:\n%s", report.String())
 			}
 		})
 	}
