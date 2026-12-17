@@ -7,6 +7,11 @@ tab and choose **Report a vulnerability**. Do not open a public issue for a secu
 
 Expect an acknowledgement within 7 days.
 
+## If a session looks compromised
+
+To contain a session on your own machine, see [docs/incident-response.md](docs/incident-response.md). That page is for
+cleaning up, not for reporting a flaw in emu.
+
 ## Scope
 
 In scope: anything that lets code running inside a sandbox session break the
