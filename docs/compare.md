@@ -1,0 +1,157 @@
+# emu compared with other agent sandboxes
+
+Checked on 2026-12-17. Other tools change, so each claim about one cites that tool's own docs in a numbered source,
+with the date the source was read. emu's column links to emu's own docs.
+
+## The tools
+
+- **Docker Sandboxes** (`sbx`): runs a coding agent in a microVM, locally or in Docker's cloud, from a CLI, a web
+  console or an API [\[1\]][1].
+- **sandbox-runtime** (`srt`): Anthropic's OS-level sandbox for any process. Its README calls it a "Beta Research
+  Preview" [\[10\]][10]. The `anthropic-experimental/sandbox-runtime` repository now redirects to
+  `anthropics/sandbox-runtime`.
+- **yolobox**: runs an agent in a container with your project mounted and your home directory left out
+  [\[12\]][12].
+- **container-use**: Dagger's MCP server that gives each agent a container and a git branch. Its README says the
+  project is archived and no longer maintained [\[17\]][17].
+- **claude-code-devcontainer**: Trail of Bits' dev container for Claude Code. Its README says it is archived, will get
+  no new features, and recommends [coop](https://github.com/trailofbits/coop) instead [\[21\]][21].
+- **Dev containers**: the Development Container Specification, as used by VS Code's Dev Containers extension
+  [\[23\]][23] [\[25\]][25].
+
+## At a glance
+
+A cell that says "not documented" means the tool's own docs, as read on the date above, don't say.
+
+| | emu | Docker Sandboxes | sandbox-runtime | yolobox | container-use | claude-code-devcontainer | Dev containers |
+|---|---|---|---|---|---|---|---|
+| Isolation boundary | A Linux VM per session on macOS, with the session's container inside it; on a Linux host, a Docker container that shares the host's kernel; a macOS VM per session for Apple-platform repos ([Platform support](../README.md#platform-support), [Shared kernel](concepts.md#shared-kernel), [apple.md](apple.md)) | A microVM per sandbox, with its own filesystem [\[1\]][1] [\[2\]][2] | OS-level sandbox, no container: `sandbox-exec` on macOS, bubblewrap on Linux, a dedicated user account with a Windows Filtering Platform fence on Windows [\[10\]][10] | A container (Docker, Podman or Apple container); for hostile code its README suggests rootless Podman or a VM [\[12\]][12] [\[13\]][13] | A container per environment, powered by Dagger [\[17\]][17] | A Docker dev container; the README calls a container "containment, not a strong security boundary" [\[21\]][21] | A container, through Docker or a Docker-compliant CLI [\[23\]][23] |
+| Network egress control | All traffic through one proxy, to allowlisted hostnames only; each tool reaches its own vendor's hosts; `--net llm` drops GitHub and the package registries ([Egress](concepts.md#egress), [What the allowlist does not stop](concepts.md#what-the-allowlist-does-not-stop)) | Outbound connections denied unless a rule allows them; Locked Down, Balanced and Open presets; a host proxy enforces the policy [\[2\]][2] [\[3\]][3] | All network denied by default; allowed domains go through proxies on the host; optional, experimental TLS termination for request filtering [\[10\]][10] | The runtime's normal bridged network; `--no-network` turns networking off [\[14\]][14] | Not documented | Full outbound access by default; an optional iptables allowlist you apply inside the container, which the container's user can change [\[21\]][21] | Not documented |
+| How model credentials reach the agent | Keys come from `~/.config/emu/env`; on the container and VM routes a per-session key forwarder holds the key and the session sees a placeholder; a login made inside a session stays in that repo's HOME and talks to the provider directly ([No credentials](concepts.md#no-credentials), [Held provider keys](concepts.md#held-provider-keys), [Credentials](guides/credentials.md)) | A proxy outside the sandbox adds a saved API key to matching requests, so the agent uses the key without reading it; a Claude subscription signs in with `/login` in the sandbox [\[4\]][4] [\[5\]][5] | The optional `credentials` setting withholds environment variables or files, or masks them with a sentinel that the proxy swaps for the real value on egress [\[10\]][10] | Passes a short list of common API and token variables from the host automatically; `--no-env-passthrough` turns that off [\[14\]][14] | Model keys: not documented, since your agent calls it as an MCP server [\[17\]][17]; project secrets are references (1Password, environment, Vault, file) resolved into the container's environment [\[19\]][19] | `CLAUDE_CODE_OAUTH_TOKEN` is forwarded into the container, and tokens there are readable from inside it [\[21\]][21] | Model keys: not documented; the extension reuses your local Git credential helper and forwards a running SSH agent [\[24\]][24] |
+| How the agent gets the repo | A clone seeded from a git bundle of the checked-out branch; the repo is not mounted, and uncommitted changes are not copied ([Host files never exposed](concepts.md#host-files-never-exposed)) | Your current directory, mounted read-write by default; in clone mode a private clone, with the host repo mounted read-only [\[6\]][6] [\[7\]][7] | The command runs on your files in place, writing only to paths you allow, such as `.` [\[10\]][10] | Your project directory, mounted read-write at its real path; `--readonly-project` mounts it read-only and writes outputs to `/output`; `fork` gives the agent a copied folder [\[14\]][14] [\[16\]][16] | A fresh environment from your current branch, on its own git branch [\[18\]][18] | Your project directory, with `/workspace` as the working directory; `.git/config` and `.git/hooks` mounted read-only [\[21\]][21] | A folder mounted from your machine, or a repo cloned into an isolated container volume [\[23\]][23] |
+| How its work returns to your repo | `emu import` brings commits back as `refs/agent/...` branches and blocks risky paths and found secrets; `emu review` shows them; `emu land` merges one after you confirm with Touch ID or your password ([Getting work out](concepts.md#getting-work-out), [Landing](concepts.md#landing)) | Direct mount: changes appear in your checkout as the agent makes them. Clone mode: you fetch the branch, or the agent pushes it to a remote [\[7\]][7] | Writes land in your files directly; review step not documented [\[10\]][10] | Edits land in the mounted project; with `fork`, your Git remote is the sync point [\[16\]][16] | You inspect with `log`, `diff` or `checkout`, then `container-use merge` or `container-use apply` (staged changes) [\[18\]][18] | Edits land in the project directory; `devc cp` copies a path out of the container; review step not documented [\[21\]][21] | With a mounted folder, edits land in your folder; review step not documented [\[23\]][23] |
+| Host platforms | macOS on Apple silicon (tested); Intel Macs untested; Linux runs the container route only, without `emu land` ([Platform support](../README.md#platform-support)) | macOS 14 or later on Apple silicon; Windows 11 on x86-64; Ubuntu 24.04 or later on x86-64 or Arm64; also cloud sandboxes [\[8\]][8] [\[9\]][9] | macOS and Linux; Windows in alpha [\[10\]][10] | macOS (Docker Desktop, OrbStack, Colima, Podman machine, Apple container) and Linux (Docker, Podman) [\[15\]][15] | Needs Docker and Git; Homebrew for macOS, an install script for all platforms [\[20\]][20] | A Docker runtime: Docker Desktop, OrbStack or Colima [\[21\]][21] | Windows, macOS and Linux with Docker, or a remote Docker host [\[23\]][23] |
+| Licence | GPL-3.0-or-later ([LICENSE](../LICENSE)) | Not stated on the pages read; `sbx login` signs in to Docker, and cloud sandboxes need a Docker Sandboxes plan [\[5\]][5] | Apache-2.0 [\[11\]][11] | MIT [\[12\]][12] | Apache-2.0 [\[17\]][17] | Apache-2.0 [\[22\]][22] | The specification: CC-BY-4.0 [\[25\]][25] |
+
+## Where another tool is the better fit
+
+- **You work on Windows, or Linux is your main machine.** Docker Sandboxes installs on Windows 11, Ubuntu and Apple
+  silicon macOS [\[8\]][8]. srt runs on macOS and Linux, with Windows in alpha [\[10\]][10]. Dev containers run wherever
+  Docker does [\[23\]][23]. emu's platform table lists macOS and Linux only, and on Linux there is no `emu land` and
+  no macOS VM route ([Platform support](../README.md#platform-support)).
+- **You want an OS-level sandbox around one command, without a VM or a container.** srt wraps any command or local MCP
+  server with the operating system's own sandbox [\[10\]][10]. emu itself uses srt to confine a host agent that hands
+  work to emu sessions ([Delegating from a host agent](guides/delegating-from-a-host-agent.md)).
+- **You want to see the agent's edits in your editor as it makes them.** Docker Sandboxes shares your directory by
+  default, so you and the agent work on the same files [\[6\]][6]. The Dev Containers extension runs your editor's
+  extensions inside the container [\[23\]][23]; claude-code-devcontainer's README warns that this path lets code in the
+  container run commands on your host [\[21\]][21]. In emu the agent works on a clone, and you see its work only after
+  `emu import` ([Getting work out](concepts.md#getting-work-out)).
+- **An organization sets the rules for its developers' sandboxes.** Docker Sandboxes lets administrators apply
+  organization policies for network access, filesystem access and MCP tools to licensed members' local sandboxes
+  [\[2\]][2] [\[3\]][3]. emu's allowlist additions live in your own `~/.config/emu/policy.toml`
+  ([Egress](concepts.md#egress)).
+- **You want the agent to keep working while your computer is off.** Docker Sandboxes also runs cloud sandboxes on
+  Docker-managed infrastructure [\[9\]][9]. emu sessions run on your own machine
+  ([How it works](../README.md#how-it-works)).
+- **You use an agent emu doesn't run.** yolobox has shortcuts for Claude Code, Codex, Kimi Code, Gemini, Antigravity,
+  OpenCode, Copilot and Pi [\[12\]][12], and Docker Sandboxes lets you package your own agent [\[1\]][1]. emu runs
+  Claude Code, Codex, Gemini CLI, omp or a plain shell ([README](../README.md#everyday-use)).
+- **You want filtering inside HTTPS requests, not just by hostname.** srt documents an experimental TLS-terminating mode
+  that can filter the decrypted requests [\[10\]][10]. emu's proxy allows CONNECT to port 443 for allowlisted hostnames
+  and filters by hostname ([Egress](concepts.md#egress),
+  [What the allowlist does not stop](concepts.md#what-the-allowlist-does-not-stop)).
+
+## Where emu is narrower
+
+These limits come from emu's own docs.
+
+- **Pre-1.0.** Expect breaking changes between releases ([README](../README.md)).
+- **Apple silicon macOS is the tested platform.** Intel Macs are untested, and the release tarball is built for
+  Apple silicon only ([Platform support](../README.md#platform-support),
+  [install.md](install.md#from-the-release-tarball)).
+- **Linux gets a subset.** A Linux host has the container route only: no `emu land`, no macOS VM route and no
+  `emu schedule`. Its sessions share the host's kernel ([Platform support](../README.md#platform-support),
+  [Shared kernel](concepts.md#shared-kernel)).
+- **GPL-3.0-or-later.** sandbox-runtime, container-use and claude-code-devcontainer use Apache-2.0, and yolobox
+  uses MIT ([LICENSE](../LICENSE)).
+- **The allowlist filters by hostname.** It limits where traffic goes, not which account receives it. An agent handed a
+  token by a prompt injection can push to github.com on `--net dev`, or send data to its own vendor's hosts under
+  another account ([What the allowlist does not stop](concepts.md#what-the-allowlist-does-not-stop)).
+- **It needs a git repo and committed work.** The agent gets committed work only: uncommitted changes are not cloned,
+  and submodule contents don't arrive ([Host files never exposed](concepts.md#host-files-never-exposed),
+  [Submodules and Git LFS](concepts.md#submodules-and-git-lfs)).
+- **It needs a model key or login.** A session has no browser to finish a login, so you set a key or token up first
+  ([Credentials](guides/credentials.md)).
+- **Some protections are not yet checked live.** The key forwarder's verification with real keys is pending
+  ([Held provider keys](concepts.md#held-provider-keys)).
+- **It doesn't set your vendor's retention or training settings**
+  ([Vendor data retention](concepts.md#vendor-data-retention)).
+
+## How this page was checked
+
+The page was checked on 2026-12-17. Every claim about another tool comes from that tool's own README or docs, listed
+below; none comes from third-party articles. Claims about emu come from emu's own docs. If something here is out of
+date, an [issue or pull request](https://github.com/jpease/emu/issues) is welcome.
+
+## Sources
+
+1. Docker Sandboxes, [Docker Sandboxes](https://docs.docker.com/sandboxes/), accessed 2026-12-17.
+2. Docker Sandboxes, [Security model](https://docs.docker.com/sandboxes/security/), accessed 2026-12-17.
+3. Docker Sandboxes, [Outbound network access](https://docs.docker.com/sandboxes/network-access/), accessed
+   2026-12-17.
+4. Docker Sandboxes, [Credentials and secrets](https://docs.docker.com/sandboxes/credentials/), accessed 2026-12-17.
+5. Docker Sandboxes, [Get started with Docker Sandboxes](https://docs.docker.com/sandboxes/get-started/), accessed
+   2026-12-17.
+6. Docker Sandboxes, [Workspaces and files](https://docs.docker.com/sandboxes/workspaces/), accessed 2026-12-17.
+7. Docker Sandboxes, [Use Git with sandboxes](https://docs.docker.com/sandboxes-cli/workflows/git/), accessed
+   2026-12-17.
+8. Docker Sandboxes, [Install Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/), accessed 2026-12-17.
+9. Docker Sandboxes, [Local and cloud sandboxes](https://docs.docker.com/sandboxes/local-and-cloud/), accessed
+   2026-12-17.
+10. sandbox-runtime, [README](https://github.com/anthropics/sandbox-runtime), accessed 2026-12-17.
+11. sandbox-runtime, [LICENSE](https://github.com/anthropics/sandbox-runtime/blob/main/LICENSE), accessed 2026-12-17.
+12. yolobox, [README](https://github.com/finbarr/yolobox), accessed 2026-12-17.
+13. yolobox, [Security Model](https://yolobox.dev/security), accessed 2026-12-17.
+14. yolobox, [Flags](https://yolobox.dev/flags), accessed 2026-12-17.
+15. yolobox, [Installation & Setup](https://yolobox.dev/getting-started), accessed 2026-12-17.
+16. yolobox, [Commands](https://yolobox.dev/commands), accessed 2026-12-17.
+17. container-use, [README](https://github.com/dagger/container-use), accessed 2026-12-17.
+18. container-use, [Environment Workflow][18], accessed 2026-12-17.
+19. container-use, [Secrets Management](https://github.com/dagger/container-use/blob/main/docs/secrets.mdx), accessed
+    2026-12-17.
+20. container-use, [Quickstart](https://github.com/dagger/container-use/blob/main/docs/quickstart.mdx), accessed
+    2026-12-17.
+21. claude-code-devcontainer, [README](https://github.com/trailofbits/claude-code-devcontainer), accessed 2026-12-17.
+22. claude-code-devcontainer, [LICENSE](https://github.com/trailofbits/claude-code-devcontainer/blob/main/LICENSE),
+    accessed 2026-12-17.
+23. VS Code, [Developing inside a Container](https://code.visualstudio.com/docs/devcontainers/containers), accessed
+    2026-12-17.
+24. VS Code, [Sharing Git credentials with your container][24], accessed 2026-12-17.
+25. Development Container Specification, [README](https://github.com/devcontainers/spec), accessed 2026-12-17.
+
+[1]: https://docs.docker.com/sandboxes/
+[2]: https://docs.docker.com/sandboxes/security/
+[3]: https://docs.docker.com/sandboxes/network-access/
+[4]: https://docs.docker.com/sandboxes/credentials/
+[5]: https://docs.docker.com/sandboxes/get-started/
+[6]: https://docs.docker.com/sandboxes/workspaces/
+[7]: https://docs.docker.com/sandboxes-cli/workflows/git/
+[8]: https://docs.docker.com/sandboxes-cli/install/
+[9]: https://docs.docker.com/sandboxes/local-and-cloud/
+[10]: https://github.com/anthropics/sandbox-runtime
+[11]: https://github.com/anthropics/sandbox-runtime/blob/main/LICENSE
+[12]: https://github.com/finbarr/yolobox
+[13]: https://yolobox.dev/security
+[14]: https://yolobox.dev/flags
+[15]: https://yolobox.dev/getting-started
+[16]: https://yolobox.dev/commands
+[17]: https://github.com/dagger/container-use
+[18]: https://github.com/dagger/container-use/blob/main/docs/environment-workflow.mdx
+[19]: https://github.com/dagger/container-use/blob/main/docs/secrets.mdx
+[20]: https://github.com/dagger/container-use/blob/main/docs/quickstart.mdx
+[21]: https://github.com/trailofbits/claude-code-devcontainer
+[22]: https://github.com/trailofbits/claude-code-devcontainer/blob/main/LICENSE
+[23]: https://code.visualstudio.com/docs/devcontainers/containers
+[24]: https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials
+[25]: https://github.com/devcontainers/spec
