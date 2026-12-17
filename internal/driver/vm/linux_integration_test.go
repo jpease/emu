@@ -29,14 +29,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
@@ -58,23 +56,10 @@ const noRootEnv = "EMU_VM_IT_NO_ROOT"
 // skips unless the instance's vm_dir holds a Linux golden.
 func newLinuxIT(t *testing.T) *vmIT {
 	t.Helper()
-	t.Setenv("EMU_INSTANCE", testinstance.Name)
-	for k, v := range testinstance.Settings {
-		t.Setenv(k, v)
-	}
-	c, err := config.LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c, p := enterTestInstance(t)
 	if g, err := newestLinuxGolden(images{dir: p.VMDir}); err != nil || g == "" {
 		t.Skipf("no Linux golden in vm_dir %q (%v): run emu vm golden linux as the instance %q", p.VMDir, err, testinstance.Name)
 	}
-	_, file, _, _ := runtime.Caller(0)
-	c.ExeDir = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
 	d := NewLinux(c)
 	if os.Getenv(noRootEnv) == "1" {
 		withoutRoot(d)

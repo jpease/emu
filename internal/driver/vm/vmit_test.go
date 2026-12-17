@@ -6,6 +6,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +21,33 @@ import (
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
+
+// enterTestInstance makes the test, and every emu process it starts, the integration instance (testinstance.Name and
+// Settings), so that a machine where emu is installed and running is untouched: its proxy VM, VM slots' holders, state
+// and sessions are the owner's default instance's, which the suites never use. It returns the instance's config, with
+// emu-vm taken from the checkout's bin/, and its global policy.
+func enterTestInstance(t *testing.T) (*config.Config, *policy.Policy) {
+	t.Helper()
+	t.Setenv("EMU_INSTANCE", testinstance.Name)
+	for k, v := range testinstance.Settings {
+		t.Setenv(k, v)
+	}
+	c, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, file, _, _ := runtime.Caller(0)
+	c.ExeDir = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
+	return c, p
+}
 
 // vmIT is a VM driver on this host for the tests that boot real VMs (vm_integration_test.go, linux_integration_test.go),
 // with emu-vm taken from the checkout's bin/.

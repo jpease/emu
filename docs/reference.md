@@ -4545,6 +4545,31 @@ supervisor runs in the test process. They load vm-pf with sudo; `EMU_VM_IT_NO_RO
 themselves and skip the neighbour check, for a runner without the sudo grant. `EMU_IT_INSTANCE=NAME`, with
 `EMU_PORT_BASE` and the three `EMU_NET_POOL_*` set, runs them as the instance NAME instead of `it`.
 
+`go test -tags vm ./internal/driver/vm/ -run '^TestVM'` boots macOS VMs the same way: as the instance `it` (or
+`EMU_IT_INSTANCE`), never as the default instance. Every macOS session leaves through the proxy VM, whose supervisor
+runs in the test process, so a run as the default instance would give your own sessions that proxy VM and let `emu
+down`, `emu reload` and `emu vm proxy stop` signal the test. The tests skip, naming the instance, unless its vm_dir
+holds a macOS golden; they also need its Linux golden (`emu vm golden linux`, as for the Linux tests), for the proxy
+VM. Three things differ from the Linux tests:
+
+- **A golden.** No emu command copies a macOS golden between instances. `emu vm golden create` and `emu vm golden
+  provision` as the instance make one from the IPSW (the manual Setup Assistant step, 60 GiB). A golden of the
+  default instance works too, as an APFS clone of its `golden-DATE-DIGEST.bundle` and its three sidecar files
+  (`.macos`, `.session-host-key`, `.trees`) into the instance's vm_dir, and of the keys it trusts (`admin_ed25519`,
+  `agent_ed25519` and their `.pub`, `known_hosts`, `admin-user` and `guest-macos` in the default instance's
+  `~/.config/emu/vm`) into the instance's `$EMU_CONFIG/vm`. The golden is bound to those keys, not to the instance
+  that made it: they are in its guest's authorized_keys, its host key is the one `known_hosts` pins, and its admin
+  account is `admin-user`'s. No instance name, path or port is in it. Use `cp -c -R` on one APFS volume (a copy
+  across volumes duplicates the 150 GiB disk image); the clone shares blocks with the original until a guest writes.
+  The header of `internal/driver/vm/vm_integration_test.go` has the commands.
+- **Memory.** A macOS guest needs `mem` of at least `4g`. The Linux tests' `mem = "2g"` fits `TestLinuxVMMemoryCap`'s
+  `linux_vm_mem` of 5 GiB, which a 4 GiB session and the proxy VM's 2 GiB exceed. One instance therefore has two
+  config directories: the Linux tests' and one for the macOS tests (`EMU_CONFIG`), with the same `vm_dir` and `mem =
+  "4g"`, its `vm` a link to the first's. The macOS tests fail before starting the proxy VM when `mem` is below `4g`.
+- **Slots.** A test boots one macOS VM, or two for `TestVMThirdSessionRefusedAndQueued`, `TestVMRepoHostsPerSlot`,
+  `TestVMGuestToGuestBlocked` and `TestVMLeaseSpoofRecorded`, and the proxy VM beside either. The macOS slots are the
+  host's, shared by every instance: a slot holder names its instance.
+
 ## Updating pins
 
 These steps move emu's pinned versions forward. What is pinned:

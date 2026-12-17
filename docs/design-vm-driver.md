@@ -1284,7 +1284,8 @@ sections 2 to 5.
      session runs the tool by name on `/usr/local/bin` first and ends with 127.
    - Not run against a VM: the unit tests, which use fakes for every effect. The `vm`-tagged tests in
      `vm_integration_test.go` cover the acceptance list and run only on the owner's host:
-     `go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run '^TestVM'`. Each test of the acceptance
+     `go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run '^TestVM'`, as the test instance `it`, not
+     the default one (docs/reference.md, Linux VM route, "Tests"). Each test of the acceptance
      list has passed against real VMs there except `TestVMGuestToGuestBlocked`, which has not run on a real host (5.7).
 7. **Routing.** `emu.Drivers` puts the VM driver in `Registry.MacOS`, `emu run --wait` queues a third
    session, and `emu ls` lists live VM sessions. docs/apple.md describes the VM route.
