@@ -217,7 +217,7 @@ delete the clone when it ends, however it ends.
   waits for one. It counts against `machine_cap` while it runs.
 - Its tunnel forwards only the guest's `127.0.0.1:3131`, to emu's registry proxy (see [Egress](#egress)), unless the
   repo's policy sets `verify_allow`: then it also forwards the guest's `127.0.0.1:3128` to the slot's verify listener,
-  which lets through those hosts and nothing else (D-191). The self-check before the command checks that a host off
+  which lets through those hosts and nothing else. The self-check before the command checks that a host off
   the list (`github.com`, unless listed) is refused there.
 - The command has 30 minutes from its start, or the repo's `verify_timeout` (5 minutes to 4 hours). The boot before
   it has its own limit of 15 minutes, which the setting does not change.
@@ -226,6 +226,8 @@ delete the clone when it ends, however it ends.
   [Comparing with the base's report](reference.md#comparing-with-the-bases-report)).
 - SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach unless `verify_allow`
   lists them. Vendor them, or keep them in the checkout with `include`.
+
+Design: D-191 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Ports
 
@@ -309,13 +311,13 @@ it also has a tunnel to the Go module proxy.
 Each of the two VM slots has its own listeners, so the proxy tells the two VMs that may run at once apart. A session
 whose repo has its own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo)) gets them on
 its slot's listeners only, before its tunnel opens. Another repo's VM in the other slot does not reach them, and a
-session that takes the slot after a killed one never gets the killed session's hosts (D-188).
+session that takes the slot after a killed one never gets the killed session's hosts.
 
 A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
 guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct
-connection, host ssh, DNS and proxy port, and an answering registry proxy. When the repo's policy sets `verify_allow`
-(D-191), the guest's proxy port leads to its slot's verify listener, which allows those hosts alone, and the self-check
-requires a host off the list to be refused there instead.
+connection, host ssh, DNS and proxy port, and an answering registry proxy. When the repo's policy sets `verify_allow`,
+the guest's proxy port leads to its slot's verify listener, which allows those hosts alone, and the self-check requires
+a host off the list to be refused there instead.
 
 When `emu vm golden provision`'s guest installs npm or pip packages, it gets the same kind of tunnel, opened once the
 guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shell session and to emu's registry proxy,
@@ -345,6 +347,8 @@ unless:
 - the proxy works;
 - `github.com` is refused on `llm`;
 - the Go module proxy answers on `dev` only.
+
+Design: D-188, D-191 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Interrupted sessions
 

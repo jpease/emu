@@ -93,10 +93,12 @@ transaction and no OOM kill.
   it ended. The excess came with the footprint, not with the writes: in the 2 GiB Docker run `ps` showed 1.52 GiB, then
   3.36 GiB 5 s later, while the guest disk grew by 0.67 GiB, and the three Docker sessions held 1.8 times their
   footprint from the first minute to the end. The idle proxy VM showed 2.21 GiB resident for a 1.51 GiB footprint. The
-  cause is still open ([#171](https://github.com/jpease/emu/issues/171)).
+  cause is still open.
 - **Disk.** A session's clone in `vm_dir` grew by 0.7 GiB with the Go workload and 3.2 to 3.4 GiB with the Docker
   workload. emu deletes it at the session's end.
 - **`emu-vm` itself** stayed at 13 MB or less.
+
+Issues: #171.
 
 ## The proxy VM
 
@@ -142,6 +144,8 @@ transaction and no OOM kill.
 
 - The default sizes, four sessions at once, and the default `linux_vm_mem`.
 - An agent CLI in the session: the workloads were scripts.
-- A host that swaps (#135 covers what it does to a guest's disk).
+- A host that swaps (what it does to a guest's disk is tracked separately).
 - A repo larger than emu's, and a Docker stack with large images.
 - A second run of anything but the three-session run: every other figure comes from one run.
+
+Issues: #135.
