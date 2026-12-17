@@ -139,6 +139,46 @@ func TestReplaceStartsTheRecordOverForAnotherRepo(t *testing.T) {
 	}
 }
 
+// A shallow clone's cut-off commits pass for root commits. Admitting one would record them as the repository's
+// identity, and the deepened clone would then be refused as a different repository.
+func TestAdmitRefusesAShallowCloneAndRecordsNothing(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	full := t.TempDir() + "/full"
+	initRepo(t, full, "repo A")
+	dir := t.TempDir() + "/app"
+	for _, args := range [][]string{
+		{"-C", full, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "second"},
+		{"clone", "-q", "--depth", "1", "file://" + full, dir},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	shallow, slug := repo.Path{Root: dir}, repo.SlugFor(dir)
+	for name, fresh := range map[string]bool{"emu run": false, "emu run --fresh": true} {
+		err := Admit(context.Background(), c, slug, shallow, fresh, true)
+		if err == nil || !strings.Contains(err.Error(), "is a shallow clone") || !strings.Contains(err.Error(), "fetch --unshallow") {
+			t.Fatalf("%s of a shallow clone: %v", name, err)
+		}
+	}
+	if r, have := LoadRecords(c)[slug]; have {
+		t.Fatalf("a refused shallow clone left a record: %+v", r)
+	}
+	if out, err := exec.Command("git", "-C", dir, "fetch", "-q", "--unshallow").CombinedOutput(); err != nil {
+		t.Fatalf("git fetch --unshallow: %v\n%s", err, out)
+	}
+	if err := Admit(context.Background(), c, slug, shallow, false, true); err != nil {
+		t.Fatalf("the deepened clone is refused: %v", err)
+	}
+	want, err := repo.RootCommits(context.Background(), full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadRecords(c)[slug].Roots; got != want {
+		t.Errorf("the deepened clone's recorded roots = %q, want the full repo's %q", got, want)
+	}
+}
+
 func TestAdmitAdoptsALegacyRecord(t *testing.T) {
 	c := &config.Config{StateDir: t.TempDir()}
 	dir := t.TempDir() + "/app"
