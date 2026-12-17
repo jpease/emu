@@ -7,7 +7,8 @@ import (
 	"github.com/jpease/emu/internal/testinstance"
 )
 
-// TestMain runs the tests as the default emu instance, as the macOS VM route's integration tests run too.
+// TestMain runs the tests as the default emu instance; the integration tests that boot VMs enter the test instance
+// themselves (enterTestInstance).
 func TestMain(m *testing.M) {
 	testinstance.UseDefault()
 	testgit.Main(m)
