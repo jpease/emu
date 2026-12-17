@@ -1285,7 +1285,7 @@ sections 2 to 5.
    - Not run against a VM: the unit tests, which use fakes for every effect. The `vm`-tagged tests in
      `vm_integration_test.go` cover the acceptance list and run only on the owner's host:
      `go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run '^TestVM'`, as the test instance `it`, not
-     the default one (docs/reference.md, Linux VM route, "Tests"). Each test of the acceptance
+     the default one (docs/reference/linux-vm-route.md, Linux VM route, "Tests"). Each test of the acceptance
      list has passed against real VMs there except `TestVMGuestToGuestBlocked`, which has not run on a real host (5.7).
 7. **Routing.** `emu.Drivers` puts the VM driver in `Registry.MacOS`, `emu run --wait` queues a third
    session, and `emu ls` lists live VM sessions. docs/apple.md describes the VM route.
@@ -1607,10 +1607,10 @@ test (`EMU_VM_IT_NO_ROOT=1`): two sessions of `shell` (each booting, passing the
 during the start left a clone `emu reap` deleted, and a kill during the tool left one `emu import` recovered, both VMs
 stopping about 1 s after the kill.
 
-Not run: anything with root (the owner's checks in docs/reference.md, Linux VM route), so the neighbour check and the
-host's vm-pf rules with a Linux guest are unverified; verify on this route; a session with a held key, an MCP gateway
-or published ports; a tool other than `shell` (the image carries no agent CLI; section 12 runs the tool in the
-session image).
+Not run: anything with root (the owner's checks in docs/reference/linux-vm-route.md, Linux VM route), so the neighbour
+check and the host's vm-pf rules with a Linux guest are unverified; verify on this route; a session with a held key, an
+MCP gateway or published ports; a tool other than `shell` (the image carries no agent CLI; section 12 runs the tool in
+the session image).
 
 ## 12. The session image in a Linux VM (#120)
 
@@ -1776,7 +1776,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   Squid took 52 s on average with the forward and 57 s with the rule version, and the host's own fetch took 50 to 54 s:
   the internet link set the pace (D-466 has the runs and the load).
 
-Not run: anything with root (the owner's checks in docs/reference.md, Linux VM route, items 4 to 6, and
+Not run: anything with root (the owner's checks in docs/reference/linux-vm-route.md, Linux VM route, items 4 to 6, and
 `TestLinuxVMProxyVMEgress` without `EMU_VM_IT_NO_ROOT`), so that the host's pf stops the proxy VM with its own filter
 removed is unverified; an MCP gateway in the proxy VM on a real session; a supervisor started as a
 separate `emu` process (the tests run it in the test process, with their own answers to vm-pf).

@@ -214,7 +214,7 @@ home_seed (global only) copies each host file or directory into the session's HO
 and macOS VM routes), replacing what the last start placed; a session's edits never persist or reach the host,
 and nothing emu did not place is deleted or overwritten. Credential, token, key and session stores (auth.json,
 .credentials.json, .netrc, .ssh, .env*, ~/.config/emu, ...) and symlinks that leave a listed directory are refused
-before anything is copied, as is a seed over 64 MiB; docs/reference.md lists the full deny list.
+before anything is copied, as is a seed over 64 MiB; docs/reference/owner-config.md lists the full deny list.
 mcp_server.NAME (global only; NAME is 1-32 of a-z, 0-9, -) defines a remote MCP server: url, and the exact tool names
 in read, auto and write (one list each; any other tool is hidden). mcp (repo-only) names the servers a repo's
 sessions get; [repo."PATH".mcp_pins.NAME] ties an argument to 1-32 allowed values. A repo's own MCP files enable nothing.

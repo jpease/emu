@@ -10,7 +10,7 @@ marketplace:
   autoUpdate: "off" # the plugin update check
 # Every provider omp 19.3.0 knows (pi-catalog compat/rules/providers and its models.dev catalog descriptors) except
 # anthropic and openai-codex: a disabled provider runs no model discovery, keyless or catalog. Regenerate on an omp pin
-# bump (docs/reference.md, Updating pins).
+# bump (docs/reference/pins.md, Updating pins).
 disabledProviders:
   - abliteration
   - aiand

@@ -32,7 +32,8 @@ type taskDoctor struct {
 }
 
 // langReach says, for each language a repo's tracked files show, what a task's worker on the dev profile gets to
-// fetch its dependencies (docs/reference.md, "Go modules" and "npm, PyPI and crates.io"). On llm it gets none of it.
+// fetch its dependencies (docs/reference/allowlist.md, "Go modules" and "npm, PyPI and crates.io"). On llm it gets none
+// of it.
 var langReach = map[repo.Lang]struct{ name, dev string }{
 	repo.LangGo:     {"go modules", "GOPROXY is emu's module proxy"},
 	repo.LangNode:   {"npm packages", "npm, pnpm, yarn and bun use emu's registry proxy"},

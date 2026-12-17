@@ -1,0 +1,45 @@
+# Checking the host (`emu doctor`)
+
+`emu doctor` reports, per route, which of emu's requirements this host has and the command that fixes each missing
+one. It changes nothing and starts no session, VM or build. It exits 1 when a required check is missing; `--json`
+prints the checks as a document (see [Exit codes](running.md#exit-codes)).
+
+- **Container route, on a Linux host:** the `docker` CLI, the daemon, `docker buildx` (BuildKit, which
+  `docker build` needs), `docker compose` (which starts the proxy), and the image built from this binary's assets
+  (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin`
+  packages.
+- **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
+  (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
+  this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, `Docker volumes` names
+  them with the `docker volume rm` command, to run after bringing their work back with that earlier emu.
+- **macOS also:** Xcode and Swift 6 (they build `emu-vm`); `emu-vm` beside `emu` and signed; `vm-pf` and its
+  sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
+  the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
+  be this binary's (`just install` replaces it). The golden image is left to `emu vm doctor`, which boots a clone.
+- **Linux:** emu installs no scheduler there. doctor looks for a crontab entry or systemd user timer that runs
+  `emu reap`. If none exists, it gives a systemd user timer (`OnUnitActiveSec=10s`) and a crontab line to set up.
+- **Exit status:** the reaper checks never change it; it is non-zero only when a container route check fails, or with
+  `--task` the `task start` check.
+- **Credentials:** a `credentials` line reports whether the env file (`$EMU_CONFIG/env`) exists, and its fix names
+  what to put in it. It never reads the file or changes the exit status.
+- **Tasks (`--task REPO`):** `emu doctor --task REPO` adds a `tasks` group about that repo's tasks. It reads
+  the policy and the repo's tracked files and starts nothing.
+  - `task start` runs the policy checks of `emu task start` without starting a task. It is ok when a start would run
+    the policy `tool`, or, with no usable `tool`, when a start that names a `task_tools` tool would. Otherwise it is
+    missing, with the refusal and the `tool` line to add as its fix. It is the group's only required check, so a
+    repo whose tasks cannot start makes `emu doctor --task` exit 1.
+  - `worker network` names `task_net` and its source, and what that profile reaches.
+  - One line per language the repo's tracked files show (`go modules`, `npm packages`, `python packages`,
+    `rust crates`, `hex packages`, `swift packages`): ok on `dev`, saying how the worker reaches the registry, and
+    missing on `llm` with the fix `task_net = "dev"`.
+  - `caps` lists `mem`, `cpus`, `timeout`, `min_free` and `machine_cap` with their sources.
+  - `verify` shows the repo's `verify` and `verify_timeout`, or is missing when the repo sets no `verify`.
+  - `proxy` is missing when the running proxy serves an older allowlist than this emu and policy render; its fix is
+    `emu reload`. It is skipped when no proxy runs.
+
+  Only `task start` changes the exit status. See [Running tasks for a repo](host-agents.md#running-tasks-for-a-repo).
+
+A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
+`proxy failed to start`.
+
+Design: D-270, D-512 ([DECISIONS.md](../../DECISIONS.md)).

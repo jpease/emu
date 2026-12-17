@@ -246,7 +246,7 @@ check: check-fast fmt-check config vm-test-if-swift
 # newer release counts only once it is PINS_COOLDOWN_DAYS old (default 7); a newer one still inside that window is
 # noted and does not make a pin "behind". Exits 1 when a pin is behind the newest release past the window, or an
 # image.env digest, snapshot or key no longer matches what upstream publishes.
-# Bump procedure: docs/reference.md, "Updating pins".
+# Bump procedure: docs/reference/pins.md, "Updating pins".
 pins:
     #!/usr/bin/env bash
     set -euo pipefail

@@ -23,7 +23,7 @@ Evidence used, all read on 2026-12-14:
   D-129, D-130, D-134, D-135, D-141, D-146, D-147, D-149, D-150, D-157, D-158, D-175 and D-176;
 - docs/concepts.md ("From session to push", "GitHub access", "Host agents") and docs/design/host-tasks.md (sections
   2, 3, 4.5, 5.6, 6.1, 9.4, 10.2, 11.1, 12.3 and 14);
-- docs/reference.md ("Landing a commit");
+- docs/reference/landing.md ("Landing a commit");
 - the code: `internal/emu/land.go` (`Land`, `planLand`, `landConfirmer`, `refuseQuarantinedLand`),
   `internal/importer/land.go` (`ParseLand`, `Confirmation`, `ConfirmLanding.Reviewed`, `ConfirmationFormat`,
   `PrepareLand`, `landHead`, `checkHostTree`), `internal/importer/state.go` (`StateLanded`, `StatePushed`),
@@ -629,7 +629,7 @@ from the session's HOME for a push. The push's environment is the owner's.
   `emu-land-confirm/3`, the topics index.
 - docs/concepts.md: "From session to push", "Landing" and "What an injected host agent can still do" (a push
   publishes and runs CI; section 3.3).
-- docs/reference.md: "Landing a commit" (`--push`), the policy keys, the GitHub settings of section 3.5.
+- docs/reference/: "Landing a commit" (`--push`), the policy keys, the GitHub settings of section 3.5.
 - docs/design/host-tasks.md: R7, section 9.4, section 10.2 and section 14 point here.
 - `internal/hostprofile/host-agent-guide.md`: point 3 says the agent never pushes and may offer `owner_step_push`.
 - The session guide (`internal/guide`) is unchanged: a session still has no remote.

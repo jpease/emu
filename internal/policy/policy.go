@@ -123,7 +123,7 @@ type policySettings struct {
 }
 
 // repoOnlyKeys names the repo-only keys s sets, for refusing them outside a [repo] table. Keep the list in step with
-// the `emu policy show --help` line (internal/cli/policy.go) and the repo-only bullet in docs/reference.md.
+// the `emu policy show --help` line (internal/cli/policy.go) and the repo-only bullet in docs/reference/policy-file.md.
 func repoOnlyKeys(s policySettings) []string {
 	var out []string
 	for _, k := range []struct {

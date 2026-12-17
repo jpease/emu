@@ -68,10 +68,10 @@ func TestPolicyStarterMatchesDefaults(t *testing.T) {
 	}
 }
 
-// The example blocks in `emu policy show --help` and docs/reference.md show each run default at its real value, so
-// copying one never changes a limit silently.
+// The example blocks in `emu policy show --help` and docs/reference/policy-file.md show each run default at its real
+// value, so copying one never changes a limit silently.
 func TestPolicyExamplesShowDefaults(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference", "policy-file.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestPolicyExamplesShowDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"policy show --help": policyShowUsage, "docs/reference.md": string(doc)} {
+	for name, text := range map[string]string{"policy show --help": policyShowUsage, "docs/reference/policy-file.md": string(doc)} {
 		for _, r := range rows {
 			re := regexp.MustCompile(`(?m)^\s*` + r.key + ` = (\S+)`)
 			m := re.FindStringSubmatch(text)

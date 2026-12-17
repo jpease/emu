@@ -1,4 +1,4 @@
-// Command tracereport reads emu trace files (EMU_TRACE, docs/reference.md "Tracing a run") and reports where a
+// Command tracereport reads emu trace files (EMU_TRACE, docs/reference/tracing.md "Tracing a run") and reports where a
 // session start's time goes: per-span distributions, the critical path through session.start with each link's
 // share and its wait-versus-work split, the slack of the spans off it, and a coverage check of the untraced time.
 // `tracereport start` is the measurement harness behind `just trace-start`.

@@ -420,8 +420,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
 - The repo policy key `task_net` lets the owner give that repo's tasks the `dev` profile (owner, #264). A caller can
   never ask for it.
 - `emu doctor --task REPO` reports, without starting anything, whether a start would pass the policy checks above and
-  what the worker reaches on its profile for each language the repo uses; docs/reference.md, "Running tasks for a
-  repo", is the owner's checklist (#73, D-270).
+  what the worker reaches on its profile for each language the repo uses; docs/reference/host-agents.md, "Running tasks
+  for a repo", is the owner's checklist (#73, D-270).
 - The tool runs once on the prompt, without a terminal. It runs in its no-prompt mode (what `--yolo` maps to) unless
   the repo's policy key `task_yolo` (default true) is false. A caller can never set it (owner, #264; D-139, which
   reopens D-039 for tasks only).

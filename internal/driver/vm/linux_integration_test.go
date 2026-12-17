@@ -16,7 +16,7 @@
 // They load the vm-pf rules with sudo as a session does, and read the neighbour table through vm-pf. On a host where
 // the runner may not run sudo, EMU_VM_IT_NO_ROOT=1 answers vm-pf in the test instead and takes a lease's address
 // without the neighbour check: the guest is then confined by its own filter and the tunnel alone. The root checks the
-// owner runs before turning the route on are in docs/reference.md (Linux VM route).
+// owner runs before turning the route on are in docs/reference/linux-vm-route.md (Linux VM route).
 //
 //	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVM'
 package vm

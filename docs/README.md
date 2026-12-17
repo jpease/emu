@@ -25,26 +25,40 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Clean up after an interrupted macOS VM session | [apple.md](apple.md) | [Interrupted sessions](apple.md#interrupted-sessions) |
 | Size `mem`, `docker_mem` and `linux_vm_mem` for Linux VM sessions | [linux-vm-load.md](linux-vm-load.md) | [Sizing](linux-vm-load.md#sizing) |
 | Contain a session I suspect was compromised | [incident-response.md](incident-response.md) | |
-| Schedule unattended runs | [reference.md](reference.md) | [Scheduled runs](reference.md#scheduled-runs) |
-| Hand work from a host agent to emu tasks | [reference.md](reference.md) | [Delegated tasks](reference.md#delegated-tasks) |
 | Put a key or token where every session finds it | [guides/credentials.md](guides/credentials.md) | |
 | Resume a repo's workspace, bring in host commits or start over | [guides/iterating-on-a-repo.md](guides/iterating-on-a-repo.md) | |
 | Let a host agent run emu tasks without a shell | [guides/delegating-from-a-host-agent.md](guides/delegating-from-a-host-agent.md) | |
+| Hand work from a host agent to emu tasks, and follow a task to its end | [guides/delegated-tasks.md](guides/delegated-tasks.md) | [Starting a task](guides/delegated-tasks.md#starting-a-task) |
+| Schedule unattended runs | [guides/scheduled-runs.md](guides/scheduled-runs.md) | [Adding a schedule](guides/scheduled-runs.md#adding-a-schedule) |
+| Run emu from a script or where nothing can prompt | [guides/unattended-use.md](guides/unattended-use.md) | |
 
 ## Reference
 
 | I want to... | Page | Section |
 | --- | --- | --- |
-| Look up a command, flag or exit code | [reference.md](reference.md) | [Running](reference.md#running), [Exit codes](reference.md#exit-codes) |
-| Set run defaults for a repo or for every repo | [reference.md](reference.md) | [Policy file](reference.md#policy-file) |
-| Let a session reach more hosts, or find out why one was denied | [reference.md](reference.md) | [Customising the allowlist](reference.md#customising-the-allowlist), [Reading the proxy log](reference.md#reading-the-proxy-log) |
-| Sign in to a tool, or share one login across sessions | [reference.md](reference.md) | [Logging in](reference.md#logging-in) |
-| Review what a session produced, then land it | [reference.md](reference.md) | [Reviewing imported work](reference.md#reviewing-imported-work), [Landing a commit](reference.md#landing-a-commit) |
-| List, import or remove workspaces | [reference.md](reference.md) | [Workspaces](reference.md#workspaces) |
-| Control which build output and caches a session keeps | [reference.md](reference.md) | [Build output and caches](reference.md#build-output-and-caches) |
-| Give a session MCP servers | [reference.md](reference.md) | [MCP servers in a session](reference.md#mcp-servers-in-a-session) |
-| Check the host, or trace where a run spends its time | [reference.md](reference.md) | [Checking the host](reference.md#checking-the-host-emu-doctor), [Tracing a run](reference.md#tracing-a-run-emu_trace) |
-| Update the pinned images and CLIs | [reference.md](reference.md) | [Updating pins](reference.md#updating-pins) |
+| See every reference page in one list | [reference/README.md](reference/README.md) | |
+| Look up a command, flag or exit code | [reference/running.md](reference/running.md) | [Options](reference/running.md#options), [Exit codes](reference/running.md#exit-codes) |
+| Set run defaults for a repo or for every repo | [reference/policy-file.md](reference/policy-file.md) | [Defaults for `emu run`](reference/policy-file.md#defaults-for-emu-run) |
+| Look up a policy key's type, default and scope | [reference/policy-keys.md](reference/policy-keys.md) | |
+| Copy my own instructions and skills into a session's HOME | [reference/owner-config.md](reference/owner-config.md) | |
+| Let a session reach more hosts, or find out why one was denied | [reference/allowlist.md](reference/allowlist.md) | [Adding hosts](reference/allowlist.md#adding-hosts), [Reading the proxy log](reference/allowlist.md#reading-the-proxy-log) |
+| Add a toolchain, build images or reclaim disk space | [reference/images.md](reference/images.md) | [Adding a toolchain](reference/images.md#adding-a-toolchain), [Reclaiming disk space](reference/images.md#reclaiming-disk-space) |
+| Sign in to a tool, or share one login across sessions | [reference/logging-in.md](reference/logging-in.md) | [Provider keys](reference/logging-in.md#provider-keys) |
+| Review what a session produced | [reference/review.md](reference/review.md) | [The import report](reference/review.md#the-import-report) |
+| Run the repo's checks on imported branches | [reference/verify.md](reference/verify.md) | [Comparing with the base's report](reference/verify.md#comparing-with-the-bases-report) |
+| Land a reviewed commit, or push it for a pull request | [reference/landing.md](reference/landing.md) | [Pushing a commit for a pull request](reference/landing.md#pushing-a-commit-for-a-pull-request) |
+| Give a session GitHub issues, and file the drafts it writes | [reference/github-outbox.md](reference/github-outbox.md) | [Sending drafts](reference/github-outbox.md#sending-drafts-emu-outbox---file) |
+| List, import or remove workspaces | [reference/workspaces.md](reference/workspaces.md) | [Listing workspaces](reference/workspaces.md#listing-workspaces), [Removing workspaces](reference/workspaces.md#removing-workspaces) |
+| Find out what ran in a repo, or freeze a suspect one | [reference/session-record.md](reference/session-record.md) | [Quarantine](reference/session-record.md#quarantine) |
+| Control which build output and caches a session keeps | [reference/build-output.md](reference/build-output.md) | [Cleaning build output and HOME](reference/build-output.md#cleaning-build-output-and-home) |
+| Give a session MCP servers | [reference/mcp-servers.md](reference/mcp-servers.md) | [Remote servers through the MCP gateway](reference/mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| Check the host | [reference/doctor.md](reference/doctor.md) | |
+| Trace where a run spends its time | [reference/tracing.md](reference/tracing.md) | [Trace report](reference/tracing.md#trace-report) |
+| Install shell completion, run a second emu, or preview a session's port | [reference/environment.md](reference/environment.md) | [A second emu instance](reference/environment.md#a-second-emu-instance-emu_instance), [Previewing a session's port](reference/environment.md#previewing-a-sessions-port) |
+| Set up what a repo needs before a host agent starts its tasks | [reference/host-agents.md](reference/host-agents.md) | [Running tasks for a repo](reference/host-agents.md#running-tasks-for-a-repo) |
+| Run Docker in a session, or check the Linux VM route on my host | [reference/linux-vm-route.md](reference/linux-vm-route.md) | [Docker in a session](reference/linux-vm-route.md#docker-in-a-session) |
+| Know what to redo after an upgrade | [reference/upgrading.md](reference/upgrading.md) | |
+| Update the pinned images and CLIs | [reference/pins.md](reference/pins.md) | |
 | Find out what a term such as route, golden or slug means | [glossary.md](glossary.md) | |
 | See what changed in a release, or what breaks on upgrade | [CHANGELOG.md](../CHANGELOG.md) | [Unreleased](../CHANGELOG.md#unreleased) |
 

@@ -22,7 +22,7 @@ Evidence used:
   (`omp` stays on the host; sessions run claude, codex and gemini, #85, option A), D-054 (per-path risky-import
   acceptance, #76) and D-076 (key forwarder tests: a build-tagged upstream and image override, no production knob,
   #134);
-- docs/reference.md, sections "MCP servers in a session", "Logging in" and "GitHub issues and the outbox";
+- docs/reference/, pages "MCP servers in a session", "Logging in" and "GitHub issues and the outbox";
 - the MCP specification, revisions
   [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25) and
   [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) (its
@@ -46,8 +46,8 @@ session asked means running code the session chose, with the owner's rights, wha
 The issue's description of `sbx mcp add --command` makes the same point: local servers "run on the host with your
 full permissions".
 
-Stdio servers that need no credential keep working inside the session, as docs/reference.md ("MCP servers in a
-session") describes. That is the credential-free half of option (b). The gateway changes nothing for them.
+Stdio servers that need no credential keep working inside the session, as docs/reference/mcp-servers.md ("MCP servers
+in a session") describes. That is the credential-free half of option (b). The gateway changes nothing for them.
 
 Out of scope for the first cut:
 
@@ -242,7 +242,7 @@ bool, error)`, `Set(name, value string) error`). `*secretstore.Store` satisfies 
 value, which reads as no login.
 
 `home_seed` cannot copy the store into a session: its deny list already refuses emu's state directory and any
-`*token*.json`, and checks every file again as it reads it (docs/reference.md, "Owner config in HOME").
+`*token*.json`, and checks every file again as it reads it (docs/reference/owner-config.md, "Owner config in HOME").
 
 ### 4.3 Refresh
 
@@ -833,7 +833,7 @@ that emu works with a real authorization server.
 Each step is one issue. Steps 1 to 5 need no route; 7 and 8 need 4 to 6.
 
 1. **Policy keys `mcp_server` and `mcp`.** Parsing and validation as in 3.1, `emu policy show` and `--json`, the
-   reference.md policy section. *Acceptance:* the policy tests of section 12 pass; `rg -i 'mcp\.json' internal`
+   reference/policy-file.md. *Acceptance:* the policy tests of section 12 pass; `rg -i 'mcp\.json' internal`
    matches only the import gate's lists and the HOME manifest's tool-config list (`internal/homewatch`), never code
    that reads a `.mcp.json` to enable a server.
 2. **OAuth and the token store (`internal/mcpauth`): `emu mcp login`, `logout`, `status`.** Section 4.1 and 4.2, with
@@ -875,11 +875,11 @@ Each step is one issue. Steps 1 to 5 need no route; 7 and 8 need 4 to 6.
     `Content-Type: application/json`; `client_id` equals the URL it was fetched from; a unit test in
     `internal/mcpauth` parses the committed file and checks that `client_id`, `redirect_uris` (loopback only),
     `grant_types` and `token_endpoint_auth_method: "none"` hold, so a later edit cannot break the URL's identity.
-11. **Documentation and decision record.** Replace "MCP servers in a session" in docs/reference.md, add the gateway to
-    docs/concepts.md ("No credentials", "Egress", "Limits and notes"), and change the status of the DECISIONS.md entry
-    D-029 (host-side MCP gateway for remote servers, #110) to implemented. *Acceptance:* every key, path, flag and limit in
-    the docs matches the code; #110's restated acceptance (section 1) is met except the real-server check, which goes
-    to the owner's manual list with #135.
+11. **Documentation and decision record.** Replace "MCP servers in a session" in docs/reference/mcp-servers.md, add the
+    gateway to docs/concepts.md ("No credentials", "Egress", "Limits and notes"), and change the status of the
+    DECISIONS.md entry D-029 (host-side MCP gateway for remote servers, #110) to implemented. *Acceptance:* every key,
+    path, flag and limit in the docs matches the code; #110's restated acceptance (section 1) is met except the
+    real-server check, which goes to the owner's manual list with #135.
 
 ## 14. Risks and what is unverified
 

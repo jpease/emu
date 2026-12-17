@@ -10,6 +10,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - The `emu run` note about a missing key or login and the `emu doctor` env file line now point to
   [docs/guides/credentials.md](docs/guides/credentials.md).
+- The reference is split into pages under [docs/reference/](docs/reference/README.md) and how-tos under `docs/guides/`.
+  The warning about a wide host `gh` token, `emu run --help` and `emu policy show --help` name the new pages.
 
 ## [0.5.0] - 2026-12-16
 
