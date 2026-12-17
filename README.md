@@ -4,21 +4,42 @@
 
 > Enclosing Mechanism for Untrusted agents.
 
+emu runs an AI coding agent (Claude Code, Codex, Gemini CLI or omp) on a private copy of your repo inside a locked-down
+container or VM, and nothing it writes reaches your repo until you import, review and land it yourself.
+
+Run on your own account instead, an agent can go wrong in three ways. emu answers each with a control:
+
+- **It has your files in reach.** Your SSH keys, Keychain and environment are within its reach. An emu session
+  works on a clone of the repo and gets none of them, and provider API keys stay in a key forwarder outside the
+  session ([Host files never exposed](docs/concepts.md#host-files-never-exposed),
+  [No credentials](docs/concepts.md#no-credentials)).
+- **A prompt-injected agent can send data out.** In emu all outbound traffic goes through one proxy
+  to allowlisted hostnames, and each tool reaches only its own vendor's hosts ([Egress](docs/concepts.md#egress)). The
+  filter is by hostname, so it narrows where data can go without closing every path; the limits are listed below.
+- **Its work can reach your repo unreviewed.** In emu nothing does until you import it as branches, review it and land
+  one, and landing needs your confirmation ([Getting work out](docs/concepts.md#getting-work-out)).
+
+**Who it's for.** You use one of those agents on your own git repo from a Mac with Apple silicon, the tested platform,
+and want to review the agent's work before it reaches your repo. emu works from committed work and needs a model key or
+login ([Credentials](#credentials)). Rust, Go, TypeScript, Elixir and Python repos build in the container.
+Apple-platform Swift repos can't build in a Linux container, so they run in a per-session macOS VM instead
+([docs/apple.md](docs/apple.md)). `emu run` never falls back to your own account.
+
+**Who it's not for.** Linux hosts get the container route only, with no `emu land` and no macOS VM route, and Intel
+Macs are untested ([Platform support](#platform-support)). emu doesn't make imported work trustworthy: it is untrusted
+code, so you review it before you land it.
+
+**Status.** emu is pre-1.0, so expect breaking changes between releases; [CHANGELOG.md](CHANGELOG.md) lists them with
+their upgrade steps.
+
+**Install.** Unpack the [latest release](https://github.com/jpease/emu/releases/latest) and run `./emu install`, or run
+`just install` from a clone ([Installing](#installing), [Requirements](#requirements)).
+
+<!-- terminal capture of one run, import, review and land cycle: #174 -->
+
 <p align="center">
-  <img src="./emu.jpg" alt="emu mascot" width="66%">
+  <img src="./emu.jpg" alt="emu mascot" width="25%">
 </p>
-
-emu lets you run an AI coding agent (Claude Code, Codex, Gemini CLI or omp) without giving it your machine. The agent
-works on a private copy of your repo inside a locked-down container or VM. It can reach the model provider's API and
-nothing else you haven't allowed, and its CPU and memory are capped. Nothing it writes reaches your repo until you
-import, review and land it yourself.
-
-Rust, Go, TypeScript, Elixir and Python repos build in the container. Apple-platform Swift repos can't build in a Linux
-container, so they run in a per-session macOS VM instead ([docs/apple.md](docs/apple.md)). `emu run` never falls back to
-your own account.
-
-emu is pre-1.0, so expect breaking changes between releases; [CHANGELOG.md](CHANGELOG.md) lists them with their upgrade
-steps. It runs on a Mac with Apple silicon; Linux hosts get a subset ([Platform support](#platform-support)).
 
 ## How it works
 
