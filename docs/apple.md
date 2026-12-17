@@ -35,7 +35,8 @@ holds the export bundle, `repo.tar`, `home.tar` and the last status probe.
 - the workspace;
 - emu's own files;
 - the Photos library macOS generates in `~/Pictures` (always);
-- the directories listed in the policy key `home_exclude` (none by default; see [policy file](reference.md#policy-file)).
+- the directories listed in the policy key `home_exclude` (none by default; see
+  [policy file](reference/policy-file.md)).
 
 ### Setup
 
@@ -50,8 +51,8 @@ emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitleme
 `vm-pf` is a small helper that loads the packet filter (`pf`) rules for the VMs' network.
 
 A session's traffic, its key forwarder and its MCP gateway go through the instance's proxy VM, a small Linux VM cloned
-from the Linux golden that the first session boots (see [The proxy VM](reference.md#linux-vm-route)). Golden
-provisioning reaches npm and PyPI through it too, so make the Linux golden before `emu vm golden provision`.
+from the Linux golden that the first session boots (see [The proxy VM](reference/linux-vm-route.md#the-proxy-vm)).
+Golden provisioning reaches npm and PyPI through it too, so make the Linux golden before `emu vm golden provision`.
 
 ### Disk space and time
 
@@ -209,9 +210,9 @@ grows toward the size of a golden.
 ### Verify runs
 
 A repo's `verify` command runs on this route too (see
-[Verifying imported branches](reference.md#verifying-imported-branches)). `emu import` and `emu verify` boot a fresh
-clone of the newest golden for each run, `vm_dir/verify-PID.bundle`, run the command there as `agent`, and stop and
-delete the clone when it ends, however it ends.
+[Verifying imported branches](reference/verify.md#verifying-imported-branches)). `emu import` and `emu verify` boot a
+fresh clone of the newest golden for each run, `vm_dir/verify-PID.bundle`, run the command there as `agent`, and stop
+and delete the clone when it ends, however it ends.
 
 - The run takes a VM slot. With both slots in use it is not run and says so, naming the holders; `emu import` never
   waits for one. It counts against `machine_cap` while it runs.
@@ -223,7 +224,7 @@ delete the clone when it ends, however it ends.
   it has its own limit of 15 minutes, which the setting does not change.
 - The base commit's run boots its own clone, once per base commit; its result is cached as on the container route.
 - `xcodebuild` writes an `.xcresult` bundle, and `verify_report` reads JUnit only. Have the command convert it (see
-  [Comparing with the base's report](reference.md#comparing-with-the-bases-report)).
+  [Comparing with the base's report](reference/verify.md#comparing-with-the-bases-report)).
 - SwiftPM, CocoaPods and Carthage dependencies come from git hosts, which the run can't reach unless `verify_allow`
   lists them. Vendor them, or keep them in the checkout with `include`.
 
@@ -237,7 +238,7 @@ The proxy listens on these local ports:
   slot 0 and the second for slot 1. The sessions' tunnels reach them here.
 - `127.0.0.1:3170` and `3171`: one verify listener per VM slot, for a verify run whose repo sets `verify_allow`.
 - `127.0.0.1:3130`: the `keys` listener. The host key forwarder sends its traffic out through it
-  (see [Customising the allowlist](reference.md#customising-the-allowlist)).
+  (see [Customising the allowlist](reference/allowlist.md)).
 - `127.0.0.1:3150`: emu's Go module proxy. A `dev` session's tunnel forwards the guest's `127.0.0.1:3131` to it, as
   its `GOPROXY`. A verify run's tunnel forwards that port and, with `verify_allow`, its slot's verify listener.
 
@@ -309,9 +310,9 @@ The session's only way out is an `ssh -R` tunnel to its VM slot's proxy listener
 it also has a tunnel to the Go module proxy.
 
 Each of the two VM slots has its own listeners, so the proxy tells the two VMs that may run at once apart. A session
-whose repo has its own `allow_llm` or `allow_dev` ([Hosts for one repo](reference.md#hosts-for-one-repo)) gets them on
-its slot's listeners only, before its tunnel opens. Another repo's VM in the other slot does not reach them, and a
-session that takes the slot after a killed one never gets the killed session's hosts.
+whose repo has its own `allow_llm` or `allow_dev` ([Hosts for one repo](reference/allowlist.md#hosts-for-one-repo))
+gets them on its slot's listeners only, before its tunnel opens. Another repo's VM in the other slot does not reach
+them, and a session that takes the slot after a killed one never gets the killed session's hosts.
 
 A verify run's only way out is a tunnel to emu's registry proxy (the Go module proxy's port). Nothing answers at the
 guest's proxy port. Its self-check, over the guest admin's login, requires the guest's pf filter, a failed direct

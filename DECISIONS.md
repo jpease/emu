@@ -430,7 +430,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     `_emu-build` account (#201). `agentCLIs` names them, and a test checks it against the lock.
 - **Reason:** #24 asks for images and CLIs pinned by digest and version. #204: top-level pins alone leave the
   transitive tree to resolve at build time, with install scripts running as root on an open network.
-  docs/reference.md ("Updating pins") states that nothing changes on a rebuild until a pin is edited.
+  docs/reference/pins.md ("Updating pins") states that nothing changes on a rebuild until a pin is edited.
 - **Consequence:** A rebuild or `up` picks up no image or CLI change until a pin is edited. `just pins` lists the pins
   that are behind, and `just audit` scans the lock. A CLI bump regenerates the lock, and its diff is reviewed.
 - **Rejected / deferred:** Installing the CLIs from upstream release binaries (not every CLI publishes one; deferred).
@@ -467,7 +467,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 ### Each tool receives only its own provider keys {#D-021}
 
-- **Decision:** A session receives only its own tool's variables from the env file (docs/reference.md, "Logging in"):
+- **Decision:** A session receives only its own tool's variables from the env file (docs/reference/logging-in.md,
+  "Logging in"):
   - claude: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`;
   - codex: `OPENAI_API_KEY`;
   - gemini: `GEMINI_API_KEY` and `NO_BROWSER`;
@@ -1639,7 +1640,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `codex`, `gemini` or `shell`, so model routing across providers (`[A]/[G]/[O]/[S]` workers) applies to dispatch on
   the host, not to an agent inside a session. Owner decision.
   - Owner-level config reaches a session through the global `home_seed` key (one-way, credential stores refused).
-  - docs/reference.md "MCP servers in a session" states that the image does not ship `semgrep` or
+  - docs/reference/mcp-servers.md "MCP servers in a session" states that the image does not ship `semgrep` or
     `mcp-language-server`, and that a repo must not depend on servers the session lacks.
   - Status: superseded for the session tools by "omp is a session tool" (#180). There the forwarder holds omp's
     credentials, and egress follows omp's providers. The `home_seed` decisions below stand.
@@ -1659,7 +1660,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** A list of strings with a `SRC:DEST` separator (paths containing that character could not be named);
     a per-repo key (the issue requires global).
 - **Decision (implementer):** A file on the deny list inside a listed directory fails the run, naming the path; it is
-  not skipped. The total is capped at 64 MiB. The deny list (full list in docs/reference.md) matches:
+  not skipped. The total is capped at 64 MiB. The deny list (full list in docs/reference/owner-config.md) matches:
   - names, in any path component and ignoring case: logins, token files, keys and key stores, `.env*`, session,
     transcript and history stores, databases;
   - well-known paths below the home (`~/.config/emu`, `~/.claude/projects`, `~/.config/gh`, ...);
@@ -6515,7 +6516,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### `emu doctor --task REPO` and a checklist say what a repo's tasks need before the first one (#73) {#D-270}
 
 - **Decision (implementer):** what a repo's tasks need from the owner is one checklist, "Running tasks for a repo" in
-  docs/reference.md, and one check, `emu doctor --task REPO`. The check adds a `tasks` group to `emu doctor`'s report:
+  docs/reference/host-agents.md, and one check, `emu doctor --task REPO`. The check adds a `tasks` group to
+  `emu doctor`'s report:
   - `task start` runs `emu.TaskOptions`, the policy checks of `emu task start`, on a probe prompt without starting
     anything. It is ok when a start would run the policy `tool`, or, with no usable `tool`, when a start naming a
     tool from `task_tools` would. Otherwise it is missing with the refusal's text and the `tool` line to add. It is
@@ -6919,9 +6921,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `workspace.RefuseQuarantined`'s, with `try: emu log REPO`, as for every other quarantine refusal; with `--yes`,
   `--sum` or `--reviewed` it refuses before anything is asked or sent. Listing and `--show` still work, and `--json`
   lists no `file` action while either mark is set.
-- **Reason:** quarantine of the main checkout covers all of the repo's tasks (D-240, docs/reference.md "Quarantine"),
-  so whether a task's drafts may be filed must not depend on the task workspace carrying a mark of its own. #84
-  (D-310) checked only the task workspace's mark.
+- **Reason:** quarantine of the main checkout covers all of the repo's tasks (D-240, docs/reference/session-record.md
+  "Quarantine"), so whether a task's drafts may be filed must not depend on the task workspace carrying a mark of its
+  own. #84 (D-310) checked only the task workspace's mark.
 - **Rejected:** checking only the main checkout's mark (a task workspace marked on its own would file again).
 
 ### Container build files are on the import's review list (#56) {#D-350}
@@ -7265,8 +7267,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `Registry.All` lists the Linux VM driver whether the switch is on or not, so `ls`, `import`, `rm`, `gc` and `reap`
     still reach its workspaces after the switch is turned off; `emu import` tries it after the container driver.
 - **Reason:** sessions must not move to Linux VMs before the owner has run the root checks of vm-pf with a Linux
-  guest (docs/reference.md, Linux VM route), and the cutover is its own step. Sharing the driver keeps one
-  implementation of the session's confinement, store and recovery for both guests.
+  guest (docs/reference/linux-vm-route.md, Linux VM route), and the cutover is its own step. Sharing the driver keeps
+  one implementation of the session's confinement, store and recovery for both guests.
 - **Consequence:** the proxy's port span and listener set change, so its first start after the upgrade recreates
   it (refused while sessions are live). The Linux VM route needs Docker for its proxy, as the macOS VM route does,
   until the proxy VM (#110).

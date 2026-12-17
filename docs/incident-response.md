@@ -23,4 +23,4 @@ prompt. Step 1 stops the session and freezes its workspace. Nothing is deleted, 
 
 The record (`$EMU_STATE/sessions.jsonl`, kept forever) is written by emu as the owner, so a process running as the owner
 can rewrite it. It holds no prompts, keys or draft text. See
-[Session record and quarantine](reference.md#session-record-and-quarantine).
+[Session record and quarantine](reference/session-record.md).

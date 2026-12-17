@@ -89,7 +89,7 @@ const RunUsage = `usage: emu run [options] [claude|codex|gemini|omp|shell] [repo
                    input: exposed repos want --net llm)
   --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)
   --issues         the open issues of issues_repo as $EMU_CONTEXT/issues.md (an index, then bodies up to 2 MiB) and
-                   $EMU_CONTEXT/issues.json (the same for scripts; see docs/reference.md)
+                   $EMU_CONTEXT/issues.json (the same for scripts; see docs/reference/github-outbox.md)
   --publish PORT   publish the session's PORT at http://127.0.0.N:PORT, the session's own loopback address, and nowhere
                    else (repeatable; container and macOS VM routes; the pages are the agent's: open them in a separate
                    browser profile)

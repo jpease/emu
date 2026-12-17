@@ -97,7 +97,7 @@ asking; `just install` fixes it. `emu build refresh` brings the container image 
 image built from other assets than the binary's.
 
 After some upgrades you also need to run `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again.
-[reference.md](reference.md#upgrading) lists which, and how to recover a VM session that was killed before it
+[reference/upgrading.md](reference/upgrading.md) lists which, and how to recover a VM session that was killed before it
 exported. `emu vm doctor` and `emu host check` tell you when they apply.
 
 ## Uninstalling

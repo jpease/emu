@@ -3,7 +3,7 @@
 # cargo-machete, lsof, semgrep). Per-repo tool sets go in an image extension built on this image (image/extensions/README.md).
 # Linux only. Apple-platform Swift is intentionally not handled here.
 # Base images are pinned by digest, the agent CLIs by a lockfile (image/clis), Hex, rebar3 and the shared tools by
-# version and sha256; bump with `just pins`, docs/reference.md "Updating pins".
+# version and sha256; bump with `just pins`, docs/reference/pins.md "Updating pins".
 ARG ELIXIR_IMAGE=elixir:1.20-otp-29@sha256:0395f3c3e99a7c16128010a72f0225af6a04a64d0c504b2209c115c65f7cbb3a
 ARG NODE_IMAGE=node:26-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff
 ARG GO_IMAGE=golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
@@ -165,7 +165,7 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
 # HOME, so its bin dirs come last on PATH: nothing installed there shadows an image tool by name. The Rust tools are
 # the exception: /opt/cargo/bin's rustup proxies run the toolchain under RUSTUP_HOME, in HOME, so emu-entrypoint.sh
 # restores the image toolchain's bin links at every start; a rust-toolchain.toml can still select another toolchain.
-# Dependency caches live in HOME and build output in /work (policy: README "Build output and caches"); uv's cache and
+# Dependency caches live in HOME and build output in /work (policy: docs/reference/build-output.md); uv's cache and
 # its .venv sit on different volumes, where hardlinks fail, so it copies instead.
 ENV HOME=/home/agent \
     CARGO_HOME=/home/agent/.cargo \

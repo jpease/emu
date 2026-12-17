@@ -33,8 +33,8 @@ func TestRunHelpAndUnknownCommand(t *testing.T) {
 	}
 }
 
-// The exit codes of the commands that take --json (docs/reference.md, Exit codes): 1 for a refusal or a failure and 2
-// for a usage error, with nothing on stdout in either case: no --json command prints an error as JSON (D-109).
+// The exit codes of the commands that take --json (docs/reference/running.md, Exit codes): 1 for a refusal or a failure
+// and 2 for a usage error, with nothing on stdout in either case: no --json command prints an error as JSON (D-109).
 func TestRunJSONCommandsExitCodes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	missing := filepath.Join(t.TempDir(), "no", "such", "repo")

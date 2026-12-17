@@ -3,7 +3,7 @@
 A session with no key or login stops at the tool's login prompt, and the sandbox has no browser to finish one. Put a
 key or token in the env file emu reads at every session start: `~/.config/emu/env`, mode 600, one `NAME=VALUE` per line.
 The example below is for Claude Code. Codex, Gemini and omp take their own keys
-([reference.md](../reference.md#logging-in)).
+([reference/logging-in.md](../reference/logging-in.md)).
 
 ```sh
 mkdir -p ~/.config/emu && touch ~/.config/emu/env && chmod 600 ~/.config/emu/env

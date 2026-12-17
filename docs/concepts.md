@@ -54,14 +54,14 @@ VM routes). The copy goes one way. It is copied fresh over the previous copies a
 edit lasts until the session ends and reaches neither the next session nor the host.
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
-`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](reference.md#owner-config-in-home)).
+`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](reference/owner-config.md)).
 
 ### No credentials
 
 The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote.
 
 Provider API keys come only from `~/.config/emu/env` (mode 600). `emu secrets encrypt` encrypts that file at rest with
-dotenvx, with the key in the login Keychain (see reference.md). Each tool gets only its own key.
+dotenvx, with the key in the login Keychain (see reference/logging-in.md). Each tool gets only its own key.
 
 On the docker route, a held key stays outside the session, for Claude, Gemini, Codex and omp:
 
@@ -107,7 +107,7 @@ reap` removes any that a killed `emu run` left. Sessions therefore cannot reach 
 
 On macOS each session runs in a VM of its own (the Linux route in a Linux VM). The guest's own filter and the
 host's pf allow it nothing but its ssh tunnel to the session's slot of listeners in the proxy VM, so sessions cannot
-reach each other there either ([Linux VM route](reference.md#linux-vm-route)).
+reach each other there either ([Linux VM route](reference/linux-vm-route.md#linux-vm-route)).
 
 **Proxy.** The only route out is the Squid proxy: CONNECT to port 443, to allowlisted hostnames only. It is the
 `emu-proxy` container on a Linux host and runs in the proxy VM on macOS. Squid serves each listener
@@ -127,10 +127,10 @@ only to its own profile's sessions, so an `llm` session cannot use the `dev` lis
 its forwarder does, from a second network (`<session>-keysnet`) the session is not on, through Squid's `keys` listener.
 
 **Your additions.** Every session also gets the `allow_llm` hosts of your `~/.config/emu/policy.toml`. `dev` adds
-`proxy/allow-dev.txt` and `allow_dev` (see [Customising the allowlist](reference.md#customising-the-allowlist)). The
+`proxy/allow-dev.txt` and `allow_dev` (see [Customising the allowlist](reference/allowlist.md)). The
 same two keys in a repo's `[repo]` table reach that repo's sessions only: Squid allows them from each such container
 session's own subnet, or on the listeners of each such macOS VM session's slot
-([Hosts for one repo](reference.md#hosts-for-one-repo)).
+([Hosts for one repo](reference/allowlist.md#hosts-for-one-repo)).
 
 **Go modules** come from emu's Go module proxy. A `dev` session's network also gets the shared `emu-goproxy` container
 (on the VM routes, a tunnel port) as its `GOPROXY`. It answers only GET and HEAD for the module proxy protocol. It
@@ -189,7 +189,7 @@ pool (or the proxy VM's own network on the VM routes). No session can use that l
 host to any session's allowlist.
 
 Read tools are forwarded. Write tools are queued for `emu mcp file` on the host. See
-[MCP servers in a session](reference.md#mcp-servers-in-a-session).
+[MCP servers in a session](reference/mcp-servers.md).
 
 ### Container
 
@@ -391,7 +391,7 @@ What persists includes:
 - dependency caches, and toolchains installed under `~/.rustup`.
 
 On the macOS VM route, the policy key `home_exclude` leaves chosen directories out of `home.tar`. The Photos library
-macOS generates in `~/Pictures` is always left out. See the [policy file](reference.md#policy-file).
+macOS generates in `~/Pictures` is always left out. See the [policy file](reference/policy-file.md).
 
 This has two consequences:
 
@@ -433,8 +433,8 @@ A session has no remote and no credentials. Work leaves it through `emu import` 
 4. Push from the host, with the host's credentials. Session commits are unsigned; sign on the host if the repo requires
    it. emu pushes only through `emu land --push`, which pushes one commit you confirmed in the same window to a branch
    emu names (`emu/<task>/<sha12>`) on the remote your policy names, with hooks off, and prints the URL that opens the
-   pull request ([Pushing a commit for a pull request](reference.md#pushing-a-commit-for-a-pull-request)). The pushed
-   branch runs CI with what your workflows give it, before any merge.
+   pull request ([Pushing a commit for a pull request](reference/landing.md#pushing-a-commit-for-a-pull-request)). The
+   pushed branch runs CI with what your workflows give it, before any merge.
 
 ### Reviewing
 
@@ -470,7 +470,7 @@ It refuses:
 - a quarantined repo.
 
 A killed landing is undone by `emu land --abort` or finished by a rerun
-([Landing a commit](reference.md#landing-a-commit)).
+([Landing a commit](reference/landing.md#landing-a-commit)).
 
 Design: D-149, D-150 ([DECISIONS.md](../DECISIONS.md)).
 
@@ -516,7 +516,7 @@ the scripts the command calls, which the import lists under "review before build
 **In the session, as advice:** the repo's `commit_hook` and `commit_msg_hook` policy keys. git's `pre-commit` and
 `commit-msg` hooks run them on every commit the agent makes, from a hooks directory the session cannot write.
 `git commit --no-verify` skips them and nothing records a pass. So they are feedback to the agent, not a check (see
-[Commit hooks in the session](reference.md#commit-hooks-in-the-session)).
+[Commit hooks in the session](reference/review.md#commit-hooks-in-the-session)).
 
 **Not run anywhere by emu:**
 
@@ -545,7 +545,7 @@ PRs and files follow-ups on the session's behalf (container and macOS VM routes)
   project scripts.
 - The session writes drafts to `~/emu-outbox/`: new issues, comments, label additions and removals, closing.
 - `emu outbox --file` sends them with the host's `gh` after the owner confirms each (see
-  [GitHub issues and the outbox](reference.md#github-issues-and-the-outbox)).
+  [GitHub issues and the outbox](reference/github-outbox.md)).
 
 ## Host agents
 
@@ -577,10 +577,10 @@ shows every commit with its own flag lists. The owner pushes with their own `git
 the repo's policy sets `push_remote` and `push_repo`, `task_land_request` also returns `emu land --push`, which pushes the
 confirmed commit to a branch emu names for a pull request instead; the host agent still cannot push.
 
-The verbs, the trust rules and the shapes are in [Delegated tasks](reference.md#delegated-tasks),
-[The task control surface](reference.md#the-task-control-surface-emu-host-serve) and
-[Landing a commit](reference.md#landing-a-commit). Every start, send, cancel, land request and land is a line of the
-session record, which `emu log` prints.
+The verbs, the trust rules and the shapes are in [Delegated tasks](guides/delegated-tasks.md),
+[The task control surface](reference/host-agents.md#the-task-control-surface-emu-host-serve) and
+[Landing a commit](reference/landing.md#landing-a-commit). Every start, send, cancel, land request and land is a line of
+the session record, which `emu log` prints.
 
 Design: D-057, D-123 ([DECISIONS.md](../DECISIONS.md)).
 
@@ -596,7 +596,7 @@ the same for issue text going in. `emu ls --json` holds only the branch names of
 - A branch whose name that would change lists no `allowed_actions` with `--branch`.
 - When stdout is not a terminal, the text reports put the commit list, the diff, a verify output tail and a draft body
   between `BEGIN SESSION-AUTHORED` and `END SESSION-AUTHORED` lines, with a marker that is random per run
-  ([Unattended use](reference.md#unattended-use)).
+  ([Unattended use](guides/unattended-use.md)).
 
 **It names the review, not the override.** These refuse with a `try:` line that shows what is being refused:
 
@@ -621,12 +621,12 @@ command, derived from each item's state. A host agent need not encode the state 
 - It never holds an override (`--accept-risky`, `--yes`, `--force`, `denied --allow`).
 - A command carries no text a session wrote, except a branch name emu validated as a ref, quoted.
 
-Shapes are in [reference.md](reference.md).
+Shapes are in [JSON output](reference/running.md#json-output).
 
 ### What the control surface and the profile restrict
 
 `emu host setup`, `run` and `check` set up a lock-down profile for the host tool
-([The host tool's lock-down profile](reference.md#the-host-tools-lock-down-profile)):
+([The host tool's lock-down profile](reference/host-agents.md#the-host-tools-lock-down-profile)):
 
 - claude, codex or omp get no shell, edit, write or web tool.
 - emu's seven task tools, bound to one repo, are the tool's only MCP server.
@@ -728,7 +728,7 @@ does not hold:
   to the agent before every export, recovery included, so they reach `emu import` like any other work.
 
 The mechanics, the image source per profile and the `NO_PROXY` rule are in
-[Docker in a session](reference.md#docker-in-a-session).
+[Docker in a session](reference/linux-vm-route.md#docker-in-a-session).
 
 Licensed read-only datasets (for example a multi-GB audio corpus) stay host-only, and corpus QA runs on the host and in
 CI. There are two reasons: the licence, and the fact that a `dev` session can send any file it reads to an allowlisted
@@ -742,14 +742,14 @@ Design: D-470, D-471, D-472, D-474, D-475, D-476 ([DECISIONS.md](../DECISIONS.md
 
 - policy keys `include`, `context`, `siblings`, `base`, `build_output`;
 - a per-repo image extension. It is implemented on the container route as the `image` policy key and
-  `emu build NAME`; see [Adding a toolchain](reference.md#customising-the-allowlist).
+  `emu build NAME`; see [Adding a toolchain](reference/images.md#adding-a-toolchain).
 - risky-path acceptance;
 - host-brokered GitHub context, implemented on the container and macOS VM routes;
 - checks on imported commits. The gitleaks scan at import is implemented, and so is the `verify` policy key on
   both routes; see [From session to push](#from-session-to-push).
 - `omp` stays on the host and sessions run claude, codex and gemini. Owner config reaches a session through
-  `home_seed`; see [Owner config in HOME](reference.md#owner-config-in-home) and
-  [MCP servers in a session](reference.md#mcp-servers-in-a-session).
+  `home_seed`; see [Owner config in HOME](reference/owner-config.md) and
+  [MCP servers in a session](reference/mcp-servers.md).
 - capturing linked worktrees on export;
 - Docker as the container backend. On macOS it is superseded: the Linux route runs in Linux VMs, and
   Docker serves the container route on a Linux host.
@@ -773,7 +773,7 @@ A session clones commits only.
   session's git-lfs reads them there. It never fetches or pushes. An object your repo lacks stays a pointer, and emu
   prints a note with the count. Commits carry pointers. `emu import` copies the objects the imported commits add back
   into your `.git/lfs/objects`, keeping only those whose sha256 and size match their pointers. See
-  [Git LFS in a session](reference.md#git-lfs-in-a-session).
+  [Git LFS in a session](reference/workspaces.md#git-lfs-in-a-session).
 
 ### What the allowlist does not stop
 
@@ -800,7 +800,7 @@ With a key the key forwarder holds, the session cannot reach its provider's API 
 attacker's API key there or send its data around the forwarder's filter. A session whose login lives in HOME (no held
 key) still reaches that host directly.
 
-`llm` removes the registries and GitHub (see [Customising the allowlist](reference.md#customising-the-allowlist)). Use
+`llm` removes the registries and GitHub (see [Customising the allowlist](reference/allowlist.md)). Use
 `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages); `dev` stays the default.
 
 emu applies this advice to staged GitHub text. A public `issues_repo` staged outside `llm` gets a warning. It is refused
@@ -933,7 +933,7 @@ No session publishes a port unless asked. `emu run --publish PORT`, or the repo'
 the container and macOS VM routes at the session's own loopback address `127.0.0.N`, never `localhost` or `0.0.0.0`.
 
 Publishing opens no egress, but the page is the agent's. Open it in a separate browser profile (see
-[Previewing a session's port](reference.md#previewing-a-sessions-port)). Previewing after `emu import` instead runs
-agent-written code on the host.
+[Previewing a session's port](reference/environment.md#previewing-a-sessions-port)). Previewing after `emu import`
+instead runs agent-written code on the host.
 
 On the macOS VM route, ports 3128 and 3129 are refused, because emu's own tunnels use them.

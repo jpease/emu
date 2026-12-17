@@ -43,7 +43,7 @@ Evidence used:
   D-022, D-027, D-029, D-044, D-045, D-046, D-053, D-055, D-056, D-076, D-100, D-111, D-116, D-117, D-123, D-127,
   D-130, D-136, D-137, D-139, D-145, D-147, D-148, D-155, D-159, D-161, D-163, D-180, D-181, D-182, D-183, D-187;
 - docs/concepts.md (the threat model: "Container", "Egress", "Checks on imported commits", "What a session cannot do",
-  "Shared kernel"), docs/reference.md ("Checking the host"), docs/design/host-tasks.md (the task model);
+  "Shared kernel"), docs/reference/doctor.md ("Checking the host"), docs/design/host-tasks.md (the task model);
 - the spike of 2026-12-13 on Docker Desktop 29.10.1 (section 11). Its raw output stays with the spike report on the
   host and is not in the repository. Results it measured are cited as "spike, section 11.N".
 
@@ -145,8 +145,8 @@ reaped and carry no label". Nothing removes a leftover volume today; the only pe
 
 **The reaper is a macOS LaunchAgent.** `com.emu.reap` runs `emu reap` every 10 seconds (D-013). On Linux emu installs
 no scheduler; `emu doctor` looks for a crontab entry or systemd user timer that runs `emu reap` and suggests one
-(docs/reference.md, "Checking the host"). The watcher runs on both (D-161). So on a Linux host the backstop behind the
-watcher exists only if the owner set it up.
+(docs/reference/doctor.md, "Checking the host"). The watcher runs on both (D-161). So on a Linux host the backstop
+behind the watcher exists only if the owner set it up.
 
 There is no long-lived supervisor, by decision (D-013, D-014); D-013 says to revisit that "if the engine-VM or
 in-session Docker epics (#127, #128) are un-deferred".
@@ -165,9 +165,9 @@ the same command inside the session as advice (D-145).
 The container route has one backend, Docker (D-005). On macOS that is Docker Desktop: every session shares its single
 Linux VM kernel with Squid, the key forwarders and every other container on the machine, and Docker Desktop shares
 `/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders` with that VM by default (D-012; docs/concepts.md "Shared
-kernel"). On a Linux host the container route runs on Docker Engine (docs/reference.md, "Checking the host"; D-161),
-whose kernel is the host's own [INFERENCE: how Docker Engine runs, not checked here]. A kernel escape lands in the
-Docker Desktop VM on macOS and on the host itself on Linux.
+kernel"). On a Linux host the container route runs on Docker Engine (docs/reference/doctor.md, "Checking the host";
+D-161), whose kernel is the host's own [INFERENCE: how Docker Engine runs, not checked here]. A kernel escape lands in
+the Docker Desktop VM on macOS and on the host itself on Linux.
 
 The spike's engine (section 11.1): Docker Desktop 29.10.1, kernel 7.0.14-linuxkit, cgroup v2, the builtin seccomp
 profile, no AppArmor, no SELinux, no userns-remap, and the containerd snapshotter.
@@ -783,7 +783,7 @@ same under (A) and (B); each option adds its own track before the keys are allow
   sidecar or volume after the watcher, then after `emu reap`; an `llm` session's daemon pulls nothing and still passes
   the nested self-check; a verify run passes the same test and flags a branch that breaks it.
 - **C9. Documentation (S).** docs/concepts.md: "What a session cannot do", "Container", "Egress", "Disk", "Shared
-  kernel" and "Docker Desktop limits"; docs/reference.md: the keys and a "Docker in a session" section; the session
+  kernel" and "Docker Desktop limits"; docs/reference/: the keys and a "Docker in a session" section; the session
   guide (`internal/guide/guide.go`): that `docker` works when the owner enabled it, on which profile images come,
   that nested limits are not enforced, and the `NO_PROXY` rule for compose service names.
 - **C10. Live check and decisions (S).** The owner runs one task on a repo whose tests use testcontainers, with

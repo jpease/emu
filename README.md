@@ -146,7 +146,7 @@ A route is how a session runs: a Linux VM per session (macOS), a Docker containe
 
 - [docs/install.md](docs/install.md): requirements, upgrading, uninstalling, troubleshooting.
 - [docs/concepts.md](docs/concepts.md): the threat model, what each control does, and the limits.
-- [docs/reference.md](docs/reference.md): every command and flag, and the operations behind them.
+- [docs/reference/](docs/reference/README.md): every command and flag, and the operations behind them.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License

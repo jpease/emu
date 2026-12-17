@@ -24,5 +24,5 @@ is not.
 Without an agent, the same verbs work from your terminal: `emu task start fix-login --prompt "Fix the login redirect"
 ~/src/app`, then `emu task send fix-login --text "Use postgres" ~/src/app` to answer a question it left. A task starts
 from committed work, runs on `--net llm` unless the repo's `task_net` is `dev`, and is imported by the same checks as
-`emu import`. [Running tasks for a repo](../reference.md#running-tasks-for-a-repo) lists the policy a repo needs
-before its first task.
+`emu import`. [Running tasks for a repo](../reference/host-agents.md#running-tasks-for-a-repo) lists the policy a repo
+needs before its first task.

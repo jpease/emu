@@ -15,7 +15,7 @@ const Prompt = "You are running inside emu, a sandbox on the owner's machine: th
 	"owner a question, and what to tell the owner. Before you finish you must write ~/emu-handoff.md as it describes."
 
 // Text is the guide. It names only commands and paths that exist on both routes; the entrypoint's pointer and
-// docs/reference.md name it.
+// docs/reference/github-outbox.md name it.
 const Text = `# Working inside emu
 
 You run in emu, a sandbox on the owner's machine. The owner, not you, decides what leaves it. This page says what

@@ -1,7 +1,7 @@
 # Session-start baseline (2026-12-04, #300)
 
 This file records where `emu run` spends its start-up time on each route. The method is `just trace-start <route> 20`
-(see [Tracing a run](../reference.md#tracing-a-run-emu_trace)): one warm-up (cold) run, then 20 warm runs of
+(see [Tracing a run](../reference/tracing.md)): one warm-up (cold) run, then 20 warm runs of
 `emu --no-input run shell <fixture> -- true`, all on one commit (`b9b3617`). All times are milliseconds, and p50 (the
 median) over the 20 warm runs unless stated. The raw traces are kept outside the repo.
 

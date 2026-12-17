@@ -8,7 +8,7 @@ import (
 	"io"
 )
 
-// span is one line of a trace (format v1, docs/reference.md "Tracing a run").
+// span is one line of a trace (format v1, docs/reference/tracing.md "Tracing a run").
 type span struct {
 	ID      int64            `json:"id"`
 	Parent  int64            `json:"parent"`

@@ -2,7 +2,7 @@
   "name": "emu-agent-clis",
   "version": "0.0.0",
   "private": true,
-  "description": "The agent CLIs the image and the VM golden install, at exact versions, and the Bun runtime omp runs on (one platform package per image or golden architecture; npm installs the one that matches). Bump: edit here, then `npm install --package-lock-only --ignore-scripts --before=<cutoff>` in this directory (docs/reference.md, Updating pins).",
+  "description": "The agent CLIs the image and the VM golden install, at exact versions, and the Bun runtime omp runs on (one platform package per image or golden architecture; npm installs the one that matches). Bump: edit here, then `npm install --package-lock-only --ignore-scripts --before=<cutoff>` in this directory (docs/reference/pins.md, Updating pins).",
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.334",
     "@openai/codex": "0.173.0",

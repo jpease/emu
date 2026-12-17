@@ -106,7 +106,7 @@ omp ships two host-side credential services that bear directly on #181:
   (`openai-codex.kdl`); pasting the redirect URL is the in-session path. Alternatively, `openai-codex-device` runs the
   device-code flow against `auth.openai.com/api/accounts/deviceauth/*` (`registry/oauth/openai-codex.ts:13-22`,
   `:207-213`, `openai-codex-device.kdl`), stored as `openai-codex`. Device sign-in must be enabled in ChatGPT, as
-  docs/reference.md says for codex.
+  docs/reference/logging-in.md says for codex.
 - **antigravity-cli.** This is the 19.3.0 provider for Google's Antigravity models. `google-antigravity` was removed in
   19.3.0 (`pi-ai` `CHANGELOG.md:63`).
   - It runs Google's own `agy` CLI as a subprocess. The login parses an `accounts.google.com` URL from agy's output and

@@ -56,7 +56,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 		return "", nil, err
 	}
 	if wide := ghctx.WideScopes(ctx, gh); len(wide) > 0 {
-		fmt.Fprintf(os.Stderr, "warning: the host's gh token carries the %s scope, wider than staging and filing issues need; use a fine-grained token limited to Issues (docs/reference.md)\n", strings.Join(wide, " and "))
+		fmt.Fprintf(os.Stderr, "warning: the host's gh token carries the %s scope, wider than staging and filing issues need; use a fine-grained token limited to Issues (docs/reference/github-outbox.md)\n", strings.Join(wide, " and "))
 	}
 	sys.Info("fetching GitHub context from %s with the host's gh", o.IssuesRepo)
 	files, err := ghctx.Fetch(ctx, gh, o.IssuesRepo, q,
