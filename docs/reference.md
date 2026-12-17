@@ -4423,7 +4423,9 @@ one ([Policy file](#policy-file)).
   regardless.
 - The VM gets `mem` plus `docker_mem` (default: as much again, so a 12 GiB VM at the defaults), under
   `linux_vm_mem`; the banner names the engine's share. Nested containers' own `--memory` and `--cpus` are not
-  enforced (the rootless engine runs without cgroups); the VM's size bounds them.
+  enforced (the rootless engine runs without cgroups); the VM's size bounds them. A compose stack of Postgres, Redis
+  and a built image ran in 1 GiB plus 1 GiB, 12 % slower than in 2 GiB plus 2 GiB
+  ([linux-vm-load.md](linux-vm-load.md#docker-sessions)).
 - At the session's end emu stops the engine with everything it runs and gives the agent back what nested containers
   wrote into its home under other ids, then exports as usual; a recovery export of a killed session's clone does the
   same first.
@@ -4442,6 +4444,11 @@ holders, or with `--wait` queued. A VM whose size and the proxy VM's 2 GB togeth
 once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
 VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
+
+Measured on one host ([linux-vm-load.md](linux-vm-load.md)): a working VM had written to its whole `mem` within
+minutes, `ps` showed it at up to 1.9 times that, and three 4 GiB sessions at once slowed each other by about 8 %. A
+Go module of emu's size built and ran its tests, race tests included, in 2 GiB; at 1 GiB the guest killed race-test
+binaries.
 
 ### The proxy VM
 
@@ -4481,7 +4488,8 @@ for it (`emu vm golden linux`).
   proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`, MACs `02:65:6d:75:03:01` to `:04`), 2 vCPUs and 2 GB, not counted
   for `machine_cap`. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
   and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
-  VM session does not count it.
+  VM session does not count it. Measured, it held 1.2 to 1.5 GiB of the host's memory and, with no session, a median
+  of 0.3 % of one core ([linux-vm-load.md](linux-vm-load.md#the-proxy-vm)).
 - **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
   stop` shuts it down (a running session boots it again). `emu up` starts it; `emu down` and `emu reload` stop it,
   each warning first with the count of emu's live VMs; `emu reap` clears what a killed supervisor left. `emu doctor`
