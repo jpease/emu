@@ -1843,6 +1843,11 @@ Forks share root commits, so a fork at the same path passes the identity check a
 
 A workspace with no recorded identity adopts the current repo's on first use, with one note.
 
+A shallow clone has no identity to record: git reports the commits its history is cut at as root commits, and a
+session seeded from it fails at the seed. `emu run`, `emu import`, `emu sync`, `emu task start` and `emu quarantine`
+refuse one before anything starts, naming `git -C <repo> fetch --unshallow`; so does `emu rm <path>` when the path
+has a workspace (`emu rm <slug>` still works).
+
 ### Moved repos and leftover volumes
 
 A moved repo gets a new slug, so a new workspace. The old one shows as `unknown (repo moved or deleted)`. To keep its

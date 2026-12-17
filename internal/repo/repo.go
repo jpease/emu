@@ -507,8 +507,13 @@ func ParseSlug(s string) (Slug, error) {
 
 // RootCommits is the identity of the repository at root, as opposed to the path it sits at: the ids of its root
 // commits (git rev-list --max-parents=0 HEAD), sorted and comma-joined. A repo with no commit has none, and an
-// empty identity is refused.
+// empty identity is refused. So is a shallow clone: git lists the commits its history is cut at as roots, so its
+// identity would change when it is deepened, and a session's fetch of its bundle fails for want of their parents.
 func RootCommits(ctx context.Context, root string) (string, error) {
+	if out, err := Git(ctx, root, "rev-parse", "--is-shallow-repository"); err == nil && strings.TrimSpace(out) == "true" {
+		return "", sys.Refuse(fmt.Sprintf("%s is a shallow clone: without its full history emu cannot tell which repository it is, or seed a workspace from it", root),
+			"git -C "+sys.ShellQuote(root)+" fetch --unshallow")
+	}
 	out, err := Git(ctx, root, "rev-list", "--max-parents=0", "HEAD")
 	if err != nil {
 		return "", sys.Errorf("cannot read the root commits of %s (a repo with no commit cannot be seeded)", root)

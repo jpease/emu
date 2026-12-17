@@ -2602,6 +2602,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     outbox's filed record or the tool-config manifest (`ResetHome`).
   - `Admit` lets `--fresh` through without writing the record. A declined or failed `--fresh` therefore changes
     nothing, and the next one still sees the other repository.
+  - **Shallow clones (#168):** `repo.RootCommits` refuses a shallow clone, naming `git -C <repo> fetch --unshallow`.
+    git lists the commits its history is cut at as root commits, so the identity recorded for one was not the
+    repository's: the deepened clone was then refused as a different repository, and a session seeded from the
+    shallow one failed in the guest, after its VM had booted (seen on the Linux VM route; the others not run). Every
+    command that reads the identity refuses, `emu run` at `Admit`: before the record is written, with or without
+    `--fresh`, and before any VM boots.
 - **Reason:** The slug is a basename plus 24 bits of a path hash. A new clone at an old path, or a deliberate
   collision, therefore started on another repository's clone, HOME and `refs/agent/<slug>` namespace. A HOME kept
   across `--fresh` carried the old repository's logins, caches and tool config into the new one.
