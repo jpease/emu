@@ -71,6 +71,7 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Know what survives between sessions | [concepts.md](concepts.md) | [What persists in HOME](concepts.md#what-persists-in-home) |
 | Know how work gets from a session into your repo and onto the remote | [concepts.md](concepts.md) | [From session to push](concepts.md#from-session-to-push) |
 | Know the limits of the protection | [concepts.md](concepts.md) | [Limits and notes](concepts.md#limits-and-notes) |
+| See how emu compares with Docker Sandboxes, sandbox-runtime, yolobox and other agent sandboxes | [compare.md](compare.md) | [Where another tool is the better fit](compare.md#where-another-tool-is-the-better-fit) |
 | Find out why emu works the way it does | [DECISIONS.md](../DECISIONS.md) | [Topics index](../DECISIONS.md#topics-index) |
 | Report a vulnerability in emu | [SECURITY.md](../SECURITY.md) | [Reporting a vulnerability](../SECURITY.md#reporting-a-vulnerability) |
 

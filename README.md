@@ -148,6 +148,7 @@ A route is how a session runs: a Linux VM per session (macOS), a Docker containe
 - [docs/concepts.md](docs/concepts.md): the threat model, what each control does, and the limits.
 - [docs/reference/](docs/reference/README.md): every command and flag, and the operations behind them.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
+- [docs/compare.md](docs/compare.md): how emu compares with other agent sandboxes.
 
 ## License
 
