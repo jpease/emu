@@ -105,7 +105,7 @@ install: build
 # Boots out the com.emu.reap LaunchAgent and deletes it and the binaries in ~/.local/bin (with emu-keyproxy and
 # emu-mcpgw, which an emu before D-511 installed), after listing them and asking (dry-run: only list; yes: no
 # question). It leaves emu's Docker objects, state, cache, config, Keychain item and the VM route's pf helper (`sudo emu
-# vm uninstall`); README, "Uninstalling", has the order and the commands.
+# vm uninstall`); docs/install.md, "Uninstalling", has the order and the commands.
 # Undo `install`: remove the reaper LaunchAgent and the binaries (`just uninstall dry-run` only lists them).
 uninstall mode="":
     #!/usr/bin/env bash
@@ -134,7 +134,7 @@ uninstall mode="":
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
     rm -f "$plist"
     for f in ${found[@]+"${found[@]}"}; do rm -f "$f"; done
-    echo "Removed. emu's Docker objects, state, cache, config and Keychain item remain: README, Uninstalling."
+    echo "Removed. emu's Docker objects, state, cache, config and Keychain item remain: docs/install.md, Uninstalling."
 
 test:
     go test ./...

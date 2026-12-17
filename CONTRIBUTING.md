@@ -5,7 +5,7 @@ tests.
 
 ## Build and check
 
-Install the tools listed under [Requirements](README.md#requirements) in the README. Then:
+Install the tools listed under [Requirements](docs/install.md#requirements). Then:
 
 ```sh
 just build         # bin/emu and its helpers (listed below); macOS only
