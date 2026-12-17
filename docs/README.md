@@ -27,6 +27,9 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Contain a session I suspect was compromised | [incident-response.md](incident-response.md) | |
 | Schedule unattended runs | [reference.md](reference.md) | [Scheduled runs](reference.md#scheduled-runs) |
 | Hand work from a host agent to emu tasks | [reference.md](reference.md) | [Delegated tasks](reference.md#delegated-tasks) |
+| Put a key or token where every session finds it | [guides/credentials.md](guides/credentials.md) | |
+| Resume a repo's workspace, bring in host commits or start over | [guides/iterating-on-a-repo.md](guides/iterating-on-a-repo.md) | |
+| Let a host agent run emu tasks without a shell | [guides/delegating-from-a-host-agent.md](guides/delegating-from-a-host-agent.md) | |
 
 ## Reference
 

@@ -6,6 +6,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Changed
+
+- The `emu run` note about a missing key or login and the `emu doctor` env file line now point to
+  [docs/guides/credentials.md](docs/guides/credentials.md).
+
 ## [0.5.0] - 2026-12-16
 
 ### Changed

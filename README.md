@@ -21,7 +21,7 @@ Run on your own account instead, an agent can go wrong in three ways. emu answer
 
 **Who it's for.** You use one of those agents on your own git repo from a Mac with Apple silicon, the tested platform,
 and want to review the agent's work before it reaches your repo. emu works from committed work and needs a model key or
-login ([Credentials](#credentials)). Rust, Go, TypeScript, Elixir and Python repos build in the container.
+login ([Credentials](docs/guides/credentials.md)). Rust, Go, TypeScript, Elixir and Python repos build in the container.
 Apple-platform Swift repos can't build in a Linux container, so they run in a per-session macOS VM instead
 ([docs/apple.md](docs/apple.md)). `emu run` never falls back to your own account.
 
@@ -102,31 +102,9 @@ emu build refresh                         # Linux host: get the container image 
 `just install` builds the binaries, then runs `emu install`, which copies them into `~/.local/bin` and loads the
 reaper. On a new machine run `emu doctor` first. For each route it lists what is missing (on macOS emu-vm,
 vm-pf and the Linux VM image; on Linux Docker with buildx and compose and the image; Xcode, srt) and the command that
-fixes it. The images come from `ghcr.io/jpease` or are built locally; run `emu build refresh` again after any update
-that changes `image/`, because sessions refuse an older image ([docs/install.md](docs/install.md#images)).
+fixes it. Where the images come from, and when to refresh them, is in [docs/install.md](docs/install.md#images).
 
-### Credentials
-
-A session with no key or login stops at the tool's login prompt, and the sandbox has no browser to finish one. Put a
-key or token in the env file emu reads at every session start: `~/.config/emu/env`, mode 600, one `NAME=VALUE` per line.
-The example below is for Claude Code. Codex, Gemini and omp take their own keys
-([docs/reference.md](docs/reference.md#logging-in)).
-
-```sh
-mkdir -p ~/.config/emu && touch ~/.config/emu/env && chmod 600 ~/.config/emu/env
-claude setup-token                        # on the Mac, once: prints a one-year subscription token
-```
-
-Add the token to the file as `CLAUDE_CODE_OAUTH_TOKEN=<token>`. An API key works the same way
-(`ANTHROPIC_API_KEY=<key>`); use a key with a spend limit. Every Claude session of every repo then starts signed in.
-
-To encrypt the file, run `emu secrets encrypt` once (it needs the `dotenvx` binary). After that, add a key with
-`pbpaste | emu secrets set ANTHROPIC_API_KEY`. `emu secrets set` refuses a plaintext file, so it can't create the first
-one.
-
-`emu doctor` reports a missing env file but doesn't fail on it. `emu run` prints a `note:` line when the tool has no key
-in the file and no shared login (`emu login add`). A login made inside a repo's own HOME doesn't count, so the note can
-appear for a repo you already signed in to.
+Your first session needs a model key or login; [Credentials](docs/guides/credentials.md) sets one up.
 
 ### Everyday use
 
@@ -149,56 +127,8 @@ If a repo's base commit already fails tests, set `verify_report = "junit:build/j
 then compares failures against the base and flags only a branch with a new failure or a failing test that disappeared.
 Without a usable report on both runs, a failing branch stays flagged.
 
-### Iterating on a repo
-
-A repo's workspace is a clone that persists. A second `emu run` on the same repo resumes it: the agent keeps the clone,
-its commits and its HOME, and nothing is seeded again. Three things to know:
-
-- Commits you made on the host since the seed are not in the workspace. `emu sync [repo]` fetches the host's
-  checked-out branch into `refs/host/` in the workspace without changing the workspace's branch. It is refused while a
-  session is live.
-- Uncommitted host changes are never cloned, on the first run or after `--fresh`. Commit them first.
-- `emu run --fresh` throws the workspace away and clones it again, after asking. It is refused while a session is live
-  or while the workspace holds commits that `emu import` hasn't brought back. `--force` discards those too.
-
-When the host's HEAD has moved since the workspace was seeded or last synced, `emu run` prints a `note:` line naming both
-commits and the two commands above. The check reads only the host repo. It stays silent when emu has no record of the
-workspace, after `--branch`, and when HEAD went back to a commit the workspace already has. It doesn't cover
-uncommitted changes.
-
-`--branch NAME` applies only to the first run or to `--fresh`. On an existing workspace emu ignores it and says so.
-
-A typical loop: `emu run`, `emu import`, `emu review`, `emu land --branch NAME`, then `emu sync` (or `emu run --fresh`)
-before the next run.
-
-### Delegating from a host agent
-
-You can let Claude Code, Codex or omp on your Mac hand work to emu sessions without giving it a shell. The tool runs
-under `srt`'s sandbox, and emu's task tools are the only way it changes anything. You keep the confirmation and the push
-([docs/concepts.md](docs/concepts.md#host-agents) says what this does and doesn't stop).
-
-```sh
-npm install -g @anthropic-ai/sandbox-runtime    # once: srt
-emu doctor --task ~/src/app                     # can the repo's tasks start, and what can they reach (policy: tool, task_net, verify)
-emu host setup claude ~/src/app                 # write the lock-down profile and the agent's guide (claude | codex | omp)
-emu host check ~/src/app                        # does the profile match, does anything run unconfined
-emu host run claude ~/src/app                   # start the control surface and claude under srt
-emu task status fix-login ~/src/app             # from your terminal: where a task stands (--json for the shape)
-emu task result fix-login ~/src/app             # its branches, review flags and handoff note (the agent's words, untrusted)
-emu review --task fix-login --branch fix-login ~/src/app   # read the diff yourself
-emu land --task fix-login --branch fix-login ~/src/app      # confirm in emu's window
-git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
-```
-
-`emu host setup` prints a one-time login command for codex and omp. The agent calls `task_start`, `task_result`,
-`task_send` and `task_land_request`. Only a tool started with `emu host run` is confined; one you start any other way
-is not.
-
-Without an agent, the same verbs work from your terminal: `emu task start fix-login --prompt "Fix the login redirect"
-~/src/app`, then `emu task send fix-login --text "Use postgres" ~/src/app` to answer a question it left. A task starts
-from committed work, runs on `--net llm` unless the repo's `task_net` is `dev`, and is imported by the same checks as
-`emu import`. [Running tasks for a repo](docs/reference.md#running-tasks-for-a-repo) lists the policy a repo needs
-before its first task.
+To resume a repo's workspace between runs, see [Iterating on a repo](docs/guides/iterating-on-a-repo.md). To let a host
+agent hand work to emu sessions, see [Delegating from a host agent](docs/guides/delegating-from-a-host-agent.md).
 
 ## Platform support
 

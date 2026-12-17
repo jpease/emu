@@ -19,6 +19,6 @@ func noteNoCredential(c *config.Config, o *driver.RunOptions, st stagedLogin) {
 	if held, err := tool.WouldHoldKey(c, o.Tool); err != nil || held {
 		return
 	}
-	sys.Info("note: no %s key in %s and no shared login is stored; unless this repo's HOME already holds a login, %s opens at its login prompt (README: Credentials)",
+	sys.Info("note: no %s key in %s and no shared login is stored; unless this repo's HOME already holds a login, %s opens at its login prompt (docs/guides/credentials.md)",
 		o.Tool, filepath.Join(c.ConfigDir, "env"), o.Tool)
 }

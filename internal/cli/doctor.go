@@ -208,7 +208,7 @@ func envFileCheck(look func() (string, error)) doctorCheck {
 	}
 	return doctorCheck{Route: doctorCreds, Name: "env file", State: checkMissing, Detail: path + " does not exist",
 		Fix: "create it at mode 600 with one NAME=value line per key, e.g. ANTHROPIC_API_KEY=..., or CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`; " +
-			"without one a session of a tool with no shared login opens at the tool's login prompt (README: Credentials)"}
+			"without one a session of a tool with no shared login opens at the tool's login prompt (docs/guides/credentials.md)"}
 }
 
 // linuxReaperCheck reports whether something schedules `emu reap` on Linux. emu installs no scheduler there (`just
