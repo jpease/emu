@@ -1,0 +1,136 @@
+# Changelog
+
+All notable changes to emu are listed here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). emu is pre-1.0, so a minor release can break things; each
+breaking change is marked **Breaking** and links to its upgrade steps.
+
+## [Unreleased]
+
+## [0.5.0] - 2026-12-16
+
+### Changed
+
+- **Breaking:** on macOS, every Linux-route session now runs in a Linux VM and emu no longer uses Docker there. On a
+  Linux host the route still uses containers. emu does not migrate workspaces kept in Docker volumes: bring your work
+  back with the earlier emu first. See
+  [Upgrading from an emu with the container route on macOS](docs/install.md#upgrading-from-an-emu-with-the-container-route-on-macos).
+- `emu doctor` on macOS asks for no Docker; it checks `emu-vm`, `vm-pf` and the Linux golden, and names leftover Docker
+  volumes with the command that removes them.
+- The macOS VM route's tunnel, key forwarder and MCP gateway run in the proxy VM, and golden provisioning's package
+  tunnel goes through it. `emu install` names the host `emu-keyproxy` and `emu-mcpgw` binaries it leaves behind.
+- `emu denied` and `emu allowed` read the proxy log of the host's route.
+- The session image's Node, Go and Rust stages move to Debian 13 (trixie).
+
+### Added
+
+- Linux VM sessions on macOS, in the pinned session image, with the container route's hardening.
+- `docker = true` on a Linux VM session starts a rootless Docker Engine inside the VM; `verify_docker` runs there too,
+  with images pulled through a read-only image route on the proxy.
+- `emu build` on macOS pulls the published images into a host image cache, or builds them in a throwaway Linux VM.
+  `emu vm golden linux` loads the pinned images from that cache with no host Docker.
+- `emu task forget` removes finished tasks, and `--landed` removes the ones whose work has landed. `emu task ls` hides
+  finished tasks older than 14 days whose work it cannot place; `--all` lists them.
+- emu notices when a task's branch was squashed after you rebased it on the host, and counts it as landed.
+
+### Removed
+
+- **Breaking:** the container route on macOS.
+
+### Fixed
+
+- A Linux VM session starts on a Mac where Docker is not running; `emu run` probes Docker only for a container session.
+- The proxy reconfigures only once it sees the session files written, so a session no longer starts with a stale host
+  list.
+- A repo's `allow_dev`, `allow_llm` and `verify_allow` lists refuse the image registry hosts.
+- `emu reap` and `emu run` sweep the key-forwarder and MCP-gateway networks left behind when a session's own network is
+  gone.
+- Linux VM disks are attached with full sync.
+
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- `emu-vm` boots Linux guests on Apple's virtualization framework: a bundle's platform (macOS or Linux) drives `run`
+  and `clone`, and `linux-create` makes a Linux bundle from a raw arm64 EFI image.
+- emu builds, publishes and pins its Linux guest image (Debian 13, hardened `sshd`, a guest firewall loaded before the
+  network, Docker off at boot). `emu vm golden linux` pulls it.
+
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- `emu task ls` lists tasks, and `--wait` waits on several; the `task_list` MCP tool does the same.
+- `emu task start --wait` queues the task when the machine cap is full.
+- Conflicts between finished task branches are reported before landing.
+- `emu land --push` pushes a reviewed task branch.
+- `emu doctor --task` checks a repo's task setup.
+- `emu outbox --task` reads, shows and files a task's drafts.
+- A task whose session exited non-zero can be continued, and the provider's error cause is recorded. A task can also
+  be continued from the host's rebased or squashed version of its work.
+- Every task's seed bundles the repo's trunk.
+- `emu import` lists container build files for review.
+- `emu rm --archive DIR` saves a workspace's commits as bundles in `DIR` before it removes the workspace.
+- A configurable verify time limit and verify-time hosts.
+- The repo-only policy keys `docker`, `verify_docker` and `docker_mem`. They are refused until the Linux VM route
+  gets its Docker Engine.
+
+### Changed
+
+- A task start blocked by an old workspace's record names `emu rm` of that workspace.
+
+### Fixed
+
+- The machine cap and the macOS VM slots are shared by every emu instance on the host, not counted per instance.
+- Proxy bring-up is serialized across emu processes.
+- A task reports only the branches it changed, and lists the rest as unchanged.
+- A linked git worktree resolves to its main checkout for task records.
+- `emu outbox --task` refuses to file a task's drafts while its repo is quarantined.
+- The session image's `semgrep` dependencies are updated for advisory fixes.
+
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- Per-repo `allow_dev` and `allow_llm` hosts, on both the container route and the macOS VM route. `emu policy check`
+  and `emu denied --allow` take `--repo`.
+- `emu import` and `emu verify` run a repo's verify command on the macOS VM route.
+- Verify installs dependencies from the committed lockfile through the read-only registry proxy, which also serves Hex
+  and rustup. A failed run tells upstream fetch errors from test failures.
+- Git LFS content in sessions.
+- `semgrep` in the base image.
+- The `web-test` template installs Firefox and WebKit on request (`PLAYWRIGHT_BROWSERS`).
+- A `siblings` entry that names a directory beside the repo is placed in the session's `/work` (`~/work` on the macOS
+  VM route) as a read-only copy.
+- `EMU_INSTANCE=NAME` gives an emu its own proxy, containers, images and directories, for integration tests.
+
+### Changed
+
+- Container sessions are pinned to a CPU set, so `nproc` reports the CPU cap.
+
+### Fixed
+
+- `emu run`, `emu up` and `emu reload` no longer recreate the proxy under a running golden provision, doctor clone or
+  VM verify run.
+
+## [0.1.1] - 2026-12-09
+
+### Added
+
+- `emu install` copies the binaries into `~/.local/bin` and loads the reaper LaunchAgent; `just install` runs it, and
+  the release tarball installs with `./emu install`.
+- Each tagged release attaches a macOS arm64 tarball with its SHA-256 and a build attestation.
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- First release: emu runs Claude Code, Codex, Gemini CLI and omp in a locked-down container or macOS VM against a
+  private clone of a repo, with egress limited to an allowlist proxy and hard CPU and memory caps.
+
+[Unreleased]: https://github.com/jpease/emu/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jpease/emu/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/jpease/emu/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/jpease/emu/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/jpease/emu/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/jpease/emu/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/jpease/emu/releases/tag/v0.1.0

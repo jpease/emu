@@ -31,6 +31,9 @@ It makes:
 
 - Run `just check` before you push.
 - Use Conventional Commits for commit messages.
+- Add a user-visible change to Unreleased in [CHANGELOG.md](CHANGELOG.md). Before tagging a release, rename that
+  section to the version and date and add its compare link: the release workflow publishes the tag's section as the
+  release notes and fails without one.
 - Record any design decision in DECISIONS.md (see [Style](#style)).
 
 ## Developing emu in an emu session

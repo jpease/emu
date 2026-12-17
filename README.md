@@ -17,9 +17,8 @@ Rust, Go, TypeScript, Elixir and Python repos build in the container. Apple-plat
 container, so they run in a per-session macOS VM instead ([docs/apple.md](docs/apple.md)). `emu run` never falls back to
 your own account.
 
-emu is pre-1.0. Release 0.5.0 moved macOS sessions from Docker to Linux VMs and dropped the `linux_route` policy key, so
-expect breaking changes between releases. It runs on a Mac with Apple silicon; Linux hosts get a subset
-([Platform support](#platform-support)).
+emu is pre-1.0, so expect breaking changes between releases; [CHANGELOG.md](CHANGELOG.md) lists them with their upgrade
+steps. It runs on a Mac with Apple silicon; Linux hosts get a subset ([Platform support](#platform-support)).
 
 ## How it works
 
