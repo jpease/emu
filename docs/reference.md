@@ -64,7 +64,7 @@ throttled claude) can outlast the limit; give its repo a longer `idle_timeout` o
 
 An Apple-platform repo (see [apple.md](apple.md)) runs in a per-session macOS VM cloned from the golden image. Any
 other repo takes the Linux route: on macOS a Linux VM of its own (see [Linux VM route](#linux-vm-route)), on a Linux
-host a Docker container (D-512).
+host a Docker container.
 
 - `--force-linux` sends an Apple-platform repo to the Linux route for one run.
 - The repo policy key `route = "container" | "macos"` replaces detection for every command that picks a route
@@ -72,6 +72,8 @@ host a Docker container (D-512).
 - The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it until a slot frees, saying so once. `--wait` has no effect on the container route.
+
+Design: D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ### When a session ends
 
@@ -85,18 +87,20 @@ each defaulting to no:
   appears instead.
 
 Each answer runs the ordinary command with no override. Nothing is asked under `--no-input`, in a schedule or
-without a terminal (D-122).
+without a terminal.
 
 Status 125 or 127 means the session never started: the container could not be created or started, or on the macOS
 VM route the guest could not enter the workspace or start the tool. `emu run` then prints no `session ended` notice,
 and the message above it says why. A tool that itself exits 125 or 127 is treated the same, since the two cannot be
 told apart.
 
+Design: D-122 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Arguments and help
 
 Arguments after `--` go to the tool. For `shell` they are the command to run instead of `bash`, so write a script
 as `emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, because a first argument
-starting with `-` cannot be a program; the `try:` line names the right form (D-114).
+starting with `-` cannot be a program; the `try:` line names the right form.
 
 `emu`: `run [tool] [repo] | import [--json] [--accept-risky] [--task NAME] [repo] | review [--json] [--task NAME] [--branch NAME] [repo] | outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo] | build | up | down | reload | denied [--json] [N] | denied --allow HOST [--net llm\|dev] [--yes] | allowed [--json] [N] | ls [--json] | rm [--force] [repo|workspace] | gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]] | clean [--home | --caches] [--lang NAME[,NAME]...] [--force] [repo|workspace] | log [--json] [repo] | quarantine [--lift] [repo] | sync [--branch NAME] [repo] | verify [--json] [--task NAME] [--branch NAME] [repo] | reap | doctor [--json] [--task REPO] | version | completion zsh|fish | policy show [--json] [repo] | policy check [--json] HOST [--net llm\|dev] | schedule add|ls|rm | task start NAME --prompt TEXT [--base BRANCH] [repo] | task status [--json] NAME [repo] | task result [--json] NAME [repo] | task send NAME --text TEXT [repo] | task cancel NAME [repo] | task forget (NAME | --names NAMES | --landed) [repo] | land --branch NAME [--task NAME] [--apply] [repo] | land --abort [repo] | host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo] | host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...] | host check [repo] | host serve [repo] | vm install|uninstall|doctor | vm golden create|provision|ls`.
 
@@ -111,6 +115,8 @@ Docker. An unexpected argument exits 2 with the same usage.
 - `emu --version` is `emu version`.
 - An unknown command prints one error line, a one-line usage and, for a close spelling, `did you mean: run?`, then
   exits 2.
+
+Design: D-114 ([DECISIONS.md](../DECISIONS.md)).
 
 ### JSON output
 
@@ -148,9 +154,9 @@ Notes on the table:
   the commit when its command failed, timed out or could not start.
 - **2:** an unknown command or option, a missing or extra operand, or a value that does not parse.
 - **3 and 4** print the list as 0 does; see **Waiting on tasks from a shell** under
-  [Delegated tasks](#delegated-tasks) (D-260).
+  [Delegated tasks](#delegated-tasks).
 - **5:** the notes on stderr name each such bundle; see
-  [Archiving before removal](#archiving-before-removal---archive) (D-320).
+  [Archiving before removal](#archiving-before-removal---archive).
 - **The tool's status** is the status of what emu stopped: the docker client's on the container route (the
   container's exit code), ssh's on the macOS VM route.
 
@@ -160,7 +166,7 @@ runs (at most 30 minutes, or the repo's `verify_timeout`), an import's verify ru
 `==> verify BRANCH: still running ...` on stderr every minute, so a caller can tell a slow run from a hang.
 
 With `--json` the same codes apply. Stdout holds a document only when the command got far enough to have a result.
-No command prints an error as JSON (D-109): a refusal or failure leaves stdout empty and puts its `error:` text on
+No command prints an error as JSON: a refusal or failure leaves stdout empty and puts its `error:` text on
 stderr. So read the exit status first, then stdout.
 
 Some results are also failures. These print their document and then exit 1:
@@ -243,6 +249,8 @@ The shapes:
   - `go_mod_cache` is `{"files", "bytes"}` for what `--delete` pruned from the Go module proxy's cache, `null` when
     nothing was.
   - The `--delete` question is asked as without `--json`, and a declined one prints no document.
+
+Design: D-109, D-260, D-320 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Unattended use
 
@@ -407,8 +415,7 @@ emu schedule rm deps
   - If the agent cannot be unloaded and stays loaded, the files stay too.
   - An unknown name refuses (`try: emu schedule ls`).
 - **Signals:** a tick forwards SIGTERM and SIGHUP (launchd's `bootout`) to the `emu run` it started and waits for it;
-  `emu run` stops its container on either, so a stopped tick ends its session. SIGKILL of `emu run` is not covered
-  (#125).
+  `emu run` stops its container on either, so a stopped tick ends its session. SIGKILL of `emu run` is not covered.
 - **Environment:** the schedule's plist carries `PATH` and, if set when `emu schedule add` runs, `DOCKER_HOST`,
   `DOCKER_CONTEXT` and every `EMU_*` variable. So a tick uses the daemon and state of the owner's shell.
   `just install` does the same for the `com.emu.reap` plist.
@@ -432,11 +439,11 @@ emu schedule rm deps
     error `emu reap` exits with is handled the same way (`reap-error`).
   - It acts only on the containers and networks of its own emu instance: those labelled `emu.instance=` with a hash
     of its `$EMU_STATE`, and those with no such label (made by an emu that did not set it). Another `$EMU_STATE` on
-    the same Docker daemon is left alone (D-159), and so is a named instance's (`EMU_INSTANCE`, see
+    the same Docker daemon is left alone, and so is a named instance's (`EMU_INSTANCE`, see
     [A second emu instance](#a-second-emu-instance-emu_instance)), whose reap sees only its own objects.
   - The LaunchAgent runs it for the default instance only.
 
-  A tick looks only if an emu process may have made something reap acts on (D-169):
+  A tick looks only if an emu process may have made something reap acts on:
   - Before such a process creates a helper, session or verify container, a session network or a verify stage, it
     opens `$EMU_STATE/reap/active` and holds a lock on it until it exits. The kernel drops the lock when the process
     is killed.
@@ -451,13 +458,13 @@ emu schedule rm deps
     vm-pf's own `/var/run/emu-vm-pf.token` exists. `$EMU_HOST_STATE/vm/pf.checked` dates the daily check.
   - Deleting these files by hand makes ticks skip their look until the next daily one.
 
+Design: D-159, D-169; issue #125 ([DECISIONS.md](../DECISIONS.md)).
+
 ## Delegated tasks
 
 `emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
-[docs/design/host-tasks.md](design/host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1); the decisions are
-D-127, D-135 to D-152, D-168, D-190, D-192, D-193, D-231, D-260, D-280, D-281 and D-440 to D-442 in
-[DECISIONS.md](../DECISIONS.md).
+[docs/design/host-tasks.md](design/host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1).
 Before a repo's first task, go through [Running tasks for a repo](#running-tasks-for-a-repo).
 
 ```sh
@@ -475,7 +482,7 @@ emu import --task fix-login ~/src/app
 emu land --task fix-login --branch fix-login ~/src/app   # after your confirmation: see Landing a commit
 ```
 
-- **Linked worktrees:** a task belongs to the repository, and is recorded under its main checkout (D-240). Every
+- **Linked worktrees:** a task belongs to the repository, and is recorded under its main checkout. Every
   command that names a task by its repo (`emu task`, the `--task` of `emu import`, `emu review`, `emu verify` and
   `emu land`, and the control surface) reaches the main checkout's tasks when run in a linked worktree, or given a
   path inside one. The worktree is matched as the policy's worktree match does (see [Policy file](#policy-file)):
@@ -496,8 +503,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   NAME's workspace: its own slug, clone and empty HOME, with nothing in the host repo (see
   [Workspaces](#workspaces)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on in the
   work tree the command runs in).
-  - The seed also holds the repo's trunk as `refs/remotes/origin/<trunk>`, with no remote and no local branch of it
-    (#88, D-330): the policy `base`, else the branch `origin/HEAD` names when the host repo has a local branch of that
+  - The seed also holds the repo's trunk as `refs/remotes/origin/<trunk>`, with no remote and no local branch of it:
+    the policy `base`, else the branch `origin/HEAD` names when the host repo has a local branch of that
     name, at the host commit it names when the first session starts. A task started on an older branch can `git
     rebase origin/<trunk>` onto the host's trunk. The branch the main checkout has checked out never stands in: with
     neither, the seed holds BRANCH alone. A trunk from `origin/HEAD` that is gone by the seed refuses the session with
@@ -509,16 +516,16 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - If the repo already has a task of that name, it prints that task's state (`queued`, `running`, `ended`, `imported`,
     `refused`) and starts nothing, even on a full machine. A second line says `task NAME already exists (STATE): no new session was started and the prompt was not used`,
     and, for a task that ended or was refused, that a new attempt needs another name. For an `ended` task that `send`
-    takes it says so instead: one whose resumed session never started (`send it the text again instead`, D-231) and
-    one whose session ran and exited non-zero (`its session exited N: send it text to continue ...`, D-280).
-  - The exception is a task whose session never started for a reason of emu's or the machine's (D-231): the proxy did
+    takes it says so instead: one whose resumed session never started (`send it the text again instead`) and
+    one whose session ran and exited non-zero (`its session exited N: send it text to continue ...`).
+  - The exception is a task whose session never started for a reason of emu's or the machine's: the proxy did
     not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued, or
     an error of emu's came before the session. Its record has `start_failed`, and its `detail` starts
     `the session did not start`. A start of its name starts it again on the same workspace and base branch, with the
     new prompt, tool and model, after the line `task NAME: its last start's session never started; starting it again under its name`.
     It takes a slot as a new start does (refused on a full machine, queued with `--wait`); `--base` with another
     branch is refused. A cancelled task, and one whose session ran, still need another name, though `send` may
-    continue the latter (D-280); a task never offers both a start and a send.
+    continue the latter; a task never offers both a start and a send.
   - NAME is 1 to 32 lowercase letters, digits and single hyphens.
   - If the repo's own workspace was seeded from a different repository (a new clone at the path, or history rewritten
     since; see [Workspace identity](#workspace-identity)), a new task is refused, though it would get a workspace of
@@ -534,7 +541,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     name a listed tool and a model listed for it. Either may be given alone: the tool defaults to the policy tool,
     the model to the tool's own default.
   - An unlisted choice, or any choice when the repo has no `task_tools`, is refused with `error:` and `try:` lines
-    and starts nothing (D-154).
+    and starts nothing.
   - The model reaches the tool as one argument after its own flag (claude `--model`, codex `--model`, omp
     `--model`), never through a shell string. It must be a short identifier: at most 64 letters, digits and
     `. _ - / :`, starting with a letter or digit. gemini takes no model.
@@ -547,16 +554,16 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     without a terminal, on the prompt: `claude -p ... --output-format json`, `codex exec --json`, `gemini -p`,
     `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes.
   - It runs in the tool's no-prompt mode (what `--yolo` maps to) unless the repo's policy sets
-    `task_yolo = false`. The key defaults to true and no caller can set it (D-139). With `task_yolo = false` the
+    `task_yolo = false`. The key defaults to true and no caller can set it. With `task_yolo = false` the
     tool's own settings decide what it does without asking, such as a settings file `home_seed` copies in.
   - It runs on `--net llm`, whatever the repo's `net` key says, unless the repo's policy sets `task_net = "dev"`.
   - It uses the repo's caps (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, as in a tick,
     but stays off for claude, which prints only at the end of its turn.
-  - It stages no GitHub text, so the public-tracker rule (#211) has nothing to refuse. Since a task has no
+  - It stages no GitHub text, so the public-tracker rule has nothing to refuse. Since a task has no
     terminal, `emu run`'s own check would refuse staged public text outside `--net llm`.
   - A host agent with a shell can still run `emu run` itself with any flag (design section 1.2).
 - **Prompt:** at most 64 KiB of UTF-8 with no NUL, not starting with `-` (a tool would read it as a flag).
-  - It is scanned with gitleaks as outbox drafts are (D-135). A finding, or a scan that fails, refuses the start and
+  - It is scanned with gitleaks as outbox drafts are. A finding, or a scan that fails, refuses the start and
     names the rule and line, never the value. Without gitleaks a note says the scan was skipped.
   - It reaches the tool as one argument, visible in the process list as every argument is.
 - **Uncommitted changes:** `start` prints `note: <repo> has uncommitted changes; task NAME starts from branch BRANCH as
@@ -569,7 +576,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - runs the session, and logs it with the session's output (text the session wrote) to
     `~/Library/Logs/emu-task-<task workspace>.log`.
 - **Queue:** `emu task start --wait` (the control surface's `task_start` with `wait` `"true"`) queues a start that
-  finds the machine cap full, instead of refusing it (D-192).
+  finds the machine cap full, instead of refusing it.
   - It records the task `queued`, starts the task's runner holding no slot, prints `task NAME: queued` and a line
     naming the cap's holders and the `emu task cancel` that takes it off the queue, and returns in well under two
     seconds. A start with a free slot runs as without `--wait`.
@@ -594,10 +601,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - When the tool exited non-zero by itself and its output ended on the model provider's error, `cause` says which
     (`rate-limit` or `provider-error`) and `retry_at` when the output said the provider takes requests again, and
     `detail` says it in words, for example `the session exited 1 (rate-limit: the model provider refused requests for
-    its rate or usage limit, retry after 2026-12-14T17:24:00Z); nothing imported` (D-281, see **status**).
+    its rate or usage limit, retry after 2026-12-14T17:24:00Z); nothing imported` (see **status**).
   - A task whose session ran and exited non-zero, and that was not cancelled, can be continued with `send` on the
-    same workspace and conversation, once the window has passed (D-280). Docker's 125 or 127 is not such an exit: the
-    session never started, and the task is `start_failed` (D-231; see **start** and **send**).
+    same workspace and conversation, once the window has passed. Docker's 125 or 127 is not such an exit: the
+    session never started, and the task is `start_failed` (see **start** and **send**).
   - A runner that dies without recording its end reads as `ended`.
   - Exit 0 after writing a `## Questions` section in the handoff note leaves the task `waiting` instead, with
     nothing imported yet (see **send** below).
@@ -613,7 +620,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     frees, and nothing ran. Cancel prints `task NAME: ended; taken off the queue before its session started: nothing
     ran and no machine slot was held`. A runner that took its slot a moment before is cancelled as a running task.
 - **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
-  [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check (#98, D-441).
+  [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check.
   - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](#removing-workspaces)): its clone
     and HOME on every backend, then its record, which frees the name. It must not be queued, running or waiting for
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
@@ -644,7 +651,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     went. No tool of the control surface runs it.
 - **send:** `emu task send NAME --text TEXT [--base BRANCH] [repo]` answers a `waiting` task, follows up an
   `imported` one, or continues an `ended` one whose session exited non-zero and was not cancelled, such as one a
-  provider's rate limit stopped (design sections 5.4 and 13, D-151, D-280). It delivers TEXT by resuming the tool's
+  provider's rate limit stopped (design sections 5.4 and 13). It delivers TEXT by resuming the tool's
   conversation, by the id the session printed, in a new session on the task's own workspace, where work the session
   left uncommitted still is.
   - Like `start`, it takes a slot of the machine cap (refused when full, never queued: send has no `--wait`), starts a runner
@@ -652,13 +659,13 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
   - The resume forms are `claude -p --resume ID TEXT --output-format json`, `codex exec resume ID --json TEXT` and
-    `omp -p --mode json -r ID TEXT`; #273 tracks the live per-tool check.
+    `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
   - When the session exits 0 its work is imported again (the branch tip moves, so the branch state drops back to
     `imported`), or the task waits again if it asked more.
   - A send to a task whose `retry_at` has not come is accepted, with a line saying until when the provider's limit
     lasts: the time is read from the session's output, and the provider refuses a request that is still too early.
   - `--base BRANCH` continues an `imported` task from the host's version of its work, after the owner rebased or
-    squash-merged it into BRANCH (#71, D-300). Before the session starts, the runner syncs BRANCH into the workspace
+    squash-merged it into BRANCH. Before the session starts, the runner syncs BRANCH into the workspace
     as `emu sync --branch BRANCH` does and resets the branch the clone has checked out (or its detached HEAD) to the
     commit BRANCH names then: on the container route at once, on the macOS VM route as the queued sync the session
     applies before the tool starts. Uncommitted changes to tracked files and untracked files that are not ignored
@@ -668,36 +675,36 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     still at `reset_seed` is listed as `unchanged` (see **Unchanged branches**). The resumed conversation still
     remembers the old history, so TEXT should say that the branch was reset. A reset that fails (the workspace in
     use, a sync error) leaves the task `imported`, `detail` saying the text was not delivered and why; on the macOS
-    VM route a reset that fails in the guest fails the session's start instead (D-231).
+    VM route a reset that fails in the guest fails the session's start instead.
 - **What send refuses**, sending and recording nothing:
   - a task whose session still runs;
   - a task that `ended` otherwise (cancelled, past the waiting cap, a runner that died without recording an end) or
     was `refused` (only the owner's `emu import --task` ends that pause), each with a `try:` line. A task whose first
     session never started has no conversation, and its `try:` is `emu task start NAME --prompt '<prompt>' REPO`. Two
-    `ended` tasks are not refused, and one gate tells them apart (D-280 with D-231): one whose resumed session never
+    `ended` tasks are not refused, and one gate tells them apart: one whose resumed session never
     started (`start_failed`, with a conversation) is sent the text again, and one whose session ran and exited
     non-zero, not by a cancel, is continued. A session docker never started (exit 125 or 127) is never taken for
     one that ran and failed;
   - a `gemini` task (its resume flags were never run for lack of a key, design section 13.3) and a `shell` task;
   - a task whose session printed no conversation id (it ended first, or the id was not a UUID);
   - text that is empty, over 64 KiB, not UTF-8, holds a NUL or starts with `-`;
-  - a note in HOME that cannot be read to version it (D-152);
+  - a note in HOME that cannot be read to version it;
   - with `--base`, a branch the host repo lacks, and a task that is not `imported`: its workspace may hold work not
-    imported yet, which the reset would leave behind. That covers a `waiting` task and both `ended` ones send takes
-    (D-300 with D-280): one whose session exited non-zero imported nothing, and the refusal says `task NAME's session
+    imported yet, which the reset would leave behind. That covers a `waiting` task and both `ended` ones send takes:
+    one whose session exited non-zero imported nothing, and the refusal says `task NAME's session
     exited N, so nothing of it was imported`; one whose resumed session never started may have followed a waiting
     one. Send without `--base` continues them on their own work, and `allowed_actions` list `send` without `--base`.
     `--base` is checked after the task's state, tool and conversation id, so it never lets through a task send
     refuses. The `try:` line is the owner's `emu import --task NAME REPO`, after which the task is `imported`.
 
-  The text is scanned with gitleaks as a start prompt is (D-135). A finding, or a scan that fails, refuses the send
+  The text is scanned with gitleaks as a start prompt is. A finding, or a scan that fails, refuses the send
   and names the rule and line, never the value. The scan does not stop source or other host data; what the sender
-  may read decides that. The session record keeps the text's byte length and SHA-256, never the text (D-138). Like
+  may read decides that. The session record keeps the text's byte length and SHA-256, never the text. Like
   a start's prompt, it is visible in the process list as an argument.
 - **Questions and waiting:** `emu-guide.md` tells the agent to ask instead of guessing. It finishes what it can,
   commits, writes `~/emu-handoff.md` with a section headed `## Questions` (a level 1 to 3 heading, with a line under
   it) and ends its turn.
-  - The task is `waiting` when the session exits 0, its own note (not one an earlier session wrote, D-152) has that
+  - The task is `waiting` when the session exits 0, its own note (not one an earlier session wrote) has that
     section, and the conversation can be resumed.
   - While waiting, its work is not imported yet. `allowed_actions` list `cancel` and `send`
     (`emu task send NAME --text '<text>' REPO`, the text a placeholder). `emu task result` shows the questions in
@@ -731,7 +738,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `--names NAMES` keeps the tasks named, separated by commas or spaces; it may be given more than once. A name the
     repo lacks refuses the command (exit 1) before it prints anything.
   - `--wait DUR` waits first; see **Waiting on tasks from a shell** below.
-  - Left out (#98, D-442): a finished task whose last state (`updated_at`, else its start) is more than 14 days old
+  - Left out: a finished task whose last state (`updated_at`, else its start) is more than 14 days old
     and whose work the conflict check cannot place on the checked-out branch: a branch of it conflicts with that
     branch, or its conflicts are `null`. `hidden` names them, and the text form ends with
     `hidden: N tasks (NAME, ...) finished over 14 days ago with work the conflict check cannot place on the checked-out branch; ...`.
@@ -742,10 +749,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     and the details follow between `BEGIN`/`END SESSION-AUTHORED` lines when stdout is not a terminal. A task with a
     cause reads `task NAME: ended (rate limited, retry after 2026-12-14T17:24:00Z), started ...` (`provider error`
     for the other cause; no time when none is known). A task whose session never started has no cause, and its
-    `detail` starts `the session did not start` (D-231). A task with unchanged branches has `, N unchanged` on its
+    `detail` starts `the session did not start`. A task with unchanged branches has `, N unchanged` on its
     line, one with superseded branches `, N superseded`, and one with conflicts `, N conflicts`.
 - **Waiting on tasks from a shell:** `--wait DUR` (`90m`, `8h`, `30s` or a number of seconds, more than 0) makes
-  `emu task ls` the wait `task_list` carries on the control surface (#53, D-260), for an orchestrator with a shell.
+  `emu task ls` the wait `task_list` carries on the control surface, for an orchestrator with a shell.
   - It blocks until one of the tasks `--names` selects (every task of the repo without it) that was `queued` or
     `running` when the command began is neither, or `DUR` is up. `--state` filters only what is listed, not what is
     watched. A record removed during the wait counts as finished.
@@ -771,10 +778,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 
 - **Unchanged branches:** a task's import brings back every branch of its workspace, so the branch the task started
   from comes back too, and so does the trunk when the session made a branch of it, though the task wrote nothing on
-  them (#70, D-220). The first session records the commits its workspace is seeded with in the task's record: `seed`,
+  them. The first session records the commits its workspace is seeded with in the task's record: `seed`,
   the commit the task's base branch named, and `trunk_seed`, the commit the task's trunk named (see **start**: the
   policy `base`, else the repo's default trunk; none when there is none). A send with `--base` adds `reset_seed`, the
-  commit it reset the workspace to (D-300). A branch whose tip is one of them holds none of the task's work, whatever
+  commit it reset the workspace to. A branch whose tip is one of them holds none of the task's work, whatever
   its name.
   - `emu task ls`, `status` and `result` leave such a branch out of `branches`, out of the verify result and out of
     the land steps, and list it in `unchanged`, `{"branch", "commit"}` (`ls` counts them). Without `--json` they are
@@ -785,7 +792,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     as for any workspace.
   - A task started before emu recorded its seeds has none, and every branch it brought back counts as its work.
 - **Superseded branches:** a branch of a finished task whose work another finished task's branch holds as other
-  commits: rebased or cherry-picked copies of each of its commits, or one commit that squashes them (#71, D-301). Both
+  commits: rebased or cherry-picked copies of each of its commits, or one commit that squashes them. Both
   are measured against the checked-out branch: the patch ids (`git patch-id --stable` of a diff with no context lines,
   renames and the host's diff drivers off) of each branch's commits that the checked-out branch does not reach, and of
   the branch's whole change since its merge base with it. A branch with a merge of its own change among those commits
@@ -805,7 +812,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     neither superseded nor superseding. `emu import`, `review`, `land`, `task_review` and `task_land_request` are
     unchanged.
 - **conflicts:** `emu task conflicts [--json] [repo]` says which tasks' branches would conflict when landed, before
-  the owner lands any (#42, D-193). It takes each branch imported from a task that is neither `queued` nor `running`
+  the owner lands any. It takes each branch imported from a task that is neither `queued` nor `running`
   and merges it with `git merge-tree` against the checked-out branch (what `emu land` lands into) and against each
   other such branch, with the host's filters and merge drivers off, as `emu land` works a merge out.
   - Left out: a `landed` branch, which the checked-out branch holds (rebased or squashed copies count, and so does a
@@ -844,13 +851,13 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
     A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
   - `exit_status` is the tool's exit status once its session ran, `null` while it runs and for a session that
-    never started, but docker's own 125 or 127 when docker never started the container (D-231).
+    never started, but docker's own 125 or 127 when docker never started the container.
   - `end_reason` is why emu or the backend ended the session, with the same strings `emu log` shows: `deadline`
     (`--timeout`), `idle-timeout` (the tool wrote nothing for `idle_timeout`), `disk-floor` (free space fell below
     `min_free`), `oom` (the memory cap), `signal` (emu was told to stop), `egress-lost` and `vm-exited` (macOS VM
     route). It is `null` when the tool exited on its own, the task was cancelled or its session never ran.
   - `cause` is the model provider's error a session that exited non-zero by itself ended on, as the tool's structured
-    output reported it (D-281): `rate-limit` (the provider's rate or usage limit, HTTP 429) or `provider-error` (it
+    output reported it: `rate-limit` (the provider's rate or usage limit, HTTP 429) or `provider-error` (it
     failed or was overloaded: 500, 502, 503, 504, 529). `retry_at` is when that output said the provider takes
     requests again (RFC 3339 in UTC; omp's requested wait, claude's usage-limit reset, a provider's `try again in`).
     Both are `null` otherwise (a session that never started has none), and `cause` is `null` when `end_reason` is
@@ -861,7 +868,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `detail` names the limit that applied (`oom: the memory cap of 6g (mem)`, or
     `the default memory cap of 6g (mem)` when `mem` is unset; `idle-timeout: ... 20m`), so a caller can tell a job
     too big for `mem` from a tool that hung. For a session that never started it starts `the session did not start`
-    and says why (D-231). `detail` is the runner's record, which can quote an import refusal and so a path or branch
+    and says why. `detail` is the runner's record, which can quote an import refusal and so a path or branch
     name the session wrote: it is sanitized and the object is marked `"untrusted": true`.
   - `started_at` is when emu opened the task. `updated_at` is when emu last recorded a change of its state (`null`
     for a task never started). `deadline_at` is when the running session's `--timeout` ends it (`null` unless the
@@ -879,7 +886,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   field.
   - `cancel` while the task runs or waits; `send` while it waits.
   - `emu import --task NAME REPO` once it is `ended` or `refused` (marked `"owner_step": true`).
-  - Before that import, for an `ended` task one gate lets start or send take (D-231 with D-280), one of them, never
+  - Before that import, for an `ended` task one gate lets start or send take, one of them, never
     both: `start` (`emu task start NAME --prompt '<prompt>' REPO`, the prompt a placeholder) when its first session
     never started, so it has no conversation yet; `send` when its resumed session never started, or when its session
     ran and exited non-zero, not by a cancel, with a conversation id to resume. `send` is listed exactly when
@@ -921,7 +928,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     or what it runs (design rule R5).
   - `~/emu-handoff.md` is emu's own name in HOME, so `home_seed` refuses it as a destination.
   - A note from an earlier session of the same workspace stays until the agent writes a new one. For a task
-    resumed by `send`, emu versions it (D-152): it stores the note's SHA-256 on resuming. A note with that digest
+    resumed by `send`, emu versions it: it stores the note's SHA-256 on resuming. A note with that digest
     when the resumed session ends is the earlier session's, so it neither holds the task waiting nor appears in
     `result` (`notes` says it is withheld). Nothing is written into HOME.
 - **Session end:** at a terminal, `emu run` prints the note after its end-of-session lines and before it offers the
@@ -932,20 +939,23 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   counts task runners, schedule ticks and the macOS VM slots in use; a task's or tick's own VM counts once.
   - A start beyond the cap is refused at once with `error: the machine cap of N is reached (<holders>); the start is
     refused (emu task start --wait queues it instead)` and a `try:` line to start again later. With `--wait` it is
-    queued instead (see **Queue**, D-192). A tick skips. A send is refused, never queued.
+    queued instead (see **Queue**). A tick skips. A send is refused, never queued.
   - The cap never refuses an interactive `emu run`, but its macOS VM counts.
   - The slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runner or tick while it runs, so a
     crash frees its slot.
 - **Disk:** there is no per-task disk limit. The global floor (`--min-free`, policy `min_free`) still ends a session
   when free space on its disk drops below it. Every container session shares Docker's disk, so one task that fills
-  it ends every session, including the other tasks and any interactive one (D-127).
+  it ends every session, including the other tasks and any interactive one.
 - **Cleanup:** task cleanup keeps a task whose runner is running or queued, as it keeps one in use.
+
+Design: D-127, D-135 to D-152, D-154, D-168, D-190, D-192, D-193, D-220, D-231, D-240, D-260, D-280, D-281, D-300,
+D-301, D-330, D-440 to D-442; issues #42, #53, #70, #71, #88, #98, #211, #273 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Running tasks for a repo
 
 A task starts only when the owner's policy names the tool it runs, and its worker reaches only what the repo's
 `task_net` gives it. Nothing a caller passes changes either. Before a host agent starts a repo's first task, the owner
-goes through these steps (D-270):
+goes through these steps:
 
 1. **Host.** `emu doctor` passes for the route the repo takes. On the container route that includes the image built
    from this binary's assets: run `emu build refresh` after installing or upgrading emu. A repo whose `image` names an
@@ -1000,10 +1010,12 @@ verify = "go test ./..."           # the import runs it on each task branch
 
 `emu doctor --task /abs/path/to/app` then reports `task start`, `go modules` and `verify` as ok.
 
+Design: D-270 ([DECISIONS.md](../DECISIONS.md)).
+
 ### The task control surface (`emu host serve`)
 
 `emu host serve` lets a host agent use the task commands as typed MCP (Model Context Protocol) tools, not through a
-shell (design sections 6.1 and 12.2, D-146).
+shell (design sections 6.1 and 12.2).
 
 - The owner runs the server outside the host tool's sandbox, one per repo.
 - The host tool starts the MCP front `emu-taskctl` (built and installed by `just install`). The front forwards bytes
@@ -1036,7 +1048,7 @@ emu host serve ~/src/app
   - A task name finds only that repo's tasks. A server started in a linked worktree listens on the worktree's
     socket and reaches its main checkout's tasks, as `emu task` does there (see **Linked worktrees** above).
   - A start runs as `emu task start` does (the repo's policy tool and caps, `--net llm` unless the owner's
-    `task_net` says `dev`, D-127, D-137).
+    `task_net` says `dev`).
 - **Tools:**
   - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, and `wait`:
     `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything else
@@ -1053,7 +1065,7 @@ emu host serve ~/src/app
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
     tasks**); it is the object `emu task ls --json --wait` prints.
-  - The conflict check (`emu task conflicts`, D-193) reaches the surface as `task_result`'s `conflicts` and
+  - The conflict check (`emu task conflicts`) reaches the surface as `task_result`'s `conflicts` and
     `task_list`'s per-task `conflicts` count; it has no tool of its own.
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
   - `task_review` returns the `emu review --task --json` object with an `unchanged` list beside `branches`: a branch
@@ -1066,7 +1078,7 @@ emu host serve ~/src/app
   `task_result` block until the task is neither `queued` nor `running` (it is `waiting`, `ended`, `imported` or
   `refused`) or the wait is up. It then answers with the current state. A task that is not queued or running answers at once. A value that is
   not a whole number of seconds, 0 or more, refuses the call. The host profile gives the agent no shell, so this is
-  how it waits (D-168).
+  how it waits.
 - **Waiting on several tasks:** `task_list` takes `names`, task names separated by commas or spaces (default: every
   task of the repo), and `state`, which filters the answer as `--state` does. A name the repo lacks when the call
   begins refuses the call.
@@ -1077,10 +1089,10 @@ emu host serve ~/src/app
     finished is named even when `state` leaves it out of `tasks`. A task whose record is removed during the wait
     counts as finished and is left out of `tasks`, with or without `names`.
   - While waiting, the server reads the repo's task records every 250 ms; the branches are read once, for the
-    answer (D-190).
-  - `emu task ls --wait` is the same wait from a shell, without the 120 s cap (D-260).
+    answer.
+  - `emu task ls --wait` is the same wait from a shell, without the 120 s cap.
 - **Land request:** `task_land_request` lands nothing. It checks that the branch is one emu imported from the task,
-  not already landed and not still at a commit the task was seeded with (D-220), and records the request. It prints
+  not already landed and not still at a commit the task was seeded with, and records the request. It prints
   `land requested: task NAME branch B at COMMIT; the owner lands it with: emu land --task NAME --branch B REPO` on
   the server's output and returns
   `{"requested": true, "landed": false, "task", "branch": {...}, "owner_step": {"action": "land", "command"}, "note", "untrusted": true}`.
@@ -1094,7 +1106,9 @@ emu host serve ~/src/app
   output. `emu log REPO` shows them as `call task_start NAME via control`.
 - **What it does not stop:** the surface is one door. A host agent that still has a shell, an edit tool or a write
   tool can go around it (design section 1.2). The lock-down profile ([below](#the-host-tools-lock-down-profile))
-  removes those tools and runs the agent under srt (confinement is required, D-147).
+  removes those tools and runs the agent under srt (confinement is required).
+
+Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260 ([DECISIONS.md](../DECISIONS.md)).
 
 ### The host tool's lock-down profile
 
@@ -1105,7 +1119,7 @@ is that the control surface above is its only way to change anything:
 - emu's tools as its only MCP server;
 - the tool itself inside Anthropic's sandbox-runtime (`srt`).
 
-Confinement is required (D-147, D-153): emu starts a tool only under srt, and `emu host check` fails on one running
+Confinement is required: emu starts a tool only under srt, and `emu host check` fails on one running
 outside it.
 
 It needs `srt` 0.0.79 or newer, because the profile uses the `{"path": ..., "literal": true}` entry form, which
@@ -1217,6 +1231,8 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
 
   Design section 6.2 records what was run for each tool and what was not.
 
+Design: D-147, D-153 ([DECISIONS.md](../DECISIONS.md)).
+
 ## Checking the host (`emu doctor`)
 
 `emu doctor` reports, per route, which of emu's requirements this host has and the command that fixes each missing
@@ -1230,7 +1246,7 @@ prints the checks as a document (see [Exit codes](#exit-codes)).
 - **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
   (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
   this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, `Docker volumes` names
-  them with the `docker volume rm` command, to run after bringing their work back with that earlier emu (D-512).
+  them with the `docker volume rm` command, to run after bringing their work back with that earlier emu.
 - **macOS also:** Xcode and Swift 6 (they build `emu-vm`); `emu-vm` beside `emu` and signed; `vm-pf` and its
   sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
@@ -1241,7 +1257,7 @@ prints the checks as a document (see [Exit codes](#exit-codes)).
   `--task` the `task start` check.
 - **Credentials:** a `credentials` line reports whether the env file (`$EMU_CONFIG/env`) exists, and its fix names
   what to put in it. It never reads the file or changes the exit status.
-- **Tasks (`--task REPO`):** `emu doctor --task REPO` adds a `tasks` group about that repo's tasks (D-270). It reads
+- **Tasks (`--task REPO`):** `emu doctor --task REPO` adds a `tasks` group about that repo's tasks. It reads
   the policy and the repo's tracked files and starts nothing.
   - `task start` runs the policy checks of `emu task start` without starting a task. It is ok when a start would run
     the policy `tool`, or, with no usable `tool`, when a start that names a `task_tools` tool would. Otherwise it is
@@ -1260,6 +1276,8 @@ prints the checks as a document (see [Exit codes](#exit-codes)).
 
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
 `proxy failed to start`.
+
+Design: D-270, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Shell completion
 
@@ -1329,7 +1347,7 @@ Docker volumes, networks and labels (`emu-*`, `emu.*`) and environment variables
 
 `EMU_INSTANCE=NAME` (1 to 20 lowercase letters and digits) runs a second emu on the same Docker daemon that never
 touches the first, the default instance, or is touched by it. The integration tests use it (`just integration` runs
-them as instance `it`). With it unset, every name and default below stays what it has always been (D-187).
+them as instance `it`). With it unset, every name and default below stays what it has always been.
 
 - Its proxy stack is compose project `emu-NAME`: containers `emu-NAME-proxy` and `emu-NAME-goproxy`, networks
   `emu-NAME-egress` and `emu-NAME-goproxy-net`, volume `emu-NAME-proxy-log`. Its workspace volumes are
@@ -1345,13 +1363,15 @@ them as instance `it`). With it unset, every name and default below stays what i
   (`vm/`), and the machine cap's slots
   (`machine/slots/`), because the two-VM limit, the slots' MACs, the pf anchor and the machine are the host's. A named
   instance's VM takes one of the host's two slots, its tasks and ticks count against every instance's machine cap, and
-  no instance unloads the rules while any instance's VM runs (D-189).
+  no instance unloads the rules while any instance's VM runs.
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`
   are set and clear of the default instance's ports (3128-3248) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and
   pools in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
   named instance runs `emu reap` itself; `emu down` stops its proxy stack.
+
+Design: D-187, D-189 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Building through a buildx builder (`BUILDX_BUILDER`)
 
@@ -1595,11 +1615,11 @@ emu computes each branch's state on the host from refs and its own records, neve
   - `landed`: the repo's checked-out branch holds the tip. The tip is an ancestor, or merging it would change nothing,
     as after a cherry-pick or after you commit an `emu land --apply`, or the branch holds its commits as other commits
     with the same patch ids: each of the branch's own commits rebased or cherry-picked there, or one commit there that
-    squashes them, though later commits changed the same lines again (#71, D-301; see **Superseded branches** for the
+    squashes them, though later commits changed the same lines again (see **Superseded branches** for the
     patch ids). Or one commit there since their merge base carries a closing line for an issue the branch's own
     commits close by such a line, or is a merge of the branch, and changes every file the branch changes, whatever
-    else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a conflict
-    in (#98, D-440).
+    else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a
+    conflict in.
     - A closing line starts a line of the message (the subject, a body line or a trailer), after at most `* ` or `- `
       as a GitHub squash lists the branch's commits: a GitHub closing keyword (`Closes`, `Fixes`, `Resolves` and their
       forms), `:` or spaces, then `#N`. A keyword inside a sentence (`This does not close #98`), on a quoted (`> `) or
@@ -1637,6 +1657,8 @@ emu computes each branch's state on the host from refs and its own records, neve
 
 `emu review --json` carries the same `"state"` and `"verify_result"` (the `verify` above) on each branch. Its text
 report has a `state:` line.
+
+Design: D-301, D-440; issues #71, #98 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Unimported work
 
@@ -1714,7 +1736,7 @@ landed (see **forget** under [Delegated tasks](#delegated-tasks)).
 #### Archiving before removal (`--archive`)
 
 `emu rm --archive DIR [repo|workspace]` saves the commits of every workspace the removal takes, then removes them as
-`emu rm --force` does (D-320):
+`emu rm --force` does:
 
 - **What is saved.** Each workspace's branches, the repo's own and every task's, on each route, go into
   `DIR/<workspace>.<route>.bundle` (for example `app-1a2b3c.container.bundle`). That is what `emu import` would take:
@@ -1746,6 +1768,8 @@ landed (see **forget** under [Delegated tasks](#delegated-tasks)).
   `emu rm --force`, or lift the mark first.
 - A workspace with no clone (a HOME only) has nothing to save, and emu says so.
 
+Design: D-320 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Importing from a workspace
 
 `emu import` holds the repo's workspace lock, so it is refused while a session for that repo is running or another emu
@@ -1761,7 +1785,7 @@ back a task that was cancelled or whose own import was refused. When it succeeds
 
 ### Git LFS in a session
 
-A file whose path `.gitattributes` gives `filter=lfs` has its content in the session, with no network (D-185). The
+A file whose path `.gitattributes` gives `filter=lfs` has its content in the session, with no network. The
 image and every macOS golden carry git-lfs.
 
 - **Seed, `--fresh` and `emu sync`.** emu reads the Git LFS pointers in the seeded trees on the host: the branch's tip
@@ -1801,6 +1825,8 @@ committed, and so does the export's commit of uncommitted work.
 - `emu land` writes the pointers. `git lfs checkout` then writes their content from the objects import copied, and
   `git lfs fsck` finds them.
 
+Design: D-185 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Removing old workspaces (`emu gc`)
 
 `emu gc` selects workspaces last used longer ago than `--older-than` (`30d`, `12h`) and larger than `--larger-than`
@@ -1827,9 +1853,9 @@ collision. The message is:
 
 `emu rm <slug>` still works, and so does `--fresh`, which clones again. `emu task start` is refused too, with its own
 message: the old record blocks every task of the repo, and the step that unblocks it is `emu rm <slug>`, which also
-removes the repo's tasks (D-250). `emu import` cannot bring back the old workspace's or its tasks' commits, so
+removes the repo's tasks. `emu import` cannot bring back the old workspace's or its tasks' commits, so
 `emu rm --archive DIR <slug>` (or the repo's path) saves them as bundles in DIR before removing the workspaces; the
-refusals name it (see [Archiving before removal](#archiving-before-removal---archive), D-320). When the host record
+refusals name it (see [Archiving before removal](#archiving-before-removal---archive)). When the host record
 names another repository than the one at the path, `--fresh` also discards that workspace's HOME, as
 `emu clean --home` does: its logins, tool settings and caches belong to the other repository. The question it asks
 before deleting anything says so. Only once the deletion is done does the record take the new identity and forget the
@@ -1847,6 +1873,8 @@ A shallow clone has no identity to record: git reports the commits its history i
 session seeded from it fails at the seed. `emu run`, `emu import`, `emu sync`, `emu task start` and `emu quarantine`
 refuse one before anything starts, naming `git -C <repo> fetch --unshallow`; so does `emu rm <path>` when the path
 has a workspace (`emu rm <slug>` still works).
+
+Design: D-250, D-320 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Moved repos and leftover volumes
 
@@ -1906,7 +1934,7 @@ Each event adds its own fields:
   - `land` adds `branch` (the imported branch, the session's name), `commit`, `mode` (`merge` or `apply`) and
     `confirmed` (how the owner confirmed).
   - `send` adds `send_bytes` and `send_sha256`: the text's length and hash, never the text.
-  - `forget` adds `dropped`: true when the task's imported refs were deleted with it (#98).
+  - `forget` adds `dropped`: true when the task's imported refs were deleted with it.
   - `call` is one tool call on the control surface (`emu host serve`). It is written for every call, refused ones and
     unknown tools too. It has `call` (the tool); `task` and `workspace` when the call named a task the repo has (`task`
     alone when the repo has none of that name, neither when the name was invalid); `branch` and `commit` (the branch a
@@ -1918,6 +1946,8 @@ Each event adds its own fields:
   one `forget` line per task it forgot, with `dropped` (`refs deleted` in `emu log`) when its imported refs went too.
 
 Sessions and imports in a task workspace carry the task's name in `emu log`.
+
+Issues: #98.
 
 ### Reading the record
 
@@ -1938,7 +1968,7 @@ allowlist](#customising-the-allowlist)).
 `emu quarantine` marks the workspace record (`$EMU_STATE/workspaces/<slug>.json`, `quarantine.since`). A repo with no
 workspace yet gets a record, so its first run is refused too. It marks each task workspace of the repo the same way
 ([docs/design/host-tasks.md](design/host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks
-are recorded under the main checkout (D-240), so `emu quarantine` of the main checkout covers the tasks started in its
+are recorded under the main checkout, so `emu quarantine` of the main checkout covers the tasks started in its
 linked worktrees. Run in a linked worktree, it marks that worktree's own workspace, not the main checkout's tasks;
 `emu task start` and `emu task send` in the marked worktree are then refused all the same.
 
@@ -1971,6 +2001,8 @@ Nothing is deleted. `emu quarantine` then prints:
 `emu rm --force REPO` discards the workspaces, the task workspaces and every mark. It refuses while a task runs or
 holds unimported work. `emu rm --force WORKSPACE` discards one task workspace. `emu rm --archive` refuses a
 quarantined workspace, since its export runs git in it.
+
+Design: D-240 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Build output and caches
 
@@ -2323,7 +2355,7 @@ tool's base-URL setting.
   one from `ANTHROPIC_API_KEY` as `X-Api-Key`. With several in the file, the subscription token is held, then
   `ANTHROPIC_API_KEY`.
 - **Codex.** The forwarder refuses the Responses WebSocket, and codex 0.173.0 falls back to its HTTPS
-  `POST /v1/responses` (observed in a capture, #185).
+  `POST /v1/responses` (observed in a capture).
 - **omp.** The subscription placeholder starts with `sk-ant-oat01-` because omp takes its OAuth path only for a value
   containing `sk-ant-oat`. On `api.anthropic.com` a subscription token gets the OAuth beta, as for Claude. For the omp
   login, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
@@ -2335,6 +2367,8 @@ Gemini folder trust is off in every Gemini session on the docker and macOS VM ro
 and the sandbox is the boundary. gemini-cli reads the variable before any settings file, so your own
 `~/.gemini/settings.json` is not touched, and a `security.folderTrust` setting there has no effect. Repo policy `env`
 cannot name it.
+
+Issues: #185.
 
 ### What the forwarder passes on
 
@@ -2405,10 +2439,10 @@ key is held, so none of this applies to it.
 ### Limits of the key forwarder
 
 The key is spendable but not readable. A prompt-injected agent can still send inference requests through the forwarder
-for the session's lifetime, so set hard provider spend caps on every key emu holds before relying on this (#129). A
+for the session's lifetime, so set hard provider spend caps on every key emu holds before relying on this. A
 held subscription token has no spend cap to set: the subscription's own usage limits are what bound it.
 
-The forwarder is the session's one route to the provider's API host (#186). Squid refuses that host to a held-key
+The forwarder is the session's one route to the provider's API host. Squid refuses that host to a held-key
 session's own listener on both routes. Only the forwarder reaches it, through the `keys` listener (see
 [Customising the allowlist](#customising-the-allowlist)).
 
@@ -2417,13 +2451,12 @@ HOME and are not covered.
 
 Not yet verified:
 
-- Verification with real keys is pending (#135).
+- Verification with real keys is pending.
 - Whether the API accepts a `claude setup-token` token through the forwarder is checked only with the owner's real
-  token (#181).
-- Whether each provider acts on the refused tool fields is not yet checked against the live APIs (#185).
+  token.
+- Whether each provider acts on the refused tool fields is not yet checked against the live APIs.
 
-The design is recorded in [DECISIONS.md](../DECISIONS.md): D-022, D-023, D-024, D-026 and D-027 (the key forwarder, its
-macOS VM route form, the Claude subscription token, the refused tool fields, and per-tool egress).
+Design: D-022, D-023, D-024, D-026, D-027; issues #129, #135, #181, #185, #186 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Keys from a host command
 
@@ -2468,7 +2501,9 @@ writes a world-readable file and is not atomic.
 running as you can ask the Keychain for the private key. Backups and snapshots made before encrypting still hold the
 plaintext, so rotate the keys that mattered. dotenvx and `security` take a value as a command-line argument, so another
 process of yours can read it from the process table while `emu secrets set` or `emu secrets encrypt` runs. The MCP OAuth
-token store (#110) uses the same encrypted-store code (`internal/secretstore`, one Keychain account per store).
+token store uses the same encrypted-store code (`internal/secretstore`, one Keychain account per store).
+
+Issues: #110.
 
 ### Host credentials (`[credential]`)
 
@@ -2522,9 +2557,11 @@ token_env = ["GH_TOKEN", "GITHUB_TOKEN"]   # session variables set to emu-proxy-
 - **Missing value.** A source the env file does not set leaves that credential out, with a note. A value with a
   character outside `A-Za-z0-9._-~+/=` refuses the start.
 
-Methods are read-only by design (D-116); writes go through `emu outbox`. Use a token that is also read-only at its
+Methods are read-only by design; writes go through `emu outbox`. Use a token that is also read-only at its
 issuer, such as a fine-grained GitHub token with read permissions on the repos you name. The forwarder limits methods
 and paths, not the token's account.
+
+Design: D-116 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Customising the allowlist
 
@@ -2586,7 +2623,7 @@ $ emu reload              # re-renders the proxy files and restarts the proxy
 ### Hosts for one repo
 
 `allow_dev` and `allow_llm` inside a `[repo."PATH"]` table reach that repo's sessions and no other repo's, on both
-routes (D-182, D-188). `allow_llm` applies on both profiles, `allow_dev` on `dev` only. Typical cases are a model hub,
+routes. `allow_llm` applies on both profiles, `allow_dev` on `dev` only. Typical cases are a model hub,
 an advisory API, a Maven repository or a vendor's binary CDN that only one project uses.
 
 ```toml
@@ -2595,8 +2632,8 @@ allow_dev = ["repo.maven.apache.org"]
 allow_llm = ["huggingface.co"]
 ```
 
-- The hosts are checked like the global keys. A registry host that emu's read-only registry proxy serves is refused,
-  naming D-117: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`,
+- The hosts are checked like the global keys. A registry host that emu's read-only registry proxy serves is refused:
+  `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`,
   `index.crates.io` and `static.crates.io`. A session that reached one directly could also publish there.
 - The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
@@ -2614,8 +2651,10 @@ allow_llm = ["huggingface.co"]
 - emu applies each change with `squid -k reconfigure` ([Reloading the proxy](#reloading-the-proxy)), so no
   `emu reload` is needed and other sessions keep their connections.
 - Each session gets the table's hosts as they were when it started. An edit reaches the repo's next session.
-- A verify run does not get them. The table's `verify_allow` is its own list, reached the same way (D-191; see
+- A verify run does not get them. The table's `verify_allow` is its own list, reached the same way (see
   [Verifying imported branches](#verifying-imported-branches)).
+
+Design: D-117, D-182, D-188, D-191 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Checking a host
 
@@ -2649,7 +2688,7 @@ serves the current files. A repo table's hosts are not part of the digest.
 ### Go modules
 
 A `dev` session gets `GOPROXY=http://emu-goproxy:3150,direct` (on the macOS VM route `http://127.0.0.1:3131,direct`,
-through its tunnel), emu's own Go module proxy (D-111), unless the repo's policy `env` sets `GOPROXY`.
+through its tunnel), emu's own Go module proxy, unless the repo's policy `env` sets `GOPROXY`.
 
 The reason: `proxy.golang.org` answers every module download with a redirect to a signed URL on
 `storage.googleapis.com`. That host would also take a session's uploads, because Squid sees only the host of an HTTPS
@@ -2667,9 +2706,11 @@ Private modules (`GOPRIVATE`, `GONOPROXY`) never reach it, as the go command fet
 proxy lacks falls back to `direct` too. Either way that is git over the dev listener, so GitHub only. `GOPROXY=direct`
 in a session works the same way. An `llm` session gets no `GOPROXY` and cannot reach the container.
 
+Design: D-111 ([DECISIONS.md](../DECISIONS.md)).
+
 ### npm, PyPI and crates.io
 
-The same `emu-goproxy` container serves npm, PyPI and crates.io read-only (D-117). Their hosts (`registry.npmjs.org`,
+The same `emu-goproxy` container serves npm, PyPI and crates.io read-only. Their hosts (`registry.npmjs.org`,
 `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io`) are
 not on `allow-dev.txt`, so a `dev` session can install but never publish.
 
@@ -2697,7 +2738,7 @@ Index documents pass through uncached, with their package URLs rewritten to the 
 proxy's cache (`$EMU_STATE/gomod`, the same 10 GiB bound), with names escaped so case never collides. Search, audit,
 login, publish, yank and the PyPI root index are not served.
 
-**Hex and rustup, for verify only** (D-181). The proxy also serves, GET and HEAD only:
+**Hex and rustup, for verify only.** The proxy also serves, GET and HEAD only:
 
 - Hex's repository at `/hex/`, as `HEX_MIRROR` expects: `/hex/names`, `/hex/versions` and `/hex/packages/NAME` pass
   through uncached, and `/hex/tarballs/NAME-VERSION.tar` is cached. Organizations' repositories, Hex installs and the
@@ -2716,7 +2757,7 @@ A `dev` session reaches `repo.hex.pm` and `static.rust-lang.org` directly throug
 proxy. uv, though, rewrites `uv.lock` to the proxy's URLs, because it has no mirror setting. So a dev session's git
 also gets `GIT_CONFIG_COUNT`/`KEY`/`VALUE` for `core.attributesFile=/etc/emu-registry.gitattributes`
 (`image/registry.gitattributes`; `provision.sh registry-attributes` in the golden), and a clean filter that maps the
-URLs back to PyPI's on `git add` (D-118). The commit holds PyPI's lock while the work tree holds the proxy's, and
+URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan adds the rule
 `emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL in any file.
 
@@ -2735,14 +2776,15 @@ URLs back to PyPI's on `git add` (D-118). The commit holds PyPI's lock while the
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
 
+Design: D-117, D-118, D-181 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Container images
 
-The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`
-(D-430 to D-432). It is a listener of its own, container port 3248, whose root is the registry API's `/v2/`: a daemon
+The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`.
+It is a listener of its own, container port 3248, whose root is the registry API's `/v2/`: a daemon
 takes a mirror as a scheme, host and port, with no path. The port is not published on the host. The Linux VM route's
 proxy VM publishes it on its own loopback for its relay, and a Linux VM session or verify run with Docker on `dev`
-reaches it there, through its tunnel and the relay, as its engine's registry mirror ([Linux VM route](#linux-vm-route),
-D-471).
+reaches it there, through its tunnel and the relay, as its engine's registry mirror ([Linux VM route](#linux-vm-route)).
 
 - GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
@@ -2762,6 +2804,8 @@ The registry's hosts (`registry-1.docker.io`, `auth.docker.io`, `production.clou
 `production.cloudfront.docker.com` and the registry's `r2.cloudflarestorage.com` blob host) are on `allow-goproxy.txt` and on no session's list. An image of any
 other registry is not served: an engine sends its pull to the registry itself, through its own proxy, where the
 session's list refuses it. A `[repo]` table may not list them ([Hosts for one repo](#hosts-for-one-repo)).
+
+Design: D-430 to D-432, D-471 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Reading the proxy log
 
@@ -2799,15 +2843,17 @@ A request from the macOS VM route that no macOS session's `start` and `end` line
 traffic (Apple services, such as `sylvan.apple.com`). It is printed as `vm-background` in the session column.
 `emu denied` leaves it out unless `--all`, saying on stderr how many it left out. A `--session` or `--repo` filter never
 includes it. While a macOS session runs, requests from the VM route are attributed to that session, background ones
-included (DECISIONS D-112). With two macOS sessions running at once, each request goes to the session whose VM slot
-(the `start` line's `vm_slot`) owns the listener it came in on: the access log records each request's listener port
-(D-188). A request logged before that, or on the `keys` or `mcp` listener, goes to the macOS session that started
+included. With two macOS sessions running at once, each request goes to the session whose VM slot
+(the `start` line's `vm_slot`) owns the listener it came in on: the access log records each request's listener port.
+A request logged before that, or on the `keys` or `mcp` listener, goes to the macOS session that started
 last.
 
 Requests the Go module proxy makes for a session reach Squid from the goproxy network, not from the session's own
 subnet, so no session's `start` and `end` lines cover that address. They appear in `emu denied` with an empty session
 column, and no `--session` or `--repo` filter keeps them. They are the proxy's requests, not the session's, and cannot
 be attributed to one session.
+
+Design: D-112, D-188 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Reloading the proxy
 
@@ -2844,7 +2890,7 @@ with the new policy.
 
 Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
 verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
-the proxy's files and run `docker compose` on it, through its health wait (D-230). A second one prints
+the proxy's files and run `docker compose` on it, through its health wait. A second one prints
 `emu: another emu is starting or replacing the proxy; waiting for it` and waits; it then checks the proxy again, so
 two sessions started at once after an upgrade both start, and the proxy is recreated once.
 
@@ -2882,7 +2928,7 @@ includes after the held-key refusals:
 `emu run` changes them once the session's network exists and before its container starts, or once a VM session's
 clone has booted and before its tunnel opens, and again when the session ends. It then runs `squid -k parse` and
 `squid -k reconfigure` in the proxy container, once the container sees every file emu just wrote there as written
-(checked by SHA-256 every 0.2 s, for up to 15 s: a bind mount can lag behind the host's writes, D-422). Squid rereads
+(checked by SHA-256 every 0.2 s, for up to 15 s: a bind mount can lag behind the host's writes). Squid rereads
 its configuration in place: the proxy is not recreated, its network joins stay, and the digest does not change. A start
 or end that changes nothing (no live session has repo hosts) costs no docker call.
 
@@ -2902,6 +2948,8 @@ or end that changes nothing (no live session has repo hosts) costs no docker cal
   Squid also closes and reopens its listening ports during a reconfigure, so a new connection made at that moment may
   be refused once.
 
+Design: D-230, D-422 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Session subnets
 
 Each session network is a /28 from a per-profile pool, by default `172.30.64.0/18` (`llm`) and `172.30.128.0/18`
@@ -2915,7 +2963,7 @@ Each session network is a /28 from a per-profile pool, by default `172.30.64.0/1
   /28: `172.30.184.0/28` by default). Squid serves it the `goproxy` listener only.
 - in the dev pool, the third-to-last (`172.30.180.0/22` by default), from which each verify run's network comes (see
   [Verifying imported branches](#verifying-imported-branches)). Squid is on such a network only for a run with
-  `verify_allow` hosts, and serves the slice its `dev` listener alone, with no host but the run's own (D-191).
+  `verify_allow` hosts, and serves the slice its `dev` listener alone, with no host but the run's own.
 
 The slices between are unused. Squid serves each slice its own hosts. A third pool, `172.30.192.0/18` by default, holds
 the MCP gateways' egress networks (see [MCP servers in a session](#mcp-servers-in-a-session)); Squid serves it the `mcp`
@@ -2929,6 +2977,8 @@ network, run `emu down` and `emu up` instead. The ACLs (access rules) in the ren
 `emu run` skips slots that overlap an existing Docker network. Sessions already running keep their old subnets and lose
 proxy access after the pools change.
 
+Design: D-191 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Published ports
 
 For the macOS VM route and the host, the proxy publishes these listeners on `127.0.0.1`:
@@ -2940,10 +2990,10 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
   3133, ... `vm0-llm-omp-codex` 3138, `vm0-llm-omp-claude-codex` 3139, `vm0-llm-shell` 3140, `vm0-dev-claude` 3141, ...
   `vm0-dev-shell` 3149) and slot 1's at 3152-3169 (`vm1-llm-claude` 3152, ... `vm1-dev-shell` 3169). A session's
   tunnel reaches the one for its slot, profile, tool and key state. Slot N is the VM slot the session took (at most
-  two macOS VMs run at once), so Squid tells the two VMs apart by listener (D-188).
+  two macOS VMs run at once), so Squid tells the two VMs apart by listener.
 - one verify listener per VM slot: `vm0-verify` at 3170 and `vm1-verify` at 3171. A macOS VM verify run whose repo sets
-  `verify_allow` reaches its slot's, which allows those hosts alone (D-191).
-- the Linux VM route's four slots (D-400, D-402), VM slots 2 to 5: 3172-3247, each slot's 18 `vmN-<profile>-<tool>`
+  `verify_allow` reaches its slot's, which allows those hosts alone.
+- the Linux VM route's four slots, VM slots 2 to 5: 3172-3247, each slot's 18 `vmN-<profile>-<tool>`
   listeners followed by its `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without
   the Swift list.
 
@@ -2953,10 +3003,12 @@ set it, and the pools, clear of the default instance's (3128-3247).
 Its image route listens on container port 3248 (see [Container images](#container-images)) and is not published: a
 Linux VM's Docker engine reaches the proxy VM's through the relay.
 
+Design: D-188, D-191, D-400, D-402 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Adding a toolchain
 
 The base image is `image/Dockerfile`, which every repo's sessions share. A language or tool that most repos need, or
-that more than one extension would carry, goes there (D-119). To add one:
+that more than one extension would carry, goes there. To add one:
 
 1. Add it in a stage, as an `apt-get install` line, or as a release binary checked by sha256 (like `just`,
    `cargo-nextest`, `cargo-deny`, `gitleaks`, `shellcheck`, `golangci-lint`, `cargo-audit` and `cargo-machete`). `semgrep`
@@ -2967,9 +3019,11 @@ that more than one extension would carry, goes there (D-119). To add one:
 
 Tools only one repo needs go in an image extension instead (below).
 
+Design: D-119 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Building images (`emu build`)
 
-`emu build` takes targets and has no default (D-120):
+`emu build` takes targets and has no default:
 
 - `refresh`: rebuild what emu built before and is out of date.
 - `all`: the base and helper images, then every extension defined under `~/.config/emu/images/`, built before or not.
@@ -2979,7 +3033,7 @@ Tools only one repo needs go in an image extension instead (below).
 `all` and `refresh` stand alone. Bare `emu build` is a usage error that lists the targets and the extensions defined.
 `base`, `all` and `refresh` reserve their names: no extension may take them.
 
-On macOS `emu build` needs no Docker (D-512). It pulls a published image into the host's image cache
+On macOS `emu build` needs no Docker. It pulls a published image into the host's image cache
 (`<host state>/images`) and tags it there. It builds any other image (`--local`, changed sources, an extension) in a
 build VM: a throwaway Linux VM cloned from the build bundle `emu vm golden linux` keeps, one per `emu build`. The
 build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the Debian archive
@@ -3000,7 +3054,7 @@ whose image emu did not build, is left alone. It prints `... is up to date` for 
 `no image extension needs a rebuild` when none does. Run it after `just install`, an emu update or a pin edit.
 
 The base image and the three helper images are pulled, not built, when this build's `image.pin` pins a published image
-for their sources (D-162, D-163). `image.pin` holds one `<asset digest> <repository>@sha256:<manifest digest>` line per
+for their sources. `image.pin` holds one `<asset digest> <repository>@sha256:<manifest digest>` line per
 image.
 
 - `base`, `all` and `refresh` (the base when it is out of date, a helper when its tag is missing) run
@@ -3019,6 +3073,8 @@ image.
 - Images are published only by `.github/workflows/release-image.yml` on a `v*` tag (one matrix job per image), which
   prints the `image.pin` line to commit for each. An image whose sources are unchanged keeps its pinned image and gains
   the version tag.
+
+Design: D-120, D-162, D-163, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Image extensions
 
@@ -3069,12 +3125,12 @@ export, status and clean helpers keep the base image.
 - `emu run` refuses when the image is not built, or was not built by `emu build NAME`, and notes when the base was
   rebuilt after it.
 - The Linux VM route runs the Linux golden's copy of the image: `emu vm golden linux` loads every extension built
-  on the current base, and a session refuses a golden that lacks it or holds another build than the host's (D-412).
+  on the current base, and a session refuses a golden that lacks it or holds another build than the host's.
 - The macOS VM route ignores the key, with a note.
 - `emu policy show` prints the image (`image ... # default` or `# policy [repo]`), and `emu ls` lists each container
   workspace's extension image and whether it is built.
 
-**Pin drift** (D-114). When a session runs an extension, `emu run` compares the image's `emu.pin.NAME` labels with the
+**Pin drift.** When a session runs an extension, `emu run` compares the image's `emu.pin.NAME` labels with the
 repo on the host, for two known pairs. It notes on stderr each one that disagrees; it does not refuse.
 
 - `POSTGRES_MAJOR` against the major version of the `postgres:` image in the repo root's `docker-compose.yml`,
@@ -3099,6 +3155,8 @@ The README lists what each adds, with size estimates and per-template notes. To 
 `~/.config/emu/images/`, edit `pins` to the repo's own versions, and build it. None needs a session-time host beyond
 `allow-dev.txt`. A Go repo's lint gate, emu's own included, needs none: `golangci-lint` and `shellcheck` are in the
 base image (CONTRIBUTING.md "Developing emu in an emu session").
+
+Design: D-114, D-412 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Stale images
 
@@ -3139,11 +3197,13 @@ Each source change gives a new tag. So a base build (`base`, `all`, `refresh`) r
 `emu-mcpgw:*` and `emu-goproxy:*` images that carry the `emu=1` label once it has the current ones (`emu up` leaves them
 for the next one). An image that a running session's forwarder or gateway container, or the running `emu-goproxy`,
 still uses is kept, with a note, and goes with a later base build. When `image.pin` pins a helper image for its current
-sources, `emu build` pulls it instead of building it (D-163; see [Building images](#building-images-emu-build)).
+sources, `emu build` pulls it instead of building it (see [Building images](#building-images-emu-build)).
 `emu up` still builds a missing one.
 
 The proxy image (`ubuntu/squid`) is pulled by compose, not built, and is not labelled; it is kept while `emu-proxy` is
 running.
+
+Design: D-163 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Policy file
 
@@ -3232,10 +3292,12 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 - Unknown keys are errors, and so is a key at the wrong level (such as `vm_dir` inside a `[repo]` table). A typo never silently leaves a default in force. An invalid value is an error naming the table and key.
 - Loading the file fails on a `[repo."PATH"]` table whose path does not exist or is not a directory. This includes a path on an unmounted volume: the table counts as vanished, not as away, and every interactive command fails until you fix it. Loading also fails on two tables that name the same directory (for example through a symlink). The error names the table.
 - `emu policy show` in a repo that no table matches, while tables exist, says so in one line.
-- A linked worktree (`git worktree add`) with no table of its own uses its main repo's table, every key included. This holds in `emu run`, `emu policy show`, import, `ls`, `rm`, `gc`, `clean`, `sync`, review and schedules. A table naming the worktree's own path wins (D-115). The worktree still has its own workspace.
+- A linked worktree (`git worktree add`) with no table of its own uses its main repo's table, every key included. This holds in `emu run`, `emu policy show`, import, `ls`, `rm`, `gc`, `clean`, `sync`, review and schedules. A table naming the worktree's own path wins. The worktree still has its own workspace.
   - The worktree matches only when its `.git` is a file, `git rev-parse --git-common-dir` there resolves (symlinks followed) to exactly `<table path>/.git`, and `git worktree list` in the table's repo names the worktree. A directory whose `.git` file merely claims a configured repo gets no table.
   - `include`, `context` and `siblings` are paths relative to the worktree's root. A new worktree lacks the main checkout's untracked files.
   - `emu policy show` in such a worktree adds `# policy [repo] settings come from [repo."<main>"] (via worktree of <main>)`.
+
+Design: D-115 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Defaults for `emu run`
 
@@ -3244,8 +3306,10 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
   - `idle_timeout` also takes `"off"`, and `max_home` also takes `"0"` (off).
   - `cpus` must be greater than zero.
 - When policy sets `tool` for the repo (or globally), the tool argument of `emu run` is optional. A lone argument that is not a tool name is then the repo: `emu run ~/path/to/repo`.
-- `--branch`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--issue`, `--pr` and `--issues` have no policy key. Policy can't set `--yolo` for `emu run` or a schedule. Only a task's no-prompt mode comes from policy, through the repo-only `task_yolo` (D-139).
+- `--branch`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--issue`, `--pr` and `--issues` have no policy key. Policy can't set `--yolo` for `emu run` or a schedule. Only a task's no-prompt mode comes from policy, through the repo-only `task_yolo`.
 - `--include` adds to the repo's `include`, and `--publish` to its `publish`.
+
+Design: D-139 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Repo-only keys
 
@@ -3256,12 +3320,12 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
   - the value looks like a token (`sk-…`, GitHub `ghp_`/`github_pat_`, Slack `xox*-`, AWS `AKIA…`, Google `AIza…`, a JWT, or a PEM private key);
   - the name is not a variable name;
   - the name is one emu sets itself (`EMU_*`, `TERM`, `LANG`, the proxy variables, `CARGO_BUILD_JOBS`, …) or a provider key;
-  - the name would point a Docker client or a Testcontainers library at an engine: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, or any name starting `TESTCONTAINERS_`, refused as `GIT_CONFIG_*` is (D-361). Other names such as `DOCKER_BUILDKIT` are allowed.
+  - the name would point a Docker client or a Testcontainers library at an engine: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, or any name starting `TESTCONTAINERS_`, refused as `GIT_CONFIG_*` is. Other names such as `DOCKER_BUILDKIT` are allowed.
 
   The rule is `policy.SecretLooking`. It guards against mistakes; it is not a scanner. Real secret files (`.env`, `.env.keys`, decryption keys) stay out of sessions: start from a tracked placeholder file (`cp .env.example .env`) and put only the few non-secret overrides in `env`.
 - A name in an `env` table that equals any policy key (`net`, `verify`, `timeout`, `tool`, `route`, `image`, `base`, …, any case) is refused with `NAME is a policy key; it must come before the [..env] table`. TOML puts every line after the `.env` header into that table.
 - `include`, `context` and `build_output` are described under [Build output and caches](#build-output-and-caches), next to `--include`. `provider_tools` and `allow_betas` are described under [Logging in](#logging-in).
-- `base` is a branch name. The first seed, `--fresh` and `emu sync` bundle that host branch too and write it in the clone as `refs/remotes/origin/<base>`, with no remote configured. Without it, a task's seed bundles the branch `origin/HEAD` names, if any (see `emu task start`, D-330).
+- `base` is a branch name. The first seed, `--fresh` and `emu sync` bundle that host branch too and write it in the clone as `refs/remotes/origin/<base>`, with no remote configured. Without it, a task's seed bundles the branch `origin/HEAD` names, if any (see `emu task start`).
   - Export (`--branches`) never carries it, `emu import` writes no ref for it, and `ls`/`rm`/`gc` never count its commits as unimported work.
   - A base the host lacks is an error. A detached seed stays detached.
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config such as `.gitattributes`, `.lfsconfig` and `.gitmodules`, agent config, `.env` files and editor config (see [Reviewing imported work](#reviewing-imported-work)).
@@ -3276,15 +3340,15 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths` are the keys of `emu land --push`; see [Pushing a commit for a pull request](#pushing-a-commit-for-a-pull-request).
   - `push_remote` is a git remote of the host repo (letters, digits, `.`, `_`, `-`); `push_repo` is `owner/name`. `--push` refuses unless both are set, and `task_land_request` offers the push step only then.
   - `ci_paths` entries are literal root-relative paths checked as `block_paths` entries are, each covering itself and everything below it. `push_allow_ci_changes` defaults to `false`.
-  - emu does not read your workflows to find what they run (D-290). A local action outside `.github/actions` (`uses: ./tools/action`, or `uses: ./` with a root `action.yml`), a script a workflow `run:`s, and the files either of them runs are CI configuration only when listed here. For example: `ci_paths = ["tools/action", "action.yml", "dist", "scripts/ci.sh"]`, for a local action, a root JavaScript action with its built `dist/`, and a script. Unlisted, a change to them is pushed like any other branch code the workflows run: it gets what its job has, while the triggers, branch filters, permissions and secrets stay those of the workflow files, which a push may not change. List one to read its changes before they are pushed.
+  - emu does not read your workflows to find what they run. A local action outside `.github/actions` (`uses: ./tools/action`, or `uses: ./` with a root `action.yml`), a script a workflow `run:`s, and the files either of them runs are CI configuration only when listed here. For example: `ci_paths = ["tools/action", "action.yml", "dist", "scripts/ci.sh"]`, for a local action, a root JavaScript action with its built `dist/`, and a script. Unlisted, a change to them is pushed like any other branch code the workflows run: it gets what its job has, while the triggers, branch filters, permissions and secrets stay those of the workflow files, which a push may not change. List one to read its changes before they are pushed.
 - `image` names an image extension built with `emu build NAME`; see [Adding a toolchain](#customising-the-allowlist) above.
 - `publish` lists ports (1-65535, each once) that the repo's sessions publish as `--publish` does; see [Previewing a session's port](#previewing-a-sessions-port). Policy may set it, unlike `--yolo` (which policy sets only for tasks, through `task_yolo`): publishing is inbound only and grants the agent nothing.
 - `route` is `container` or `macos`; any other value is an error naming both. It replaces the detection of Apple-platform repos (`Package.swift`, Xcode projects, XcodeGen) for a repo that mixes them with other code, such as emu itself (Go, plus `vm/Package.swift`).
   - Pin it to `container` and every command (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`) takes that route, so the repo's workspace never splits across routes.
   - `--force-linux` still wins for one run. emu reads `route` only from the host's policy file.
-- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's (D-360, D-474; [design/docker-tests.md](design/docker-tests.md), section 7).
+- `docker` and `verify_docker` (`true` or `false`, default `false`) ask for a Docker engine of the repo's own: `docker` for its sessions and tasks, `verify_docker` (needs `verify`, not `docker`) for its verify runs. A task inherits them with the rest of the repo's policy; its caller cannot set or clear them. `docker_mem` (a size such as `4g`; needs one of them `true`) is that engine's memory, by default the `mem` the repo's sessions get, added to the VM's ([design/docker-tests.md](design/docker-tests.md), section 7).
   - Neither switch goes with `route = "macos"`: the macOS VM route has no Docker engine.
-  - **Only the Linux VM route (the Linux route on macOS) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route), D-470).
+  - **Only the Linux VM route (the Linux route on macOS) serves them:** each session or verify run gets the engine of its own Linux VM ([Linux VM route](#linux-vm-route)).
   - **On every other route a session or verify run that turns a switch on is refused.** `emu run` (and a task or schedule) stops before anything is copied. `emu import` and `emu verify` report the verify run as not run, with the refusal as the reason, and run nothing. The refusal says which precondition is open: on a Linux host, emu has no isolated engine (the engine VM is a macOS design, so an engine there would share the host's own kernel) and installs no reaper to stop it at its deadline; on the macOS VM route, there is no engine at all. Remove the key to run the repo without Docker.
   - `emu policy show` lists a switch that is on as `true`, on other routes than the Linux VM route as `true (refused: only the Linux VM route has an engine)`, and `docker_mem` when set, or its default (`6g (as mem)`) when a switch is on.
 - `verify` is one command line that `emu import` runs with `bash -c` against each imported branch tip, in a container (or, on the macOS VM route, a throwaway clone of the golden) whose only network reaches emu's registry proxy; see [Verifying imported branches](#verifying-imported-branches). It must not be empty and may hold no NUL, newline or other control character except tab. emu reads it only from the host's policy file, so a branch can't choose the check that judges it.
@@ -3294,7 +3358,9 @@ These keys are allowed only in a `[repo]` table and are an error at the top leve
 - `commit_hook` and `commit_msg_hook` are one command line each, checked as `verify` is. git's `pre-commit` and `commit-msg` hooks run them in the session; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - `mcp`, `mcp_dev` and `mcp_pins` are described with `mcp_server` below, and `credentials` and `credential_paths` with `credential`. `task_net`, `task_yolo` and `task_tools` are under [Tasks and unattended runs](#tasks-and-unattended-runs).
 
-`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's sessions alone on both routes, and a registry host the read-only registry proxy serves, or an image registry host the read-only image route serves, is refused there (D-182, D-188, D-430). See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
+`allow_dev` and `allow_llm` are allowed at both levels, with a different reach. At the top of the file they add hosts for every session; in a `[repo]` table, for that repo's sessions alone on both routes, and a registry host the read-only registry proxy serves, or an image registry host the read-only image route serves, is refused there. See [Adding hosts](#adding-hosts) and [Hosts for one repo](#hosts-for-one-repo).
+
+Design: D-182, D-188, D-290, D-330, D-360, D-361, D-430, D-470, D-474 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Global-only keys
 
@@ -3316,10 +3382,10 @@ Each of these is an error inside a `[repo]` table.
 ### Tasks and unattended runs
 
 - `machine_cap` (global only, an integer from 1 to 16, default 2) is the machine cap: how many task sessions, schedule ticks and VMs in use (macOS and Linux) run at once. A task start beyond it is refused (with `emu task start --wait`, queued until a slot frees), and a tick skips.
-- `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory the Linux VMs (sessions, verify runs, build VMs) get at once, over every instance (D-402). See [Linux VM route](#linux-vm-route).
+- `linux_vm_mem` (global only, a size of at least `1g`, default half the host's memory) caps the memory the Linux VMs (sessions, verify runs, build VMs) get at once, over every instance. See [Linux VM route](#linux-vm-route).
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
-- `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it (D-139).
-- `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can (D-154). See [Delegated tasks](#delegated-tasks).
+- `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it.
+- `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can. See [Delegated tasks](#delegated-tasks).
 - `emu policy show` prints `task_net`, `task_yolo` and `machine_cap` (`task_net llm # default`, `task_yolo true # default`, `machine_cap 2 # default`).
 - `emu doctor --task REPO` says whether the repo's tasks can start and what their worker reaches for each language the repo uses. [Running tasks for a repo](#running-tasks-for-a-repo) lists the keys a repo needs before its first task.
 - `unattended_overrides` lists the security overrides that may run with no person at a terminal (stdin or stdout not a terminal, or `--no-input`). Unset, every override needs a terminal.
@@ -3329,6 +3395,8 @@ Each of these is an error inside a `[repo]` table.
   - `emu policy show` prints the global and the repo's lists (`unattended_overrides allow # policy`), or `(none: every override needs a terminal) # default`.
 
   Naming an override lets a host agent or script that drives emu take that step with nobody reviewing it; see [Host agents](concepts.md#host-agents).
+
+Design: D-139, D-154, D-402 ([DECISIONS.md](../DECISIONS.md)).
 
 ### macOS VM keys
 
@@ -3416,7 +3484,9 @@ A session's HOME is per repo and starts empty. The instructions, skills and agen
 MCP (Model Context Protocol) servers give an agent extra tools. Two kinds reach a session:
 
 - stdio servers from the repo's `.mcp.json`, which run inside the session;
-- remote servers from `policy.toml`, which a host-held MCP gateway serves ([design/mcp-gateway.md](design/mcp-gateway.md), #110).
+- remote servers from `policy.toml`, which a host-held MCP gateway serves ([design/mcp-gateway.md](design/mcp-gateway.md)).
+
+Issues: #110.
 
 ### Servers from `.mcp.json`
 
@@ -3426,9 +3496,11 @@ The tool inside the session reads `.mcp.json`, so a server it declares runs in t
 - It needs no credential. No API key, OAuth login or token reaches a session except the tool's own provider keys.
 - Every host it contacts is on the allowlist of the session's `--net` profile. A package registry for `npx -y` or `uvx` is reached through emu's registry proxy on `dev`, and not at all on `llm`.
 
-`semgrep mcp` fails the last condition: the base image's `semgrep` fetches OAuth metadata from semgrep.dev at startup, even on stdio, and exits when the proxy refuses it (D-119). Scans with local rule files (`semgrep --config rules/`) work in a session.
+`semgrep mcp` fails the last condition: the base image's `semgrep` fetches OAuth metadata from semgrep.dev at startup, even on stdio, and exits when the proxy refuses it. Scans with local rule files (`semgrep --config rules/`) work in a session.
 
 `.mcp.json` can't enable a remote server. A remote server's host is on no session's allowlist, so an HTTP entry that names it directly doesn't connect. `emu import` blocks a change to `.mcp.json` like other agent settings, so a session can't add a server to the repo on its own.
+
+Design: D-119 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Remote servers through the MCP gateway
 
@@ -3448,7 +3520,7 @@ The tool inside the session reads `.mcp.json`, so a server it declares runs in t
   - claude gets `--mcp-config '{"mcpServers":{"emu-NAME":{"type":"http","url":".../NAME/mcp"}}}'` ahead of its own arguments (the repo's stdio servers still load).
   - codex gets `-c mcp_servers.emu-NAME.url="..."`.
   - gemini gets a read-only system settings file named by `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, which also carries the held-key auth selection (docker: `/etc/emu-gemini-mcp.json`; VM: `/private/var/emu-gemini-mcp.json`, installed root-owned by the guest admin).
-  - omp gets `--plugin-dir` naming a directory whose only file is a read-only `.mcp.json` with `mcpServers.emu-NAME` (`"type":"http"`), so omp lists each server as `emu-mcp:emu-NAME` (docker: `/etc/emu-mcp`; VM: `/private/var/emu-mcp`, installed root-owned by the guest admin; DECISIONS D-113).
+  - omp gets `--plugin-dir` naming a directory whose only file is a read-only `.mcp.json` with `mcpServers.emu-NAME` (`"type":"http"`), so omp lists each server as `emu-mcp:emu-NAME` (docker: `/etc/emu-mcp`; VM: `/private/var/emu-mcp`, installed root-owned by the guest admin).
 
   The repo's and the user's own servers still load in every CLI. These forms are unverified against the pinned CLIs.
 - **Calls.** What happens to a call depends on the tool's class:
@@ -3470,6 +3542,8 @@ The tool inside the session reads `.mcp.json`, so a server it declares runs in t
   - One call at a time runs per repo, so two `emu mcp file` never run the same call.
   - `emu outbox` never files an MCP call.
   - `emu rm` and `emu gc --delete` of a repo's last workspace remove its queue and filed record. The audit log stays.
+
+Design: D-113 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Previewing a session's port
 
@@ -3532,11 +3606,11 @@ The container is the boundary: no capabilities, read-only root, egress-filtered 
 
 A session has no `gh`, no GitHub token and no route to `api.github.com` (see [From session to push](concepts.md#from-session-to-push)). Issues reach it, and issue drafts leave it, through the host's `gh` with the host's own login. Both the container route and the macOS VM driver carry them.
 
-Every session also finds `emu-guide.md` in `$EMU_CONTEXT`, whatever flags the run took (D-121). It is emu's own account of:
+Every session also finds `emu-guide.md` in `$EMU_CONTEXT`, whatever flags the run took. It is emu's own account of:
 
 - what the session can't do;
 - how work leaves: by `emu review`, `emu import` and the owner's push, and that it commits work in progress at each
-  checkpoint, since a session can stop without warning and an import takes commits only (D-282);
+  checkpoint, since a session can stop without warning and an import takes commits only;
 - how to write an outbox draft;
 - the handoff note `~/emu-handoff.md` the session writes when it finishes: what it finished and where, and which step needs the host and why (see [Delegated tasks](#delegated-tasks));
 - what to tell the owner when a step needs the host.
@@ -3556,6 +3630,8 @@ emu outbox --show issue-a.md      # print one as it would be sent
 emu outbox --file                 # send them, asking for each
 emu outbox --task fix-login       # list the drafts of the repo's task fix-login
 ```
+
+Design: D-121, D-282 ([DECISIONS.md](../DECISIONS.md)).
 
 ### The tracker and the host's `gh`
 
@@ -3857,12 +3933,14 @@ The bundle holds only what the host repo lacks:
 
 ### Cached analysis
 
-emu keeps the analysis of a branch in `$EMU_STATE/analysis/<slug>.gob` (D-171): the assessment above, the hidden-character and large-file scans, the secret scan and the counts. `emu review`, and an import of branches that did not move, then start no gitleaks and run no `git log`, `diff` or `rev-list` for them.
+emu keeps the analysis of a branch in `$EMU_STATE/analysis/<slug>.gob`: the assessment above, the hidden-character and large-file scans, the secret scan and the counts. `emu review`, and an import of branches that did not move, then start no gitleaks and run no `git log`, `diff` or `rev-list` for them.
 
 - An entry is used only when everything the analysis depends on is unchanged: the branch tip and its merge base with `HEAD`, the repo's `accept_risky_paths`, `block_paths` and context paths, the risk rules and the size ceilings of this emu build, the gitleaks binary and version, the git binary, the repo's whole git config (`git config --list`) and the environment variables that change git's output. A change to any of them analyses the branch again.
 - The one thing the entries do not follow is the host's own `.gitattributes`, which can only change how the diff stat marks a binary file.
 - `emu land` never reads the file. A scan that failed or was skipped (gitleaks not installed) is never kept.
 - The file is derived data, capped at 16 MiB (most recently used first; entries unused for 30 days go). Deleting it only costs time.
+
+Design: D-171 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Review JSON (`emu review --json`)
 
@@ -3925,7 +4003,7 @@ verify = "just check-repo"
 **Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` key is set, else the base image.
 
 - emu runs `docker run --rm` with the export container's hardening (`--cap-drop ALL`, `no-new-privileges`, read-only root, `--user 1000:1000`), on a network of its own (below).
-- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](#session-environment-and-resources)). It also gets `--pids-limit 2048` and a time limit, after which emu stops it: 30 minutes, or the repo's `verify_timeout` (`5m` to `4h`, D-191).
+- `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as its sessions get them (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](#session-environment-and-resources)). It also gets `--pids-limit 2048` and a time limit, after which emu stops it: 30 minutes, or the repo's `verify_timeout` (`5m` to `4h`).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
 - There are no provider keys, no HOME volume (HOME is an empty 1 GiB tmpfs) and no workspace volume. `/work` is an anonymous volume removed with the container.
 - emu starts the proxy first, as `emu run` does. When it can't (or it refuses to restart while sessions are live), the run does not happen and the report says why.
@@ -3944,16 +4022,16 @@ verify = "just check-repo"
 
 An include path or sibling the host refuses (it is missing, or holds credentials) is a run that did not happen, with the reason. The command is a host-authored `bash -c` line, so a repo whose image holds its environment links it in the command itself: `verify = "ln -s /opt/venv .venv && just check"` (see the image extension notes).
 
-**Its network** (D-181; on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy, no GitHub and no key forwarder on it.
+**Its network** (on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy, no GitHub and no key forwarder on it.
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
 - The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](#npm-pypi-and-cratesio) and [Go modules](#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. The repo's `[repo.env]` table overrides any of them.
 - So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME is empty, so each run downloads again; packages the proxy already cached come from its cache.
 - The package managers' caches and a pinned toolchain land in HOME, the 1 GiB tmpfs, which counts against the run's memory. A repo whose toolchain and caches outgrow it keeps them in an image extension.
-- uv has no mirror setting (D-118): `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's own checkout, which is thrown away. Use `uv sync`, not `uv sync --locked` or `--frozen`.
+- uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's own checkout, which is thrown away. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and its 8 concurrent downloads with the sessions.
 
-**Hosts for the run** (D-191). A repo's `verify_allow` lists other hosts the run may reach, such as the CDN a test suite downloads a browser from. It is off by default.
+**Hosts for the run.** A repo's `verify_allow` lists other hosts the run may reach, such as the CDN a test suite downloads a browser from. It is off by default.
 
 ```toml
 [repo."/abs/path/to/repo"]
@@ -3967,19 +4045,19 @@ verify_allow = ["cdn.example.com"]
 - The hosts are part of the run key, and the import summary, `emu review` and `emu review --json` (`hosts`) name them for each run.
 - A listed host is one the branch's code can send data to. GitHub, listed, is one it could push to with a token it finds; the run holds none of a session's.
 
-**Where it runs (macOS VM route)** (D-186). A repo on the macOS VM route runs the same command in a throwaway clone of the newest golden, booted for the run and deleted after it.
+**Where it runs (macOS VM route).** A repo on the macOS VM route runs the same command in a throwaway clone of the newest golden, booted for the run and deleted after it.
 
 - The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it when the run ends, whether the command passed, failed, timed out or could not start. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](apple.md#leftover-scratch-bundles)).
 - It takes one of the two VM slots and counts against `machine_cap` like a session. With both slots in use the run is not run, `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. `emu import` never waits for a slot.
 - The VM gets the repo's `mem` and `cpus`, as its sessions do, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume. The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, the same seed and bundle, the same Git LFS objects, and the same `include` paths, `[repo.env]`, `siblings` (at a session's guest paths, `~/work/NAME` beside the repo included) and `base`. There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
 - Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway. Before anything is sent in, a self-check over the guest admin's login confirms that: the guest's pf filter is loaded, direct internet, the host's ssh and DNS and the proxy port fail, and the registry proxy answers. `emu run`'s watch of `vm-pf` and of the tunnel runs too. A run whose confinement is lost is not run.
-- With `verify_allow`, the tunnel also forwards the guest's proxy port, `127.0.0.1:3128`, to its VM slot's verify listener (`vm0-verify` at 3170 or `vm1-verify` at 3171), which allows those hosts alone; the slot's entry is set before the tunnel opens and dropped after it closes, as a session's repo hosts are (D-188). The self-check then requires a host off the list (`github.com`, or `example.invalid` when `github.com` is listed) to be refused there.
+- With `verify_allow`, the tunnel also forwards the guest's proxy port, `127.0.0.1:3128`, to its VM slot's verify listener (`vm0-verify` at 3170 or `vm1-verify` at 3171), which allows those hosts alone; the slot's entry is set before the tunnel opens and dropped after it closes, as a session's repo hosts are. The self-check then requires a host off the list (`github.com`, or `example.invalid` when `github.com` is listed) to be refused there.
 - The time limit (30 minutes, or `verify_timeout`) starts when the command's ssh starts. Cloning, booting, the identity check and sending the inputs in have a separate limit of 15 minutes; a VM that does not come up within it is not run, with the reason. At the time limit emu ends the agent's processes in the guest, as `docker stop` does in a container.
 - A run that fails because of emu, before the command (the golden missing, the VM not booting, a failed self-check), is `not run`, with the reason and `emu vm doctor` to try. A failure inside the script (bundle, fetch, checkout, include copy) is `could_not_start`, as in a container.
 - The registry proxy sees every VM's tunnel as the host, so a failed dependency fetch is not counted (`fetch_errors` stays 0).
 
 On the Linux VM route a run is the same in a throwaway `vm_dir/linux-verify-PID.bundle` of the Linux golden, with one
-difference (D-413): the command runs in a container of the golden's copy of the repo's image (the session image, or
+difference: the command runs in a container of the golden's copy of the repo's image (the session image, or
 its `image` extension), as a session's tool does ([Linux VM route](#linux-vm-route)), so it has the container
 route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
@@ -4035,7 +4113,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
 **When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with the image not built (`emu build refresh`, `emu build NAME`), and on a Linux host with Docker not running. On the VM routes (macOS) it happens when the route is not set up, the VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
 
-**Comparing with the base's failures** (D-148): see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
+**Comparing with the base's failures**: see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
 
 **Limits.**
 
@@ -4046,7 +4124,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - On the macOS VM route SwiftPM, CocoaPods and Carthage fetch their dependencies from git hosts, which the run can't reach unless `verify_allow` lists them. A package with dependencies must vendor them or keep them in the checkout through `include`. A cold Xcode build counts against the time limit; the boot does not.
 - The integration test `TestContainerVerifyReachesOnlyTheRegistryProxy` (`go test -tags integration ./internal/driver/docker`) covers the run's network (the registry proxy answers; a direct connection, the egress proxy, GitHub and DNS for an outside name do not) and the flag. `TestContainerVerifyReachesItsAllowedHosts` covers `verify_allow`: the listed host answers through the proxy, GitHub and a direct connection do not, and the report names the host.
 
-**In the session** (D-145). When the repo sets `verify`, the session has `$EMU_CONTEXT/emu-verify` (`/emu-context/emu-verify`, or `/private/var/emu-context/emu-verify` on the macOS VM route), read-only and executable. Run it inside the repo's work tree.
+**In the session.** When the repo sets `verify`, the session has `$EMU_CONTEXT/emu-verify` (`/emu-context/emu-verify`, or `/private/var/emu-context/emu-verify` on the macOS VM route), read-only and executable. Run it inside the repo's work tree.
 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
 - It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
@@ -4057,9 +4135,11 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Its status is the command's. 124 means it was stopped at the time limit, 125 that it could not start the command (no verify command or time limit, not in a repo, another run holds the lock, a clone step failed), and 2 is a usage error.
 - In-session checks are feedback; `emu import`'s run is the gate.
 
+Design: D-118, D-145, D-148, D-181, D-186, D-188, D-191, D-413 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Comparing with the base's report
 
-A repo whose base already fails some tests (missing tools, an environment the image lacks) can set `verify_report` (D-148) next to `verify`:
+A repo whose base already fails some tests (missing tools, an environment the image lacks) can set `verify_report` next to `verify`:
 
 ```toml
 [repo."/abs/path/to/repo"]
@@ -4093,14 +4173,16 @@ verify_report = "junit:build/junit.xml"
   A run that timed out or could not start is flagged whatever its report says.
 - **The names are the session's text.** They are sanitized to one line each. In the text reports, when stdout is not a terminal, they sit between `BEGIN/END SESSION-AUTHORED VERIFY REPORT` lines, marked untrusted. `--json` marks them `"untrusted": true`.
 - **Limits.**
-  - The report is written by the command, which runs the branch's files. A branch can write a report that lists only the base's failures; the comparison is as honest as the test code (D-056).
+  - The report is written by the command, which runs the branch's files. A branch can write a report that lists only the base's failures; the comparison is as honest as the test code.
   - Test identity is class and name.
   - A flag removed here is still the owner's to read: `emu review` shows the lists, and the import still lists changes to scripts for review.
   - The in-session `emu-verify` does not compare.
 
+Design: D-056, D-148 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Import pre-check in the session
 
-`emu-precheck` (D-143, D-144) applies `emu import`'s own rules to the session's commits. It reports the commits and paths `emu import` would block or flag, with the reason for each, so the agent can fix them before import.
+`emu-precheck` applies `emu import`'s own rules to the session's commits. It reports the commits and paths `emu import` would block or flag, with the reason for each, so the agent can fix them before import.
 
 - **Build and install.** `just build` builds `bin/emu-precheck-linux-arm64`, `bin/emu-precheck-linux-amd64` and `bin/emu-precheck-darwin-arm64`. Each is a static binary bound to the SHA-256 of `bin/emu`. `just install` copies them beside `emu`.
   - emu picks the helper for the session's platform and mounts it only when it was built for this emu.
@@ -4114,9 +4196,11 @@ verify_report = "junit:build/junit.xml"
 - **At commit time** it runs only when the repo sets `commit_hook`; see [Commit hooks in the session](#commit-hooks-in-the-session).
 - **What it is not:** a gate. It reads the commits as they are, so a later commit that reverts a change does not clear a block. The agent can ignore its output.
 
+Design: D-143, D-144 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Commit hooks in the session
 
-A repo's `commit_hook` and `commit_msg_hook` policy keys (D-133) give the agent the owner's fast checks on every commit it makes in the session. These are typically format and lint, not the full suite:
+A repo's `commit_hook` and `commit_msg_hook` policy keys give the agent the owner's fast checks on every commit it makes in the session. These are typically format and lint, not the full suite:
 
 ```toml
 [repo."/abs/path/to/repo"]
@@ -4131,13 +4215,15 @@ commit_msg_hook = 'check-msg "$1"'
 - **How emu installs them.** The hook is emu's own script (`wsscript.CommitHookScript`) under git's name, beside the key's command. It sits in a directory outside the workspace and HOME that the session can't write: a read-only bind mount at `/emu-hooks` on the container route, root-owned `/private/var/emu-hooks` on the macOS VM route.
   - The session's environment points `core.hooksPath` at it through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`. git applies these after every config file, so editing the clone's `.git/config`, `.git/hooks` or the repo does not change the hook.
   - While a key is set, the repo's own hooks don't run in the session (a clone has none in `.git/hooks`).
-  - A policy `env` table can't set any `GIT_CONFIG_*` name (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`): the policy is refused with an error naming the key (D-155).
+  - A policy `env` table can't set any `GIT_CONFIG_*` name (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`): the policy is refused with an error naming the key.
 - **What it is not:** a gate. `git commit --no-verify` skips both hooks, and the agent can unset the variables. emu keeps no record of a passing run, because the hook runs where the agent could forge one. `emu import`'s checks, `verify` and the owner's review decide.
-- **The import pre-check** (D-143). In a session that has `EMU_PRECHECK`, the pre-commit hook runs `$EMU_PRECHECK --staged` before the owner's command. Status 1 refuses the commit, because `emu import` would refuse it. Another failure is reported and holds nothing up. The owner's command runs either way.
+- **The import pre-check.** In a session that has `EMU_PRECHECK`, the pre-commit hook runs `$EMU_PRECHECK --staged` before the owner's command. Status 1 refuses the commit, because `emu import` would refuse it. Another failure is reported and holds nothing up. The owner's command runs either way.
+
+Design: D-133, D-143, D-155 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Landing a commit
 
-`emu land` (D-149, D-150, D-157; [design/host-tasks.md](design/host-tasks.md) section 5.6) brings an imported commit, or an ordered series of them, into the checked-out branch. It does so only after the owner confirms it in a window of emu's own:
+`emu land` ([design/host-tasks.md](design/host-tasks.md) section 5.6) brings an imported commit, or an ordered series of them, into the checked-out branch. It does so only after the owner confirms it in a window of emu's own:
 
 ```sh
 emu land --branch feat ~/src/app                    # merge the tip of refs/agent/<slug>/feat, hooks off
@@ -4151,7 +4237,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **The confirmation.** emu runs `emu-confirm` with a JSON document on its stdin. `just install` installs it beside emu; it is built from `vm/` and signed ad hoc by `just build`.
   - The window shows the repo, the branch the commit lands into, the mode, the full commit, the commits it brings, and the diff stat of the landing (from HEAD to the tree the landing leaves).
   - It also shows every list of the import report: hooks and agent config, accepted by host policy (so an accepted `AGENTS.md` is listed by path), review before building, hidden or bidi characters, large files, CI configuration (`.github/workflows`, `.github/actions` and the repo's `ci_paths`), the issues the commits' messages close when merged (a reference after `fixes`, `closes`, `resolves` and their forms), the secret scan and the verify state (`NOT RUN` when it did not run).
-  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff. When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse (D-149, D-194).
+  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff. When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse.
   - Everything the session wrote is shown escaped, under a heading that marks it untrusted. None of it is used in the window's own words or in the authentication prompt.
   - The Confirm button asks LocalAuthentication for Touch ID, or for the login password when Touch ID is unavailable or the owner picks the password.
   - Cancel, closing the window, or no answer within 15 minutes lands nothing.
@@ -4183,7 +4269,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - A driver whose name holds `=` can't be named by `git -c`, so `emu land`, `emu import` and `emu review --branch` refuse while one is defined.
   - The merge command that `emu import` and `emu review --branch` print carries the same settings.
   - The status checks around a landing keep your filters on: the clean-tree check before it, the completeness check of a rerun and the final check of an undo. They read the landed files through your `clean` filters, as your next `git status` does; turning them off would show git-lfs files as modified.
-- **Record.** The landing is a `land` task action in the session record (D-138), with the branch, the commit, the mode (`merge` or `apply`) and `confirmed` (`touch_id` or `password`).
+- **Record.** The landing is a `land` task action in the session record, with the branch, the commit, the mode (`merge` or `apply`) and `confirmed` (`touch_id` or `password`).
   - `emu log` shows it, for example `land via terminal branch feat 0123456789ab apply confirmed touch_id` for the repo's own branch, which has no task name.
   - Each commit of a series has its own line. Its `series` field lists every commit the confirmation covered, in order (`emu log` adds `series <sha12>,<sha12>,...`). So the record shows what one confirmation covered and which of it landed.
 - **Journal and recovery.** Before it changes anything, `emu land` writes `$EMU_STATE/land/<hash>.json` (one per work tree). The journal holds the branch and its commit before, the commit, the resulting tree, the mode, and every path the landing changes. It is removed once the landing is recorded.
@@ -4194,11 +4280,13 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - Some journal files hold no landing: empty (as a power loss can leave one), not JSON, or with a ref that is not a branch, an id that is not 40 or 64 hex digits, or a path outside the work tree. `emu land` and `--abort` alike remove such a file with a note, and `emu land` goes ahead.
   - In a series, the journal is the commit being landed. `--abort` and a rerun deal with that commit alone, and say which commits of the series landed and which need a new `emu land`.
 - **Lock.** While it works out the landing and while it does it, `emu land` holds the lock every import into the repo's git directory takes, without waiting: `error: an import or a landing into <repo> is running; run emu land again once it has finished`. The lock is not held while the window waits for the owner.
-- **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A host agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](#the-host-tools-lock-down-profile), D-123, D-147).
+- **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A host agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](#the-host-tools-lock-down-profile)).
+
+Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Pushing a commit for a pull request
 
-`emu land --push [--task NAME] --branch B [repo]` (D-194; [design/pr-landing.md](design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
+`emu land --push [--task NAME] --branch B [repo]` ([design/pr-landing.md](design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
 
 ```toml
 [repo."/Users/me/src/app"]
@@ -4227,6 +4315,8 @@ push_repo = "me/app"        # the GitHub repository it must reach, on gh_host (g
   - Never interpolate event text (commit messages, author names, branch names, pull request titles and bodies) into `run:`; pass it through `env:`.
   - Do not use `pull_request_target` to check out or run a head's code.
   - Add a ruleset on `emu/**` that lets only you create and update those branches and keeps workflow tokens from pushing to them; delete head branches automatically after merge.
+
+Design: D-194 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Upgrading
 
@@ -4263,8 +4353,8 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 
 ## Linux guest image
 
-emu builds its own arm64 Linux image for the Linux VMs of the #62 plan (docs/design/vm-driver.md section 10,
-DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
+emu builds its own arm64 Linux image for the Linux VMs (docs/design/vm-driver.md section 10). The Linux VM route's
+sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
 
 - **What is in it.** Debian 13 genericcloud arm64, customised by `vm/host/guest/linux/provision.sh`:
   - the accounts `admin` (passwordless sudo, emu's login for root steps) and `agent` (no sudo), keys only from the
@@ -4274,9 +4364,9 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
     and DHCP, loaded before the network, and sshd does not start without it;
   - Docker Engine at pinned versions, off at boot, with its proxy and every login's proxy variables set to the
     session tunnel's `http://127.0.0.1:3128`;
-  - git, Git LFS, curl, the CA certificates and procps, which a session's workspace scripts and self-check use
-    (D-404). No agent CLI or toolchain: a Linux VM session's tool runs in a container of the session image, which
-    the golden carries (D-410, D-411);
+  - git, Git LFS, curl, the CA certificates and procps, which a session's workspace scripts and self-check use.
+    No agent CLI or toolchain: a Linux VM session's tool runs in a container of the session image, which
+    the golden carries;
   - `console=hvc0` with `serial-getty@hvc0` masked, no host keys, an empty `/etc/machine-id`, and cloud-init for the
     golden's first boot only;
   - `/etc/emu/manifest` (the pinned inputs and installed versions) and `/etc/emu/packages` (every package);
@@ -4294,23 +4384,22 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   any branch, it only builds and keeps the disk as a workflow artifact for 7 days, unless `build_only` is unchecked.
   A pull request that changes `vm/host/guest/linux/` or the workflow also runs the build, and never publishes.
   The package must be public for emu's anonymous pull. The Linux VM route needs an image published after its
-  packages were added to `provision.sh` (D-404): an earlier pin (v0.4.0's included) names other assets, so until a
+  packages were added to `provision.sh`: an earlier pin (v0.4.0's included) names other assets, so until a
   release publishes the new image and its line is pinned, build it with `just linux-image` and make the golden with
   `emu vm golden linux --file`.
 - **Building it yourself.** `just linux-image OUT [BASE]` runs `vm/host/guest/linux/build.sh` in one privileged arm64
   Docker container (2 CPUs, 4 GB) and writes `OUT/disk.tar.xz`, `OUT/manifest`, `OUT/packages` and `OUT/assets`.
   BASE is a local copy of the pinned Debian tarball. It takes about 3 minutes plus downloads. Two builds of the same
-  sources give the same asset digest, manifest and package list and the same files, but not the same disk bytes
-  (D-390).
+  sources give the same asset digest, manifest and package list and the same files, but not the same disk bytes.
 - **`emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.** Pulls the pinned image by digest, refuses it unless the
   manifest, its assets annotation and the disk match, and makes `vm_dir/linux-golden-<digest>.bundle` with
   `emu-vm linux-create`: a sparse disk of N GB (default 32), and a seed with a host key made on the host (pinned in
   `linux-golden-<digest>.bundle.known_hosts` before the guest first runs) and the `admin` and `agent` keys from
   `~/.config/emu/vm/linux/`. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
   cloud-init and powers itself off. A second boot, in a Linux slot of its own (2 CPUs, 2 GB, under `linux_vm_mem`, at
-  most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker load` in the guest;
-  D-410). The session image (`emu:latest`) is the one `image.pin` pins for this emu's `image/` sources, pulled by
-  digest with emu's own registry client into the image cache, `~/.local/state/emu-host-shared/images/` (D-510): no
+  most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker load` in the guest).
+  The session image (`emu:latest`) is the one `image.pin` pins for this emu's `image/` sources, pulled by
+  digest with emu's own registry client into the image cache, `~/.local/state/emu-host-shared/images/`: no
   Docker is needed on the host. When no pin names this emu's sources (a checkout whose `image/` changed since the
   release), it is the host Docker's `emu:latest` instead, by `docker save`. Every image extension built on the host's
   base (`emu build NAME`) is loaded too, from the host's Docker (one built on an earlier base is named and left out;
@@ -4329,15 +4418,17 @@ DECISIONS D-390 to D-394). The Linux VM route's sessions clone the golden made f
   archive and session images), the newest marked as the one Linux VM sessions clone. `emu vm golden rm NAME` deletes
   an older one with its `.known_hosts`, `.assets` and `.images`; the newest stays.
 
+Design: D-390 to D-394, D-404, D-410, D-411, D-510; issue #62 ([DECISIONS.md](../DECISIONS.md)).
+
 ## Linux VM route
 
-On macOS (DECISIONS D-400 to D-405, D-512) every session of the Linux route runs in a Linux VM of its own, cloned from
+On macOS every session of the Linux route runs in a Linux VM of its own, cloned from
 the newest Linux golden (`emu vm golden linux`) and deleted at the session's end. `--force-linux` and
 `route = "container"` take it too; Apple repos keep the macOS VM route. A Linux host runs the route in Docker
 containers. `emu policy show` prints `linux_vm_mem`.
 
 **Run the root checks below once on your host.** Until they pass, the guest is known to be confined by its own
-nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages (D-404).
+nftables filter and the session's ssh tunnel only. Its golden needs an image with the session packages.
 
 How a session runs (docs/design/vm-driver.md section 11):
 
@@ -4348,13 +4439,13 @@ How a session runs (docs/design/vm-driver.md section 11):
   (`emu-guest-filter.service`) active, the session identity over the admin's ssh (`guest.sh session-id`, whose fresh
   host key every later connection pins), the tunnel to its slot's proxy listeners in the instance's proxy VM (below),
   the self-check, the workspace and the tool as `agent` in `/home/agent/work/repo`.
-- The tool runs in a container of the golden's copy of the session image (D-411), so it has the container route's
+- The tool runs in a container of the golden's copy of the session image, so it has the container route's
   agent CLIs and toolset. While the workspace goes in, the admin starts the guest's Docker; then `sudo docker run`
   over the admin's ssh starts the container with the container route's hardening (no capabilities, read-only root,
   user 1000), the guest's network (its loopback carries the tunnel), `/home` (HOME and workspace) at the guest's
   paths, emu's root-owned installs read-only, the proxy variables pointing at the tunnel's `http://127.0.0.1:3128`,
   and the session's environment. The agent has no Docker socket. A repo's `image = "NAME"` runs the golden's copy of
-  `emu-NAME:latest`. `emu verify` runs its command in the same container (D-413).
+  `emu-NAME:latest`. `emu verify` runs its command in the same container.
 - The workspace lives between sessions in `~/.local/state/emu/vm/linux-ws/<slug>/`, as the macOS VM route's does
   (repo.tar, home.tar, the export and the status probe). `emu ls` shows these workspaces with route `linux-vm`, and
   live sessions under "running VM sessions". `emu sync` queues for the next session.
@@ -4366,12 +4457,14 @@ How a session runs (docs/design/vm-driver.md section 11):
 - `--shm` sizes the container's `/dev/shm` (default 1g, as on the container route).
 - A session refuses a golden whose session image was built from other image sources than this emu's (`image.pin`),
   or that records none, and one that lacks the repo's image extension or holds another build of it than the host's
-  (or when the host's Docker cannot report that extension), each with `emu vm golden linux` (D-412): after `emu build
+  (or when the host's Docker cannot report that extension), each with `emu vm golden linux`: after `emu build
   refresh` or `emu build NAME`, make the golden again.
+
+Design: D-400 to D-405, D-411, D-412, D-413, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Docker in a session
 
-*(`docker`, `verify_docker`, `docker_mem`; D-470 to D-476.)* A repo whose `[repo]` table sets `docker = true` gets a
+*(`docker`, `verify_docker`, `docker_mem`.)* A repo whose `[repo]` table sets `docker = true` gets a
 rootless Docker Engine of the agent's own in its session's VM; a repo without it gets no socket, as above. The engine
 runs as the agent's uid (rootlesskit, slirp4netns), so neither the agent nor anything it starts is root in the guest:
 the guest's own filter stays loaded, and `docker run --privileged` gives only the root of the engine's user namespace,
@@ -4439,6 +4532,8 @@ one ([Policy file](#policy-file)).
   run". The run's key includes the Linux image's sources, and the report names the images the engine held at the end
   (`with Docker images NAME@DIGEST`).
 
+Design: D-470 to D-476 ([DECISIONS.md](../DECISIONS.md)).
+
 ### Slots and the memory cap
 
 Linux VMs do not count against the two macOS VMs. They take one of four slots of their
@@ -4447,7 +4542,7 @@ session starts only while the memory of every running Linux VM, its own included
 `linux_vm_mem` (a size, at least `1g`; default half the host's memory). Beyond either, a session is refused, naming the
 holders, or with `--wait` queued. A VM whose size and the proxy VM's 2 GB together exceed `linux_vm_mem` is refused at
 once, never queued (so `linux_vm_mem` must be at least `mem` plus 2 GB). A Linux
-VM has no memory balloon: its memory goes back to the host when the session ends (D-402), so size `mem` for the work
+VM has no memory balloon: its memory goes back to the host when the session ends, so size `mem` for the work
 and use `idle_timeout` to end idle sessions.
 
 Measured on one host ([linux-vm-load.md](linux-vm-load.md)): a Docker session's VM held its whole `mem` within 45 s of
@@ -4455,10 +4550,12 @@ starting, `ps` showed it at up to 1.9 times that, and three 4 GiB sessions at on
 Go module of emu's size built and ran its tests, race tests included, in 2 GiB; at 1 GiB the guest killed race-test
 binaries.
 
+Design: D-402 ([DECISIONS.md](../DECISIONS.md)).
+
 ### The proxy VM
 
 The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy: each emu instance has
-a proxy VM of its own (DECISIONS D-460 to D-467 and D-511, docs/design/vm-driver.md section 13), one Linux VM that
+a proxy VM of its own (docs/design/vm-driver.md section 13), one Linux VM that
 holds only emu's proxy services: Squid with the `squid.conf` and allowlists emu renders for the Docker stack (the same
 rules), the Go module proxy, and each session's key forwarder and MCP gateway. A macOS VM session needs a Linux golden
 for it (`emu vm golden linux`).
@@ -4466,7 +4563,7 @@ for it (`emu vm golden linux`).
 - **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
   the newest Linux golden, kept between boots: its disk holds the Go module cache. Its first boot loads the proxy's
   images: Squid at `compose.yaml`'s pinned digest and the Go module proxy, key forwarder and MCP gateway images for
-  this emu's sources, each pulled by digest into the image cache when `image.pin` pins it (D-510), else built in this
+  this emu's sources, each pulled by digest into the image cache when `image.pin` pins it, else built in this
   host's Docker. Each copy must have the image's layers. `<bundle>.json` records them. A new Linux golden or a changed
   image makes the bundle again (and empties the Go module cache).
 - **How sessions reach it.** Through the host only. The proxy VM's relay, an ssh as its admin, forwards owner-only
@@ -4582,6 +4679,8 @@ VM. Three things differ from the Linux tests:
 - **Slots.** A test boots one macOS VM, or two for `TestVMThirdSessionRefusedAndQueued`, `TestVMRepoHostsPerSlot`,
   `TestVMGuestToGuestBlocked` and `TestVMLeaseSpoofRecorded`, and the proxy VM beside either. The macOS slots are the
   host's, shared by every instance: a slot holder names its instance.
+
+Design: D-460 to D-467, D-510, D-511 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Updating pins
 

@@ -105,12 +105,12 @@ hostnames on an allowlist.
 its class's slice of a per-profile pool. `emu run` creates it, joins the proxy to it and removes it at the end. `emu
 reap` removes any that a killed `emu run` left. Sessions therefore cannot reach each other's listening services.
 
-On macOS each session runs in a VM of its own (the Linux route in a Linux VM, D-512). The guest's own filter and the
+On macOS each session runs in a VM of its own (the Linux route in a Linux VM). The guest's own filter and the
 host's pf allow it nothing but its ssh tunnel to the session's slot of listeners in the proxy VM, so sessions cannot
 reach each other there either ([Linux VM route](reference.md#linux-vm-route)).
 
 **Proxy.** The only route out is the Squid proxy: CONNECT to port 443, to allowlisted hostnames only. It is the
-`emu-proxy` container on a Linux host and runs in the proxy VM on macOS (D-460 to D-467). Squid serves each listener
+`emu-proxy` container on a Linux host and runs in the proxy VM on macOS. Squid serves each listener
 only to its own profile's sessions, so an `llm` session cannot use the `dev` listener.
 
 **Per-tool lists.** Each session reaches its own tool's vendor hosts and no other vendor's:
@@ -173,6 +173,8 @@ fails at once); a lookup or connection that takes longer than the wait shows as 
 failure. `emu run` notes when the running engine's version differs from the one in `$EMU_STATE/verified.json`.
 `just integration`, which runs as its own emu instance, records the version it passed on in the default instance's
 `verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
+
+Design: D-460 to D-467, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Remote MCP servers
 
@@ -467,8 +469,10 @@ It refuses:
 - a conflict;
 - a quarantined repo.
 
-A killed landing is undone by `emu land --abort` or finished by a rerun ([Landing a commit](reference.md#landing-a-commit),
-D-149, D-150).
+A killed landing is undone by `emu land --abort` or finished by a rerun
+([Landing a commit](reference.md#landing-a-commit)).
+
+Design: D-149, D-150 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Checks on imported commits
 
@@ -482,12 +486,12 @@ the repo.
 
 - After the refs are written, `emu import` runs it with `bash -c` against a checkout of each branch tip.
 - It runs as the agent user with the repo's `cpus` and `mem`, a 2048-process cap and a 30-minute limit, which the
-  repo's `verify_timeout` can set from 5 minutes to 4 hours (D-191).
+  repo's `verify_timeout` can set from 5 minutes to 4 hours.
 - It has no provider keys and no host path. It runs in a fresh container from the repo's session image, with the
   export container's hardening, and with no HOME or workspace volume.
 - Its only network reaches emu's read-only registry proxy (`emu-goproxy`), with a `dev` session's registry settings
-  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder (D-181), unless the repo's
-  `verify_allow` lists hosts: the run then reaches those alone through emu's proxy (D-191).
+  plus Hex's and rustup's mirrors. There is no web proxy, no GitHub and no key forwarder, unless the repo's
+  `verify_allow` lists hosts: the run then reaches those alone through emu's proxy.
 - The branch's own commits arrive as a thin git bundle on stdin, on top of a read-only copy of the history of the host's
   HEAD and base branch.
 
@@ -498,14 +502,14 @@ The untrusted code runs only inside that container or VM. Its result is only as 
 the scripts the command calls, which the import lists under "review before building".
 
 - On the macOS VM route it runs in a fresh clone of the golden, booted for the run and deleted after it, with the same
-  inputs and the registry proxy as its only network (D-186). It needs a free VM slot; without one the summary says
+  inputs and the registry proxy as its only network. It needs a free VM slot; without one the summary says
   it was not run.
 - Dependencies come from the committed lockfile through the registry proxy: npm, PyPI, crates.io, Hex, Go modules and
   rustup toolchains. A git dependency, or anything else the proxy does not serve, must be in the image (an `image`
   extension) or vendored. A registry outage fails the run, and the report names the failed fetch.
 - Branch code can encode data in the package names it asks the registries for. A `dev` session can do the same, and
   the run holds nothing a session of the repo does not.
-- With `verify_report` set (D-148), the branch's test report is compared with the base's. A failing branch with no new
+- With `verify_report` set, the branch's test report is compared with the base's. A failing branch with no new
   failure is not flagged; this is the only way a flag goes away. The report is the command's own file, read as
   untrusted text.
 
@@ -528,6 +532,8 @@ Check attestations and verified-cache pre-push stamps are **not carried** from a
 valid one: its gate stops at the first stage that needs Docker, and only the host's wrapper writes the stamp. Both are
 regenerated on the host, on the imported SHA. There is no `emu push` command.
 
+Design: D-148, D-181, D-186, D-191 ([DECISIONS.md](../DECISIONS.md)).
+
 ### GitHub access
 
 `api.github.com` stays denied in `--net dev`, and a session has no `gh` and no GitHub token. The host reads issues and
@@ -545,14 +551,14 @@ PRs and files follow-ups on the session's behalf (container and macOS VM routes)
 
 Besides the session and the owner, emu has a third actor, and it is the main way to use emu: an agent on the host that
 drives emu with the owner's credentials. An example is omp running `emu run`, `emu review` and `emu outbox`
-([DECISIONS.md](../DECISIONS.md) D-057: the host's `omp` runs on the host).
+(the host's `omp` runs on the host).
 
 This agent is not sandboxed, and it reads text the session wrote: `emu run -p` output, commit subjects and diffs in
 `emu review`, verify output, outbox drafts, denied hosts, and the files of every merged branch. Text a session plants
 there can be an instruction to that agent, as an issue body can be one to the session.
 
 **The task model.** A host agent does not run sessions itself. It starts a *task* for the owner and gets it back like a
-subagent's result ([design/host-tasks.md](design/host-tasks.md), [DECISIONS.md](../DECISIONS.md) D-123). The flow is:
+subagent's result ([design/host-tasks.md](design/host-tasks.md)). The flow is:
 
 1. `task_start` (or `emu task start`) opens the task's own workspace, with its own clone, an empty HOME and nothing in
    the host repo. It runs one session on `--net llm` with the repo's caps and no option the caller can widen. It returns
@@ -575,6 +581,8 @@ The verbs, the trust rules and the shapes are in [Delegated tasks](reference.md#
 [The task control surface](reference.md#the-task-control-surface-emu-host-serve) and
 [Landing a commit](reference.md#landing-a-commit). Every start, send, cancel, land request and land is a line of the
 session record, which `emu log` prints.
+
+Design: D-057, D-123 ([DECISIONS.md](../DECISIONS.md)).
 
 ### What emu does about it
 
@@ -618,7 +626,7 @@ Shapes are in [reference.md](reference.md).
 ### What the control surface and the profile restrict
 
 `emu host setup`, `run` and `check` set up a lock-down profile for the host tool
-([The host tool's lock-down profile](reference.md#the-host-tools-lock-down-profile), D-153):
+([The host tool's lock-down profile](reference.md#the-host-tools-lock-down-profile)):
 
 - claude, codex or omp get no shell, edit, write or web tool.
 - emu's seven task tools, bound to one repo, are the tool's only MCP server.
@@ -626,7 +634,7 @@ Shapes are in [reference.md](reference.md).
   the repo's untracked and ignored files, and every network host but the tool's provider. It never lets the tool write
   under `$EMU_STATE`, where the control socket is.
 
-Confinement is required (D-147): emu starts a tool only under srt.
+Confinement is required: emu starts a tool only under srt.
 
 The profile also installs a guide for the agent
 ([internal/hostprofile/host-agent-guide.md](../internal/hostprofile/host-agent-guide.md)): delegate with a task, read
@@ -639,6 +647,8 @@ only for a tool started with `emu host run`. A tool started any other way (the o
 another agent) has its shell and your credentials. It can run `git merge` on an unreviewed ref, run emu in a
 pseudo-terminal so the terminal check passes, and edit its own settings. `emu host check` sees such a tool only while it
 runs, and emu cannot stop it.
+
+Design: D-147, D-153 ([DECISIONS.md](../DECISIONS.md)).
 
 ### What an injected host agent can still do
 
@@ -700,23 +710,22 @@ A database or other server a gate needs can run as a process inside the session,
 extension; the `web-test` template's `emu-pg` starts PostgreSQL.
 
 **Docker in a session.** The owner can give a repo's sessions a Docker engine of their own with the policy key
-`docker = true` (and its verify runs one with `verify_docker`). Only the Linux VM route on macOS serves it (D-470);
+`docker = true` (and its verify runs one with `verify_docker`). Only the Linux VM route on macOS serves it;
 every other route refuses the session, since a Linux host's engine would share the host's kernel. What it does and
 does not hold:
 
 - **Not root.** The engine is rootless and runs as the agent's uid. `docker run --privileged` gives the root of the
-  engine's user namespace, which is that uid, never root in the guest; the guest's filter stays loaded (D-470, D-476).
+  engine's user namespace, which is that uid, never root in the guest; the guest's filter stays loaded.
 - **The VM is the boundary.** Nested containers share the session VM's kernel and nothing else: no other session, no
   host Docker. A kernel escape from one reaches only its own VM, which the guest's filter, the host's pf, the tunnel and
   Squid's lists still confine.
 - **Egress is the session's.** Nested containers have no direct connection and no DNS; they reach the session's proxy
   and its lists, as the agent does. On `dev`, public images of the default registry come through emu's read-only image
-  route and no registry host is on any session's list; on `llm` a pull fails unless `allow_llm` names the hosts
-  (D-471, D-472).
+  route and no registry host is on any session's list; on `llm` a pull fails unless `allow_llm` names the hosts.
 - **Limits are the VM's.** Nested `--memory` and `--cpus` are not enforced; `docker_mem` is added to the VM's memory,
-  which bounds everything (D-474).
+  which bounds everything.
 - **Nothing outlives the VM.** The engine is stopped and the files its containers wrote under other ids are given back
-  to the agent before every export, recovery included, so they reach `emu import` like any other work (D-475).
+  to the agent before every export, recovery included, so they reach `emu import` like any other work.
 
 The mechanics, the image source per profile and the `NO_PROXY` rule are in
 [Docker in a session](reference.md#docker-in-a-session).
@@ -725,25 +734,30 @@ Licensed read-only datasets (for example a multi-GB audio corpus) stay host-only
 CI. There are two reasons: the licence, and the fact that a `dev` session can send any file it reads to an allowlisted
 host.
 
+Design: D-470, D-471, D-472, D-474, D-475, D-476 ([DECISIONS.md](../DECISIONS.md)).
+
 ## Other owner decisions and their status
 
 [DECISIONS.md](../DECISIONS.md) gives each of these decisions with its reasons and its status:
 
-- policy keys `include` (D-048), `context` (D-049), `siblings` (D-050), `base` (D-051), `build_output` (D-052);
-- a per-repo image extension (D-053). It is implemented on the container route as the `image` policy key and
+- policy keys `include`, `context`, `siblings`, `base`, `build_output`;
+- a per-repo image extension. It is implemented on the container route as the `image` policy key and
   `emu build NAME`; see [Adding a toolchain](reference.md#customising-the-allowlist).
-- risky-path acceptance (D-054);
-- host-brokered GitHub context (D-055), implemented on the container and macOS VM routes;
-- checks on imported commits (D-056). The gitleaks scan at import is implemented, and so is the `verify` policy key on
-  both routes (D-186 for the macOS VM route); see [From session to push](#from-session-to-push).
-- `omp` stays on the host and sessions run claude, codex and gemini (D-057). Owner config reaches a session through
+- risky-path acceptance;
+- host-brokered GitHub context, implemented on the container and macOS VM routes;
+- checks on imported commits. The gitleaks scan at import is implemented, and so is the `verify` policy key on
+  both routes; see [From session to push](#from-session-to-push).
+- `omp` stays on the host and sessions run claude, codex and gemini. Owner config reaches a session through
   `home_seed`; see [Owner config in HOME](reference.md#owner-config-in-home) and
   [MCP servers in a session](reference.md#mcp-servers-in-a-session).
-- capturing linked worktrees on export (D-058);
-- Docker as the container backend (D-005). On macOS it is superseded: the Linux route runs in Linux VMs (D-512), and
+- capturing linked worktrees on export;
+- Docker as the container backend. On macOS it is superseded: the Linux route runs in Linux VMs, and
   Docker serves the container route on a Linux host.
 
 Where this page does not describe a mechanism, treat it as not yet available.
+
+Design: D-005, D-048, D-049, D-050, D-051, D-052, D-053, D-054, D-055, D-056, D-057, D-058, D-186, D-512
+([DECISIONS.md](../DECISIONS.md)).
 
 ## Limits and notes
 
@@ -804,14 +818,18 @@ that vendor. emu sets, checks and reports none of them.
 - A queued write never runs in the session that queued it. An agent cannot build on its result until a later session
   reads `$EMU_CONTEXT/mcp-results.md`.
 - The tool-configuration forms for claude, codex and gemini, and the interoperability with real OAuth servers, are not
-  yet checked live (the owner's manual list with #135).
+  yet checked live (the owner's manual list).
 - Other local accounts cannot enter the VM gateway's mode 700 socket directory, as for the key forwarder.
+
+Issues: #135.
 
 ### One user per Mac
 
 emu assumes one user on the Mac. Other local accounts are considered in two places only: the key forwarder's Unix
-socket (DECISIONS D-023) and the MCP gateway's. Each is in a mode 700 directory only the owner can enter. Nothing else is
-designed or tested for a second account.
+socket and the MCP gateway's. Each is in a mode 700 directory only the owner can enter. Nothing else is designed or
+tested for a second account.
+
+Design: D-023 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Trusted vendor CLIs
 
@@ -855,8 +873,10 @@ directly, unfiltered.
 A held-key session cannot reach its provider's API host itself. Squid refuses it on the session's own listener on both
 routes, and only the forwarder reaches it, through the `keys` listener.
 
-Verification with real keys is pending (#135), and whether each provider acts on the refused fields is not yet checked
+Verification with real keys is pending, and whether each provider acts on the refused fields is not yet checked
 live.
+
+Issues: #135.
 
 ### Rust toolchains
 
@@ -891,14 +911,16 @@ before `--min-free` sees it fill. Container caps do not bound native processes o
 
 ### Shared kernel
 
-On macOS no session shares a kernel with another or with the host: each runs in a VM of its own (D-512), and so does
+On macOS no session shares a kernel with another or with the host: each runs in a VM of its own, and so does
 its Docker engine when the owner turns one on. Nested containers share only that VM's kernel.
 
 On a Linux host the container route's sessions share the host's kernel with everything else on it: other containers,
 Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000)
 would reach all of it. The session network's bridge has no address in the host's root namespace
 (`gateway_mode_ipv4=isolated`). That keeps sessions off services listening there, but does not stop a kernel escape.
-That is why a Linux host's route refuses `docker = true` (D-012, D-470).
+That is why a Linux host's route refuses `docker = true`.
+
+Design: D-012, D-470, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ### Non-interactive runs
 

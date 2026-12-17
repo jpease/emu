@@ -50,7 +50,7 @@ refuse an older image. `emu build all`, `emu build base` and `emu build NAME` co
 
 ## Upgrading from an emu with the container route on macOS
 
-On macOS this emu runs every non-Apple session in a Linux VM and no longer uses Docker (DECISIONS D-512). It doesn't
+On macOS this emu runs every non-Apple session in a Linux VM and no longer uses Docker. It doesn't
 migrate or import workspaces kept in Docker volumes. **Before upgrading, bring your work back with the earlier emu**:
 run `emu import` (or `emu import --all`) in every repo with a container session, and land or push what you need.
 Then upgrade and:
@@ -58,6 +58,8 @@ Then upgrade and:
 1. Run `sudo emu vm install` (once) and `emu vm golden linux`, then `emu build refresh` if you use image extensions.
 2. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
    removes them once their work is back.
+
+Design: D-512 ([DECISIONS.md](../DECISIONS.md)).
 
 ## Upgrading
 
