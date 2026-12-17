@@ -77,26 +77,17 @@ Doesn't stop:
 
 ## Installing
 
-On a Mac with Apple silicon, download the tarball from the [latest release](https://github.com/jpease/emu/releases/latest),
-unpack it and run `./emu install` in the unpacked directory. It copies the binaries into `~/.local/bin` and loads
-`com.emu.reap`, a LaunchAgent that ends sessions at their deadline. `./emu install --dry-run` shows the plan and changes
-nothing. The tarball is ad hoc signed, not notarized, and there is no Homebrew formula yet.
+Download the tarball from the [latest release](https://github.com/jpease/emu/releases/latest), unpack it and run
+`./emu install` in the unpacked directory. It copies the binaries into `~/.local/bin` and loads `com.emu.reap`, a
+LaunchAgent that ends sessions at their deadline.
 
 Or clone the repo and run `just install`, which builds from source and then does the same. Put `~/.local/bin` on your
 `PATH`; `just install` warns if it isn't.
 
 ### Requirements
 
-- **macOS** for the VM routes. Linux hosts run the container route only and need **Docker** with buildx and compose.
-- **[Go](https://go.dev/dl/) 1.27 or newer** and **[`just`](https://github.com/casey/just)**, to build from source.
-- **[Xcode](https://developer.apple.com/xcode/) with Swift 6**, even if you only use containers: `just install` builds
-  the VM tool and the `emu land` window with Swift. Expect a download of several GB and a few minutes for the first
-  build.
-- `sudo`, once, for `emu vm install`; [`srt`](https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime) 0.0.79 or
-  newer, only for `emu host`.
-
-[docs/install.md](docs/install.md) has the full list, what two clones share, upgrading, uninstalling and
-troubleshooting.
+The tarball and a source build need different things. [docs/install.md](docs/install.md#requirements) lists each, and
+has what two clones share, upgrading, uninstalling and troubleshooting.
 
 ## Quickstart
 

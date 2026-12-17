@@ -120,7 +120,8 @@ jobs:
           LaunchAgent (com.emu.reap), which ends sessions at their deadline. Put ~/.local/bin on your PATH. Run
           ./emu install --dry-run first to see what it would do. If macOS blocks a binary that a browser downloaded, run
           xattr -dr com.apple.quarantine on this directory. The macOS VM route also needs `sudo emu vm install` once.
-          See the README, "Installing".
+          See the README, "Installing", and the requirements, upgrading and uninstalling in
+          https://github.com/jpease/emu/blob/main/docs/install.md
           EOF
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
           (cd dist && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256")

@@ -6,36 +6,59 @@ troubleshooting.
 
 ## Requirements
 
-- **macOS** for `just install` and the VM routes. Linux works for the container route only. emu is developed on
-  current macOS and uses `launchd`, `pf` and Virtualization.framework. macOS needs no Docker: sessions, the proxy and
-  `emu build` all run in Linux VMs.
-- **Docker** with buildx and compose, on a Linux host only, for the container route.
-- **[Go](https://go.dev/dl/) 1.27 or newer** to build emu (`brew install go`).
+What you need depends on how you install emu: the release tarball holds prebuilt binaries, so it asks for much less than
+a build from source. A few needs belong to a route or command whichever way you installed; they come last.
+
+### From the release tarball
+
+- **macOS on Apple silicon.** The release publishes one tarball, built for `darwin_arm64`. There is no Linux or Intel
+  Mac build.
+- Nothing else to install. `emu install` only copies the binaries into `~/.local/bin` and loads the reaper
+  LaunchAgent, so Go, `just` and Xcode are not needed, and neither is Docker: sessions, the proxy and `emu build` all
+  run in Linux VMs.
+- `emu doctor` lists Xcode and Swift 6 as missing on a machine without them. They only build emu from source: ignore
+  both. They don't change its exit status.
+
+### Building from source
+
+- **macOS.** `just build` and `just install` refuse to run on another system, because they build Swift tools and load a
+  LaunchAgent. emu is developed on current macOS and uses `launchd`, `pf` and Virtualization.framework.
+- **[Go](https://go.dev/dl/) 1.27 or newer** (`brew install go`).
 - **[`just`](https://github.com/casey/just)** for the build recipes (`brew install just`).
-- **[Xcode](https://developer.apple.com/xcode/) with Swift 6**, even if you only use containers. `just install` builds
-  the VM tool and the `emu land` window with Swift. Expect a download of several GB and a few minutes for the first
-  build. The container image is another multi-GB download (rough figures, not measured). `just install` first checks
-  for missing tools and names them.
+- **[Xcode](https://developer.apple.com/xcode/) with Swift 6**, even if you only use containers: `just install` always
+  builds the VM tool (`emu-vm`) and the `emu land` window (`emu-confirm`) with Swift. Expect a download of several GB
+  and a few minutes for the first build. `just install` first checks for missing tools and names them.
+- Optional, for `just check`: `golangci-lint` and `shellcheck`.
+
+On a Linux host there is no tarball and `just install` refuses to run. emu is a Go program, so you need Go 1.27 or newer
+to build it there (CI builds it on Linux with `go build ./...`).
+
+### For a route or command, however you installed emu
+
+- **Docker** with buildx and compose, on a Linux host only, for the container route. macOS needs none.
+- **`sudo`**, only for `emu vm install` and `emu vm uninstall`, which set up the VM routes' network filter.
 - **[`srt`](https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime)** (`npm install -g
   @anthropic-ai/sandbox-runtime`, version 0.0.79 or newer), only for `emu host`, where a host agent's tool runs under
   it.
-- **`sudo`**, only for `emu vm install` and `emu vm uninstall`, which set up the VM routes' network filter.
-- Optional, for `just check`: `golangci-lint` and `shellcheck`.
+- **The session image**, a multi-GB download (a rough figure, not measured): see [Images](#images).
 
 ## Installing
 
 Clone the repo and run `just install`. It builds the binaries and copies them into `~/.local/bin`, so the clone can live
 anywhere. Put `~/.local/bin` on your `PATH`; `just install` warns if it isn't.
 
+From a release tarball, unpack it and run `./emu install` in the unpacked directory. It does what `just install` does
+after building: it copies the binaries into `~/.local/bin` and loads the reaper LaunchAgent. The binaries must stay
+together, because emu finds `emu-vm`, `emu-confirm`, `emu-taskctl` and the `emu-precheck-*` helpers beside itself.
+`./emu install --dry-run` shows the plan and changes nothing. The tarball is ad hoc signed and not notarized, so if
+macOS blocks a binary that a browser downloaded, run `xattr -dr com.apple.quarantine` on the unpacked directory. There
+is no Homebrew formula yet.
+
 Two things are shared by the whole machine, so two clones of emu share them:
 
 - `just install` replaces the `com.emu.reap` LaunchAgent, whichever clone installed the old one.
 - `emu build refresh` works on the shared image cache (macOS) or Docker daemon (Linux). It can replace an image another
   install still uses, which that install then rebuilds on its next session.
-
-From a release tarball (macOS, Apple silicon), unpack it and run `./emu install` in the unpacked directory. It does what
-`just install` does after building: it copies the binaries into `~/.local/bin` and loads the reaper LaunchAgent.
-`./emu install --dry-run` shows the plan and changes nothing.
 
 On macOS the VM routes need `sudo emu vm install` once, and the Linux route a Linux golden (`emu vm golden linux`).
 
