@@ -221,17 +221,12 @@ A route is how a session runs: a Linux VM per session (macOS), a Docker containe
 
 ## Documentation
 
-- [docs/concepts.md](docs/concepts.md): the threat model, what each control does, and the limits.
-- [docs/incident-response.md](docs/incident-response.md): what to do if you suspect a session was compromised.
-- [docs/reference.md](docs/reference.md): every command and flag, environment, workspaces, build output and caches,
-  logging in, the policy file, the allowlist, `emu review`, upgrading, updating pins.
+[docs/README.md](docs/README.md) lists every page by what you want to do.
+
 - [docs/install.md](docs/install.md): requirements, upgrading, uninstalling, troubleshooting.
-- [docs/apple.md](docs/apple.md): the Apple-platform route (macOS, iOS and watchOS Swift).
-- [docs/glossary.md](docs/glossary.md): what route, golden, workspace, slug, `--net dev` and the other terms mean.
-- [docs/linux-vm-load.md](docs/linux-vm-load.md): what Linux VM sessions take from the host, and how to size `mem`,
-  `docker_mem` and `linux_vm_mem`.
-- [DECISIONS.md](DECISIONS.md): design decisions and their reasons.
-- [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+- [docs/concepts.md](docs/concepts.md): the threat model, what each control does, and the limits.
+- [docs/reference.md](docs/reference.md): every command and flag, and the operations behind them.
+- [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
