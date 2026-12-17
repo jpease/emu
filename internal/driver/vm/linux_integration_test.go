@@ -40,7 +40,6 @@ import (
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/instance"
-	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/repo"
@@ -553,24 +552,12 @@ func TestLinuxVMMemoryCap(t *testing.T) {
 	}
 }
 
-// cappedConfig is a config directory with dir's policy.toml and linux_vm_mem set to mem, and dir's VM keys.
+// cappedConfig is a config directory like dir with linux_vm_mem set to mem and 2 GiB sessions, whatever dir's policy
+// gives them (#164): the cap tests count in sessions of that size beside the proxy VM's 2 GiB.
 func cappedConfig(t *testing.T, dir, mem string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, policy.PolicyFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(l), "linux_vm_mem") {
-			lines = append(lines, l)
-		}
-	}
 	out := t.TempDir()
-	if err := os.WriteFile(filepath.Join(out, policy.PolicyFile), []byte("linux_vm_mem = \""+mem+"\"\n"+strings.Join(lines, "\n")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "vm"), filepath.Join(out, "vm")); err != nil {
+	if err := configWith(dir, out, map[string]string{"linux_vm_mem": mem, "mem": "2g"}); err != nil {
 		t.Fatal(err)
 	}
 	return out

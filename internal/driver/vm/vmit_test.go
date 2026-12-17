@@ -4,10 +4,13 @@ package vm
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +50,49 @@ func enterTestInstance(t *testing.T) (*config.Config, *policy.Policy) {
 	_, file, _, _ := runtime.Caller(0)
 	c.ExeDir = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin")
 	return c, p
+}
+
+// configWith makes out a config directory like dir whose policy.toml has the global keys of set, each in place of
+// dir's own line for it, and whose other entries are dir's, linked: the VM keys and whatever else the instance keeps
+// there. A key of the same name inside a table of the policy is left alone.
+func configWith(dir, out string, set map[string]string) error {
+	b, err := os.ReadFile(filepath.Join(dir, policy.PolicyFile))
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		lines = append(lines, k+" = "+strconv.Quote(set[k]))
+	}
+	global := true
+	for _, l := range strings.Split(string(b), "\n") {
+		s := strings.TrimSpace(l)
+		if strings.HasPrefix(s, "[") {
+			global = false
+		}
+		if k, _, ok := strings.Cut(s, "="); ok && global {
+			if _, mine := set[strings.TrimSpace(k)]; mine {
+				continue
+			}
+		}
+		lines = append(lines, l)
+	}
+	if err := os.WriteFile(filepath.Join(out, policy.PolicyFile), []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == policy.PolicyFile {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(dir, e.Name()), filepath.Join(out, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // vmIT is a VM driver on this host for the tests that boot real VMs (vm_integration_test.go, linux_integration_test.go),

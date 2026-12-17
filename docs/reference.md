@@ -4562,10 +4562,10 @@ VM. Three things differ from the Linux tests:
   account is `admin-user`'s. No instance name, path or port is in it. Use `cp -c -R` on one APFS volume (a copy
   across volumes duplicates the 150 GiB disk image); the clone shares blocks with the original until a guest writes.
   The header of `internal/driver/vm/vm_integration_test.go` has the commands.
-- **Memory.** A macOS guest needs `mem` of at least `4g`. The Linux tests' `mem = "2g"` fits `TestLinuxVMMemoryCap`'s
-  `linux_vm_mem` of 5 GiB, which a 4 GiB session and the proxy VM's 2 GiB exceed. One instance therefore has two
-  config directories: the Linux tests' and one for the macOS tests (`EMU_CONFIG`), with the same `vm_dir` and `mem =
-  "4g"`, its `vm` a link to the first's. The macOS tests fail before starting the proxy VM when `mem` is below `4g`.
+- **Memory.** A macOS guest needs `mem` of at least `4g`, and the Linux tests' policy has `mem = "2g"` for their own
+  VMs. One config directory serves both: when the policy's `mem` cannot size a macOS VM, the macOS tests run with a
+  copy of the directory whose policy has `mem = "4g"`, made again under the instance's `EMU_TMP` by each run.
+  `TestLinuxVMMemoryCap` sets the 2 GiB sessions it counts in itself, whatever the policy's `mem`.
 - **Slots.** A test boots one macOS VM, or two for `TestVMThirdSessionRefusedAndQueued`, `TestVMRepoHostsPerSlot`,
   `TestVMGuestToGuestBlocked` and `TestVMLeaseSpoofRecorded`, and the proxy VM beside either. The macOS slots are the
   host's, shared by every instance: a slot holder names its instance.

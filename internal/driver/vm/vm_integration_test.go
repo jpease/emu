@@ -12,11 +12,9 @@
 // skip unless the instance's vm_dir holds a macOS golden. The instance's config directory (EMU_CONFIG, default
 // ~/.config/emu-it) needs:
 //
-//   - policy.toml: vm_dir, cpus, and mem = "4g" or more (a macOS guest boots with 4 GiB at least). The Linux suite's
-//     policy has mem = "2g": TestLinuxVMMemoryCap's cap of 5 GiB fits a 2 GiB session and the proxy VM's 2 GiB, and
-//     refuses a 4 GiB one at once. So one instance serves both suites with two config directories: the Linux suite's
-//     (mem = "2g") and one for this suite (EMU_CONFIG), whose policy.toml has the same vm_dir and mem = "4g" and
-//     whose vm is a link to the Linux one's.
+//   - policy.toml: vm_dir and cpus, as for the Linux suite. A macOS guest boots with 4 GiB at least, and the Linux
+//     suite's policy has mem = "2g" for its own VMs: when the policy's mem cannot size a macOS VM, this suite runs
+//     with a copy of the config directory whose policy has mem = "4g" (macConfig), so the one directory serves both.
 //   - vm/: the keys the golden's guest trusts (below) beside vm/linux, the Linux golden's keys.
 //   - in vm_dir, the instance's Linux golden (`emu vm golden linux` as the instance, as for the Linux suite) for the
 //     proxy VM, which every macOS session leaves through.
@@ -58,6 +56,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
@@ -68,9 +67,39 @@ import (
 	"github.com/jpease/emu/internal/wsscript"
 )
 
+// macTestMem is the mem the macOS suite gives its VMs when the instance's policy cannot size one: the least a macOS
+// guest boots with (minMemGB).
+const macTestMem = "4g"
+
+// macConfig is the config directory the macOS suite runs with when the instance's own policy cannot size a macOS VM
+// (the Linux suite's has mem = "2g"): a copy of it with mem = macTestMem, made once for the test binary under the
+// instance's temporary directory and made again by the next run. It lasts as long as the process, as the proxy VM's
+// supervisor in it does; a test's own temporary directory would be gone before the supervisor is.
+var macConfig struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
+// macConfigFor is macConfig's directory for the instance of c.
+func macConfigFor(c *config.Config) (string, error) {
+	macConfig.once.Do(func() {
+		dir := filepath.Join(c.TmpDir, "it-macos-config")
+		if macConfig.err = os.RemoveAll(dir); macConfig.err != nil {
+			return
+		}
+		if macConfig.err = os.MkdirAll(dir, 0o700); macConfig.err != nil {
+			return
+		}
+		macConfig.dir, macConfig.err = dir, configWith(c.ConfigDir, dir, map[string]string{"mem": macTestMem})
+	})
+	return macConfig.dir, macConfig.err
+}
+
 // newVMIT is the macOS VM driver of the instance "it" on this host, with emu-vm taken from the checkout's bin/. It
-// skips unless the instance's vm_dir holds a macOS golden, and fails before starting the proxy VM when the instance's
-// policy cannot size a macOS VM.
+// skips unless the instance's vm_dir holds a macOS golden. When the instance's policy cannot size a macOS VM, it and
+// every emu process it starts run with macConfig's directory instead (EMU_CONFIG), so one config directory serves
+// this suite and the Linux one (#164); it fails before starting the proxy VM when that does not size one either.
 func newVMIT(t *testing.T) *vmIT {
 	t.Helper()
 	c, p := enterTestInstance(t)
@@ -79,7 +108,16 @@ func newVMIT(t *testing.T) *vmIT {
 		t.Skipf("no macOS golden in vm_dir %q (%v): make one as the instance %q, or clone the default instance's with its keys (the header of vm_integration_test.go)", p.VMDir, err, testinstance.Name)
 	}
 	if _, err := vmSizeFor(c, driver.RunOptions{}, ""); err != nil {
-		t.Fatalf("the instance %q's policy %s cannot size a macOS VM: %v (a macOS VM needs mem = \"4g\" or more, which the Linux suite's policy does not have: give this suite an EMU_CONFIG of its own, see the header of vm_integration_test.go)", testinstance.Name, filepath.Join(c.ConfigDir, policy.PolicyFile), err)
+		own := filepath.Join(c.ConfigDir, policy.PolicyFile)
+		dir, derr := macConfigFor(c)
+		if derr != nil {
+			t.Fatalf("the instance %q's policy %s cannot size a macOS VM (%v), and its copy with mem = %q could not be made: %v", testinstance.Name, own, err, macTestMem, derr)
+		}
+		t.Setenv("EMU_CONFIG", dir)
+		c.ConfigDir = dir
+		if _, err := vmSizeFor(c, driver.RunOptions{}, ""); err != nil {
+			t.Fatalf("the instance %q's policy %s cannot size a macOS VM even with mem = %q: %v", testinstance.Name, own, macTestMem, err)
+		}
 	}
 	d := New(c)
 	if err := d.Doctor(context.Background(), repo.Path{}, sys.DefaultMinFree); err != nil {
