@@ -59,6 +59,9 @@ jobs:
             echo "PUBLISH=$publish"
             echo "NAME=emu_${version}_darwin_arm64"
           } >> "$GITHUB_ENV"
+      - name: Write the release notes
+        if: env.PUBLISH == 'true'
+        run: scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/release-notes.md"
       - name: Import the Developer ID certificate
         if: env.DEVELOPER_ID_CERT_P12_BASE64 != ''
         run: |
@@ -144,5 +147,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "emu $VERSION" --notes "emu $VERSION. See the README for how to install."
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "emu $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
