@@ -8,8 +8,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// linux_vm_mem caps the Linux VMs' memory (D-402), global only, and policy show prints it with its source. The route
-// switch linux_route is gone (D-512): a policy that still sets it is refused, naming the line to delete.
+// linux_vm_mem caps the Linux VMs' memory (D-402), global only, and policy show prints it with its source.
 func TestPolicyLinuxVMMem(t *testing.T) {
 	p, err := ParsePolicy("p.toml", "linux_vm_mem = \"24g\"\n")
 	if err != nil {
@@ -22,8 +21,7 @@ func TestPolicyLinuxVMMem(t *testing.T) {
 		t.Errorf("unset: %v, %+v", err, p)
 	}
 	for _, tc := range []struct{ name, text, want string }{
-		{"the removed route switch", `linux_route = "vm"`, "linux_route was removed"},
-		{"the removed route switch, off", `linux_route = "container"`, "delete the line"},
+		{"the removed route switch", `linux_route = "vm"`, "unknown key(s) linux_route"},
 		{"route in a repo table", "[repo.\"/r\"]\nlinux_route = \"vm\"", `unknown key(s) repo."/r".linux_route`},
 		{"memory not a size", `linux_vm_mem = "lots"`, "linux_vm_mem: must be a size of at least 1g"},
 		{"memory below a GiB", `linux_vm_mem = "512m"`, "linux_vm_mem: must be a size of at least 1g"},

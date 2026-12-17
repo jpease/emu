@@ -8445,3 +8445,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a flag to keep the container route for one release (the owner chose a clean break); migrating Docker
   volume workspaces into Linux VM stores (their HOME and clone layouts differ, and the owner chose an import with the
   earlier emu instead); refusing each run on a host with leftover volumes (the doctor's report is enough).
+- **Amended (#192, owner):** the refusal of a `linux_route` line is removed: a policy that sets it now fails as any
+  unknown key does (`unknown key(s) linux_route`). No release ever had the key. It existed only on `main` between 0.4.0
+  and 0.5.0 (D-400), so the tailored message and its upgrade step in `docs/install.md` helped no one who upgrades from a
+  release.
