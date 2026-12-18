@@ -268,6 +268,11 @@ func TestAnalysisCacheKeyCoversTheInputs(t *testing.T) {
 			maxRawEntries--
 		}, true},
 		{"largeBlobBytes", func(t *testing.T, _ *analysisFixture, _ *Acceptance) { setLargeBlob(t, largeBlobBytes-1) }, true},
+		{"hiddenScanMaxBytes", func(t *testing.T, _ *analysisFixture, _ *Acceptance) {
+			old := hiddenScanMaxBytes
+			t.Cleanup(func() { hiddenScanMaxBytes = old })
+			hiddenScanMaxBytes--
+		}, true},
 		{"--accept-risky", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.All = true }, false},
 		{"MaxNewBytes", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.MaxNewBytes = 1 }, false},
 		{"nothing", func(*testing.T, *analysisFixture, *Acceptance) {}, false},

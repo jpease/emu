@@ -269,6 +269,8 @@ temp and repo volumes. The bundle and the pack fetched from it each take its siz
 - It fetches into a quarantine object directory inside the repository and moves the pack in only when the import goes
   ahead. A blocked or refused import keeps nothing.
 - It lists new blobs over 50 MiB inflated under `LARGE FILES`, read from object headers and never inflated.
+- It refuses a branch that adds a file over 256 MiB inflated, naming the file and its size: the hidden-character scan
+  reads every added line, so it does not run on a file that large. Delete the file or add it to `.gitignore`.
 - It refuses when the new blobs together inflate to more than the free-space budget the bundle is capped at.
   `--accept-risky` does not lift that.
 - Each host-side git command and the secret scan is killed after 5 minutes. A timed-out scan is a failed scan, which

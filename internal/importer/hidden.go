@@ -41,6 +41,39 @@ func hiddenLines(fs []hiddenFile) string {
 // which a diff shows as themselves only on terminals that obey them.
 func hiddenRune(r rune) bool { return r >= 0xa0 && sys.ShownAsCodePoint(r) }
 
+// hiddenScanMaxBytes is the inflated size above which a new blob is not scanned for hidden characters: the scan reads
+// every added line through `git log -p`, which holds a whole file in memory to diff it. A variable so tests can use a
+// small one; it is at least largeBlobBytes, the size from which sizeObjects lists a blob.
+var hiddenScanMaxBytes int64 = 256 << 20
+
+// maxUnscannableShown is how many oversized files refuseUnscannable names.
+const maxUnscannableShown = 5
+
+// refuseUnscannable refuses a branch that adds blobs over hiddenScanMaxBytes (large is sorted largest first), naming each
+// file and its size: the scan would read them whole. Nothing is skipped, so a file over the limit never goes unscanned.
+func refuseUnscannable(branch string, large []largeFile) error {
+	var over []largeFile
+	for _, f := range large {
+		if f.size > hiddenScanMaxBytes {
+			over = append(over, f)
+		}
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s adds %d file(s) over the %s emu scans for hidden characters:", sys.SanitizeLine(branch), len(over), sys.Size(hiddenScanMaxBytes).Short())
+	for i, f := range over {
+		if i == maxUnscannableShown {
+			fmt.Fprintf(&b, "\n  ... and %d more", len(over)-i)
+			break
+		}
+		fmt.Fprintf(&b, "\n  %s  (%d bytes, %s)", sys.SanitizeLine(f.path), f.size, sys.Size(f.size).Short())
+	}
+	b.WriteString("\nDelete the file in the task's workspace (a core dump or build artifact usually), or add it to .gitignore, and run the task again.")
+	return sys.RefuseNoTry(b.String())
+}
+
 // scanHidden lists the files whose lines added anywhere in revs carry hiddenRune characters, sorted by path.
 // The patch is streamed line by line, never held whole.
 func scanHidden(repo, revs string) ([]hiddenFile, error) {

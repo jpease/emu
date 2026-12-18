@@ -30,7 +30,7 @@ import (
 //   - the policy that shapes the verdict: Acceptance's Paths, Block and Context (All, Override, MaxNewBytes, Record and
 //     Doc decide what is done with a verdict, not what it is);
 //   - emu: analysisVersion, the rule list (patterns, risks and reasons) with executablePaths, the ceilings maxRawLen,
-//     maxRawEntries, maxLargeFiles and largeBlobBytes, and the emu binary (path, size, modification time), which carries the code
+//     maxRawEntries, maxLargeFiles, largeBlobBytes and hiddenScanMaxBytes, and the emu binary (path, size, modification time), which carries the code
 //     the version cannot see, such as the set of hidden characters;
 //   - the scanner: its own rule set (gitleaksConfig) and the gitleaks binary (path, size, modification time and
 //     `gitleaks version`);
@@ -187,7 +187,7 @@ func (c *analysisCache) hostDigest(repo string) (string, bool) {
 	}
 	d := newDigest()
 	d.add("analysis", strconv.Itoa(analysisVersion), rulesDigest(), emu)
-	d.add("caps", strconv.Itoa(maxRawLen), strconv.Itoa(maxRawEntries), strconv.Itoa(maxLargeFiles), strconv.FormatInt(largeBlobBytes, 10))
+	d.add("caps", strconv.Itoa(maxRawLen), strconv.Itoa(maxRawEntries), strconv.Itoa(maxLargeFiles), strconv.FormatInt(largeBlobBytes, 10), strconv.FormatInt(hiddenScanMaxBytes, 10))
 	d.add("scanner", scanner, gitleaksConfig)
 	d.add("git", git, string(cfg))
 	for _, name := range analysisEnv {

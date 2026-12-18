@@ -293,6 +293,21 @@ func readBranch(repo string, h head, cur string, a Acceptance) (branchReport, er
 	return readBranchFrom(repo, "HEAD", h, cur, a)
 }
 
+// scanAdditions sizes the new files of revs and scans their added lines for hidden characters, sizing first so that a
+// file too large to scan is refused by name.
+func scanAdditions(repo, revs, branch string, r *branchReport) (err error) {
+	if r.large, err = largeFiles(repo, revs); err != nil {
+		return sys.Errorf("cannot size the new files of %s: %v", sys.SanitizeLine(branch), err)
+	}
+	if err := refuseUnscannable(branch, r.large); err != nil {
+		return err
+	}
+	if r.hidden, err = scanHidden(repo, revs); err != nil {
+		return sys.Errorf("cannot scan the added lines of %s for hidden characters", sys.SanitizeLine(branch))
+	}
+	return nil
+}
+
 // readBranchFrom is readBranch against where h left from instead of HEAD: the in-session pre-check passes the host's
 // HEAD at session start, so it assesses the range emu import will.
 func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branchReport, error) {
@@ -336,11 +351,8 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	}
 	r := branchReport{branch: h.branch, cur: cur, verify: h.verify, status: h.status}
 	r.v, r.touched = assessHistory(assess(cs, a), final, hist, a)
-	if r.hidden, err = scanHidden(repo, revs); err != nil {
-		return branchReport{}, sys.Errorf("cannot scan the added lines of %s for hidden characters", sys.SanitizeLine(h.branch))
-	}
-	if r.large, err = largeFiles(repo, revs); err != nil {
-		return branchReport{}, sys.Errorf("cannot size the new files of %s: %v", sys.SanitizeLine(h.branch), err)
+	if err := scanAdditions(repo, revs, h.branch, &r); err != nil {
+		return branchReport{}, err
 	}
 	r.secrets = scanSecrets(secretScanner, repo, revs)
 	if r.count, err = repopkg.Git(context.Background(), repo, "rev-list", "--count", revs); err != nil {

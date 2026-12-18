@@ -104,6 +104,7 @@ Every imported commit is still untrusted code (see [Model](../concepts.md#model)
 - Before the reports, it sizes the new objects from their headers, inflating nothing (`git rev-list --objects` into `git cat-file --batch-check`).
   - The import refuses, even with `--accept-risky`, when the new blobs inflate to more than the free-space budget that caps the bundle.
   - A report lists each new blob over 50 MiB inflated under `LARGE FILES` (20 shown, the rest counted; JSON `large_files`, `large_files_omitted`). This flags the branch for review and never blocks.
+  - The import refuses, even with `--accept-risky`, a branch that adds a file over 256 MiB inflated: the hidden-character scan does not run on one. The refusal names each such file (five shown) and its size; delete it from the workspace or add it to `.gitignore`.
 - Every host-side git command of import and review, and the gitleaks scan, is killed after 5 minutes (`git <command> timed out after 5m0s`). A timed-out scan is `SECRET SCAN FAILED`, which blocks.
 - The review diff is streamed. git is killed after 5 minutes without producing output, not while you read in the pager.
 - The reverted section names at most 100 paths, with at most 10 commits each (the rest counted). So do the JSON `reverted` and `files[].commits`; `commits_omitted` and `reverted_omitted` give the counts.

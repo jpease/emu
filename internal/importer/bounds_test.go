@@ -54,6 +54,27 @@ func TestImportListsLargeFiles(t *testing.T) {
 	}
 }
 
+func TestImportRefusesFileOverHiddenScanLimit(t *testing.T) {
+	setLargeBlob(t, 1000)
+	old := hiddenScanMaxBytes
+	hiddenScanMaxBytes = 4000
+	t.Cleanup(func() { hiddenScanMaxBytes = old })
+	host, agent := agentClone(t)
+	bundle := commitBlob(t, agent, "core.718", 5000)
+	err := ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{All: true}, Verification{})
+	if err == nil {
+		t.Fatal("import of a file over the hidden-character scan limit succeeded")
+	}
+	for _, want := range []string{"core.718", "5000 bytes", ".gitignore", "hidden characters"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "cannot scan the added lines") {
+		t.Errorf("err = %v, still the unnamed message", err)
+	}
+}
+
 func TestImportRefusesOverCeilingAndKeepsNothing(t *testing.T) {
 	host, agent := agentClone(t)
 	bundle := commitBlob(t, agent, "big.bin", 5000)
