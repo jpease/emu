@@ -115,7 +115,7 @@ type Env struct {
 	SRTProblem string
 	// ToolVersion is what ToolBin --version printed, for a tool with a TestedVersion; "" otherwise.
 	ToolVersion string
-	ToolBin    string // the tool's binary as found on PATH
+	ToolBin     string // the tool's binary as found on PATH
 	// ToolReal is ToolBin with symlinks resolved.
 	ToolReal string
 	// ToolRoots are the tool's package directory and shebang interpreter when they sit under Home, which the profile
