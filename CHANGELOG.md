@@ -43,6 +43,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu run --issue`, `--pr`, `--issues` and `emu task start --issue` work with gh 2.108, whose `issue view` and `pr view`
   refuse the `authorAssociation` JSON field that emu asked for; an item's author association now comes from the REST API.
+- `emu lead` puts the terminal in raw mode before it starts the tool (srt does not let the tool do it), so omp no longer
+  runs line-buffered with echo on and the terminal's answers to its queries no longer print as `^[[...` text.
 - `emu lead omp` no longer opens omp's first-run setup: the profile copies `setupVersion` and the default model from
   your own omp configuration and nothing else of it. A second Ctrl-C within three seconds now ends a tool that ignored
   the first (SIGTERM; a third sends SIGKILL), so a stuck lead cannot trap the terminal.

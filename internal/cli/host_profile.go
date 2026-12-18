@@ -672,6 +672,16 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
 	cmd.Dir = dir
 	cmd.Env = p.Environ(os.Environ())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// srt's profile lets a sandboxed process read and write the terminal it inherited but not change its modes (that
+	// needs allowPty, which opens every terminal of the owner's), so the tool cannot enter raw mode itself: the terminal
+	// would stay line-buffered with echo on, and what it answers to the tool's queries would print as ^[[... text. This
+	// process, outside the sandbox, does it before the tool starts and puts the modes back when it ends. Ctrl-C stays a
+	// signal, so the escape below works.
+	if sys.IsTTY(os.Stdin) {
+		if restore, err := sys.MakeRaw(os.Stdin); err == nil {
+			defer restore()
+		}
+	}
 	// The terminal sends Ctrl-C to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that
 	// does not (hung, or a screen that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three
 	// seconds ends it with SIGTERM, a third with SIGKILL. SIGTERM and SIGHUP are relayed.
