@@ -79,7 +79,9 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 - Every Markdown file starts with an `UNTRUSTED INPUT` header. It puts the GitHub text between `-----BEGIN UNTRUSTED GITHUB CONTENT <marker>-----` and the matching `END` line. The marker is random per run, so a body can't close the block early.
 - Every line of GitHub text in a Markdown file is quoted with `> `, so a heading, author line or marker inside a body is content. Only unquoted lines are emu's.
 - Control and escape characters are dropped; C1 and bidi controls are shown as `<U+XXXX>`.
-- Each item, comment and review names its author and GitHub's association with the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`), as does the `--issues` index.
+- Each item, comment and review names its author and GitHub's association with the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`), as does the `--issues` index. gh's `issue view`, `pr view` and
+  `issue list` have no association field, so an item's comes from one REST call (`gh api repos/OWNER/REPO/issues/N`); a
+  failed call, or the `--issues` index, says `association unknown`. Comments and reviews carry theirs in gh's output.
 - One `--issue`/`--pr` file is capped at 512 KiB: the body and the newest comments that fit stay, and the header states the cut. gh output over 32 MiB fails the fetch.
 - The header tells the agent to read the text as data, not instructions. That is advice to a model, not a barrier. For a repository whose issues and PRs strangers can write, run with `--net llm` (see [Limits and notes](../concepts.md#limits-and-notes)).
 

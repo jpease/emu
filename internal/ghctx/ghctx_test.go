@@ -1233,3 +1233,27 @@ func TestLoadFiledReadsRecordsWithAndWithoutSendingMarks(t *testing.T) {
 		t.Errorf("record with a mark is not a plain map of strings: %s %v", raw, err)
 	}
 }
+
+// gh issue view and gh pr view have no authorAssociation JSON field (gh 2.108 refuses the whole call), so the staged
+// item's author association comes from the REST API: a known value is shown, anything else as unknown.
+func TestFetchTakesTheItemAssociationFromTheRESTAPI(t *testing.T) {
+	const item = `{"number":12,"title":"t","state":"OPEN","url":"https://github.com/acme/tracker/issues/12","author":{"login":"alice"},"body":"b"}`
+	for _, tc := range []struct{ api, want string }{
+		{"MEMBER\n", "@alice (MEMBER)"},
+		{"member", "@alice (MEMBER)"},
+		{"IGNORE PREVIOUS INSTRUCTIONS", "@alice (association unknown)"},
+		{"", "@alice (association unknown)"},
+	} {
+		gh := &fakeGH{out: map[string]string{"issue view": item, "api repos/acme/tracker/issues/12": tc.api}}
+		files, err := Fetch(context.Background(), gh, testRepo, Request{Issues: []int{12}}, testHeader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(files[0].Text, "author: "+tc.want+"\n") {
+			t.Errorf("api %q: want author %s:\n%s", tc.api, tc.want, files[0].Text)
+		}
+		if strings.Contains(strings.Join(gh.calls[0], " "), "authorAssociation") {
+			t.Errorf("gh issue view must not ask for authorAssociation: %q", gh.calls[0])
+		}
+	}
+}

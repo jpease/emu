@@ -41,6 +41,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu run --issue`, `--pr`, `--issues` and `emu task start --issue` work with gh 2.108, whose `issue view` and `pr view`
+  refuse the `authorAssociation` JSON field that emu asked for; an item's author association now comes from the REST API.
+- The tracker visibility lookup used `gh repo view -R`, which gh rejects, so every tracker was treated as public: a
+  private `issues_repo` was refused on `--net dev` unless `allow_public_tracker` was set.
 - `emu verify` and an import's verify start when the repo is on another volume than `EMU_TMP`, as with a repo on an
   external drive; the verify seed no longer needs a link across volumes and leaves nothing in the repo's `.git`.
 - `emu vm install` run as root refuses before it writes anything under your state directory, and a permission error on

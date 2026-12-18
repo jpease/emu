@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,9 +56,9 @@ const (
 )
 
 const (
-	issueFields = "number,title,state,url,author,authorAssociation,labels,milestone,issueType,parent,subIssues,body,comments"
-	prFields    = "number,title,state,url,author,authorAssociation,labels,milestone,isDraft,baseRefName,headRefName,body,comments,reviews"
-	listFields  = "number,title,state,author,authorAssociation,labels,milestone,issueType,parent,subIssues,body"
+	issueFields = "number,title,state,url,author,labels,milestone,issueType,parent,subIssues,body,comments"
+	prFields    = "number,title,state,url,author,labels,milestone,isDraft,baseRefName,headRefName,body,comments,reviews"
+	listFields  = "number,title,state,author,labels,milestone,issueType,parent,subIssues,body"
 )
 
 type ghUser struct{ Login string }
@@ -122,6 +123,8 @@ func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File,
 		if err != nil {
 			return nil, err
 		}
+		// The list has no association for its items: gh issue list has no such JSON field, and one REST call per issue
+		// of up to ListLimit would be a thousand; the index says "association unknown".
 		var items []ghItem
 		if err := json.Unmarshal(out, &items); err != nil {
 			return nil, sys.Errorf("unexpected gh issue list output: %v", err)
@@ -147,7 +150,28 @@ func view(ctx context.Context, gh Runner, cmd string, r Repo, n int, fields stri
 	if want := "/" + strings.ToLower(r.String()) + "/" + seg + "/" + strconv.Itoa(n); !strings.HasSuffix(strings.ToLower(it.URL), want) {
 		return ghItem{}, sys.Errorf("gh reports %s #%d at %q, not as %s/%d of %s", cmd, n, line(it.URL), seg, n, r)
 	}
+	if it.AuthorAssociation == "" {
+		it.AuthorAssociation = authorAssociation(ctx, gh, r, n)
+	}
 	return it, nil
+}
+
+// associations are the values of GitHub's author_association that who may print; anything else is shown as unknown.
+var associations = []string{"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN", "NONE"}
+
+// authorAssociation is the author's association with the repository for issue or pull request n, from the REST API,
+// since gh issue view and gh pr view (gh 2.108) have no such JSON field and refuse one that names it. "" when the lookup
+// fails or names no known value: the file then says "association unknown" instead of a guess. Comments and reviews
+// carry their own association in gh's JSON.
+func authorAssociation(ctx context.Context, gh Runner, r Repo, n int) string {
+	out, err := gh.Run(ctx, nil, "api", "repos/"+r.String()+"/issues/"+strconv.Itoa(n), "--jq", ".author_association")
+	if err != nil {
+		return ""
+	}
+	if a := strings.ToUpper(strings.TrimSpace(string(out))); slices.Contains(associations, a) {
+		return a
+	}
+	return ""
 }
 
 // WriteFiles writes files into dir, readable by the session's user; dir is emu's own temp directory.
