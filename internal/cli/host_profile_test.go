@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/hostprofile"
@@ -208,5 +210,30 @@ func TestHostEnvRefusesOldSRT(t *testing.T) {
 		if err != nil || e.SRTProblem == "" {
 			t.Errorf("srt printing %q: lax hostEnv = %q, %v; want the problem recorded", out, e.SRTProblem, err)
 		}
+	}
+}
+
+// A tool that does not act on the terminal's Ctrl-C must not trap the owner: the first press is left to the tool, a
+// second within three seconds ends it.
+func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
+	p := hostprofile.Profile{Argv: []string{"sh", "-c", "trap '' INT; sleep 60"}}
+	done := make(chan error, 1)
+	go func() { done <- runUnderSRT(p, t.TempDir(), nil) }()
+	time.Sleep(500 * time.Millisecond)
+	self := syscall.Getpid()
+	_ = syscall.Kill(self, syscall.SIGINT)
+	select {
+	case err := <-done:
+		t.Fatalf("one Ctrl-C ended a tool that ignores it: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	_ = syscall.Kill(self, syscall.SIGINT)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("the tool was ended by a signal; want a non-zero exit")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a second Ctrl-C did not end the tool")
 	}
 }

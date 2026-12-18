@@ -115,6 +115,9 @@ type Env struct {
 	SRTProblem string
 	// ToolVersion is what ToolBin --version printed, for a tool with a TestedVersion; "" otherwise.
 	ToolVersion string
+	// OMPSetupVersion and OMPDefaultModel are the two scalars the owner's own omp configuration holds that the omp
+	// profile takes over (OwnerOMPSettings): that the first-run setup was done, and the default model. "" for none.
+	OMPSetupVersion, OMPDefaultModel string
 	ToolBin     string // the tool's binary as found on PATH
 	// ToolReal is ToolBin with symlinks resolved.
 	ToolReal string

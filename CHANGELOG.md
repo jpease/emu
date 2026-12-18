@@ -43,6 +43,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu run --issue`, `--pr`, `--issues` and `emu task start --issue` work with gh 2.108, whose `issue view` and `pr view`
   refuse the `authorAssociation` JSON field that emu asked for; an item's author association now comes from the REST API.
+- `emu lead omp` no longer opens omp's first-run setup: the profile copies `setupVersion` and the default model from
+  your own omp configuration and nothing else of it. A second Ctrl-C within three seconds now ends a tool that ignored
+  the first (SIGTERM; a third sends SIGKILL), so a stuck lead cannot trap the terminal.
 - A task refused for naming issues of a public tracker on `task_net = "dev"` now says `task_net` (or `allow_public_tracker`) in the repo's policy, in both its warning and its `try:` line,
   where it said `--net llm`, which a task has no flag for.
 - The tracker visibility lookup used `gh repo view -R`, which gh rejects, so every tracker was treated as public: a

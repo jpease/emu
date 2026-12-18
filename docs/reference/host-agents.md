@@ -239,6 +239,10 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
       prints on first use does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
       A login made without it is repaired by
       `omp auth export | OMP_AUTH_ENCRYPT=off omp auth import -`, both run with the profile's `PI_CODING_AGENT_DIR`.
+    - The profile's omp does not read your own omp configuration (theme, tools, hooks and MCP servers stay out), with
+      two exceptions it copies as plain values from `~/.omp/agent/config.yml` (or `$PI_CODING_AGENT_DIR`): `setupVersion`,
+      so omp's first-run setup does not start again, and `modelRoles.default`, the default model. Without them omp opens
+      its setup screen. A default model of another provider than Anthropic needs `emu host setup omp --domain HOST`.
     - omp's `report_issue` tool (Auto QA, which sends reports to omp's own service) is off: the overlay sets
       `dev.autoqa: false`, so the lead's tools are `read`, `grep`, `glob` and the eight `task_*` ones.
     - Tested with omp 19.8.2. `emu lead` and `emu host check` warn, and never refuse, when the installed omp is newer,

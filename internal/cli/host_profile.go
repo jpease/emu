@@ -323,6 +323,9 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 	if t == hostprofile.Claude {
 		e.ClaudeImports = hostprofile.ClaudeImports(home)
 	}
+	if t == hostprofile.OMP {
+		e.OMPSetupVersion, e.OMPDefaultModel = ownerOMPSettings(home)
+	}
 	if strict {
 		switch {
 		case e.SRT == "":
@@ -647,6 +650,20 @@ func leadPreflight(w io.Writer, checks []doctorCheck) error {
 	return nil
 }
 
+// ownerOMPSettings reads the owner's omp config.yml (under PI_CODING_AGENT_DIR, else ~/.omp/agent) for the two scalars
+// the omp profile takes over, hostprofile.OwnerOMPSettings; an unreadable file gives neither.
+func ownerOMPSettings(home string) (setup, model string) {
+	dir := os.Getenv("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		dir = filepath.Join(home, ".omp", "agent")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.yml"))
+	if err != nil || len(b) > 1<<20 {
+		return "", ""
+	}
+	return hostprofile.OwnerOMPSettings(string(b))
+}
+
 // runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the
 // tool's exit status as an ExitError.
 func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
@@ -655,7 +672,9 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
 	cmd.Dir = dir
 	cmd.Env = p.Environ(os.Environ())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// The terminal sends Ctrl-C to the tool's own process group; this process waits for it and relays the rest.
+	// The terminal sends Ctrl-C to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that
+	// does not (hung, or a screen that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three
+	// seconds ends it with SIGTERM, a third with SIGKILL. SIGTERM and SIGHUP are relayed.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
@@ -663,9 +682,25 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
 		return err
 	}
 	go func() {
+		var last time.Time
+		presses := 0
 		for sig := range sigs {
-			if sig != syscall.SIGINT && cmd.Process != nil {
+			switch {
+			case sig != syscall.SIGINT:
 				_ = cmd.Process.Signal(sig)
+			default:
+				if time.Since(last) > 3*time.Second {
+					presses = 0
+				}
+				presses++
+				last = time.Now()
+				switch presses {
+				case 1:
+				case 2:
+					_ = cmd.Process.Signal(syscall.SIGTERM)
+				default:
+					_ = cmd.Process.Kill()
+				}
 			}
 		}
 	}()
