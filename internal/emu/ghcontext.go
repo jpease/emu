@@ -115,7 +115,7 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 	if !ghctx.Exposed(vis) {
 		return nil
 	}
-	line := ghctx.ExposureLine(o.IssuesRepo, vis, string(o.Net))
+	line := ghctx.ExposureLine(o.IssuesRepo, vis, string(o.Net), o.Task)
 	fmt.Fprintf(os.Stderr, "warning: %s\n", line)
 	if (o.Yolo || unattended) && !o.AllowPublicTracker {
 		if o.Task {

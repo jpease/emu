@@ -45,7 +45,7 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 
 - `issues_repo` names the tracker. emu reads it only from the host's policy file and never derives it from the repo: the clone has no remote, and the tracker can be another repository. `--issue`, `--pr`, `--issues` and `emu outbox --file` refuse without it.
 - Anyone can write a public tracker's text, so emu checks before staging it outside `--net llm`.
-  - `emu run` asks gh once (`gh repo view -R <issues_repo> --json visibility`). When the tracker is public, or gh can't say (which counts as public), it prints `issues_repo <r> is public: its text can be written by anyone; this session is on --net dev (use --net llm)`.
+  - `emu run` asks gh once (`gh repo view <issues_repo> --json visibility`). When the tracker is public, or gh can't say (which counts as public), it prints `issues_repo <r> is public: its text can be written by anyone; this session is on --net dev (use --net llm)`.
   - It then **refuses** if the run is `--yolo` or has no terminal to ask (a schedule's `--no-input`), unless the repo's policy has `allow_public_tracker = true`. An attended run without `--yolo` only warns.
   - `--net llm` is never checked.
   - `emu schedule add` prints the same line before its confirmation when the stored arguments stage GitHub context on `dev`. It refuses without the key, since a schedule is unattended.

@@ -582,7 +582,7 @@ func (h Host) checkTracker(o AddOptions, root string) error {
 	if t.Repo.IsZero() || !ghctx.Exposed(t.Visibility) {
 		return nil
 	}
-	line := ghctx.ExposureLine(t.Repo, t.Visibility, o.Net)
+	line := ghctx.ExposureLine(t.Repo, t.Visibility, o.Net, false)
 	_, _ = fmt.Fprintf(h.Out, "warning: %s\n", line)
 	if t.Allowed {
 		return nil

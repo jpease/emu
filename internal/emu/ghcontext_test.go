@@ -153,6 +153,9 @@ func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
 		if err == nil || !strings.Contains(sys.RefusalOf(err.Error()).Try, tc.want) || strings.Contains(sys.RefusalOf(err.Error()).Try, tc.not) {
 			t.Errorf("%s: err %v", tc.name, err)
 		}
+		if err != nil && strings.Contains(sys.RefusalOf(err.Error()).What, "--net") == tc.task {
+			t.Errorf("%s: the warning in the refusal names --net for a task, or omits it for a session: %v", tc.name, err)
+		}
 	}
 }
 
