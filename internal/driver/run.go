@@ -98,10 +98,12 @@ type RunOptions struct {
 	AllowPublicTracker bool
 	GHHost             string
 	Issues             []int // --issue numbers, staged read-only with the host's gh (container and VM routes)
-	PRs                []int // --pr numbers
-	IssueList          bool  // --issues: the open issues
-	Publish            []int // --publish ports, added to RepoPublish
-	RepoPublish        []int // the repo's policy publish ports
+	// Task marks a task's session: its network is the policy's task_net, not a --net flag, and it has no terminal.
+	Task        bool
+	PRs         []int // --pr numbers
+	IssueList   bool  // --issues: the open issues
+	Publish     []int // --publish ports, added to RepoPublish
+	RepoPublish []int // the repo's policy publish ports
 	// ProviderTools is the repo's policy provider_tools: the provider-side tools a held key's forwarder lets through.
 	ProviderTools []keyproxy.ProviderTool
 	// AllowBetas is the repo's policy allow_betas: anthropic-beta values the forwarder lets through beyond its built-in list.
