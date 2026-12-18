@@ -80,7 +80,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
 **How the branch gets there.**
 
-- Once per import (or `emu verify`), and only if a run is needed, the host packs the history of its HEAD and of the policy `base` branch into a temporary directory (`git pack-objects`, hooks off). Every run mounts it read-only at `/seed`.
+- Once per import (or `emu verify`), and only if a run is needed, the host packs the history of its HEAD and of the policy `base` branch into a temporary directory (`git pack-objects` piped to `git index-pack` in that directory, hooks off). Every run mounts it read-only at `/seed`.
 - For each run, the host then runs `git bundle create - refs/agent/<slug>/<branch> ^<HEAD> ^<base>` (hooks and `fsmonitor` off) into the container's stdin. This is a thin bundle of the branch's own commits, so the bytes sent scale with the branch, not the repo. A commit already in the seed, such as a base commit, is not sent.
 - The container makes a fresh repository at `/work/repo` with `/seed/objects` as an alternate object store, and fetches the bundle into it. It checks out exactly the imported commit under the branch's name and runs the command there with `bash -c`.
 - `git log` works through the seed's history; there is no remote. The command can read the history of the host's HEAD and base branch and the commits of its own branch, and no other imported branch.

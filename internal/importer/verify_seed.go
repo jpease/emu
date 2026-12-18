@@ -100,11 +100,48 @@ func BuildVerifySeed(repo, base string, mkdir func() (string, error)) (seed Veri
 	if len(seed.Tips) == 0 {
 		return seed, nil
 	}
-	cmd, cctx, cancel := repopkg.GitBounded(repo, "pack-objects", "--revs", "--quiet", filepath.Join(pack, "pack"))
-	defer cancel()
-	cmd.Stdin = strings.NewReader(strings.Join(seed.Tips, "\n") + "\n")
-	if err = repopkg.Bounded(cctx, cmd.Run(), "git pack-objects"); err != nil {
-		return seed, sys.Errorf("git pack-objects of the history to seed verify runs with: %v", err)
+	return seed, packSeed(repo, filepath.Join(seed.Dir, "objects"), seed.Tips)
+}
+
+// packSeed writes one pack of the history of tips, and its index, into the object directory objects. pack-objects given
+// a destination writes a temporary pack in the repo's object directory and links it into place, which fails when the
+// seed is on another volume than the repo (an external repo volume, with EMU_TMP in the home directory) and leaves the
+// temporary files in the repo. Streaming the pack through index-pack, with the seed as its object directory, keeps
+// every temporary file in the seed.
+func packSeed(repo, objects string, tips []string) error {
+	packer, pctx, pcancel := repopkg.GitBounded(repo, "pack-objects", "--revs", "--quiet", "--stdout")
+	defer pcancel()
+	packer.Stdin = strings.NewReader(strings.Join(tips, "\n") + "\n")
+	indexer, ictx, icancel := repopkg.GitBounded(repo, "index-pack", "--stdin")
+	defer icancel()
+	indexer.Env = append(os.Environ(), "GIT_OBJECT_DIRECTORY="+objects)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return err
 	}
-	return seed, nil
+	defer func() { _ = pr.Close(); _ = pw.Close() }()
+	packer.Stdout, indexer.Stdin = pw, pr
+	if err := indexer.Start(); err != nil {
+		return sys.Errorf("git index-pack of the history to seed verify runs with: %v", err)
+	}
+	if err := packer.Start(); err != nil {
+		icancel()
+		_ = indexer.Wait()
+		return sys.Errorf("git pack-objects of the history to seed verify runs with: %v", err)
+	}
+	// Each child holds its end now; closing the parent's copies lets index-pack see the end of the pack.
+	_ = pw.Close()
+	_ = pr.Close()
+	packErr := repopkg.Bounded(pctx, packer.Wait(), "git pack-objects")
+	if packErr != nil {
+		icancel()
+	}
+	indexErr := repopkg.Bounded(ictx, indexer.Wait(), "git index-pack")
+	if packErr != nil {
+		return sys.Errorf("git pack-objects of the history to seed verify runs with: %v", packErr)
+	}
+	if indexErr != nil {
+		return sys.Errorf("git index-pack of the history to seed verify runs with: %v", indexErr)
+	}
+	return nil
 }

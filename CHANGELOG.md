@@ -45,6 +45,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu verify` and an import's verify start when the repo is on another volume than `EMU_TMP`, as with a repo on an
+  external drive; the verify seed no longer needs a link across volumes and leaves nothing in the repo's `.git`.
 - A Linux VM session starts on a Mac where Docker is not running; `emu run` probes Docker only for a container session.
 - The proxy reconfigures only once it sees the session files written, so a session no longer starts with a stale host
   list.

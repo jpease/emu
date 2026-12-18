@@ -122,6 +122,42 @@ func TestVerifyBranchesBuildNoSeedWithoutJobs(t *testing.T) {
 	}
 }
 
+// Building the seed puts nothing in the host repo: git's own pack-objects given a destination writes a temporary pack
+// in the repo's object directory and links it into place, which fails across volumes and leaves the temporary files
+// behind. The seed is one pack and its index (and the reverse index git writes), all written in the seed.
+func TestBuildVerifySeedLeavesTheRepoAlone(t *testing.T) {
+	host := t.TempDir()
+	gitT(t, host, "init", "-q", "-b", "main")
+	commitFile(t, host, "a.txt", "a\n")
+	packDir := filepath.Join(host, ".git", "objects", "pack")
+	before, err := os.ReadDir(packDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := BuildVerifySeed(host, "", func() (string, error) { return t.TempDir(), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadDir(packDir)
+	if err != nil || len(after) != len(before) {
+		t.Errorf("the repo's pack directory went from %d to %d entries (%v)", len(before), len(after), err)
+	}
+	var names []string
+	ents, err := os.ReadDir(filepath.Join(seed.Dir, "objects", "pack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if ext := filepath.Ext(e.Name()); ext != ".rev" {
+			names = append(names, ext)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{".idx", ".pack"}) {
+		t.Errorf("the seed's pack directory holds %v, want one .idx and one .pack", names)
+	}
+}
+
 // The seed holds the base branch's history and names its commit, even when HEAD is elsewhere.
 func TestBuildVerifySeedHoldsBase(t *testing.T) {
 	host := t.TempDir()
