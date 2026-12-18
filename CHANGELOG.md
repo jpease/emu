@@ -6,12 +6,31 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Added
+
+- `emu doctor --legacy` lists the old container route's workspace volumes that hold commits the host repo lacks, or
+  uncommitted files. It reads them in containers with no network and read-only mounts.
+- `emu doctor` names a loaded `com.emu.reap` agent that runs a different emu than `~/.local/bin/emu`.
+- `emu doctor --task` names each `task_tools` tool that has no shared login, with `emu login add`.
+- `emu task result`, `task status`, `task list` and `emu review` suggest `emu land --push` when the repo's policy sets
+  `push_remote` and `push_repo`.
+
 ### Changed
 
+- `emu doctor` no longer counts the old container route's Docker volumes as a missing requirement; it names
+  `emu doctor --legacy` and the command that removes them.
 - The `emu run` note about a missing key or login and the `emu doctor` env file line now point to
   [docs/guides/credentials.md](docs/guides/credentials.md).
 - The reference is split into pages under [docs/reference/](docs/reference/README.md) and how-tos under `docs/guides/`.
   The warning about a wide host `gh` token, `emu run --help` and `emu policy show --help` name the new pages.
+
+### Fixed
+
+- `emu verify` and an import's verify start when the repo is on another volume than `EMU_TMP`, as with a repo on an
+  external drive; the verify seed no longer needs a link across volumes and leaves nothing in the repo's `.git`.
+- `emu vm install` run as root refuses before it writes anything under your state directory, and a permission error on
+  emu's assets lock names the owner and the `chown` that fixes it.
+- An import refuses a file over 256 MiB by name and size, with the fix, instead of failing with an unrelated message.
 
 ## [0.5.0] - 2026-12-16
 
@@ -45,8 +64,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
-- `emu verify` and an import's verify start when the repo is on another volume than `EMU_TMP`, as with a repo on an
-  external drive; the verify seed no longer needs a link across volumes and leaves nothing in the repo's `.git`.
 - A Linux VM session starts on a Mac where Docker is not running; `emu run` probes Docker only for a container session.
 - The proxy reconfigures only once it sees the session files written, so a session no longer starts with a stale host
   list.
