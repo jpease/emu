@@ -629,7 +629,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	} else {
 		_, _ = fmt.Fprintf(os.Stderr, "emu lead: serving the control surface on %s (log %s)\n", sock, logPath)
 	}
-	return runUnderSRT(p, e.Repo, o.ToolArgs)
+	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
 }
 
 // leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
@@ -664,56 +664,76 @@ func ownerOMPSettings(home string) (setup, model string) {
 	return hostprofile.OwnerOMPSettings(string(b))
 }
 
+// prepareTerminal sets up the owner's terminal for a tool that srt confines, and returns what puts it back.
+//   - srt's profile lets a sandboxed process read and write the terminal it inherited but not change its modes (that
+//     needs allowPty, which opens every terminal of the owner's), so the tool cannot enter raw mode itself: the terminal
+//     would stay line-buffered with echo on, and what it answers to the tool's queries would print as ^[[... text. This
+//     process, outside the sandbox, does it before the tool starts. Ctrl-C stays a signal, so relaySignals' escape works.
+//   - When stderr is the terminal, the system libraries' NSLog lines the sandbox provokes go to toolLog (toolStderr).
+func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
+	var undo []func()
+	if sys.IsTTY(os.Stderr) {
+		log, closeLog := openToolLog(toolLog)
+		filter := &toolStderr{dst: os.Stderr, log: log}
+		cmd.Stderr = filter
+		undo = append(undo, closeLog, func() { _ = filter.Close() })
+	}
+	if sys.IsTTY(os.Stdin) {
+		if restore, err := sys.MakeRaw(os.Stdin); err == nil {
+			undo = append(undo, restore)
+		}
+	}
+	return func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}
+}
+
+// relaySignals handles what this process receives while the tool runs. The terminal sends Ctrl-C to the tool's own
+// process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen that takes Ctrl-C as
+// input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a third with SIGKILL.
+// SIGTERM and SIGHUP are relayed.
+func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal) {
+	var last time.Time
+	presses := 0
+	for sig := range sigs {
+		if sig != syscall.SIGINT {
+			_ = cmd.Process.Signal(sig)
+			continue
+		}
+		if time.Since(last) > 3*time.Second {
+			presses = 0
+		}
+		presses++
+		last = time.Now()
+		switch presses {
+		case 1:
+		case 2:
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		default:
+			_ = cmd.Process.Kill()
+		}
+	}
+}
+
 // runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the
 // tool's exit status as an ExitError.
-func runUnderSRT(p hostprofile.Profile, dir string, extra []string) error {
+func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog string) error {
 	argv := p.Command(extra)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = p.Environ(os.Environ())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// srt's profile lets a sandboxed process read and write the terminal it inherited but not change its modes (that
-	// needs allowPty, which opens every terminal of the owner's), so the tool cannot enter raw mode itself: the terminal
-	// would stay line-buffered with echo on, and what it answers to the tool's queries would print as ^[[... text. This
-	// process, outside the sandbox, does it before the tool starts and puts the modes back when it ends. Ctrl-C stays a
-	// signal, so the escape below works.
-	if sys.IsTTY(os.Stdin) {
-		if restore, err := sys.MakeRaw(os.Stdin); err == nil {
-			defer restore()
-		}
-	}
-	// The terminal sends Ctrl-C to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that
-	// does not (hung, or a screen that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three
-	// seconds ends it with SIGTERM, a third with SIGKILL. SIGTERM and SIGHUP are relayed.
+	done := prepareTerminal(cmd, toolLog)
+	defer done()
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() {
-		var last time.Time
-		presses := 0
-		for sig := range sigs {
-			switch {
-			case sig != syscall.SIGINT:
-				_ = cmd.Process.Signal(sig)
-			default:
-				if time.Since(last) > 3*time.Second {
-					presses = 0
-				}
-				presses++
-				last = time.Now()
-				switch presses {
-				case 1:
-				case 2:
-					_ = cmd.Process.Signal(syscall.SIGTERM)
-				default:
-					_ = cmd.Process.Kill()
-				}
-			}
-		}
-	}()
+	go relaySignals(cmd, sigs)
 	err := cmd.Wait()
 	var ee *exec.ExitError
 	switch {

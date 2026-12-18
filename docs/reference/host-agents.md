@@ -239,6 +239,9 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
       prints on first use does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
       A login made without it is repaired by
       `omp auth export | OMP_AUTH_ENCRYPT=off omp auth import -`, both run with the profile's `PI_CODING_AGENT_DIR`.
+    - omp asks macOS system services (spell and data detection) on each key typed; the sandbox refuses, and the system
+      libraries log "Sandbox restriction" lines to stderr. `emu lead` writes those lines, when stderr is the terminal, to
+      `$EMU_STATE/host/<repo slug>.tool.log`; other stderr text still reaches the terminal. The checks fail harmlessly.
     - srt lets the sandboxed tool read and write the terminal it inherited but not change its modes, and the setting
       that would (`allowPty`) opens every terminal of yours to it: it could write to them (checked) and read what is typed
       into them. So `emu lead` puts your terminal in raw mode itself before the tool starts, keeping Ctrl-C as a signal,

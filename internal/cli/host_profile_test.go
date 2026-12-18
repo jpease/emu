@@ -218,7 +218,7 @@ func TestHostEnvRefusesOldSRT(t *testing.T) {
 func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
 	p := hostprofile.Profile{Argv: []string{"sh", "-c", "trap '' INT; sleep 60"}}
 	done := make(chan error, 1)
-	go func() { done <- runUnderSRT(p, t.TempDir(), nil) }()
+	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
 	time.Sleep(500 * time.Millisecond)
 	self := syscall.Getpid()
 	_ = syscall.Kill(self, syscall.SIGINT)

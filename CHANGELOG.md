@@ -43,6 +43,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu run --issue`, `--pr`, `--issues` and `emu task start --issue` work with gh 2.108, whose `issue view` and `pr view`
   refuse the `authorAssociation` JSON field that emu asked for; an item's author association now comes from the REST API.
+- `emu lead` no longer lets macOS system-library log lines ("Sandbox restriction", from omp's spell-check lookups the
+  sandbox refuses on each key typed) land on omp's screen: when the terminal is the tool's standard error, NSLog lines
+  go to `$EMU_STATE/host/<repo slug>.tool.log` and every other line still reaches the terminal.
 - `emu lead` puts the terminal in raw mode before it starts the tool (srt does not let the tool do it), so omp no longer
   runs line-buffered with echo on and the terminal's answers to its queries no longer print as `^[[...` text.
 - `emu lead omp` no longer opens omp's first-run setup: the profile copies `setupVersion` and the default model from
