@@ -34,6 +34,9 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     repo whose tasks cannot start makes `emu doctor --task` exit 1.
   - `login TOOL` is missing for each `task_tools` tool with no shared login (`emu login ls`), with the fix `emu login
     add TOOL`. A tool with a login, the repo's default `tool`, and a tool that has no shared login to add give no line.
+  - `memory` appears only when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds the Linux VM memory cap
+    (`linux_vm_mem`, else half the host's memory, D-402): that many sessions cannot run at once and the others queue.
+    It is missing, not required, and its fix is to lower `mem` or `machine_cap` or raise `linux_vm_mem`.
   - `worker network` names `task_net` and its source, and what that profile reaches.
   - One line per language the repo's tracked files show (`go modules`, `npm packages`, `python packages`,
     `rust crates`, `hex packages`, `swift packages`): ok on `dev`, saying how the worker reaches the registry, and

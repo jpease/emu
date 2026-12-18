@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/login"
 	"github.com/jpease/emu/internal/policy"
@@ -33,6 +35,9 @@ type taskDoctor struct {
 	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
 	// policy.StaleProxyWarning's text ("" when current).
 	proxy func() (up bool, stale string, err error)
+	// memCap is the Linux VM route's memory cap in GiB and whether linux_vm_mem set it (vm.LinuxVMMemCapGB); nil when
+	// it cannot be read.
+	memCap func() (gb uint64, fromPolicy bool, err error)
 }
 
 // langReach says, for each language a repo's tracked files show, what a task's worker on the dev profile gets to
@@ -95,6 +100,7 @@ func taskChecks(t taskDoctor) []doctorCheck {
 		caps = append(caps, fmt.Sprintf("machine_cap %s (%s)", e.Value, e.Source))
 	}
 	out = append(out, check("caps", checkOK, strings.Join(caps, ", ")+"; idle_timeout 20m (off for claude, which prints only at the end of its turn)", ""))
+	out = append(out, memoryCheck(t)...)
 
 	if v := t.policy.VerifySetting(t.root); len(v) > 0 {
 		limit, _ := effectiveOf(v, "verify_timeout")
@@ -105,6 +111,36 @@ func taskChecks(t taskDoctor) []doctorCheck {
 			`verify = "<the repo's test command>" in `+table))
 	}
 	return append(out, proxyCheck(t.proxy))
+}
+
+// memoryCheck warns when mem x machine_cap, with the proxy VM every Linux session also holds, exceeds the Linux VM
+// route's memory cap: the machine_cap sessions cannot all run at once, and the rest queue. No line when it fits, when
+// mem or machine_cap is unset or the cap is unknown.
+func memoryCheck(t taskDoctor) []doctorCheck {
+	mem, ok := effectiveOf(t.settings, "mem")
+	capSetting, ok2 := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap")
+	if !ok || !ok2 || t.memCap == nil {
+		return nil
+	}
+	size, err := sys.ParseSize(mem.Value)
+	n, err2 := strconv.Atoi(capSetting.Value)
+	limit, fromPolicy, err3 := t.memCap()
+	if err != nil || err2 != nil || err3 != nil || n < 1 {
+		return nil
+	}
+	const proxyGB = 2 // the instance's proxy VM (vm.proxyVMMemGB)
+	want := uint64(size/sys.GiB)*uint64(n) + proxyGB
+	if want <= limit {
+		return nil
+	}
+	source := "half the host's memory"
+	if fromPolicy {
+		source = "linux_vm_mem"
+	}
+	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
+		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + the %d GiB proxy VM is %d GiB, over the Linux VM memory cap of %d GiB (%s): the %d sessions cannot run at once, and the others queue",
+			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source, n),
+		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
 }
 
 // loginChecks reports each task_tools tool that has no shared login, with the command that adds one. The repo's own
@@ -211,6 +247,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		settings: p.Apply(&opts, dir, def),
 		langs:    repo.BuildOf(ctx, dir, nil).Langs,
 		logins:   sharedLogins(c.StateDir),
+		memCap:   func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
 		proxy: func() (bool, string, error) {
 			digest, up := proxy.RunningDigest(ctx)
 			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })

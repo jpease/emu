@@ -39,6 +39,36 @@ func taskDoctorFor(t *testing.T, root, text string, langs ...repo.Lang) taskDoct
 	return taskDoctor{root: root, policy: p, settings: p.Apply(&opts, root, driver.Defaults{}), langs: langs, proxy: proxyCurrent}
 }
 
+func TestDoctorTaskMemoryOverTheLinuxVMCap(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	with := func(text string, gb uint64, fromPolicy bool) map[string]doctorCheck {
+		d := taskDoctorFor(t, root, text, repo.LangGo)
+		d.memCap = func() (uint64, bool, error) { return gb, fromPolicy, nil }
+		return checksByName(t, taskChecks(d))
+	}
+	const table = `machine_cap = 2
+[repo.%[1]q]
+tool = "claude"
+mem = "%s"
+`
+	over := with(fmt.Sprintf(table, root, "16g"), 24, false)["memory"]
+	if over.State != checkMissing || over.Required || !strings.Contains(over.Detail, "mem 16g") ||
+		!strings.Contains(over.Detail, "34 GiB") || !strings.Contains(over.Detail, "cap of 24 GiB (half the host's memory)") ||
+		!strings.Contains(over.Fix, "linux_vm_mem") {
+		t.Errorf("mem x machine_cap over the cap: %+v", over)
+	}
+	if c := with(fmt.Sprintf(table, root, "16g"), 24, true)["memory"]; !strings.Contains(c.Detail, "(linux_vm_mem)") {
+		t.Errorf("a cap that linux_vm_mem set names it: %+v", c)
+	}
+	// 2 x 11 GiB + the 2 GiB proxy VM is exactly 24 GiB: it fits.
+	if c, ok := with(fmt.Sprintf(table, root, "11g"), 24, false)["memory"]; ok {
+		t.Errorf("a product that fits the cap reports nothing: %+v", c)
+	}
+	if c, ok := with("machine_cap = 2\n", 24, false)["memory"]; ok {
+		t.Errorf("no mem set reports nothing: %+v", c)
+	}
+}
+
 // checksByName indexes checks by name; every name must be unique.
 func checksByName(t *testing.T, checks []doctorCheck) map[string]doctorCheck {
 	t.Helper()

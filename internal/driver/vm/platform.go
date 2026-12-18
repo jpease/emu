@@ -200,6 +200,24 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 	return sizeOf(&mem, o.CPUs, linuxMinMemGB, "a Linux VM")
 }
 
+// LinuxVMMemCapGB is the memory in GiB the Linux VM route's VMs may hold at once (D-402): the policy's linux_vm_mem,
+// else half the host's memory (fromPolicy false). It is what `emu doctor --task` weighs a repo's mem and machine_cap
+// against.
+func LinuxVMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error) {
+	p, err := policy.LoadGlobalPolicy(configDir)
+	if err != nil {
+		return 0, false, err
+	}
+	if limit = uint64(p.LinuxVMMem / sys.Mem(sys.GiB)); limit != 0 {
+		return limit, true, nil
+	}
+	host, err := hostMemory()
+	if err != nil {
+		return 0, false, sys.Errorf("cannot read the host's memory for the Linux VMs' memory cap (%v); set linux_vm_mem in policy.toml", err)
+	}
+	return host / uint64(sys.GiB) / 2, false, nil
+}
+
 // memCap is the Linux VM route's memory cap for a VM of size (D-402): the policy's linux_vm_mem, else half the host's
 // memory; nil on the macOS VM route, whose two slots are its cap. A session's or verify run's VM (forSession) also
 // counts its instance's proxy VM (D-464): in what can ever fit, and reserved while that proxy VM holds no slot.
@@ -207,17 +225,9 @@ func (d *Driver) memCap(size vmSize, forSession bool) (*memCap, error) {
 	if !d.plat.linux {
 		return nil, nil
 	}
-	p, err := policy.LoadGlobalPolicy(d.c.ConfigDir)
+	limit, _, err := LinuxVMMemCapGB(d.c.ConfigDir)
 	if err != nil {
 		return nil, err
-	}
-	limit := uint64(p.LinuxVMMem / sys.Mem(sys.GiB))
-	if limit == 0 {
-		host, err := hostMemory()
-		if err != nil {
-			return nil, sys.Errorf("cannot read the host's memory for the Linux VMs' memory cap (%v); set linux_vm_mem in policy.toml", err)
-		}
-		limit = host / uint64(sys.GiB) / 2
 	}
 	c := &memCap{limit: limit, mine: size.memGB}
 	if forSession {
