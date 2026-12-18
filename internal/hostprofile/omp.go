@@ -3,6 +3,7 @@ package hostprofile
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/jpease/emu/internal/sys"
