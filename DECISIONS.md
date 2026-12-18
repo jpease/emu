@@ -43,8 +43,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
@@ -8451,3 +8451,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   unknown key does (`unknown key(s) linux_route`). No release ever had the key. It existed only on `main` between 0.4.0
   and 0.5.0 (D-400), so the tailored message and its upgrade step in `docs/install.md` helped no one who upgrades from a
   release.
+
+### Tasks have no ordering: a task that needs another's work starts after the owner lands it (#209) {#D-520}
+
+- **Decision (owner):** emu builds no ordering between tasks. A task that needs another task's work (its successor)
+  is started, by the owner or the orchestrator, once the owner has landed the predecessor's branch: `emu task start`
+  seeds it from a host branch (`--base BRANCH`, default the checked-out one) that now holds the landed work. There is
+  no `--after NAME`, and no task is seeded from another task's imported branch.
+  - Waiting on several tasks needs no new command: it is `emu task ls --wait DUR --names NAMES` (`task_list` with
+    `wait_seconds` on the control surface), called once per finished task (D-260). Exit 0: act on `finished` and call
+    again; 3: the wait ran out, call again; 4: none of the named tasks is queued or running, nothing is left to wait
+    for.
+- **Reason:** a task's branch is session-authored. Landing is the owner's confirmed step (design sections 5.6 and
+  10.3), and the import report, verify and review exist for that step. A branch that seeds another session before a
+  human has reviewed and landed it would carry unreviewed session work into a second session, past the one gate
+  between them, and the successor would build on work the owner may still reject.
+- **Consequence:**
+  - A chain of tasks runs one landing at a time: predecessor ends, the owner reviews and lands it, the successor
+    starts from the host branch. The successor sees only what the host branch holds.
+  - emu still orchestrates nothing (design section 10.4); the orchestrator decides when to start the successor.
+- **Rejected:** `emu task start --after NAME`, a task queued until its predecessor is landed and then seeded from the
+  host branch (emu would schedule work across tasks, and the start would run unattended long after the caller asked,
+  on whatever the host branch then holds); seeding a successor from the predecessor's imported branch before it is
+  landed (a session-authored branch must not seed another session before a human has reviewed and landed it); a
+  separate `emu task wait NAME... [--timeout D]` (D-260 already answers it with `emu task ls --wait --names`).
