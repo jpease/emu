@@ -939,7 +939,7 @@ func TestShowDraftStatesVisibility(t *testing.T) {
 		if !strings.Contains(b.String(), "repo:   "+want+"\n") {
 			t.Errorf("%s: %s", out, b.String())
 		}
-		if c := gh.called("repo view -R acme/tracker --json visibility"); len(c) != 1 {
+		if c := gh.called("repo view acme/tracker --json visibility"); len(c) != 1 {
 			t.Errorf("gh calls %q", gh.calls)
 		}
 	}

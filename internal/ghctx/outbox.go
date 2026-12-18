@@ -137,7 +137,7 @@ func (r ScanResult) refusal() string {
 
 // RepoVisibility is gh's word for whether repo is PUBLIC, PRIVATE or INTERNAL; "" when gh cannot say.
 func RepoVisibility(ctx context.Context, gh Runner, repo Repo) string {
-	raw, err := gh.Run(ctx, nil, "repo", "view", "-R", repo.String(), "--json", "visibility")
+	raw, err := gh.Run(ctx, nil, "repo", "view", repo.String(), "--json", "visibility")
 	if err != nil {
 		return ""
 	}
