@@ -380,3 +380,15 @@ func TestParseCommandUnknownOptionPointsAtHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestRefuseRootBeforeConfig(t *testing.T) {
+	if err := refuseRoot(vm.InstallCommand{}, 0); err == nil || !strings.Contains(err.Error(), "from your own account") {
+		t.Errorf("root run of vm install: %v", err)
+	}
+	if err := refuseRoot(vm.InstallCommand{}, 501); err != nil {
+		t.Errorf("user run refused: %v", err)
+	}
+	if err := refuseRoot(vm.DoctorCommand{}, 0); err != nil {
+		t.Errorf("a command not marked userOnly refused: %v", err)
+	}
+}

@@ -142,12 +142,14 @@ func (o GoldenProvisionCommand) Exec(c *config.Config) error {
 	return e.provision(ctx, o.Trial)
 }
 
+// RootRefusal is why emu vm install does not run as root; cli.Execute refuses before it writes anything.
+func (InstallCommand) RootRefusal() string {
+	return "run emu vm install from your own account; it asks for sudo itself"
+}
+
 func (InstallCommand) Exec(c *config.Config) error {
 	if err := hostSupport(false); err != nil {
 		return err
-	}
-	if os.Geteuid() == 0 {
-		return sys.Errorf("run emu vm install from your own account; it asks for sudo itself")
 	}
 	u, err := user.Current()
 	if err != nil {

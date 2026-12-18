@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
@@ -288,5 +290,23 @@ func TestSyncDir(t *testing.T) {
 		if got := dirSyncUnsupported(tc.err); got != tc.want {
 			t.Errorf("dirSyncUnsupported(%v) = %v, want %v", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestPermissionHintNamesOwnerAndFix(t *testing.T) {
+	denied := &os.PathError{Op: "open", Path: "/s/assets/h.lock", Err: os.ErrPermission}
+	owner := func(string) string { return "root" }
+	err := permissionHint(denied, "/s/assets/h.lock", "/s/assets", owner, os.Getuid())
+	for _, want := range []string{"/s/assets/h.lock is owned by root", "sudo chown -R ", " /s/assets"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err, want)
+		}
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Error("the permission error is not wrapped")
+	}
+	other := errors.New("disk full")
+	if got := permissionHint(other, "l", "b", owner, 1); got != other {
+		t.Errorf("non-permission error changed: %v", got)
 	}
 }

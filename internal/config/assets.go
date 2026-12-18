@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -95,7 +98,7 @@ func holdAssets(base, sum string) error {
 	for {
 		f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
-			return err
+			return permissionHint(err, p, base, pathOwner, os.Getuid())
 		}
 		if err := flock(f, syscall.LOCK_SH); err != nil {
 			_ = f.Close()
@@ -112,6 +115,46 @@ func holdAssets(base, sum string) error {
 		}
 		_ = f.Close()
 	}
+}
+
+// pathOwner is the name of the user that owns path, or "" when that cannot be told.
+func pathOwner(path string) string {
+	st, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	u, err := user.LookupId(strconv.Itoa(int(sys.Uid)))
+	if err != nil {
+		return strconv.Itoa(int(sys.Uid))
+	}
+	return u.Username
+}
+
+// permissionHint is err unchanged unless it is a permission error on the lock at lock. Then it names who owns the
+// lock (or, when it does not exist yet, base) and the chown that gives base back to uid: a run of emu as root, or
+// under sudo, leaves root-owned files there.
+func permissionHint(err error, lock, base string, owner func(string) string, uid int) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	at := lock
+	who := owner(lock)
+	if who == "" {
+		at, who = base, owner(base)
+	}
+	if who == "" {
+		return err
+	}
+	me := strconv.Itoa(uid)
+	if u, uerr := user.LookupId(me); uerr == nil {
+		me = u.Username
+	}
+	return fmt.Errorf("%w\n%s is owned by %s, not by you (%s); an earlier run of emu as that user left it. Fix it with: sudo chown -R %s %s",
+		err, at, who, me, me, base)
 }
 
 // flock locks f as how says, retrying when a signal interrupts it.

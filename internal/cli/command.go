@@ -71,6 +71,18 @@ type standalone interface{ standalone() }
 // The reaper is one, and a LaunchAgent starts it every 10 s.
 type noAssets interface{ noAssets() }
 
+// userOnly marks a Command that must not run as root: Execute refuses with RootRefusal before it loads the config, so
+// a root run writes nothing under the invoking user's state directory.
+type userOnly interface{ RootRefusal() string }
+
+// refuseRoot is the refusal of cmd when it is userOnly and euid is root's.
+func refuseRoot(cmd Command, euid int) error {
+	if u, ok := cmd.(userOnly); ok && euid == 0 {
+		return sys.Errorf("%s", u.RootRefusal())
+	}
+	return nil
+}
+
 // session marks a Command that runs a session: Execute traces its run in the session phases (driver.StartPhases)
 // and hands it ctx.
 type session interface {
@@ -84,6 +96,9 @@ const spanConfigLoad sys.SpanName = "config.load"
 // a standalone command has no side effects, and one that reads no asset (noAssets) leaves them be. ctx is the trace
 // parent of the run.
 func Execute(ctx context.Context, cmd Command) error {
+	if err := refuseRoot(cmd, os.Geteuid()); err != nil {
+		return err
+	}
 	if _, ok := cmd.(standalone); ok {
 		return cmd.Exec(nil)
 	}
