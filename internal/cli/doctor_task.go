@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/login"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -26,6 +28,8 @@ type taskDoctor struct {
 	policy   *policy.Policy
 	settings []policy.Effective
 	langs    []repo.Lang
+	// logins are the tools that hold a shared login (what `emu login ls` lists).
+	logins []string
 	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
 	// policy.StaleProxyWarning's text ("" when current).
 	proxy func() (up bool, stale string, err error)
@@ -79,6 +83,8 @@ func taskChecks(t taskDoctor) []doctorCheck {
 			`task_net = "dev" in `+table))
 	}
 
+	out = append(out, loginChecks(t)...)
+
 	caps := make([]string, 0, 5)
 	for _, k := range []string{"mem", "cpus", "timeout", "min_free"} {
 		if e, ok := effectiveOf(t.settings, k); ok {
@@ -99,6 +105,23 @@ func taskChecks(t taskDoctor) []doctorCheck {
 			`verify = "<the repo's test command>" in `+table))
 	}
 	return append(out, proxyCheck(t.proxy))
+}
+
+// loginChecks reports each task_tools tool that has no shared login, with the command that adds one. The repo's own
+// default tool is left out: a session of it can log in at the tool's prompt or use the env file, and a tool without a
+// login provider cannot hold one.
+func loginChecks(t taskDoctor) []doctorCheck {
+	def, _ := effectiveOf(t.settings, "tool")
+	var out []doctorCheck
+	for _, name := range t.policy.TaskToolNames(t.root) {
+		if _, ok := login.For(name); !ok || name == def.Value || slices.Contains(t.logins, name) {
+			continue
+		}
+		out = append(out, doctorCheck{Route: doctorTasks, Name: "login " + name, State: checkMissing,
+			Detail: "task_tools lists " + name + " but emu login ls holds no shared login for it, so a start with --tool " + name + " fails when the session authenticates",
+			Fix:    "emu login add " + name})
+	}
+	return out
 }
 
 // taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) without starting anything. A repo
@@ -187,10 +210,20 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		policy:   p,
 		settings: p.Apply(&opts, dir, def),
 		langs:    repo.BuildOf(ctx, dir, nil).Langs,
+		logins:   sharedLogins(c.StateDir),
 		proxy: func() (bool, string, error) {
 			digest, up := proxy.RunningDigest(ctx)
 			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })
 			return up, stale, err
 		},
 	}, nil
+}
+
+// sharedLogins are the tools with a store under stateDir, read the way `emu login ls` reads them.
+func sharedLogins(stateDir string) []string {
+	var out []string
+	for _, st := range login.List(stateDir) {
+		out = append(out, st.Tool)
+	}
+	return out
 }

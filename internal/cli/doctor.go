@@ -25,15 +25,18 @@ import (
 
 // doctorCommand is `emu doctor`: what each route and platform feature needs on this host, found or missing, and the
 // command that fixes each. It changes nothing, and runs no session, VM or build. With json it prints a doctorDoc. With
-// taskRepo it also checks what the tasks of that repo need (taskChecks, D-270).
+// taskRepo it also checks what the tasks of that repo need (taskChecks, D-270). With legacy it prints only the report
+// of the old container route's workspace volumes (legacyReport).
 type doctorCommand struct {
 	json     bool
+	legacy   bool
 	taskRepo string
 }
 
 func parseDoctor(args []string) (Command, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
-	o := doctorCommand{json: asJSON}
+	rest, legacy := sys.TakeFlag(rest, "--legacy")
+	o := doctorCommand{json: asJSON, legacy: legacy}
 	var pos []string
 	for i := 0; i < len(rest); i++ {
 		switch a := rest[i]; a {
@@ -49,6 +52,9 @@ func parseDoctor(args []string) (Command, error) {
 	}
 	if _, err := operands(pos, 0); err != nil {
 		return nil, err
+	}
+	if legacy && (asJSON || o.taskRepo != "") {
+		return nil, sys.Refuse("--legacy prints its own report and takes no --json or --task", "emu doctor --legacy")
 	}
 	return o, nil
 }
@@ -111,6 +117,10 @@ type doctorEnv struct {
 	LeftoverVolumes func(ctx context.Context) ([]string, error)
 	// EnvFile is the env file's path and the error of looking at it: nil when it exists.
 	EnvFile func() (path string, err error)
+	// ReapLoadedProgram is the program the loaded reap agent runs, as launchd reports it; ReapInstalled is where `emu
+	// install` puts the emu the agent should run.
+	ReapLoadedProgram func(context.Context) (string, error)
+	ReapInstalled     func() (string, error)
 	// ReapBinary is the program the reap agent's plist runs; ReapVersion runs `<program> version`, output trimmed.
 	ReapBinary  func() (string, error)
 	ReapVersion func(ctx context.Context, program string) (string, error)
@@ -268,6 +278,9 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	} else {
 		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, Detail: "loaded"})
 		add(reapVersionCheck(ctx, env))
+		if c, ok := reapLoadedCheck(ctx, env); ok {
+			add(c)
+		}
 	}
 	return out
 }
@@ -303,8 +316,9 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 }
 
 // leftoverCheck names this instance's emu volumes (label emu=1: the container route's workspaces and HOMEs, its
-// proxy's log), with the command that removes them, when the host's Docker answers and holds any (D-512). It is not
-// required: emu no longer uses them on macOS.
+// proxy's log), with the report command and the command that removes them, when the host's Docker answers and holds
+// any (D-512). It is one informational line, skipped rather than missing: emu no longer uses them on macOS, so they
+// are no gap in any requirement.
 func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 	if env.DockerCLI() != nil {
 		return doctorCheck{}, false
@@ -316,10 +330,10 @@ func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 	if err != nil || len(vols) == 0 {
 		return doctorCheck{}, false
 	}
-	return doctorCheck{Route: doctorLeftover, Name: "Docker volumes", State: checkMissing,
-		Detail: fmt.Sprintf("%d emu volume(s) the container route used (workspaces, HOMEs, the proxy's log), which this emu no longer runs or imports: %s",
-			len(vols), strings.Join(vols, " ")),
-		Fix: "bring back any work they hold with the earlier emu first (emu import), then: docker volume rm " + strings.Join(vols, " ")}, true
+	return doctorCheck{Route: doctorLeftover, Name: "Docker volumes", State: checkSkipped,
+		Detail: fmt.Sprintf("%d emu volume(s) the container route used (workspaces, HOMEs, the proxy's log), which this emu neither runs nor imports; "+
+			"`emu doctor --legacy` lists the work they hold that the host repos lack; once that is saved, or not wanted: docker volume rm %s",
+			len(vols), strings.Join(vols, " "))}, true
 }
 
 // srtCheck reports whether srt is on PATH and at least hostprofile.MinSRT.
@@ -360,6 +374,24 @@ func reapVersionCheck(ctx context.Context, env doctorEnv) doctorCheck {
 			Detail: prog + " is " + theirs + ", not this binary's " + ours, Fix: fix}
 	}
 	return doctorCheck{Route: doctorReaper, Name: name, Detail: prog + " is this version"}
+}
+
+// reapLoadedCheck compares the program launchd runs for the loaded reap agent with the emu `emu install` puts in place:
+// an agent loaded by an older build keeps running that build's program until `just install` reloads it. It reports
+// nothing when they match, or when launchd's answer or the install path is unknown (the other reaper checks speak
+// then).
+func reapLoadedCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
+	loaded, err := env.ReapLoadedProgram(ctx)
+	if err != nil || loaded == "" {
+		return doctorCheck{}, false
+	}
+	want, err := env.ReapInstalled()
+	if err != nil || filepath.Clean(loaded) == filepath.Clean(want) {
+		return doctorCheck{}, false
+	}
+	return doctorCheck{Route: doctorReaper, Name: "program of loaded " + reapAgent, State: checkMissing,
+		Detail: "launchd runs " + loaded + ", not the installed " + want,
+		Fix:    "just install in emu's checkout (or emu install from the release you want), which reloads the agent"}, true
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
@@ -451,6 +483,11 @@ func reportDoctor(w io.Writer, checks []doctorCheck, asJSON bool) error {
 
 func (o doctorCommand) Exec(c *config.Config) error {
 	ctx := context.Background()
+	if o.legacy {
+		return legacyReport(ctx, os.Stdout, hostDoctorEnv(c), func(each func(dockerdriver.LegacyVolume)) error {
+			return dockerdriver.ScanLegacy(ctx, c, each)
+		})
+	}
 	var task *taskDoctor
 	if o.taskRepo != "" {
 		t, err := hostTaskDoctor(ctx, c, o.taskRepo)
@@ -464,6 +501,48 @@ func (o doctorCommand) Exec(c *config.Config) error {
 		checks = append(checks, taskChecks(*task)...)
 	}
 	return reportDoctor(os.Stdout, checks, o.json)
+}
+
+// legacyReport is `emu doctor --legacy`: for each workspace volume of the old container route, its repo, the commits
+// its refs hold that the host repo lacks, and its uncommitted file count. It writes nothing. scan reads the volumes
+// (dockerdriver.ScanLegacy) and calls its argument with each as it finishes; a host without a working Docker has
+// nothing to report.
+func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(each func(dockerdriver.LegacyVolume)) error) error {
+	if err := env.DockerCLI(); err != nil {
+		return sys.Errorf("no docker CLI, so there are no legacy volumes to read: %v", err)
+	}
+	if _, err := env.Docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
+		return sys.Errorf("the docker daemon does not answer, so the legacy volumes cannot be read")
+	}
+	n, unsaved := 0, 0
+	err := scan(func(v dockerdriver.LegacyVolume) {
+		n++
+		repoName := v.Repo
+		if repoName == "" {
+			repoName = "(no repo label)"
+		}
+		if v.Problem != "" {
+			_, _ = fmt.Fprintf(w, "%s\n  repo %s\n  not read: %s\n", v.Volume, sys.SanitizeLine(repoName), sys.SanitizeLine(v.Problem))
+			return
+		}
+		if v.Missing > 0 || v.Uncommitted > 0 {
+			unsaved++
+		}
+		line := fmt.Sprintf("  %d commit(s) the host repo lacks", v.Missing)
+		if len(v.Branches) > 0 {
+			line += " (branches " + strings.Join(v.Branches, ", ") + ")"
+		}
+		_, _ = fmt.Fprintf(w, "%s\n  repo %s\n%s; %d uncommitted file(s)\n", v.Volume, sys.SanitizeLine(repoName), sys.SanitizeLine(line), v.Uncommitted)
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		_, _ = fmt.Fprintln(w, "no workspace volumes of the earlier container route")
+		return nil
+	}
+	_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed; remove a volume you no longer need with: docker volume rm NAME\n", n, unsaved)
+	return nil
 }
 
 // hostProbeLimit bounds each probe of the host: a hung daemon must not hang the report.
@@ -528,14 +607,11 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			defer cancel()
 			return dockerdriver.LeftoverVolumes(ctx)
 		},
-		ProxyVM:    func() (string, string) { return vmdriver.ProxyVMDoctor(c) },
-		ReapBinary: reapBinary,
-		ReapVersion: func(ctx context.Context, program string) (string, error) {
-			ctx, cancel := context.WithTimeout(ctx, limit)
-			defer cancel()
-			out, err := exec.CommandContext(ctx, program, "version").Output()
-			return strings.TrimSpace(string(out)), err
-		},
+		ProxyVM:           func() (string, string) { return vmdriver.ProxyVMDoctor(c) },
+		ReapBinary:        reapBinary,
+		ReapLoadedProgram: reapLoadedProgram,
+		ReapInstalled:     reapInstalledProgram,
+		ReapVersion:       reapProgramVersion,
 		OwnVersion: func() (string, error) {
 			sum, err := config.AssetDigest(shipped.Assets)
 			if err != nil {
@@ -549,4 +625,39 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			return path, err
 		},
 	}
+}
+
+// reapLoadedProgram is the program launchd runs for the loaded reaper agent.
+func reapLoadedProgram(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostProbeLimit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "launchctl", "print", fmt.Sprintf("gui/%d/%s", os.Getuid(), reapAgent)).Output()
+	if err != nil {
+		return "", err
+	}
+	return launchctlProgram(string(out)), nil
+}
+
+// reapInstalledProgram is the emu `emu install` leaves in the user's bin directory.
+func reapInstalledProgram() (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin", "emu"), err
+}
+
+// reapProgramVersion is the version line program prints.
+func reapProgramVersion(ctx context.Context, program string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostProbeLimit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, program, "version").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// launchctlProgram is the program of a `launchctl print` report ("" when it names none).
+func launchctlProgram(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "program = "); ok {
+			return v
+		}
+	}
+	return ""
 }

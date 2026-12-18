@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 )
 
 // healthy is a host with everything doctor looks for; a test breaks one thing at a time.
@@ -32,14 +34,16 @@ func healthy(goos string) doctorEnv {
 		PFHelper: func(context.Context) ([]string, string, error) {
 			return nil, "pf: ok", nil
 		},
-		EmuVM:           func(context.Context) []string { return nil },
-		EnvFile:         func() (string, error) { return "/home/u/.config/emu/env", nil },
-		ReapBinary:      func() (string, error) { return "/home/u/.local/bin/emu", nil },
-		ReapVersion:     func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
-		OwnVersion:      func() (string, error) { return "emu v1 abc assets d1", nil },
-		ProxyVM:         func() (string, string) { return "ready at 192.168.64.9", "" },
-		LinuxGolden:     func() []string { return nil },
-		LeftoverVolumes: func(context.Context) ([]string, error) { return nil, nil },
+		EmuVM:             func(context.Context) []string { return nil },
+		EnvFile:           func() (string, error) { return "/home/u/.config/emu/env", nil },
+		ReapBinary:        func() (string, error) { return "/home/u/.local/bin/emu", nil },
+		ReapLoadedProgram: func(context.Context) (string, error) { return "/home/u/.local/bin/emu", nil },
+		ReapInstalled:     func() (string, error) { return "/home/u/.local/bin/emu", nil },
+		ReapVersion:       func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
+		OwnVersion:        func() (string, error) { return "emu v1 abc assets d1", nil },
+		ProxyVM:           func() (string, string) { return "ready at 192.168.64.9", "" },
+		LinuxGolden:       func() []string { return nil },
+		LeftoverVolumes:   func(context.Context) ([]string, error) { return nil, nil },
 	}
 }
 
@@ -90,9 +94,9 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		{"proxy VM failed", "darwin", func(e *doctorEnv) {
 			e.ProxyVM = func() (string, string) { return "not running", "it failed: no Linux golden" }
 		}, "proxy VM", "emu vm proxy status", nil, false},
-		{"leftover container route volumes", "darwin", func(e *doctorEnv) {
-			e.LeftoverVolumes = func(context.Context) ([]string, error) { return []string{"emu-ws-a-1", "emu-home-a-1"}, nil }
-		}, "Docker volumes", "docker volume rm emu-ws-a-1 emu-home-a-1", nil, false},
+		{"loaded reaper runs another program", "darwin", func(e *doctorEnv) {
+			e.ReapLoadedProgram = func(context.Context) (string, error) { return "/old/build/bin/emu", nil }
+		}, "program of loaded com.emu.reap", "just install", nil, false},
 		{"srt", "darwin", func(e *doctorEnv) { e.Look = func(string) (string, error) { return "", errGone } },
 			"srt (sandbox-runtime)", "npm install -g @anthropic-ai/sandbox-runtime", nil, false},
 		{"srt too old", "darwin", func(e *doctorEnv) {
@@ -249,5 +253,62 @@ func TestDoctorHealthyAndPlatformGating(t *testing.T) {
 		if goos == "linux" && (strings.Contains(report.String(), "macOS") || strings.Contains(report.String(), "Desktop")) {
 			t.Errorf("linux report names macOS or Docker Desktop:\n%s", report.String())
 		}
+	}
+}
+
+// Volumes of the earlier container route are one informational line naming the report and the removal, never a
+// missing requirement: a macOS host whose only gap is them exits 0.
+func TestDoctorLegacyVolumesAreNotAFailedRequirement(t *testing.T) {
+	env := healthy("darwin")
+	env.LeftoverVolumes = func(context.Context) ([]string, error) { return []string{"emu-ws-a-1", "emu-home-a-1"}, nil }
+	var out strings.Builder
+	if err := reportDoctor(&out, runDoctor(context.Background(), env), false); err != nil {
+		t.Fatalf("exit status: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"Docker volumes", "emu doctor --legacy", "docker volume rm emu-ws-a-1 emu-home-a-1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "MISSING") {
+		t.Errorf("report names a missing check:\n%s", out.String())
+	}
+}
+
+func TestLaunchctlProgram(t *testing.T) {
+	out := "gui/501/com.emu.reap = {\n\tstate = not running\n\tprogram = /Users/u/.local/bin/emu\n\targuments = {\n\t\t/Users/u/.local/bin/emu\n\t\treap\n\t}\n}\n"
+	if got := launchctlProgram(out); got != "/Users/u/.local/bin/emu" {
+		t.Errorf("program %q", got)
+	}
+	if got := launchctlProgram("nothing here"); got != "" {
+		t.Errorf("program %q, want none", got)
+	}
+}
+
+// emu doctor --legacy prints each volume's repo, the commits the host repo lacks and its uncommitted files, and
+// writes nothing; it is its own report, so --json and --task are refused with it.
+func TestDoctorLegacyReport(t *testing.T) {
+	scan := func(each func(dockerdriver.LegacyVolume)) error {
+		each(dockerdriver.LegacyVolume{Volume: "emu-ws-app-1", Repo: "/r/app", Missing: 3, Branches: []string{"feat"}, Uncommitted: 2})
+		each(dockerdriver.LegacyVolume{Volume: "emu-ws-old-2", Repo: "/r/old", Problem: "cannot compare with /r/old: gone"})
+		return nil
+	}
+	var out strings.Builder
+	if err := legacyReport(context.Background(), &out, healthy("darwin"), scan); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"emu-ws-app-1", "repo /r/app", "3 commit(s) the host repo lacks (branches feat); 2 uncommitted file(s)",
+		"not read: cannot compare with /r/old: gone", "2 workspace volume(s), 1 holding work", "Nothing was changed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, args := range [][]string{{"--legacy", "--json"}, {"--legacy", "--task", "r"}} {
+		if _, err := parseDoctor(args); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if c, err := parseDoctor([]string{"--legacy"}); err != nil || !c.(doctorCommand).legacy {
+		t.Errorf("--legacy: %v %v", c, err)
 	}
 }

@@ -10,13 +10,16 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   packages.
 - **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
   (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
-  this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, `Docker volumes` names
-  them with the `docker volume rm` command, to run after bringing their work back with that earlier emu.
+  this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, one `Docker volumes` line
+  (skipped, never missing, so it does not change the exit status) names `emu doctor --legacy` and the
+  `docker volume rm` command for them.
 - **macOS also:** Xcode and Swift 6 only build emu from source, so absent or too old they are `skipped` with no fix,
   never missing; `emu-vm` beside `emu` and signed; `vm-pf` and its
   sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
-  be this binary's (`just install` replaces it). The golden image is left to `emu vm doctor`, which boots a clone.
+  be this binary's (`just install` replaces it); and `program of loaded com.emu.reap`, shown only when the program
+  launchd runs for the loaded agent (`launchctl print`) differs from the `~/.local/bin/emu` that `emu install` puts in
+  place, with the fix `just install`. It is quiet when they match. The golden image is left to `emu vm doctor`, which boots a clone.
 - **Linux:** emu installs no scheduler there. doctor looks for a crontab entry or systemd user timer that runs
   `emu reap`. If none exists, it gives a systemd user timer (`OnUnitActiveSec=10s`) and a crontab line to set up.
 - **Exit status:** the reaper checks never change it; it is non-zero only when a container route check fails, or with
@@ -29,6 +32,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     the policy `tool`, or, with no usable `tool`, when a start that names a `task_tools` tool would. Otherwise it is
     missing, with the refusal and the `tool` line to add as its fix. It is the group's only required check, so a
     repo whose tasks cannot start makes `emu doctor --task` exit 1.
+  - `login TOOL` is missing for each `task_tools` tool with no shared login (`emu login ls`), with the fix `emu login
+    add TOOL`. A tool with a login, the repo's default `tool`, and a tool that has no shared login to add give no line.
   - `worker network` names `task_net` and its source, and what that profile reaches.
   - One line per language the repo's tracked files show (`go modules`, `npm packages`, `python packages`,
     `rust crates`, `hex packages`, `swift packages`): ok on `dev`, saying how the worker reaches the registry, and
@@ -39,6 +44,13 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     `emu reload`. It is skipped when no proxy runs.
 
   Only `task start` changes the exit status. See [Running tasks for a repo](host-agents.md#running-tasks-for-a-repo).
+
+- **Legacy volumes (`--legacy`):** `emu doctor --legacy` replaces the checks with a report of the old container
+  route's workspace volumes (`emu-ws-<repo>-<hash>`). Per volume it prints the repo, the commits its refs hold that the
+  host repo lacks (and the local branches among them), and the uncommitted file count. It writes nothing: each volume
+  is read by a short container of emu's image with no network and the volume mounted read-only, and the host repo is
+  only asked which commits it holds. It takes no `--json` or `--task`, and exits 0. Once work is saved, or not wanted,
+  `docker volume rm NAME` removes a volume.
 
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
 `proxy failed to start`.

@@ -222,3 +222,22 @@ func TestHostTaskDoctorReadsTheRepo(t *testing.T) {
 		t.Errorf("checks: %+v", byName)
 	}
 }
+
+// A task_tools tool with no shared login is a finding naming it and `emu login add`; one with a login, and the repo's
+// default tool, are not.
+func TestDoctorTaskToolsNeedLogins(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	const text = "[repo.%[1]q]\ntool = \"claude\"\ntask_net = \"dev\"\ntask_tools = { claude = [], codex = [], omp = [] }\n"
+	td := taskDoctorFor(t, root, text)
+	td.logins = []string{"codex"}
+	byName := checksByName(t, taskChecks(td))
+	c, ok := byName["login omp"]
+	if !ok || c.State != checkMissing || !strings.Contains(c.Fix, "emu login add omp") || !strings.Contains(c.Detail, "omp") || c.Required {
+		t.Errorf("login omp: %+v", c)
+	}
+	for _, name := range []string{"login codex", "login claude"} {
+		if _, ok := byName[name]; ok {
+			t.Errorf("%s reported: it has a login or is the default tool", name)
+		}
+	}
+}

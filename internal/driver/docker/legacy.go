@@ -1,0 +1,191 @@
+package docker
+
+import (
+	"bytes"
+	"context"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/sys"
+)
+
+// LegacyVolume is what `emu doctor --legacy` reports of one workspace volume of the old container route.
+type LegacyVolume struct {
+	Volume string // emu-ws-<slug>
+	Repo   string // the host repo it was seeded from; "" when the volume has no label
+	// Missing counts the commits reachable from the volume's refs that the host repo lacks, and Branches names its local
+	// branches whose tip is among them.
+	Missing  int
+	Branches []string
+	// Uncommitted counts the files `git status` lists in the volume's clone.
+	Uncommitted int
+	// Problem is why the volume could not be read ("" when it was).
+	Problem string
+}
+
+// legacyScript prints what the report needs of the clone at /work, one fact per line: "dirty N", "ref SHA NAME" and
+// "commit SHA". It only reads: GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index, and the volume is
+// mounted read-only anyway.
+const legacyScript = `export GIT_OPTIONAL_LOCKS=0
+git rev-parse --git-dir >/dev/null 2>&1 || { echo nogit; exit 0; }
+echo "dirty $(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+git for-each-ref --format='ref %(objectname) %(refname)'
+git rev-list --all 2>/dev/null | sed 's/^/commit /'`
+
+// legacyArgs is the `docker run` that reads volume: a helper (no network, hardened, capped, removed on exit) with the
+// volume mounted read-only at /work.
+func legacyArgs(volume, image string) []string {
+	a := helperArgs("--mount", "type=volume,source="+volume+",destination=/work,readonly", "-w", "/work")
+	return append(a, image, "sh", "-c", legacyScript)
+}
+
+// legacyHost is the legacy report's view of the machine: what Docker lists and runs, and whether the host repo has a
+// commit. Tests replace it.
+type legacyHost struct {
+	// Volumes lists the workspace volumes with their repo labels (volume name to repo path).
+	Volumes func(ctx context.Context) (map[string]string, error)
+	// Git runs the container of args and returns its output.
+	Git func(ctx context.Context, args []string) ([]byte, error)
+	// Lacks returns the shas of shas that the git repo at root does not hold.
+	Lacks func(ctx context.Context, root string, shas []string) ([]string, error)
+}
+
+// ScanLegacy reads each workspace volume of the old container route, one container at a time, and calls each with its
+// report as it finishes. It never writes to a volume or to the host repo: the containers have no network and mount the
+// volume read-only, and the host side only asks `git cat-file` what it holds.
+func ScanLegacy(ctx context.Context, c *config.Config, each func(LegacyVolume)) error {
+	return scanLegacy(ctx, legacyHost{
+		Volumes: legacyVolumes,
+		Git: func(ctx context.Context, args []string) ([]byte, error) {
+			return newHelper(ctx, args).Output(probeOutputLimit)
+		},
+		Lacks: hostLacks,
+	}, c.Image, each)
+}
+
+func scanLegacy(ctx context.Context, h legacyHost, image string, each func(LegacyVolume)) error {
+	vols, err := h.Volumes(ctx)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(vols))
+	for n := range vols {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v := LegacyVolume{Volume: n, Repo: vols[n]}
+		out, err := h.Git(ctx, legacyArgs(n, image))
+		if err != nil {
+			v.Problem = "cannot read the volume: " + firstLineOf(err.Error())
+		} else {
+			v.fill(ctx, h, out)
+		}
+		each(v)
+	}
+	return nil
+}
+
+// fill reads the container's output into v and asks the host repo which commits it lacks.
+func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
+	type ref struct{ sha, name string }
+	var refs []ref
+	var commits []string
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case line == "nogit":
+			v.Problem = "no git clone at /work"
+			return
+		case len(f) == 2 && f[0] == "dirty":
+			v.Uncommitted, _ = strconv.Atoi(f[1])
+		case len(f) == 3 && f[0] == "ref":
+			refs = append(refs, ref{f[1], f[2]})
+		case len(f) == 2 && f[0] == "commit":
+			commits = append(commits, f[1])
+		}
+	}
+	if v.Repo == "" {
+		v.Problem = "the volume names no host repo, so its commits cannot be compared"
+		return
+	}
+	lacks, err := h.Lacks(ctx, v.Repo, commits)
+	if err != nil {
+		v.Problem = "cannot compare with " + v.Repo + ": " + firstLineOf(err.Error())
+		return
+	}
+	gone := make(map[string]bool, len(lacks))
+	for _, s := range lacks {
+		gone[s] = true
+	}
+	v.Missing = len(lacks)
+	for _, r := range refs {
+		if name, ok := strings.CutPrefix(r.name, "refs/heads/"); ok && gone[r.sha] {
+			v.Branches = append(v.Branches, name)
+		}
+	}
+}
+
+// legacyVolumes is this instance's workspace volumes (emu-ws-<slug>) with the repo label each carries.
+func legacyVolumes(ctx context.Context) (map[string]string, error) {
+	docker := func(args ...string) ([]byte, error) { return sys.OutputCmd(ctx, dockercli.DockerContext(ctx, args...)) }
+	out, err := docker(listArgs("{{.Name}}", "volume", "ls", "--filter", "label=emu=1")...)
+	if err != nil {
+		return nil, sys.Errorf("docker volume ls failed")
+	}
+	var names []string
+	for _, n := range strings.Fields(string(out)) {
+		if s, ok := volumeSlug(n); ok && n == workspaceVolume(s) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	out, err = docker(append([]string{"volume", "inspect"}, names...)...)
+	if err != nil {
+		return nil, sys.Errorf("docker volume inspect failed")
+	}
+	info, err := parseVolumeInspect(out)
+	if err != nil {
+		return nil, err
+	}
+	vols := make(map[string]string, len(info))
+	for _, v := range info {
+		vols[v.Name] = v.Labels["emu.repo"]
+	}
+	return vols, nil
+}
+
+// hostLacks asks the git repo at root which of shas it does not hold (`git cat-file --batch-check` prints "<sha>
+// missing" for each). It reads the repo and writes nothing.
+func hostLacks(ctx context.Context, root string, shas []string) ([]string, error) {
+	if len(shas) == 0 {
+		return nil, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "--batch-check")
+	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var lacks []string
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		if f := strings.Fields(string(line)); len(f) == 2 && f[1] == "missing" {
+			lacks = append(lacks, f[0])
+		}
+	}
+	return lacks, nil
+}
+
+func firstLineOf(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return line
+}
