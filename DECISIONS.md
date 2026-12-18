@@ -41,10 +41,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
@@ -2805,7 +2805,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `issues_repo <r> is public: its text can be written by anyone; this session is on --net dev (use --net llm)`. A
     visibility gh cannot state counts as public.
   - It then refuses when the run is `--yolo` or cannot ask: no terminal, or `--no-input`, which every schedule's run
-    passes. The repo's `allow_public_tracker = true` lifts the refusal.
+    passes. The repo's `allow_public_tracker = true` lifts the refusal. **Amended by D-524:** a request for `--issue N`
+    alone also passes when an owner, member or collaborator wrote every issue and comment.
   - `emu schedule add` prints the same line and refuses the same way before its confirmation.
   - The policy keys are `allow_public_tracker` (repo only) and `gh_host` (global only).
   - The host's gh runs through the pure function `ghEnv`. It drops `GH_REPO`, `GH_FORCE_TTY`, `GH_DEBUG`,
@@ -8506,7 +8507,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Only issue numbers: no `--pr`, no `--issues` list, no repo argument. The tracker is always the policy's
     `issues_repo`; none set refuses the start with the `try:` line `emu run --issue` gives, naming the policy key.
     At most 20 numbers (`ghctx.MaxTaskIssues`), each once, each a positive integer.
-  - The public-tracker rule of D-100 (`checkTracker`) is reused and not changed. On `--net llm` (the `task_net`
+  - The public-tracker rule of D-100 (`checkTracker`) is reused and not changed (**amended by D-524:** issues by an
+    owner, member or collaborator alone pass without the key). On `--net llm` (the `task_net`
     default) nothing is checked; on dev a public tracker, or one whose visibility `gh` cannot state, is refused
     unless the repo's policy sets `allow_public_tracker`. A task has no terminal, so it is always `unattended`.
   - The task's record keeps the numbers (`issues`), never the text. A session reads them from the record: the first
@@ -8576,3 +8578,57 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     tools (the MCP gateway wires only policy-enabled remote servers).
   - A control surface inside sessions that spawns narrower tasks: session text would write child prompts, undoing
     the untrusted-reader split of D-146 and D-147.
+
+### A public tracker's issues reach a session that cannot ask when an owner, member or collaborator wrote all of them (D-100 and D-522 amended) {#D-524}
+
+- **Decision (owner, one of three offered):** outside `--net llm`, a request that names issues alone (`emu run --issue N`,
+  and a task's `issues`) is no longer refused outright for a `--yolo` or unattended session on a public `issues_repo`
+  that has no `allow_public_tracker`. emu fetches the issues, and stages them only when the issue and each comment is by
+  an `OWNER`, `MEMBER` or `COLLABORATOR` (GitHub's `author_association`). Anything else refuses, with the parts named.
+  - `--pr` and `--issues` keep the outright refusal: a pull request adds branch names from forks, and the list carries
+    no association.
+  - A part counts as a stranger's when its association is `CONTRIBUTOR`, `NONE`, `FIRST_TIMER`, empty or not one of
+    GitHub's values, and so does an issue with sub-issues, whose titles are other issues' text that emu does not
+    attribute.
+  - The refusal names parts by number and association (`comment 2 of issue #12 is by an author associated as NONE`),
+    at most five and a count of the rest. It never quotes a login, title or body, so a stranger's text does not reach
+    the lead agent through the refusal.
+  - The check reads the same fetch the session stages from (`ghctx.Fetch` reports `strangers` beside the files), so
+    nothing can change between the check and the staging. A task start (`CheckTaskIssues`) reads the issues once more
+    (`ghctx.Strangers`) so that `task_start` itself refuses; each session checks again when it starts.
+  - `allow_public_tracker = true` still lets everything through, a schedule's `add` still refuses without it, and an
+    attended run without `--yolo` still only warns.
+- **Reason:** a repo whose tracker is public and whose issues the owner alone writes could not use `task_start`'s
+  `issues` on `task_net = "dev"` without a repo-wide key that also admits a stranger's issue or comment later; the
+  workers need `dev` to install dependencies. The rule exists to keep strangers' text from a yolo session with network,
+  and the author association says who wrote it.
+- **Consequence:**
+  - A start on a public tracker reads the named issues (one `gh issue view` and one `gh api` per issue) before it
+    creates a task; an issue `gh` cannot fetch refuses that start, where under D-522 it ended the task later.
+  - A comment a stranger adds after the start refuses the session that reads it, so the task ends as one whose session
+    did not start, not as a refused `task_start`.
+  - An organization member of a large organization counts as trusted, since `MEMBER` says so; the owner who wants
+    narrower trust keeps `task_net = "llm"` or the issues in a private tracker.
+- **Rejected:**
+  - Waiving on the issue's author alone: a comment is as much text as the body.
+  - Matching logins against an allowlist in policy: a second list to keep, for a fact GitHub already states.
+  - Letting `--pr` through on its author: the branch name and the commits behind it come from a fork.
+
+### The lead agent reads the owner's `task_tools` in `task_start`'s description (D-154 and D-523 amended) {#D-525}
+
+- **Decision (owner, one of three offered):** `tools/list` ends `task_start`'s description with the repo's `task_tools`
+  (`claude: opus, sonnet; codex`), or says the owner set none, so every `tool` and `model` pick is refused. The server
+  reads the policy each time `tools/list` is asked. The guide tells the lead agent to pick from that list or leave both
+  out, and that it cannot read the policy file.
+- **Reason:** the list is the owner's and decides what a start accepts, but the lead agent could only find it by being
+  refused. A prompt that said "pick the best tool and model from the allowed list" could not be followed.
+  - The names in it passed `resolveTaskTools` (tool names and `tool.ParseModel` identifiers), so the text carries nothing
+    an agent could take as an instruction.
+- **Consequence:** `tools()` stays static and the eight tools stay the whole surface; `toolDefs` is a method of the
+  server. A policy that cannot be read leaves the description without the list; the call that needs the policy reports
+  the error. The list the agent saw can be out of date after the owner edits the policy until its next `tools/list`;
+  `CheckTaskPick` still decides.
+- **Rejected:**
+  - A read-only `task_tools` tool: the same information through a ninth tool, which changes the surface the tests pin
+    and the guide.
+  - Reword the guide only: a prompt that asks for the best pick stays unanswerable except by trying picks.

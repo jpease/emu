@@ -106,7 +106,9 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - At most 20 issues, each once, each a positive number. No `--pr`, `--issues` or repo argument.
   - `start` refuses at once, creating nothing, when the repo's policy has no `issues_repo`, or when the task runs on
     `--net dev` (`task_net = "dev"`) and the tracker is public or its visibility cannot be read, unless the repo's
-    policy sets `allow_public_tracker`. On `--net llm`, the default, nothing is checked.
+    policy sets `allow_public_tracker`, or unless every issue and comment is by an owner, member or collaborator
+    (D-524), which `start` reads from `gh` to decide. A comment by anyone else refuses the start, naming the comment's
+    number and its author's association, never its text. On `--net llm`, the default, nothing is checked.
   - The host's `gh` fetches the issues when each session starts, so a queued task, and the resumed session of every
     `send`, read them as they are then. The task's record keeps the numbers, never the text, and `emu log` shows
     `--issue N` on the start. A `send` checks the rule again before it resumes. An issue `gh` cannot fetch ends the
@@ -124,7 +126,9 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     but stays off for claude, which prints only at the end of its turn.
   - It stages GitHub text only for the issues `start` named (above). Since a task has no terminal,
     `emu run`'s own public-tracker check refuses that text outside `--net llm` unless the repo's policy sets
-    `allow_public_tracker`; `start` and `send` apply it before anything runs.
+    `allow_public_tracker` or an owner, member or collaborator wrote every issue and comment; `start` and `send`
+    apply it before anything runs, and each session applies it again when it starts, so a comment a stranger added in
+    between ends the task as one whose session did not start.
   - A lead agent with a shell can still run `emu run` itself with any flag (design section 1.2).
 - **Prompt:** at most 64 KiB of UTF-8 with no NUL, not starting with `-` (a tool would read it as a flag).
   - It is scanned with gitleaks as outbox drafts are. A finding, or a scan that fails, refuses the start and

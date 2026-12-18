@@ -19,14 +19,20 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// vis is a host gh that knows only the tracker's visibility.
+// vis is a host gh that knows the tracker's visibility and a bare issue by an author of no known association, so a
+// public tracker's rule on who wrote the text refuses it.
 type vis string
 
 func (v vis) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
-	if len(args) < 2 || args[0] != "repo" || args[1] != "view" {
-		return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
+	switch {
+	case len(args) >= 2 && args[0] == "repo" && args[1] == "view":
+		return []byte(`{"visibility":"` + string(v) + `"}`), nil
+	case len(args) >= 5 && args[0] == "issue" && args[1] == "view":
+		return []byte(fmt.Sprintf(`{"number":%s,"title":"t","url":"https://github.com/%s/issues/%s"}`, args[2], args[4], args[2])), nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "repos/"):
+		return []byte("NONE"), nil
 	}
-	return []byte(`{"visibility":"` + string(v) + `"}`), nil
+	return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
 }
 
 // withTracker gives h the real early check of a task's issues, on a host gh that says the tracker is visibility.

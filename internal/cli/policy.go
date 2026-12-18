@@ -166,6 +166,8 @@ a macOS VM, applied with squid -k reconfigure, so no emu reload is needed. A reg
 proxy serves (registry.npmjs.org, pypi.org, crates.io and their file hosts) is refused there.
 allow_public_tracker (repo-only, default false): emu run warns whenever a public issues_repo's text is staged outside
 --net llm, and refuses when the run is --yolo or has no terminal to ask (a schedule); this key lets those through.
+Without it, --issue N (and a task's issues) is still let through when every issue and comment fetched is by an owner,
+member or collaborator; --pr and --issues never are.
 gh_host (global only) pins the host's gh to one GitHub host; emu always sets GH_HOST, whatever the shell has.
 image (repo-only) names an image extension defined in ~/.config/emu/images/NAME/ and built by emu build
 NAME; the repo's container sessions run it instead of the base image, and refuse to start until it is built.

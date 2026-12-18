@@ -75,6 +75,13 @@ func (p *Policy) TaskToolNames(root string) []string {
 	return slices.Sorted(maps.Keys(p.table(root).taskTools))
 }
 
+// TaskToolsList is the repo at root's task_tools as `emu policy show` prints it (`claude: opus, sonnet; codex`), or ""
+// when it sets none. Every name and model in it passed resolveTaskTools, so the text holds only tool names and model
+// identifiers.
+func (p *Policy) TaskToolsList(root string) string {
+	return formatTaskTools(p.table(root).taskTools)
+}
+
 // TaskSettings are task_net, task_yolo and machine_cap as `emu policy show` prints them for the repo at root.
 func (p *Policy) TaskSettings(root string) []Effective {
 	t := p.table(root)

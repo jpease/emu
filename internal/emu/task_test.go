@@ -74,29 +74,36 @@ func TestTaskOptionsCarryOnlyIssueNumbers(t *testing.T) {
 
 // CheckTaskIssues is a task's early look at its tracker: nothing for no issues; a repo without issues_repo refused with the
 // policy key; nothing asked of gh on the llm profile; on dev a public (or unreadable) tracker refused unless the repo's
-// allow_public_tracker says so, and a private one let through.
+// allow_public_tracker says so or every issue and comment is by an owner, member or collaborator, and a private one let
+// through. Only the check of who wrote the issues reads them.
 func TestCheckTaskIssues(t *testing.T) {
+	const dev = "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n"
 	for _, tc := range []struct {
 		name   string
 		table  string
 		vis    string
+		item   string
+		assoc  string
 		issues []int
 		want   string // "" for accepted
 		lookup bool
+		fetch  bool
 	}{
-		{"no issues", "tool = \"claude\"\n", "PUBLIC", nil, "", false},
-		{"no issues_repo", "tool = \"claude\"\n", "PUBLIC", []int{1}, "issues_repo", false},
-		{"llm public", "issues_repo = \"acme/app\"\n", "PUBLIC", []int{1}, "", false},
-		{"dev public", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "PUBLIC", []int{1}, "is public", true},
-		{"dev unknown", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "", []int{1}, "treated as public", true},
-		{"dev public allowed", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\nallow_public_tracker = true\n", "PUBLIC", []int{1}, "", true},
-		{"dev private", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "PRIVATE", []int{1}, "", true},
+		{"no issues", "tool = \"claude\"\n", "PUBLIC", "", "", nil, "", false, false},
+		{"no issues_repo", "tool = \"claude\"\n", "PUBLIC", "", "", []int{1}, "issues_repo", false, false},
+		{"llm public", "issues_repo = \"acme/app\"\n", "PUBLIC", "", "", []int{1}, "", false, false},
+		{"dev public, nobody's association known", dev, "PUBLIC", issueItem("acme/app"), "", []int{1}, "is public", true, true},
+		{"dev unknown visibility", dev, "", issueItem("acme/app"), "", []int{1}, "treated as public", true, true},
+		{"dev public allowed", dev + "allow_public_tracker = true\n", "PUBLIC", "", "", []int{1}, "", true, false},
+		{"dev private", dev, "PRIVATE", "", "", []int{1}, "", true, false},
+		{"dev public, the owner's issue and member's comment", dev, "PUBLIC", issueItem("acme/app", "MEMBER"), "OWNER", []int{1}, "", true, true},
+		{"dev public, a stranger's comment", dev, "PUBLIC", issueItem("acme/app", "NONE"), "OWNER", []int{1}, "comment 1 of issue #1 is by an author associated as NONE", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "app")
 			p := taskPolicy(t, root, "", tc.table)
 			c := &config.Config{ConfigDir: "/cfg"}
-			gh := &fakeGH{visibility: tc.vis}
+			gh := &fakeGH{visibility: tc.vis, item: tc.item, assoc: tc.assoc}
 			r, w, _ := os.Pipe()
 			stderr := os.Stderr
 			os.Stderr = w
@@ -107,8 +114,8 @@ func TestCheckTaskIssues(t *testing.T) {
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("CheckTaskIssues = %v; want %q", err, tc.want)
 			}
-			if looked := len(gh.calls) > 0; looked != tc.lookup || gh.fetched() {
-				t.Errorf("gh calls %v; want a visibility lookup %v and no fetch", gh.calls, tc.lookup)
+			if looked := len(gh.calls) > 0; looked != tc.lookup || gh.fetched() != tc.fetch {
+				t.Errorf("gh calls %v; want a visibility lookup %v and a fetch %v", gh.calls, tc.lookup, tc.fetch)
 			}
 		})
 	}

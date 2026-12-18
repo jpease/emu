@@ -47,6 +47,7 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 - Anyone can write a public tracker's text, so emu checks before staging it outside `--net llm`.
   - `emu run` asks gh once (`gh repo view <issues_repo> --json visibility`). When the tracker is public, or gh can't say (which counts as public), it prints `issues_repo <r> is public: its text can be written by anyone; this session is on --net dev (use --net llm)`.
   - It then **refuses** if the run is `--yolo` or has no terminal to ask (a schedule's `--no-input`), unless the repo's policy has `allow_public_tracker = true`. An attended run without `--yolo` only warns.
+  - A run that names issues with `--issue N` alone (and a task's `issues`) is also let through, with no key, when every part of the text is by an owner, member or collaborator. emu reads each issue's author association (one `gh api` call) and each comment's, in the same fetch it stages from, and refuses with `comment 2 of issue #12 is by an author associated as NONE` for the first few parts that are not. An issue with sub-issues is refused, since their titles are other issues' text. `--pr` and `--issues` are never let through this way: a pull request adds branch names, and the open-issue list carries no association.
   - `--net llm` is never checked.
   - `emu schedule add` prints the same line before its confirmation when the stored arguments stage GitHub context on `dev`. It refuses without the key, since a schedule is unattended.
 - The host's gh runs with `GH_REPO`, `GH_FORCE_TTY`, `GH_DEBUG`, `GH_BROWSER`, `BROWSER` and `GH_EDITOR` removed from the environment, and `GH_HOST` set to the policy's global `gh_host` (default `github.com`), whatever the shell had. The outbox accepts an issue only when gh reports its URL under that host.
@@ -65,7 +66,7 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 - A delegated task stages issues the same way, from `emu task start --issue N` or the control surface's `task_start`
   `issues`: `--issue`-style numbers of `issues_repo` only, at most 20, fetched when each of the task's sessions starts
   (a queued or resumed session gets a fresh copy). `--net llm` checks nothing; on dev a public tracker is refused unless
-  `allow_public_tracker` is set, and `start` and `send` refuse it before anything runs (see
+  `allow_public_tracker` is set or every issue and comment is by an owner, member or collaborator, and `start` and `send` refuse it before anything runs (see
   [Delegated tasks](../guides/delegated-tasks.md)). A session of the task that cannot fetch an issue ends as one that did not start.
 - The files go to a temp directory of emu's, mounted read-only at `/emu-context` (`$EMU_CONTEXT`), outside the workspace and HOME volumes. They are removed when `emu run` ends, and each `emu run` fetches them afresh.
 - The session can't change the host's copy. Export, the status probe and `emu import` mount only the volumes, so the files never reach a commit or an import.

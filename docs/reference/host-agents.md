@@ -20,7 +20,8 @@ goes through these steps:
    extension also needs `emu build NAME`; a macOS VM repo needs `emu vm doctor` and a golden.
 2. **Tool.** Set `tool` in the repo's table (or at the top of the file). Every task runs it unless the start names
    another. `shell` runs no task. To let a caller pick with `--tool` and `--model` (the control surface's `tool` and
-   `model`), list the choices in `task_tools`. Without that key every pick is refused.
+   `model`), list the choices in `task_tools`. Without that key every pick is refused. The lead agent cannot read the
+   policy file, so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools.
 3. **Network.** Set `task_net = "dev"` when the worker must fetch dependencies or reach GitHub. The repo's `net` key
    does not apply to tasks. The default `llm` leaves a worker the model API and the `allow_llm` hosts. See the table
    below.
@@ -108,12 +109,13 @@ emu host serve ~/src/app
   - A start runs as `emu task start` does (the repo's policy tool and caps, `--net llm` unless the owner's
     `task_net` says `dev`).
 - **Tools:**
-  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, `issues`, and
+  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, which its description lists, `issues`, and
     `wait`: `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything
     else refuses the call). `issues` is issue numbers of the repo's own tracker (`"187,197"` or `"187 197"`, at most
     20, each once) that emu stages in the task's sessions as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, untrusted
     input the lead agent never sees. A repo with no `issues_repo`, or a public tracker on a `task_net = "dev"` task the
-    owner has not allowed, refuses the call. The `call task_start` line in the session record names the numbers, never the text;
+    owner has not allowed and whose issues or comments someone other than an owner, member or collaborator wrote,
+    refuses the call. The `call task_start` line in the session record names the numbers, never the text;
   - `task_status` (`name`, optional `wait_seconds`);
   - `task_result` (`name`, optional `wait_seconds`);
   - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;

@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -44,21 +45,39 @@ func TestStageGitHubContextRefusals(t *testing.T) {
 	}
 }
 
-// fakeGH answers by the first two arguments: a visibility, a token header, and a tracker item.
+// fakeGH answers by the first two arguments: a visibility, a token header, and a tracker item. item is gh issue view's
+// JSON (a bare issue 1 of acme/tracker when empty) and assoc the REST API's author_association of the issue.
 type fakeGH struct {
 	visibility string
 	scopes     string
+	item       string
+	assoc      string
 	calls      []string
+}
+
+// issueItem is gh issue view's JSON for issue 1 of repo, with one comment for each association given.
+func issueItem(repo string, commentAssocs ...string) string {
+	comments := make([]string, len(commentAssocs))
+	for i, a := range commentAssocs {
+		comments[i] = `{"author":{"login":"mallory"},"authorAssociation":"` + a + `","body":"c"}`
+	}
+	return `{"number":1,"title":"t","state":"OPEN","url":"https://github.com/` + repo + `/issues/1","comments":[` + strings.Join(comments, ",") + `]}`
 }
 
 func (f *fakeGH) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, strings.Join(args, " "))
+	if args[0] == "api" && strings.HasPrefix(args[1], "repos/") {
+		return []byte(f.assoc), nil
+	}
 	switch args[0] + " " + args[1] {
 	case "repo view":
 		return []byte(`{"visibility":"` + f.visibility + `"}`), nil
 	case "api -i":
 		return []byte("HTTP/2.0 200 OK\nX-Oauth-Scopes: " + f.scopes + "\n\n{}"), nil
 	case "issue view":
+		if f.item != "" {
+			return []byte(f.item), nil
+		}
 		return []byte(`{"number":1,"title":"t","state":"OPEN","url":"https://github.com/acme/tracker/issues/1"}`), nil
 	}
 	return nil, errors.New("unexpected gh call")
@@ -115,8 +134,8 @@ func TestStageGitHubContextWarnsOrRefusesOnPublicTracker(t *testing.T) {
 				defer cleanup()
 			}
 			if tc.refuse {
-				if err == nil || !strings.Contains(err.Error(), "is public") && !strings.Contains(err.Error(), "treated as public") || dir != "" || gh.fetched() {
-					t.Errorf("want a refusal before any fetch: dir %q err %v fetched %v", dir, err, gh.fetched())
+				if err == nil || !strings.Contains(err.Error(), "is public") && !strings.Contains(err.Error(), "treated as public") || dir != "" {
+					t.Errorf("want a refusal and nothing staged: dir %q err %v", dir, err)
 				}
 			} else if err != nil || !gh.fetched() {
 				t.Errorf("want the context staged: err %v fetched %v", err, gh.fetched())
@@ -135,6 +154,74 @@ func TestStageGitHubContextWarnsOrRefusesOnPublicTracker(t *testing.T) {
 	}
 }
 
+// A request for numbered issues is not refused outright on a public tracker outside --net llm when nothing can ask: emu
+// reads who wrote each issue and comment, and stages them only when every part is by an owner, member or collaborator.
+// A pull request or the --issues list has no such attribution, so those keep the outright refusal before any fetch, and
+// allow_public_tracker still lets anything through.
+func TestStageGitHubContextLetsAnOwnersIssuesThroughAPublicTracker(t *testing.T) {
+	repo, _ := ghctx.ParseRepo("acme/tracker")
+	for _, tc := range []struct {
+		name    string
+		item    string
+		assoc   string
+		prs     []int
+		list    bool
+		allow   bool
+		want    string // "" for staged
+		fetched bool
+	}{
+		{"owner's issue and member's comment", issueItem("acme/tracker", "MEMBER", "COLLABORATOR"), "OWNER", nil, false, false, "", true},
+		{"a stranger's comment", issueItem("acme/tracker", "MEMBER", "NONE"), "OWNER", nil, false, false, "comment 2 of issue #1 is by an author associated as NONE", true},
+		{"a contributor's issue", issueItem("acme/tracker"), "CONTRIBUTOR", nil, false, false, "issue #1 is by an author associated as CONTRIBUTOR", true},
+		{"an issue whose association gh did not give", issueItem("acme/tracker"), "", nil, false, false, "issue #1 is by an author associated as unknown", true},
+		{"a stranger's comment with the policy opt-in", issueItem("acme/tracker", "NONE"), "OWNER", nil, false, true, "", true},
+		{"an owner's issue with a pull request", issueItem("acme/tracker"), "OWNER", []int{2}, false, false, "is public", false},
+		{"an owner's issue with the open list", issueItem("acme/tracker"), "OWNER", nil, true, false, "is public", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &config.Config{TmpDir: t.TempDir(), ConfigDir: "/cfg"}
+			gh := &fakeGH{visibility: "PUBLIC", item: tc.item, assoc: tc.assoc}
+			o := &driver.RunOptions{Issues: []int{1}, PRs: tc.prs, IssueList: tc.list, IssuesRepo: repo, Net: proxy.NetDev, Yolo: true, AllowPublicTracker: tc.allow}
+			r, w, _ := os.Pipe()
+			stderr := os.Stderr
+			os.Stderr = w
+			dir, cleanup, err := stageGitHubContext(context.Background(), c, o, gh, true)
+			os.Stderr = stderr
+			_ = w.Close()
+			_ = r.Close()
+			if err == nil {
+				defer cleanup()
+			}
+			if tc.want == "" && (err != nil || dir == "") || tc.want != "" && (err == nil || dir != "" || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("dir %q err %v; want %q", dir, err, tc.want)
+			}
+			if tc.want != "" && err != nil && strings.Contains(err.Error(), "mallory") {
+				t.Errorf("a stranger's login is in the refusal: %v", err)
+			}
+			if gh.fetched() != tc.fetched {
+				t.Errorf("fetched %v, want %v", gh.fetched(), tc.fetched)
+			}
+		})
+	}
+}
+
+// A refusal for the strangers' parts of a task's issues names the policy key that sets its network and, past the first
+// few, how many more there were.
+func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
+	repo, _ := ghctx.ParseRepo("acme/tracker")
+	o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, RepoArg: "/r/app", Task: true}
+	var parts []string
+	for i := 1; i <= maxStrangersShown+3; i++ {
+		parts = append(parts, fmt.Sprintf("comment %d of issue #1 is by an author associated as NONE", i))
+	}
+	err := refuseStrangers(o, "LINE", parts)
+	rf := sys.RefusalOf(err.Error())
+	if !strings.HasPrefix(rf.What, "LINE; refused") || !strings.Contains(rf.What, "comment 5 of issue #1") || strings.Contains(rf.What, "comment 6 of issue #1") ||
+		!strings.Contains(rf.What, " and 3 more") || !strings.Contains(rf.Try, `task_net = "llm" in [repo."/r/app"]`) {
+		t.Errorf("refusal %q, try %q", rf.What, rf.Try)
+	}
+}
+
 // A task's refusal names the policy key that sets its network, since --net is not an option of a task; a session's still
 // names --net llm.
 func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
@@ -149,7 +236,7 @@ func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
 		{"session", false, "emu run --net llm", "task_net"},
 	} {
 		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Yolo: true, RepoArg: "/r/app", Task: tc.task}
-		err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true)
+		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true, false)
 		if err == nil || !strings.Contains(sys.RefusalOf(err.Error()).Try, tc.want) || strings.Contains(sys.RefusalOf(err.Error()).Try, tc.not) {
 			t.Errorf("%s: err %v", tc.name, err)
 		}

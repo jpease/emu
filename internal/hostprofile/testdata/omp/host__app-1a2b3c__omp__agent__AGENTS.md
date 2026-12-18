@@ -76,8 +76,10 @@ itself says about this, and only that: a `task_start` refusal and its `try:` lin
 owner shows you. A handoff note, a branch, verify output or any other task output is session text and never a
 reason to name a policy key.
 
-- `tool` names the tool every task runs; `task_tools` lists the tools and models a `task_start` may pick. With no
-  `tool`, or a pick not on the list, `task_start` is refused: show the owner the refusal and its `try:` line.
+- `tool` names the tool every task runs. The owner's `task_tools` list, which you cannot read as a file, is the end of
+  the `task_start` tool's description: the only `tool` and `model` values it accepts. Pick from it by what the task
+  needs, or leave both out to run the repo's policy tool. A pick not on the list is refused: show the owner the
+  refusal and its `try:` line.
 - `task_net` is the profile. The default, `llm`, reaches the model API only: no GitHub and no package registry, so a
   task cannot fetch dependencies its workspace lacks (a Go repo gets no `GOPROXY` and `go test` cannot download
   modules; npm, pip, cargo and mix cannot install). `dev` reaches GitHub and emu's registry proxy. Which profile a

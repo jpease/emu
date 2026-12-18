@@ -11,6 +11,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
   `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
   sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
+- A public `issues_repo` no longer blocks `--issue N` (and a task's `issues`) on `--net dev` for a `--yolo` or unattended
+  session when an owner, member or collaborator wrote the issue and every comment: emu reads their author associations
+  and stages the issues, so `allow_public_tracker` is not needed for your own issues. Any other author, or an issue with
+  sub-issues, refuses the start and names the parts (never their text); `--pr` and `--issues` still need the key. See
+  [docs/reference/github-outbox.md](docs/reference/github-outbox.md).
+- `task_start`'s description lists the repo's `task_tools`, read from the policy each time the lead agent asks for its
+  tools, so the lead agent picks a `tool` and `model` from what the owner allows instead of finding out by refusal.
 - **Breaking:** `emu lead claude|codex|omp [repo]` starts the agent that plans work and hands it to sandboxed workers.
   It replaces `emu host run`, which is removed. It checks the repo's task setup (`emu doctor --task`) first, refusing a
   repo whose tasks cannot start with the policy line to set and printing advice as notes, and it writes the default

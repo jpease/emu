@@ -68,16 +68,22 @@ type fixture struct {
 	visibility string
 }
 
-// visGH answers the one gh call a task start's tracker check makes, with the fixture's visibility.
+// visGH answers the gh calls a task start's tracker check makes: the fixture's visibility, and a bare issue by an author
+// of no known association, so a public tracker's rule on who wrote the text refuses it.
 type visGH struct{ f *fixture }
 
 func (g visGH) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
-	if len(args) < 2 || args[0] != "repo" || args[1] != "view" {
-		return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
+	switch {
+	case len(args) >= 2 && args[0] == "repo" && args[1] == "view":
+		g.f.mu.Lock()
+		defer g.f.mu.Unlock()
+		return []byte(`{"visibility":"` + g.f.visibility + `"}`), nil
+	case len(args) >= 5 && args[0] == "issue" && args[1] == "view":
+		return []byte(fmt.Sprintf(`{"number":%s,"title":"t","url":"https://github.com/%s/issues/%s"}`, args[2], args[4], args[2])), nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "repos/"):
+		return []byte("NONE"), nil
 	}
-	g.f.mu.Lock()
-	defer g.f.mu.Unlock()
-	return []byte(`{"visibility":"` + g.f.visibility + `"}`), nil
+	return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
 }
 
 type syncBuffer struct {
@@ -905,6 +911,42 @@ func (f *fixture) setBoundPolicy(t *testing.T, extra string) {
 	pol := fmt.Sprintf("machine_cap = 4\n[repo.%q]\ntool = \"claude\"\n%s", f.root, extra)
 	if err := os.WriteFile(filepath.Join(f.c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// task_start's description ends with the owner's task_tools for the bound repo, read each time tools/list is asked: a
+// host agent that cannot read policy.toml learns what a start accepts, and sees the change when the owner edits it.
+func TestTaskStartDescriptionListsTheOwnersTaskTools(t *testing.T) {
+	f := newFixture(t, false)
+	cl := f.dial(t)
+	cl.initialize()
+	describe := func() string {
+		t.Helper()
+		var list struct {
+			Tools []struct{ Name, Description string } `json:"tools"`
+		}
+		if r := cl.rpc("tools/list", `{}`); r.Error != nil || json.Unmarshal(r.Result, &list) != nil {
+			t.Fatalf("tools/list: %+v %s", r.Error, r.Result)
+		}
+		for _, tl := range list.Tools {
+			if tl.Name == "task_start" {
+				return tl.Description
+			}
+		}
+		t.Fatal("tools/list has no task_start")
+		return ""
+	}
+	f.setBoundPolicy(t, "task_tools = { claude = [\"opus\", \"sonnet\"], codex = [] }\n")
+	if d := describe(); !strings.Contains(d, "only tool and model values accepted: claude: opus, sonnet; codex.") {
+		t.Errorf("with a list the description is %q; want the list", d)
+	}
+	f.setBoundPolicy(t, "task_tools = { omp = [] }\n")
+	if d := describe(); !strings.Contains(d, "accepted: omp.") || strings.Contains(d, "opus") {
+		t.Errorf("after the owner changed the list the description is %q; want omp only", d)
+	}
+	f.setBoundPolicy(t, "")
+	if d := describe(); !strings.Contains(d, "set no task_tools for this repo, so tool and model are refused") || strings.Contains(d, "accepted:") {
+		t.Errorf("with no list the description is %q; want that picks are refused", d)
 	}
 }
 

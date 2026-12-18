@@ -98,14 +98,18 @@ type ghItem struct {
 
 // Fetch runs the host's gh for q against r and renders the files emu stages: issue-N.md and issue-N.json, pr-N.md,
 // and issues.md and issues.json. It writes nothing; any gh failure fails the whole fetch, so a session never starts
-// on half its context.
-func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File, error) {
+// on half its context. strangers names each part of the issues it fetched that an owner, member or collaborator did
+// not write (strangersOf), from the very data the files render. Pull requests and the --issues list are not covered:
+// no request that holds one can be let through a public tracker on who wrote it (Request.IssuesOnly).
+func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File, []string, error) {
 	var files []File
+	var strangers []string
 	for _, n := range q.Issues {
 		it, err := view(ctx, gh, "issue", r, n, issueFields)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		strangers = append(strangers, strangersOf(it)...)
 		name := "issue-" + strconv.Itoa(n)
 		files = append(files, File{name + ".md", renderItem("issue", r, it, ItemCap, h)},
 			File{name + ".json", renderJSON(r, []ghItem{it}, 0, ListCap, h)})
@@ -113,7 +117,7 @@ func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File,
 	for _, n := range q.PRs {
 		it, err := view(ctx, gh, "pr", r, n, prFields)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files = append(files, File{"pr-" + strconv.Itoa(n) + ".md", renderItem("pull request", r, it, ItemCap, h)})
 	}
@@ -121,18 +125,18 @@ func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File,
 		out, err := gh.Run(ctx, nil, "issue", "list", "-R", r.String(), "--state", "open",
 			"--limit", strconv.Itoa(ListLimit), "--json", listFields)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// The list has no association for its items: gh issue list has no such JSON field, and one REST call per issue
 		// of up to ListLimit would be a thousand; the index says "association unknown".
 		var items []ghItem
 		if err := json.Unmarshal(out, &items); err != nil {
-			return nil, sys.Errorf("unexpected gh issue list output: %v", err)
+			return nil, nil, sys.Errorf("unexpected gh issue list output: %v", err)
 		}
 		files = append(files, File{"issues.md", renderList(r, items, ListLimit, ListCap, h)},
 			File{"issues.json", renderJSON(r, items, ListLimit, ListCap, h)})
 	}
-	return files, nil
+	return files, strangers, nil
 }
 
 // view runs gh <cmd> view n and refuses an item gh reports at another repository (a transferred issue) or of

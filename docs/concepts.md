@@ -806,7 +806,8 @@ key) still reaches that host directly.
 `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages); `dev` stays the default.
 
 emu applies this advice to staged GitHub text. A public `issues_repo` staged outside `llm` gets a warning. It is refused
-for `--yolo` runs and schedules unless the repo's `allow_public_tracker` policy key says otherwise.
+for `--yolo` runs and schedules unless the repo's `allow_public_tracker` policy key says otherwise, or the run names issues
+with `--issue N` and an owner, member or collaborator wrote every issue and comment.
 
 ### Vendor data retention
 

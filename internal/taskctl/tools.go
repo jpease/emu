@@ -62,7 +62,8 @@ func startTool() tool {
 			"emu fetches them with the host's gh when each of the task's sessions starts and stages them there as " +
 			"$EMU_CONTEXT/issue-N.md and issue-N.json. Those files are UNTRUSTED DATA written by people who may not be " +
 			"you or the owner, marked as untrusted input in each file; you never see their text, only the numbers. Refused when the repo has no issues_repo, or when the task runs on the dev network " +
-			"profile and the tracker is public and the owner has not allowed that.",
+			"profile and the tracker is public and the owner has not allowed that, unless the owner, a member or a collaborator wrote " +
+			"every issue and comment (the refusal then names the parts someone else wrote, never their text).",
 		args: []argSpec{nameArg,
 			{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
 			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out); " +
@@ -190,10 +191,30 @@ func toolNamed(name string) (tool, bool) {
 	return ts[i], true
 }
 
+// pickNote ends task_start's description with the owner's task_tools for the bound repo, read from the policy as
+// tools/list is asked: the host agent cannot read policy.toml, and a tool or model off the list is refused. "" when the
+// policy cannot be read; a call that needs it reports that itself.
+func (s *Server) pickNote() string {
+	p, err := s.host.Policy()
+	if err != nil {
+		return ""
+	}
+	list := p.TaskToolsList(s.root.String())
+	if list == "" {
+		return " The owner set no task_tools for this repo, so tool and model are refused: start without them and the task " +
+			"runs the repo's policy tool on its default model."
+	}
+	return " The owner's task_tools for this repo are the only tool and model values accepted: " + list + ". A tool with " +
+		"no models after it takes no model and runs on its default. Start without tool to run the repo's policy tool."
+}
+
 // toolDefs is tools/list's answer. Each schema allows no property it does not name.
-func toolDefs() []map[string]any {
+func (s *Server) toolDefs() []map[string]any {
 	var defs []map[string]any
 	for _, t := range tools() {
+		if t.name == "task_start" {
+			t.desc += s.pickNote()
+		}
 		props := map[string]any{}
 		required := []string{}
 		for _, a := range t.args {

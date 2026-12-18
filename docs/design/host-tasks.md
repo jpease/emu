@@ -428,7 +428,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
 - The prompt gets the same gitleaks secret scan as `send` text, and a finding refuses the start (D-135).
 - The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`. A task stages only the
   issues its start names (D-522). Without a terminal, `emu run`'s own check refuses a public tracker's text outside
-  `--net llm`, unless the repo's `allow_public_tracker` says otherwise.
+  `--net llm`, unless the repo's `allow_public_tracker` says otherwise or an owner, member or collaborator wrote every
+  issue and comment the start names (D-524).
 - A tool and model (`--tool`, `--model`) are accepted only from the repo's owner-written `task_tools` list (#282,
   D-154). Anything else is refused and starts nothing.
 - A full machine refuses the start, or with `--wait` queues it (section 4.7). A used name returns the existing task

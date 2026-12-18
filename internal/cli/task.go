@@ -96,7 +96,8 @@ owner's 'emu import --task NAME' succeeds.
                  issue-N.json, as 'emu run --issue N' does: fetched with the host's gh when each session starts (so a
                  'task send' sees the issue as it is then), marked untrusted input, and the same public-tracker rule
                  applies (nothing is checked on --net llm; on dev a public tracker is refused unless the repo's
-                 policy sets allow_public_tracker). Give it again for more issues, at most 20, each once. Refused at
+                 policy sets allow_public_tracker or every issue and comment is by an owner, member or collaborator).
+                 Give it again for more issues, at most 20, each once. Refused at
                  once when the repo's policy has no issues_repo. The task's record keeps the numbers, never the text
   --wait         when the machine cap is full, queue the task instead of refusing the start (see below)
   repo           the git repository (default: the one containing the current directory)

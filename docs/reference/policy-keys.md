@@ -101,7 +101,7 @@ host that its read-only image route serves.
 | `push_allow_ci_changes` | bool | `false` | repo | Lets `emu land --push` push changes to CI configuration. | [Pushing a commit for a pull request](landing.md#pushing-a-commit-for-a-pull-request) |
 | `ci_paths` | list of strings | none | repo | Literal repo-relative paths that count as CI configuration besides `.github/workflows` and `.github/actions`. | [Pushing a commit for a pull request](landing.md#pushing-a-commit-for-a-pull-request) |
 | `issues_repo` | string (`owner/name`) | none | repo | The GitHub tracker of `emu run --issue`, `--pr`, `--issues` and `emu outbox`; it may differ from the code's repository. | [The tracker and the host's `gh`](github-outbox.md#the-tracker-and-the-hosts-gh) |
-| `allow_public_tracker` | bool | `false` | repo | Lets a `--yolo` or scheduled run stage a public `issues_repo`'s text outside `--net llm`. | [The tracker and the host's `gh`](github-outbox.md#the-tracker-and-the-hosts-gh) |
+| `allow_public_tracker` | bool | `false` | repo | Lets a `--yolo` or scheduled run stage a public `issues_repo`'s text outside `--net llm`. Without it, `--issue N` and a task's issues pass when an owner, member or collaborator wrote every issue and comment. | [The tracker and the host's `gh`](github-outbox.md#the-tracker-and-the-hosts-gh) |
 | `gh_host` | string | `github.com` | global | The GitHub host the host's `gh` is pinned to (`GH_HOST`). | [The tracker and the host's `gh`](github-outbox.md#the-tracker-and-the-hosts-gh) |
 
 ## Images and toolchains

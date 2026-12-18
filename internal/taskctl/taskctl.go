@@ -196,7 +196,7 @@ func (s *Server) handle(line []byte) *response {
 	case "ping":
 		resp.Result = struct{}{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": toolDefs()}
+		resp.Result = map[string]any{"tools": s.toolDefs()}
 	case "tools/call":
 		resp.Result, resp.Error = s.toolsCall(req.Params)
 	default:
