@@ -27,7 +27,11 @@ type LegacyVolume struct {
 	Problem string
 }
 
-// legacyScript prints what the report needs of the clone at /work, one fact per line: "dirty N", "ref SHA NAME" and
+// legacyClone is where the old container route kept a workspace's repo inside its volume (DECISIONS: "the repo is
+// `/work/repo`").
+const legacyClone = "/work/repo"
+
+// legacyScript prints what the report needs of the clone at legacyClone, one fact per line: "dirty N", "ref SHA NAME" and
 // "commit SHA". It only reads: GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index, and the volume is
 // mounted read-only anyway.
 const legacyScript = `export GIT_OPTIONAL_LOCKS=0
@@ -37,9 +41,9 @@ git for-each-ref --format='ref %(objectname) %(refname)'
 git rev-list --all 2>/dev/null | sed 's/^/commit /'`
 
 // legacyArgs is the `docker run` that reads volume: a helper (no network, hardened, capped, removed on exit) with the
-// volume mounted read-only at /work.
+// volume mounted read-only at /work and the old route's clone at /work/repo as the working directory.
 func legacyArgs(volume, image string) []string {
-	a := helperArgs("--mount", "type=volume,source="+volume+",destination=/work,readonly", "-w", "/work")
+	a := helperArgs("--mount", "type=volume,source="+volume+",destination=/work,readonly", "-w", legacyClone)
 	return append(a, image, "sh", "-c", legacyScript)
 }
 
@@ -102,7 +106,7 @@ func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
 		f := strings.Fields(line)
 		switch {
 		case line == "nogit":
-			v.Problem = "no git clone at /work"
+			v.Problem = "no git clone at " + legacyClone
 			return
 		case len(f) == 2 && f[0] == "dirty":
 			v.Uncommitted, _ = strconv.Atoi(f[1])

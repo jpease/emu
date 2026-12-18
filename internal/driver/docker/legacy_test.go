@@ -61,5 +61,8 @@ func TestScanLegacyFindsBranchAbsentFromHost(t *testing.T) {
 		if !strings.Contains(j, "--network none") || !strings.Contains(j, ",destination=/work,readonly") || strings.Contains(j, " -v ") {
 			t.Errorf("container is not offline with a read-only mount: %s", j)
 		}
+		if !strings.Contains(j, " -w /work/repo ") {
+			t.Errorf("container does not start in the old route's clone: %s", j)
+		}
 	}
 }
