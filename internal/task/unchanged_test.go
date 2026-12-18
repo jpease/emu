@@ -168,3 +168,19 @@ func TestRunnerRecordsTheTrunkSeed(t *testing.T) {
 		})
 	}
 }
+
+// With push_remote and push_repo set (Verification.Push) the land step task result offers is emu land --push; the
+// steps of a repo without them are the plain emu land ones (TestStackedTaskShowsOnlyTheBranchItChanged).
+func TestTaskResultOffersPushWhenPolicyEnablesIt(t *testing.T) {
+	r, _, _ := stackedRepo(t)
+	r.h.Report = func(tk workspace.Task) (importer.ReviewDoc, error) {
+		return importer.TaskReport(r.root, tk.Slug, tk.Name, importer.Acceptance{}, importer.Verification{Push: true})
+	}
+	r.out.Reset()
+	if err := Result(r.h, ShowOptions{Name: taskName(t, "i42"), RepoArg: r.root}); err != nil {
+		t.Fatal(err)
+	}
+	if text := r.out.String(); !strings.Contains(text, "next (land, the owner's step at a terminal): emu land --push --task i42 --branch feat/42 ") {
+		t.Errorf("task result text = %q; want the --push land step", text)
+	}
+}

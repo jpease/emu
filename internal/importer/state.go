@@ -58,13 +58,14 @@ type scope struct {
 	task      string
 	landed    *landedCache     // answers of inBranch kept across runs; nil keeps none
 	published *publishedRecord // the tips emu land --push pushed; nil: none
+	push      bool             // the land step offered is emu land --push: the repo's policy enables it
 }
 
 var ownScope = scope{commands: true} // the repo's own workspace
 
 // records sets what sc keeps from v's records: the landed cache and the published record.
 func (sc *scope) records(v Verification) {
-	sc.landed, sc.published = loadLanded(v.Landed), loadPublished(v.Published)
+	sc.landed, sc.published, sc.push = loadLanded(v.Landed), loadPublished(v.Published), v.Push
 }
 
 // taskScope is the workspace of task name, or the repo's own for nil.
@@ -98,9 +99,14 @@ func (s scope) verifyAction(branch, repo string) sys.Action {
 	return sys.NewOwnerAction("verify", append(append([]string{"emu", "verify"}, s.taskArgs()...), "--branch", branch, repo)...)
 }
 
-// landAction is emu land of one branch of scope s's workspace; it still asks the owner's confirmation.
+// landAction is emu land of one branch of scope s's workspace, with --push when the repo's policy enables it (a
+// protected branch takes the push route, not a local landing); it still asks the owner's confirmation.
 func (s scope) landAction(branch, repo string) sys.Action {
-	return sys.NewOwnerAction("land", append(append([]string{"emu", "land"}, s.taskArgs()...), "--branch", branch, repo)...)
+	argv := []string{"emu", "land"}
+	if s.push {
+		argv = append(argv, "--push")
+	}
+	return sys.NewOwnerAction("land", append(append(argv, s.taskArgs()...), "--branch", branch, repo)...)
 }
 
 // BranchStates is the status of every branch imported under refs/agent/<slug>/ in the host repo, from the refs, v's

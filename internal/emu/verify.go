@@ -59,6 +59,7 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 		BaseStore: importer.VerifyBaseStore(c.StateDir, slug), Reviewed: workspace.ReviewedRecordPath(c, slug), Published: workspace.PublishedRecordPath(c, slug),
 		Landed: workspace.LandedCachePath(c, slug), Analyses: workspace.AnalysisCachePath(c, slug)}
 	v.Report = keys.VerifyReport
+	v.Push = keys.PushRemote != "" && !keys.PushRepo.IsZero()
 	v.Timeout = keys.VerifyTimeout.Duration()
 	if v.Docker = keys.VerifyDocker; v.Docker {
 		if keys.DockerMem != nil {

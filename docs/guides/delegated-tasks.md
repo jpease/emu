@@ -334,6 +334,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
       esac
     done
     ```
+  - Tasks have no ordering (DECISIONS D-520): a task that needs another's work starts, from the host branch, only
+    after the owner has landed that work. No task is seeded from another task's imported branch before it is landed.
 
 ## Imported branches and conflicts
 
@@ -469,6 +471,11 @@ no conflicts
   - Each branch lists `emu land --task NAME --branch BRANCH REPO` while it is `imported`, `reviewed` or `published`
     and its verify result does not flag the tip. It is marked `"owner_step": true`, as is a listed `emu import` or
     `emu verify` of a branch: `task_land_request` only asks the owner to land.
+  - When the repo's policy sets `push_remote` and `push_repo`, that step is `emu land --push --task NAME --branch
+    BRANCH REPO` instead, in `task status`, `task result`, `task list` and `emu review`. Set both for a repo whose
+    `main` is protected on the remote (pull request, required checks): `emu land` merges into the local `main`, and the
+    push of that is rejected, while `--push` pushes `emu/NAME/<sha12>` and leaves the host tree alone. Without them the
+    step is unchanged.
   - No override is ever listed (`--accept-risky` stays a person's step), and no verify run, which has no `--task`
     yet.
 - **result:** `emu task result [--json] NAME [repo]` returns what a subagent returns. Its `--json` object is the

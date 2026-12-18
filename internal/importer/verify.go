@@ -277,6 +277,7 @@ type Verification struct {
 	Analyses  string                 // where the review analysis of a branch tip is kept (workspace.AnalysisCachePath)
 	Verifier  Verifier               // import only: the backend the import exported from
 	SeedDir   func() (string, error) // makes the empty directory a run's VerifySeed is built in; nil is a directory in os.TempDir
+	Push      bool                   // the repo's policy sets push_remote and push_repo: the land step offered is emu land --push
 	Task      string                 // import only: the task whose workspace this is, for the --task of the commands the report prints; "" for the repo's own
 
 	// The inputs a session of the repo gets from host policy, as the policy states them (so emu review and emu import
