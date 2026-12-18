@@ -1,6 +1,6 @@
 // Package taskctl is emu's task control surface (#268, docs/design/host-tasks.md sections 6.1 and 12.2, D-146,
-// D-147): the task verbs as typed MCP tools for a host agent. `emu host serve REPO` runs it outside the host tool's
-// sandbox on one owner-only Unix socket (Listen), and the host tool reaches it through the thin front emu-taskctl
+// D-147): the task verbs as typed MCP tools for a lead agent. `emu host serve REPO` runs it outside the lead tool's
+// sandbox on one owner-only Unix socket (Listen), and the lead tool reaches it through the thin front emu-taskctl
 // (package front), which forwards bytes and decides nothing. Every check runs here.
 //
 // The server is bound to one repo when it starts. No tool takes a repo, a path, a network profile or a flag, an
@@ -280,6 +280,7 @@ type callRecord struct {
 	tool           string
 	task           workspace.Task // Parent is always the bound repo's; Name and Slug once the call named a task
 	branch, commit string
+	issues         []int // task_start: the issue numbers it named, never their text
 }
 
 // maxRecordedError caps a refusal's text in the record and the log: it can quote a caller's argument.
@@ -287,7 +288,7 @@ const maxRecordedError = 512
 
 // note writes the call to the session record and one line to the server's log.
 func (s *Server) note(rec callRecord, err error) {
-	call := workspace.ControlCall{Tool: rec.tool, Branch: rec.branch, Commit: rec.commit}
+	call := workspace.ControlCall{Tool: rec.tool, Branch: rec.branch, Commit: rec.commit, Issues: rec.issues}
 	outcome := "ok"
 	if err != nil {
 		call.Error = clip(err.Error(), maxRecordedError)

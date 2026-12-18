@@ -219,7 +219,7 @@ mcp_server.NAME (global only; NAME is 1-32 of a-z, 0-9, -) defines a remote MCP 
 in read, auto and write (one list each; any other tool is hidden). mcp (repo-only) names the servers a repo's
 sessions get; [repo."PATH".mcp_pins.NAME] ties an argument to 1-32 allowed values. A repo's own MCP files enable nothing.
 unattended_overrides lets a security-gate override run when stdin or stdout is not a terminal or --no-input is set,
-as a host agent or script runs emu: allow (emu denied --allow --yes) globally; accept-risky (emu import
+as a lead agent or script runs emu: allow (emu denied --allow --yes) globally; accept-risky (emu import
 --accept-risky) and outbox (emu outbox --file --yes) per repo. Any other value is an error. Unset, each override
 refuses without a person at a terminal.
 task_net (repo-only, llm or dev, default llm) is the egress profile of the repo's tasks (emu task start); the

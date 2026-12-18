@@ -16,21 +16,21 @@ import (
 )
 
 const (
-	hostUsage = `usage: emu host <setup|check|run|serve>
+	hostUsage = `usage: emu host <setup|check|serve>
 
-What a host agent (Claude Code, Codex, omp on the host) reaches emu through, and the profile that confines it
+What a lead agent (Claude Code, Codex, omp on the host) reaches emu through, and the profile that confines it
 (docs/design/host-tasks.md section 6):
   setup claude|codex|omp   write the tool's lock-down profile: its configuration and the srt settings that confine it
   check                    check the profiles, whether each tool runs under srt, and what a profile cannot restrict
-  run claude|codex|omp     start the tool under srt, with the control surface running outside the sandbox
-  serve                    serve the repo's task tools (emu host run does this itself)
+  serve                    serve the repo's task tools (emu lead does this itself)
+The lead agent itself is started with 'emu lead claude|codex|omp'; 'emu host setup' is only for its options.
 'emu host <command> --help' describes one.
 `
 	hostServeUsage = `usage: emu host serve [repo]
 
 Serve the task control surface of the repo until stopped (Ctrl-C, SIGTERM): emu's task verbs as typed MCP tools
-for a host agent, on the owner-only Unix socket $EMU_STATE/host/<slug>.sock. Run it outside the host tool's sandbox,
-as the owner; the host tool starts the MCP front 'emu-taskctl SOCKET' as an MCP server, and its sandbox profile allows
+for a lead agent, on the owner-only Unix socket $EMU_STATE/host/<slug>.sock. Run it outside the lead tool's sandbox,
+as the owner; the lead tool starts the MCP front 'emu-taskctl SOCKET' as an MCP server, and its sandbox profile allows
 that one socket. The front only forwards; every check runs here.
 
 The tools are task_start, task_status, task_result, task_list, task_send,
@@ -87,7 +87,7 @@ func (o hostServeCommand) Exec(c *config.Config) error {
 		_ = ln.Close()
 	}()
 	sock := taskctl.SocketPath(c, srv.Slug())
-	fmt.Printf("emu host serve: the task control surface of %s, on %s\nMCP front for the host tool: emu-taskctl %s\n",
+	fmt.Printf("emu host serve: the task control surface of %s, on %s\nMCP front for the lead tool: emu-taskctl %s\n",
 		srv.Root(), sock, sock)
 	return srv.Serve(ln)
 }

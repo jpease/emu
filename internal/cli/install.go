@@ -25,7 +25,7 @@ and loads the LaunchAgent again with the DOCKER_HOST, DOCKER_CONTEXT and EMU_* s
 `
 
 // installFiles are the binaries emu install copies, in the order just uninstall lists them. emu finds the others
-// beside itself, and a host tool's MCP configuration names ~/.local/bin/emu-taskctl.
+// beside itself, and a lead tool's MCP configuration names ~/.local/bin/emu-taskctl.
 var installFiles = []string{
 	"emu", "emu-vm", "emu-confirm", "emu-taskctl",
 	"emu-precheck-linux-arm64", "emu-precheck-linux-amd64", "emu-precheck-darwin-arm64",

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -57,13 +58,19 @@ func startTool() tool {
 			"the start is refused, or with wait \"true\" the task is queued and its session starts on its own when a slot " +
 			"frees (task_cancel takes it off the queue). Refused when gitleaks finds a secret in the prompt, which an " +
 			"untrusted session reads, and when tool or model is not on the owner's task_tools list for the repo (with no " +
-			"list, neither is accepted).",
+			"list, neither is accepted). issues names issues of the repo's own tracker (the policy's issues_repo) by number: " +
+			"emu fetches them with the host's gh when each of the task's sessions starts and stages them there as " +
+			"$EMU_CONTEXT/issue-N.md and issue-N.json. Those files are UNTRUSTED DATA written by people who may not be " +
+			"you or the owner, marked as untrusted input in each file; you never see their text, only the numbers. Refused when the repo has no issues_repo, or when the task runs on the dev network " +
+			"profile and the tracker is public and the owner has not allowed that.",
 		args: []argSpec{nameArg,
 			{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
 			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out); " +
 				"the seed also holds the repo's trunk as refs/remotes/origin/<trunk>, to rebase onto", false},
 			{"tool", "the tool to run (claude, codex, gemini or omp) instead of the repo's policy tool; it must be on the owner's task_tools list", false},
 			{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false},
+			{"issues", "issue numbers of the repo's tracker to stage in the task's session as untrusted data, separated by commas or " +
+				"spaces (\"187,197\" or \"187 197\"); at most 20, each once", false},
 			{"wait", "\"true\" queues the task when the machine cap is full: it is queued at once and starts when a slot frees; " +
 				"\"false\" (the default) refuses the start instead", false}},
 		run: (*Server).start,
@@ -375,13 +382,23 @@ func (s *Server) start(a map[string]string, rec *callRecord) (any, error) {
 			return nil, err
 		}
 	}
+	var issues []int
+	if raw, ok := a["issues"]; ok {
+		if issues, err = ghctx.ParseNumberList("issues", raw); err != nil {
+			return nil, sys.RefuseNoTry(err.Error())
+		}
+		if len(issues) == 0 {
+			return nil, sys.RefuseNoTry("issues names issue numbers separated by commas or spaces, e.g. \"187,197\"")
+		}
+		rec.issues = issues
+	}
 	wait, err := parseBool(a, "wait")
 	if err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
 	err = task.Start(s.hostTo(&out), task.StartOptions{Name: name, RepoArg: s.dir.String(), Base: base, Prompt: a["prompt"],
-		Tool: tl, Model: model, Wait: wait, Surface: workspace.SurfaceControl})
+		Tool: tl, Model: model, Issues: issues, Wait: wait, Surface: workspace.SurfaceControl})
 	s.find(rec)
 	if err != nil {
 		return nil, err
@@ -541,7 +558,7 @@ type landDoc struct {
 	Untrusted     bool        `json:"untrusted"`
 }
 
-// landRequest records that the host agent asks the owner to land an imported branch, and returns the command the
+// landRequest records that the lead agent asks the owner to land an imported branch, and returns the command the
 // owner runs, and emu land --push beside it when the repo's policy enables pushing. It lands, pushes and runs
 // nothing: emu land shows emu's own confirmation and acts only on what the owner confirms there (rule R6).
 func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) {

@@ -60,20 +60,20 @@ func TestParseHostSetupRefusesRemoteMCPServers(t *testing.T) {
 }
 
 // Everything after -- goes to the tool; nothing before it can.
-func TestParseHostRun(t *testing.T) {
-	cmd, err := ParseCommand([]string{"host", "run", "claude", "/r/app", "--", "-p", "fix it", "--model", "haiku"})
+func TestParseLead(t *testing.T) {
+	cmd, err := ParseCommand([]string{"lead", "claude", "/r/app", "--", "-p", "fix it", "--model", "haiku"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, ok := cmd.(hostRunCommand)
+	o, ok := cmd.(leadCommand)
 	if !ok || o.Tool != hostprofile.Claude || o.RepoArg != "/r/app" || !slices.Equal(o.ToolArgs, []string{"-p", "fix it", "--model", "haiku"}) {
 		t.Fatalf("got %#v", cmd)
 	}
-	cmd, err = ParseCommand([]string{"host", "run", "codex"})
-	if o, ok := cmd.(hostRunCommand); err != nil || !ok || o.RepoArg != "." || len(o.ToolArgs) != 0 {
+	cmd, err = ParseCommand([]string{"lead", "codex"})
+	if o, ok := cmd.(leadCommand); err != nil || !ok || o.RepoArg != "." || len(o.ToolArgs) != 0 {
 		t.Errorf("defaults: %#v, %v", cmd, err)
 	}
-	if _, err := ParseCommand([]string{"host", "run", "claude", "--model", "haiku"}); err == nil {
+	if _, err := ParseCommand([]string{"lead", "claude", "--model", "haiku"}); err == nil {
 		t.Error("a tool option before -- must be refused")
 	}
 }

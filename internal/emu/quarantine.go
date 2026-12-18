@@ -71,7 +71,7 @@ func quarantine(c *config.Config, root repopkg.Path, slug repopkg.Slug, stop fun
 }
 
 // liftQuarantine removes the marks of slug and its task workspaces once a person at con's terminal agrees. A program
-// driving emu (a host agent) may quarantine, never lift: the refusal names the session record, not the lift.
+// driving emu (a lead agent) may quarantine, never lift: the refusal names the session record, not the lift.
 func liftQuarantine(c *config.Config, con sys.Console, root repopkg.Path, slug repopkg.Slug) error {
 	if _, ok := workspace.Quarantined(c, slug); !ok {
 		return workspace.LiftQuarantine(c, slug) // its refusal
@@ -320,6 +320,9 @@ func taskSummary(e workspace.SessionEvent) string {
 	}
 	if e.Yolo {
 		f = append(f, "--yolo")
+	}
+	for _, n := range e.Issues {
+		f = append(f, "--issue "+strconv.Itoa(n))
 	}
 	if e.Branch != "" {
 		f = append(f, "branch "+sys.SanitizeLine(e.Branch))

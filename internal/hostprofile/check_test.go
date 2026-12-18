@@ -189,7 +189,7 @@ func TestCheckFlagsWhatADriftedFileGivesBack(t *testing.T) {
 				t.Fatal("check passed")
 			}
 			wantFinding(t, r, tc.tool, Fail, tc.want)
-			wantFinding(t, r, tc.tool, Fix, "`emu host run")
+			wantFinding(t, r, tc.tool, Fix, "`emu lead")
 		})
 	}
 }
@@ -366,7 +366,7 @@ func TestReportWritesLimitsForEveryTool(t *testing.T) {
 	check(t, m, envs, nil).Write(&b)
 	out := b.String()
 	for _, want := range []string{
-		"the provider", "server-side web search", "a tool started without `emu host run`",
+		"the provider", "server-side web search", "a tool started without `emu lead`",
 		"the login keychain", "srt's weaker network isolation", "codex's own sandbox", "apply_patch", "omp's agent directory",
 	} {
 		if !strings.Contains(out, want) {

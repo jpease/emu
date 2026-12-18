@@ -429,7 +429,7 @@ func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
 }
 
 // Every tool's profile installs the host-agent guide where the tool loads instructions from, and the guide names every
-// control-surface tool and the rules a host agent must keep.
+// control-surface tool and the rules a lead agent must keep.
 func TestProfileInstallsGuide(t *testing.T) {
 	for _, tool := range Tools() {
 		p, err := Generate(tool, envFor(tool), Options{})

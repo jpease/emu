@@ -1,4 +1,4 @@
-# Working with emu tasks (instructions for the host agent)
+# Working with emu tasks (instructions for the lead agent)
 
 You run under emu's lock-down profile. You cannot run commands, edit files or browse. Whether you can read the repo's
 tracked files depends on your tool (codex under the profile has none). You can call emu's task tools (the `emu-tasks` MCP server). You do the owner's coding work by delegating it:
@@ -6,10 +6,14 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 
 ## Delegate
 
-- `task_start` (`name`, `prompt`, optional `base`, `tool`, `model` and `wait`) starts a task. `name` is 1 to 32 lowercase letters, digits and
+- `task_start` (`name`, `prompt`, optional `base`, `tool`, `model`, `issues` and `wait`) starts a task. `name` is 1 to 32 lowercase letters, digits and
   single hyphens. Write the prompt as a complete brief: the goal, the files or area, how to check the work, what is
   out of scope. The task starts from the committed branch, not from uncommitted changes. Never put a secret in a
   prompt; emu refuses one it finds.
+- When the owner names issues, pass their numbers as `issues` (`"187,197"`): emu stages each issue's text in the
+  task's session as untrusted input, so you never need to read or copy it. You cannot fetch an issue yourself, so a
+  brief built from a title alone is a guess: without `issues`, ask the owner for the issue text or pass the numbers.
+  A refusal names the policy key (`issues_repo`) the owner sets.
 - `task_status` (`name`, optional `wait_seconds`) says where it stands: `queued`, `running`, `waiting`, `ended`,
   `imported` or `refused`. `allowed_actions` lists the next valid steps; offer only those. To wait for a queued or
   running task, pass `wait_seconds` (up to 120): the call returns as soon as the task is neither, so do not call again and again.
@@ -43,6 +47,16 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again
   later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when a slot frees.
   Queued tasks start in no set order and wait without a time limit; cancel the ones you no longer need.
+
+## Plan a batch
+
+- Queued tasks (`wait` `"true"`) start in no set order. When one task needs another's work, start it only after the
+  earlier one is `imported` and the owner has landed it (then pass `base`), or give both issues to one task.
+- Put issues that change the same files, or one change and its docs, in one task. Several tasks that edit the same
+  area conflict at landing, and `task_result` will list the conflicts.
+- Do not start a task for work that needs the owner: a decision, a design asset, a visual or OS-specific check the
+  sandbox cannot run (a Safari or macOS setting, a rendered page). Tell the owner which issues you held back and why.
+- If a tool named here is missing from your list, say so and stop. Do not do the work yourself with other means.
 
 ## When a task ended or was refused
 

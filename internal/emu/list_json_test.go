@@ -86,7 +86,7 @@ func TestParseContainers(t *testing.T) {
 }
 
 // assertSafeActions fails when an action is not a stable snake_case name with an emu command, or carries an override
-// flag: allowed_actions never hands a host agent the way past a security gate.
+// flag: allowed_actions never hands a lead agent the way past a security gate.
 func assertSafeActions(t *testing.T, acts []sys.Action) {
 	t.Helper()
 	for _, a := range acts {

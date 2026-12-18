@@ -349,6 +349,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				{"--tool", choice("tool", string(tool.ToolClaude), string(tool.ToolCodex), string(tool.ToolGemini), string(tool.ToolOmp)),
 					"run this tool, if the repo's task_tools lists it (default: the policy tool)"},
 				{"--model", text("MODEL"), "run the tool on this model, if the repo's task_tools lists it (default: the tool's own)"},
+				{"--issue", text("N"), "stage issue N of the repo's policy issues_repo for the task's sessions (repeatable; untrusted input)"},
 				{"--wait", valueHint{}, "queue the task while the machine cap is full instead of refusing the start"},
 			},
 		},
@@ -397,13 +398,13 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	}, hidden: []commandSpec{
 		{name: "runner", summary: "the detached process emu task start leaves running", usage: taskRunnerUsage, parse: parseTaskRunner},
 	}},
-	{name: "host", summary: "what a host agent reaches emu through: the task control surface", usage: hostUsage, sub: []commandSpec{
+	{name: "host", summary: "what a lead agent reaches emu through: the task control surface", usage: hostUsage, sub: []commandSpec{
 		{
-			name: "serve", summary: "serve the repo's task tools to a host agent on an owner-only socket", usage: hostServeUsage,
+			name: "serve", summary: "serve the repo's task tools to a lead agent on an owner-only socket", usage: hostServeUsage,
 			parse: parseHostServe, operands: []valueHint{dir("repo")},
 		},
 		{
-			name: "setup", summary: "write a host tool's lock-down profile: its configuration and the srt settings that confine it", usage: hostSetupUsage,
+			name: "setup", summary: "write a lead tool's lock-down profile: its configuration and the srt settings that confine it", usage: hostSetupUsage,
 			parse: parseHostSetup, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
 			flags: []flagSpec{
 				{"--print", valueHint{}, "write nothing; print each file and where it would go"},
@@ -414,14 +415,14 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			},
 		},
 		{
-			name: "check", summary: "check each host tool's profile, whether it runs under srt, and what the profile cannot restrict", usage: hostCheckUsage,
+			name: "check", summary: "check each lead tool's profile, whether it runs under srt, and what the profile cannot restrict", usage: hostCheckUsage,
 			parse: parseHostCheck, operands: []valueHint{dir("repo")},
 		},
-		{
-			name: "run", summary: "start a host tool under srt with its profile and the control surface running outside the sandbox", usage: hostRunUsage,
-			parse: parseHostRun, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
-		},
 	}},
+	{
+		name: "lead", summary: "start a lead agent: it plans and hands work to sandboxed workers, and cannot edit or run anything itself", usage: leadUsage,
+		parse: parseLead, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
+	},
 	{
 		name: "completion", summary: "print a shell completion script", usage: completionUsage, parse: parseCompletionCommand,
 		operands: []valueHint{choice("shell", shellNames()...)},

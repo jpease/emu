@@ -8,6 +8,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
+  `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
+  sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
+- **Breaking:** `emu lead claude|codex|omp [repo]` starts the agent that plans work and hands it to sandboxed workers.
+  It replaces `emu host run`, which is removed. It checks the repo's task setup (`emu doctor --task`) first, refusing a
+  repo whose tasks cannot start with the policy line to set and printing advice as notes, and it writes the default
+  profile on first use, so `emu host setup` is only for options. The agent is now called the lead agent and a task's
+  session a worker. Upgrade steps: [docs/reference/upgrading.md](docs/reference/upgrading.md).
+- `emu-guide.md` tells a session asked to use `task_start` and its siblings that they belong to a lead agent started with
+  `emu lead`, and to stop instead of imitating them. The lead agent's guide adds how to plan a batch: queued tasks start
+  in no set order, coupled issues go in one task, and work that needs the owner is handed back.
 - `emu doctor --legacy` lists the old container route's workspace volumes that hold commits the host repo lacks, or
   uncommitted files. It reads them in containers with no network and read-only mounts.
 - `emu doctor --task` warns when `mem` times `machine_cap`, plus the proxy VM, exceeds the Linux VM memory cap

@@ -22,7 +22,7 @@ just vm-check      # print bin/emu-vm's signature; fails without com.apple.secur
 It makes:
 
 - `bin/emu`;
-- `bin/emu-taskctl`, the MCP front a host agent's tool starts;
+- `bin/emu-taskctl`, the MCP front a lead agent's tool starts;
 - `bin/emu-vm`, the Swift VM tool in `vm/`;
 - `bin/emu-confirm`, the `emu land` window;
 - `bin/emu-precheck-<os>-<arch>`, the import pre-check, one per session platform.

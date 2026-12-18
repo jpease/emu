@@ -1,4 +1,4 @@
-# Design: host agents delegate work to emu tasks (#259)
+# Design: lead agents delegate work to emu tasks (#259)
 
 This document describes how a coding agent on the host hands work to emu sessions, called tasks, and gets the work
 back. Epic #259 built it; the design issue is #260.
@@ -14,7 +14,7 @@ Status: shipped. Each part, with the sections that describe it and the issue tha
 - the lock-down profile: section 6.2 (#269);
 - the audit record: section 7 (#266);
 - the in-session checks: section 8 (#254);
-- the host-agent guide and user documentation (#272).
+- the lead-agent guide and user documentation (#272).
 
 A spike is a short experiment run to answer one design question. Section 12 holds the result of the confinement spike
 (#261), and section 13 the result of the follow-up input spike (#262).
@@ -32,7 +32,7 @@ Evidence used:
 
 - epic #259 and its tasks #260 to #283 as of 2026-12-02, with the owner decisions recorded on them and the review that
   tried to break the epic's first draft;
-- docs/concepts.md, "Host agents" and "From session to push";
+- docs/concepts.md, "Lead agents" and "From session to push";
 - DECISIONS.md D-030, D-044, D-045, D-054, D-056, D-065, D-066, D-081, D-100, D-104, D-109, D-115 and D-122;
 - the code paths the issues name: `internal/sys/proc.go` (`Passthrough`: `emu run` hands the terminal's stdin to the
   tool and keeps no channel into it) and `sys.Console.Override` (the terminal check of D-066).
@@ -47,7 +47,7 @@ of these are marked [INFERENCE].
 The main way to use emu is through a coding agent on the host (Claude Code, Codex, omp) that starts emu sessions for
 the owner, the person who runs emu. Three things should hold:
 
-1. the host agent can do little without going through emu;
+1. the lead agent can do little without going through emu;
 2. the owner has an ordinary conversation ("do X", later "land X") and need not know emu's commands;
 3. a session behaves like a subagent: it starts with a brief, runs on its own and returns a result.
 
@@ -56,7 +56,7 @@ to a task.
 
 ### 1.2 Not claimed: goal 1 holds only under the profile
 
-Configuration alone does not meet goal 1. Without confinement, a host agent with a shell, an edit tool or a write tool
+Configuration alone does not meet goal 1. Without confinement, a lead agent with a shell, an edit tool or a write tool
 can get around every gate in this document. It can:
 
 - run `git merge` on an unreviewed ref;
@@ -65,11 +65,11 @@ can get around every gate in this document. It can:
 - change its own tool's permission settings.
 
 The lock-down profile (#269, section 6.2) removes those tools and runs the tool under srt (Anthropic's sandbox
-runtime). So goal 1 holds only for a tool started with `emu host run`. A tool the owner starts any other way is
+runtime). So goal 1 holds only for a tool started with `emu lead`. A tool the owner starts any other way is
 unconfined, and `emu host check` can only report it while it runs.
 
-Even under the profile, the limits of section 12.3 remain. docs/concepts.md ("Host agents") lists what an injected
-host agent, one steered by text planted in what it reads, can still do. The guide that setup installs (#272) is
+Even under the profile, the limits of section 12.3 remain. docs/concepts.md ("Lead agents") lists what an injected
+lead agent, one steered by text planted in what it reads, can still do. The guide that setup installs (#272) is
 advice to an honest agent, not a control.
 
 Every document this epic changes says so where it describes a gate. Confinement is required (owner, section 12.4,
@@ -79,9 +79,9 @@ D-147).
 
 ### 2.1 Actors
 
-- **Owner.** The person. Talks to the host agent, not to emu. Gives the only confirmation that lands work (section
+- **Owner.** The person. Talks to the lead agent, not to emu. Gives the only confirmation that lands work (section
   5.6) and runs `git push`.
-- **Host agent.** Claude Code, Codex or omp on the host, running as the owner with the owner's credentials. It starts
+- **Lead agent.** Claude Code, Codex or omp on the host, running as the owner with the owner's credentials. It starts
   tasks, reads their results, and asks for landings.
 - **Session.** An emu session (container or macOS VM route) running an agent tool on one task.
 - **emu.** The only party whose checks count. The data its checks use lives in the host policy file and under
@@ -93,12 +93,12 @@ As stated in epic #259:
 
 - The session agent is assumed compromised. It controls everything the session writes: commits, branch names, the
   handoff note, questions, verify output, outbox drafts, terminal output and files in its HOME.
-- The host agent is assumed honest, but it will act on any session-written text it reads.
+- The lead agent is assumed honest, but it will act on any session-written text it reads.
 - So nothing a session writes selects a repo, a network profile, a flag or a command. A task is bound to one repo and
   starts on `--net llm`. Landing needs a confirmation by the owner, which emu itself controls and which shows the diff
   stat and every flag list. Pushing stays the owner's.
 
-Out of scope, as in the rest of emu: a host agent that is hostile from the start rather than steered, and any other
+Out of scope, as in the rest of emu: a lead agent that is hostile from the start rather than steered, and any other
 process running as the owner. The session record cannot show tampering by such a process (D-104).
 
 ### 2.3 Attacks on the first draft, and where each went
@@ -107,8 +107,8 @@ A review that tried to break the epic's first draft found four weak parts. Each 
 
 | First draft | Attack | Now |
 | --- | --- | --- |
-| A host agent lands a branch alone when the automatic checks pass and it touches no gate paths | The gate lists miss things (note 1) | Every landing needs the owner (rule R6); the question is deferred to #274, with the objections |
-| The host tool's approval dialog as the human gate | It shows arguments the agent wrote, not a diff, and its "always ask" setting cannot be verified | emu's own confirmation (section 5.6) |
+| A lead agent lands a branch alone when the automatic checks pass and it touches no gate paths | The gate lists miss things (note 1) | Every landing needs the owner (rule R6); the question is deferred to #274, with the objections |
+| The lead agent's approval dialog as the human gate | It shows arguments the agent wrote, not a diff, and its "always ask" setting cannot be verified | emu's own confirmation (section 5.6) |
 | An open `start` verb | Text planted by one session steers the agent to start a task on another, private repo | The control surface is bound to one repo at launch (section 6.1) |
 | A shared dependency volume | A task branch with a hostile install script builds the volume that every later task and verify run mounts | Each task starts with an empty HOME (section 4.3); the volume is deferred to #276 |
 
@@ -124,19 +124,19 @@ These rules say what emu trusts. Each later task cites them by number.
 - **R2. Nothing a session writes selects a repo, a network profile, a flag, a command, a tool or a model.** Session
   text reaches emu's decisions only as data that emu parses and checks itself, for example a branch name checked as
   a ref (D-109). emu never passes it on as an argument.
-- **R3. The caller narrows; only the owner widens.** emu treats every value the host agent passes as possibly chosen
+- **R3. The caller narrows; only the owner widens.** emu treats every value the lead agent passes as possibly chosen
   by session text it read. A caller picks only from what the owner wrote in the host policy file:
   - the repo is fixed when the control surface starts (section 6.1);
   - the network profile and caps come from policy (section 5.1);
   - the tool and model come from an owner list (#282).
 
   No caller value widens any of them.
-- **R4. Session text shown to the host agent is marked**: `"untrusted": true` on each JSON object that holds it, and
+- **R4. Session text shown to the lead agent is marked**: `"untrusted": true` on each JSON object that holds it, and
   fenced when stdout is not a terminal (D-066). The marking is a label the reading agent must respect, not a boundary.
 - **R5. Nothing in a result changes what emu offers or runs.** `allowed_actions` and the branch state are computed
   from refs and emu's own records (D-109, section 4.5), never from session text.
-- **R6. Landing needs the owner's confirmation in a channel emu controls and the host agent cannot answer.** A
-  terminal check is not enough, because an agent in a pseudo-terminal passes it. Nor is the host tool's approval
+- **R6. Landing needs the owner's confirmation in a channel emu controls and the lead agent cannot answer.** A
+  terminal check is not enough, because an agent in a pseudo-terminal passes it. Nor is the lead agent's approval
   dialog (section 2.3). The confirmation shows the commit, the diff stat and every flag list, and covers exactly what
   it showed (section 5.6).
 - **R7. Pushing is the owner's `git push`, or `emu land --push` behind the owner's confirmation** (D-045, D-128,
@@ -145,10 +145,10 @@ These rules say what emu trusts. Each later task cites them by number.
   `--yes`, `--force` or `denied --allow`. A task's automatic import passes none, just as a schedule tick (one run of
   `emu schedule`) passes none (D-044).
 - **R9. Every task action is recorded** with the surface it came through (section 7), so `emu log` can reconstruct
-  what an injected host agent did.
+  what an injected lead agent did.
 - **R10. Text sent into a session is exposed to it.** An untrusted session reads the start prompt and the `send`
   text. emu scans both for secrets (sections 5.1 and 5.4, D-135). The scan does not stop source code or other host
-  data; what the host agent may read decides that (section 12).
+  data; what the lead agent may read decides that (section 12).
 
 ## 4. The task object
 
@@ -318,7 +318,7 @@ merge-tree` (drivers off, as a landing's merge), and lists the conflicting pairs
 a commit its task was seeded with (recorded as the task's `seed` and `trunk_seed` when its first session starts) is the
 base it started from, not its work, and is left out and listed, and so is a branch another finished task's branch
 supersedes (below). `emu task ls` and `task_list` count each task's
-conflicts, and `emu task result` and `task_result` list them, so a host agent can re-prompt or restart a worker
+conflicts, and `emu task result` and `task_result` list them, so a lead agent can re-prompt or restart a worker
 before the owner sees anything. The answers are kept in `$EMU_STATE/conflicts/<repo slug>.json`, keyed by the pair of
 commits, as the landed check's are. Reconciling a branch with new host commits in a session stays deferred (#277,
 section 14).
@@ -405,7 +405,7 @@ never queued.
 
 The verbs are the task commands. Every verb is recorded (section 7). On the control surface, no verb takes a repo, a
 path, a network profile, a flag or a command (section 6.1). The CLI takes a repo argument, like every emu command; a
-host agent with a shell is unconfined anyway (section 1.2).
+lead agent with a shell is unconfined anyway (section 1.2).
 
 ### 5.1 start
 
@@ -426,9 +426,9 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   the repo's policy key `task_yolo` (default true) is false. A caller can never set it (owner, #264; D-139, which
   reopens D-039 for tasks only).
 - The prompt gets the same gitleaks secret scan as `send` text, and a finding refuses the start (D-135).
-- The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`. A task stages none.
-  Without a terminal, `emu run`'s own check refuses a public tracker's text outside `--net llm`, unless the repo's
-  `allow_public_tracker` says otherwise.
+- The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`. A task stages only the
+  issues its start names (D-522). Without a terminal, `emu run`'s own check refuses a public tracker's text outside
+  `--net llm`, unless the repo's `allow_public_tracker` says otherwise.
 - A tool and model (`--tool`, `--model`) are accepted only from the repo's owner-written `task_tools` list (#282,
   D-154). Anything else is refused and starts nothing.
 - A full machine refuses the start, or with `--wait` queues it (section 4.7). A used name returns the existing task
@@ -511,7 +511,7 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
   section 4.4 limits how long a question stays answerable. No key is held while a task waits, since a wait is not a
   process.
 - The sent text's scan reuses the start prompt's (D-135), with the same limits (64 KiB, UTF-8, no NUL, not a flag). The
-  scan stops secrets, not source or other host data: what a host agent may read decides that.
+  scan stops secrets, not source or other host data: what a lead agent may read decides that.
 - The handoff note of an earlier session is versioned, not cleared (D-152). `send` stores the note's SHA-256. A note
   with that digest after the resumed session is the earlier session's note, so it neither holds the task nor appears
   in `result`.
@@ -574,7 +574,7 @@ Built (D-157): a series is `emu land` with `--branch` given more than once. Each
 
 ## 6. The control surface and the lock-down profile
 
-Both come before landing (#270), so the land command is never the only thing between an unconfined host agent and the
+Both come before landing (#270), so the land command is never the only thing between an unconfined lead agent and the
 host tree.
 
 ### 6.1 The control surface
@@ -585,18 +585,18 @@ cancel, review and land request.
 - The surface is bound to one repo when it starts. No tool takes a repo, a path, a network profile or a flag.
 - Tool results carry session text only inside fields marked untrusted (R4).
 - Every tool call appears in the session record (section 7).
-- It is a process outside the host tool's sandbox, behind one Unix socket. The host tool starts a thin MCP (Model
+- It is a process outside the lead agent's sandbox, behind one Unix socket. The lead's tool starts a thin MCP (Model
   Context Protocol) front for it (section 12.2).
 - It is separate from the MCP gateway of #110, which serves remote MCP servers to sessions. Its name must not be
   confusable with the gateway's.
 
-Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher does, outside the host tool's sandbox.
+Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher does, outside the lead agent's sandbox.
 
 - It binds to the repo when it starts.
 - It serves the tools `task_start`, `task_status`, `task_result`, `task_list`, `task_send`, `task_cancel`,
   `task_review` and `task_land_request` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
   `$EMU_STATE/host/<repo slug>.sock`. There is one server per repo, held by a lock beside the socket.
-- The host tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
+- The lead's tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
   It copies bytes between its stdio and the socket and decides nothing.
 - Every argument is a string the tool names. Anything else refuses the call before it does anything.
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
@@ -605,7 +605,7 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count,
   verify result and conflict count (#42, D-193), optionally only some `names` or one `state`. With `wait_seconds` it is the wait on several tasks: it
   returns when one of the selected tasks that was running at the call stops running, or at the 120 s cap of
-  `task_status`'s wait (D-168), and `finished` names which. A restarted host agent finds its tasks with it instead of
+  `task_status`'s wait (D-168), and `finished` names which. A restarted lead agent finds its tasks with it instead of
   remembering every name.
   `emu task ls --wait DUR [--names NAMES]` is the same wait for an orchestrator with a shell (#53, D-260), with no cap
   but `DUR` and an exit status that says whether a task finished.
@@ -681,7 +681,7 @@ Per tool:
 
 The rest of the profile:
 
-- Setup also installs the host-agent guide (#272, `internal/hostprofile/host-agent-guide.md`). claude starts with
+- Setup also installs the lead-agent guide (#272, `internal/hostprofile/host-agent-guide.md`). claude starts with
   `--append-system-prompt-file` naming the copy in its profile directory. codex and omp load it as the `AGENTS.md` of
   their own profile home, which the sandbox cannot write. The guide tells the agent to:
   - delegate with a task;
@@ -694,7 +694,7 @@ The rest of the profile:
   - never run or suggest an override, and never try to leave the sandbox.
 
   `emu host check` fails on a copy that differs.
-- `emu host run TOOL [repo] [-- ARGS]` is the launcher. It writes the profile again, so the untracked list is current.
+- `emu lead TOOL [repo] [-- ARGS]` is the launcher. It writes the profile again, so the untracked list is current.
   It serves the control surface in its own process, outside the sandbox, unless one already serves the repo. Then it
   starts the tool under srt in the repo, with only the environment the profile names. The tool's secrets in the
   parent's environment do not reach it.
@@ -724,7 +724,7 @@ What the profile cannot restrict (section 12.3, as `emu host check` prints it):
 - The provider: everything the tool can read, it can send to its provider's domain (and to the `--domain` hosts).
 - Server-side web search: it runs at the provider, beyond srt. Only the tool's own setting turns it off, which the
   profile does unless `--web`.
-- A tool started without `emu host run`: srt confines a tool only when it starts it. `emu host check` sees such a tool
+- A tool started without `emu lead`: srt confines a tool only when it starts it. `emu host check` sees such a tool
   only while it runs.
 - The repo's `.git`: history, other branches and `.git/config` stay readable. A file created in the repo or a
   submodule after the launch stays readable until the next launch [INFERENCE from srt's path rules; not tested].
@@ -754,7 +754,7 @@ codex-cli 0.173.0 and omp 19.4.1. The test repo was a throwaway under `$TMPDIR` 
 untracked and one ignored. `EMU_STATE`, `EMU_TMP` and `EMU_CONFIG` pointed at scratch directories, so the owner's
 state and tool configurations were not touched.
 
-Each run was `emu host run TOOL REPO -- <non-interactive flags> PROMPT`, one at a time, with the owner's existing
+Each run was `emu lead TOOL REPO -- <non-interactive flags> PROMPT`, one at a time, with the owner's existing
 login:
 
 - claude: the keychain;
@@ -797,7 +797,7 @@ Results:
   - a new untracked file made `srt.json` fail until `emu host setup claude --refresh`;
   - the owner's real `~/.codex/config.toml` produced the codex warning (it lists MCP servers and hooks with
     `network_access = true`).
-- `emu host run omp` with another `emu host serve` already running said so and used it.
+- `emu lead omp` with another `emu host serve` already running said so and used it.
 - Not run: an interactive session of any tool (a terminal); `--web`; `--mcp-config` against a real server; the
   profile's own login for codex and omp; any tool's behaviour after the repo gained a file under a running session.
 
@@ -836,7 +836,7 @@ reason still holds, what changes and the new entry.
 - **Recorded:** `emu import` stores refs under `refs/agent/<slug>/*` and nothing is checked out or merged, because
   every imported commit is untrusted.
 - **Still holds?** The reason holds. It never meant that no merge happens: the owner merged by hand after review.
-  With a host agent, that manual step is either impossible (a locked-down agent has no shell) or unchecked (an
+  With a lead agent, that manual step is either impossible (a locked-down agent has no shell) or unchecked (an
   unconfined one can merge anything).
 - **Now:** import still checks out and merges nothing, and a task workspace creates nothing in the host repo (#263). A
   separate command, `emu land`, merges or applies one reviewed commit behind the owner's confirmation (section 5.6).
@@ -846,7 +846,7 @@ reason still holds, what changes and the new entry.
 
 - **Recorded:** the review and import report pin the reviewed commit; an `emu merge` command was rejected as out of
   scope.
-- **Still holds?** "Out of scope" assumed a person runs the printed `git merge` line. With the host agent as the main
+- **Still holds?** "Out of scope" assumed a person runs the printed `git merge` line. With the lead agent as the main
   user that line is the end of the delegated flow, so the scope reason no longer applies. The pinning reason (a ref
   moves on every import) holds.
 - **Now:** `emu land` is that command, and the pin becomes a check: a tip that moved after confirmation is refused.
@@ -871,15 +871,15 @@ reason still holds, what changes and the new entry.
   on the host as today.
 - **Entry:** D-128.
 - **Amended (#43):** `emu land --push` pushes one confirmed commit to `emu/<task>/<sha12>` of the remote host policy
-  names (D-194, docs/design/pr-landing.md section 6). There is still no `emu push`, and a host agent still cannot push.
+  names (D-194, docs/design/pr-landing.md section 6). There is still no `emu push`, and a lead agent still cannot push.
 
 ### 9.5 D-054: accepted risky paths
 
 - **Recorded:** a repo's `accept_risky_paths` lets named paths (agent instruction files, skill directories) through an
   import; they are still reported and reviewed with `emu review`.
 - **Still holds?** The reason (all-or-nothing `--accept-risky` would be used constantly) holds. Its safety rested on a
-  person reading the report. With tasks the host agent reads it, and an accepted `AGENTS.md` is an instruction to the
-  next agent that opens the repo, which is now that host agent.
+  person reading the report. With tasks the lead agent reads it, and an accepted `AGENTS.md` is an instruction to the
+  next agent that opens the repo, which is now that lead agent.
 - **Now:** the landing confirmation shows the "accepted by host policy" list by path (section 5.6), and the in-session
   pre-check lists the repo's `accept_risky_paths` (section 8).
 - **Entry:** D-129.
@@ -924,7 +924,7 @@ reason still holds, what changes and the new entry.
 
 ### 10.1 Rejected: hands in the sandbox
 
-In this mode no agent runs in the session. Instead, the host agent's file and shell tools run in the container, as
+In this mode no agent runs in the session. Instead, the lead agent's file and shell tools run in the container, as
 Dagger's Container Use does. Rejected (D-124) because:
 
 - it gives up each tool's native editing: the vendor's own read, edit and shell tools are replaced by generic calls
@@ -935,7 +935,7 @@ Dagger's Container Use does. Rejected (D-124) because:
 - every byte the repo's code prints (test output, build logs, files an earlier session planted) goes straight into
   the context of the agent that holds the owner's credentials. Today only a marked result crosses.
 
-It would not help goal 1 either: the host agent keeps its host tools unless it is confined (section 12).
+It would not help goal 1 either: the lead agent keeps its host tools unless it is confined (section 12).
 
 ### 10.2 No push by emu
 
@@ -950,7 +950,7 @@ Deferred as a decision task (#274), with the review's objections.
 
 ### 10.4 No task UI, scheduler or orchestration
 
-No task UI, no scheduler beyond `emu schedule`, no orchestration across tasks: the host tool's own subagent machinery
+No task UI, no scheduler beyond `emu schedule`, no orchestration across tasks: the lead agent's own subagent machinery
 does that.
 
 ## 11. Owner decisions, 2026-12-02
@@ -979,7 +979,7 @@ does that.
 - #281: the pre-check answers per path and lists the repo's `accept_risky_paths`; it is a static helper emu mounts
   read-only at session start.
 - #261: confinement is required (section 12.4, D-147). The control surface is a process outside the sandbox behind one
-  allowed Unix socket, with a thin MCP front the host tool starts (section 12.2, D-146).
+  allowed Unix socket, with a thin MCP front the lead's tool starts (section 12.2, D-146).
 
 ### 11.3 Still open
 
@@ -1116,8 +1116,8 @@ under `sandbox-exec`.
 
 ### 12.2 The control surface's shape
 
-Recommendation: **a process outside the host tool's sandbox, behind one Unix socket the sandbox allows, with a thin
-MCP front the host tool starts.** The front only forwards; every check runs in the outside process.
+Recommendation: **a process outside the lead agent's sandbox, behind one Unix socket the sandbox allows, with a thin
+MCP front the lead's tool starts.** The front only forwards; every check runs in the outside process.
 
 Reasons:
 
@@ -1176,14 +1176,14 @@ Recommendation of the spike: **required** for the epic's later tasks, in this se
 - #268 builds the socket shape of section 12.2.
 - #269's lock-down profile starts each supported tool under srt with a profile like those in
   `spike/261-confinement/`.
-- `emu host check` reports a host tool that is not running confined.
+- `emu host check` reports a lead agent's tool that is not running confined.
 - The documents keep saying that goal 1 is not met wherever the tool runs without the profile.
 
 Reasons:
 
-- Without confinement, every gate in this document can be walked around by an injected host agent with a shell
+- Without confinement, every gate in this document can be walked around by an injected lead agent with a shell
   (section 1.2).
-- The epic itself raises the chance of injection: the host agent now reads session-written text (results, questions,
+- The epic itself raises the chance of injection: the lead agent now reads session-written text (results, questions,
   handoff notes) as part of its job.
 - The spike shows confinement is reachable today for all three tools on this Mac without changing the owner's tool
   configurations.
@@ -1199,7 +1199,7 @@ The trade-off:
   maintenance as the tools change.
 
 Making it optional hardening would leave goal 1 unmet in the documented setup. Only emu's own confirmation (section
-5.6) would stand between an injected host agent and the host tree, and only for work that goes through `emu land`;
+5.6) would stand between an injected lead agent and the host tree, and only for work that goes through `emu land`;
 the agent could still run `git merge` itself. The socket shape of section 12.2 fits that case too, so #268 does not
 depend on the decision.
 
@@ -1359,7 +1359,7 @@ Each deferred issue states what un-defers it:
 - #276, dependency setup shared read-only: when per-task cold caches or missing dependencies under `--net llm` are
   measured as the cost that matters, and the trust question is settled.
 - #277, reconciling a task branch with new host commits in a session: when parallel tasks conflict often enough, or the
-  first time a host agent under the lock-down profile meets a landing conflict. `emu task conflicts` (#42, D-193)
+  first time a lead agent under the lock-down profile meets a landing conflict. `emu task conflicts` (#42, D-193)
   reports such conflicts before landing, and is where how often they happen shows.
 - #278, several attempts of one task: when single attempts fail often on a class of task and the machine has the
   capacity.
@@ -1381,7 +1381,7 @@ Each deferred issue states what un-defers it:
 | #269 lock-down profile | 6.2 |
 | #270 `emu land` | 5.6, 9.1, 9.2, 9.5, 9.6 |
 | #271 `send` | 4.4, 5.4 |
-| #272 host-agent guide and threat model | 1.2, 2, 3, 6 |
+| #272 lead-agent guide and threat model | 1.2, 2, 3, 6 |
 | #273 end-to-end live check | 1.1, 5 |
 | #281 import pre-check | 8, 9.5 |
 | #282 tool and model from an owner list | 3 (R3), 5.1 |

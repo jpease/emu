@@ -1,5 +1,5 @@
 // Package task is `emu task start`, `ls`, `status`, `result`, `send`, `cancel` and `forget` (docs/design/host-tasks.md sections 4.4,
-// 4.7, 5.1 to 5.5): a task session started for a host agent that returns at once, runs on without its caller, and imports
+// 4.7, 5.1 to 5.5): a task session started for a lead agent that returns at once, runs on without its caller, and imports
 // itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap (D-127), opens the task's
 // workspace (workspace.OpenTask) and leaves the rest to a runner: emu itself, started detached as emu watch is
 // (sys.Detached), holding the slot it was handed until it exits. On a full cap, start --wait records the task queued
@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -67,6 +68,9 @@ type Host struct {
 	Handoff  func(t workspace.Task) ([]byte, error)
 	// Backend is what emu task forget removes the workspaces of the tasks of the repo at root with (#98).
 	Backend func(root repo.Path) workspace.TaskBackend
+	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
+	// public tracker the task's network profile and policy do not allow.
+	CheckIssues func(p *policy.Policy, root string, issues []int) error
 }
 
 // StdHost is this process's host.
@@ -97,12 +101,16 @@ func StdHost(c *config.Config) (Host, error) {
 		Drafts:   func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
 		Handoff:  func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
 		Backend:  func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
+		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
+			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
+		},
 	}, nil
 }
 
 // StartOptions is a parsed emu task start: the task's name, the host repo, the base branch (nil: the branch HEAD is
 // on), the prompt, optionally a tool and a model, which must be on the repo's task_tools (D-154), and whether a full
-// machine cap queues the start (Wait, D-192). It has no other field, so nothing else can be asked for.
+// machine cap queues the start (Wait, D-192), and optionally numbers of the policy's issues_repo issues its sessions
+// stage as $EMU_CONTEXT/issue-N.md (D-522). It has no other field, so nothing else can be asked for.
 type StartOptions struct {
 	Name    repo.TaskName
 	RepoArg string
@@ -110,6 +118,7 @@ type StartOptions struct {
 	Prompt  string
 	Tool    tool.Tool         // "": the repo's policy tool
 	Model   string            // "": the tool's default model
+	Issues  []int             // issues_repo issue numbers every session of the task stages; at most ghctx.MaxTaskIssues, each once
 	Wait    bool              // a full machine cap queues the task instead of refusing the start
 	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
 }
@@ -154,7 +163,12 @@ func Start(h Host, o StartOptions) error {
 		h.reportExisting(t)
 		return nil
 	}
-	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	if len(o.Issues) > 0 {
+		if t, err = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Issues = slices.Clone(o.Issues) }); err != nil {
+			return err
+		}
+	}
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
 	return h.launch(t, r.here, r.root, o, slot, full)
 }
 
@@ -224,7 +238,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 		if full != nil {
 			s.State, s.Detail = workspace.TaskQueued, queuedDetail(full.Limit)
 		}
-		cur.Status, moved = s, true
+		cur.Status, cur.Issues, moved = s, slices.Clone(o.Issues), true
 	})
 	if err != nil {
 		return err
@@ -234,7 +248,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 		return nil
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s: its last start's session never started; starting it again under its name\n", t.Name)
-	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo)
+	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
 	return h.launch(t, r.here, r.root, o, slot, full)
 }
 
@@ -280,9 +294,17 @@ func (h Host) refuseQuarantinedHere(r located) error {
 // checkStart refuses what start must not begin: options the policy for the work tree the start ran in cannot give
 // (the same table as the task's repo, Policy.TaskRepo) and a prompt the scan flags. It returns the task's run options.
 func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) {
-	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.Model)
+	if err := ghctx.CheckTaskIssues(o.Issues); err != nil {
+		return nil, err
+	}
+	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.Model, o.Issues)
 	if err != nil {
 		return nil, err
+	}
+	if len(o.Issues) > 0 {
+		if err := h.CheckIssues(r.policy, r.here.String(), o.Issues); err != nil {
+			return nil, err
+		}
 	}
 	return opts, h.scanPrompt(o.Prompt)
 }
@@ -688,9 +710,9 @@ func Runner(h Host, o RunnerOptions) error {
 // task's work either.
 func (h Host) sessionOptions(ctx context.Context, p *policy.Policy, root repo.Path, t workspace.Task, o RunnerOptions) (*driver.RunOptions, error) {
 	if o.Resume {
-		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt)
+		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt, t.Issues)
 	}
-	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model)
+	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model, t.Issues)
 	if err != nil {
 		return nil, err
 	}

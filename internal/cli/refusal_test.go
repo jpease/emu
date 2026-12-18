@@ -191,7 +191,7 @@ func isOverrideTry(try string) bool {
 }
 
 // The three security gates refuse naming the command that shows what is being refused, never their override: a
-// host agent reads these lines next to text the session wrote, and must not be handed the way past the gate.
+// lead agent reads these lines next to text the session wrote, and must not be handed the way past the gate.
 func TestSecurityRefusalsNameTheReviewCommand(t *testing.T) {
 	none, err := policy.ParsePolicy("policy.toml", "")
 	if err != nil {

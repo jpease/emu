@@ -167,7 +167,7 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 	c := doctorCheck{Route: doctorTasks, Name: "task start", Required: true}
 	listed, hasList := effectiveOf(t.policy.TaskSettings(t.root), "task_tools")
 	const probe = "emu doctor --task"
-	_, err := emu.TaskOptions(t.policy, t.root, probe, "", "")
+	_, err := emu.TaskOptions(t.policy, t.root, probe, "", "", nil)
 	if err == nil {
 		e, _ := effectiveOf(t.settings, "tool")
 		c.Detail = fmt.Sprintf("runs %s (%s) on its default model; ", e.Value, e.Source)
@@ -179,7 +179,7 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 		return c
 	}
 	for _, name := range t.policy.TaskToolNames(t.root) {
-		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tool.Tool(name), ""); perr == nil {
+		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tool.Tool(name), "", nil); perr == nil {
 			c.Detail = sys.RefusalOf(err.Error()).What + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
 			return c
 		}

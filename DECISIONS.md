@@ -41,10 +41,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
@@ -4013,7 +4013,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:**
   - A task's agent runs commands and edits without asking, inside the session.
   - A repo whose policy sets `allow_public_tracker` still gets no staged tracker text from a task, since a task stages
-    none.
+    none. **Superseded in part (D-522):** a task stages the issues its start names.
   - This key replaces D-137's "never `--yolo`".
 - **Rejected:**
   - A caller flag: rule R3 says the caller narrows and only the owner widens.
@@ -8496,3 +8496,83 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   and the exit status is the tool's); keeping the console after the session (it holds guest text and its size is
   bounded by D-382 for the session's life only); asking the guest over ssh at the end (a guest that was OOM-killed may
   not answer, and the console needs no cooperation).
+
+### A task's start names issues of the repo's tracker, and each session stages them as untrusted input (D-139 amended) {#D-522}
+
+- **Decision (owner, choice B of three offered):** `emu task start --issue N` (repeatable) and the control surface's
+  `task_start` argument `issues` (numbers separated by commas or spaces, as a string) name issues of the repo's policy
+  `issues_repo`. Every session of the task stages them as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, as
+  `emu run --issue N` does, with the same untrusted-input header and markers. The host agent never handles the text.
+  - Only issue numbers: no `--pr`, no `--issues` list, no repo argument. The tracker is always the policy's
+    `issues_repo`; none set refuses the start with the `try:` line `emu run --issue` gives, naming the policy key.
+    At most 20 numbers (`ghctx.MaxTaskIssues`), each once, each a positive integer.
+  - The public-tracker rule of D-100 (`checkTracker`) is reused and not changed. On `--net llm` (the `task_net`
+    default) nothing is checked; on dev a public tracker, or one whose visibility `gh` cannot state, is refused
+    unless the repo's policy sets `allow_public_tracker`. A task has no terminal, so it is always `unattended`.
+  - The task's record keeps the numbers (`issues`), never the text. A session reads them from the record: the first
+    session, a queued one that starts when a slot frees, and the resumed session of every `task send`, which has a
+    fresh `$EMU_CONTEXT`. The runner's command line carries none, so a start's argument cannot reach it another way.
+  - The control surface's `call task_start` line, the task's `start` line and `emu log` show `--issue N` for each
+    number and never the text. The tool description says the staged files are untrusted data.
+- **Reason:** a host agent with no shell and no `gh` could brief a worker only from issue titles; the text is what
+  the work is about. Staging it through emu keeps the host agent out of the tracker text and keeps the
+  gate where an unattended run already has one. The caller names numbers and cannot name a place or a wider read.
+  - **Fetch timing:** the text is fetched when each session starts (`runSession`, as for `emu run`), not at
+    `task start`. A queued or resumed session then reads the issue as it is then, which a copy taken at the start
+    would not, and nothing session-bound is stored. What is decided without the text is decided early: `task start`
+    and `task send` call `CheckTaskIssues` (count, duplicates, `issues_repo`, the tracker rule with one visibility
+    lookup of the host's `gh`) before a task or a runner exists, so `task_start` itself returns the refusal, not a
+    task that later reads `ended`. The session applies the same rule again when it starts, since the policy or the
+    tracker's visibility can change in between.
+- **Consequence:**
+  - An issue `gh` cannot fetch (a wrong number, no network, a changed `issues_repo`) is seen when the session
+    starts: the task ends as one whose session did not start (`StartFailed`), with the `gh` error in its detail, and
+    `emu task start NAME` again starts it, with that start's issues replacing the record's.
+  - A `task send` to a task with issues re-checks the tracker rule before it resumes, so a repo that has since set
+    `task_net = "dev"` against a public tracker, or dropped `issues_repo`, refuses the send with nothing started.
+  - Text in `$EMU_CONTEXT` is session-visible untrusted input in a session that may have the dev network: the
+    owner's `task_net` and `allow_public_tracker` stay the only widening, as before.
+  - A task whose HOME an earlier session left tainted gets the warning of `noteHomeUse`, as a run with `--issue`.
+- **Rejected:**
+  - Fetching at `task start` and storing the text in the record or a state directory: stale for a queued or resumed
+    session, and holds tracker text beside the record.
+  - A caller-chosen repo, `--pr` or `--issues`: a wider read, and a repo argument would let the caller pick a tracker.
+  - Checking nothing early: the refusal would show only as an `ended` task.
+
+### The agent that delegates is started with `emu lead`, replacing `emu host run`; it is the lead agent and its sessions are workers (D-147 amended) {#D-523}
+
+- **Decision (owner):** `emu lead claude|codex|omp [repo] [-- ARG ...]` starts the agent that plans work and hands it to
+  sandboxed sessions through the task control surface. It replaces `emu host run`, which is removed with no alias.
+  - It first reads the checks of `emu doctor --task`. A repo whose tasks cannot start is refused with the policy line
+    that fixes it; a missing advisory check (no `verify`, no registry for a language the repo uses, a stale proxy) is
+    printed as a note and the tool starts.
+  - With no profile it writes the default one (no `--web`, no `--domain`, no MCP servers but emu's) and says so,
+    printing the profile's notes (a codex or omp login). `emu host setup` remains only to set options, which a launch
+    keeps. `emu host serve` and `emu host check` are unchanged.
+  - Vocabulary: **lead agent** (formerly "host agent") for the agent `emu lead` starts, **worker** for a task's sandboxed
+    session, "orchestration" as the category word in prose. `host` keeps meaning the owner's machine (`emu host ...`,
+    "the host's gh").
+  - A session's `emu-guide.md` says the `task_*` tools belong to a lead agent started with `emu lead`, and tells a
+    session asked to use them to say so and stop, not to stand in for them with its own subagents, worktrees or branches.
+- **Reason:** an owner pasted a lead's prompt into an `emu run` session (no task tools, a shell), and the agent
+  improvised per-issue branches that skipped the caps, the import checks and the landing step. The two modes give the
+  agent opposite powers, so the verb should name the role, and a person should reach the right one in one command.
+  - The names follow products that already teach the words: Claude Code's agent teams call the coordinating session the
+    *lead*, and its delegated agents *subagents* or *teammates*. emu does not use those two: a subagent shares its
+    parent's session and a teammate messages its peers, while a worker here is a separate sandbox with its own caps.
+  - A verb for the delegating role, not for the placement, because the safe default (`emu run`, the sandbox) must stay
+    the short one and the weaker boundary (the lead runs on the host under srt) must be a deliberate choice.
+- **Consequence:** this is **Breaking** (`CHANGELOG.md`, `docs/reference/upgrading.md`): scripts and notes that run
+  `emu host run` change to `emu lead`. Profiles already written stay valid. File names that carry the old term
+  (`internal/hostprofile/host-agent-guide.md`, `docs/reference/host-agents.md`) keep them so links and the
+  `emu host check` comparison do not move; their text says lead agent.
+- **Rejected:**
+  - Swapping `emu run` to the lead and moving the sandbox to a new verb: it points every new user at the weaker
+    boundary, needs `srt`, a profile and a login first, breaks stored schedules (they store `emu run` arguments), and
+    `emu vm` already names a route.
+  - `delegate` or `dispatch`: they read as handing work to the named tool, the reverse of what the tool does.
+  - A stub `emu-tasks` server in every `emu run` session that answers `task_*` with the fix: it helps only an agent that
+    calls the tools, which the failure did not, and needs a new always-on injection path across both drivers and four
+    tools (the MCP gateway wires only policy-enabled remote servers).
+  - A control surface inside sessions that spawns narrower tasks: session text would write child prompts, undoing
+    the untrusted-reader split of D-146 and D-147.

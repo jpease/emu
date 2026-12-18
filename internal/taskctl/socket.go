@@ -17,7 +17,7 @@ import (
 // maxSocketPath is the longest Unix socket path macOS takes: sun_path holds 104 bytes with the terminating NUL.
 const maxSocketPath = 103
 
-// socketDir is where the control sockets live: $EMU_STATE/host, owner-only. emu writes there and the host tool's
+// socketDir is where the control sockets live: $EMU_STATE/host, owner-only. emu writes there and the lead tool's
 // sandbox profile allows only connecting to one socket in it, never writing, so a confined agent cannot replace it.
 func socketDir(c *config.Config) string { return filepath.Join(c.StateDir, "host") }
 

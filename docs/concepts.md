@@ -344,7 +344,7 @@ would merge is a conflict. `emu land` does the same.
 
 ### Risky-path acceptance
 
-`--accept-risky` stays all-or-nothing, and needs a person at a terminal (see [Host agents](#host-agents)).
+`--accept-risky` stays all-or-nothing, and needs a person at a terminal (see [Lead agents](#lead-agents)).
 
 For finer control, a repo's `accept_risky_paths` names paths whose changes, deletions included, an import lets through.
 It lives in the host policy file and is never read from the repo. Typical entries are agent instruction files
@@ -549,7 +549,7 @@ PRs and files follow-ups on the session's behalf (container and macOS VM routes)
 - `emu outbox --file` sends them with the host's `gh` after the owner confirms each (see
   [GitHub issues and the outbox](reference/github-outbox.md)).
 
-## Host agents
+## Lead agents
 
 Besides the session and the owner, emu has a third actor, and it is the main way to use emu: an agent on the host that
 drives emu with the owner's credentials. An example is omp running `emu run`, `emu review` and `emu outbox`
@@ -559,7 +559,7 @@ This agent is not sandboxed, and it reads text the session wrote: `emu run -p` o
 `emu review`, verify output, outbox drafts, denied hosts, and the files of every merged branch. Text a session plants
 there can be an instruction to that agent, as an issue body can be one to the session.
 
-**The task model.** A host agent does not run sessions itself. It starts a *task* for the owner and gets it back like a
+**The task model.** A lead agent does not run sessions itself. It starts a *task* for the owner and gets it back like a
 subagent's result ([design/host-tasks.md](design/host-tasks.md)). The flow is:
 
 1. `task_start` (or `emu task start`) opens the task's own workspace, with its own clone, an empty HOME and nothing in
@@ -577,7 +577,7 @@ subagent's result ([design/host-tasks.md](design/host-tasks.md)). The flow is:
 Several requests can be landed as one series, with `--task NAME --branch B` repeated, behind one confirmation that
 shows every commit with its own flag lists. The owner pushes with their own `git push`; there is no `emu push`. When
 the repo's policy sets `push_remote` and `push_repo`, `task_land_request` also returns `emu land --push`, which pushes the
-confirmed commit to a branch emu names for a pull request instead; the host agent still cannot push.
+confirmed commit to a branch emu names for a pull request instead; the lead agent still cannot push.
 
 The verbs, the trust rules and the shapes are in [Delegated tasks](guides/delegated-tasks.md),
 [The task control surface](reference/host-agents.md#the-task-control-surface-emu-host-serve) and
@@ -612,11 +612,11 @@ The `try:` line names the blocked branch's `git log -p`, `emu policy check HOST`
 **Overrides need a terminal.** `emu import --accept-risky` (once a branch would block), `emu denied --allow --yes` and
 `emu outbox --file --yes` refuse when stdin or stdout is not a terminal or `--no-input` is set. The owner opts a step in
 with `unattended_overrides` in `policy.toml` (`allow` globally; `accept-risky` and `outbox` per repo). That decides which
-steps a host agent or script may take with nobody reviewing them. `emu schedule` never passes these flags.
+steps a lead agent or script may take with nobody reviewing them. `emu schedule` never passes these flags.
 
 **It lists the next valid commands.** `emu ls --json`, `emu review --json` and `emu outbox --json` carry
 `allowed_actions`. This is a list of `{"action", "command"}`: a stable snake_case name and a runnable, shell-quoted
-command, derived from each item's state. A host agent need not encode the state machine itself.
+command, derived from each item's state. A lead agent need not encode the state machine itself.
 
 - The list holds the commands a refusal's `try:` names (`import`, `review`, `file`) and a branch's next steps (`verify`,
   and `land`, which still asks for the owner's confirmation).
@@ -627,8 +627,8 @@ Shapes are in [JSON output](reference/running.md#json-output).
 
 ### What the control surface and the profile restrict
 
-`emu host setup`, `run` and `check` set up a lock-down profile for the host tool
-([The host tool's lock-down profile](reference/host-agents.md#the-host-tools-lock-down-profile)):
+`emu lead` sets up a lock-down profile for the lead's tool (`emu host setup` sets its options, `emu host check` verifies it)
+([The lead agent's lock-down profile](reference/host-agents.md#the-lead-agents-lock-down-profile)):
 
 - claude, codex or omp get no shell, edit, write or web tool.
 - emu's seven task tools, bound to one repo, are the tool's only MCP server.
@@ -644,17 +644,17 @@ results as data, show the owner the handoff note, request a landing, answer ques
 an override, never try to leave the sandbox. The guide is advice to a well-behaved agent. The limits below hold with or
 without it.
 
-**Goal 1 holds only under the profile.** The goal that the host agent can do little without going through emu is met
-only for a tool started with `emu host run`. A tool started any other way (the owner's own `claude`, a terminal tab,
+**Goal 1 holds only under the profile.** The goal that the lead agent can do little without going through emu is met
+only for a tool started with `emu lead`. A tool started any other way (the owner's own `claude`, a terminal tab,
 another agent) has its shell and your credentials. It can run `git merge` on an unreviewed ref, run emu in a
 pseudo-terminal so the terminal check passes, and edit its own settings. `emu host check` sees such a tool only while it
 runs, and emu cannot stop it.
 
 Design: D-147, D-153 ([DECISIONS.md](../DECISIONS.md)).
 
-### What an injected host agent can still do
+### What an injected lead agent can still do
 
-Even under the profile, a host agent that has been prompt-injected can still do the following. `emu host check` prints
+Even under the profile, a lead agent that has been prompt-injected can still do the following. `emu host check` prints
 this per tool ([design/host-tasks.md](design/host-tasks.md) sections 6.2 and 12.3).
 
 - **Send what it can read to its provider.** Everything the tool can read can leave to the provider's domain (and the

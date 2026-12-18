@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -452,6 +454,41 @@ func TestTaskRecordKeepsItsConversation(t *testing.T) {
 	}
 	if _, err := UpdateTask(c, Task{Name: tk.Name, Parent: parent}, func(*Task) {}); err == nil {
 		t.Error("updated a task under a slug the record does not hold")
+	}
+}
+
+// The issue numbers a task names survive its record, for every later session to stage; a record with a number that is
+// not positive, a duplicate, or more than the cap reads as no task.
+func TestTaskRecordKeepsItsIssueNumbers(t *testing.T) {
+	c := taskConfig(t)
+	root := initRepo(t, t.TempDir()+"/app", "init")
+	parent, _ := repo.SlugOf(root)
+	tk, _ := mustOpen(t, c, root, "fix")
+	if tk.Issues != nil {
+		t.Errorf("a new task names issues %v", tk.Issues)
+	}
+	if _, err := UpdateTask(c, tk, func(cur *Task) { cur.Issues = []int{187, 197} }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateTaskStatus(c, tk, func(s *TaskStatus) { *s = TaskStatus{State: TaskWaiting} }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := FindTask(c, parent, tk.Name)
+	if !slices.Equal(got.Issues, []int{187, 197}) || got.Status.State != TaskWaiting {
+		t.Errorf("record %+v; want the issue numbers kept beside the status", got)
+	}
+	var many []string
+	for i := 1; i <= 21; i++ {
+		many = append(many, strconv.Itoa(i))
+	}
+	for _, issues := range []string{"[0]", "[-2]", "[4,4]", "[" + strings.Join(many, ",") + "]", `["x"]`} {
+		rec := `{"name":"fix","repo":"` + root.String() + `","parent":"` + parent.String() + `","slug":"` + got.Slug.String() + `","base":"main","issues":` + issues + `}`
+		if err := os.WriteFile(taskPath(c, parent, tk.Name), []byte(rec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := FindTask(c, parent, tk.Name); ok {
+			t.Errorf("a record with issues %s was read as a task", issues)
+		}
 	}
 }
 

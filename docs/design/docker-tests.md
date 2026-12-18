@@ -85,7 +85,7 @@ chosen option the three conditions of goal 1 to 3 are shown by an integration te
 - **Publishing images.** Nothing pushes an image anywhere. A session's images die with it (section 6).
 - **The owner's own engine.** No session, task or verify run uses the host engine's image store, contexts,
   credentials or networks.
-- **Docker for the host agent.** The host agent is confined (D-147) and starts tasks only; it gains nothing here.
+- **Docker for the lead agent.** The lead agent is confined (D-147) and starts tasks only; it gains nothing here.
 
 ## 2. Current behavior, with evidence
 
@@ -237,10 +237,10 @@ What a repo's Docker-backed tests need from whatever serves them, with what the 
   the branch can change those scripts. Under option 2 it drives the verify daemon as fully as the agent drives one
   under option 1. It cannot iterate: it gets one run per import, with no web proxy, and its output reaches only the
   last 8 KiB of the verify report. Imports also run unattended, after every clean schedule run.
-- **Session text.** Text the session writes and the host agent or the owner reads (D-123: review output, verify
+- **Session text.** Text the session writes and the lead agent or the owner reads (D-123: review output, verify
   output, the handoff note). No option adds a new field the host reads; daemon output reaches the host only inside
   the verify output tail, which is already marked untrusted.
-- **The host agent.** It starts tasks with a name, base and prompt only (D-137). It must not be able to turn Docker
+- **The lead agent.** It starts tasks with a name, base and prompt only (D-137). It must not be able to turn Docker
   on: the switch is host policy (section 7.1).
 
 ### 4.2 Assets
@@ -347,7 +347,7 @@ denial of the session's own import, not a crossing; the agent can already make i
 compose file or Dockerfile on the host, with the host's engine and credentials. Those files are not on the review
 list today (section 2.7). Adding them is independent of the option chosen (section 8, decision 9).
 
-**T11: turn Docker on from inside.** A repo file, a session or the host agent must not enable the feature: the switch
+**T11: turn Docker on from inside.** A repo file, a session or the lead agent must not enable the feature: the switch
 is a repo-only key of the host policy, which emu never reads from the repo (D-053's rule), and a task inherits it
 without a caller option (D-137).
 

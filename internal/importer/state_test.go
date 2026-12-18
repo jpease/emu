@@ -212,7 +212,7 @@ func TestBranchStatesOfTaskAddressTheTask(t *testing.T) {
 	if err != nil || s.State != StateUnimported || actionNames(s) != "import" || !strings.Contains(s.AllowedActions[0].Command, "--task fix-login") {
 		t.Errorf("unimported task branch = %+v, %v", s, err)
 	}
-	// The owner's step is every action no tool of the host agent runs: import, verify and land, never review.
+	// The owner's step is every action no tool of the lead agent runs: import, verify and land, never review.
 	for _, a := range append(append([]sys.Action{}, all[0].AllowedActions...), s.AllowedActions...) {
 		if want := a.Action != "review"; a.OwnerStep != want {
 			t.Errorf("%s: owner_step = %v, want %v", a.Action, a.OwnerStep, want)

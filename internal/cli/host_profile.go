@@ -30,12 +30,12 @@ const (
 	hostSetupUsage = `usage: emu host setup claude|codex|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [repo]
        emu host setup claude|codex|omp --refresh [repo]
 
-Write the lock-down profile of a host agent's tool for the repo (docs/design/host-tasks.md section 6.2): the tool's own
+Write the lock-down profile of a lead agent's tool for the repo (docs/design/host-tasks.md section 6.2): the tool's own
 configuration with no shell, edit or write tool, no web tool and emu's task control surface (emu-taskctl, bound to the
 repo's socket) as its only MCP server; and the srt settings (Anthropic's sandbox-runtime) that confine the tool
 itself: the repo's tracked files readable and nothing else under the home directory, writes only to the tool's own
 state and never under $EMU_STATE, the tool's provider as the only network host and the control socket as the only
-socket. Confinement is required: the profile is meant to be launched with 'emu host run', which starts the tool under
+socket. Confinement is required: the profile is meant to be launched with 'emu lead', which starts the tool under
 srt, and 'emu host check' fails on a tool that runs outside it. srt 0.0.79 or newer is a requirement: npm
 install -g @anthropic-ai/sandbox-runtime.
 
@@ -54,7 +54,7 @@ output says how to make.
                    [...], "env": {...}}}}); they run inside the sandbox with the tool. Without it the tool has no MCP
                    server but emu's
   --refresh        write the profile again from the options saved by the last setup, with the repo's current
-                   untracked files denied by name; 'emu host run' does this at each launch
+                   untracked files denied by name; 'emu lead' does this at each launch
 
 The options are saved with the profile, so a launch regenerates the same files; a setup without options resets them.
 
@@ -67,7 +67,7 @@ Check each tool's profile for the repo (claude, codex, omp) and exit non-zero on
     a file-writing or web tool, another MCP server, hooks, a wider srt allowance (a sandbox that can write under
     $EMU_STATE, a host it can reach, a path it can read);
   - a tool running in the repo that was not started under srt, or under srt with other settings than the profile's
-    (confinement is required: start it with 'emu host run');
+    (confinement is required: start it with 'emu lead');
   - srt or the tool missing;
   - a codex configuration (the user's, the repo's) whose MCP servers or hooks run outside codex's own sandbox while
     sandbox_workspace_write.network_access is on (a warning: the profile does not load it, a codex run directly does);
@@ -81,12 +81,17 @@ codex's weaker network isolation, the repo's own omp settings, and a tool starte
 
   repo   the git repository (default: the one containing the current directory)
 `
-	hostRunUsage = `usage: emu host run claude|codex|omp [repo] [-- TOOL-ARGUMENT ...]
+	leadUsage = `usage: emu lead claude|codex|omp [repo] [-- TOOL-ARGUMENT ...]
 
-Start the tool under srt with the repo's profile (emu host setup first): write the profile again with the repo's
-current untracked files, start the control surface of 'emu host serve' in this process, outside the sandbox (unless
-one already serves the repo), run the tool under srt in the repo with the profile's own environment (the parent's
-variables are not passed on, except the few the tool needs for its login), and stop the surface when the tool ends.
+Start a lead agent: the tool under srt with the repo's lock-down profile, which plans the work and hands it to
+sandboxed workers (emu's tasks) through the control surface and can run, edit or fetch nothing itself. First it reads
+the checks of 'emu doctor --task': a repo whose tasks cannot start is refused with the policy line that fixes it, and
+advice (no verify command, no registry for a language, a stale proxy) is printed as notes. Then it writes the profile
+again with the repo's current untracked files (the default options on first use; 'emu host setup' sets --web, --domain
+or --mcp-config, and they are kept), starts the control surface of 'emu host serve' in this process, outside the
+sandbox (unless one already serves the repo), runs the tool under srt in the repo with the profile's own environment
+(the parent's variables are not passed on, except the few the tool needs for its login), and stops the surface when
+the tool ends.
 Arguments after -- go to the tool (for example -p "prompt" to claude). The surface's log is
 $EMU_STATE/host/<repo slug>.log.
 
@@ -104,7 +109,7 @@ type hostSetupCommand struct {
 
 type hostCheckCommand struct{ RepoArg string }
 
-type hostRunCommand struct {
+type leadCommand struct {
 	Tool     hostprofile.Tool
 	RepoArg  string
 	ToolArgs []string
@@ -222,7 +227,7 @@ func parseHostCheck(args []string) (Command, error) {
 	return o, nil
 }
 
-func parseHostRun(args []string) (Command, error) {
+func parseLead(args []string) (Command, error) {
 	before, after := args, []string(nil)
 	for i, a := range args {
 		if a == "--" {
@@ -241,7 +246,7 @@ func parseHostRun(args []string) (Command, error) {
 	if err != nil {
 		return nil, sys.UsageError{Msg: err.Error()}
 	}
-	o := hostRunCommand{Tool: t, RepoArg: ".", ToolArgs: after}
+	o := leadCommand{Tool: t, RepoArg: ".", ToolArgs: after}
 	if len(pos) == 2 {
 		o.RepoArg = pos[1]
 	}
@@ -320,7 +325,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 	if strict {
 		switch {
 		case e.SRT == "":
-			return e, root, sys.RefuseNoTry("srt (Anthropic's sandbox-runtime) is not on PATH, and confinement of the host tool is required; install it with: npm install -g @anthropic-ai/sandbox-runtime")
+			return e, root, sys.RefuseNoTry("srt (Anthropic's sandbox-runtime) is not on PATH, and confinement of the lead tool is required; install it with: npm install -g @anthropic-ai/sandbox-runtime")
 		case e.SRTProblem != "":
 			return e, root, sys.RefuseNoTry(e.SRTProblem)
 		case e.ToolBin == "":
@@ -432,7 +437,7 @@ func (o hostSetupCommand) Exec(c *config.Config) error {
 		_, _ = fmt.Fprintf(w, "  %-9s %s\n", state, f.Path)
 	}
 	_, _ = fmt.Fprintf(w, "\nemu changed no configuration of %s outside its own directories (~/.claude, ~/.codex, ~/.omp and the repo are as they were).\n", o.Tool)
-	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n    emu host run %s %s\n", o.Tool, sys.ShellQuote(e.Repo))
+	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n    emu lead %s %s\n", o.Tool, sys.ShellQuote(e.Repo))
 	for _, n := range p.Notes {
 		_, _ = fmt.Fprintf(w, "\n  %s\n", n)
 	}
@@ -493,12 +498,12 @@ func (o hostCheckCommand) Exec(c *config.Config) error {
 	rep := hostprofile.Check(in)
 	rep.Write(os.Stdout)
 	if n := rep.Fails(); n > 0 {
-		return sys.Errorf("emu host check: %d problem(s) with the host tools' profiles for %s", n, root)
+		return sys.Errorf("emu host check: %d problem(s) with the lead tools' profiles for %s", n, root)
 	}
 	return nil
 }
 
-// listProcs lists the user's processes with the working directory of the host tools among them.
+// listProcs lists the user's processes with the working directory of the lead tools among them.
 func listProcs() ([]hostprofile.Proc, error) {
 	out, err := exec.Command("/bin/ps", "-axo", "pid=,ppid=,command=").Output()
 	if err != nil {
@@ -573,16 +578,24 @@ func serveInBackground(c *config.Config, repoArg string, logPath string) (*surfa
 	return &surface{ln: ln, log: logf}, sock, nil
 }
 
-func (o hostRunCommand) Exec(c *config.Config) error {
-	e, root, err := hostEnv(c, o.Tool, o.RepoArg, true)
+func (o leadCommand) Exec(c *config.Config) error {
+	e, _, err := hostEnv(c, o.Tool, o.RepoArg, true)
 	if err != nil {
 		return err
 	}
+	first := false
 	opts, err := hostprofile.LoadOptions(e.Dir(o.Tool))
 	if err != nil {
-		if hostprofile.IsNotSetUp(err) {
-			return sys.Refuse("no profile for "+o.Tool.String()+" in this repo, and the tool is only started under one", "emu host setup "+o.Tool.String()+" "+sys.ShellQuote(root.String()))
+		if !hostprofile.IsNotSetUp(err) {
+			return err
 		}
+		opts, first = hostprofile.Options{}, true
+	}
+	td, err := hostTaskDoctor(context.Background(), c, o.RepoArg)
+	if err != nil {
+		return err
+	}
+	if err := leadPreflight(os.Stderr, taskChecks(td)); err != nil {
 		return err
 	}
 	p, err := hostprofile.Generate(o.Tool, e, opts)
@@ -592,6 +605,12 @@ func (o hostRunCommand) Exec(c *config.Config) error {
 	if _, err := hostprofile.Write(p); err != nil {
 		return err
 	}
+	if first {
+		_, _ = fmt.Fprintf(os.Stderr, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", o.Tool, e.Repo, o.Tool)
+		for _, n := range p.Notes {
+			_, _ = fmt.Fprintf(os.Stderr, "  %s\n", n)
+		}
+	}
 	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
 	s, sock, err := serveInBackground(c, o.RepoArg, logPath)
 	if err != nil {
@@ -599,11 +618,29 @@ func (o hostRunCommand) Exec(c *config.Config) error {
 	}
 	defer s.stop()
 	if s.ln == nil {
-		_, _ = fmt.Fprintf(os.Stderr, "emu host run: the control surface already serves this repo on %s; using it\n", sock)
+		_, _ = fmt.Fprintf(os.Stderr, "emu lead: the control surface already serves this repo on %s; using it\n", sock)
 	} else {
-		_, _ = fmt.Fprintf(os.Stderr, "emu host run: serving the control surface on %s (log %s)\n", sock, logPath)
+		_, _ = fmt.Fprintf(os.Stderr, "emu lead: serving the control surface on %s (log %s)\n", sock, logPath)
 	}
 	return runUnderSRT(p, e.Repo, o.ToolArgs)
+}
+
+// leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
+// is refused here, with the policy line that fixes it, and not by the agent's first task_start. A missing required
+// check refuses the launch; a missing advisory one (no verify command, no registry for a language the repo uses, a
+// stale proxy) is printed as a note and the tool starts.
+func leadPreflight(w io.Writer, checks []doctorCheck) error {
+	for _, c := range checks {
+		if c.State == checkMissing && c.Required {
+			return sys.Refuse("tasks cannot start in this repo: "+c.Detail, c.Fix)
+		}
+	}
+	for _, c := range checks {
+		if c.State == checkMissing {
+			_, _ = fmt.Fprintf(w, "emu lead: note: %s: %s (fix: %s)\n", c.Name, c.Detail, c.Fix)
+		}
+	}
+	return nil
 }
 
 // runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the

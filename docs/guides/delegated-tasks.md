@@ -1,6 +1,6 @@
 # Delegated tasks
 
-`emu task` runs a session on behalf of a host agent (Claude Code, Codex, omp). It returns at once, the session runs
+`emu task` runs a session on behalf of a lead agent (Claude Code, Codex, omp). It returns at once, the session runs
 on without its caller, and a clean end imports itself, as a schedule tick does. The design is
 [docs/design/host-tasks.md](../design/host-tasks.md) (sections 4.4, 4.5, 4.6, 4.7, 5.1 to 5.5 and 6.1).
 Before a repo's first task, go through [Running tasks for a repo](../reference/host-agents.md#running-tasks-for-a-repo).
@@ -49,7 +49,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - A quarantined worktree starts no task and sends no text (`emu task start`, `emu task send`, `task_start`,
     `task_send`), as a quarantined main checkout does; its other task commands still work.
   - The worktree keeps its own workspace, slug and session record for `emu run`; only tasks are the main checkout's.
-- **start:** `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]` opens task
+- **start:** `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]... [--wait] [repo]` opens task
   NAME's workspace: its own slug, clone and empty HOME, with nothing in the host repo (see
   [Workspaces](../reference/workspaces.md)). Its first session seeds the workspace from BRANCH (default: the branch HEAD is on in the
   work tree the command runs in).
@@ -98,8 +98,21 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - The start's record line carries the `model`, and the task keeps it in its record. A later `send` resumes on it
     while it is still listed.
   - Without `--tool` and `--model` the task runs the policy tool on its default model, with or without a list.
-- **Nothing a caller can widen:** `start` takes only `--prompt`, `--base`, and `--tool` and `--model`, which must
-  come from the owner's `task_tools` (see above). No `--include`, `--publish`, `--fresh` or `--force-linux`.
+- **Issues:** `--issue N` (repeatable; the control surface's `task_start` takes `issues`, numbers separated by commas
+  or spaces) names issues of the repo's policy `issues_repo`, which is the only tracker a task can read. Every session
+  of the task finds each as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, marked as untrusted input as for
+  `emu run --issue` (see [Issues in the session](../reference/github-outbox.md#issues-in-the-session)). The host
+  agent never sees the text.
+  - At most 20 issues, each once, each a positive number. No `--pr`, `--issues` or repo argument.
+  - `start` refuses at once, creating nothing, when the repo's policy has no `issues_repo`, or when the task runs on
+    `--net dev` (`task_net = "dev"`) and the tracker is public or its visibility cannot be read, unless the repo's
+    policy sets `allow_public_tracker`. On `--net llm`, the default, nothing is checked.
+  - The host's `gh` fetches the issues when each session starts, so a queued task, and the resumed session of every
+    `send`, read them as they are then. The task's record keeps the numbers, never the text, and `emu log` shows
+    `--issue N` on the start. A `send` checks the rule again before it resumes. An issue `gh` cannot fetch ends the
+    task as a session that did not start, with `gh`'s error in its detail; `start` again retries it.
+- **Nothing else a caller can widen:** `start` takes only `--prompt`, `--base`, `--issue`, and `--tool` and `--model`,
+  which must come from the owner's `task_tools` (see above). No `--include`, `--publish`, `--fresh` or `--force-linux`.
   - The session runs the repo's policy `tool` (claude, codex, gemini or omp; no tool, or `shell`, is refused) once,
     without a terminal, on the prompt: `claude -p ... --output-format json`, `codex exec --json`, `gemini -p`,
     `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes.
@@ -109,9 +122,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - It runs on `--net llm`, whatever the repo's `net` key says, unless the repo's policy sets `task_net = "dev"`.
   - It uses the repo's caps (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, as in a tick,
     but stays off for claude, which prints only at the end of its turn.
-  - It stages no GitHub text, so the public-tracker rule has nothing to refuse. Since a task has no
-    terminal, `emu run`'s own check would refuse staged public text outside `--net llm`.
-  - A host agent with a shell can still run `emu run` itself with any flag (design section 1.2).
+  - It stages GitHub text only for the issues `start` named (above). Since a task has no terminal,
+    `emu run`'s own public-tracker check refuses that text outside `--net llm` unless the repo's policy sets
+    `allow_public_tracker`; `start` and `send` apply it before anything runs.
+  - A lead agent with a shell can still run `emu run` itself with any flag (design section 1.2).
 - **Prompt:** at most 64 KiB of UTF-8 with no NUL, not starting with `-` (a tool would read it as a flag).
   - It is scanned with gitleaks as outbox drafts are. A finding, or a scan that fails, refuses the start and
     names the rule and line, never the value. Without gitleaks a note says the scan was skipped.
@@ -456,7 +470,7 @@ no conflicts
   - `notes` says in emu's words what could not be read.
 
   `allowed_actions` are the next valid steps, from the recorded state alone. An action marked
-  `"owner_step": true` is one no tool runs, so the host agent shows it to the owner; actions a tool takes lack the
+  `"owner_step": true` is one no tool runs, so the lead agent shows it to the owner; actions a tool takes lack the
   field.
   - `cancel` while the task runs or waits; `send` while it waits.
   - `emu import --task NAME REPO` once it is `ended` or `refused` (marked `"owner_step": true`).

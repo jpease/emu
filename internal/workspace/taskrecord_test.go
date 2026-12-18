@@ -36,7 +36,7 @@ func TestTaskActionsAreRecordedAndReadWithTheirSessions(t *testing.T) {
 	a := TaskAction{Root: repo.Path{Root: "/r/proj"}, Task: Task{Name: name, Parent: parent, Slug: tslug}, Surface: SurfaceControl}
 	secret := "please rewrite the login page"
 
-	NoteTaskStart(c, a, "claude", "opus", true)
+	NoteTaskStart(c, a, "claude", "opus", true, []int{187, 197})
 	NoteSession(c, SessionEvent{Event: EventStart, Session: "emu-s1", Repo: "/r/proj", Slug: tslug.String()})
 	NoteSession(c, SessionEvent{Event: EventStart, Session: "emu-other", Repo: "/r/other", Slug: "other-ffffff"})
 	NoteTaskSend(c, a, secret, "main")

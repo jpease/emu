@@ -199,7 +199,7 @@ Each of these is an error inside a `[repo]` table.
   - Any other value, or one at the wrong level, is an error.
   - `emu policy show` prints the global and the repo's lists (`unattended_overrides allow # policy`), or `(none: every override needs a terminal) # default`.
 
-  Naming an override lets a host agent or script that drives emu take that step with nobody reviewing it; see [Host agents](../concepts.md#host-agents).
+  Naming an override lets a lead agent or script that drives emu take that step with nobody reviewing it; see [Lead agents](../concepts.md#lead-agents).
 
 Design: D-139, D-154, D-402 ([DECISIONS.md](../../DECISIONS.md)).
 

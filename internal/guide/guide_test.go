@@ -18,6 +18,16 @@ func TestPromptPinsReadFirstAndHandoff(t *testing.T) {
 	}
 }
 
+// A session asked to orchestrate tasks has no task tools; the guide must tell it to stop and name the launch command
+// instead of improvising with its own subagents.
+func TestTextTellsASessionWithoutTaskToolsToStop(t *testing.T) {
+	for _, want := range []string{"task_start", "emu lead TOOL REPO", "say so and stop", "Do not stand in for them"} {
+		if !strings.Contains(Text, want) {
+			t.Errorf("guide lacks %q", want)
+		}
+	}
+}
+
 // The guide states what a session's tools and network do; these are the lines an agent acts on instead of learning by
 // failing, so each must stay.
 func TestTextStatesRefusalAndToolFacts(t *testing.T) {

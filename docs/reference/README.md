@@ -46,9 +46,9 @@ to do.
 - [Owner config in HOME](owner-config.md): `home_seed`, copying your own instructions and skills into a session's HOME.
 - [Logging in](logging-in.md): shared logins, provider keys, the key forwarder and host credentials.
 
-## Host agents and VMs
+## Lead agents and VMs
 
-- [Host agents](host-agents.md): what a repo needs before its first task, `emu host serve` and the host tool's
+- [Lead agents](host-agents.md): what a repo needs before its first task, `emu lead`, `emu host serve` and the lead agent's
   lock-down profile.
 - [The Linux VM route](linux-vm-route.md): the Linux guest image, Docker in a session, slots and the memory cap, and
   the proxy VM.
@@ -57,7 +57,7 @@ to do.
 
 - [Credentials](../guides/credentials.md): give a session a model key or login.
 - [Iterating on a repo](../guides/iterating-on-a-repo.md): resume a workspace between runs.
-- [Delegating from a host agent](../guides/delegating-from-a-host-agent.md): let a host agent hand work to emu
+- [Delegating from a lead agent](../guides/delegating-from-a-host-agent.md): let a lead agent hand work to emu
   sessions.
 - [Delegated tasks](../guides/delegated-tasks.md): every `emu task` verb, from start to cleanup.
 - [Scheduled runs](../guides/scheduled-runs.md): run `emu run` unattended on a timer with `emu schedule`.

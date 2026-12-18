@@ -9,7 +9,7 @@ import (
 )
 
 // Surface is what called for a task action (docs/design/host-tasks.md section 7): the owner's terminal, or the
-// control surface a host agent uses. The zero value is the terminal. A new caller adds its value here.
+// control surface a lead agent uses. The zero value is the terminal. A new caller adds its value here.
 type Surface string
 
 const (
@@ -65,10 +65,10 @@ func (a TaskAction) event(action string) SessionEvent {
 
 // NoteTaskStart records that task a.Task was started on tool, with model when the caller picked one from the owner's
 // task_tools ("" for the tool's default), in its no-prompt mode when yolo (the repo's task_yolo, D-139), in the same
-// yolo field a session's start line uses.
-func NoteTaskStart(c *config.Config, a TaskAction, tool, model string, yolo bool) {
+// yolo field a session's start line uses, and the issue numbers it names (never their text, D-522).
+func NoteTaskStart(c *config.Config, a TaskAction, tool, model string, yolo bool, issues []int) {
 	e := a.event(ActionStart)
-	e.Tool, e.Model, e.Yolo = tool, model, yolo
+	e.Tool, e.Model, e.Yolo, e.Issues = tool, model, yolo, issues
 	NoteSession(c, e)
 }
 
@@ -140,6 +140,7 @@ func landRecorded(c *config.Config, id string) bool {
 // request named and its tip, and why the call was refused ("" when it was not). It never holds a prompt or sent text.
 type ControlCall struct {
 	Tool, Branch, Commit, Error string
+	Issues                      []int // task_start: the issue numbers it named, never their text
 }
 
 // NoteControlCall records one tool call on the control surface. a.Task may name a task the repo does not have,
@@ -147,7 +148,7 @@ type ControlCall struct {
 func NoteControlCall(c *config.Config, a TaskAction, call ControlCall) {
 	a.Surface = SurfaceControl
 	e := a.event(ActionCall)
-	e.Call, e.Branch, e.Commit, e.Error = call.Tool, call.Branch, call.Commit, call.Error
+	e.Call, e.Branch, e.Commit, e.Error, e.Issues = call.Tool, call.Branch, call.Commit, call.Error, call.Issues
 	NoteSession(c, e)
 }
 

@@ -33,7 +33,7 @@ func checkProcs(t Tool, env Env, want Profile, in Input) []Finding {
 		srt, ok := srtAncestor(p, byPID)
 		switch {
 		case !ok:
-			out = append(out, Finding{Fail, fmt.Sprintf("%s (pid %d) runs %s outside srt: it was not started by `emu host run %s`, so none of the profile's limits apply to it. Stop it and start it with `emu host run %s %s`.",
+			out = append(out, Finding{Fail, fmt.Sprintf("%s (pid %d) runs %s outside srt: it was not started by `emu lead %s`, so none of the profile's limits apply to it. Stop it and start it with `emu lead %s %s`.",
 				t, p.PID, where, t, t, in.Repo)})
 		case want.Dir == "":
 			out = append(out, Finding{Info, fmt.Sprintf("%s (pid %d) runs under srt (settings %s), and there is no profile to compare them with", t, p.PID, orNone(settingsOf(srt.Args)))})
@@ -111,7 +111,7 @@ func settingsOf(args []string) string {
 	return ""
 }
 
-// IsHostTool reports whether p is one of the host tools' processes: its command is claude, codex or omp.
+// IsHostTool reports whether p is one of the lead tools' processes: its command is claude, codex or omp.
 func IsHostTool(p Proc) bool {
 	if len(p.Args) == 0 {
 		return false

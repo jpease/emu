@@ -97,6 +97,34 @@ func TestFetchIssueIsDelimitedUntrustedInput(t *testing.T) {
 	}
 }
 
+// A task names issues by number, separated by commas or spaces; a number that is not a positive integer, more than the
+// cap, and one named twice are refused.
+func TestTaskIssueList(t *testing.T) {
+	for in, want := range map[string][]int{"187,197": {187, 197}, "187 197": {187, 197}, " 187 , 197,": {187, 197}, "5": {5}, "": nil} {
+		got, err := ParseNumberList("issues", in)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("ParseNumberList(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"0", "-1", "1;2", "#3", "1.5", "abc", "99999999999", "1 two"} {
+		if got, err := ParseNumberList("issues", in); err == nil {
+			t.Errorf("ParseNumberList(%q) = %v; want a refusal", in, got)
+		}
+	}
+	over := make([]int, MaxTaskIssues+1)
+	for i := range over {
+		over[i] = i + 1
+	}
+	for _, tc := range []struct {
+		nums []int
+		ok   bool
+	}{{nil, true}, {over[:MaxTaskIssues], true}, {over, false}, {[]int{3, 4, 3}, false}} {
+		if err := CheckTaskIssues(tc.nums); (err == nil) != tc.ok {
+			t.Errorf("CheckTaskIssues(%v) = %v; want ok %v", tc.nums, err, tc.ok)
+		}
+	}
+}
+
 func TestFetchFailsWhole(t *testing.T) {
 	gh := &fakeGH{out: map[string]string{"issue view": `{"number":1,"title":"t","url":"https://github.com/acme/tracker/issues/1"}`},
 		fail: map[string]error{"pr view": errors.New("gh pr view failed: not found")}}

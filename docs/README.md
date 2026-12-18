@@ -27,8 +27,8 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Contain a session I suspect was compromised | [incident-response.md](incident-response.md) | |
 | Put a key or token where every session finds it | [guides/credentials.md](guides/credentials.md) | |
 | Resume a repo's workspace, bring in host commits or start over | [guides/iterating-on-a-repo.md](guides/iterating-on-a-repo.md) | |
-| Let a host agent run emu tasks without a shell | [guides/delegating-from-a-host-agent.md](guides/delegating-from-a-host-agent.md) | |
-| Hand work from a host agent to emu tasks, and follow a task to its end | [guides/delegated-tasks.md](guides/delegated-tasks.md) | [Starting a task](guides/delegated-tasks.md#starting-a-task) |
+| Start a lead agent (`emu lead`) that runs emu tasks without a shell | [guides/delegating-from-a-host-agent.md](guides/delegating-from-a-host-agent.md) | |
+| Hand work from a lead agent to emu tasks, and follow a task to its end | [guides/delegated-tasks.md](guides/delegated-tasks.md) | [Starting a task](guides/delegated-tasks.md#starting-a-task) |
 | Schedule unattended runs | [guides/scheduled-runs.md](guides/scheduled-runs.md) | [Adding a schedule](guides/scheduled-runs.md#adding-a-schedule) |
 | Run emu from a script or where nothing can prompt | [guides/unattended-use.md](guides/unattended-use.md) | |
 
@@ -56,7 +56,7 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Check the host | [reference/doctor.md](reference/doctor.md) | |
 | Trace where a run spends its time | [reference/tracing.md](reference/tracing.md) | [Trace report](reference/tracing.md#trace-report) |
 | Install shell completion, run a second emu, or preview a session's port | [reference/environment.md](reference/environment.md) | [A second emu instance](reference/environment.md#a-second-emu-instance-emu_instance), [Previewing a session's port](reference/environment.md#previewing-a-sessions-port) |
-| Set up what a repo needs before a host agent starts its tasks | [reference/host-agents.md](reference/host-agents.md) | [Running tasks for a repo](reference/host-agents.md#running-tasks-for-a-repo) |
+| Set up what a repo needs before a lead agent starts its tasks | [reference/host-agents.md](reference/host-agents.md) | [Running tasks for a repo](reference/host-agents.md#running-tasks-for-a-repo) |
 | Run Docker in a session, or check the Linux VM route on my host | [reference/linux-vm-route.md](reference/linux-vm-route.md) | [Docker in a session](reference/linux-vm-route.md#docker-in-a-session) |
 | Know what to redo after an upgrade | [reference/upgrading.md](reference/upgrading.md) | |
 | Update the pinned images and CLIs | [reference/pins.md](reference/pins.md) | |
@@ -85,7 +85,7 @@ status (built, proposed or shipped) near the top.
 | --- | --- | --- |
 | Build, check and submit a change to emu | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Build and check](../CONTRIBUTING.md#build-and-check) |
 | Learn how the route drivers, golden images and the proxy VM work | [design/vm-driver.md](design/vm-driver.md) | [The driver interface](design/vm-driver.md#2-the-driver-interface) |
-| Learn how a host agent delegates tasks, and the control surface and its lock-down profile | [design/host-tasks.md](design/host-tasks.md) | [Section index by task](design/host-tasks.md#15-section-index-by-task) |
+| Learn how a lead agent delegates tasks, and the control surface and its lock-down profile | [design/host-tasks.md](design/host-tasks.md) | [Section index by task](design/host-tasks.md#15-section-index-by-task) |
 | Learn how remote MCP servers that need a login reach a session without its token | [design/mcp-gateway.md](design/mcp-gateway.md) | [Overview](design/mcp-gateway.md#2-overview) |
 | Learn why omp is a session tool and how one login serves every session | [design/omp-and-shared-logins.md](design/omp-and-shared-logins.md) | [The omp tool](design/omp-and-shared-logins.md#4-design-the-omp-tool) |
 | Learn how a reviewed branch is pushed for review on the remote (`emu land --push`) | [design/pr-landing.md](design/pr-landing.md) | [Options](design/pr-landing.md#4-options) |

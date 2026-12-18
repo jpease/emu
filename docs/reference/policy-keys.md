@@ -13,7 +13,7 @@ Contents:
 - [Verify and import](#verify-and-import)
 - [Landing and GitHub](#landing-and-github)
 - [Images and toolchains](#images-and-toolchains)
-- [Tasks and host agents](#tasks-and-host-agents)
+- [Tasks and lead agents](#tasks-and-lead-agents)
 - [Credentials and MCP](#credentials-and-mcp)
 - [VM and Linux route](#vm-and-linux-route)
 - [Other](#other)
@@ -110,7 +110,7 @@ host that its read-only image route serves.
 |---|---|---|---|---|---|
 | `image` | string | none (the base image) | repo | The image extension, built with `emu build NAME`, that the repo's container sessions run. | [Image extensions](images.md#image-extensions) |
 
-## Tasks and host agents
+## Tasks and lead agents
 
 | Key | Type | Default | Scope | What it does | Details |
 |---|---|---|---|---|---|

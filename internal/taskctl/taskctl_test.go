@@ -21,6 +21,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
@@ -63,6 +64,20 @@ type fixture struct {
 	endRC     int
 	endReason string
 	readers   []workspace.Task // every task the branch, report, note and review readers were asked about
+	// visibility is what the fake host gh says the issues_repo's visibility is (repo view).
+	visibility string
+}
+
+// visGH answers the one gh call a task start's tracker check makes, with the fixture's visibility.
+type visGH struct{ f *fixture }
+
+func (g visGH) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
+	if len(args) < 2 || args[0] != "repo" || args[1] != "view" {
+		return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
+	}
+	g.f.mu.Lock()
+	defer g.f.mu.Unlock()
+	return []byte(`{"visibility":"` + g.f.visibility + `"}`), nil
 }
 
 type syncBuffer struct {
@@ -131,13 +146,16 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 	}
 	f.h = task.Host{
 		C: f.c, Out: io.Discard, Exe: os.Args[0], LogDir: filepath.Join(base, "logs"),
-		Policy:   func() (*policy.Policy, error) { return policy.LoadPolicy(f.c.ConfigDir) },
-		VMSlots:  func() ([]string, error) { return nil, nil },
-		Scan:     func(string) importer.TextScan { return importer.TextScan{} },
-		Dirty:    func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
-		Spawn:    func(d sys.Detached) (int, error) { return f.spawn(t, d) },
-		Session:  f.session,
-		Import:   func(workspace.Task) error { return nil },
+		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(f.c.ConfigDir) },
+		VMSlots: func() ([]string, error) { return nil, nil },
+		Scan:    func(string) importer.TextScan { return importer.TextScan{} },
+		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
+		Spawn:   func(d sys.Detached) (int, error) { return f.spawn(t, d) },
+		Session: f.session,
+		Import:  func(workspace.Task) error { return nil },
+		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
+			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
+		},
 		Sleep:    time.Sleep,
 		Branches: f.branches,
 		Report:   f.report,
@@ -401,7 +419,7 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 			t.Errorf("%s: schema allows properties it does not name", tl.Name)
 		}
 		for p := range tl.InputSchema["properties"].(map[string]any) {
-			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names", "wait"}, p) {
+			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names", "wait", "issues"}, p) {
 				t.Errorf("%s takes %q", tl.Name, p)
 			}
 		}
@@ -878,6 +896,104 @@ func TestTaskStartTakesOnlyAListedToolAndModel(t *testing.T) {
 	}
 	if ok := cl.ok("task_start", `{"name":"opus-task","prompt":"p","model":"opus"}`); at(ok, "status", "state") != "running" {
 		t.Errorf("a listed model of the policy tool: %v", ok)
+	}
+}
+
+// setBoundPolicy rewrites the policy so that the bound repo's table is the fixture's plus extra lines.
+func (f *fixture) setBoundPolicy(t *testing.T, extra string) {
+	t.Helper()
+	pol := fmt.Sprintf("machine_cap = 4\n[repo.%q]\ntool = \"claude\"\n%s", f.root, extra)
+	if err := os.WriteFile(filepath.Join(f.c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// task_start's issues name issues of the repo's own tracker: the numbers reach every session of the task (and its
+// record and the call's line, never any text), whichever way the list is separated; a malformed, duplicate or
+// oversized list, a repo with no issues_repo, and a public tracker on the dev profile start nothing.
+func TestTaskStartStagesTheNamedIssues(t *testing.T) {
+	f := newFixture(t, false)
+	cl := f.dial(t)
+	cl.initialize()
+	f.setBoundPolicy(t, "issues_repo = \"acme/tracker\"\n")
+	for name, list := range map[string]string{"commas": "187,197", "spaces": "187 197", "mixed": "187, 197"} {
+		doc := cl.ok("task_start", fmt.Sprintf(`{"name":%q,"prompt":"p","issues":%q}`, name, list))
+		if at(doc, "status", "state") != "running" {
+			t.Fatalf("task_start issues %q = %v; want the running task", list, doc)
+		}
+	}
+	runners := f.runners()
+	if len(runners) != 3 {
+		t.Fatalf("%d runners; want 3", len(runners))
+	}
+	for _, r := range runners {
+		f.runRunner(t, r)
+	}
+	for i, s := range f.ranSessions() {
+		if !slices.Equal(s.Issues, []int{187, 197}) || len(s.PRs) != 0 || s.IssueList {
+			t.Errorf("session %d staged issues %v prs %v list %v; want issues 187 and 197 only", i, s.Issues, s.PRs, s.IssueList)
+		}
+	}
+	if rec := string(readTaskRecord(t, f, f.parent, "commas")); !strings.Contains(rec, `"issues":[187,197]`) {
+		t.Errorf("task record %s; want the issue numbers", rec)
+	}
+	evs, err := workspace.ReadRepoSessions(f.c, f.parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, e := range evs {
+		if e.Event == workspace.EventTask && e.Action == workspace.ActionCall && e.Call == "task_start" {
+			calls++
+			if !slices.Equal(e.Issues, []int{187, 197}) {
+				t.Errorf("task_start call line carries issues %v; want 187 and 197", e.Issues)
+			}
+		}
+	}
+	if calls != 3 {
+		t.Errorf("%d task_start call lines; want 3", calls)
+	}
+
+	over := make([]string, 21)
+	for i := range over {
+		over[i] = fmt.Sprint(i + 1)
+	}
+	for i, list := range []string{"", " ", "0", "-3", "12abc", "#12", "1,1", "5 6 5", "1;2", strings.Join(over, ",")} {
+		res := cl.call("task_start", fmt.Sprintf(`{"name":"bad%d","prompt":"p","issues":%q}`, i, list))
+		if res.rpcErr == nil && !res.isError {
+			t.Errorf("task_start issues %q was accepted: %v", list, res.doc)
+		}
+	}
+	if res := cl.call("task_start", `{"name":"num","prompt":"p","issues":187}`); res.rpcErr == nil && !res.isError {
+		t.Errorf("task_start with a non-string issues was accepted: %v", res.doc)
+	}
+
+	f.setBoundPolicy(t, "")
+	res := cl.call("task_start", `{"name":"no-tracker","prompt":"p","issues":"187"}`)
+	if !res.isError || !strings.Contains(fmt.Sprint(res.doc["error"]), "issues_repo") {
+		t.Errorf("a repo with no issues_repo: %+v; want a refusal naming issues_repo", res)
+	}
+
+	f.setBoundPolicy(t, "issues_repo = \"acme/tracker\"\ntask_net = \"dev\"\n")
+	f.mu.Lock()
+	f.visibility = "PUBLIC"
+	f.mu.Unlock()
+	res = cl.call("task_start", `{"name":"public","prompt":"p","issues":"187"}`)
+	if !res.isError || !strings.Contains(fmt.Sprint(res.doc["error"]), "is public") {
+		t.Errorf("a public tracker on dev: %+v; want a refusal", res)
+	}
+	f.setBoundPolicy(t, "issues_repo = \"acme/tracker\"\ntask_net = \"dev\"\nallow_public_tracker = true\n")
+	if doc := cl.ok("task_start", `{"name":"opted-in","prompt":"p","issues":"187"}`); at(doc, "status", "state") != "running" {
+		t.Errorf("a public tracker the owner allowed: %v", doc)
+	}
+
+	if n := len(f.runners()); n != 4 {
+		t.Errorf("%d runners spawned; want the three good starts and the opted-in one only", n)
+	}
+	for _, name := range []string{"bad0", "bad9", "num", "no-tracker", "public"} {
+		if _, ok := workspace.FindTask(f.c, f.parent, mustName(t, name)); ok {
+			t.Errorf("refused start %s left a task", name)
+		}
 	}
 }
 

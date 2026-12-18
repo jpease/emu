@@ -145,7 +145,7 @@ func buildListDoc(inv workspace.Inventory, states []workspace.WorkState, images 
 	return d
 }
 
-// workspaceActions is what a host agent may run next for the workspace of repo: bring its work back when it holds
+// workspaceActions is what a lead agent may run next for the workspace of repo: bring its work back when it holds
 // work emu import has not (the command a refusal of rm or --fresh names), and read what was imported. Never an
 // override. A workspace whose repo is unknown has none: no command can name it. A task's workspace (task is its name)
 // is addressed with --task, as the repo's own would be without.

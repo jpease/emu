@@ -2,13 +2,13 @@ package sys
 
 import "strings"
 
-// Action is one next step a host agent may take, as `allowed_actions` lists it in --json output: a stable snake_case
+// Action is one next step a lead agent may take, as `allowed_actions` lists it in --json output: a stable snake_case
 // name and the runnable shell command for it. A command never carries an override (--accept-risky, --yes, --force,
 // denied --allow) and never session-authored text beyond a host-validated branch name, quoted.
 type Action struct {
 	Action  string `json:"action"`
 	Command string `json:"command"`
-	// OwnerStep marks a step only the owner can take, at a terminal: no tool of the host agent's surface runs it, so
+	// OwnerStep marks a step only the owner can take, at a terminal: no tool of the lead agent's surface runs it, so
 	// the agent shows the command to the owner instead of trying it. Absent when false.
 	OwnerStep bool `json:"owner_step,omitempty"`
 }

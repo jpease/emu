@@ -40,8 +40,8 @@ A cell that says "not documented" means the tool's own docs, as read on the date
   Docker does [\[23\]][23]. emu's platform table lists macOS and Linux only, and on Linux there is no `emu land` and
   no macOS VM route ([Platform support](../README.md#platform-support)).
 - **You want an OS-level sandbox around one command, without a VM or a container.** srt wraps any command or local MCP
-  server with the operating system's own sandbox [\[10\]][10]. emu itself uses srt to confine a host agent that hands
-  work to emu sessions ([Delegating from a host agent](guides/delegating-from-a-host-agent.md)).
+  server with the operating system's own sandbox [\[10\]][10]. emu itself uses srt to confine a lead agent that hands
+  work to emu sessions ([Delegating from a lead agent](guides/delegating-from-a-host-agent.md)).
 - **You want to see the agent's edits in your editor as it makes them.** Docker Sandboxes shares your directory by
   default, so you and the agent work on the same files [\[6\]][6]. The Dev Containers extension runs your editor's
   extensions inside the container [\[23\]][23]; claude-code-devcontainer's README warns that this path lets code in the

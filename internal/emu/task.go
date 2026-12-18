@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -25,13 +26,15 @@ const MaxPromptBytes = 64 << 10
 // none), its no-prompt mode (--yolo) unless the owner's task_yolo for the repo is false (D-139), the repo's policy
 // caps (resolveRun applies them, as for every run), a schedule tick's --idle-timeout default, and prompt as the tool's
 // one non-interactive argument. tl and model are a caller's choice and must be on the owner's task_tools for the repo
-// (Policy.CheckTaskPick, D-154); model reaches the tool through its own flag (tool.ModelArgs). Nothing else a caller
-// passes reaches any other option: no staged GitHub context, no --include, --publish, --fresh or --force-linux.
-func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model string) (*driver.RunOptions, error) {
+// (Policy.CheckTaskPick, D-154); model reaches the tool through its own flag (tool.ModelArgs). issues are numbers
+// of the repo's issues_repo the session stages as --issue does (D-522); they are the only GitHub context a task asks
+// for. Nothing else a caller passes reaches any other option: no --pr, --issues, --include, --publish, --fresh or
+// --force-linux.
+func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model string, issues []int) (*driver.RunOptions, error) {
 	if err := checkText("prompt", prompt); err != nil {
 		return nil, err
 	}
-	o, err := taskRun(p, root)
+	o, err := taskRun(p, root, issues)
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +71,9 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model stri
 // ResumeOptions are the emu run options of a later session of a task: the options of TaskOptions, with the tool the
 // task's first session ran (never the policy's current choice: the conversation is that tool's) and its model ("" for
 // the tool's default; a model must still be on the owner's task_tools) resuming its conversation id on text
-// (docs/design/host-tasks.md section 5.4, tool.ResumeArgs).
-func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text string) (*driver.RunOptions, error) {
+// (docs/design/host-tasks.md section 5.4, tool.ResumeArgs). issues are the task's recorded issue numbers, staged
+// afresh for this session.
+func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text string, issues []int) (*driver.RunOptions, error) {
 	if err := checkText("text", text); err != nil {
 		return nil, err
 	}
@@ -82,7 +86,7 @@ func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text s
 	if err != nil {
 		return nil, err
 	}
-	o, err := taskRun(p, root)
+	o, err := taskRun(p, root, issues)
 	if err != nil {
 		return nil, err
 	}
@@ -92,12 +96,12 @@ func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text s
 }
 
 // taskRun is the options every task session shares, before its tool and arguments.
-func taskRun(p *policy.Policy, root string) (*driver.RunOptions, error) {
+func taskRun(p *policy.Policy, root string, issues []int) (*driver.RunOptions, error) {
 	o, err := ParseRun(nil)
 	if err != nil {
 		return nil, err
 	}
-	o.RepoArg = root
+	o.RepoArg, o.Issues = root, slices.Clone(issues)
 	o.Net, o.Given["--net"] = p.TaskNet(root), true
 	o.Yolo = p.TaskYolo(root)
 	return o, nil

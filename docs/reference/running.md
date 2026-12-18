@@ -163,7 +163,7 @@ shape is described under its command.
 - Where it makes no sense (`denied --allow`, `outbox --file`), `--json` is a usage error.
 - Every object that holds session-written text (branch names, paths, commit authors and subjects, verify output,
   outbox drafts, requested URLs) carries `"untrusted": true`, as `emu-github-issues/1` marks inbound text. In
-  `ls --json` that is only the branch names (`branches[].branch`). See [Host agents](../concepts.md#host-agents).
+  `ls --json` that is only the branch names (`branches[].branch`). See [Lead agents](../concepts.md#lead-agents).
 
 ## Exit codes
 

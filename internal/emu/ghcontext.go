@@ -47,8 +47,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 	case q.Empty():
 		return "", func() {}, nil
 	case o.IssuesRepo.IsZero():
-		return "", nil, sys.Refuse(fmt.Sprintf("--issue, --pr and --issues need the repo's tracker: set issues_repo = \"owner/name\" in its [repo] table of %s (emu never derives it from the repo)",
-			filepath.Join(c.ConfigDir, policy.PolicyFile)), "${EDITOR:-vi} "+filepath.Join(c.ConfigDir, policy.PolicyFile))
+		return "", nil, refuseNoTracker(c, "--issue, --pr and --issues")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
 	defer cancel()
@@ -79,6 +78,31 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 	}
 	sys.Info("staged read-only in the session at $EMU_CONTEXT, outside the workspace and HOME (untrusted input): %s", strings.Join(names, " "))
 	return dir, cleanup, nil
+}
+
+// refuseNoTracker is the refusal of what (the flags or arguments that name issues) for a repo with no issues_repo.
+func refuseNoTracker(c *config.Config, what string) error {
+	return sys.Refuse(fmt.Sprintf("%s need the repo's tracker: set issues_repo = \"owner/name\" in its [repo] table of %s (emu never derives it from the repo)",
+		what, filepath.Join(c.ConfigDir, policy.PolicyFile)), "${EDITOR:-vi} "+filepath.Join(c.ConfigDir, policy.PolicyFile))
+}
+
+// CheckTaskIssues is a task start's (or send's) early look at the issues the task names, before any runner exists
+// (D-522): the repo's issues_repo, and the public-tracker rule as a session applies it under checkTracker,
+// unattended (a task has no terminal). It fetches nothing; the session does, so its text is current. The task's
+// network profile and the repo's allow_public_tracker come from the policy at root. The caller has validated the
+// numbers (ghctx.CheckTaskIssues).
+func CheckTaskIssues(ctx context.Context, c *config.Config, p *policy.Policy, root string, issues []int, gh ghctx.Runner) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	k := p.Repo(root)
+	if k.IssuesRepo.IsZero() {
+		return refuseNoTracker(c, "a task's issues")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
+	defer cancel()
+	return checkTracker(ctx, gh, &driver.RunOptions{IssuesRepo: k.IssuesRepo, AllowPublicTracker: k.PublicTracker,
+		Net: p.TaskNet(root), Yolo: p.TaskYolo(root)}, true)
 }
 
 // checkTracker applies the public-tracker rule: nothing on --net llm; otherwise a warning when the tracker may be

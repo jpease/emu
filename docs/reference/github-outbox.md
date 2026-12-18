@@ -19,7 +19,9 @@ Every session also finds `emu-guide.md` in `$EMU_CONTEXT`, whatever flags the ru
   checkpoint, since a session can stop without warning and an import takes commits only;
 - how to write an outbox draft;
 - the handoff note `~/emu-handoff.md` the session writes when it finishes: what it finished and where, and which step needs the host and why (see [Delegated tasks](../guides/delegated-tasks.md));
-- what to tell the owner when a step needs the host.
+- what to tell the owner when a step needs the host;
+- that the `task_*` tools belong to a lead agent started with `emu lead`, so a session asked to use them says so and
+  stops.
 
 `claude` and `omp` are told, through an appended system prompt, to read the guide first and to write the handoff note before finishing. `codex` is told the same through `developer_instructions`. On the container route the entrypoint also keeps a marked pointer in each tool's HOME context file, which is how `gemini` (it has no such flag) finds it. Unlike the issue and pull request files there, the guide is not untrusted input.
 
@@ -60,6 +62,11 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 - `--issue N` and `--pr N` refuse an item gh reports at another repository than `issues_repo` (a transferred issue), or of the other kind.
 - `--issues` runs `gh issue list --state open --limit 1000`. It renders an index of every issue returned (number, title, labels, type, milestone, parent), then the bodies, newest first, until the file reaches 2 MiB. The top of the file states a truncation, and a list cut at gh's limit.
 - A `gh` failure stops `emu run` before the session starts. The fields `issueType`, `parent` and `subIssues` need a recent `gh`.
+- A delegated task stages issues the same way, from `emu task start --issue N` or the control surface's `task_start`
+  `issues`: `--issue`-style numbers of `issues_repo` only, at most 20, fetched when each of the task's sessions starts
+  (a queued or resumed session gets a fresh copy). `--net llm` checks nothing; on dev a public tracker is refused unless
+  `allow_public_tracker` is set, and `start` and `send` refuse it before anything runs (see
+  [Delegated tasks](../guides/delegated-tasks.md)). A session of the task that cannot fetch an issue ends as one that did not start.
 - The files go to a temp directory of emu's, mounted read-only at `/emu-context` (`$EMU_CONTEXT`), outside the workspace and HOME volumes. They are removed when `emu run` ends, and each `emu run` fetches them afresh.
 - The session can't change the host's copy. Export, the status probe and `emu import` mount only the volumes, so the files never reach a commit or an import.
 - On the macOS VM driver the host sends the temp directory into the guest as one tar at the session's start. The guest admin's `sudo` extracts it into a new `/private/var/emu-context` (`$EMU_CONTEXT`), owned by root, directories mode 555 and files 444, after deleting any earlier copy in the clone.

@@ -209,7 +209,7 @@ func (f fixture) hasTask(t *testing.T, name string) bool {
 	return ok
 }
 
-// startCaller runs emu task start as a separate process, as a host agent's tool call does, and returns its output
+// startCaller runs emu task start as a separate process, as a lead agent's tool call does, and returns its output
 // and how long it took to exit.
 func (f fixture) startCaller(t *testing.T, name, prompt, session string) (string, time.Duration) {
 	t.Helper()
@@ -607,7 +607,7 @@ func TestExitedDetailNamesTheAppliedMemoryCap(t *testing.T) {
 	}
 }
 
-// A session the backend ended is recorded with the reason and the limit that applied, so the host agent can tell an
+// A session the backend ended is recorded with the reason and the limit that applied, so the lead agent can tell an
 // idle watchdog from the memory cap, the deadline and the disk floor; a plain failure carries none.
 func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 	mem := sys.Mem(6 * sys.GiB)

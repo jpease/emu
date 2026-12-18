@@ -1,12 +1,15 @@
 package emu
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
@@ -28,7 +31,7 @@ func taskPolicy(t *testing.T, root, global, table string) *policy.Policy {
 func TestTaskOptionsCannotBeWidened(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	p := taskPolicy(t, root, `net = "dev"`, "net = \"dev\"\ntool = \"claude\"\nissues_repo = \"acme/app\"\n")
-	o, err := TaskOptions(p, root, "fix the login", "", "")
+	o, err := TaskOptions(p, root, "fix the login", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +44,73 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 		t.Errorf("default task_yolo: tool args %q lack claude's no-prompt flag", args)
 	}
 	p = taskPolicy(t, root, "", "tool = \"codex\"\ntask_net = \"dev\"\ntask_yolo = false\n")
-	if o, err = TaskOptions(p, root, "fix it", "", ""); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "fix it"}) {
+	if o, err = TaskOptions(p, root, "fix it", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "fix it"}) {
 		t.Fatalf("task_net = dev, task_yolo = false: %+v, %v", o, err)
 	}
 	if args := driver.ToolArgs(o); slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("task_yolo = false: tool args %q carry codex's no-prompt flag", args)
+	}
+}
+
+// A task's issues are the numbers its caller named and nothing else GitHub: they reach the options of the first and of
+// every resumed session, as copies.
+func TestTaskOptionsCarryOnlyIssueNumbers(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	p := taskPolicy(t, root, "", "tool = \"claude\"\nissues_repo = \"acme/app\"\n")
+	issues := []int{187, 197}
+	o, err := TaskOptions(p, root, "fix the login", "", "", issues)
+	if err != nil || !slices.Equal(o.Issues, issues) || len(o.PRs) != 0 || o.IssueList {
+		t.Fatalf("TaskOptions = %+v, %v; want issues 187 and 197 only", o, err)
+	}
+	issues[0] = 1
+	if o.Issues[0] != 187 {
+		t.Error("the options alias the caller's slice")
+	}
+	const id = "01a23847-d94f-7631-8ed8-264fea168fcd"
+	if o, err = ResumeOptions(p, root, tool.ToolClaude, "", id, "more", []int{187}); err != nil || !slices.Equal(o.Issues, []int{187}) || len(o.PRs) != 0 || o.IssueList {
+		t.Errorf("ResumeOptions = %+v, %v; want issue 187 only", o, err)
+	}
+}
+
+// CheckTaskIssues is a task's early look at its tracker: nothing for no issues; a repo without issues_repo refused with the
+// policy key; nothing asked of gh on the llm profile; on dev a public (or unreadable) tracker refused unless the repo's
+// allow_public_tracker says so, and a private one let through.
+func TestCheckTaskIssues(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		table  string
+		vis    string
+		issues []int
+		want   string // "" for accepted
+		lookup bool
+	}{
+		{"no issues", "tool = \"claude\"\n", "PUBLIC", nil, "", false},
+		{"no issues_repo", "tool = \"claude\"\n", "PUBLIC", []int{1}, "issues_repo", false},
+		{"llm public", "issues_repo = \"acme/app\"\n", "PUBLIC", []int{1}, "", false},
+		{"dev public", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "PUBLIC", []int{1}, "is public", true},
+		{"dev unknown", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "", []int{1}, "treated as public", true},
+		{"dev public allowed", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\nallow_public_tracker = true\n", "PUBLIC", []int{1}, "", true},
+		{"dev private", "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n", "PRIVATE", []int{1}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "app")
+			p := taskPolicy(t, root, "", tc.table)
+			c := &config.Config{ConfigDir: "/cfg"}
+			gh := &fakeGH{visibility: tc.vis}
+			r, w, _ := os.Pipe()
+			stderr := os.Stderr
+			os.Stderr = w
+			err := CheckTaskIssues(context.Background(), c, p, root, tc.issues, gh)
+			os.Stderr = stderr
+			_ = w.Close()
+			_ = r.Close()
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("CheckTaskIssues = %v; want %q", err, tc.want)
+			}
+			if looked := len(gh.calls) > 0; looked != tc.lookup || gh.fetched() {
+				t.Errorf("gh calls %v; want a visibility lookup %v and no fetch", gh.calls, tc.lookup)
+			}
+		})
 	}
 }
 
@@ -65,7 +130,7 @@ func TestTaskOptionsRefusals(t *testing.T) {
 		{"no policy tool", taskPolicy(t, root, "", "net = \"llm\"\n"), "fix it", "no tool"},
 		{"the shell tool", taskPolicy(t, root, "", "tool = \"shell\"\n"), "fix it", "takes no prompt"},
 	} {
-		if _, err := TaskOptions(tc.p, root, tc.prompt, "", ""); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := TaskOptions(tc.p, root, tc.prompt, "", "", nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
 	}
@@ -78,7 +143,7 @@ func TestResumeOptions(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	const id = "01a23847-d94f-7631-8ed8-264fea168fcd"
 	p := taskPolicy(t, root, `net = "dev"`, "net = \"dev\"\ntool = \"codex\"\ntask_yolo = false\n")
-	o, err := ResumeOptions(p, root, tool.ToolClaude, "", id, "use postgres")
+	o, err := ResumeOptions(p, root, tool.ToolClaude, "", id, "use postgres", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +164,7 @@ func TestResumeOptions(t *testing.T) {
 		{"gemini", id, "hi", tool.ToolGemini, "gemini"},
 		{"shell", id, "hi", tool.ToolShell, "no conversation"},
 	} {
-		if _, err := ResumeOptions(p, root, tc.tool, "", tc.id, tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := ResumeOptions(p, root, tc.tool, "", tc.id, tc.text, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
 	}
@@ -122,7 +187,7 @@ func TestTaskOptionsPick(t *testing.T) {
 		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "p"}},
 		{tool.ToolClaude, "", []string{"-p", "p", "--output-format", "json"}},
 	} {
-		o, err := TaskOptions(list, root, "p", tc.tool, tc.model)
+		o, err := TaskOptions(list, root, "p", tc.tool, tc.model, nil)
 		want := tc.tool
 		if want == "" {
 			want = tool.ToolClaude
@@ -146,15 +211,15 @@ func TestTaskOptionsPick(t *testing.T) {
 		{"no list", taskPolicy(t, root, "", "tool = \"claude\"\n"), "", "opus", "no task_tools"},
 		{"no list, a tool", taskPolicy(t, root, "", "tool = \"claude\"\n"), tool.ToolCodex, "", "no task_tools"},
 	} {
-		if _, err := TaskOptions(tc.p, root, "p", tc.tool, tc.model); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := TaskOptions(tc.p, root, "p", tc.tool, tc.model, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
 	}
-	o, err := ResumeOptions(list, root, tool.ToolClaude, "opus", id, "more")
+	o, err := ResumeOptions(list, root, tool.ToolClaude, "opus", id, "more", nil)
 	if err != nil || !slices.Equal(o.Extra, []string{"-p", "--resume", id, "more", "--output-format", "json", "--model", "opus"}) {
 		t.Errorf("resume on opus: %v, %v", o, err)
 	}
-	if _, err := ResumeOptions(list, root, tool.ToolClaude, "haiku", id, "more"); err == nil || !strings.Contains(err.Error(), "not in task_tools") {
+	if _, err := ResumeOptions(list, root, tool.ToolClaude, "haiku", id, "more", nil); err == nil || !strings.Contains(err.Error(), "not in task_tools") {
 		t.Errorf("resume on a model the list dropped: %v", err)
 	}
 }

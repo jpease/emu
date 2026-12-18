@@ -292,7 +292,7 @@ func TestStatusStates(t *testing.T) {
 }
 
 // The import offered for an ended or refused task is the owner's step at a terminal; the actions a tool can take for
-// the task (cancel, send) are not marked. The text form says so too, for a host agent that reads text.
+// the task (cancel, send) are not marked. The text form says so too, for a lead agent that reads text.
 func TestEndedAndRefusedTasksOfferTheImportAsTheOwnersStep(t *testing.T) {
 	for _, state := range []string{workspace.TaskEnded, workspace.TaskRefused} {
 		s := newShown(t, workspace.TaskStatus{State: state})

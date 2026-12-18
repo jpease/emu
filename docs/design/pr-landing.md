@@ -21,7 +21,7 @@ Evidence used, all read on 2026-12-14:
 
 - DECISIONS.md D-030, D-045, D-054, D-055, D-056, D-066, D-080, D-081, D-104, D-109, D-123, D-125, D-126, D-128,
   D-129, D-130, D-134, D-135, D-141, D-146, D-147, D-149, D-150, D-157, D-158, D-175 and D-176;
-- docs/concepts.md ("From session to push", "GitHub access", "Host agents") and docs/design/host-tasks.md (sections
+- docs/concepts.md ("From session to push", "GitHub access", "Lead agents") and docs/design/host-tasks.md (sections
   2, 3, 4.5, 5.6, 6.1, 9.4, 10.2, 11.1, 12.3 and 14);
 - docs/reference/landing.md ("Landing a commit");
 - the code: `internal/emu/land.go` (`Land`, `planLand`, `landConfirmer`, `refuseQuarantinedLand`),
@@ -56,7 +56,7 @@ never pushes (D-045, D-128, rule R7). So:
 
 - there is no worker → branch → pull request → CI → owner merges path;
 - CI first runs on a task's work after the owner has merged it locally and pushed the result;
-- a host agent under the lock-down profile (D-147, D-153) cannot end the flow on the remote at all: it has no shell,
+- a lead agent under the lock-down profile (D-147, D-153) cannot end the flow on the remote at all: it has no shell,
   and emu offers nothing.
 
 ### 1.2 Goal of the first cut
@@ -104,7 +104,7 @@ As in design/host-tasks section 2.2:
 - **The session** is assumed compromised. It controls the commits (content, messages, author and committer names and
   emails, file names), the branch name, the handoff note, verify output and its test report, and anything else it
   writes (R1).
-- **The host agent** is honest but acts on session text it reads. Under the profile it has the seven task tools and
+- **The lead agent** is honest but acts on session text it reads. Under the profile it has the seven task tools and
   nothing else; unconfined it has the owner's shell and credentials (design/host-tasks 1.2).
 - **The owner** answers emu-confirm and runs `emu land`.
 - **emu** decides from host policy, refs and its own records.
@@ -174,7 +174,7 @@ The options are defined in section 4: (1) confirm, then push only; (2) `emu land
 | A6 | Host data the session was sent (a start prompt, `send` text, R10), published | Only in commits, as today; gitleaks scans them at import (D-056) | Also the body, scanned (7.2) | As (2), unscanned | As (2) |
 | A7 | The branch moves on the remote after the confirmation | The window pinned the commit; emu prints the commit to compare before merging (6.10) | emu checks the head at creation; merge pinned with `--match-head-commit` | Unchecked | Unchecked |
 | A8 | Text that pushes the owner to confirm quickly ("CI will catch it") | The window is the gate, and says when the diff was not read (6.6) | As (1) | No window | As (1) for the window |
-| A9 | The host agent alters the command it shows the owner (another commit, another remote) | Not reachable: `emu land --push` takes no remote, URL or commit | As (1) | Reachable: a raw `git push` the owner pastes | The push command is emu's output on the owner's terminal |
+| A9 | The lead agent alters the command it shows the owner (another commit, another remote) | Not reachable: `emu land --push` takes no remote, URL or commit | As (1) | Reachable: a raw `git push` the owner pastes | The push command is emu's output on the owner's terminal |
 | A10 | Pre-push hooks calling scripts the branch changed | Hooks off: they do not run | As (1) | The owner's push runs them on agent-written code | As (3) |
 | A11 | A remote whose URL, after `insteadOf` or `pushInsteadOf`, is not the repository policy names | Refused on the effective URL (6.3) | As (1) | The owner's git decides | As (3) |
 | A12 | Repeated requests, so confirmations become a reflex | As today (D-157's reason); each window names the remote | As (1) | n/a | As (1) |
@@ -201,7 +201,7 @@ them]:
 
 ### 3.6 Out of scope
 
-As in design/host-tasks 2.2: a host agent hostile from the start, and any other process running as the owner. Such a
+As in design/host-tasks 2.2: a lead agent hostile from the start, and any other process running as the owner. Such a
 process can rewrite `.git/config` (and so where a remote points), the policy file, or emu itself. The repository's
 CI configuration on its own branches and its GitHub settings are the owner's.
 
@@ -211,7 +211,7 @@ CI configuration on its own branches and its GitHub settings are the owner's.
 
 **End to end.**
 
-1. The host agent calls `task_land_request`. When the repo's policy enables pushing (section 6.1), the result carries
+1. The lead agent calls `task_land_request`. When the repo's policy enables pushing (section 6.1), the result carries
    a second owner step: `emu land --push --task NAME --branch B REPO`.
 2. The owner runs it. emu checks the quarantine, fetches the base from the policy's remote, checks the effective
    fetch and push URLs, works out what the push would add to the remote, refuses the cases of sections 6.4 and 6.5,
@@ -243,7 +243,7 @@ emu asks for.
 
 ### 4.3 Option 3: `task_land_request` returns a push and `gh pr create` command; emu pushes nothing
 
-D-045 and D-128 stand unchanged. No emu-controlled confirmation binds the push, the host agent relays (and can alter)
+D-045 and D-128 stand unchanged. No emu-controlled confirmation binds the push, the lead agent relays (and can alter)
 the command (A9), and the owner's push runs the pre-push hook on agent-written code (A10). About 400 lines. Not
 chosen.
 
@@ -372,7 +372,7 @@ emu-confirm's own words "Diff not read: nobody ran emu review --branch on this c
 it and runs CI on it." The authentication reason becomes `push unread commit <sha12> to <owner/name>`, and
 `push commit <sha12> to <owner/name>` when reviewed. It does not refuse: D-149 rejected requiring the reviewed record,
 because an agent in a pseudo-terminal can write it, and that reason holds. `task_review` does not write the record
-(D-146), so a host agent's review still reads as not read. Recommended for the local landing too (decision 8.2.4).
+(D-146), so a lead agent's review still reads as not read. Recommended for the local landing too (decision 8.2.4).
 
 The answer adds `target`; emu pushes only when the answer's commit list is exactly the planned commit and its target
 is `push`, as it checks the list today (D-157).
@@ -463,7 +463,7 @@ With `--json`, the `LandDoc` gains a `pushed` object with the same fields.
   merge included (D-158).
 - `task_land_request` returns `owner_step` (local) and, when both policy keys are set, `owner_step_push`. The note says
   that the owner chooses and that the window states which.
-- The host-agent guide says the agent never pushes and may offer the push step.
+- The lead-agent guide says the agent never pushes and may offer the push step.
 
 ### 6.12 What the first cut leaves out
 
@@ -565,7 +565,7 @@ On D-045, appended:
 On D-128, appended:
 
 > **Amended (#43, owner):** the delegated flow may end at "published": the confirmed commit on `emu/<task>/<sha12>`
-> of the owner's remote (D-045's amendment). A host agent still cannot push: `task_land_request` returns the owner
+> of the owner's remote (D-045's amendment). A lead agent still cannot push: `task_land_request` returns the owner
 > step, and the push happens only behind emu-confirm. Rule R7 of docs/design/host-tasks.md section 3 reads: "Pushing
 > is the owner's `git push`, or `emu land --push` behind the owner's confirmation." The pull-request landing (#275 in
 > section 14) is reduced to opening the pull request (`emu land --pr`).
@@ -627,7 +627,7 @@ from the session's HOME for a push. The push's environment is the owner's.
 
 - DECISIONS.md: the amendments of section 8.4 on D-045 and D-128, an entry for the push landing, an entry for
   `emu-land-confirm/3`, the topics index.
-- docs/concepts.md: "From session to push", "Landing" and "What an injected host agent can still do" (a push
+- docs/concepts.md: "From session to push", "Landing" and "What an injected lead agent can still do" (a push
   publishes and runs CI; section 3.3).
 - docs/reference/: "Landing a commit" (`--push`), the policy keys, the GitHub settings of section 3.5.
 - docs/design/host-tasks.md: R7, section 9.4, section 10.2 and section 14 point here.

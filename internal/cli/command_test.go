@@ -72,7 +72,7 @@ var commandLines = []struct {
 	{[]string{"host", "serve"}, "usage: emu host serve "},
 	{[]string{"host", "setup"}, "usage: emu host setup "},
 	{[]string{"host", "check"}, "usage: emu host check "},
-	{[]string{"host", "run"}, "usage: emu host run "},
+	{[]string{"lead"}, "usage: emu lead "},
 	{[]string{"login", "add"}, "usage: emu login add "},
 	{[]string{"login", "ls"}, "usage: emu login ls "},
 	{[]string{"login", "rm"}, "usage: emu login rm "},
@@ -149,7 +149,7 @@ func TestParseCommandRejectsExtraOperand(t *testing.T) {
 		{"host", "serve", "a", "b"}, {"host", "serve", "--net", "dev"},
 		{"host", "setup"}, {"host", "setup", "gemini"}, {"host", "setup", "claude", "a", "b"}, {"host", "setup", "claude", "--domain"},
 		{"host", "setup", "claude", "--refresh", "--web"}, {"host", "setup", "claude", "--domain", "bad host"},
-		{"host", "check", "a", "b"}, {"host", "check", "--json"}, {"host", "run"}, {"host", "run", "gemini"}, {"host", "run", "claude", "a", "b"},
+		{"host", "check", "a", "b"}, {"host", "check", "--json"}, {"lead"}, {"lead", "gemini"}, {"lead", "claude", "a", "b"},
 		{"completion", "zsh", "fish"}, {"completion", "tcsh"},
 	} {
 		cmd, err := ParseCommand(args)

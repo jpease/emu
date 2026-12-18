@@ -1,8 +1,8 @@
-// Package hostprofile generates and checks the lock-down profile of a host agent's tool
+// Package hostprofile generates and checks the lock-down profile of a lead agent's tool
 // (docs/design/host-tasks.md section 6.2, D-153, D-147): for each of claude, codex and omp, the tool's own
 // configuration (no shell, edit or write tools; emu's control surface as the only MCP server), an srt settings file
 // (Anthropic's sandbox-runtime, which confines the tool itself) and the environment the sandboxed tool starts with.
-// Confinement is required: a profile is always launched under srt (`emu host run`), and Check fails on a tool that
+// Confinement is required: a profile is always launched under srt (`emu lead`), and Check fails on a tool that
 // runs outside it. Everything here is pure: Generate builds the files from an Env, Check compares them with the disk
 // and the process list it is given, and the command layer does the file and process I/O.
 package hostprofile
@@ -19,7 +19,7 @@ import (
 	"strings"
 )
 
-// Tool is a host agent's tool the profile supports.
+// Tool is a lead agent's tool the profile supports.
 type Tool string
 
 // The supported tools.
@@ -39,7 +39,7 @@ func ParseTool(s string) (Tool, error) {
 			return t, nil
 		}
 	}
-	return "", fmt.Errorf("unknown host tool %q: choose claude, codex or omp", s)
+	return "", fmt.Errorf("unknown lead tool %q: choose claude, codex or omp", s)
 }
 
 // String is the tool's name, which is also its command.
@@ -231,7 +231,7 @@ func Generate(t Tool, e Env, o Options) (Profile, error) {
 	case OMP:
 		p, err = ompProfile(e, o)
 	default:
-		return Profile{}, fmt.Errorf("unknown host tool %q", t)
+		return Profile{}, fmt.Errorf("unknown lead tool %q", t)
 	}
 	if err != nil {
 		return Profile{}, err

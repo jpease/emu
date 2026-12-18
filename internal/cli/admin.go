@@ -82,7 +82,7 @@ Scheduled runs (macOS launchd; see emu schedule add --help):
   schedule rm [--force] NAME          unload a schedule's LaunchAgent and delete it (its log is kept)
   schedule resume NAME                run a schedule again after a refused import paused it
 
-Delegated tasks (a host agent's sessions; see emu task start --help and docs/design/host-tasks.md):
+Delegated tasks (a lead agent's sessions; see emu task start --help and docs/design/host-tasks.md):
   task start NAME --prompt TEXT [--base BRANCH] [repo]   start task NAME detached in a workspace of its own on the repo's
                    policy tool and caps and --net llm (task_net in policy.toml may give dev); returns at once with its
                    state; a clean end imports to refs/agent/<task workspace>/*; refused when the machine cap is full
@@ -99,13 +99,13 @@ Delegated tasks (a host agent's sessions; see emu task start --help and docs/des
   task cancel NAME [repo]             stop the task's session (or end a waiting task) and keep its workspace (emu import --task NAME brings it back)
   task forget (NAME | --names NAMES | --landed) [repo]   retire finished tasks: their workspace and record go as emu rm removes them,
                    and their imported refs too once their work landed (--landed: every task whose work landed)
-  host serve [repo]                   serve the repo's task tools to a host agent (MCP, through the front emu-taskctl) on an
-                   owner-only socket, bound to that repo; run it outside the host tool's sandbox
-  host setup claude|codex|omp [--print] [--web] [--domain HOST] [--mcp-config FILE] [repo]   write the host tool's lock-down
+  lead claude|codex|omp [repo] [-- ARG ...]   start a lead agent: the tool under srt with its profile (written on first use),
+                   the task control surface running outside the sandbox (confinement is required: srt is a dependency)
+  host serve [repo]                   serve the repo's task tools to a lead agent (MCP, through the front emu-taskctl) on an
+                   owner-only socket, bound to that repo; run it outside the lead tool's sandbox
+  host setup claude|codex|omp [--print] [--web] [--domain HOST] [--mcp-config FILE] [repo]   write the lead tool's lock-down
                    profile: its configuration (no shell, edit, write or web tool; emu's tools as its only MCP server) and
                    the srt settings that confine the tool itself; edits no global tool configuration
-  host run claude|codex|omp [repo] [-- ARG ...]   start the tool under srt with its profile, the control surface running
-                   outside the sandbox (confinement is required: srt is a dependency)
   host check [repo]                   check the profiles, that each tool in the repo runs under srt, and list what a profile
                    cannot restrict; exits non-zero on a tool running unconfined or a profile that drifted
 

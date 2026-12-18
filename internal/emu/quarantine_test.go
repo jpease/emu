@@ -275,6 +275,10 @@ func TestLogLineShowsTaskActions(t *testing.T) {
 		{workspace.SessionEvent{Event: workspace.EventEnd, Session: "s1", Task: "fix", Reason: "exited"}, "end        s1 task fix exited"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_land_request", Task: "fix", Surface: workspace.SurfaceControl,
 			Branch: "feat\x1b[2J", Commit: "0123456789abcdef"}, "call task_land_request fix via control branch feat[2J 0123456789ab"},
+		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_start", Task: "fix", Surface: workspace.SurfaceControl,
+			Issues: []int{187, 197}}, "call task_start fix via control --issue 187 --issue 197"},
+		{workspace.SessionEvent{Event: workspace.EventTask, Action: "start", Task: "fix", Surface: workspace.SurfaceControl, Tool: "claude",
+			Yolo: true, Issues: []int{187}}, "start fix via control claude --yolo --issue 187"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_status", Surface: workspace.SurfaceControl,
 			Error: "bad name"}, "call task_status via control error: bad name"},
 	} {

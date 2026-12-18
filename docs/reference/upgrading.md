@@ -27,6 +27,8 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
   vm golden provision` and `emu vm doctor`, which name the marker `/etc/emu/admin-password-kept`. Delete `base.bundle`
   in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This repeats the manual Setup
   Assistant step ([apple.md](../apple.md)).
-- **Host-agent profiles.** When the profiles' rules get stricter, run `emu host setup claude|codex|omp REPO` again for
+- **`emu host run` is now `emu lead`.** Change scripts, notes and shell history: `emu lead claude|codex|omp REPO`. Profiles
+  you already wrote stay valid and are rewritten at each launch; with none, `emu lead` writes the default.
+- **Lead-agent profiles.** When the profiles' rules get stricter, run `emu host setup claude|codex|omp REPO` again for
   each repo you set up. `emu host check REPO` reports a profile that differs from the one the new build would write and
-  exits non-zero. `emu host run` also rewrites the profile at its next launch.
+  exits non-zero. `emu lead` also rewrites the profile at its next launch.

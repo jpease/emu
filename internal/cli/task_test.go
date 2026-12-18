@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,23 @@ func TestParseTaskStart(t *testing.T) {
 	cmd, err = ParseCommand([]string{"task", "start", "--wait", "fix-login", "--prompt", "x", "/r/app"})
 	if o, ok := cmd.(taskStartCommand); err != nil || !ok || !o.Wait || o.RepoArg != "/r/app" || o.Prompt != "x" {
 		t.Errorf("--wait: %#v, %v", cmd, err)
+	}
+}
+
+// --issue is repeatable and takes only an issue number; the count and duplicates are refused when the task starts.
+func TestParseTaskStartIssues(t *testing.T) {
+	cmd, err := ParseCommand([]string{"task", "start", "--issue", "187", "fix-login", "--prompt", "x", "--issue", "197"})
+	if o, ok := cmd.(taskStartCommand); err != nil || !ok || !slices.Equal(o.Issues, []int{187, 197}) {
+		t.Errorf("got %#v, %v", cmd, err)
+	}
+	cmd, err = ParseCommand([]string{"task", "start", "fix-login", "--prompt", "x"})
+	if o, ok := cmd.(taskStartCommand); err != nil || !ok || len(o.Issues) != 0 {
+		t.Errorf("default: %#v, %v", cmd, err)
+	}
+	for _, args := range [][]string{{"--issue", "0"}, {"--issue", "-1"}, {"--issue", "#4"}, {"--issue", "1,2"}, {"--issue", ""}, {"--issue"}, {"--pr", "4"}, {"--issues"}} {
+		if _, err := ParseCommand(append([]string{"task", "start", "fix-login", "--prompt", "x"}, args...)); err == nil {
+			t.Errorf("%q accepted", args)
+		}
 	}
 }
 

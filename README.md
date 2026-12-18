@@ -128,7 +128,7 @@ then compares failures against the base and flags only a branch with a new failu
 Without a usable report on both runs, a failing branch stays flagged.
 
 To resume a repo's workspace between runs, see [Iterating on a repo](docs/guides/iterating-on-a-repo.md). To let a host
-agent hand work to emu sessions, see [Delegating from a host agent](docs/guides/delegating-from-a-host-agent.md).
+agent hand work to emu sessions, see [Delegating from a lead agent](docs/guides/delegating-from-a-host-agent.md).
 
 ## Platform support
 

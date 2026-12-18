@@ -80,7 +80,7 @@ func (ob outbox) doc() outboxDoc {
 	return d
 }
 
-// actions is what a host agent may run next on the outbox: --file, only while a draft is ready and refuseFiling
+// actions is what a lead agent may run next on the outbox: --file, only while a draft is ready and refuseFiling
 // does not stop it. Never --yes, --sum, --reviewed or --accept-secret, which are overrides or hand a program the way
 // past a review.
 func (ob outbox) actions() []sys.Action {

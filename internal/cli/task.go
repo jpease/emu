@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
@@ -15,7 +16,7 @@ import (
 const (
 	taskUsage = `usage: emu task <start|ls|conflicts|status|result|send|cancel|forget>
 
-Delegated tasks (docs/design/host-tasks.md): a session started for a host agent that returns at once, runs on
+Delegated tasks (docs/design/host-tasks.md): a session started for a lead agent that returns at once, runs on
 without its caller, and imports its own work when it ends cleanly. 'emu task <command> --help' describes one.
 Tasks are the repository's: run in a linked worktree with no policy [repo] table of its own, every command names the
 tasks of its main checkout.
@@ -67,12 +68,12 @@ here can still conflict when landed after another branch; emu land works each me
             the conflicts are printed between BEGIN and END lines when stdout is not a terminal.
   repo      the git repository (default: the one containing the current directory)
 `
-	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]
+	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]... [--wait] [repo]
 
 Start task NAME of the repo and return at once with its name and state; the session runs on without the caller,
 detached, its output in ~/Library/Logs/emu-task-<workspace>.log. A task has a workspace of its own (an empty HOME,
 no checkout on the host), seeded from BRANCH, and nothing else is chosen by the caller but a tool and a model from
-the owner's list: it runs the tool policy.toml names for the repo (or --tool), non-interactively on TEXT, in the tool's no-prompt mode (--yolo) unless the repo's policy sets
+the owner's list and issue numbers of the repo's tracker: it runs the tool policy.toml names for the repo (or --tool), non-interactively on TEXT, in the tool's no-prompt mode (--yolo) unless the repo's policy sets
 task_yolo = false, with the repo's policy caps and on --net llm unless the repo's policy sets task_net = "dev". When
 its session exits 0 the work is imported as 'emu import --task NAME'
 would, with no override, to refs/agent/<task workspace>/*; a refused import leaves the task refused, paused until the
@@ -91,6 +92,12 @@ owner's 'emu import --task NAME' succeeds.
   --model MODEL  run the tool on MODEL, passed through the tool's own --model flag; a short identifier (letters,
                  digits and . _ - / :) that task_tools lists for the tool. With no task_tools, --tool and --model
                  are refused and the task runs the policy tool on its default model. The choice is recorded
+  --issue N      stage issue N of the repo's policy issues_repo for the task's sessions as $EMU_CONTEXT/issue-N.md and
+                 issue-N.json, as 'emu run --issue N' does: fetched with the host's gh when each session starts (so a
+                 'task send' sees the issue as it is then), marked untrusted input, and the same public-tracker rule
+                 applies (nothing is checked on --net llm; on dev a public tracker is refused unless the repo's
+                 policy sets allow_public_tracker). Give it again for more issues, at most 20, each once. Refused at
+                 once when the repo's policy has no issues_repo. The task's record keeps the numbers, never the text
   --wait         when the machine cap is full, queue the task instead of refusing the start (see below)
   repo           the git repository (default: the one containing the current directory)
 
@@ -221,9 +228,10 @@ The detached process emu task start leaves running. It is not meant to be run by
 `
 )
 
-// parseTaskStart parses `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait]
-// [repo]`, options in any position. It knows no other option, so no caller can ask for a wider profile, --yolo or a
-// flag of emu run's; the tool and model are only checked against the owner's task_tools when the task starts.
+// parseTaskStart parses `emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]...
+// [--wait] [repo]`, options in any position. It knows no other option, so no caller can ask for a wider profile,
+// --yolo or a flag of emu run's; the tool and model are only checked against the owner's task_tools when the task
+// starts, and the issue count and duplicates when it starts too.
 func parseTaskStart(args []string) (Command, error) {
 	var o task.StartOptions
 	prompted := false
@@ -235,7 +243,7 @@ func parseTaskStart(args []string) (Command, error) {
 			return nil, sys.UsageError{Help: true}
 		case a == "--wait":
 			o.Wait = true
-		case a == "--prompt" || a == "--base" || a == "--tool" || a == "--model":
+		case a == "--prompt" || a == "--base" || a == "--tool" || a == "--model" || a == "--issue":
 			if i+1 >= len(args) {
 				return nil, sys.UsageError{Msg: a + " needs a value"}
 			}
@@ -270,6 +278,11 @@ func parseTaskStartValue(o *task.StartOptions, prompted *bool, a, v string) erro
 		o.Tool, err = tool.ParseTool(v)
 	case "--model":
 		o.Model, err = tool.ParseModel(v)
+	case "--issue":
+		var n int
+		if n, err = ghctx.ParseNumber(a, v); err == nil {
+			o.Issues = append(o.Issues, n)
+		}
 	default:
 		var b repo.BranchName
 		if b, err = repo.ParseBranchName(v); err == nil {

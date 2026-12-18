@@ -18,7 +18,7 @@ default:
 # Check the tools, then build every binary (see bins).
 build: preflight bins
 
-# Build bin/emu, bin/emu-taskctl (the MCP front a host agent's tool starts for emu host serve), bin/emu-vm,
+# Build bin/emu, bin/emu-taskctl (the MCP front a lead agent's tool starts for emu host serve), bin/emu-vm,
 # bin/emu-confirm (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts
 # into a session (#281): one static binary per session platform (linux containers on either architecture, the macOS VM
 # guest), each bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the

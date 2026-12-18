@@ -9,7 +9,7 @@ import (
 )
 
 // Fence marks text a session wrote (commit subjects, diffs, verify output, outbox drafts) when emu's output goes to
-// a program rather than a person: a host agent reading `emu review` must be able to tell emu's words from the
+// a program rather than a person: a lead agent reading `emu review` must be able to tell emu's words from the
 // session's. Nonce is random per run, so session text that writes its own END line cannot close the block early.
 // The zero Fence (stdout is a terminal) wraps nothing.
 type Fence struct{ Nonce string }

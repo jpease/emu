@@ -1,5 +1,5 @@
 // Command emu-taskctl is the MCP front of emu's task control surface (internal/taskctl, docs/design/host-tasks.md
-// section 6.1, D-146). The host agent's tool (Claude Code, Codex, omp) starts it as an MCP stdio server; it forwards
+// section 6.1, D-146). The lead agent's tool (Claude Code, Codex, omp) starts it as an MCP stdio server; it forwards
 // every byte to the Unix socket `emu host serve REPO` listens on and every answer back, and holds no authority of its
 // own. It is not the MCP gateway emu-mcpgw (#110), which serves remote MCP servers to sessions.
 //

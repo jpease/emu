@@ -174,7 +174,7 @@ A branch that blocks an import lists no override: `--accept-risky` is never list
 - `command` is the runnable, shell-quoted command line. emu derives it from the item's state, with the same commands a refusal's `try:` names.
 - It never lists an override (`--accept-risky`, `--yes`, `--force`, `denied --allow`, `outbox --accept-secret`).
 - A command carries no text a session wrote, except a branch name emu validated as a ref, quoted. Draft titles, bodies and file names never appear.
-- A host agent may run a listed command; the gates still apply to it.
+- A lead agent may run a listed command; the gates still apply to it.
 - No `--json` command prints an error as JSON: a failure is text on stderr and a non-zero exit. So there is no `hint` field; the `try:` line of a refusal is that hint.
 
 ## Import pre-check in the session

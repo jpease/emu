@@ -86,6 +86,38 @@ func ShowURL(s string) string {
 	return sys.SanitizeLine(s)
 }
 
+// MaxTaskIssues is how many issues one task names: every session of the task stages them all.
+const MaxTaskIssues = 20
+
+// ParseNumberList reads the issue numbers of flag from v, separated by commas or spaces ("187,197" or "187 197").
+func ParseNumberList(flag, v string) ([]int, error) {
+	var out []int
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+		n, err := ParseNumber(flag, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// CheckTaskIssues refuses the issue numbers (already parsed, so positive) a task names when there are more than
+// MaxTaskIssues, or one twice.
+func CheckTaskIssues(nums []int) error {
+	if len(nums) > MaxTaskIssues {
+		return sys.RefuseNoTry("a task names at most " + strconv.Itoa(MaxTaskIssues) + " issues, got " + strconv.Itoa(len(nums)))
+	}
+	seen := make(map[int]bool, len(nums))
+	for _, n := range nums {
+		if seen[n] {
+			return sys.RefuseNoTry("issue " + strconv.Itoa(n) + " is named twice; a task names each issue once")
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
 // ParseNumber reads an issue or pull request number for flag.
 func ParseNumber(flag, v string) (int, error) {
 	n, err := strconv.ParseUint(v, 10, 31)

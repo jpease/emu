@@ -157,7 +157,7 @@ func orNil(s string) *string {
 // waits, send to answer a waiting task (the text is a placeholder), import of its workspace once it ended or the
 // automatic import refused. They come from the state emu recorded and nothing else; none carries an override (rule
 // R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked OwnerStep: no tool
-// runs it, so the host agent shows it to the owner and, to try again, starts a task of another name. An ended task
+// runs it, so the lead agent shows it to the owner and, to try again, starts a task of another name. An ended task
 // retryOf lets start or send take lists that one first, never both: start for a task whose first session never
 // started (D-231), send for one send accepts (checkSendable: a resumed session that never started, D-231, or a session
 // that exited non-zero, D-280).

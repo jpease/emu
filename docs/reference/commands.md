@@ -17,7 +17,7 @@ Contents:
 - [Network and allowlist](#network-and-allowlist)
 - [Credentials and MCP servers](#credentials-and-mcp-servers)
 - [VM and images](#vm-and-images)
-- [Host agents and tasks](#host-agents-and-tasks)
+- [Lead agents and tasks](#lead-agents-and-tasks)
 - [Schedules](#schedules)
 - [Admin and diagnostics](#admin-and-diagnostics)
 
@@ -96,15 +96,15 @@ Contents:
 | `vm proxy status` | Shows whether this instance's proxy VM (Squid, the Go module proxy and the key forwarders of the VM routes) runs. | [The proxy VM](linux-vm-route.md#the-proxy-vm) |
 | `vm proxy stop` | Shuts this instance's proxy VM down; the next VM session starts it again. | [The proxy VM](linux-vm-route.md#the-proxy-vm) |
 
-## Host agents and tasks
+## Lead agents and tasks
 
 | Command | What it does | Section |
 | --- | --- | --- |
-| `host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo]` | Writes the host tool's lock-down profile: its configuration and the `srt` settings that confine the tool itself. | [The host tool's lock-down profile](host-agents.md#the-host-tools-lock-down-profile) |
-| `host run claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...]` | Starts the tool under `srt` with its profile, the control surface running outside the sandbox. | [The host tool's lock-down profile](host-agents.md#the-host-tools-lock-down-profile) |
-| `host check [repo]` | Checks the profiles, that each tool in the repo runs under `srt`, and lists what a profile cannot restrict. | [The host tool's lock-down profile](host-agents.md#the-host-tools-lock-down-profile) |
-| `host serve [repo]` | Serves the repo's task tools to a host agent (MCP) on an owner-only socket, bound to that repo. | [The task control surface](host-agents.md#the-task-control-surface-emu-host-serve) |
-| `task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--wait] [repo]` | Starts task NAME detached in a workspace of its own on the repo's policy tool and caps; returns at once with its state. | [Starting a task](../guides/delegated-tasks.md#starting-a-task) |
+| `host setup claude\|codex\|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [--refresh] [repo]` | Writes the lead agent's lock-down profile with options: its configuration and the `srt` settings that confine the tool itself. Needed only to set options; `lead` writes a default profile on first use. | [The lead agent's lock-down profile](host-agents.md#the-lead-agents-lock-down-profile) |
+| `lead claude\|codex\|omp [repo] [-- TOOL-ARGUMENT ...]` | Starts the lead agent: checks `emu doctor --task`, writes a default profile on first use, serves the control surface outside the sandbox and runs the tool under `srt` with its profile. | [The lead agent's lock-down profile](host-agents.md#the-lead-agents-lock-down-profile) |
+| `host check [repo]` | Checks the profiles, that each tool in the repo runs under `srt`, and lists what a profile cannot restrict. | [The lead agent's lock-down profile](host-agents.md#the-lead-agents-lock-down-profile) |
+| `host serve [repo]` | Serves the repo's task tools to a lead agent (MCP) on an owner-only socket, bound to that repo. | [The task control surface](host-agents.md#the-task-control-surface-emu-host-serve) |
+| `task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]... [--wait] [repo]` | Starts task NAME detached in a workspace of its own on the repo's policy tool and caps; returns at once with its state. | [Starting a task](../guides/delegated-tasks.md#starting-a-task) |
 | `task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` | Lists every task of the repo: state, start, deadline, branch count, verify result and conflicts; `--wait` blocks until a listed task stops running. | [Listing tasks and waiting on them](../guides/delegated-tasks.md#listing-tasks-and-waiting-on-them) |
 | `task conflicts [--json] [repo]` | Says which finished tasks' branches conflict with the checked-out branch or each other, and on which paths. | [Imported branches and conflicts](../guides/delegated-tasks.md#imported-branches-and-conflicts) |
 | `task status [--json] NAME [repo]` | Shows where the task stands: state, exit status, each imported branch's state and the next steps. | [Status, result and the handoff note](../guides/delegated-tasks.md#status-result-and-the-handoff-note) |

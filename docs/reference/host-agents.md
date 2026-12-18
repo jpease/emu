@@ -1,18 +1,18 @@
-# Host agents: task setup, control surface and lock-down profile
+# Lead agents: task setup, control surface and lock-down profile
 
 This page is the owner's side of [Delegated tasks](../guides/delegated-tasks.md): what a repo needs before its first task,
-the task control surface a host agent uses, and the lock-down profile that confines the host tool.
+the task control surface a lead agent uses, and the lock-down profile that confines the lead's tool.
 
 Contents:
 
 - [Running tasks for a repo](#running-tasks-for-a-repo)
 - [The task control surface (`emu host serve`)](#the-task-control-surface-emu-host-serve)
-- [The host tool's lock-down profile](#the-host-tools-lock-down-profile)
+- [The lead agent's lock-down profile](#the-lead-agents-lock-down-profile)
 
 ## Running tasks for a repo
 
 A task starts only when the owner's policy names the tool it runs, and its worker reaches only what the repo's
-`task_net` gives it. Nothing a caller passes changes either. Before a host agent starts a repo's first task, the owner
+`task_net` gives it. Nothing a caller passes changes either. Before a lead agent starts a repo's first task, the owner
 goes through these steps:
 
 1. **Host.** `emu doctor` passes for the route the repo takes. On the container route that includes the image built
@@ -72,18 +72,18 @@ Design: D-270 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## The task control surface (`emu host serve`)
 
-`emu host serve` lets a host agent use the task commands as typed MCP (Model Context Protocol) tools, not through a
+`emu host serve` lets a lead agent use the task commands as typed MCP (Model Context Protocol) tools, not through a
 shell (design sections 6.1 and 12.2).
 
-- The owner runs the server outside the host tool's sandbox, one per repo.
-- The host tool starts the MCP front `emu-taskctl` (built and installed by `just install`). The front forwards bytes
+- The owner runs the server outside the lead agent's sandbox, one per repo.
+- The lead's tool starts the MCP front `emu-taskctl` (built and installed by `just install`). The front forwards bytes
   to the server's socket and holds no authority of its own.
 - It is not the MCP gateway `emu-mcpgw`, which serves remote MCP servers to sessions.
 
 ```sh
 emu host serve ~/src/app
 # emu host serve: the task control surface of /Users/me/src/app, on /Users/me/.local/state/emu/host/app-1a2b3c.sock
-# MCP front for the host tool: emu-taskctl /Users/me/.local/state/emu/host/app-1a2b3c.sock
+# MCP front for the lead's tool: emu-taskctl /Users/me/.local/state/emu/host/app-1a2b3c.sock
 ```
 
 ```json
@@ -108,9 +108,12 @@ emu host serve ~/src/app
   - A start runs as `emu task start` does (the repo's policy tool and caps, `--net llm` unless the owner's
     `task_net` says `dev`).
 - **Tools:**
-  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, and `wait`:
-    `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything else
-    refuses the call);
+  - `task_start` (`name`, `prompt`, optional `base`, `tool` and `model` from the owner's `task_tools`, `issues`, and
+    `wait`: `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything
+    else refuses the call). `issues` is issue numbers of the repo's own tracker (`"187,197"` or `"187 197"`, at most
+    20, each once) that emu stages in the task's sessions as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, untrusted
+    input the lead agent never sees. A repo with no `issues_repo`, or a public tracker on a `task_net = "dev"` task the
+    owner has not allowed, refuses the call. The `call task_start` line in the session record names the numbers, never the text;
   - `task_status` (`name`, optional `wait_seconds`);
   - `task_result` (`name`, optional `wait_seconds`);
   - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;
@@ -162,15 +165,15 @@ emu host serve ~/src/app
 - **Record:** every call, refused ones and unknown tools too, is a `call` line of the session record with surface
   `control` (see [Session record and quarantine](session-record.md)), and one line on the server's
   output. `emu log REPO` shows them as `call task_start NAME via control`.
-- **What it does not stop:** the surface is one door. A host agent that still has a shell, an edit tool or a write
-  tool can go around it (design section 1.2). The lock-down profile ([below](#the-host-tools-lock-down-profile))
+- **What it does not stop:** the surface is one door. A lead agent that still has a shell, an edit tool or a write
+  tool can go around it (design section 1.2). The lock-down profile ([below](#the-lead-agents-lock-down-profile))
   removes those tools and runs the agent under srt (confinement is required).
 
 Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260 ([DECISIONS.md](../../DECISIONS.md)).
 
-## The host tool's lock-down profile
+## The lead agent's lock-down profile
 
-`emu host setup`, `emu host run` and `emu host check` confine the host agent's tool (claude, codex or omp). The goal
+`emu lead`, `emu host setup` and `emu host check` confine the lead agent's tool (claude, codex or omp). The goal
 is that the control surface above is its only way to change anything:
 
 - no shell, edit, write or web tool;
@@ -183,22 +186,22 @@ outside it.
 It needs `srt` 0.0.79 or newer, because the profile uses the `{"path": ..., "literal": true}` entry form, which
 0.0.78 lacks. docs/design/host-tasks.md records testing 0.0.83. Install it with
 `npm install -g @anthropic-ai/sandbox-runtime` (which needs Node). For an older or unreadable `srt` version,
-`emu host setup` and `run` refuse, `emu host check` fails and `emu doctor` reports it missing. Each names the update
+`emu host setup` and `emu lead` refuse, `emu host check` fails and `emu doctor` reports it missing. Each names the update
 command `npm install -g @anthropic-ai/sandbox-runtime@latest`.
 
 ```sh
-emu host setup claude ~/src/app          # write the profile (claude | codex | omp); --print shows it and writes nothing
-emu host run claude ~/src/app            # the launcher: the control surface runs outside, claude runs under srt
-emu host run claude ~/src/app -- -p "start a task that fixes the login test"   # arguments after -- go to the tool
+emu lead claude ~/src/app                # the lead: writes a default profile on first use, the control surface runs outside, claude runs under srt
+emu host setup claude ~/src/app --web    # only to set options (claude | codex | omp); --print shows the profile and writes nothing
+emu lead claude ~/src/app -- -p "start a task that fixes the login test"   # arguments after -- go to the tool
 emu host check ~/src/app                 # drift, tools running unconfined, and what the profile cannot restrict
 ```
 
-- **Files:** setup writes two directories. Undo a profile by deleting them.
+- **Files:** the profile is two directories (written on first `emu lead` or by `emu host setup`). Undo a profile by deleting them.
   - `$EMU_STATE/host/profile/<repo slug>/<tool>/` holds `srt.json`, the tool's configuration, `options.json`, and for
     claude the guide `host-agent-guide.md`. It is owner-only and read-only to the sandbox.
   - `$EMU_TMP/host/<repo slug>/<tool>/` holds what the tool must write.
   - The sandbox never writes under `$EMU_STATE`, where the control socket is.
-- **The host-agent guide:** setup installs `internal/hostprofile/host-agent-guide.md` where the tool loads
+- **The lead-agent guide:** setup installs `internal/hostprofile/host-agent-guide.md` where the tool loads
   instructions. claude gets `--append-system-prompt-file` naming `host-agent-guide.md` in the profile directory.
   codex and omp read it as the `AGENTS.md` of their profile home (`$EMU_TMP/host/<repo slug>/<tool>/home` and
   `agent`), which the sandbox write-denies. The guide tells the agent to:
@@ -255,9 +258,11 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
     so they reach only what it lets the tool reach.
   - `--refresh` writes the profile again from the options saved by the last setup.
 
-  Options are saved, and a setup without options resets them. `emu host run` rewrites the profile at each launch, so
+  Options are saved, and a setup without options resets them. `emu lead` writes the default profile when none exists, and rewrites the profile with the saved options at each launch, so
   hand edits to the generated files do not last.
-- **`emu host run TOOL [repo] [-- ARG ...]`:** writes the profile and serves the control surface in its own process
+- **`emu lead TOOL [repo] [-- ARG ...]`:** first reads the checks of `emu doctor --task`: a repo whose tasks cannot
+  start is refused, naming the policy line that fixes it, and a missing advisory check (no `verify`, no registry for a
+  language the repo uses, a stale proxy) is printed as a note. It then writes the profile and serves the control surface in its own process
   (outside the sandbox; log `$EMU_STATE/host/<repo slug>.log`), unless one already serves the repo. It runs the tool
   under srt in the repo and stops the surface when the tool ends. It exits with the tool's status.
 - **`emu host check [repo]`** exits non-zero on:
@@ -276,7 +281,7 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
 - **What the profile cannot restrict** (`emu host check` prints it per tool):
   - the provider: everything the tool can read it can send to its domain;
   - server-side web search (only the tool's setting turns it off);
-  - a tool started without `emu host run` (only reported, and only while it runs);
+  - a tool started without `emu lead` (only reported, and only while it runs);
   - the repo's `.git`;
   - what stays readable outside the home directory (`/etc`, `/usr`, `/opt` with Homebrew's data, `/Library` and the
     like);

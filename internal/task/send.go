@@ -91,8 +91,13 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 	if err := checkBase(t, root, o.Base, time.Now()); err != nil {
 		return root, t, nil, err
 	}
-	if _, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text); err != nil {
+	if _, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text, t.Issues); err != nil {
 		return root, t, nil, err
+	}
+	if len(t.Issues) > 0 {
+		if err := h.CheckIssues(p, root.String(), t.Issues); err != nil {
+			return root, t, nil, err
+		}
 	}
 	return root, t, p, h.scanText("text", "sent", o.Text)
 }

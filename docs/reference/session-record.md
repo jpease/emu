@@ -37,7 +37,7 @@ Each event adds its own fields:
   `not-run`) and `untrusted`. An import refused before its branches were assessed records only the error.
 - `outbox`: `filed` (`file`, `sha256`, `issue` URL, `untrusted`), and `error` when filing stopped.
 - `task`: one task action. It has `action` (`start`, `cancel`, `send`, `land`, `forget`, `call`), `surface` (`terminal`, or
-  `control` for the host agent's control surface), `task` (the task's name) and `workspace` (the task workspace's
+  `control` for the lead agent's control surface), `task` (the task's name) and `workspace` (the task workspace's
   slug). Its `slug` is the repo's own. Each action adds fields:
   - `start` adds `tool`, `model` (when the caller picked one from `task_tools`) and `yolo` (true when the task runs the
     tool's no-prompt mode, from `task_yolo`).
@@ -106,7 +106,7 @@ Nothing is deleted. `emu quarantine` then prints:
 - each task workspace's name.
 
 `--lift` asks first and removes every mark it set. It refuses without a terminal on stdin and stdout, or with
-`--no-input`: a host agent may quarantine, never lift.
+`--no-input`: a lead agent may quarantine, never lift.
 
 `emu rm --force REPO` discards the workspaces, the task workspaces and every mark. It refuses while a task runs or
 holds unimported work. `emu rm --force WORKSPACE` discards one task workspace. `emu rm --archive` refuses a

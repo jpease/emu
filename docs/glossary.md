@@ -13,9 +13,9 @@ The terms the README and the other docs use. Each entry is short and links to th
   the placeholder `emu-proxy-held`. A prompt-injected agent can't read a held key, but it can still spend it through the
   forwarder until the session ends, so use keys with a spend limit. See [Held provider
   keys](concepts.md#held-provider-keys).
-- **host agent**: An agent such as Claude Code, Codex or omp that runs on your Mac, outside any session, and drives emu
-  for you. It starts tasks and gets their results back, and emu runs its tool under `srt`. See [Host
-  agents](concepts.md#host-agents).
+- **lead agent**: The agent you start with `emu lead` on your Mac (Claude Code, Codex or omp), outside any session. It
+  starts workers as tasks and gets their results back, and emu runs its tool under `srt`. Formerly called the host
+  agent. See [Lead agents](concepts.md#lead-agents).
 - **imported branch**: A branch that `emu import` brings back from a session, stored as `refs/agent/<slug>/*`. Nothing
   is checked out or merged, and every imported commit is untrusted code until you review and land it. See [Getting work
   out](concepts.md#getting-work-out).
@@ -55,11 +55,13 @@ The terms the README and the other docs use. Each entry is short and links to th
   [Images](install.md#images) and [Building images](reference/images.md#building-images-emu-build).
 - **slug**: The short name emu gives a workspace. It appears in the workspace's HOME volume, `emu-home-<slug>`, and in
   the refs of imported branches, `refs/agent/<slug>/*`. See [Running](reference/running.md).
-- **srt**: Anthropic's sandbox-runtime. `emu host run` starts a host agent's tool only under `srt`, and `emu host` needs
+- **srt**: Anthropic's sandbox-runtime. `emu lead` starts a lead agent's tool only under `srt`, and `emu host` needs
   `srt` 0.0.79 or newer. See
-  [The host tool's lock-down profile](reference/host-agents.md#the-host-tools-lock-down-profile).
-- **task**: A session that emu runs on behalf of a host agent, with its own workspace, clone and empty HOME. `emu task
+  [The lead agent's lock-down profile](reference/host-agents.md#the-lead-agents-lock-down-profile).
+- **task**: A session that emu runs on behalf of a lead agent, with its own workspace, clone and empty HOME. `emu task
   start` returns at once, and a clean end imports the work itself. See [Delegated tasks](guides/delegated-tasks.md).
+- **worker**: A sandboxed session that a lead agent delegates work to, started as a task. Unlike a subagent in the lead's
+  own tool, a worker is a separate session with its own caps. See [Delegated tasks](guides/delegated-tasks.md).
 - **verify**: A repo policy key naming a command that `emu import` runs against each imported branch tip, in a container
   or throwaway VM. `emu verify` runs it on demand, and a failure flags the branch but never blocks the import. Inside a
   session, `emu-verify` runs it as feedback to the agent only. See [Verifying imported

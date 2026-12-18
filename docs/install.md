@@ -38,7 +38,7 @@ to build it there (CI builds it on Linux with `go build ./...`).
 - **Docker** with buildx and compose, on a Linux host only, for the container route. macOS needs none.
 - **`sudo`**, only for `emu vm install` and `emu vm uninstall`, which set up the VM routes' network filter.
 - **[`srt`](https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime)** (`npm install -g
-  @anthropic-ai/sandbox-runtime`, version 0.0.79 or newer), only for `emu host`, where a host agent's tool runs under
+  @anthropic-ai/sandbox-runtime`, version 0.0.79 or newer), only for `emu lead` and `emu host`, where a lead agent's tool runs under
   it.
 - **The session image**, a multi-GB download (a rough figure, not measured): see [Images](#images).
 
@@ -96,7 +96,7 @@ one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when
 asking; `just install` fixes it. `emu build refresh` brings the container image up to date, because sessions refuse an
 image built from other assets than the binary's.
 
-After some upgrades you also need to run `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again.
+After some upgrades you also need to run `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again (if you set options).
 [reference/upgrading.md](reference/upgrading.md) lists which, and how to recover a VM session that was killed before it
 exported. `emu vm doctor` and `emu host check` tell you when they apply.
 
@@ -155,7 +155,7 @@ binary, and the work in workspaces is deleted for good.
 
    `~/.config/emu` holds your env file of provider keys, `policy.toml` and any image extensions under `images/`. Delete
    the Keychain item after the env file, which it decrypts. `~/.local/state/emu` holds the records of workspaces,
-   shared logins, MCP tokens and host-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
+   shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
    every instance shares, on macOS the image cache (`images/`) among it. The branches `emu import` made live in your
    repos under `refs/agent/`: `git for-each-ref refs/agent` lists them and `git update-ref -d REF` deletes one.
 

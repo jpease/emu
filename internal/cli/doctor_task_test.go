@@ -69,6 +69,26 @@ mem = "%s"
 	}
 }
 
+// A lead agent launched on a repo whose tasks cannot start is refused at launch with the policy line that fixes it; a
+// repo that can start tasks but lacks advice (a registry for its language, a verify command) launches with notes.
+func TestLeadPreflight(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	var out bytes.Buffer
+	err := leadPreflight(&out, taskChecks(taskDoctorFor(t, root, "", repo.LangGo)))
+	if err == nil || !strings.Contains(err.Error(), "tasks cannot start in this repo") || !strings.Contains(err.Error(), "tool = ") || out.Len() != 0 {
+		t.Errorf("no tool: err %v, output %q", err, out.String())
+	}
+	out.Reset()
+	if err := leadPreflight(&out, taskChecks(taskDoctorFor(t, root, "tool = \"claude\"\n", repo.LangGo))); err != nil {
+		t.Fatalf("a repo that can start tasks is refused: %v", err)
+	}
+	for _, want := range []string{"note: go modules", `task_net = "dev"`, "note: verify"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("notes lack %q:\n%s", want, out.String())
+		}
+	}
+}
+
 // checksByName indexes checks by name; every name must be unique.
 func checksByName(t *testing.T, checks []doctorCheck) map[string]doctorCheck {
 	t.Helper()

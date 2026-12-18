@@ -184,7 +184,7 @@ func checkFiles(want Profile, in Input, o Options) []Finding {
 		out = append([]Finding{{Info, strings.Join(same, ", ") + " match the profile"}}, out...)
 	}
 	if drift {
-		out = append(out, Finding{Fix, fmt.Sprintf("`emu host run %s` writes the profile again at its next launch, and so does `emu host setup %s` (in %s)", want.Tool, want.Tool, want.Dir)})
+		out = append(out, Finding{Fix, fmt.Sprintf("`emu lead %s` writes the profile again at its next launch, and so does `emu host setup %s` (in %s)", want.Tool, want.Tool, want.Dir)})
 	}
 	return out
 }
@@ -438,7 +438,7 @@ func Limits(t Tool) []string {
 	l := []string{
 		"the provider: everything the tool can read it can send to " + provider + " (and to the hosts --domain adds); srt allows that domain",
 		"server-side web search: it runs at the provider, beyond srt, so only the tool's own settings turn it off (the profile does, unless --web)",
-		"a tool started without `emu host run`: srt confines a tool only when it starts it, and check sees such a tool only while it runs",
+		"a tool started without `emu lead`: srt confines a tool only when it starts it, and check sees such a tool only while it runs",
 		"the repo's .git: its history, other branches and .git/config stay readable, and a file created in the repo or a submodule after the launch stays readable until the next launch [INFERENCE from srt's path rules; not tested]",
 		"the rest of the machine: what lies outside the home directory, /Volumes, the owner's temporary directories ($TMPDIR, /private/tmp) and /Users/Shared stays readable, such as /etc, /usr, /opt (Homebrew's data under /opt/homebrew), /Library, /Applications and the rest of /private/var, the owner's cache directory beside $TMPDIR included",
 	}

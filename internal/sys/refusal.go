@@ -74,7 +74,7 @@ func (c Console) Gate(what, try string) error {
 // outbox --file --yes), through only when a person is at a terminal: stdin and stdout are terminals and --no-input is
 // off. unattended is the host policy naming the override in unattended_overrides, which lets it through anyway. A
 // refusal's try is review, the command that shows what the override would let through, never the override itself:
-// a program driving emu (a host agent) reads text the session wrote and must not be handed the way past the gate.
+// a program driving emu (a lead agent) reads text the session wrote and must not be handed the way past the gate.
 func (c Console) Override(flag string, unattended bool, review string) error {
 	if unattended {
 		return nil
