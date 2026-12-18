@@ -200,18 +200,7 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 	if err != nil || !repo.IsTaskSlugOf(slug, parent, name) {
 		return Task{}, bad
 	}
-	if _, err := repo.ParseBranchName(r.Base); err != nil {
-		return Task{}, bad
-	}
-	for _, s := range []string{r.Seed, r.TrunkSeed, r.ResetSeed} {
-		if s != "" && !repo.ObjectID.MatchString(s) {
-			return Task{}, bad
-		}
-	}
-	if _, err := repo.ParseBranchName(r.ResetBase); r.ResetBase != "" && err != nil {
-		return Task{}, bad
-	}
-	if slices.ContainsFunc(r.Issues, func(n int) bool { return n <= 0 }) || ghctx.CheckTaskIssues(r.Issues) != nil {
+	if !validRecordRefs(r) {
 		return Task{}, bad
 	}
 	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created, Tool: r.Tool, Session: r.Session,
@@ -226,6 +215,23 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 		}
 	}
 	return t, nil
+}
+
+// validRecordRefs is whether r's base is a branch name, its seeds are object ids, its reset base is empty or a branch
+// name, and its issue numbers are positive, at most ghctx.MaxTaskIssues and distinct.
+func validRecordRefs(r taskRecord) bool {
+	if _, err := repo.ParseBranchName(r.Base); err != nil {
+		return false
+	}
+	for _, s := range []string{r.Seed, r.TrunkSeed, r.ResetSeed} {
+		if s != "" && !repo.ObjectID.MatchString(s) {
+			return false
+		}
+	}
+	if _, err := repo.ParseBranchName(r.ResetBase); r.ResetBase != "" && err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(r.Issues, func(n int) bool { return n <= 0 }) && ghctx.CheckTaskIssues(r.Issues) == nil
 }
 
 func writeTask(c *config.Config, t Task) error {
