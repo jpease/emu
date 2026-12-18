@@ -47,6 +47,7 @@ type SessionNotes struct {
 	mu     sync.Mutex
 	reason string
 	mem    *MemCap
+	oom    string
 }
 
 // Started passes s to OnStart.
@@ -89,6 +90,29 @@ func (n *SessionNotes) OOMCap() *MemCap {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.mem
+}
+
+// NoteGuestOOM records that the guest's kernel killed processes for memory, as the short fact fact (a session's
+// console shows it, D-521). It is a note, not an end: the session may have gone on. The first fact given stands.
+func (n *SessionNotes) NoteGuestOOM(fact string) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.oom == "" {
+		n.oom = fact
+	}
+}
+
+// GuestOOM is the fact NoteGuestOOM recorded; "" when none was.
+func (n *SessionNotes) GuestOOM() string {
+	if n == nil {
+		return ""
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.oom
 }
 
 // Reason is the first reason End recorded; "" when the backend ended nothing (the tool exited).

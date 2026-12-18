@@ -61,6 +61,8 @@ type RunOptions struct {
 	// OOMCap is set when a session ended by its memory cap: the cap the backend applied. The caller reads it after the
 	// run to name the cap, as o.Mem alone cannot when it was unset.
 	OOMCap      *MemCap
+	// GuestOOM is set after a Linux VM session whose guest kernel killed processes for memory: the short fact (D-521).
+	GuestOOM    string
 	Shm         *sys.Mem          // /dev/shm size; nil: the route's default
 	Env         map[string]string // the repo's policy env: non-secret literals for container sessions
 	CPUs        string

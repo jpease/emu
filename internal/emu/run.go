@@ -593,7 +593,7 @@ func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopk
 	}
 	s.GitHubContext, s.MCP, s.Notes, s.Precheck = ghDir, mcp, rec.notes, pre
 	rc, err := d.Run(ctx, idle, s)
-	o.OOMCap = rec.notes.OOMCap()
+	o.OOMCap, o.GuestOOM = rec.notes.OOMCap(), rec.notes.GuestOOM()
 	_, span = sys.StartSpan(driver.ToolExited(ctx), spanRecordEnd)
 	rec.ended(rc, err)
 	span.End(nil)

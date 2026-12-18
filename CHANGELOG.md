@@ -10,6 +10,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu doctor --legacy` lists the old container route's workspace volumes that hold commits the host repo lacks, or
   uncommitted files. It reads them in containers with no network and read-only mounts.
+- `emu doctor --task` warns when `mem` times `machine_cap`, plus the proxy VM, exceeds the Linux VM memory cap
+  (`linux_vm_mem`, else half the host's memory), so the sessions could not all run at once.
+- `emu task result` states when a Linux VM session's kernel killed a process for memory (`guest memory:` line,
+  `guest_oom` in `--json`).
 - `emu doctor` names a loaded `com.emu.reap` agent that runs a different emu than `~/.local/bin/emu`.
 - `emu doctor --task` names each `task_tools` tool that has no shared login, with `emu login add`.
 - `emu task result`, `task status`, `task list` and `emu review` suggest `emu land --push` when the repo's policy sets

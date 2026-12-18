@@ -479,7 +479,10 @@ no conflicts
   - No override is ever listed (`--accept-risky` stays a person's step), and no verify run, which has no `--task`
     yet.
 - **result:** `emu task result [--json] NAME [repo]` returns what a subagent returns. Its `--json` object is the
-  status's, with four differences:
+  status's, with five differences:
+  - `guest_oom` is, for a Linux VM session whose guest kernel killed processes for memory, the fact read from the
+    session's console at its end (`the guest kernel killed 1 process for memory (oxlint)`), `null` otherwise; the text
+    form prints it as `guest memory: ...`. macOS guests have no such console, so it is `null` for them.
   - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace but
     those in `unchanged` and `superseded` (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
     `verify_result`).

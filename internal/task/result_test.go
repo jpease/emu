@@ -349,3 +349,32 @@ func TestResultNamesTheTasksOutboxWhenItHoldsDrafts(t *testing.T) {
 		t.Errorf("an unreadable outbox: %+v", d)
 	}
 }
+
+// The guest kernel's memory kills are in the result, in text and JSON, and absent without any.
+func TestResultStatesTheGuestsMemoryKill(t *testing.T) {
+	st := importedClean()
+	st.GuestOOM = "the guest kernel killed 1 process for memory (oxlint)"
+	s := newShown(t, st)
+	if d := s.result(t); d.GuestOOM == nil || *d.GuestOOM != st.GuestOOM {
+		t.Errorf("guest_oom = %v", d.GuestOOM)
+	}
+	s.out.Reset()
+	if err := Result(s.h, s.opts(t, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "guest memory: "+st.GuestOOM+"\n") {
+		t.Errorf("text lacks the kill:\n%s", s.out)
+	}
+
+	s = newShown(t, importedClean())
+	if d := s.result(t); d.GuestOOM != nil {
+		t.Errorf("guest_oom = %v, want null", *d.GuestOOM)
+	}
+	s.out.Reset()
+	if err := Result(s.h, s.opts(t, false)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.out.String(), "guest memory") {
+		t.Errorf("text names a kill that did not happen:\n%s", s.out)
+	}
+}

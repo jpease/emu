@@ -94,6 +94,10 @@ type TaskStatus struct {
 	Cause   string    `json:"cause,omitempty"`
 	RetryAt time.Time `json:"retry_at,omitzero"`
 	Updated time.Time `json:"updated,omitzero"`
+	// GuestOOM is the fact that a Linux VM session's guest kernel killed processes for memory, read from the session's
+	// console at its teardown (D-521): "the guest kernel killed 1 process for memory (oxlint)". "" when none was seen,
+	// for a session on another route and for a record from before it existed.
+	GuestOOM string `json:"guest_oom,omitempty"`
 	// Deadline is when the running session's own deadline (--timeout) ends it; zero until the runner has started the
 	// session, and again once the state moves on.
 	Deadline time.Time `json:"deadline,omitzero"`

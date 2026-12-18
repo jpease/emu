@@ -858,6 +858,18 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 // D-231) and records no cause; one that ran and exited non-zero records the provider's cause, and send may continue it
 // (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark and is neither.
 func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
+	err = h.settleSession(t, root, opts, rc, reason, failure, err)
+	if opts != nil && opts.GuestOOM != "" {
+		_, uerr := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) { s.GuestOOM = opts.GuestOOM })
+		if uerr != nil {
+			h.log(t, "cannot record the guest's memory kill: "+uerr.Error())
+		}
+	}
+	return err
+}
+
+// settleSession is afterSession's recording of the task's end.
+func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
 	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 	switch {
 	case !ok || cur.Slug != t.Slug:

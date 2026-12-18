@@ -86,6 +86,7 @@ type ResultDoc struct {
 	EndReason  *string              `json:"end_reason"` // as StatusDoc's
 	Cause      *string              `json:"cause"`      // as StatusDoc's
 	RetryAt    *time.Time           `json:"retry_at"`   // as StatusDoc's
+	GuestOOM   *string              `json:"guest_oom"`  // the guest kernel's memory kills seen on the console (D-521); null when none
 	Branches   []importer.BranchDoc `json:"branches"`   // as StatusDoc's: those in Unchanged and Superseded left out
 	Unchanged  []UnchangedBranch    `json:"unchanged"`  // as StatusDoc's
 	Superseded []Superseded         `json:"superseded"` // as StatusDoc's
@@ -241,7 +242,7 @@ func Result(h Host, o ShowOptions) error {
 	s := view(t, now)
 	state := s.State
 	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(s.Detail), ExitStatus: s.Exit,
-		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt),
+		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), GuestOOM: orNil(s.GuestOOM),
 		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
 		d.Notes = append(d.Notes, what+" could not be read: "+sys.SanitizeLine(err.Error()))
@@ -391,6 +392,9 @@ func (d ResultDoc) text() string {
 	branches.WriteString(supersededLines(d.Superseded))
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
+	if d.GuestOOM != nil {
+		fmt.Fprintf(&out, "guest memory: %s\n", sys.SanitizeLine(*d.GuestOOM))
+	}
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
 	var conflicts strings.Builder

@@ -1314,6 +1314,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	if s.pfUp {
 		s.d.pfc().end(ctx, s.slot.path(s.d.c.HostStateDir))
 	}
+	s.noteGuestOOM()
 	switch {
 	case s.clone == "":
 	case keep:
