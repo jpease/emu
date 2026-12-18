@@ -232,6 +232,15 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
     `.codex/config.toml` and the other project sources omp reads): `mcp.enableProjectConfig` is false and
     `mcp.allowedServers` names emu's server and the `--mcp-config` ones. omp also gets these settings as a
     `--config` overlay in the profile directory, which outranks the repo's `.omp/config.yml`.
+    - omp 19.8 coordinates through a daemon whose socket lives in `~/.omp/run`, which the sandbox cannot read. The
+      profile sets `OMP_DAEMON_DIR` to a directory under its own `tmp`, so omp finds its daemon there, inside the sandbox.
+    - omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach, so a login made
+      the usual way reads back as "No API key found". Log in with `OMP_AUTH_ENCRYPT=off` (the login command `emu lead`
+      prints on first use does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
+      A login made without it is repaired by
+      `omp auth export | OMP_AUTH_ENCRYPT=off omp auth import -`, both run with the profile's `PI_CODING_AGENT_DIR`.
+    - Tested with omp 19.8.2 (`emu lead` listed `read`, `grep`, `glob` and the eight `task_*` tools, plus omp's own
+      `report_issue`).
 - **What srt allows**, for every tool:
   - Reads: the repo's tracked files, and nothing else under the home directory. `emu-taskctl` is readable. The
     owner's temporary directories (`$TMPDIR`, `/private/tmp`) and `/Users/Shared` are unreadable.

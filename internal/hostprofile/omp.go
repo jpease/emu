@@ -85,20 +85,21 @@ func ompProfile(e Env, o Options) (Profile, error) {
 			{Path: filepath.Join(agent, "mcp.json"), Content: jsonText(map[string]any{"mcpServers": mcp}), Mode: 0o600},
 			{Path: filepath.Join(agent, "AGENTS.md"), Content: Guide, Mode: 0o600},
 		},
-		MkDirs: []string{filepath.Join(run, "tmp")},
+		MkDirs: []string{filepath.Join(run, "tmp"), filepath.Join(run, "tmp", "daemon")},
 		Argv: srtArgv(e, dir, e.ToolBin, "--config", overlay, "--no-lsp", "--no-extensions", "--no-skills", "--offline",
 			"--tools", strings.Join(tools, ",")),
 		Env: map[string]string{
 			"PI_CODING_AGENT_DIR": agent,
 			"TMPDIR":              filepath.Join(run, "tmp"),
+			"OMP_DAEMON_DIR":      filepath.Join(run, "tmp", "daemon"),
 			"GIT_CONFIG_GLOBAL":   "/dev/null",
 			"GIT_CONFIG_NOSYSTEM": "1",
 			"GIT_TERMINAL_PROMPT": "0",
 		},
 		Pass: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
 		Notes: []string{
-			"omp under the profile has an agent directory of its own, " + agent + ": give it a login once, outside the sandbox, with\n    PI_CODING_AGENT_DIR=" +
-				sys.ShellQuote(agent) + " " + sys.ShellQuote(e.ToolBin) + " login",
+			"omp under the profile has an agent directory of its own, " + agent + ": give it a login once, outside the sandbox, with\n    OMP_AUTH_ENCRYPT=off PI_CODING_AGENT_DIR=" +
+				sys.ShellQuote(agent) + " " + sys.ShellQuote(e.ToolBin) + " login\n  (omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach; OMP_AUTH_ENCRYPT=off keeps this directory's login readable inside it, and only there)",
 			"omp reaches only " + ompProvider + " unless --domain names the host of the provider of another model.",
 		},
 	}, nil
