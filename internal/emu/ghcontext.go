@@ -102,7 +102,7 @@ func CheckTaskIssues(ctx context.Context, c *config.Config, p *policy.Policy, ro
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
 	defer cancel()
 	return checkTracker(ctx, gh, &driver.RunOptions{IssuesRepo: k.IssuesRepo, AllowPublicTracker: k.PublicTracker,
-		Net: p.TaskNet(root), Yolo: p.TaskYolo(root)}, true)
+		Net: p.TaskNet(root), Yolo: p.TaskYolo(root), RepoArg: root, Task: true}, true)
 }
 
 // checkTracker applies the public-tracker rule: nothing on --net llm; otherwise a warning when the tracker may be
@@ -118,6 +118,10 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 	line := ghctx.ExposureLine(o.IssuesRepo, vis, string(o.Net))
 	fmt.Fprintf(os.Stderr, "warning: %s\n", line)
 	if (o.Yolo || unattended) && !o.AllowPublicTracker {
+		if o.Task {
+			return sys.Refuse(line+"; refused: a task has no terminal to ask",
+				fmt.Sprintf("task_net = \"llm\" in [repo.%q] of policy.toml (a task's network is that key, not --net); allow_public_tracker = true there instead lets anyone's issue text reach a worker on dev", o.RepoArg))
+		}
 		why := "--yolo"
 		if !o.Yolo {
 			why = "no terminal to ask (a schedule or --no-input)"

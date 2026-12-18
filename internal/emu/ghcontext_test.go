@@ -12,6 +12,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
 )
 
 func TestParseRunGitHubContextFlags(t *testing.T) {
@@ -131,6 +132,27 @@ func TestStageGitHubContextWarnsOrRefusesOnPublicTracker(t *testing.T) {
 				t.Errorf("visibility lookup %v, want %v", looked, tc.lookup)
 			}
 		})
+	}
+}
+
+// A task's refusal names the policy key that sets its network, since --net is not an option of a task; a session's still
+// names --net llm.
+func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
+	repo, _ := ghctx.ParseRepo("acme/tracker")
+	for _, tc := range []struct {
+		name string
+		task bool
+		want string
+		not  string
+	}{
+		{"task", true, `task_net = "llm" in [repo."/r/app"]`, "emu run --net llm"},
+		{"session", false, "emu run --net llm", "task_net"},
+	} {
+		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Yolo: true, RepoArg: "/r/app", Task: tc.task}
+		err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true)
+		if err == nil || !strings.Contains(sys.RefusalOf(err.Error()).Try, tc.want) || strings.Contains(sys.RefusalOf(err.Error()).Try, tc.not) {
+			t.Errorf("%s: err %v", tc.name, err)
+		}
 	}
 }
 

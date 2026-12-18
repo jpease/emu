@@ -103,6 +103,7 @@ func taskRun(p *policy.Policy, root string, issues []int) (*driver.RunOptions, e
 	}
 	o.RepoArg, o.Issues = root, slices.Clone(issues)
 	o.Net, o.Given["--net"] = p.TaskNet(root), true
+	o.Task = true
 	o.Yolo = p.TaskYolo(root)
 	return o, nil
 }
