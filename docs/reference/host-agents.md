@@ -239,8 +239,10 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
       prints on first use does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
       A login made without it is repaired by
       `omp auth export | OMP_AUTH_ENCRYPT=off omp auth import -`, both run with the profile's `PI_CODING_AGENT_DIR`.
-    - Tested with omp 19.8.2 (`emu lead` listed `read`, `grep`, `glob` and the eight `task_*` tools, plus omp's own
-      `report_issue`).
+    - omp's `report_issue` tool (Auto QA, which sends reports to omp's own service) is off: the overlay sets
+      `dev.autoqa: false`, so the lead's tools are `read`, `grep`, `glob` and the eight `task_*` ones.
+    - Tested with omp 19.8.2. `emu lead` and `emu host check` warn, and never refuse, when the installed omp is newer,
+      since a newer omp can add a tool, a setting or a file the profile does not cover.
 - **What srt allows**, for every tool:
   - Reads: the repo's tracked files, and nothing else under the home directory. `emu-taskctl` is readable. The
     owner's temporary directories (`$TMPDIR`, `/private/tmp`) and `/Users/Shared` are unreadable.

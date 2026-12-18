@@ -150,6 +150,7 @@ func TestCheckFlagsWhatADriftedFileGivesBack(t *testing.T) {
 		}, `MCP servers or hooks run outside codex's own sandbox, whose network is on`},
 		{"codex gets hooks", Codex, "!home/hooks.json", func(string) string { return `{"hooks": {"SessionStart": [{"hooks": []}]}}` }, `hooks are configured`},
 		{"omp bash back", OMP, "!agent/config.yml", func(s string) string { return strings.Replace(s, "enabled: false", "enabled: true", 1) }, `shell re-enabled: bash.enabled is not false`},
+		{"omp report_issue back", OMP, "!agent/config.yml", func(s string) string { return strings.Replace(s, "autoqa: false", "autoqa: true", 1) }, `report_issue tool is back: dev.autoqa is not false`},
 		{"omp shared MCP daemon", OMP, "!agent/config.yml", func(s string) string { return strings.Replace(s, "shared: false", "shared: true", 1) }, `mcp.shared is not false`},
 		{"omp web search", OMP, "!agent/config.yml", func(s string) string {
 			return strings.Replace(s, "web_search:\n  enabled: false", "web_search:\n  enabled: true", 1)

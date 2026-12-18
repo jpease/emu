@@ -124,6 +124,9 @@ func checkTool(t Tool, in Input) ToolReport {
 		o, err := ParseOptions(optText)
 		if err == nil {
 			rep.SetUp = true
+			if w := ToolVersionWarning(t, env.ToolVersion); w != "" {
+				add(Warn, "%s", w)
+			}
 			if env.ToolBin == "" {
 				add(Fail, "%s is not on PATH, so the profile cannot be rebuilt", t)
 			} else if env.SRT == "" {
@@ -328,6 +331,9 @@ func ompConfigProblems(got string, o Options) []string {
 	}
 	if y["web_search.enabled"] == "true" && !o.Web {
 		out = append(out, "a web tool is back: web_search.enabled is true")
+	}
+	if y["dev.autoqa"] != "false" {
+		out = append(out, "omp's report_issue tool is back: dev.autoqa is not false")
 	}
 	if y["mcp.shared"] != "false" {
 		out = append(out, "MCP servers would run in omp's shared daemon, outside the sandbox: mcp.shared is not false")

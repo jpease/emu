@@ -315,6 +315,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 	if p, err := exec.LookPath(t.String()); err == nil {
 		e.ToolBin, e.ToolReal = resolvedAbs(p), resolved(p)
 		e.ToolRoots = toolRoots(e.ToolReal, home)
+		e.ToolVersion = hostprofile.ToolVersionOutput(context.Background(), t, e.ToolBin)
 	}
 	if e.Untracked, err = hostprofile.Untracked(e.Repo); err != nil {
 		return e, root, err
@@ -582,6 +583,9 @@ func (o leadCommand) Exec(c *config.Config) error {
 	e, _, err := hostEnv(c, o.Tool, o.RepoArg, true)
 	if err != nil {
 		return err
+	}
+	if w := hostprofile.ToolVersionWarning(o.Tool, e.ToolVersion); w != "" {
+		_, _ = fmt.Fprintf(os.Stderr, "emu lead: note: %s\n", w)
 	}
 	first := false
 	opts, err := hostprofile.LoadOptions(e.Dir(o.Tool))

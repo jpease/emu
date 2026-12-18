@@ -113,6 +113,8 @@ type Env struct {
 	SRT      string // the srt binary
 	// SRTProblem is what is wrong with SRT's version (SRTVersionProblem), "" when it is fine or was not asked.
 	SRTProblem string
+	// ToolVersion is what ToolBin --version printed, for a tool with a TestedVersion; "" otherwise.
+	ToolVersion string
 	ToolBin    string // the tool's binary as found on PATH
 	// ToolReal is ToolBin with symlinks resolved.
 	ToolReal string
