@@ -93,6 +93,7 @@ func Land(p LandPlan, ok Confirmed, journal string, check func(LandTarget) error
 // ones after it are not attempted. The LandDoc holds the landings that happened, and for a series that stopped, where.
 func LandTo(w io.Writer, p LandPlan, ok Confirmed, journal string, check func(LandTarget) error, record func(LandJournal)) (LandDoc, error) {
 	doc := newLandDoc(p.Steps[0].Target.Root, strings.TrimPrefix(p.Ref, "refs/heads/"))
+	doc.CombinedVerify = combinedDoc(p)
 	if err := checkCovered(p, ok); err != nil {
 		return doc, err
 	}

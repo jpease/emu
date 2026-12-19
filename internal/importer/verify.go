@@ -270,6 +270,7 @@ type Verification struct {
 	Mem       sys.Mem
 	Store     string                 // VerifyStore of the repo
 	BaseStore string                 // VerifyBaseStore of the repo: the base commit's results
+	Combined  string                 // VerifyCombinedStore of the repo: the results of the trees emu land's series leave
 	Trunk     string                 // policy base: the host branch emu verify takes HEAD's base from; "" when the repo's table sets none
 	Landed    string                 // where the landed check of a branch tip is kept (workspace.LandedCachePath)
 	Reviewed  string                 // where emu review --branch records the commit it showed (workspace.ReviewedRecordPath)

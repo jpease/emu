@@ -13,14 +13,17 @@ import (
 // names and the messages quoting them are the session's: every string passes sys.SanitizeLine and the document is
 // marked "untrusted": true.
 type LandDoc struct {
-	Repo           string       `json:"repo"`
-	Into           string       `json:"into"` // the checked-out branch the commits landed in; "" when only a journal was dealt with
-	Landed         []LandedDoc  `json:"landed"`
-	Pushed         *PushedDoc   `json:"pushed"`  // null unless emu land --push pushed (or found pushed) the commit
-	Stopped        *StoppedDoc  `json:"stopped"` // null unless a series stopped
-	Recovery       *RecoveryDoc `json:"recovery"`
-	AllowedActions []sys.Action `json:"allowed_actions"`
-	Untrusted      bool         `json:"untrusted"`
+	Repo     string       `json:"repo"`
+	Into     string       `json:"into"` // the checked-out branch the commits landed in; "" when only a journal was dealt with
+	Landed   []LandedDoc  `json:"landed"`
+	Pushed   *PushedDoc   `json:"pushed"`  // null unless emu land --push pushed (or found pushed) the commit
+	Stopped  *StoppedDoc  `json:"stopped"` // null unless a series stopped
+	Recovery *RecoveryDoc `json:"recovery"`
+	// CombinedVerify is the verify result of the tree a confirmed series of two or more commits leaves, as the window
+	// showed it (VerifyCombined); null for a single landing, a push and a journal dealt with alone.
+	CombinedVerify *CombinedVerifyDoc `json:"combined_verify"`
+	AllowedActions []sys.Action       `json:"allowed_actions"`
+	Untrusted      bool               `json:"untrusted"`
 }
 
 // LandedDoc is one landing: Mode is merge or apply. Result is the checked-out branch's commit after a merge, null for
@@ -32,6 +35,24 @@ type LandedDoc struct {
 	Mode      string  `json:"mode"`
 	Result    *string `json:"result"`
 	Untrusted bool    `json:"untrusted"` // Branch is the session's
+}
+
+// CombinedVerifyDoc is the verify result of a series' combined tree: Tree is the tree the last commit leaves, Result
+// passed, flagged or not_run as a branch's verify_result, and Verify the detail as emu review --json shows a branch's,
+// with its base, the checked-out branch's tip, in verify.base. verify.commit is a stand-in commit with that tree that
+// no ref holds. Its output is what the command printed: untrusted.
+type CombinedVerifyDoc struct {
+	Tree   string    `json:"tree"`
+	Result string    `json:"result"`
+	Verify VerifyDoc `json:"verify"`
+}
+
+// combinedDoc is p's combined verify result as LandDoc carries it; nil when p has none.
+func combinedDoc(p LandPlan) *CombinedVerifyDoc {
+	if p.CombinedVerify == nil {
+		return nil
+	}
+	return &CombinedVerifyDoc{Tree: p.Confirmation.Tree, Result: verifyClass(p.CombinedVerify), Verify: verifyDoc(p.CombinedVerify)}
 }
 
 // StoppedDoc is the commit a series stopped at: Position of Of, 1-based, and the commits after it that were not tried.

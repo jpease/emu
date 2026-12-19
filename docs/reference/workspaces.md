@@ -105,6 +105,9 @@ emu computes each branch's state on the host from refs and its own records, neve
     not try. `not_run` is never reported as `passed`.
 - `verify_state` is the finer class that `emu review --json` names under `verify.state`: `not_run`,
   `could_not_start`, `timed_out`, `failed` or `passed`.
+- `verify_base` and `verify_tail` are present only for a `flagged` tip: the base's `verify.state` (`not_run` when no
+  base ran) and the last lines of the tip's output, at most 5, blank lines left out (session text). The base never
+  clears the flag ([The base commit](verify.md#verifying-imported-branches)).
 - `allowed_actions` lists the next valid step for the `state`, and never an override:
   - `imported` lists `review` (`emu review --branch BRANCH REPO`). It adds `verify`
     (`emu verify --branch BRANCH REPO`) when the policy sets a verify command and the tip has no result that ran.
@@ -117,8 +120,8 @@ emu computes each branch's state on the host from refs and its own records, neve
     `emu import --task NAME REPO`.
   - A workspace that is neither the repo's own nor a task's lists none.
 
-`emu review --json` carries the same `"state"` and `"verify_result"` (the `verify` above) on each branch. Its text
-report has a `state:` line.
+`emu review --json` carries the same `"state"`, `"verify_result"` (the `verify` above), `"verify_base"` and
+`"verify_tail"` on each branch. Its text report has a `state:` line.
 
 Design: D-301, D-440; issues #71, #98 ([DECISIONS.md](../../DECISIONS.md)).
 

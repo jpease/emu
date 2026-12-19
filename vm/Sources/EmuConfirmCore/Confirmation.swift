@@ -5,18 +5,19 @@ usage: emu-confirm < DOCUMENT
 
 Shows the owner the landing that emu land asks for (docs/design/host-tasks.md section 5.6), or the push that emu land
 --push asks for (docs/design/pr-landing.md section 6), in a window, and asks for Touch ID or the login password when
-the owner presses Confirm. emu land runs it; it takes no arguments. DOCUMENT is emu's emu-land-confirm/3 JSON on
+the owner presses Confirm. emu land runs it; it takes no arguments. DOCUMENT is emu's emu-land-confirm/4 JSON on
 stdin, at most 16 MiB: one commit to land, or an ordered series of them, each with its own report, which one
-confirmation covers (target local); or one commit to push to the owner's remote (target push).
+confirmation covers (target local); or one commit to push to the owner's remote (target push). A series also carries
+the verify result of the tree all its commits leave.
 
 The window's own words come from emu-confirm and from the values it checks itself: the commit, HEAD and tree names
 (full hex object names), the target and mode, the task names, and for a push the remote name, the GitHub repository
 and host, the base branch and the remote branch emu names (emu/<task>/<sha12>, which must match the commit). The repo
 path, the branch the commits land into and a push's URL are shown escaped. Everything the session wrote (for each
-commit the branch name, the commit, the commit list, the diff stat and every flag list, and a series' combined diff
-stat) is shown escaped, under a heading that marks it untrusted, and never used in the window's own words or in the
-system's authentication prompt. When emu review --branch did not show a commit at a terminal, the window's first line
-and the authentication prompt say the diff was not read.
+commit the branch name, the commit, the commit list, the diff stat, every flag list and the verify detail, and a
+series' combined diff stat and combined verify detail) is shown escaped, under a heading that marks it untrusted, and
+never used in the window's own words or in the system's authentication prompt. When emu review --branch did not show
+a commit at a terminal, the window's first line and the authentication prompt say the diff was not read.
 
 exit status:
   0  confirmed: stdout is {"commits":[SHA,...],"method":"touch_id"|"password","target":"local"|"push"}, the commits
@@ -35,7 +36,7 @@ public enum ConfirmExit {
 /// The largest document emu-confirm reads.
 public let maxDocument = 16 << 20
 
-public let documentFormat = "emu-land-confirm/3"
+public let documentFormat = "emu-land-confirm/4"
 
 /// A document emu-confirm refuses; main prints it with exit status 2.
 public struct DocumentError: Error, Equatable, CustomStringConvertible {
@@ -96,9 +97,11 @@ public struct Landing: Decodable, Equatable {
     public var untrusted: Untrusted
 }
 
-/// What the session wrote about the whole Request: the diff stat from HEAD to the last landing's tree.
+/// What the session wrote about the whole Request: the diff stat from HEAD to the last landing's tree and, for a series
+/// of two or more, the verify result of that tree (absent for a single landing).
 public struct SeriesText: Decodable, Equatable {
     public var diffStat: String
+    public var verify: Verify?
 }
 
 /// What the session wrote about one landing, as emu sends it: display text only.
@@ -123,8 +126,12 @@ public struct Secrets: Decodable, Equatable {
     public var findings: [String]
 }
 
+/// A verify result: state as emu review names it, result (passed, flagged or not_run) whether it flags the commit,
+/// base the base's state beside a flagged result (absent otherwise), and detail the session's text about it.
 public struct Verify: Decodable, Equatable {
     public var state: String
+    public var result: String
+    public var base: String?
     public var detail: String
 }
 
@@ -169,11 +176,43 @@ let verifyStates: [String: String] = [
     "passed": "passed", "failed": "FAILED", "timed_out": "TIMED OUT",
     "could_not_start": "COULD NOT START (the command never ran)", "not_run": "NOT RUN",
 ]
+let verifyResults: [String: String] = ["passed": "passed", "flagged": "flagged", "not_run": "not run"]
+/// baseNotes are a base's states as shown beside a flagged result. The base never clears the flag.
+let baseNotes: [String: String] = [
+    "passed": "base passed", "failed": "base fails too", "timed_out": "base timed out",
+    "could_not_start": "base could not start", "not_run": "base not run",
+]
+
+/// checkVerify checks a verify result's state, result and base, naming what (a landing, the combined verify) in a
+/// refusal.
+func checkVerify(_ v: Verify, _ what: String) throws {
+    guard verifyStates[v.state] != nil else { throw DocumentError("\(what): unknown verify state") }
+    guard verifyResults[v.result] != nil else { throw DocumentError("\(what): unknown verify result") }
+    if let b = v.base {
+        guard v.result == "flagged", baseNotes[b] != nil else { throw DocumentError("\(what): unknown verify base") }
+    }
+}
+
+/// baseSuffix is " (base ...)" beside a flagged result, "" for any other.
+func baseSuffix(_ v: Verify) -> String {
+    guard v.result == "flagged", let b = v.base, let note = baseNotes[b] else { return "" }
+    return " (\(note))"
+}
+
+/// flagNote is ", flagged" with the base beside it for a flagged result, "" for any other.
+func flagNote(_ v: Verify) -> String {
+    v.result == "flagged" ? ", flagged" + baseSuffix(v) : ""
+}
+
+/// combinedLine is a series' combined verify in emu-confirm's words: passed, flagged (with the base beside it) or not run.
+func combinedLine(_ v: Verify) -> String {
+    verifyResults[v.result]! + baseSuffix(v)
+}
 
 /// parseRequest reads and checks a document: the format, the target and mode, every object name, at least one landing
-/// and no commit twice, each landing's task name, flag lists in order and secret scan's and verify's states, and that
-/// the document's tree is the last landing's; for a push, a single landing and every field of publish, whose head must
-/// name the commit.
+/// and no commit twice, each landing's task name, flag lists in order and secret scan's and verify's states, results
+/// and bases, that the document's tree is the last landing's, and a combined verify exactly for a series; for a push, a
+/// single landing and every field of publish, whose head must name the commit.
 public func parseRequest(_ data: Data) throws -> Request {
     if data.count > maxDocument {
         throw DocumentError("the document is larger than \(maxDocument) bytes")
@@ -206,6 +245,16 @@ public func parseRequest(_ data: Data) throws -> Request {
         try checkLanding(l, number: i + 1)
     }
     guard last.tree == r.tree else { throw DocumentError("tree is not the last landing's") }
+    switch (r.landings.count > 1, r.untrusted.verify) {
+    case (true, nil):
+        throw DocumentError("a series has no combined verify")
+    case (false, .some):
+        throw DocumentError("a single landing has a combined verify")
+    case (_, let v?):
+        try checkVerify(v, "combined verify")
+    default:
+        break
+    }
     if r.target == "push" {
         try checkPublish(r.publish, last)
     }
@@ -223,7 +272,7 @@ func checkLanding(_ l: Landing, number n: Int) throws {
         throw DocumentError("landing \(n): the flag lists are not exactly \(flagLists.map(\.id).joined(separator: ", "))")
     }
     guard secretStates[l.untrusted.secrets.state] != nil else { throw DocumentError("landing \(n): unknown secret scan state") }
-    guard verifyStates[l.untrusted.verify.state] != nil else { throw DocumentError("landing \(n): unknown verify state") }
+    try checkVerify(l.untrusted.verify, "landing \(n)")
 }
 
 /// pushHead is the remote branch emu names for a push of l: emu/<task>/<sha12>, or emu/land/<sha12> without a task.
@@ -342,6 +391,9 @@ public func render(_ r: Request) -> Rendered {
         s += "Mode: apply. Its changes are staged; HEAD stays at \(short(r.head)) and you commit them.\n"
     }
     s += "The tree after \(n == 1 ? "landing" : "the last landing") is \(short(r.tree)).\n"
+    if let v = r.untrusted.verify {
+        s += "Combined verify (the tree all \(n) commits leave): \(combinedLine(v))\n"
+    }
     for (i, l) in r.landings.enumerated() {
         if n > 1 {
             s += "\nCommit \(i + 1) of \(n), \(short(l.commit)):\n"
@@ -360,6 +412,9 @@ public func render(_ r: Request) -> Rendered {
     }
     if n > 1 {
         b += "\n==== Combined diff stat (all \(n) commits)\n\(escape(r.untrusted.diffStat))\n"
+    }
+    if let v = r.untrusted.verify {
+        b += "\n==== Combined verify (all \(n) commits): \(combinedLine(v))\n\(escape(v.detail))\n"
     }
 
     let shorts = r.landings.map { short($0.commit) }
@@ -420,7 +475,7 @@ func landingSummary(_ l: Landing, indent: String, push: Bool) -> String {
         s += "\(indent)  \(title): \(c == 0 ? "none" : String(c))\n"
     }
     s += "\(indent)  Secret scan: \(secretStates[u.secrets.state]!)\n"
-    s += "\(indent)  Verify: \(verifyStates[u.verify.state]!)\n"
+    s += "\(indent)  Verify: \(verifyStates[u.verify.state]!)\(flagNote(u.verify))\n"
     return s
 }
 
@@ -442,7 +497,7 @@ func landingText(_ u: Untrusted, push: Bool) -> String {
         b += escape(f, oneLine: true) + "\n"
     }
     b += u.secrets.findings.map { escape($0, oneLine: true) + "\n" }.joined()
-    b += "\n== Verify: \(verifyStates[u.verify.state]!)\n\(escape(u.verify.detail))\n"
+    b += "\n== Verify: \(verifyStates[u.verify.state]!)\(flagNote(u.verify))\n\(escape(u.verify.detail))\n"
     return b
 }
 

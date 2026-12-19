@@ -378,3 +378,29 @@ func TestResultStatesTheGuestsMemoryKill(t *testing.T) {
 		t.Errorf("text names a kill that did not happen:\n%s", s.out)
 	}
 }
+
+// A flagged branch's result shows its base's state beside the flag and the last lines of its output, in text (inside
+// the session's fenced branches) and JSON; the flag and the actions stay as they were.
+func TestResultShowsTheBaseBesideAFlag(t *testing.T) {
+	for base, label := range map[string]string{"failed": "flagged (base fails too)", "passed": "flagged (base passed)"} {
+		s := newShown(t, importedClean())
+		report := s.h.Report
+		s.h.Report = func(tk workspace.Task) (importer.ReviewDoc, error) {
+			d, err := report(tk)
+			b := &d.Branches[0]
+			b.VerifyResult, b.VerifyBase, b.VerifyTail = importer.VerifyFlagged, base, []string{"FAIL TestLogin", "exit status 1"}
+			return d, err
+		}
+		d := s.result(t)
+		if b := d.Branches[0]; b.VerifyResult != importer.VerifyFlagged || b.VerifyBase != base || len(b.VerifyTail) != 2 || len(b.AllowedActions) != 1 {
+			t.Errorf("base %s: branch = %+v", base, b)
+		}
+		s.out.Reset()
+		if err := Result(s.h, s.opts(t, false)); err != nil {
+			t.Fatal(err)
+		}
+		if want := "branch feat at abc123abc123: imported, verify " + label + "\n  | FAIL TestLogin\n  | exit status 1\n"; !strings.Contains(s.out.String(), want) {
+			t.Errorf("base %s: text lacks %q:\n%s", base, want, s.out)
+		}
+	}
+}

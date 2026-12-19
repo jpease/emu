@@ -25,19 +25,22 @@ tasks of its main checkout.
 
 List every task of the repo, by name: its state (queued, running, waiting, ended, imported or refused), when it
 started and, while it runs, when its session's deadline ends it, how many branches were imported from its workspace
-and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise), and,
-once it is neither queued nor running, how many conflicts 'emu task conflicts' reports for its branches. A finished
-task whose last state is more than 14 days old and whose work the conflict check cannot place on the checked-out
-branch (a branch of it conflicts with that branch, or its merges could not be worked out) is left out and named on a
-last line; --all lists it.
+and their verify result taken together (flagged when any branch is, passed when all are, not run otherwise), with
+each flagged branch's base result beside the flag ("flagged (base fails too)", "flagged (base passed)"; the flag
+stands either way) and the last lines of its output, and, once it is neither queued nor running, how many conflicts
+'emu task conflicts' reports for its branches. A finished task whose last state is more than 14 days old and whose
+work the conflict check cannot place on the checked-out branch (a branch of it conflicts with that branch, or its
+merges could not be worked out) is left out and named on a last line; --all lists it.
 
   --json          print one JSON object: tasks [{name, repo, state, detail, started_at, updated_at, deadline_at
                   (null unless running), branches (a count; null when unreadable), unchanged and superseded (counts
-                  of the branches left out of branches), verify (null with no branch), conflicts (a count; null
-                  while queued or running, or when unreadable), notes}], hidden (the names of the tasks left out
-                  as above), untrusted and notes; with --wait also finished (the names of the tasks that finished). detail is the session's
-                  text (an import refusal can quote paths it wrote); the object is marked "untrusted": true. Without
-                  --json, the details are printed between BEGIN and END lines when stdout is not a terminal.
+                  of the branches left out of branches), verify (null with no branch), flagged [{branch, commit,
+                  verify_base, verify_tail}] (the flagged branches, their base's verify state and at most 5 last
+                  output lines), conflicts (a count; null while queued or running, or when unreadable), notes}],
+                  hidden (the names of the tasks left out as above), untrusted and notes; with --wait also finished
+                  (the names of the tasks that finished). detail (an import refusal can quote paths it wrote) and
+                  the flagged branches are the session's text; the object is marked "untrusted": true. Without
+                  --json, they are printed between BEGIN and END lines when stdout is not a terminal.
   --state STATE   list only the tasks in STATE: queued, running, waiting, ended, imported or refused; it still leaves
                   out the tasks above unless --all is given
   --names NAMES   list only these tasks: names separated by commas or spaces, each one the repo must have
@@ -131,10 +134,10 @@ Nothing a session wrote decides which actions are listed.
 
 Return what task NAME produced, as a subagent returns a message: its state and exit status, each branch imported
 from its workspace with its commits, the import report's flag lists (blocking, accepted, review before building,
-hidden characters, large files, secret scan) and verify state, once it is neither queued nor running the conflicts
-'emu task conflicts' reports for its branches, how many issue drafts its agent left in the outbox (with one or
-more, the next steps list 'emu outbox --task NAME REPO', the owner's step, which lists, shows and files them), and
-the handoff note.
+hidden characters, large files, secret scan) and verify state (a flagged one with its base's result beside it and
+the last lines of its output), once it is neither queued nor running the conflicts 'emu task conflicts' reports for
+its branches, how many issue drafts its agent left in the outbox (with one or more, the next steps list 'emu outbox
+--task NAME REPO', the owner's step, which lists, shows and files them), and the handoff note.
 
 The handoff note is the one file ~/emu-handoff.md in the task's HOME, which the agent is told to write at the end of
 its session: what it finished and where, which step needs the host and why. emu reads it through a helper
@@ -143,8 +146,8 @@ so), shows control characters dropped and invisible ones as <U+XXXX>, and only d
 allowed_actions or a command.
 
   --json    print one JSON object: name, repo, state, detail, exit_status, branches (the objects emu review --json
-            prints, with allowed_actions), unchanged and superseded (as for status), conflicts (as emu task
-            conflicts --json lists them; null while queued or
+            prints, with allowed_actions, and verify_base and verify_tail for a flagged tip), unchanged and
+            superseded (as for status), conflicts (as emu task conflicts --json lists them; null while queued or
             running, or when unreadable), outbox_drafts (null when unreadable), handoff {text, truncated,
             untrusted} (null when there is none), allowed_actions, untrusted and notes. Session text carries
             "untrusted": true; without --json it is printed between BEGIN and END lines when stdout is not a

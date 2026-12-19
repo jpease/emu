@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	repopkg "github.com/jpease/emu/internal/repo"
@@ -29,7 +30,8 @@ func isBase(e VerifyResult, job VerifyJob, base string) bool {
 	return e.Commit == base && e.Key == job.Key
 }
 
-// loadBaseCache reads the base cache; a missing file is empty.
+// loadBaseCache reads a cache of results, the base cache or the combined cache (VerifyCombinedStore); a missing file
+// is empty.
 func loadBaseCache(path string) ([]VerifyResult, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -98,19 +100,83 @@ func (v Verification) baseOf(job VerifyJob, b baseRef) *VerifyResult {
 	job.Commit, job.Branch, job.Tree = base, baseBranch, treeOf(job.Repo, base)
 	r := v.run(job)
 	if r.reusable() {
-		kept := make([]VerifyResult, 0, len(cache)+1)
-		for _, e := range cache {
-			if !isBase(e, job, base) {
-				kept = append(kept, e)
-			}
-		}
-		kept = append(kept, r)
-		kept = kept[max(0, len(kept)-baseCacheMax):]
-		if err := writeJSONFile(v.BaseStore, kept); err != nil {
+		if err := cacheResult(v.BaseStore, cache, r, func(e VerifyResult) bool { return isBase(e, job, base) }); err != nil {
 			fmt.Fprintf(os.Stderr, "emu: the base verify result was not saved, so the next run runs it again: %v\n", err)
 		}
 	}
 	return &r
+}
+
+// cacheResult writes the cache at path as cache with r added, dropping the entries r replaces (same) and all but the
+// latest baseCacheMax.
+func cacheResult(path string, cache []VerifyResult, r VerifyResult, same func(VerifyResult) bool) error {
+	kept := make([]VerifyResult, 0, len(cache)+1)
+	for _, e := range cache {
+		if !same(e) {
+			kept = append(kept, e)
+		}
+	}
+	kept = append(kept, r)
+	return writeJSONFile(path, kept[max(0, len(kept)-baseCacheMax):])
+}
+
+// flagTailLines is how many lines of a flagged result's output emu task ls, task result and their JSON show beside the
+// flag (flagTail); emu review and the import summary show verifyTailLines.
+const flagTailLines = 5
+
+// flagBase is the state of the base's result (as VerifyDoc names it) beside a result that flags its branch: not_run
+// when no base ran. "" for a result that does not flag. It is shown beside the flag and never changes it (D-148): an
+// environment failure the base shares and the branch's own failure can exit alike.
+func flagBase(r *VerifyResult) string {
+	switch {
+	case r == nil || !r.Flags():
+		return ""
+	case r.Base == nil:
+		return VerifyNotRun
+	}
+	return r.Base.state()
+}
+
+// flagTail is the last flagTailLines lines of a flagged result's output that are not blank, each sanitized to one
+// line; nil for a result that does not flag, and for one with no output.
+func flagTail(r *VerifyResult) []string {
+	if r == nil || !r.Flags() {
+		return nil
+	}
+	var out []string
+	lines := strings.Split(sys.Sanitize(r.Output), "\n")
+	for i := len(lines) - 1; i >= 0 && len(out) < flagTailLines; i-- {
+		if l := sys.SanitizeLine(lines[i]); strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// VerifyLabel is a branch's verify class as the text forms show it, with the base's state beside a flagged one
+// (flagBase): "passed", "not run", "flagged (base fails too)", "flagged (base passed)". base is "" for none.
+func VerifyLabel(verify, base string) string {
+	s := strings.ReplaceAll(verify, "_", " ")
+	if base == "" {
+		return s
+	}
+	return s + " (" + baseNote(base) + ")"
+}
+
+// baseNote is a base's state in the words of VerifyLabel.
+func baseNote(base string) string {
+	switch base {
+	case "passed":
+		return "base passed"
+	case "failed":
+		return "base fails too"
+	case "timed_out":
+		return "base timed out"
+	case "could_not_start":
+		return "base could not start"
+	}
+	return "base not run"
 }
 
 // baseLine is the line under a result that shows the base commit's result: information only, never a reason to

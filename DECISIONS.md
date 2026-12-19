@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -8732,3 +8732,64 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - `emu doctor` only: anyone who skips doctor still meets the failure as an ended task.
   - `emu doctor` and `emu lead` only: a helper removed after the launch still ends tasks.
+
+### A flagged branch shows its base's verify result beside the flag in task ls, task result and the land window (#216; D-148 kept) {#D-530}
+
+- **Decision (owner):** wherever emu shows a branch's verify result as `flagged` outside `emu import` and `emu review`,
+  it shows the base's result beside it: `emu task ls`, `emu task status`, `emu task result` (so `task_list`,
+  `task_status`, `task_result`) and each landing of the land window. The words are `flagged (base fails too)`,
+  `(base passed)`, `(base timed out)`, `(base could not start)` and `(base not run)`. The JSON carries the base's
+  `verify.state` as `verify_base` and the last lines of the branch's output as `verify_tail`: at most 5, blank lines
+  left out, session text under the document's `untrusted`. `emu task ls --json` lists the flagged branches of each task
+  in `flagged`; its text line names a base only when all of them share it. The window's document carries each verify's
+  `result` and `base`, and its format becomes `emu-land-confirm/4`, so an emu-confirm that cannot show them refuses it.
+- **Reason:** an environment failure that flags every branch read as "flagged" alone in these views, so a reader could
+  not tell which flags the base shares from which failure is the branch's own.
+- **Consequence:** the flag is unchanged. D-148 stands: only a `verify_report` comparison clears a flag. A matching
+  exit status does not: on 2026-12-18, i206's own failure (`pnpm install --frozen-lockfile` against a lockfile that
+  did not match its override) and its base's environment failure (a lockfile-age guard that needs the npm registry)
+  both exited 1. The base result already stored with each import's result is read; nothing new runs.
+- **Rejected:**
+  - Clearing or softening a flag whose base fails too: the case above shows an exit status cannot tell them apart.
+
+### A land series runs the repo's verify on the tree it leaves before the window opens (#216) {#D-531}
+
+- **Decision (owner):** once a series of two or more commits is planned, `emu land` runs the repo's verify command
+  on the tree the whole series leaves. It is import's run (`Verification.job`: command, image, policy inputs, run key
+  and time limit), through `importVerification` on the backend `emu verify` picks for the repo, with the registry proxy
+  (and `verify_allow`) as its only network. Its base is the checked-out branch's tip, run and cached in the base cache.
+  Results are kept by tree and run key in `$EMU_STATE/verify/combined/<slug>.json`, the latest 64, so a series that
+  leaves a tree verified before keeps that result without a run. The window shows `Combined verify (the tree all N
+  commits leave): passed`, `flagged (base ...)` or `not run` beside the combined diff stat, and its detail in the
+  untrusted pane. `emu land --json` carries it as `combined_verify`. It runs after the plan is worked out under the
+  import lock and before the window opens, outside the lock; each step's tree is still checked again under the lock as
+  it lands. With no verify command it is `not run` and no backend is looked up.
+- **Reason:** each branch is verified alone at import, and a series' merges are worked out on stand-in commits only for
+  conflicts, so two branches that pass alone and fail together showed it only after they landed on the host.
+- **Consequence:** a series with a verify command takes a verify run, and on the macOS VM route a VM boot, before its
+  window opens; a series left as it was costs a cache read. A flagged combined verify flags, as a flagged branch does,
+  and never blocks. Integration stays emu's deterministic merge; a conflict or a flagged combined verify goes back to a
+  worker (`emu task start NAME --base BRANCH --prompt "rebase onto ..."`).
+- **Rejected (owner, 2026-12-18):**
+  - A worker session that merges the branches: its conflict resolutions would be session-written code, and the
+    per-branch flag lists would collapse into one.
+
+### The combined verify runs on a stand-in commit through a ref of its own while it runs (#216) {#D-532}
+
+- **Decision:** the combined verify runs on a stand-in commit for the last merge of the series (`standIn`, with the
+  tree the last step leaves), made by `PrepareLand` with the other stand-ins. While the run reads it,
+  `refs/emu/verify/<stand-in>` names that commit, written and deleted with `git update-ref` and hooks off; the job's
+  ref is that ref and its branch `emu-combined`.
+- **Reason:** the issue left open whether verify can run on a stand-in as it stands. It cannot without a ref: a backend
+  sends a run its commits as `git bundle create - <ref> ^<seed tips>`, and git bundle records refs only (a bare commit
+  name is "Refusing to create empty bundle"), while the run fetches that ref from the bundle. A ref keeps the job, the
+  bundle and the run script exactly import's.
+- **Consequence:** the host repo holds one extra ref for the length of the run. A killed `emu land` can leave it;
+  `git update-ref -d` removes it, and nothing reads `refs/emu/`. The result's `verify.commit` names the stand-in, which
+  no ref holds afterwards.
+- **Rejected:**
+  - An entry point that takes a tree: every backend's bundle step and the run script would need a second path for one
+    caller.
+  - A ref under `refs/agent/<slug>/`: imports, `emu ls` and the task views would list it as an imported branch.
+  - A pseudo-ref in the git directory (`EMU_..._HEAD`): it sits among git's own state files, and a bundle of one is
+    not a documented use.

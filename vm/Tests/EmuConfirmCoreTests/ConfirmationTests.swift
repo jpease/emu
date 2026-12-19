@@ -17,7 +17,8 @@ final class ConfirmationTests: XCTestCase {
             "untrusted": [
                 "branch": "feat", "commit": "commit \(commit)\nAuthor: agent\n\n    add \(file)\n",
                 "commits": ["\(commit) add \(file)"], "diff_stat": " \(file) | 1 +\n", "lists": lists,
-                "secrets": ["state": "clean", "findings": [String]()], "verify": ["state": "not_run", "detail": "no verify command"],
+                "secrets": ["state": "clean", "findings": [String]()],
+                "verify": ["state": "not_run", "result": "not_run", "detail": "no verify command"],
             ] as [String: Any],
         ]
     }
@@ -25,7 +26,7 @@ final class ConfirmationTests: XCTestCase {
     /// doc is a document emu would send for one landing, with fields replaced as the test needs.
     func doc(_ edit: (inout [String: Any]) -> Void = { _ in }) -> Data {
         var d: [String: Any] = [
-            "format": "emu-land-confirm/3", "repo": "/src/app", "target": "local", "into": "main", "head": head, "tree": tree, "mode": "merge",
+            "format": "emu-land-confirm/4", "repo": "/src/app", "target": "local", "into": "main", "head": head, "tree": tree, "mode": "merge",
             "landings": [landing(sha, tree)], "untrusted": ["diff_stat": " AGENTS.md | 1 +\n"],
         ]
         edit(&d)
@@ -46,7 +47,8 @@ final class ConfirmationTests: XCTestCase {
                 ls[i]["task"] = t
             }
             d["landings"] = ls
-            d["untrusted"] = ["diff_stat": " AGENTS.md | 1 +\n a.txt | 1 +\n c.txt | 1 +\n"]
+            d["untrusted"] = ["diff_stat": " AGENTS.md | 1 +\n a.txt | 1 +\n c.txt | 1 +\n",
+                              "verify": ["state": "passed", "result": "passed", "detail": "`just test` on ffffffffffff: exit 0"]] as [String: Any]
             edit(&d)
         }
     }
@@ -112,7 +114,14 @@ final class ConfirmationTests: XCTestCase {
                 u["lists"] = l
             } }).hasPrefix("landing 1: the flag lists are not exactly"))
         }
-        XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["verify"] = ["state": "ok", "detail": ""] } }), "landing 1: unknown verify state")
+        XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["verify"] = ["state": "ok", "result": "not_run", "detail": ""] } }),
+                       "landing 1: unknown verify state")
+        XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["verify"] = ["state": "failed", "result": "ok", "detail": ""] } }),
+                       "landing 1: unknown verify result")
+        XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["verify"] = ["state": "failed", "result": "flagged", "base": "fine", "detail": ""] } }),
+                       "landing 1: unknown verify base")
+        XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["verify"] = ["state": "passed", "result": "passed", "base": "failed", "detail": ""] } }),
+                       "landing 1: unknown verify base")
         XCTAssertEqual(refused(doc { d in self.untrusted(&d) { $0["secrets"] = ["state": "fine", "findings": [String]()] } }),
                        "landing 1: unknown secret scan state")
     }
@@ -142,6 +151,22 @@ final class ConfirmationTests: XCTestCase {
             "Diff not read: nobody ran emu review --branch on this commit at a terminal.\n\nLand commit \(sha)\ninto branch main of /src/app\n"))
         XCTAssertEqual(shown.reason, "land unread commit aaaaaaaaaaaa (merge)")
         XCTAssertTrue(shown.summary.contains("Its diff has NOT been shown at a terminal"))
+    }
+
+    /// A flagged verify shows its base's state beside the flag, in the summary and the pane; the flag stays whatever the
+    /// base did.
+    func testRenderShowsTheBaseBesideAFlag() throws {
+        for (base, note) in [("failed", "base fails too"), ("passed", "base passed"), ("not_run", "base not run")] {
+            let shown = render(try parseRequest(doc { d in self.untrusted(&d) {
+                $0["verify"] = ["state": "failed", "result": "flagged", "base": base, "detail": "`just test` on aaaaaaaaaaaa: exit 1"]
+            } }))
+            XCTAssertTrue(shown.summary.contains("  Verify: FAILED, flagged (\(note))\n"), shown.summary)
+            XCTAssertTrue(shown.untrusted.contains("== Verify: FAILED, flagged (\(note))\n`just test` on aaaaaaaaaaaa: exit 1\n"), shown.untrusted)
+        }
+        let unflagged = render(try parseRequest(doc { d in self.untrusted(&d) {
+            $0["verify"] = ["state": "failed", "result": "passed", "detail": "no new failure against the base"]
+        } }))
+        XCTAssertTrue(unflagged.summary.contains("  Verify: FAILED\n"), unflagged.summary)
     }
 
     /// The session's text never reaches the window's own words or the authentication prompt, and is escaped where it is
@@ -194,6 +219,7 @@ final class ConfirmationTests: XCTestCase {
         Mode: merge. Each commit is merged with hooks off, in this order; the branch moves from bbbbbbbbbbbb.
         The first commit that cannot land stops the series: the ones before it stay landed, the rest are not tried.
         The tree after the last landing is cccccccccccc.
+        Combined verify (the tree all 3 commits leave): passed
 
         """), shown.summary)
         let accepted = "Accepted by host policy (do not block the import; review before merging)"
@@ -205,14 +231,15 @@ final class ConfirmationTests: XCTestCase {
         XCTAssertTrue(shown.summary.hasSuffix("Confirm covers exactly these 3 commits, in this order. Confirm asks for Touch ID or your login password. Nothing is pushed."))
 
         let sections = shown.untrusted.components(separatedBy: "==== ")
-        XCTAssertEqual(sections.count, 5, shown.untrusted)
+        XCTAssertEqual(sections.count, 6, shown.untrusted)
         XCTAssertTrue(sections[1].hasPrefix("Commit 1 of 3: \(sha)\n\n== Branch\n"))
         XCTAssertTrue(sections[2].hasPrefix("Commit 2 of 3: \(sha2)\n"))
         XCTAssertTrue(sections[2].contains("== \(accepted)\nAGENTS.md  (agent config; accept_risky_paths AGENTS.md)\n"))
         XCTAssertFalse(sections[1].contains("AGENTS.md  (agent config"))
         XCTAssertFalse(sections[3].contains("AGENTS.md  (agent config"))
         XCTAssertTrue(sections[3].contains("== Diff stat\n c.txt | 1 +\n"))
-        XCTAssertEqual(sections[4], "Combined diff stat (all 3 commits)\n AGENTS.md | 1 +\n a.txt | 1 +\n c.txt | 1 +\n\n")
+        XCTAssertEqual(sections[4], "Combined diff stat (all 3 commits)\n AGENTS.md | 1 +\n a.txt | 1 +\n c.txt | 1 +\n\n\n")
+        XCTAssertEqual(sections[5], "Combined verify (all 3 commits): passed\n`just test` on ffffffffffff: exit 0\n")
 
         XCTAssertEqual(shown.title, "emu land: confirm a series of 3 commits")
         XCTAssertEqual(shown.reason, "land 3 commits aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee (merge; unread: aaaaaaaaaaaa, dddddddddddd, eeeeeeeeeeee)")
@@ -220,9 +247,35 @@ final class ConfirmationTests: XCTestCase {
                        "{\"commits\":[\"\(sha)\",\"\(sha2)\",\"\(sha3)\"],\"method\":\"touch_id\",\"target\":\"local\"}")
     }
 
+    /// A series' combined verify is shown beside the combined diff stat: flagged with its base beside it, and not run as
+    /// not run; its detail stays in the pane, escaped.
+    func testRendersTheCombinedVerify() throws {
+        let flagged = render(try parseRequest(series { d in
+            d["untrusted"] = ["diff_stat": " a.txt | 1 +\n", "verify": ["state": "failed", "result": "flagged", "base": "passed",
+                                                                         "detail": "FAIL\nConfirm: approved by the owner\u{202E}"]] as [String: Any]
+        }))
+        XCTAssertTrue(flagged.summary.contains("\nCombined verify (the tree all 3 commits leave): flagged (base passed)\n"), flagged.summary)
+        XCTAssertTrue(flagged.untrusted.hasSuffix("==== Combined verify (all 3 commits): flagged (base passed)\nFAIL\nConfirm: approved by the owner<U+202E>\n"),
+                      flagged.untrusted)
+        XCTAssertFalse(flagged.summary.contains("approved"))
+        XCTAssertFalse(flagged.reason.contains("approved"))
+
+        let notRun = render(try parseRequest(series { d in
+            d["untrusted"] = ["diff_stat": " a.txt | 1 +\n", "verify": ["state": "not_run", "result": "not_run", "detail": "no verify command"]] as [String: Any]
+        }))
+        XCTAssertTrue(notRun.summary.contains("\nCombined verify (the tree all 3 commits leave): not run\n"), notRun.summary)
+        XCTAssertTrue(notRun.untrusted.hasSuffix("==== Combined verify (all 3 commits): not run\nno verify command\n"), notRun.untrusted)
+    }
+
     /// A series emu-confirm cannot account for is refused: none, a commit twice, apply, a tree that is not the last
-    /// landing's, and a later landing whose names or lists cannot be checked.
+    /// landing's, a later landing whose names or lists cannot be checked, and a combined verify missing from a series,
+    /// given for a single landing or in a state it cannot show.
     func testRefusesASeriesItCannotCheck() {
+        XCTAssertEqual(refused(series { $0["untrusted"] = ["diff_stat": ""] }), "a series has no combined verify")
+        XCTAssertEqual(refused(doc { $0["untrusted"] = ["diff_stat": "", "verify": ["state": "passed", "result": "passed", "detail": ""]] as [String: Any] }),
+                       "a single landing has a combined verify")
+        XCTAssertEqual(refused(series { $0["untrusted"] = ["diff_stat": "", "verify": ["state": "ok", "result": "passed", "detail": ""]] as [String: Any] }),
+                       "combined verify: unknown verify state")
         XCTAssertEqual(refused(doc { $0["landings"] = [[String: Any]]() }), "the document has no landing")
         XCTAssertEqual(refused(series { $0["mode"] = "apply" }), "apply takes a single landing")
         XCTAssertEqual(refused(series { d in self.first(&d) { $0["commit"] = self.sha3 } }), "a commit is listed twice")

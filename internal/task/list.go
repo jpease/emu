@@ -83,11 +83,35 @@ type ListEntry struct {
 	// passed when every branch's tip passed, not_run otherwise. null when the task has no branch or its branches
 	// could not be read.
 	Verify *string `json:"verify"`
+	// Flagged is each counted branch whose tip's verify result flags it, with the base's verify state beside it and the
+	// last lines of its output (FlaggedBranch); [] for none, null when the branches could not be read.
+	Flagged []FlaggedBranch `json:"flagged"`
 	// Conflicts counts the conflicts emu task conflicts reports for the task's branches: merges with the checked-out
 	// branch or with another finished task's branch that conflict. null while the task is queued or running, and when
 	// its branches could not be read or no merge could be worked out.
 	Conflicts *int     `json:"conflicts"`
 	Notes     []string `json:"notes"`
+}
+
+// FlaggedBranch is a task's branch whose tip's verify result flags it: VerifyBase is the base's verify state beside
+// it (importer.BranchStatus's; it never clears the flag, D-148) and VerifyTail the last lines of its output that are
+// not blank, at most five. Branch and VerifyTail are session text.
+type FlaggedBranch struct {
+	Branch     string   `json:"branch"`
+	Commit     string   `json:"commit"`
+	VerifyBase string   `json:"verify_base"`
+	VerifyTail []string `json:"verify_tail"`
+}
+
+// flaggedOf is the branches of bs whose tips are flagged, in order; never nil.
+func flaggedOf(bs []importer.BranchStatus) []FlaggedBranch {
+	out := []FlaggedBranch{}
+	for _, b := range bs {
+		if b.Verify == importer.VerifyFlagged {
+			out = append(out, FlaggedBranch{Branch: b.Branch, Commit: b.Commit, VerifyBase: b.VerifyBase, VerifyTail: append([]string{}, b.VerifyTail...)})
+		}
+	}
+	return out
 }
 
 // ListDoc is `emu task ls --json`: the repo's tasks by name, the names of those left out as unplaced (Hidden, #98),
@@ -173,7 +197,7 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 				e.Superseded = &s
 			}
 			n, u := len(work), len(unchanged)
-			e.Branches, e.Unchanged, e.Verify = &n, &u, verifyOf(work)
+			e.Branches, e.Unchanged, e.Verify, e.Flagged = &n, &u, verifyOf(work), flaggedOf(work)
 		}
 		cs := scan.of(e.Name)
 		if cs != nil {
@@ -229,14 +253,19 @@ func (d ListDoc) text() string {
 	if len(d.Tasks) == 0 && len(d.Hidden) == 0 {
 		return "no tasks\n"
 	}
-	var out, details strings.Builder
+	var out, details, flagged strings.Builder
 	for _, e := range d.Tasks {
 		out.WriteString(e.line())
 		if e.Detail != "" {
 			fmt.Fprintf(&details, "task %s: %s\n", e.Name, e.Detail)
 		}
+		for _, f := range e.Flagged {
+			fmt.Fprintf(&flagged, "task %s branch %s at %s: verify %s\n%s", e.Name, sys.SanitizeLine(f.Branch), shortSHA(f.Commit),
+				importer.VerifyLabel(importer.VerifyFlagged, f.VerifyBase), tailLines(f.VerifyTail, "  "))
+		}
 	}
 	out.WriteString(sessionText("TASK DETAILS", details.String()))
+	out.WriteString(sessionText("TASK VERIFY", flagged.String()))
 	for _, e := range d.Tasks {
 		for _, n := range e.Notes {
 			fmt.Fprintf(&out, "note: task %s: %s\n", e.Name, n)
@@ -270,7 +299,7 @@ func (e ListEntry) line() string {
 	case e.Verify == nil:
 		fmt.Fprintf(&out, ", %s", branchCount(*e.Branches))
 	default:
-		fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), strings.ReplaceAll(*e.Verify, "_", " "))
+		fmt.Fprintf(&out, ", %s, verify %s", branchCount(*e.Branches), importer.VerifyLabel(*e.Verify, sharedBase(e.Flagged)))
 	}
 	if e.Unchanged != nil && *e.Unchanged > 0 {
 		fmt.Fprintf(&out, ", %d unchanged", *e.Unchanged)
@@ -283,6 +312,30 @@ func (e ListEntry) line() string {
 	}
 	out.WriteString("\n")
 	return out.String()
+}
+
+// sharedBase is the base state the flagged branches fs share, for the list line; "" when there are none, or when
+// their bases differ (each is named in the text's TASK VERIFY block).
+func sharedBase(fs []FlaggedBranch) string {
+	if len(fs) == 0 {
+		return ""
+	}
+	for _, f := range fs[1:] {
+		if f.VerifyBase != fs[0].VerifyBase {
+			return ""
+		}
+	}
+	return fs[0].VerifyBase
+}
+
+// tailLines is the last lines of a flagged branch's output, one per line after indent and "| ", as the text forms
+// show them; "" for none.
+func tailLines(lines []string, indent string) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(indent + "| " + sys.SanitizeLine(l) + "\n")
+	}
+	return b.String()
 }
 
 func conflictCount(n int) string {

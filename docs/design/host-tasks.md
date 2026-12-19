@@ -573,6 +573,11 @@ Built (D-157): a series is `emu land` with `--branch` given more than once. Each
   what the confirmation covered.
 - A series only merges. `task_land_request` stays one branch.
 
+Built (D-530, D-531, D-532): the window shows a flagged commit's base result beside the flag. Before it opens, and outside
+the lock, emu runs the repo's verify on the tree the whole series leaves, through a stand-in for the final merge, with
+the checked-out tip as its base. The document (`emu-land-confirm/4`) carries that result beside the combined diff stat.
+A failing result flags the series, as a failing branch flags it; the merges stay emu's own.
+
 ## 6. The control surface and the lock-down profile
 
 Both come before landing (#270), so the land command is never the only thing between an unconfined lead agent and the

@@ -31,22 +31,27 @@ const LandUsage = `usage: emu land [--json] [--task NAME] --branch NAME [[--task
   --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back; for an
                  interrupted push, forget it (the remote is left as it is)
   --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
-                 commit, mode, result}], "pushed", "stopped", "recovery", "allowed_actions", "untrusted"}. It is
-                 printed when a commit landed (also in a series that then stopped, with "stopped" saying where), was
-                 pushed ("pushed": {remote, repo, host, branch, base, commit, compare_url}) or an interrupted landing
-                 was dealt with ("recovery"); a refusal prints only its message on stderr. The owner's confirmation is
-                 asked as always. Exit status: 0 landed or pushed, 1 refused or failed, 2 usage
+                 commit, mode, result}], "pushed", "stopped", "recovery", "combined_verify", "allowed_actions",
+                 "untrusted"}. It is printed when a commit landed (also in a series that then stopped, with
+                 "stopped" saying where), was pushed ("pushed": {remote, repo, host, branch, base, commit,
+                 compare_url}) or an interrupted landing was dealt with ("recovery"); a refusal prints only its
+                 message on stderr. "combined_verify" is a series' combined verify ({tree, result, verify}), null
+                 for a single commit. The owner's confirmation is asked as always. Exit status: 0 landed or pushed,
+                 1 refused or failed, 2 usage
 
 Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
 (emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
 full commit, the commits it brings, its diff stat and every list of its import report (hooks and agent config,
 accepted by host policy, review before building, hidden characters, large files, CI configuration, issues its
-messages close when merged, the secret scan and the verify state, "not run" when it did not run). When emu review
---branch did not show a commit's diff at a terminal, the window's first line says the diff was not read, and so does
-the authentication prompt. For a series, it also shows the combined diff stat. Everything the session wrote is
-marked as untrusted there. Its Confirm button asks for Touch ID or the login password. That confirmation is the
-review a landing needs, and nothing skips it: no flag, no answer at a terminal, no setting, no --no-input. To read a
-whole diff first, run emu review --branch NAME (with --task NAME for a task's branch).
+messages close when merged, the secret scan and the verify state, "not run" when it did not run, with the base's
+result beside a flagged one). When emu review --branch did not show a commit's diff at a terminal, the window's
+first line says the diff was not read, and so does the authentication prompt. For a series, it also shows the
+combined diff stat and the combined verify: before the window opens, emu runs the repo's verify command on the tree
+the whole series leaves, as emu import runs it on a branch, with the checked-out tip as its base ("passed",
+"flagged" or "not run"; a tree verified before keeps its result). Everything the session wrote is marked as
+untrusted there. Its Confirm button asks for Touch ID or the login password. That confirmation is the review a
+landing needs, and nothing skips it: no flag, no answer at a terminal, no setting, no --no-input. To read a whole diff
+first, run emu review --branch NAME (with --task NAME for a task's branch).
 
 A series, such as emu land --task a --branch a --task b --branch b, lands each commit in order with every check
 below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
@@ -244,8 +249,9 @@ type Confirmed struct {
 }
 
 // ConfirmationFormat names the document emu-confirm reads; it changes when the document's meaning does. /3 adds the
-// target, the publish block of a push and the ci_config and closes_issues lists (#43, D-194).
-const ConfirmationFormat = "emu-land-confirm/3"
+// target, the publish block of a push and the ci_config and closes_issues lists (#43, D-194); /4 adds each verify's
+// result and base and a series' combined verify (D-530, D-531), so an emu-confirm that cannot show them refuses it.
+const ConfirmationFormat = "emu-land-confirm/4"
 
 // The targets of a Confirmation: a landing into the checked-out branch (what /2 meant), or a push to the remote the
 // repo's policy names (land_push.go).
@@ -314,9 +320,11 @@ type ConfirmLanding struct {
 }
 
 // ConfirmSeries is the session's text about the whole confirmation: the diff stat from HEAD to the tree the last
-// landing leaves, which for a single landing is that landing's own.
+// landing leaves, which for a single landing is that landing's own, and for a series of two or more the verify result
+// of that tree (VerifyCombined), not_run when it did not run; null for a single landing and a push.
 type ConfirmSeries struct {
-	DiffStat string `json:"diff_stat"`
+	DiffStat string         `json:"diff_stat"`
+	Verify   *ConfirmVerify `json:"verify"`
 }
 
 // ConfirmationText is the session's text the confirmation shows for one landing, sanitized as emu review shows it.
@@ -343,10 +351,13 @@ type ConfirmSecrets struct {
 	Findings []string `json:"findings"`
 }
 
-// ConfirmVerify is the verify result of the commit: State as VerifyDoc names it (not_run is its own state), Detail
-// what emu review prints for it, with the last lines of its output.
+// ConfirmVerify is the verify result of the commit: State as VerifyDoc names it (not_run is its own state), Result
+// as BranchDoc's verify_result names it (passed, flagged or not_run), Base the base's state beside a flagged result
+// (flagBase; absent otherwise), and Detail what emu review prints for it, with the last lines of its output.
 type ConfirmVerify struct {
 	State  string `json:"state"`
+	Result string `json:"result"`
+	Base   string `json:"base,omitempty"`
 	Detail string `json:"detail"`
 }
 
@@ -396,6 +407,11 @@ type LandPlan struct {
 	Head         string     // its commit before the first step
 	Steps        []LandStep // in the order they land
 	Confirmation Confirmation
+	// Combined is, for a series of two or more, a stand-in for the checked-out branch once every step landed (standIn),
+	// with the tree the last step leaves: what VerifyCombined runs on. "" for a single landing.
+	Combined string
+	// CombinedVerify is the verify result of that tree (VerifyCombined); nil for a single landing or before it ran.
+	CombinedVerify *VerifyResult
 }
 
 // LandStep is one commit of a LandPlan, worked out on the steps before it.
@@ -418,10 +434,10 @@ func (p LandPlan) commits() []string {
 // PrepareLand works out the landing of each of ts's tips in turn into the checked-out branch, each on the ones before
 // it, and the confirmation that shows them; ts share one Root, and verification gives the verify settings of a
 // workspace. It writes nothing but objects no ref holds: the merge results, and for a series the stand-in each next
-// step is worked out on. It refuses a branch already landed, a host tree that is not clean, HEAD off a branch, a merge
-// with a conflict, a commit that changes nothing once the ones before it landed, and a path a landing adds that the
-// work tree already holds. A tip need not have been shown by emu review --branch: the confirmation is the review the
-// landing needs, and it says whether that one happened.
+// step is worked out on and the one for the whole series (Combined). It refuses a branch already landed, a host tree
+// that is not clean, HEAD off a branch, a merge with a conflict, a commit that changes nothing once the ones before it
+// landed, and a path a landing adds that the work tree already holds. A tip need not have been shown by emu review
+// --branch: the confirmation is the review the landing needs, and it says whether that one happened.
 func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification) (LandPlan, error) {
 	repo := ts[0].Root
 	ref, cur, err := checkHostTree(repo)
@@ -445,10 +461,13 @@ func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) 
 		p.Steps = append(p.Steps, s)
 		p.Confirmation.Landings = append(p.Confirmation.Landings, l)
 	}
-	last := p.Steps[len(p.Steps)-1].Tree
-	p.Confirmation.Tree, p.Confirmation.Untrusted.DiffStat = last, p.Confirmation.Landings[0].Untrusted.DiffStat
+	last := p.Steps[len(p.Steps)-1]
+	p.Confirmation.Tree, p.Confirmation.Untrusted.DiffStat = last.Tree, p.Confirmation.Landings[0].Untrusted.DiffStat
 	if len(p.Steps) > 1 {
-		if p.Confirmation.Untrusted.DiffStat, err = diffStat(repo, cur, last); err != nil {
+		if p.Confirmation.Untrusted.DiffStat, err = diffStat(repo, cur, last.Tree); err != nil {
+			return LandPlan{}, err
+		}
+		if p.Combined, err = standIn(repo, base, last.Commit, last.Tree); err != nil {
 			return LandPlan{}, err
 		}
 	}
@@ -783,7 +802,7 @@ func confirmSecrets(s secretScan) ConfirmSecrets {
 // confirmVerify is r as the confirmation shows it, with no output fence: emu-confirm marks the whole text itself.
 func confirmVerify(r *VerifyResult) ConfirmVerify {
 	d := verifyDoc(r)
-	out := ConfirmVerify{State: d.State}
+	out := ConfirmVerify{State: d.State, Result: verifyClass(r), Base: flagBase(r)}
 	if r == nil {
 		return out
 	}

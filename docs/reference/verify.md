@@ -127,6 +127,14 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - The base runs the same job as the branch (same image, caps, registry proxy only), fetched through the branch's ref, so its history is the same. On the macOS VM route it boots a clone of its own, so a branch with an uncached base takes two VMs in turn.
 - It runs once per base commit, command and image. The result is cached in `$EMU_STATE/verify/base/<slug>.json` (the latest 64 runs) and reused by later imports, `emu verify` and other branches on the same base. A changed `verify` command or `image` key runs it again; a rebuilt image does not. A base that did not run, or whose dependency fetches failed, is not cached.
 - The text reports show the base's exit status and duration. `emu review --json` carries its output too (`verify.base`).
+- Beside a flagged branch, `emu task ls`, `emu task status`, `emu task result` (and `task_list`, `task_status`, `task_result`) and the land window show the base's result: `verify flagged (base fails too)`, `flagged (base passed)`, `flagged (base timed out)`, `flagged (base could not start)` or `flagged (base not run)`. The JSON carries it as `verify_base` (the base's `verify.state`) beside the branch's `verify` (`verify_result` in `emu task result` and `emu review --json`), and the last lines of the branch's output as `verify_tail` (at most 5, blank lines left out, session text). The branch stays flagged either way: two failures that exit alike can be one environment failure the base shares and one the branch's own.
+
+**A series' combined tree.** `emu land` with several `--branch` runs the command once more before its window opens, on the tree the whole series leaves ([Landing a commit](landing.md#landing-a-commit)).
+
+- It is the job an import runs (same image, caps, policy inputs, registry proxy only, time limit and run key), on the backend `emu verify` uses for the repo. It runs on a stand-in commit for the last merge, which has that tree. While it runs, `refs/emu/verify/<stand-in>` names that commit so the run can be sent the series' commits; emu deletes the ref when the run ends. A killed `emu land` can leave it; `git update-ref -d` removes it.
+- Its base is the checked-out branch's tip, run and cached like any base (`$EMU_STATE/verify/base/<slug>.json`), so it runs once for every series on that tip.
+- The result is kept in `$EMU_STATE/verify/combined/<slug>.json` (the latest 64) by tree and run key. A series that leaves a tree verified before, under the same run key, reuses it without a run. A run that did not happen, could not start or whose dependency fetches failed is not kept.
+- With no `verify` key the window shows `not run`, and no backend is asked.
 
 **When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with the image not built (`emu build refresh`, `emu build NAME`), and on a Linux host with Docker not running. On the VM routes (macOS) it happens when the route is not set up, the VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
 
@@ -152,7 +160,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Its status is the command's. 124 means it was stopped at the time limit, 125 that it could not start the command (no verify command or time limit, not in a repo, another run holds the lock, a clone step failed), and 2 is a usage error.
 - In-session checks are feedback; `emu import`'s run is the gate.
 
-Design: D-118, D-145, D-148, D-181, D-186, D-188, D-191, D-413 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-118, D-145, D-148, D-181, D-186, D-188, D-191, D-413, D-530, D-531, D-532 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Comparing with the base's report
 

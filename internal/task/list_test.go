@@ -15,8 +15,9 @@ import (
 )
 
 // listed is a repo with three tasks, one per state the list must tell apart: fix-login runs (its runner is this
-// process), add-docs was imported with two branches, one of whose verify flagged its tip, and bump-deps waits for an
-// answer. The branch reader fails for a fourth, broken, so the list says so and still lists the rest.
+// process), add-docs was imported with two branches, one of whose verify flagged its tip while its base failed too, and
+// bump-deps waits for an answer. The branch reader fails for a fourth, broken, so the list says so and still lists the
+// rest.
 func listed(t *testing.T) (Host, *bytes.Buffer, string) {
 	t.Helper()
 	f := newFixture(t, 2)
@@ -40,7 +41,8 @@ func listed(t *testing.T) (Host, *bytes.Buffer, string) {
 	h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
 		switch tk.Name.String() {
 		case "add-docs":
-			return []importer.BranchStatus{{Branch: "docs", Verify: importer.VerifyPassed}, {Branch: "more", Verify: importer.VerifyFlagged}}, nil
+			return []importer.BranchStatus{{Branch: "docs", Verify: importer.VerifyPassed}, {Branch: "more", Commit: "0123456789abcdef", Verify: importer.VerifyFlagged,
+				VerifyBase: "failed", VerifyTail: []string{"FAIL TestDocs", "exit status 1"}}}, nil
 		case "bump-deps":
 			return nil, errors.New("git is gone")
 		}
@@ -125,11 +127,35 @@ func TestListText(t *testing.T) {
 	if err := List(h, ListOptions{RepoArg: root}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"task add-docs: imported, started ", ", 2 branches, verify flagged\n", "task fix-login: running, started ",
-		"task bump-deps: the agent's handoff note asks questions\n", "note: task bump-deps: the task's branches could not be read: git is gone\n"} {
+	for _, want := range []string{"task add-docs: imported, started ", ", 2 branches, verify flagged (base fails too)\n", "task fix-login: running, started ",
+		"task bump-deps: the agent's handoff note asks questions\n", "note: task bump-deps: the task's branches could not be read: git is gone\n",
+		"task add-docs branch more at 0123456789ab: verify flagged (base fails too)\n  | FAIL TestDocs\n  | exit status 1\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("task ls lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// Each flagged branch is listed with its base's state and the last lines of its output; the line names the base
+// only when every flagged branch's base agrees, and the flag stands whatever the base did.
+func TestListShowsTheBaseBesideAFlag(t *testing.T) {
+	h, out, root := listed(t)
+	docs := listJSON(t, h, out, ListOptions{RepoArg: root}).Tasks[0]
+	if docs.Verify == nil || *docs.Verify != importer.VerifyFlagged || len(docs.Flagged) != 1 {
+		t.Fatalf("add-docs = %+v; want flagged, one flagged branch", docs)
+	}
+	if f := docs.Flagged[0]; f.Branch != "more" || f.VerifyBase != "failed" || strings.Join(f.VerifyTail, "|") != "FAIL TestDocs|exit status 1" {
+		t.Errorf("flagged branch = %+v", f)
+	}
+	mixed := []FlaggedBranch{{VerifyBase: "failed"}, {VerifyBase: "passed"}}
+	n := 2
+	flagged := importer.VerifyFlagged
+	if line := (ListEntry{Name: "x", Branches: &n, Verify: &flagged, Flagged: mixed}).line(); !strings.HasSuffix(line, ", 2 branches, verify flagged\n") {
+		t.Errorf("bases that differ: line = %q", line)
+	}
+	mixed[1].VerifyBase = "failed"
+	if line := (ListEntry{Name: "x", Branches: &n, Verify: &flagged, Flagged: mixed}).line(); !strings.HasSuffix(line, ", verify flagged (base fails too)\n") {
+		t.Errorf("bases that agree: line = %q", line)
 	}
 }
 

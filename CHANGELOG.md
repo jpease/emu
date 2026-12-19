@@ -42,6 +42,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu doctor --task` names each `task_tools` tool that has no shared login, with `emu login add`.
 - `emu task result`, `task status`, `task list` and `emu review` suggest `emu land --push` when the repo's policy sets
   `push_remote` and `push_repo`.
+- `emu task ls`, `emu task status`, `emu task result` (and `task_list`, `task_status`, `task_result`) and the land window
+  show a flagged branch's base verify result beside the flag, such as `flagged (base fails too)` or
+  `flagged (base passed)`, and the task views the last lines of its failing output. The branch stays flagged. `--json`
+  adds `verify_base` and `verify_tail`, and `emu task ls --json` a `flagged` list per task. See
+  [docs/reference/verify.md](docs/reference/verify.md).
+- `emu land` with two or more `--branch` runs the repo's verify on the tree the whole series leaves before the window
+  opens, as an import runs it, with the checked-out tip as its base. The window shows `Combined verify: passed`,
+  `flagged (base ...)` or `not run` beside the combined diff stat, and `emu land --json` carries it as
+  `combined_verify`. A tree verified before keeps its result. See [docs/reference/landing.md](docs/reference/landing.md).
 
 ### Changed
 
@@ -53,6 +62,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   [docs/guides/credentials.md](docs/guides/credentials.md).
 - The reference is split into pages under [docs/reference/](docs/reference/README.md) and how-tos under `docs/guides/`.
   The warning about a wide host `gh` token, `emu run --help` and `emu policy show --help` name the new pages.
+- `emu land` sends emu-confirm an `emu-land-confirm/4` document. An emu-confirm from an earlier install refuses it, so
+  install emu and emu-confirm together (`just install`, or both from one release).
 
 ### Fixed
 

@@ -368,7 +368,8 @@ func (d StatusDoc) text() string {
 		fmt.Fprintf(&detail, "%s\n", d.Detail)
 	}
 	for _, b := range d.Branches {
-		fmt.Fprintf(&branches, "branch %s: %s, verify %s\n", sys.SanitizeLine(b.Branch), b.State, strings.ReplaceAll(b.Verify, "_", " "))
+		fmt.Fprintf(&branches, "branch %s: %s, verify %s\n%s", sys.SanitizeLine(b.Branch), b.State, importer.VerifyLabel(b.Verify, b.VerifyBase),
+			tailLines(b.VerifyTail, "  "))
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
 	branches.WriteString(supersededLines(d.Superseded))
@@ -390,7 +391,8 @@ func (d ResultDoc) text() string {
 		fmt.Fprintf(&detail, "%s\n", d.Detail)
 	}
 	for _, b := range d.Branches {
-		fmt.Fprintf(&branches, "branch %s at %s: %s, verify %s\n", sys.SanitizeLine(b.Branch), shortSHA(b.Commit), b.State, strings.ReplaceAll(b.VerifyResult, "_", " "))
+		fmt.Fprintf(&branches, "branch %s at %s: %s, verify %s\n%s", sys.SanitizeLine(b.Branch), shortSHA(b.Commit), b.State,
+			importer.VerifyLabel(b.VerifyResult, b.VerifyBase), tailLines(b.VerifyTail, "  "))
 		for _, c := range b.Commits {
 			fmt.Fprintf(&branches, "  %s %s\n", shortSHA(c.Hash), sys.SanitizeLine(c.Subject))
 		}

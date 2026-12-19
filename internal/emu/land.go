@@ -133,7 +133,7 @@ func preparePush(c *config.Config, root repopkg.Path, t importer.LandTarget, pp 
 }
 
 // planLand works out the landing o asks for into the work tree at root: its targets, each checked against the
-// quarantine, and the plan the owner confirms.
+// quarantine, and the plan the owner confirms, with a series' combined verify run once the lock is released.
 func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions) (importer.LandPlan, error) {
 	ts, err := landTargets(c, root, parent, o)
 	if err != nil {
@@ -146,7 +146,33 @@ func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o import
 	if err != nil {
 		return importer.LandPlan{}, err
 	}
-	return prepareLand(c, root, ts, p)
+	plan, err := prepareLand(c, root, ts, p)
+	if err != nil {
+		return importer.LandPlan{}, err
+	}
+	if len(plan.Steps) > 1 {
+		importer.VerifyCombined(&plan, parent, combinedVerification(c, p, root, parent))
+	}
+	return plan, nil
+}
+
+// combinedVerification is the verification a series' combined tree runs with: import's for the repo's own
+// workspace (importVerification), on the backend emu verify picks for the repo. A backend that cannot be picked makes
+// the run not happen, with why. No backend is looked up when the policy sets no verify command.
+func combinedVerification(c *config.Config, p *policy.Policy, root repopkg.Path, parent repopkg.Slug) importer.Verification {
+	v := verificationOf(c, p, root.String(), parent)
+	if v.Command == "" {
+		return v
+	}
+	d, err := Drivers(c).For(context.Background(), root, false)
+	if err == nil {
+		var iv importer.Verification
+		if iv, err = importVerification(c, p, root.String(), parent, d); err == nil {
+			return iv
+		}
+	}
+	v.Unready = err.Error()
+	return v
 }
 
 // refuseQuarantinedLands refuses a landing of any of ts that a quarantined workspace holds.

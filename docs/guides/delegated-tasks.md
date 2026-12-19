@@ -296,7 +296,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 - **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` lists every task of the repo, by name, from the records under
   `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "hidden": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
-  `{"name", "repo", "state", "detail", "tool", "model", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "conflicts", "notes"}`.
+  `{"name", "repo", "state", "detail", "tool", "model", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "flagged", "conflicts", "notes"}`.
   - `state`, `detail`, `tool`, `model`, `cause`, `retry_at` and the three times are the ones `emu task status` reports (see
     **status**), so a runner that died reads as `ended` here too.
   - `branches` counts the branches imported from the task's workspace that hold its work, `unchanged` those
@@ -305,6 +305,11 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     read (`notes` says why), and `superseded` also while the task is `queued` or `running`. `verify` takes the verify results of the counted branches together: `flagged` when
     any branch's tip is flagged, `passed` when every one passed, `not_run` otherwise, and `null` for a task with no
     such branch.
+  - `flagged` lists each counted branch whose tip is flagged: `{"branch", "commit", "verify_base", "verify_tail"}`.
+    `verify_base` is the base's verify state (`failed`, `passed`, `timed_out`, `could_not_start` or `not_run`; see
+    [The base commit](../reference/verify.md#verifying-imported-branches)), and `verify_tail` the last lines of the
+    branch's output, at most 5, blank lines left out. It is `[]` for none and `null` when the branches could not be
+    read. The base is shown, never counted: a branch whose base fails too stays flagged.
   - `conflicts` counts the conflicts `emu task conflicts` reports for the task's branches (see **conflicts**), `null`
     while the task is `queued` or `running`, when its branches could not be read and when none of their merges could
     be worked out.
@@ -327,7 +332,10 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
     cause reads `task NAME: ended (rate limited, retry after 2026-12-14T17:24:00Z), started ...` (`provider error`
     for the other cause; no time when none is known). A task whose session never started has no cause, and its
     `detail` starts `the session did not start`. A task with unchanged branches has `, N unchanged` on its
-    line, one with superseded branches `, N superseded`, and one with conflicts `, N conflicts`.
+    line, one with superseded branches `, N superseded`, and one with conflicts `, N conflicts`. A flagged task's line
+    names the base its flagged branches share, `verify flagged (base fails too)` or `verify flagged (base passed)`,
+    and each flagged branch follows among the session's text as
+    `task NAME branch BRANCH at <sha12>: verify flagged (base ...)` with its last output lines under it.
 - **Waiting on tasks from a shell:** `--wait DUR` (`90m`, `8h`, `30s` or a number of seconds, more than 0) makes
   `emu task ls` the wait `task_list` carries on the control surface, for an orchestrator with a shell.
   - It blocks until one of the tasks `--names` selects (every task of the repo without it) that was `queued` or
@@ -506,7 +514,8 @@ no conflicts
     form prints it as `guest memory: ...`. macOS guests have no such console, so it is `null` for them.
   - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace but
     those in `unchanged` and `superseded` (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
-    `verify_result`).
+    `verify_result`, and for a flagged tip `verify_base` and `verify_tail` as in **ls**). The text form's branch line
+    reads `branch feat at <sha12>: imported, verify flagged (base passed)`, with the output's last lines under it.
   - `"conflicts"` lists the conflicts of `emu task conflicts --json` that involve one of the task's branches, `[]`
     for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
     of their merges could be worked out (`notes` says why). Only the merges of the task's own branches run.

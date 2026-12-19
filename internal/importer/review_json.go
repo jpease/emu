@@ -41,12 +41,16 @@ type BranchDoc struct {
 	Verify           VerifyDoc     `json:"verify"`
 	ReviewedCommit   *string       `json:"reviewed_commit"`    // the commit emu review --branch last showed for this branch; null if none
 	MovedSinceReview bool          `json:"moved_since_review"` // the tip is not reviewed_commit
-	Untrusted        bool          `json:"untrusted"`          // Branch is the session's name
+	Untrusted        bool          `json:"untrusted"`          // Branch and VerifyTail are the session's
 	// State is where the branch stands (BranchStatus): imported, reviewed (this tip was shown by emu review --branch),
 	// landed or pushed; VerifyResult is passed, flagged or not_run for the tip, and never passed for a run that did not
 	// happen. Verify holds the detail.
 	State        string `json:"state"`
 	VerifyResult string `json:"verify_result"`
+	// VerifyBase and VerifyTail are BranchStatus's: beside a flagged tip, the base's verify state and the last lines of
+	// the tip's output (session text, at most five); absent otherwise.
+	VerifyBase string   `json:"verify_base,omitempty"`
+	VerifyTail []string `json:"verify_tail,omitempty"`
 	// AllowedActions are the commands next valid for State, never an override: a blocked branch stays blocked, so
 	// --accept-risky is not listed. imported lists review, verify when the tip has no result, and land unless the
 	// verify result flags the tip; reviewed lists verify and land the same way; landed and pushed list none.
@@ -274,7 +278,7 @@ func branchDoc(repo string, h head, cur string, a Acceptance, rec *reviewedRecor
 	if h.status == nil {
 		h = withStatus(repo, []head{h}, rec, sc)[0]
 	}
-	d.State, d.VerifyResult = h.status.State, h.status.Verify
+	d.State, d.VerifyResult, d.VerifyBase, d.VerifyTail = h.status.State, h.status.Verify, h.status.VerifyBase, h.status.VerifyTail
 	if old := rec.reviewedSHA(h.branch); old != "" {
 		d.ReviewedCommit, d.MovedSinceReview = &old, old != h.sha
 	}

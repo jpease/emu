@@ -28,6 +28,7 @@ type fakeVerifier struct {
 	exits      map[string]int    // exit by commit, overriding exit
 	fetchErrs  int               // the registry proxy's 5xx answers to the run (VerifyResult.FetchErrors)
 	reports    map[string]string // the JUnit file the command left, by commit; a job with a report spec and no entry left none
+	onRun      func(VerifyJob)   // called with each job as it runs, when set
 	jobs       []VerifyJob
 }
 
@@ -51,6 +52,9 @@ func (f *fakeVerifier) jobsWhere(keep func(VerifyJob) bool) []VerifyJob {
 
 func (f *fakeVerifier) Verify(_ context.Context, j VerifyJob) VerifyResult {
 	f.jobs = append(f.jobs, j)
+	if f.onRun != nil {
+		f.onRun(j)
+	}
 	if f.notRun != "" {
 		return j.NotRun(f.notRun)
 	}

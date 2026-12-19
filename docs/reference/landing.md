@@ -24,13 +24,20 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **The confirmation.** emu runs `emu-confirm` with a JSON document on its stdin. `just install` installs it beside emu; it is built from `vm/` and signed ad hoc by `just build`.
   - The window shows the repo, the branch the commit lands into, the mode, the full commit, the commits it brings, and the diff stat of the landing (from HEAD to the tree the landing leaves).
   - It also shows every list of the import report: hooks and agent config, accepted by host policy (so an accepted `AGENTS.md` is listed by path), review before building, hidden or bidi characters, large files, CI configuration (`.github/workflows`, `.github/actions` and the repo's `ci_paths`), the issues the commits' messages close when merged (a reference after `fixes`, `closes`, `resolves` and their forms), the secret scan and the verify state (`NOT RUN` when it did not run).
+  - A flagged verify shows its base's result beside the flag: `Verify: FAILED, flagged (base fails too)` or `flagged (base passed)` (also `base timed out`, `base could not start`, `base not run`). The base is the branch's merge base with HEAD ([The base commit](verify.md#verifying-imported-branches)). It is shown, never counted: the commit stays flagged.
   - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff. When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse.
   - Everything the session wrote is shown escaped, under a heading that marks it untrusted. None of it is used in the window's own words or in the authentication prompt.
   - The Confirm button asks LocalAuthentication for Touch ID, or for the login password when Touch ID is unavailable or the owner picks the password.
   - Cancel, closing the window, or no answer within 15 minutes lands nothing.
 - **A series.** Give `--branch` more than once. Each `--task NAME` names the task of the `--branch` after it; with a single `--branch` it may also come after it.
-  - The one window lists the commits in order with their tasks. It then shows each one as above (its commits, its diff stat from the tree the ones before it leave, every flag list, the secret scan and verify), so a flag on one commit is shown at that commit. It ends with the combined diff stat.
+  - The one window lists the commits in order with their tasks. It then shows each one as above (its commits, its diff stat from the tree the ones before it leave, every flag list, the secret scan and verify), so a flag on one commit is shown at that commit. It ends with the combined diff stat and the combined verify.
   - emu works every merge out before the window opens, each on the ones before it. It refuses the series when one conflicts, changes nothing or adds a path the work tree holds.
+  - **Combined verify.** Each branch was verified alone at import, so two branches that pass alone can still fail together. Once the merges are worked out, emu runs the repo's `verify` on the tree the whole series leaves, as `emu import` runs it on a branch: the same backend, no network but the registry proxy (and `verify_allow`), the same run key and time limit ([Verify](verify.md#verifying-imported-branches)).
+    - The window says `Combined verify (the tree all N commits leave): passed`, `flagged (base passed)` (or another base, as above) or `not run`, and shows its detail and last output under the combined diff stat, in the untrusted pane. With no `verify` key it says `not run`.
+    - A flagged combined verify flags the series, as a flagged branch flags its commit; it does not block the landing. emu does not resolve it: a worker rebases the branches (`emu task start NAME --base BRANCH --prompt "rebase onto ..."`), and the merges stay emu's own.
+    - It runs before the window opens and outside the lock, so an import into the repo is not held up meanwhile. The trees are checked again under the lock when each commit lands. While it runs, `refs/emu/verify/<stand-in>` names the commit it runs on; emu deletes it afterwards.
+    - A series whose tree was verified before, under the same run key, reuses that result without a run. The base, the checked-out tip, runs once and is cached like every base.
+    - `emu land --json` carries it as `combined_verify` ([JSON output](running.md#json-output)).
   - The confirmation covers exactly the commits it showed, in that order. An answer naming any other list lands nothing.
   - The commits then land one at a time, each with every check below made again for it. The first one refused or failed stops the series: the ones before it stay landed and recorded, and the ones after it are not attempted. emu prints which, with the `emu land` that lands the rest behind a new confirmation.
   - A series merges; `--apply` takes a single `--branch`.
@@ -69,7 +76,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **Lock.** While it works out the landing and while it does it, `emu land` holds the lock every import into the repo's git directory takes, without waiting: `error: an import or a landing into <repo> is running; run emu land again once it has finished`. The lock is not held while the window waits for the owner.
 - **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A lead agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](host-agents.md#the-lead-agents-lock-down-profile)).
 
-Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194, D-530, D-531, D-532 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Pushing a commit for a pull request
 

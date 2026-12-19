@@ -283,6 +283,10 @@ func TestLandSeriesOfTasks(t *testing.T) {
 	if len(f.shown) != 1 || len(f.shown[0].Landings) != 3 {
 		t.Fatalf("shown %+v", f.shown)
 	}
+	// The policy sets no verify command: the window says the combined verify did not run, and no backend is asked.
+	if v := f.shown[0].Untrusted.Verify; v == nil || v.Result != importer.VerifyNotRun || !strings.Contains(v.Detail, "no verify command") {
+		t.Errorf("combined verify = %+v", v)
+	}
 	for i, l := range f.shown[0].Landings {
 		n := []string{"a", "b", "c"}[i]
 		hooks := l.Untrusted.Lists[0]

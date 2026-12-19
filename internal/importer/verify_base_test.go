@@ -173,6 +173,67 @@ func TestManualVerifyHeadBase(t *testing.T) {
 	}
 }
 
+// A flagged branch's status and import report carry its base's state beside the flag and the last lines of its
+// output, for emu task ls and task result; the flag stands whatever the base did.
+func TestFlaggedStatusShowsTheBase(t *testing.T) {
+	for _, tc := range []struct {
+		baseExit int
+		base     string
+		label    string
+	}{{1, "failed", "flagged (base fails too)"}, {0, "passed", "flagged (base passed)"}} {
+		host, _, bundle, sha := agentWork(t)
+		base := gitT(t, host, "rev-parse", "HEAD")
+		v := verification(t, &fakeVerifier{exits: map[string]int{sha: 1, base: tc.baseExit}})
+		importWith(t, host, bundle, v)
+		v.Verifier = nil
+		bs, err := BranchStates(host, repo.Slug{S: "s"}, nil, v)
+		if err != nil || len(bs) != 1 {
+			t.Fatalf("states = %+v, %v", bs, err)
+		}
+		s := bs[0]
+		if s.Verify != VerifyFlagged || s.VerifyBase != tc.base || strings.Join(s.VerifyTail, "|") != "checking|lint: bad [31mred" {
+			t.Errorf("base exit %d: status = %+v", tc.baseExit, s)
+		}
+		if got := VerifyLabel(s.Verify, s.VerifyBase); got != tc.label {
+			t.Errorf("label = %q, want %q", got, tc.label)
+		}
+		heads, err := importedHeads(host, "refs/agent/s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var js bytes.Buffer
+		if err := reviewJSON(&js, host, "main", withVerify(heads, v), Acceptance{}, nil, ownScope); err != nil {
+			t.Fatal(err)
+		}
+		if b := decodeReview(t, js.Bytes()).Branches[0]; b.VerifyResult != VerifyFlagged || b.VerifyBase != tc.base || len(b.VerifyTail) != 2 {
+			t.Errorf("review --json branch: verify_result %s, verify_base %q, verify_tail %q", b.VerifyResult, b.VerifyBase, b.VerifyTail)
+		}
+	}
+}
+
+// The tail beside a flag is the last five lines that are not blank, each on one line; a result that does not flag
+// has neither tail nor base.
+func TestFlagTailAndBase(t *testing.T) {
+	r := VerifyResult{Ran: true, Exit: 1, Output: "1\n2\n\n3\n4\n   \n5\r\n6\x1b[0m\n\n", Base: &VerifyResult{Ran: true, Exit: 1}}
+	if got := strings.Join(flagTail(&r), "|"); got != "2|3|4|5|6[0m" {
+		t.Errorf("tail = %q", got)
+	}
+	if flagBase(&r) != "failed" {
+		t.Errorf("base = %q", flagBase(&r))
+	}
+	r.Base = nil
+	if flagBase(&r) != VerifyNotRun || VerifyLabel(VerifyFlagged, flagBase(&r)) != "flagged (base not run)" {
+		t.Errorf("no base: %q", flagBase(&r))
+	}
+	r.Exit = 0
+	if flagTail(&r) != nil || flagBase(&r) != "" || VerifyLabel(verifyClass(&r), flagBase(&r)) != "passed" {
+		t.Errorf("a passing result has a tail %q or base %q", flagTail(&r), flagBase(&r))
+	}
+	if flagTail(nil) != nil || flagBase(nil) != "" {
+		t.Error("no result has a tail or base")
+	}
+}
+
 // A branch the backend did not run has no base run either.
 func TestVerifyBaseSkippedWhenBranchNotRun(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)

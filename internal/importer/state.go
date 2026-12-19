@@ -44,11 +44,16 @@ type BranchStatus struct {
 	State       string `json:"state"`
 	Verify      string `json:"verify"`
 	VerifyState string `json:"verify_state"`
+	// VerifyBase is the state of the base's verify result (as VerifyState names it; not_run when no base ran) beside a
+	// flagged tip, and VerifyTail the last lines of the tip's output that are not blank, at most five: what the
+	// command printed, session text. Both absent unless Verify is flagged. The base never clears the flag (D-148).
+	VerifyBase string   `json:"verify_base,omitempty"`
+	VerifyTail []string `json:"verify_tail,omitempty"`
 	// AllowedActions is the next valid step for State and never an override. imported, reviewed and published list
 	// land (emu land --branch, whose confirmation is the owner's review) unless the verify result flags the tip;
 	// landed and pushed list none.
 	AllowedActions []sys.Action `json:"allowed_actions"`
-	Untrusted      bool         `json:"untrusted"` // Branch is the session's name
+	Untrusted      bool         `json:"untrusted"` // Branch and VerifyTail are the session's
 }
 
 // scope says which emu command lines the AllowedActions of a branch status carry: the repo's own (commands without
@@ -334,7 +339,7 @@ func verifyClass(r *VerifyResult) string {
 // closing-reference rule of the landed check ("" for none, nameForm).
 func statusOf(repo string, h head, rec *reviewedRecord, cur, up, name string, sc scope) BranchStatus {
 	s := BranchStatus{Branch: sys.SanitizeLine(h.branch), Ref: h.branch, Commit: h.sha, State: StateImported, Verify: verifyClass(h.verify),
-		VerifyState: verifyDoc(h.verify).State, AllowedActions: []sys.Action{}, Untrusted: true}
+		VerifyState: verifyDoc(h.verify).State, VerifyBase: flagBase(h.verify), VerifyTail: flagTail(h.verify), AllowedActions: []sys.Action{}, Untrusted: true}
 	switch {
 	case inBranch(repo, h.sha, up, name, sc.landed):
 		s.State = StatePushed
