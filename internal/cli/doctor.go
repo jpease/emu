@@ -602,9 +602,9 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 			return string(out), err
 		},
-		Look:        exec.LookPath,
-		PFHelper:    func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
-		EmuVM:       func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
+		Look:         exec.LookPath,
+		PFHelper:     func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
+		EmuVM:        func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
 		LinuxGolden:  func() []string { return vmdriver.LinuxGoldenProblems(c) },
 		ProxyHelpers: func() []string { return vmdriver.ProxyHelperProblems(c) },
 		LeftoverVolumes: func(ctx context.Context) ([]string, error) {

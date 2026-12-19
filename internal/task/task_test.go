@@ -127,8 +127,8 @@ func testHost(c *config.Config) Host {
 		Session: func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 			return 0, "", errors.New("no session in this test")
 		},
-		Import:  func(workspace.Task) error { return errors.New("no import in this test") },
-		Sleep:   time.Sleep,
+		Import:        func(workspace.Task) error { return errors.New("no import in this test") },
+		Sleep:         time.Sleep,
 		Handoff:       func(workspace.Task) ([]byte, error) { return nil, nil },
 		SessionImages: func() error { return nil },
 	}
