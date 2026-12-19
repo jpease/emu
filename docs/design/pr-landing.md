@@ -10,7 +10,8 @@ D-045 and D-128 carry the amendments of section 8.4). The owner accepted every r
 window's first line and in the authentication prompt, warning only, for local landings too; the repo-only keys
 `push_remote` and `push_repo`, with exactly one effective URL each way naming that repository; LFS pointers refused;
 the base the checked-out branch's upstream on `push_remote`; the import lock held during the push; and the closing
-keywords listed in the window. `emu-land-confirm/3` adds both lists to every landing, local ones included.
+keywords listed in the window. `emu-land-confirm/3` adds both lists to every landing, local ones included. The format
+is `emu-land-confirm/4` now: it adds each verify's result and base, and a series' combined verify (D-530, D-531).
 Creating the pull request from emu (`emu land --pr`, section 7) is not built; section 8.3 is still open. The rest of
 this document is the design as reviewed.
 
@@ -84,7 +85,7 @@ Not a goal at any stage: emu merging a pull request, reading CI results, or push
 | Import | Branches land under `refs/agent/<slug>/*`; nothing is checked out or merged. | D-030, D-125 |
 | Review | `emu review --branch` at a terminal records the reviewed tip. `task_review` does not. | D-081, D-146 |
 | Land request | `task_land_request` checks the branch is imported and not landed, records the request and returns `emu land --task NAME --branch B REPO` as `owner_step`. It lands nothing. | `taskctl.(*Server).landRequest`, `landDoc`, D-146 |
-| Confirmation | `emu land` builds an `emu-land-confirm/2` document and runs emu-confirm beside emu; nothing selects another confirmer or skips it. Confirm needs LocalAuthentication. | `emu.Land`, `landConfirmer`, `importer.ConfirmationFormat`, D-149 |
+| Confirmation | `emu land` builds an `emu-land-confirm/2` document (`/4` now, section 6.6) and runs emu-confirm beside emu; nothing selects another confirmer or skips it. Confirm needs LocalAuthentication. | `emu.Land`, `landConfirmer`, `importer.ConfirmationFormat`, D-149 |
 | "Diff read" | The document's `reviewed` says whether `emu review --branch` showed the commit at a terminal. When false, the window's summary says the diff has NOT been shown, inside the per-landing summary. Not reviewing does not refuse. | `ConfirmLanding.Reviewed`, `landingSummary`, D-149 |
 | Quarantine | A quarantined repo or task workspace refuses a landing, before planning and again under the lock. | `refuseQuarantinedLand`, D-104, D-150 |
 | Landing | Merge with `core.hooksPath=/dev/null`, or `read-tree` for `--apply`, under the git directory's import lock, journaled. A clean tree is required. | `importer.PrepareLand`, `checkHostTree`, D-134, D-150 |
@@ -215,7 +216,7 @@ CI configuration on its own branches and its GitHub settings are the owner's.
    a second owner step: `emu land --push --task NAME --branch B REPO`.
 2. The owner runs it. emu checks the quarantine, fetches the base from the policy's remote, checks the effective
    fetch and push URLs, works out what the push would add to the remote, refuses the cases of sections 6.4 and 6.5,
-   and builds an `emu-land-confirm/3` document with target `push`.
+   and builds an `emu-land-confirm/4` document with target `push` (`/3` when the push was built).
 3. emu-confirm shows, in its own words, "Push commit X to `<owner/name>` as branch `emu/...`", the effective push URL,
    whether the diff was read, every commit the push adds, the diff stat against the remote base and every flag list.
 4. Under the import lock emu checks the quarantine and the tip again, fetches again, checks the commits the push adds
@@ -355,7 +356,11 @@ test does. emu does not parse the workflows to find them (#76, D-290); the owner
 When allowed, the window shows the list first, under emu-confirm's own title "Runs in CI with the repository's
 secrets when pushed".
 
-### 6.6 The confirmation: `emu-land-confirm/3`
+### 6.6 The confirmation: `emu-land-confirm/3`, now `/4`
+
+The format is `emu-land-confirm/4` now. `/4` adds each landing's verify `result` (passed, flagged or not_run) and
+`base` (the base's state beside a flag), and a series' combined verify, `untrusted.verify` (D-530, D-531); an
+emu-confirm that cannot show them refuses it. A push's one landing carries its verify's result and base too.
 
 `/3` adds to `importer.Confirmation`:
 

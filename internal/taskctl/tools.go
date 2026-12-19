@@ -126,7 +126,9 @@ func tools() []tool {
 			name: "task_land_request",
 			desc: "Ask the owner to land an imported branch of a task of the bound repo. Lands and pushes nothing: emu " +
 				"records the request and returns the command the owner runs, emu land, which shows emu's own confirmation " +
-				"(the commit, the diff stat and every flag list) and lands only what the owner confirms. When the repo's " +
+				"(the commit, the diff stat and every flag list) and lands only what the owner confirms. While two or more " +
+				"requests are open, that command is emu land REPO, which lands every branch that is ready as one series " +
+				"behind one confirmation and lists the branches it leaves out. When the repo's " +
 				"policy enables it, the result also carries owner_step_push, emu land --push, which pushes the commit to " +
 				"a branch emu names on the owner's remote behind the same kind of confirmation; the owner chooses.",
 			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", true}},
@@ -615,19 +617,71 @@ func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) 
 		return nil, err
 	}
 	step := sys.NewAction("land", "emu", "land", "--task", t.Name.String(), "--branch", b.String(), s.root.String())
-	doc := landDoc{Requested: true, Task: t.Name.String(), Branch: st, OwnerStep: step, Untrusted: true,
-		Note: "Nothing was landed. The request is in emu's record and on the owner's emu host serve output; the owner runs " +
-			"owner_step, which shows emu's own confirmation and lands only the commit it showed."}
+	note := "Nothing was landed. The request is in emu's record and on the owner's emu host serve output; the owner runs " +
+		"owner_step, which shows emu's own confirmation and lands only the commit it showed."
+	if n := s.openRequests(t, st); n > 1 {
+		step = sys.NewAction("land", "emu", "land", s.root.String())
+		note = fmt.Sprintf("Nothing was landed. The request is in emu's record and on the owner's emu host serve output. %d land requests "+
+			"are open, so owner_step is emu land with no --branch: it lands every branch that is ready, these among them, as one series "+
+			"behind emu's own confirmation, which lists each commit, and it says which branches it left out and why.", n)
+	}
+	doc := landDoc{Requested: true, Task: t.Name.String(), Branch: st, OwnerStep: step, Untrusted: true, Note: note}
 	if k := p.Repo(s.root.String()); k.PushRemote != "" && !k.PushRepo.IsZero() {
 		push := sys.NewAction("land", "emu", "land", "--push", "--task", t.Name.String(), "--branch", b.String(), s.root.String())
 		doc.OwnerStepPush = &push
 		doc.Note = "Nothing was landed or pushed. The request is in emu's record and on the owner's emu host serve output. The owner " +
 			"chooses: owner_step lands the commit in the checked-out branch; owner_step_push pushes it to a branch emu names on " +
 			"the owner's remote, where CI runs on it and the owner opens the pull request. Either shows emu's own confirmation, " +
-			"which states which it is, and acts only on the commit it showed."
+			"which states which it is, and acts only on the commits it showed."
 		s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s, or pushes it with: %s", t.Name, b, st.Commit, step.Command, push.Command)
 		return doc, nil
 	}
 	s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s", t.Name, b, st.Commit, step.Command)
 	return doc, nil
+}
+
+// openRequests is how many land requests of the repo's tasks are open, this one (branch st of task t) included: the
+// branches task_land_request named without a refusal, in emu's session record, that are still at the commit a request
+// named and still imported or reviewed. It reads the record and the branch states, both emu's.
+func (s *Server) openRequests(t workspace.Task, st importer.BranchStatus) int {
+	type key struct{ task, branch string }
+	open := map[key]bool{{t.Name.String(), st.Ref}: true}
+	evs, err := workspace.ReadRepoSessions(s.c, s.parent)
+	if err != nil {
+		return len(open)
+	}
+	branches := s.branchesOf()
+	for _, e := range evs {
+		if k := (key{e.Task, e.Branch}); !open[k] && e.Event == workspace.EventTask && e.Action == workspace.ActionCall &&
+			e.Call == "task_land_request" && e.Error == "" {
+			open[k] = slices.ContainsFunc(branches(e.Task), func(b importer.BranchStatus) bool {
+				return b.Ref == e.Branch && b.Commit == e.Commit && (b.State == importer.StateImported || b.State == importer.StateReviewed)
+			})
+		}
+	}
+	n := 0
+	for _, o := range open {
+		if o {
+			n++
+		}
+	}
+	return n
+}
+
+// branchesOf is the branch states of the bound repo's task by name, each task read once; none for a name the repo has
+// no task of, or whose branches cannot be read.
+func (s *Server) branchesOf() func(name string) []importer.BranchStatus {
+	read := map[string][]importer.BranchStatus{}
+	return func(name string) []importer.BranchStatus {
+		bs, ok := read[name]
+		if !ok {
+			if n, err := repo.ParseTaskName(name); err == nil {
+				if t, found := workspace.FindTask(s.c, s.parent, n); found {
+					bs, _ = s.host.Branches(t)
+				}
+			}
+			read[name] = bs
+		}
+		return bs
+	}
 }

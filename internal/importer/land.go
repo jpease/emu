@@ -14,30 +14,37 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-const LandUsage = `usage: emu land [--json] [--task NAME] --branch NAME [[--task NAME] --branch NAME ...] [--apply] [repo]
+const LandUsage = `usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]
        emu land [--json] --push [--task NAME] --branch NAME [repo]
        emu land --abort [repo]
 
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  an imported branch to land (refs/agent/<slug>/NAME): its tip, as the window shows it. Given more
-                 than once, the tips land in that order behind one confirmation: a series
+                 than once, the tips land in that order behind one confirmation: a series. With no --branch, emu
+                 land plans the series itself from what is ready (below)
   --task NAME    the --branch after it is a branch of the repo's task NAME (refs/agent/<task workspace>/NAME), not of
                  the repo's own workspace; with a single --branch it may also come after it
+  --new-branch   once you confirm, create branch land/<numbers> at the checked-out commit, switch to it and land
+                 there: the issue numbers the planned tasks' records hold, ascending, joined by - (land/205-210),
+                 with a task's name for a task that has none. An existing branch of that name refuses
   --apply        put the commit's changes in the index and work tree as staged changes, for you to commit (and
                  sign); without it the commit is merged with hooks off. Takes a single --branch
   --push         push the commit to the remote the repo's policy names (push_remote, reaching push_repo) as branch
                  emu/<task>/<sha12> (emu/land/<sha12> for the repo's own workspace), with hooks off and no force,
-                 instead of landing it; the host tree is not touched. Takes a single --branch, not --apply
+                 instead of landing it; the host tree is not touched. Takes a single --branch, not --apply or
+                 --new-branch
   --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back; for an
                  interrupted push, forget it (the remote is left as it is)
   --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
-                 commit, mode, result}], "pushed", "stopped", "recovery", "combined_verify", "allowed_actions",
-                 "untrusted"}. It is printed when a commit landed (also in a series that then stopped, with
-                 "stopped" saying where), was pushed ("pushed": {remote, repo, host, branch, base, commit,
-                 compare_url}) or an interrupted landing was dealt with ("recovery"); a refusal prints only its
-                 message on stderr. "combined_verify" is a series' combined verify ({tree, result, verify}), null
-                 for a single commit. The owner's confirmation is asked as always. Exit status: 0 landed or pushed,
-                 1 refused or failed, 2 usage
+                 commit, mode, result}], "pushed", "stopped", "recovery", "combined_verify", "left_out",
+                 "allowed_actions", "untrusted"}. It is printed when a commit landed (also in a series that then
+                 stopped, with "stopped" saying where), was pushed ("pushed": {remote, repo, host, branch, base,
+                 commit, compare_url}), an interrupted landing was dealt with ("recovery") or emu land with no
+                 --branch found nothing to land; a refusal prints only its message on stderr. "combined_verify" is
+                 a series' combined verify ({tree, result, verify}), null for a single commit. "left_out" is each
+                 branch emu land with no --branch left out ({task, branch, commit, reason, detail, paths, fix}),
+                 [] otherwise. The owner's confirmation is asked as always. Exit status: 0 landed, pushed or
+                 nothing to land, 1 refused or failed, 2 usage
 
 Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
 (emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
@@ -57,6 +64,22 @@ A series, such as emu land --task a --branch a --task b --branch b, lands each c
 below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
 refused or failed stops the series: the ones before it stay landed and recorded, the ones after it are not
 attempted, and emu says which.
+
+With no --branch, emu land lands what is ready as one series. When the checked-out branch has an upstream, emu first
+fetches it (that branch alone, hooks off, as --push does) and refuses, naming git pull --ff-only, when the
+checked-out branch is behind it. The series is every branch imported from the repo's own workspace and from its
+tasks whose state is imported or reviewed, less the ones it leaves out:
+  - landed, pushed or published;
+  - unchanged (still at a commit its task was seeded with) or superseded (another task's branch holds its work);
+  - of a task still queued or running, or of a quarantined task workspace;
+  - flagged by verify while its base passed: the failure is its own. A flagged branch whose base failed too, or has
+    no base result, is in the series, and the window shows its flag, which stays;
+  - conflicting with the checked-out branch or with a branch planned before it, or changing nothing once they land.
+The repo's own branches come first, then each task's in the order the tasks finished; a branch built on another
+comes after it. Before the window opens, emu lists each branch it left out that needs you, and why: a conflict with
+its paths and the emu task send --base that asks its task to rebase, a flag whose base passed, an unfinished,
+quarantined or unreadable task; it counts the rest by reason in one line. With nothing to land it says so, with the
+count per reason, and exits 0. Only refs and emu's own records choose the branches; nothing a session wrote does.
 
 emu land refuses a commit, and changes nothing for it, unless:
   - the branch's tip is still, at the end, the commit the window showed;
@@ -100,11 +123,14 @@ force-pushes, deletes a remote branch or opens the pull request.
 // LandOptions is the parsed emu land command line.
 type LandOptions struct {
 	RepoArg  string
-	Branches []LandBranch // the branches to land, in order; none with --abort
+	Branches []LandBranch // the branches to land, in order; none with --abort, or for emu land to plan them (land_bare.go)
 	Apply    bool         // --apply: staged changes instead of a merge
 	Push     bool         // --push: push the commit to the policy's remote instead of landing it (land_push.go)
 	Abort    bool         // --abort: undo an interrupted landing
-	JSON     bool         // --json: write a LandDoc instead of text
+	// NewBranch is --new-branch: land into a new branch made at the checked-out commit once the owner confirmed
+	// (NewBranchName, SwitchNewBranch).
+	NewBranch bool
+	JSON      bool // --json: write a LandDoc instead of text
 }
 
 // LandBranch is one --branch of emu land, with the --task that names its task (nil: the repo's own workspace).
@@ -113,13 +139,14 @@ type LandBranch struct {
 	Branch repopkg.BranchName
 }
 
-// ParseLand parses `emu land [--task NAME] --branch NAME ... [--apply] [repo]`, `emu land --push [--task NAME]
-// --branch NAME [repo]` and `emu land --abort [repo]`, flags in any position. A --task names the task of the --branch
-// after it; with a single --branch it may come after it too. The branch is a flag, never an operand, so no name a
-// session chose is read as a flag.
+// ParseLand parses `emu land [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]`, `emu land --push
+// [--task NAME] --branch NAME [repo]` and `emu land --abort [repo]`, flags in any position. A --task names the task of
+// the --branch after it; with a single --branch it may come after it too. The branch is a flag, never an operand, so no
+// name a session chose is read as a flag.
 func ParseLand(args []string) (LandOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	o := LandOptions{RepoArg: ".", JSON: asJSON}
+	switches := map[string]*bool{"--apply": &o.Apply, "--push": &o.Push, "--new-branch": &o.NewBranch, "--abort": &o.Abort}
 	var pos []string
 	var task *repopkg.TaskName
 	for i := 0; i < len(args); i++ {
@@ -132,12 +159,8 @@ func ParseLand(args []string) (LandOptions, error) {
 			if err := o.setValue(a, args[i], &task); err != nil {
 				return LandOptions{}, err
 			}
-		case a == "--apply":
-			o.Apply = true
-		case a == "--push":
-			o.Push = true
-		case a == "--abort":
-			o.Abort = true
+		case switches[a] != nil:
+			*switches[a] = true
 		case a == "-h" || a == "--help":
 			return LandOptions{}, sys.UsageError{Help: true}
 		case strings.HasPrefix(a, "-"):
@@ -174,13 +197,11 @@ func (o *LandOptions) trailingTask(task *repopkg.TaskName) error {
 // check refuses a combination of options emu land does not take.
 func (o LandOptions) check() error {
 	switch {
-	case o.Abort && (len(o.Branches) > 0 || o.Apply || o.Push):
+	case o.Abort && (len(o.Branches) > 0 || o.Apply || o.Push || o.NewBranch):
 		return sys.UsageError{Msg: "--abort takes no other option"}
-	case !o.Abort && len(o.Branches) == 0:
-		return sys.UsageError{Msg: "--branch NAME is required"}
 	case o.Push:
 		return o.checkPush()
-	case o.Apply && len(o.Branches) > 1:
+	case o.Apply && len(o.Branches) != 1:
 		return sys.UsageError{Msg: "--apply takes a single --branch: what it stages is yours to commit before the next landing"}
 	}
 	return o.checkRepeats()
@@ -201,12 +222,12 @@ func (b LandBranch) same(c LandBranch) bool {
 	return c.Branch == b.Branch && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task)
 }
 
-// checkPush refuses what --push does not take with it: --apply, or a second --branch.
+// checkPush refuses what --push does not take with it: --apply, --new-branch, or other than one --branch.
 func (o LandOptions) checkPush() error {
 	switch {
-	case o.Apply:
-		return sys.UsageError{Msg: "--push takes no --apply: it pushes the commit itself and changes nothing in the host tree"}
-	case len(o.Branches) > 1:
+	case o.Apply || o.NewBranch:
+		return sys.UsageError{Msg: "--push takes no --apply or --new-branch: it pushes the commit itself and changes nothing in the host tree"}
+	case len(o.Branches) != 1:
 		return sys.UsageError{Msg: "--push takes a single --branch: a series lands locally"}
 	}
 	return nil
@@ -371,6 +392,7 @@ type LandTarget struct {
 	Branch  string
 	RepoArg string // as given, for the commands a refusal names
 	Apply   bool
+	Issues  []int // the issues task Task's record holds (workspace.Task.Issues), which name a --new-branch
 }
 
 func (t LandTarget) ref() string { return "refs/agent/" + t.Slug.String() + "/" + t.Branch }
@@ -439,39 +461,67 @@ func (p LandPlan) commits() []string {
 // landed, and a path a landing adds that the work tree already holds. A tip need not have been shown by emu review
 // --branch: the confirmation is the review the landing needs, and it says whether that one happened.
 func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification) (LandPlan, error) {
+	p, _, err := prepareSeries(ts, a, verification, false)
+	return p, err
+}
+
+// PrepareLandable is PrepareLand for the series emu land plans itself (#215, D-537): a target already in the
+// checked-out branch, conflicting with it or with a target kept before it, or changing nothing once those land, is
+// left out with why instead of refusing the series, and each next one is worked out on the ones kept. Every other
+// refusal still refuses the whole. With none kept the plan has no steps. A conflict's LeftOutDoc carries no Fix yet:
+// ConflictFixes adds it once the branch the series lands into is known.
+func PrepareLandable(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification) (LandPlan, []LeftOutDoc, error) {
+	return prepareSeries(ts, a, verification, true)
+}
+
+// prepareSeries is PrepareLand, and with leave PrepareLandable.
+func prepareSeries(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification, leave bool) (LandPlan, []LeftOutDoc, error) {
+	left := []LeftOutDoc{}
 	repo := ts[0].Root
 	ref, cur, err := checkHostTree(repo)
 	if err != nil {
-		return LandPlan{}, err
+		return LandPlan{}, nil, err
 	}
 	into := strings.TrimPrefix(ref, "refs/heads/")
 	p := LandPlan{Ref: ref, Head: cur, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Target: TargetLocal, Into: into, Head: cur, Mode: ts[0].mode()}}
-	base := cur
-	for i, t := range ts {
-		if i > 0 {
-			prev := p.Steps[i-1]
+	// base stands for the checked-out branch once the first folded steps landed: cur, then a stand-in per step.
+	base, folded := cur, 0
+	for _, t := range ts {
+		if folded < len(p.Steps) {
+			prev := p.Steps[folded]
 			if base, err = standIn(repo, base, prev.Commit, prev.Tree); err != nil {
-				return LandPlan{}, err
+				return LandPlan{}, nil, err
 			}
+			folded++
 		}
-		s, l, err := prepareStep(t, a, verification(t.Slug), cur, base, into, i > 0)
+		s, l, err := prepareStep(t, a, verification(t.Slug), cur, base, into, len(p.Steps) > 0)
+		var lo *stepLeftOut
+		if leave && errors.As(err, &lo) {
+			left = append(left, lo.doc(t, p.Steps, cur, into))
+			continue
+		}
 		if err != nil {
-			return LandPlan{}, err
+			return LandPlan{}, nil, err
 		}
 		p.Steps = append(p.Steps, s)
 		p.Confirmation.Landings = append(p.Confirmation.Landings, l)
+	}
+	if len(p.Steps) == 0 {
+		return p, left, nil
 	}
 	last := p.Steps[len(p.Steps)-1]
 	p.Confirmation.Tree, p.Confirmation.Untrusted.DiffStat = last.Tree, p.Confirmation.Landings[0].Untrusted.DiffStat
 	if len(p.Steps) > 1 {
 		if p.Confirmation.Untrusted.DiffStat, err = diffStat(repo, cur, last.Tree); err != nil {
-			return LandPlan{}, err
+			return LandPlan{}, nil, err
 		}
-		if p.Combined, err = standIn(repo, base, last.Commit, last.Tree); err != nil {
-			return LandPlan{}, err
+		if folded == len(p.Steps) {
+			p.Combined = base
+		} else if p.Combined, err = standIn(repo, base, last.Commit, last.Tree); err != nil {
+			return LandPlan{}, nil, err
 		}
 	}
-	return p, nil
+	return p, left, nil
 }
 
 // prepareStep works out t's landing on base and what the confirmation shows of it. base is cur, the checked-out
@@ -495,8 +545,8 @@ func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into str
 		return LandStep{}, ConfirmLanding{}, err
 	}
 	if len(paths) == 0 {
-		return LandStep{}, ConfirmLanding{}, sys.RefuseNoTry(fmt.Sprintf("%s (%s) changes nothing in the checked-out branch of %s%s; nothing to land",
-			sys.SanitizeLine(t.Branch), short12(h.sha), repo, after))
+		return LandStep{}, ConfirmLanding{}, &stepLeftOut{reason: LeftNothing, commit: h.sha, err: sys.RefuseNoTry(fmt.Sprintf(
+			"%s (%s) changes nothing in the checked-out branch of %s%s; nothing to land", sys.SanitizeLine(t.Branch), short12(h.sha), repo, after))}
 	}
 	// The work tree is still cur's: a path is free for this step when nothing is there now that cur does not track.
 	_, added, err := landedPaths(repo, cur, tree)
@@ -552,8 +602,8 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 		rec := loadReviewed(v.Reviewed)
 		st := statusOf(t.Root, h, rec, resolve(t.Root, "HEAD"), resolve(t.Root, "@{upstream}"), nameForm(h.branch, hostNames(t.Root)), scope{})
 		if st.State == StateLanded || st.State == StatePushed {
-			return head{}, false, sys.RefuseNoTry(fmt.Sprintf("%s (%s) is already in the checked-out branch of %s; nothing to land",
-				sys.SanitizeLine(t.Branch), short12(h.sha), t.Root))
+			return head{}, false, &stepLeftOut{reason: st.State, commit: h.sha, err: sys.RefuseNoTry(fmt.Sprintf(
+				"%s (%s) is already in the checked-out branch of %s; nothing to land", sys.SanitizeLine(t.Branch), short12(h.sha), t.Root))}
 		}
 		return h, rec.reviewedSHA(h.branch) == h.sha, nil
 	}
@@ -623,8 +673,9 @@ func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, 
 	for _, p := range m.paths[:min(10, len(m.paths))] {
 		paths = append(paths, sys.SanitizeLine(p))
 	}
-	return "", sys.RefuseNoTry(fmt.Sprintf("%s (%s) conflicts with the checked-out branch of %s%s in %s; nothing landed",
-		sys.SanitizeLine(t.Branch), short12(commit), repo, after, strings.Join(paths, ", ")))
+	return "", &stepLeftOut{reason: LeftConflict, commit: commit, paths: m.paths, err: sys.RefuseNoTry(fmt.Sprintf(
+		"%s (%s) conflicts with the checked-out branch of %s%s in %s; nothing landed", sys.SanitizeLine(t.Branch), short12(commit), repo, after,
+		strings.Join(paths, ", ")))}
 }
 
 // landedPaths is every path whose content differs between cur and tree, and those of them cur does not have. cur may

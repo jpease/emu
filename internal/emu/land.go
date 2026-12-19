@@ -2,6 +2,8 @@ package emu
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,12 +21,21 @@ import (
 // environment variable) chooses another one or skips it.
 var landConfirmer = platformConfirmer
 
+// TaskLandables reads, for emu land with no --branch, the branches of the tasks of the repo whose work tree is root
+// (its main checkout's from a linked worktree, D-240): each one it may land and each one it leaves out, with why. The
+// task package supplies it (task.Host.Landable), as it decides which tasks have finished and which branches another
+// task's holds; nil reads no task.
+type TaskLandables func(root repopkg.Path) (importer.Landables, error)
+
 // Land is emu land: one reviewed commit of the repo's own workspace or of one of its tasks, or an ordered series of
-// them, into the checked-out branch after one confirmation by the owner; with --push one such commit pushed to the
-// remote the repo's policy names (landPush); or with --abort the undoing of a landing that was killed. An interrupted landing is dealt with first (importer.ResumeLand). The git directory's import lock
-// is held while anything is checked or written, not while the confirmation waits for the owner; everything the
-// confirmation showed is checked again under it, for each commit as it lands.
-func Land(c *config.Config, o importer.LandOptions) (err error) {
+// them, into the checked-out branch after one confirmation by the owner; with no --branch the series of everything
+// ready to land (planLandable), the tasks' branches read by tasks; with --new-branch into a branch made for it
+// (importer.SwitchNewBranch); with --push one such commit pushed to the remote the repo's policy names (landPush); or
+// with --abort the undoing of a landing that was killed. An interrupted landing is dealt with first
+// (importer.ResumeLand). The git directory's import lock is held while anything is checked or written, not while the
+// confirmation waits for the owner; everything the confirmation showed is checked again under it, for each commit as
+// it lands.
+func Land(c *config.Config, o importer.LandOptions, tasks TaskLandables) (err error) {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
 		return err
@@ -35,12 +46,13 @@ func Land(c *config.Config, o importer.LandOptions) (err error) {
 	}
 	var out io.Writer = os.Stdout
 	doc := importer.NewLandDoc(root.String())
+	nothing := false // emu land with no --branch found nothing to land
 	if o.JSON {
 		out = io.Discard
-		// With --json the document is the result: written when something landed or a journal was dealt with, however
-		// the command then ended. A refusal before that leaves stdout empty (D-109).
+		// With --json the document is the result: written when something landed, a journal was dealt with or there
+		// was nothing to land, however the command then ended. A refusal before that leaves stdout empty (D-109).
 		defer func() {
-			if doc.Recovery == nil && len(doc.Landed) == 0 && doc.Pushed == nil {
+			if doc.Recovery == nil && len(doc.Landed) == 0 && doc.Pushed == nil && !nothing {
 				return
 			}
 			if werr := sys.WriteJSON(os.Stdout, doc); err == nil {
@@ -58,24 +70,53 @@ func Land(c *config.Config, o importer.LandOptions) (err error) {
 		doc.Pushed, err = landPush(out, c, root, parent, o, journal)
 		return err
 	}
-	plan, err := planLand(c, root, parent, o)
+	plan, left, err := planLand(c, root, parent, o, tasks)
 	if err != nil {
 		return err
 	}
+	if len(plan.Steps) == 0 {
+		doc.LeftOut, nothing = left, true
+		_, _ = fmt.Fprint(out, importer.NothingToLandText(root.String(), left))
+		return nil
+	}
+	landed, err := landConfirmed(out, c, root, o, plan, left, journal)
+	if landed != nil {
+		landed.Recovery = doc.Recovery
+		doc = *landed
+	}
+	return err
+}
+
+// landConfirmed shows plan in the window, with left the branches left out of it, and lands what the owner confirmed
+// under the git directory's lock: with --new-branch into the branch planLand named, made once the owner confirmed (git
+// update-ref refuses it again there if it appeared meanwhile) and removed again when nothing landed (D-539). The
+// document is nil when nothing was attempted.
+func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importer.LandOptions, plan importer.LandPlan, left []importer.LeftOutDoc,
+	journal string) (*importer.LandDoc, error) {
+	importer.ConflictFixes(left, plan.Confirmation.Into, root.String())
+	_, _ = fmt.Fprint(out, importer.LeftOutText(left))
 	ok, err := landConfirmer(c).ConfirmLanding(plan.Confirmation)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	lock, err := workspace.TryLockGitDir(c, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer lock.Release()
+	undo := func() error { return nil }
+	if o.NewBranch {
+		if undo, err = importer.SwitchNewBranch(&plan, plan.Confirmation.Into, journal); err != nil {
+			return nil, err
+		}
+	}
 	landed, err := importer.LandTo(out, plan, ok, journal, func(t importer.LandTarget) error { return refuseQuarantinedLand(c, t) },
 		func(j importer.LandJournal) { noteLand(c, j) })
-	landed.Recovery = doc.Recovery
-	doc = landed
-	return err
+	landed.LeftOut = left
+	if len(landed.Landed) == 0 {
+		err = errors.Join(err, undo())
+	}
+	return &landed, err
 }
 
 // landPush is emu land --push (D-194): the single branch o names, pushed to the remote the repo's policy names after
@@ -133,27 +174,87 @@ func preparePush(c *config.Config, root repopkg.Path, t importer.LandTarget, pp 
 }
 
 // planLand works out the landing o asks for into the work tree at root: its targets, each checked against the
-// quarantine, and the plan the owner confirms, with a series' combined verify run once the lock is released.
-func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions) (importer.LandPlan, error) {
-	ts, err := landTargets(c, root, parent, o)
-	if err != nil {
-		return importer.LandPlan{}, err
-	}
-	if err := refuseQuarantinedLands(c, ts); err != nil {
-		return importer.LandPlan{}, err
-	}
+// quarantine, and the plan the owner confirms, with a series' combined verify run once the lock is released. With no
+// --branch it is the series planLandable plans, and left the branches it left out ([] otherwise); a plan with no step
+// is nothing to land. With --new-branch the plan lands into the branch NewBranchName names, and a branch of that name
+// refuses here, before the combined verify runs and the window opens.
+func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions, tasks TaskLandables) (
+	plan importer.LandPlan, left []importer.LeftOutDoc, err error) {
 	p, err := policy.LoadPolicy(c.ConfigDir)
 	if err != nil {
-		return importer.LandPlan{}, err
+		return importer.LandPlan{}, nil, err
 	}
-	plan, err := prepareLand(c, root, ts, p)
+	if len(o.Branches) == 0 {
+		plan, left, err = planLandable(c, p, root, parent, o, tasks)
+	} else {
+		left = []importer.LeftOutDoc{}
+		var ts []importer.LandTarget
+		if ts, err = landTargets(c, root, parent, o); err == nil {
+			if err = refuseQuarantinedLands(c, ts); err == nil {
+				plan, left, err = prepareLand(c, root, ts, p, false)
+			}
+		}
+	}
 	if err != nil {
-		return importer.LandPlan{}, err
+		return importer.LandPlan{}, nil, err
+	}
+	if o.NewBranch && len(plan.Steps) > 0 {
+		plan.Confirmation.Into = importer.NewBranchName(plan)
+		if err := importer.CheckNewBranch(root.String(), plan.Confirmation.Into); err != nil {
+			return importer.LandPlan{}, nil, err
+		}
 	}
 	if len(plan.Steps) > 1 {
 		importer.VerifyCombined(&plan, parent, combinedVerification(c, p, root, parent))
 	}
-	return plan, nil
+	return plan, left, nil
+}
+
+// planLandable plans emu land with no --branch (#215, D-535): once the checked-out branch is known not to be behind
+// its upstream (importer.CheckUpstream), every branch of the repo's own workspace and of its tasks (tasks) that it may
+// land, in the order they land (importer.OrderLand), worked out as one series that leaves out what is already in the
+// checked-out branch, conflicts or changes nothing (importer.PrepareLandable). Left is every branch left out, with
+// why. A quarantined repo refuses; a quarantined task workspace's branches are left out. Only refs and emu's records
+// choose: the branch states, the task records and the quarantine.
+func planLandable(c *config.Config, p *policy.Policy, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions, tasks TaskLandables) (
+	importer.LandPlan, []importer.LeftOutDoc, error) {
+	if err := refuseQuarantinedLand(c, importer.LandTarget{Root: root.String(), Parent: parent, Slug: parent}); err != nil {
+		return importer.LandPlan{}, nil, err
+	}
+	if err := importer.CheckUpstream(root.String()); err != nil {
+		return importer.LandPlan{}, nil, err
+	}
+	own, err := importer.BranchStates(root.String(), parent, nil, verificationOf(c, p, root.String(), parent))
+	if err != nil {
+		return importer.LandPlan{}, nil, err
+	}
+	var l importer.Landables
+	for _, s := range own {
+		l.Take(importer.LandCandidate{Slug: parent, Branch: s.Ref, Commit: s.Commit}, s)
+	}
+	if tasks != nil {
+		tl, err := tasks(root)
+		if err != nil {
+			return importer.LandPlan{}, nil, err
+		}
+		l.Candidates, l.LeftOut = append(l.Candidates, tl.Candidates...), append(l.LeftOut, tl.LeftOut...)
+	}
+	left := append([]importer.LeftOutDoc{}, l.LeftOut...)
+	var ts []importer.LandTarget
+	for _, cd := range importer.OrderLand(root.String(), l.Candidates) {
+		if q, ok := workspace.Quarantined(c, cd.Slug); ok {
+			left = append(left, importer.LeftOutDoc{Task: cd.Task, Branch: sys.SanitizeLine(cd.Branch), Commit: cd.Commit, Reason: importer.LeftQuarantined,
+				Detail: workspace.QuarantineReason(cd.Slug, q), Paths: []string{}, Untrusted: true})
+			continue
+		}
+		ts = append(ts, importer.LandTarget{Root: root.String(), Parent: parent, Slug: cd.Slug, Task: cd.Task, Branch: cd.Branch, RepoArg: o.RepoArg,
+			Issues: cd.Issues})
+	}
+	if len(ts) == 0 {
+		return importer.LandPlan{}, left, nil
+	}
+	plan, more, err := prepareLand(c, root, ts, p, true)
+	return plan, append(left, more...), err
 }
 
 // combinedVerification is the verification a series' combined tree runs with: import's for the repo's own
@@ -186,16 +287,20 @@ func refuseQuarantinedLands(c *config.Config, ts []importer.LandTarget) error {
 }
 
 // prepareLand works out the landing of ts into the work tree at root under the git directory's lock, so no import
-// moves the refs it reads.
-func prepareLand(c *config.Config, root repopkg.Path, ts []importer.LandTarget, p *policy.Policy) (importer.LandPlan, error) {
+// moves the refs it reads: with leave the series emu land planned itself, which leaves out the targets it cannot land
+// (importer.PrepareLandable), and those left out.
+func prepareLand(c *config.Config, root repopkg.Path, ts []importer.LandTarget, p *policy.Policy, leave bool) (importer.LandPlan, []importer.LeftOutDoc, error) {
 	lock, err := workspace.TryLockGitDir(c, root)
 	if err != nil {
-		return importer.LandPlan{}, err
+		return importer.LandPlan{}, nil, err
 	}
 	defer lock.Release()
-	return importer.PrepareLand(ts, acceptanceOf(p, root.String(), false), func(s repopkg.Slug) importer.Verification {
-		return verificationOf(c, p, root.String(), s)
-	})
+	a, v := acceptanceOf(p, root.String(), false), func(s repopkg.Slug) importer.Verification { return verificationOf(c, p, root.String(), s) }
+	if leave {
+		return importer.PrepareLandable(ts, a, v)
+	}
+	plan, err := importer.PrepareLand(ts, a, v)
+	return plan, []importer.LeftOutDoc{}, err
 }
 
 // resumeLand finishes or undoes the landing a killed emu land left in journal, under the git directory's lock, and
@@ -223,7 +328,7 @@ func landTargets(c *config.Config, root repopkg.Path, parent repopkg.Slug, o imp
 			if _, err := taskRoot(c, task); err != nil {
 				return nil, err
 			}
-			t.Slug, t.Task = task.Slug, task.Name.String()
+			t.Slug, t.Task, t.Issues = task.Slug, task.Name.String(), task.Issues
 		}
 		ts = append(ts, t)
 	}

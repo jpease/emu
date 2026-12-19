@@ -240,7 +240,7 @@ The shapes:
   - `branch` is the imported branch (`imported` true) or the host's branch (`detached` when HEAD is).
   - `allowed_actions` are the branch's next steps as `emu review --json` lists them (`[]` for HEAD).
   - A command that was not run at all is a refusal, with no document.
-- **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "combined_verify", "allowed_actions", "untrusted"}`.
+- **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "combined_verify", "left_out", "allowed_actions", "untrusted"}`.
   - `landed` lists each commit that landed, in order: `{"branch", "task", "commit", "mode", "result", "untrusted"}`.
     `mode` is `merge` or `apply`. `result` is the checked-out branch's commit after a merge, and `null` for
     `--apply`, which stages the changes and leaves HEAD.
@@ -258,8 +258,15 @@ The shapes:
     ([Landing a commit](landing.md#landing-a-commit)): `result` is `passed`, `flagged` or `not_run`, and `verify` is
     the object `emu review --json` prints for a branch's verify, its base (the checked-out tip) in `verify.base` and
     its output marked untrusted. `verify.commit` is a stand-in commit with that tree, which no ref holds.
-  - The document is printed when a commit landed or a journal was dealt with. It is not printed for a refusal, a
-    declined confirmation or a series that stopped at its first commit.
+  - `left_out` is `[]` unless `emu land` ran with no `--branch`. Then it lists each branch it left out of the series
+    it planned: `{"task", "branch", "commit", "reason", "detail", "paths", "fix", "untrusted"}`. `reason` is
+    `landed`, `pushed`, `published`, `unchanged`, `superseded`, `task_queued`, `task_running`,
+    `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing` or `unreadable`; `paths` are a conflict's
+    paths, and `fix` its `emu task send ... --base` action for a task's branch, else `null`
+    ([Landing what is ready](landing.md#landing-what-is-ready)).
+  - The document is printed when a commit landed, a journal was dealt with, or `emu land` with no `--branch` found
+    nothing to land (`"landed": []`). It is not printed for a refusal, a declined confirmation or a series that
+    stopped at its first commit.
   - `allowed_actions` is always `[]`: nothing is pushed.
   - The owner's confirmation window is asked exactly as without `--json`.
 - **`emu doctor --json`:** `{"ok", "failed", "checks": [{"route", "name", "state", "detail", "fix", "required"}]}`,

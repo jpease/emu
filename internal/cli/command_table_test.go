@@ -112,8 +112,6 @@ func required(path []string) (flags, tail []string) {
 		return []string{"--every", "1h"}, []string{"--", "claude"}
 	case "task start":
 		return []string{"--prompt", "fix the login"}, nil
-	case "land":
-		return []string{"--branch", "feat"}, nil
 	case "task send":
 		return []string{"--text", "use postgres"}, nil
 	}

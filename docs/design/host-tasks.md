@@ -567,8 +567,9 @@ Built (D-157): a series is `emu land` with `--branch` given more than once. Each
 
 - Every merge is worked out before the window opens. Each is worked out on a stand-in commit with the parents and tree
   that the merge before it will leave.
-- The document (`emu-land-confirm/2`) carries a list of landings, each with its own report and diff stat, plus the
-  combined diff stat. emu-confirm answers with the list, which must be exactly the planned one.
+- The document (`emu-land-confirm/4` now; `/2` when the series was built) carries a list of landings, each with its
+  own report and diff stat, plus the combined diff stat. emu-confirm answers with the list, which must be exactly the
+  planned one.
 - Each commit lands as a single landing does, with its own journal and record line. The line's `series` field lists
   what the confirmation covered.
 - A series only merges. `task_land_request` stays one branch.
@@ -577,6 +578,15 @@ Built (D-530, D-531, D-532): the window shows a flagged commit's base result bes
 the lock, emu runs the repo's verify on the tree the whole series leaves, through a stand-in for the final merge, with
 the checked-out tip as its base. The document (`emu-land-confirm/4`) carries that result beside the combined diff stat.
 A failing result flags the series, as a failing branch flags it; the merges stay emu's own.
+
+Built (D-535 to D-539): `emu land` with no `--branch` plans the series itself. After a fetch of the checked-out
+branch's upstream (behind it, emu refuses and names `git pull --ff-only`), it takes every imported or reviewed branch
+of the repo's own workspace and of its finished tasks, less the landed, unchanged, superseded and quarantined ones and
+a flagged one whose base passed. It orders them by the repo's own first, then task finish order, a stacked branch after
+its base, and leaves out a branch that conflicts or changes nothing, with the `emu task send --base` that asks its
+task to rebase. Refs and emu's records choose; no session text does. `--new-branch` lands into `land/<issues>`, made
+under the lock once the owner confirms. `task_land_request` stays one branch, and names `emu land REPO` while two or
+more requests are open. The document and the window are unchanged.
 
 ## 6. The control surface and the lock-down profile
 

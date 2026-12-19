@@ -1233,6 +1233,31 @@ func TestAnEndedTaskNamesTheOwnersStepAndAStartOfItsNameSaysNothingStarted(t *te
 	}
 }
 
+// One open land request names its own branch; once a request of another task's branch is open too, owner_step is
+// emu land REPO, which lands every ready branch as one series. A refused request opens nothing.
+func TestLandRequestNamesBareLandForTwoOpenRequests(t *testing.T) {
+	f := newFixture(t, false)
+	cl := f.dial(t)
+	cl.initialize()
+	f.openRunning(t, "alpha")
+	f.openRunning(t, "beta")
+	one := "emu land --task alpha --branch feat " + sys.ShellQuote(f.root)
+	if land := cl.ok("task_land_request", `{"name":"alpha","branch":"feat"}`); at(land, "owner_step", "command") != one {
+		t.Errorf("one request: owner_step = %v; want %s", at(land, "owner_step", "command"), one)
+	}
+	if res := cl.call("task_land_request", `{"name":"beta","branch":"nope"}`); !res.isError {
+		t.Fatalf("a request for a branch beta lacks was not refused: %+v", res)
+	}
+	if land := cl.ok("task_land_request", `{"name":"alpha","branch":"feat"}`); at(land, "owner_step", "command") != one {
+		t.Errorf("the same request again: owner_step = %v; want %s", at(land, "owner_step", "command"), one)
+	}
+	all := "emu land " + sys.ShellQuote(f.root)
+	land := cl.ok("task_land_request", `{"name":"beta","branch":"feat"}`)
+	if at(land, "owner_step", "command") != all || !strings.Contains(fmt.Sprint(land["note"]), "2 land requests are open") {
+		t.Errorf("two requests: owner_step = %v, note %q; want %s", at(land, "owner_step", "command"), land["note"], all)
+	}
+}
+
 // setState records st as task name's status in the bound repo.
 func (f *fixture) setState(t *testing.T, name string, st workspace.TaskStatus) {
 	t.Helper()

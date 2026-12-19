@@ -8,6 +8,19 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu land` with no `--branch` lands every branch that is ready as one series behind one confirmation: each branch
+  imported from the repo's own workspace and its tasks that is imported or reviewed, the repo's own first, then each
+  task's in the order the tasks finished, a branch built on another after it. It first fetches the checked-out
+  branch's upstream and refuses, naming `git pull --ff-only`, when the branch is behind it. It leaves out, and lists
+  with why before the window opens, a branch that is landed, pushed, published, unchanged or superseded, one of a
+  queued or running task, one flagged by verify whose base passed, and one that conflicts with the checked-out branch
+  or a branch planned before it (with its paths and the `emu task send NAME --base BRANCH` that asks its task to
+  rebase). A flagged branch whose base fails too lands, still flagged, and the window shows it so. With nothing to
+  land it says so with a count per reason and exits 0. `--json` adds `left_out`. `--new-branch`, with or without
+  `--branch`, lands into a new branch `land/<issue numbers>` (`land/205-210`, cut to 100 bytes with `-and-N-more`),
+  made at the checked-out commit once you confirm; an existing branch of that name refuses. `task_land_request`
+  returns `emu land REPO` as `owner_step` while two or more requests are open, and the lead's guide says to use it. See
+  [docs/reference/landing.md](docs/reference/landing.md#landing-what-is-ready).
 - `emu doctor` adds a `source checkout` line, in the reaper group, when the running emu was built by `just build` or
   `just install` and the checkout it was built in has gained commits since: `emu is <n> commits behind <checkout>; run
   just install there`. It is advice (`skipped`, never required, in `--json` too). A release binary, a checkout that is
@@ -26,8 +39,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `task_result` and `task_list` carry `tool` and `model`, the tool and model the task runs on (`null`: not started yet,
   or the tool's default model). A lead agent that picks up a task an earlier lead started no longer has to guess them.
   The lead's guide also says to call `task_list` before starting a task and to name what a handoff note says the agent
-  found and left alone, and offers several ready branches as one `emu land` series; a session's guide says to write an
-  outbox draft for anything it found and did not do.
+  found and left alone, and says that once two or more land requests are open, `task_land_request` returns `emu land
+  REPO`, which lands every ready branch as one series; a session's guide says to write an outbox draft for anything
+  it found and did not do.
 - `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
   `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
   sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).

@@ -13,6 +13,7 @@ emu task status fix-login ~/src/app             # from your terminal: where a ta
 emu task result fix-login ~/src/app             # its branches, review flags and handoff note (the agent's words, untrusted)
 emu review --task fix-login --branch fix-login ~/src/app   # read the diff yourself
 emu land --task fix-login --branch fix-login ~/src/app      # confirm in emu's window
+emu land ~/src/app                              # or every branch that is ready, as one series behind one window
 git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
 ```
 

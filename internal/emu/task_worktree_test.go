@@ -25,7 +25,7 @@ func TestLandTaskFromALinkedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Land(s.c, o); err != nil {
+	if err := Land(s.c, o, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(wt, "a.txt")); err != nil {
@@ -42,7 +42,7 @@ func TestLandTaskFromALinkedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Land(s.c, o); err == nil || !strings.Contains(err.Error(), s.host+" has no task nope") {
+	if err := Land(s.c, o, nil); err == nil || !strings.Contains(err.Error(), s.host+" has no task nope") {
 		t.Errorf("land of a missing task from the worktree: %v; want a refusal naming the main checkout", err)
 	}
 	name, _ := repopkg.ParseTaskName("b")

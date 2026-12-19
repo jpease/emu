@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/docker"
@@ -29,6 +30,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/task"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -355,11 +357,19 @@ func (o importCommand) Exec(c *config.Config) error {
 }
 func (o syncCommand) Exec(c *config.Config) error   { return emu.Sync(c, repo.SyncOptions(o)) }
 func (o verifyCommand) Exec(c *config.Config) error { return emu.Verify(c, importer.VerifyOptions(o)) }
-func (o landCommand) Exec(c *config.Config) error   { return emu.Land(c, importer.LandOptions(o)) }
-func (o rmCommand) Exec(c *config.Config) error     { return emu.Remove(c, workspace.RmOptions(o)) }
-func (o gcCommand) Exec(c *config.Config) error     { return emu.GC(c, workspace.GCOptions(o)) }
-func (o cleanCommand) Exec(c *config.Config) error  { return emu.Clean(c, emu.CleanOptions(o)) }
-func (o lsCommand) Exec(c *config.Config) error     { return emu.List(c, o.json) }
+func (o landCommand) Exec(c *config.Config) error {
+	return emu.Land(c, importer.LandOptions(o), func(root repo.Path) (importer.Landables, error) {
+		h, err := task.StdHost(c)
+		if err != nil {
+			return importer.Landables{}, err
+		}
+		return h.Landable(root, time.Now())
+	})
+}
+func (o rmCommand) Exec(c *config.Config) error    { return emu.Remove(c, workspace.RmOptions(o)) }
+func (o gcCommand) Exec(c *config.Config) error    { return emu.GC(c, workspace.GCOptions(o)) }
+func (o cleanCommand) Exec(c *config.Config) error { return emu.Clean(c, emu.CleanOptions(o)) }
+func (o lsCommand) Exec(c *config.Config) error    { return emu.List(c, o.json) }
 func (reapCommand) Exec(c *config.Config) error {
 	return reapErrToShow(c.StateDir, reap(c), sys.StdConsole().CanAsk())
 }

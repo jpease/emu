@@ -110,9 +110,11 @@ to the owner.
    Do not summarise away a flag.
 2. To land a branch, call `task_land_request` (`name`, `branch`). It lands nothing: it records the request and gives
    you the command the owner runs. Tell the owner to run it. The owner confirms the commit and diff in emu's own
-   window; you cannot confirm for them, and nothing you do replaces that step. When several branches are ready and
-   do not conflict, you may join their `--task NAME --branch NAME` pairs into one `emu land` command: a series, one
-   confirmation. `--apply` takes a single branch, so an owner who wants to commit and sign each lands them one by one.
+   window; you cannot confirm for them, and nothing you do replaces that step. When several branches are ready, call
+   `task_land_request` for each: once two or more requests are open, it returns `emu land REPO`, which lands every
+   ready branch as one series behind one confirmation and lists the ones it leaves out (a conflict with the
+   `task_send` that asks its task to rebase). `--apply` takes a single branch, so an owner who wants to commit and
+   sign each lands them one by one.
 3. You never push, and nothing you call pushes. After a landing the owner pushes the branch from their own terminal;
    say that. When `task_land_request` also returns `owner_step_push`, the repo lets the owner push the commit to a
    branch emu names instead (`emu land --push`), behind the same kind of confirmation: you may offer that step,

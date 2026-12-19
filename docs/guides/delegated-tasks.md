@@ -28,6 +28,7 @@ emu task forget --landed ~/src/app
 emu review --task fix-login --branch feat ~/src/app
 emu import --task fix-login ~/src/app
 emu land --task fix-login --branch fix-login ~/src/app   # after your confirmation: see Landing a commit
+emu land ~/src/app                                      # every finished task's ready branches, as one series
 ```
 
 ## Starting a task
@@ -42,7 +43,7 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
   - `repo` in the `--json` objects, and the repo the next steps name, is the main checkout. So is the checked-out
     branch `emu task conflicts` merges against.
   - `emu land --task` run in a worktree lands into the worktree's checked-out branch, as `emu land` always lands
-    into the work tree it runs in.
+    into the work tree it runs in. So does `emu land` with no `--branch`, which takes the main checkout's tasks.
   - `emu task start` run in a worktree seeds the task from the worktree's branch unless `--base` names another, and
     says `note: <worktree> is a linked worktree; task NAME is recorded under its main checkout <main> and starts from
     branch BRANCH`. A detached worktree must name `--base`.
@@ -385,8 +386,8 @@ no conflicts
     one line, `unchanged since the task's seed (none of its work): B at COMMIT, ...`, among the branches between the
     `BEGIN`/`END SESSION-AUTHORED` lines.
   - `task_review` moves such a branch to `unchanged` too, and refuses it as `branch`; `task_land_request` refuses
-    it. `emu import`, `emu review --task` and `emu land --task` still see it: the import writes every branch's ref,
-    as for any workspace.
+    it, and `emu land` with no `--branch` leaves it out. `emu import`, `emu review --task` and `emu land --task` still
+    see it: the import writes every branch's ref, as for any workspace.
   - A task started before emu recorded its seeds has none, and every branch it brought back counts as its work.
 - **Superseded branches:** a branch of a finished task whose work another finished task's branch holds as other
   commits: rebased or cherry-picked copies of each of its commits, or one commit that squashes them. Both
@@ -406,8 +407,8 @@ no conflicts
     work): B at COMMIT, held by task T branch B2 at COMMIT2`, between the `BEGIN`/`END SESSION-AUTHORED` lines.
     `superseded` is `null` while the task is `queued` or `running`.
   - Nothing is checked with HEAD not on a branch. A branch whose patch ids git could not work out is a note, and
-    neither superseded nor superseding. `emu import`, `review`, `land`, `task_review` and `task_land_request` are
-    unchanged.
+    neither superseded nor superseding. `emu import`, `review`, `land --task`, `task_review` and
+    `task_land_request` are unchanged; `emu land` with no `--branch` leaves a superseded branch out.
 - **conflicts:** `emu task conflicts [--json] [repo]` says which tasks' branches would conflict when landed, before
   the owner lands any. It takes each branch imported from a task that is neither `queued` nor `running`
   and merges it with `git merge-tree` against the checked-out branch (what `emu land` lands into) and against each

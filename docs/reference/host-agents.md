@@ -164,6 +164,12 @@ emu host serve ~/src/app
   the server's output and returns
   `{"requested": true, "landed": false, "task", "branch": {...}, "owner_step": {"action": "land", "command"}, "note", "untrusted": true}`.
   The owner runs `owner_step`, which shows emu's own confirmation.
+  - While two or more requests are open, `owner_step` is `emu land REPO`, and the note says how many. A request is
+    open while emu's session record holds it without a refusal and its branch is still at the commit it named and
+    still `imported` or `reviewed`; asking again for the same branch counts once. `emu land REPO` lands every branch
+    that is ready as one series behind one window, these among them, and lists the ones it leaves out
+    ([Landing what is ready](landing.md#landing-what-is-ready)). `owner_step_push` stays the one branch's
+    `emu land --push`.
 - **Untrusted text:** a result carries text a session wrote (branch names, commit subjects, paths, the handoff note,
   a refusal's detail, the diff) only inside objects marked `"untrusted": true`. A refused call returns
   `{"error", "untrusted": true}` with `isError`, since its message can quote the caller's arguments. An unknown tool

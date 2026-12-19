@@ -5,11 +5,12 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// LandDoc is `emu land --json`, written when a landing happened or an interrupted one was dealt with, and not for a
-// refusal, which prints only its message on stderr. Landed holds each commit that landed, in order, even when a
-// series then stopped (Stopped says where) and emu land exits 1. Recovery is what emu land did first about a landing
-// an earlier emu land left unfinished. Pushed is what emu land --push pushed. Nothing else is pushed, so
-// AllowedActions is [] (git push stays the owner's, and the pull request is the owner's to open). Branch
+// LandDoc is `emu land --json`, written when a landing happened, an interrupted one was dealt with, or emu land with
+// no --branch found nothing to land, and not for a refusal, which prints only its message on stderr. Landed holds each
+// commit that landed, in order, even when a series then stopped (Stopped says where) and emu land exits 1. Recovery is
+// what emu land did first about a landing an earlier emu land left unfinished. Pushed is what emu land --push pushed.
+// LeftOut is each branch emu land with no --branch left out of the series it planned, [] otherwise. Nothing else is
+// pushed, so AllowedActions is [] (git push stays the owner's, and the pull request is the owner's to open). Branch
 // names and the messages quoting them are the session's: every string passes sys.SanitizeLine and the document is
 // marked "untrusted": true.
 type LandDoc struct {
@@ -22,6 +23,7 @@ type LandDoc struct {
 	// CombinedVerify is the verify result of the tree a confirmed series of two or more commits leaves, as the window
 	// showed it (VerifyCombined); null for a single landing, a push and a journal dealt with alone.
 	CombinedVerify *CombinedVerifyDoc `json:"combined_verify"`
+	LeftOut        []LeftOutDoc       `json:"left_out"`
 	AllowedActions []sys.Action       `json:"allowed_actions"`
 	Untrusted      bool               `json:"untrusted"`
 }
@@ -73,7 +75,7 @@ type NotTriedDoc struct {
 
 // newLandDoc is the empty document of a landing into into at repo.
 func newLandDoc(repo, into string) LandDoc {
-	return LandDoc{Repo: repo, Into: sys.SanitizeLine(into), Landed: []LandedDoc{}, AllowedActions: []sys.Action{}, Untrusted: true}
+	return LandDoc{Repo: repo, Into: sys.SanitizeLine(into), Landed: []LandedDoc{}, LeftOut: []LeftOutDoc{}, AllowedActions: []sys.Action{}, Untrusted: true}
 }
 
 // NewLandDoc is the document of an emu land that has landed nothing yet.

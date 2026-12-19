@@ -132,7 +132,7 @@ func (p *pushRepo) push(t *testing.T, branch string, args ...string) (string, er
 		t.Fatal(err)
 	}
 	var lerr error
-	out := stdoutOf(t, func() { lerr = Land(p.c, o) })
+	out := stdoutOf(t, func() { lerr = Land(p.c, o, nil) })
 	return out, lerr
 }
 
@@ -479,7 +479,7 @@ func TestLandPushRerunAfterAKill(t *testing.T) {
 			t.Fatal(err)
 		}
 		var lerr error
-		out := stdoutOf(t, func() { lerr = Land(p.c, o) })
+		out := stdoutOf(t, func() { lerr = Land(p.c, o, nil) })
 		if lerr != nil || !journalGone(p) || !maps.Equal(p.remoteRefs(t), before) || !strings.Contains(out, "git push origin --delete "+j.Publish.Head) ||
 			len(p.pushes(t)) != 0 {
 			t.Errorf("abort: err %v, journal gone %v, output:\n%s", lerr, journalGone(p), out)
@@ -566,7 +566,7 @@ func TestLandPushRerunChecksTheRemoteURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var lerr error
-	out := stdoutOf(t, func() { lerr = Land(p.c, o) })
+	out := stdoutOf(t, func() { lerr = Land(p.c, o, nil) })
 	if _, err := os.Lstat(journal); lerr != nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(out, "origin was not asked") {
 		t.Errorf("abort: err %v, journal %v, output:\n%s", lerr, err, out)
 	}

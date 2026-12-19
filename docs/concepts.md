@@ -575,7 +575,9 @@ subagent's result ([design/host-tasks.md](design/host-tasks.md)). The flow is:
    stat and every flag list. Confirm needs Touch ID or the owner's password.
 
 Several requests can be landed as one series, with `--task NAME --branch B` repeated, behind one confirmation that
-shows every commit with its own flag lists. The owner pushes with their own `git push`; there is no `emu push`. When
+shows every commit with its own flag lists. `emu land REPO` with no `--branch` plans that series itself: every branch
+that is ready, with the ones it leaves out listed and why; `task_land_request` returns it while two or more requests
+are open. The owner pushes with their own `git push`; there is no `emu push`. When
 the repo's policy sets `push_remote` and `push_repo`, `task_land_request` also returns `emu land --push`, which pushes the
 confirmed commit to a branch emu names for a pull request instead; the lead agent still cannot push.
 

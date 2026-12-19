@@ -94,7 +94,7 @@ func (r *landRepo) land(t *testing.T) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Land(r.c, o)
+	return Land(r.c, o, nil)
 }
 
 // unlanded fails unless the host is as before: HEAD at the base, a clean tree and no land in the session record.
@@ -246,7 +246,7 @@ func (s *seriesRepo) land(t *testing.T) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Land(s.c, o)
+	return Land(s.c, o, nil)
 }
 
 // landed is each task's land line in the session record, in order, and which of the series' files the host holds.
@@ -377,13 +377,13 @@ func TestLandJSON(t *testing.T) {
 	declined := sys.RefuseNoTry("the landing was not confirmed; nothing landed")
 	useConfirmer(t, &fakeConfirmer{err: declined})
 	var lerr error
-	if out := stdoutOf(t, func() { lerr = Land(r.c, o) }); out != "" || !errors.Is(lerr, declined) {
+	if out := stdoutOf(t, func() { lerr = Land(r.c, o, nil) }); out != "" || !errors.Is(lerr, declined) {
 		t.Fatalf("declined: stdout %q, err %v", out, lerr)
 	}
 	r.unlanded(t)
 
 	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
-	out := stdoutOf(t, func() { lerr = Land(r.c, o) })
+	out := stdoutOf(t, func() { lerr = Land(r.c, o, nil) })
 	if lerr != nil {
 		t.Fatal(lerr)
 	}

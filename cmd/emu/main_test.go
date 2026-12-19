@@ -47,7 +47,7 @@ func TestRunJSONCommandsExitCodes(t *testing.T) {
 		{[]string{"land", "--json", "--branch", "a", missing}, 1},
 		{[]string{"import", "--json", "a", "b"}, 2},
 		{[]string{"verify", "--json", "--task", "t"}, 2},
-		{[]string{"land", "--json"}, 2},
+		{[]string{"land", "--json", "--push"}, 2},
 		{[]string{"doctor", "--json", "extra"}, 2},
 		{[]string{"policy", "check", "--json"}, 2},
 		{[]string{"policy", "check", "--json", "not a host"}, 2},

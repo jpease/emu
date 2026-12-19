@@ -40,11 +40,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-545, D-546, D-551
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-545, D-546
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-545, D-546, D-551
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -8793,6 +8793,112 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A ref under `refs/agent/<slug>/`: imports, `emu ls` and the task views would list it as an imported branch.
   - A pseudo-ref in the git directory (`EMU_..._HEAD`): it sits among git's own state files, and a bundle of one is
     not a documented use.
+
+### `emu land` with no `--branch` lands every branch that is ready as one series, chosen from refs and emu's records (#215; D-148 kept) {#D-535}
+
+- **Decision (owner, on #215; the implementer chose where each part lives):** `emu land [--json] [--new-branch] [repo]`
+  with no `--branch` plans one series from emu's own state and opens one confirmation for it.
+  - **Candidates.** Every branch imported from the repo's own workspace and from its tasks whose state
+    (`importer.BranchStates`) is imported or reviewed. Left out, each with a reason: landed, pushed, published,
+    unchanged (still at a seed commit, `workspace.Task.AtSeed`), superseded (`emu task conflicts`' check, D-301), a
+    branch of a queued or running task, a quarantined task workspace, a task whose branches cannot be read, and a
+    branch flagged by verify whose base passed. A flagged branch whose base failed too, timed out, could not start or
+    has no result is a candidate; the window shows its flag beside its base (D-530), and it stays flagged: D-148 holds.
+  - **Where the parts live.** `importer.Landables.Take` applies the state and verify rule to any branch. The task rules
+    (finished or not, unchanged, superseded) are `task.Host.Landable`, which reuses the task views' branch reader and
+    `scanSides`. `internal/task` imports `internal/emu`, so `emu.Land` takes them as a `TaskLandables` function, which
+    the CLI passes; `emu.Land` reads the repo's own branches itself.
+  - **Output.** Before the window opens emu prints, in words, a line for each branch left out that needs the owner (a
+    conflict with its fix, a flag whose base passed, a queued, running, quarantined or unreadable task's branch), and
+    one line counting the rest by reason (`Also left out: 6 pushed, 7 unchanged`): in the first run on a real repo, 13
+    of 14 such lines were seed or pushed branches. With nothing to land it prints the count per reason and exits 0.
+    `--json` keeps every entry, with its reason code: the series document with `left_out`
+    (`{task, branch, commit, reason, detail, paths, fix}`, untrusted) beside what landed, `[]` for an explicit series;
+    with nothing to land it prints that document with nothing landed. A refusal prints only its message, as before.
+  - `--apply` and `--push` stay single-branch, so `emu land --push` with no `--branch` is a usage error.
+  - `task_land_request` returns `emu land REPO` as `owner_step` while two or more requests are open: requests emu
+    recorded without a refusal whose branch is still at the requested commit and still imported or reviewed. The lead's
+    guide says so.
+- **Reason:** the owner typed one `--task NAME --branch NAME` pair per branch to land a run's work. On 2026-12-18
+  seven of eight flagged branches had failed for an environment reason (a repo guard that needs the npm registry), so
+  leaving every flagged branch out would have offered nothing; a flag whose base passed is the branch's own failure.
+- **Consequence:** the window, the checks under the lock, the journal and the record are unchanged; the confirmation
+  covers exactly the planned list, in order (D-157). The window stays (R6); one window per batch is the saving. No text
+  a session wrote picks a branch: the selection reads refs, the task records, the reviewed, published and verify
+  records and the quarantine (R2, R5).
+- **Rejected:**
+  - Leaving out every flagged branch: see the reason.
+  - Unflagging a branch whose base fails too: D-148 and D-530 keep the flag.
+
+### A planned series lands the repo's own branches first, then each task's in the order the tasks finished, a stacked branch after its base (#215) {#D-536}
+
+- **Decision (owner, on #215; the implementer chose the ties):** `importer.OrderLand` orders the candidates of
+  `emu land` with no `--branch`. The repo's own workspace's branches come first, then each task's in the order of
+  the task's last recorded state (`Status.Updated`, then the task's name), each workspace's branches in ref order. A
+  branch whose tip reaches another candidate's tip goes after that candidate, wherever the finish order put it.
+- **Reason:** a branch stacked on another cannot land first without bringing the other's commits under its own
+  name. The finish order is the order the work was done, and it is emu's record, not session text.
+- **Consequence:** which tip reaches which is read once per candidate, as `git rev-list TIP ^HEAD`: one process each,
+  not one per pair. Two candidates at the same commit are not stacked; the second changes nothing once the first lands
+  and is left out (D-537).
+
+### A planned series leaves out a branch that conflicts or changes nothing; an explicit series still refuses (#215) {#D-537}
+
+- **Decision (owner, on #215):** `importer.PrepareLandable` works out the merges as `PrepareLand` does, each on a
+  stand-in for the ones before it, and leaves out instead of refusing:
+  - a branch whose merge conflicts with the checked-out branch, or with a candidate planned before it. The entry lists
+    the conflicting paths (at most 20, with a count beyond) and names what it conflicts with: the checked-out branch
+    when the merge on it conflicts, else the first earlier candidate the pairwise merge conflicts with. A task's branch
+    gets the fix `emu task send NAME --base BRANCH --text "rebase onto BRANCH and resolve the conflicts with it"`,
+    with BRANCH the branch the series lands into;
+  - a branch already in the checked-out branch or its upstream, and one that changes nothing once the branches before
+    it land. The task views measure a linked worktree's task branches against its main checkout (D-240), so this
+    check, under the lock, is the one that counts there.
+  The rest land as one series. Any other refusal (a dirty tree, a path the work tree holds) still refuses the whole.
+- **Reason:** for a batch emu chose itself, refusing on the first conflict would let one branch hold back the
+  independent ones.
+- **Consequence:** an explicit `--branch` series keeps its refusal: the owner named that list. The left-out branch
+  goes back to its task, as D-531 sends a flagged combined verify back.
+
+### Before it plans a series, `emu land` fetches the upstream and refuses a checked-out branch behind it (#215) {#D-538}
+
+- **Decision (owner, on #215):** `emu land` with no `--branch` first fetches the checked-out branch's upstream as
+  `emu land --push` fetches its base (`fetchBase`: that branch alone, into its remote-tracking ref, no tags, hooks
+  off). Behind it, emu refuses, names `git -C REPO pull --ff-only` and plans nothing. A branch with no upstream goes
+  ahead without a fetch; an upstream on the local repo (`remote = .`) is read without one; HEAD off a branch is left
+  to the clean-tree check, which refuses it.
+- **Reason:** on 2026-12-18 local `main` was behind a merged pull request that held six of the candidates. On a stale
+  base, work the upstream already holds reads as landable or conflicting.
+- **Consequence:** the planned series needs the remote reachable when an upstream is set; a failed fetch refuses
+  with git's error. An explicit `--branch` series does not fetch: the owner named it.
+
+### `--new-branch` creates `land/<issues>` and switches to it under the lock, after the confirmation (#215) {#D-539}
+
+- **Decision (owner on the name; the implementer on when it is made):** `emu land --new-branch`, with or without
+  `--branch`, lands into a new branch made at the checked-out commit.
+  - **Name** (`importer.NewBranchName`): `land/`, then the issue numbers the planned tasks' records hold, ascending
+    and once each, then the name of each planned task that has none, joined by `-` (`land/205-210-fix-login`). Both come
+    from the task's start and its validated name, never from session text. The repo's own workspace adds nothing; a plan
+    of its branches alone is `land/<the first commit's 12 hex digits>`, as `--push` names `emu/land/<sha12>`.
+  - **Length.** A name longer than 100 bytes keeps the first parts that fit and ends in `-and-N-more` for the N parts
+    it drops (30 issues from 1001 give `land/1001-1002-...-1016-and-14-more`). 100 bytes is well under the 255 a
+    loose ref's last component may have as a file name, and stays readable in `git branch`, a prompt and a pull
+    request's head. One part always fits: a task name is at most 32 bytes. Two batches that differ only in the parts
+    dropped get the same name, and the second is refused as an existing branch.
+  - **Existing name.** A branch of that name refuses as soon as the series is planned, before the combined verify
+    runs and the window opens, and `git update-ref` refuses it again under the lock when the branch is made.
+  - **When.** The window names the new branch as the branch the commits land into. Once the owner confirms, under
+    the import lock, emu checks HEAD is still on the planned branch at the planned commit with a clean tree, makes the
+    branch with `git update-ref` and moves HEAD with `git symbolic-ref`. Neither touches the index or the work tree, and
+    no hook runs. The series then lands into it.
+  - **Undo.** When the series lands nothing (the first commit refused, or an answer that does not cover the list), emu
+    moves HEAD back and deletes the branch, so nothing changed. When a commit landed, the branch stays checked out with
+    what landed. A killed landing leaves the journal on the new branch: `emu land --abort` puts that branch back at the
+    commit it was made from and leaves it checked out, and the branch it was made from is as it was.
+- **Reason:** a repo whose default branch is protected lands every batch on a branch of its own. Making the branch
+  only after the confirmation means a cancelled window, a refusal before it, or a landing of nothing changes nothing.
+- **Rejected:**
+  - `git switch -c` before the window: it runs the post-checkout hook, and a cancelled window would leave a branch.
 
 ### `emu doctor --task` notes the host's commit hooks a session skips, `commit_msg_hook` first (#218) {#D-545}
 

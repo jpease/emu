@@ -101,7 +101,7 @@ func PreparePush(t LandTarget, pp PushPolicy, a Acceptance, v Verification) (Pus
 	if err != nil {
 		return PushPlan{}, err
 	}
-	baseCommit, err := fetchBase(repo, pp.Remote, base)
+	baseCommit, err := fetchBase(repo, pp.Remote, base, "nothing pushed")
 	if err != nil {
 		return PushPlan{}, err
 	}
@@ -204,17 +204,17 @@ func checkRemoteURLs(repo string, pp PushPolicy) (string, error) {
 }
 
 // fetchBase fetches base alone from remote into its remote-tracking ref, with hooks off and no tags, and returns the
-// commit it holds.
-func fetchBase(repo, remote, base string) (string, error) {
+// commit it holds; then ends a failure's message ("nothing pushed").
+func fetchBase(repo, remote, base, then string) (string, error) {
 	track := trackingRef(remote, base)
 	cmd, ctx, cancel := repopkg.GitBounded(repo, "fetch", "-q", "--no-tags", "--no-recurse-submodules", remote, "+refs/heads/"+base+":"+track)
 	defer cancel()
 	if err := repopkg.Bounded(ctx, cmd.Run(), "git fetch"); err != nil {
-		return "", sys.Errorf("cannot fetch %s from %s: %v; nothing pushed", base, remote, err)
+		return "", sys.Errorf("cannot fetch %s from %s: %v; %s", base, remote, err, then)
 	}
 	c := resolve(repo, track)
 	if c == "" {
-		return "", sys.Errorf("%s holds no commit after the fetch; nothing pushed", track)
+		return "", sys.Errorf("%s holds no commit after the fetch; %s", track, then)
 	}
 	return c, nil
 }
@@ -422,7 +422,7 @@ func recheckPush(p PushPlan, pp PushPolicy) error {
 		return sys.RefuseNoTry(fmt.Sprintf("the remote, its URL or the base changed after the confirmation (%s at %s, %s); nothing pushed, run emu land --push again",
 			pp.Remote, ghctx.ShowURL(pushURL), sys.SanitizeLine(base)))
 	}
-	if _, err := fetchBase(repo, pp.Remote, base); err != nil {
+	if _, err := fetchBase(repo, pp.Remote, base, "nothing pushed"); err != nil {
 		return err
 	}
 	r, err := pushRange(t, pp.Remote, p.Commit, trackingRef(pp.Remote, base))

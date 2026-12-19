@@ -1,0 +1,389 @@
+package emu
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/policy"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// taskLandables takes every imported branch of each of the repo's tasks as task.Host.Landable does once its own
+// rules (queued or running tasks, unchanged and superseded branches, tested in internal/task) left a branch in: through
+// importer.Landables.Take, with the task's issues and finished[name] as when it finished.
+func taskLandables(c *config.Config, finished map[string]time.Time) TaskLandables {
+	return func(root repopkg.Path) (importer.Landables, error) {
+		parent, err := repopkg.SlugOf(root)
+		if err != nil {
+			return importer.Landables{}, err
+		}
+		var l importer.Landables
+		for _, t := range workspace.TasksOf(c, parent) {
+			bs, err := TaskBranches(c, t)
+			if err != nil {
+				return importer.Landables{}, err
+			}
+			for _, b := range bs {
+				l.Take(importer.LandCandidate{Task: t.Name.String(), Slug: t.Slug, Branch: b.Ref, Commit: b.Commit, Issues: t.Issues,
+					Finished: finished[t.Name.String()]}, b)
+			}
+		}
+		return l, nil
+	}
+}
+
+// bare runs emu land with args and no --branch, its tasks read by taskLandables, and returns what it printed.
+func (s *seriesRepo) bare(t *testing.T, finished map[string]time.Time, args ...string) (string, error) {
+	t.Helper()
+	o, err := importer.ParseLand(append(args, s.host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	out := stdoutOf(t, func() { lerr = Land(s.c, o, taskLandables(s.c, finished)) })
+	return out, lerr
+}
+
+// drop deletes an imported branch: the repo's own feat (task "") or a task's.
+func (s *seriesRepo) drop(t *testing.T, task, branch string) {
+	t.Helper()
+	slug, ok := s.slugs[task]
+	if !ok {
+		own, err := repopkg.SlugOf(repopkg.Path{Root: s.host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slug = own
+	}
+	gitT(t, s.host, "update-ref", "-d", "refs/agent/"+slug.String()+"/"+branch)
+}
+
+// at is the finish time of each task, n hours apart in the order given.
+func at(names ...string) map[string]time.Time {
+	m := map[string]time.Time{}
+	for i, n := range names {
+		m[n] = time.Date(2026, 12, 18, i, 0, 0, 0, time.UTC)
+	}
+	return m
+}
+
+// emu land with no --branch opens one window for three branches of two tasks, in the documented order (the task that
+// finished first first, a branch built on another after it), and lands them as one series.
+func TestLandBareLandsWhatIsReady(t *testing.T) {
+	s := newSeriesRepo(t)
+	s.drop(t, "", "feat")
+	s.drop(t, "c", "c")
+	gitT(t, s.agent, "checkout", "-q", "a")
+	writeFile(t, s.agent, "a2.txt")
+	gitT(t, s.agent, "add", "-A")
+	gitT(t, s.agent, "commit", "-qm", "on a")
+	gitT(t, s.host, "fetch", "-q", s.agent, "+HEAD:refs/agent/"+s.slugs["a"].String()+"/a2")
+	a2 := gitT(t, s.agent, "rev-parse", "HEAD")
+	want := []string{s.tips[1], s.tips[0], a2} // b finished first; a2 is built on a
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: want, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	if _, err := s.bare(t, at("b", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.shown) != 1 || len(f.shown[0].Landings) != 3 {
+		t.Fatalf("shown %+v; want one window with three commits", f.shown)
+	}
+	for i, l := range f.shown[0].Landings {
+		if l.Commit != want[i] || l.Task != []string{"b", "a", "a"}[i] {
+			t.Errorf("landing %d = %s of %s; want %s", i, l.Commit, l.Task, want[i])
+		}
+	}
+	lands, files := s.landed(t)
+	if len(lands) != 3 || files != "a.txt b.txt" || gitT(t, s.host, "ls-files", "a2.txt") != "a2.txt" {
+		t.Errorf("lands %+v, files %q; want the three landed", lands, files)
+	}
+}
+
+// Behind its upstream, the checked-out branch is a stale base: emu land with no --branch fetches the upstream,
+// refuses naming git pull --ff-only, and opens no window; with --json it prints nothing.
+func TestLandBareRefusesBehindTheUpstream(t *testing.T) {
+	s := newSeriesRepo(t)
+	bare, other := filepath.Join(t.TempDir(), "up.git"), filepath.Join(t.TempDir(), "other")
+	gitT(t, s.host, "init", "-q", "--bare", bare)
+	gitT(t, s.host, "remote", "add", "origin", bare)
+	gitT(t, s.host, "push", "-q", "-u", "origin", "main")
+	gitT(t, s.host, "clone", "-q", "-b", "main", bare, other)
+	writeFile(t, other, "merged.txt")
+	gitT(t, other, "add", "-A")
+	gitT(t, other, "commit", "-qm", "a merged pull request")
+	gitT(t, other, "push", "-q", "origin", "main")
+	f := &fakeConfirmer{}
+	useConfirmer(t, f)
+	out, err := s.bare(t, at("a", "b", "c"), "--json")
+	var r sys.Refusal
+	if !errors.As(err, &r) || !strings.Contains(r.What, "behind its upstream origin/main") || !strings.Contains(r.Try, "pull --ff-only") ||
+		len(f.shown) != 0 || out != "" {
+		t.Errorf("err %v, shown %d, stdout %q; want the refusal alone", err, len(f.shown), out)
+	}
+}
+
+// A flagged branch whose base failed too lands, marked in the window and still flagged; one whose base passed is
+// left out with that reason.
+func TestLandBareFlaggedBranches(t *testing.T) {
+	r := newLandRepo(t)
+	root := repopkg.Path{Root: r.host}
+	slug, err := repopkg.SlugOf(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(t.TempDir(), "mine")
+	gitT(t, r.host, "clone", "-q", r.host, agent)
+	writeFile(t, agent, "mine.txt")
+	gitT(t, agent, "add", "-A")
+	gitT(t, agent, "commit", "-qm", "mine")
+	gitT(t, r.host, "fetch", "-q", agent, "+HEAD:refs/agent/"+slug.String()+"/mine")
+	mine := gitT(t, agent, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(r.c.ConfigDir, policy.PolicyFile), []byte(fmt.Sprintf("[repo.%q]\nverify = \"make check\"\n", r.host)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.LoadPolicy(r.c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := verificationOf(r.c, p, r.host, slug).Key()
+	failed := func(commit string, baseExit int) importer.VerifyResult {
+		return importer.VerifyResult{Commit: commit, Command: "make check", Key: key, Ran: true, Exit: 2, Output: "make: *** [check] Error 2\n",
+			Base: &importer.VerifyResult{Commit: r.head, Command: "make check", Key: key, Ran: true, Exit: baseExit}}
+	}
+	b, err := json.Marshal([]importer.VerifyResult{failed(r.tip, 1), failed(mine, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := importer.VerifyStore(r.c.StateDir, slug)
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	o, err := importer.ParseLand([]string{"--json", r.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	out := stdoutOf(t, func() { lerr = Land(r.c, o, nil) })
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if len(f.shown) != 1 || len(f.shown[0].Landings) != 1 {
+		t.Fatalf("shown %+v; want feat alone", f.shown)
+	}
+	if v := f.shown[0].Landings[0].Untrusted.Verify; f.shown[0].Landings[0].Commit != r.tip || v.Result != importer.VerifyFlagged || v.Base != "failed" {
+		t.Errorf("window verify = %+v; want feat flagged, base fails too", v)
+	}
+	var doc importer.LandDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
+	}
+	if len(doc.Landed) != 1 || len(doc.LeftOut) != 1 || doc.LeftOut[0].Branch != "mine" || doc.LeftOut[0].Reason != importer.LeftBasePassed {
+		t.Errorf("doc = %+v; want feat landed and mine left out as flagged with its base passing", doc)
+	}
+	st, err := importer.BranchStateOf(r.host, slug, nil, "feat", verificationOf(r.c, p, r.host, slug))
+	if err != nil || st.State != importer.StateLanded || st.Verify != importer.VerifyFlagged {
+		t.Errorf("feat after landing = %+v, %v; want landed and still flagged", st, err)
+	}
+}
+
+// A branch that conflicts with one planned before it is left out with its paths and the emu task send --base that
+// asks its task to rebase, and the others land; --json carries it in left_out beside what landed.
+func TestLandBareLeavesOutAConflict(t *testing.T) {
+	s := newSeriesRepo(t)
+	s.drop(t, "", "feat")
+	gitT(t, s.agent, "checkout", "-q", "c")
+	if err := os.WriteFile(filepath.Join(s.agent, "a.txt"), []byte("not a's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := s.commit(t, "c")
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedPassword, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	out, err := s.bare(t, at("a", "b", "c"), "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc importer.LandDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
+	}
+	if len(f.shown) != 1 || len(f.shown[0].Landings) != 2 || len(doc.Landed) != 2 || doc.Landed[1].Task != "b" || len(doc.LeftOut) != 1 {
+		t.Fatalf("shown %d, doc %+v; want a and b landed and c left out", len(f.shown), doc)
+	}
+	l := doc.LeftOut[0]
+	fix := "emu task send c --base main --text 'rebase onto main and resolve the conflicts with it' " + sys.ShellQuote(s.host)
+	if l.Task != "c" || l.Commit != c || l.Reason != importer.LeftConflict || strings.Join(l.Paths, " ") != "a.txt" || !l.Untrusted ||
+		!strings.Contains(l.Detail, "task a branch a") || l.Fix == nil || l.Fix.Command != fix {
+		t.Errorf("left out = %+v (fix %+v); want c's conflict with a in a.txt and %s", l, l.Fix, fix)
+	}
+	if _, files := s.landed(t); files != "a.txt b.txt" {
+		t.Errorf("files %q; want a's and b's", files)
+	}
+}
+
+// --new-branch lands into land/<issues> made at the checked-out commit and leaves it checked out; a landing that
+// lands nothing leaves no branch; a name that exists refuses before the window; an explicit series takes it too.
+func TestLandBareNewBranch(t *testing.T) {
+	s := newSeriesRepo(t)
+	s.drop(t, "", "feat")
+	s.drop(t, "c", "c")
+	parent, err := repopkg.SlugOf(repopkg.Path{Root: s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, issues := range map[string][]int{"a": {210}, "b": {205}} {
+		tk, ok := workspace.FindTask(s.c, parent, mustTaskName(t, n))
+		if !ok {
+			t.Fatalf("no task %s", n)
+		}
+		if _, err := workspace.UpdateTask(s.c, tk, func(cur *workspace.Task) { cur.Issues = issues }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Confirmed for another list, the landing lands nothing: HEAD goes back to main and the branch goes.
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:1], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	if _, err := s.bare(t, at("a", "b"), "--new-branch"); err == nil || !strings.Contains(err.Error(), "the confirmation covered") {
+		t.Fatalf("err = %v; want the landing refused", err)
+	}
+	if h := gitT(t, s.host, "symbolic-ref", "HEAD"); h != "refs/heads/main" || gitT(t, s.host, "branch", "--list", "land/*") != "" {
+		t.Fatalf("after a landing of nothing: HEAD %s, branches %q", h, gitT(t, s.host, "branch", "--list", "land/*"))
+	}
+
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	if _, err := s.bare(t, at("a", "b"), "--new-branch"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.shown) != 1 || f.shown[0].Into != "land/205-210" || f.shown[0].Head != s.head {
+		t.Errorf("window into %q at %s; want land/205-210 at %s", f.shown[0].Into, f.shown[0].Head, s.head)
+	}
+	if h := gitT(t, s.host, "symbolic-ref", "HEAD"); h != "refs/heads/land/205-210" || gitT(t, s.host, "rev-parse", "main") != s.head {
+		t.Errorf("HEAD %s, main %s; want land/205-210 checked out and main where it was", h, gitT(t, s.host, "rev-parse", "main"))
+	}
+	if lands, files := s.landed(t); len(lands) != 2 || files != "a.txt b.txt" {
+		t.Errorf("lands %+v, files %q", lands, files)
+	}
+
+	gitT(t, s.host, "switch", "-q", "main")
+	f = &fakeConfirmer{ok: f.ok}
+	useConfirmer(t, f)
+	_, err = s.bare(t, at("a", "b"), "--new-branch")
+	var r sys.Refusal
+	if !errors.As(err, &r) || !strings.Contains(r.What, "already has a branch land/205-210") || len(f.shown) != 0 {
+		t.Errorf("an existing branch: err %v, shown %d; want a refusal before the window", err, len(f.shown))
+	}
+
+	o, err := importer.ParseLand([]string{"--new-branch", "--task", "b", "--branch", "b", s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[1:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	if err := Land(s.c, o, nil); err != nil || gitT(t, s.host, "symbolic-ref", "HEAD") != "refs/heads/land/205" {
+		t.Errorf("explicit series: %v, HEAD %s; want land/205", err, gitT(t, s.host, "symbolic-ref", "HEAD"))
+	}
+}
+
+// An existing land/<issues> branch refuses as soon as the series is planned: the combined verify never looks up a
+// backend, and no window opens.
+func TestLandBareNewBranchRefusesAnExistingNameBeforeTheVerify(t *testing.T) {
+	s := newSeriesRepo(t)
+	s.drop(t, "", "feat")
+	s.drop(t, "c", "c")
+	parent, err := repopkg.SlugOf(repopkg.Path{Root: s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, issues := range map[string][]int{"a": {210}, "b": {205}} {
+		tk, ok := workspace.FindTask(s.c, parent, mustTaskName(t, n))
+		if !ok {
+			t.Fatalf("no task %s", n)
+		}
+		if _, err := workspace.UpdateTask(s.c, tk, func(cur *workspace.Task) { cur.Issues = issues }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(s.c.ConfigDir, policy.PolicyFile), []byte(fmt.Sprintf("[repo.%q]\nverify = \"make check\"\n", s.host)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, s.host, "branch", "land/205-210")
+	old := hostDrivers
+	t.Cleanup(func() { hostDrivers = old })
+	asked := false
+	hostDrivers = func(*config.Config) driver.Registry {
+		asked = true
+		return driver.Registry{Pinned: func(repopkg.Path) (repopkg.Route, bool, error) {
+			return repopkg.RouteLinux, false, errors.New("no backend in this test")
+		}}
+	}
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	_, err = s.bare(t, at("a", "b"), "--new-branch")
+	var r sys.Refusal
+	if !errors.As(err, &r) || !strings.Contains(r.What, "already has a branch land/205-210") || asked || len(f.shown) != 0 {
+		t.Errorf("err %v, backend asked %v, shown %d; want the refusal before the combined verify and the window", err, asked, len(f.shown))
+	}
+	if h := gitT(t, s.host, "symbolic-ref", "HEAD"); h != "refs/heads/main" {
+		t.Errorf("HEAD %s; want main", h)
+	}
+}
+
+// With nothing ready, emu land with no --branch says so with a count per reason and exits 0; --json prints the
+// document with nothing landed and what it left out.
+func TestLandBareNothingToLand(t *testing.T) {
+	r := newLandRepo(t)
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	if err := r.land(t); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfirmer{}
+	useConfirmer(t, f)
+	for _, asJSON := range []bool{false, true} {
+		args := []string{r.host}
+		if asJSON {
+			args = append([]string{"--json"}, args...)
+		}
+		o, err := importer.ParseLand(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lerr error
+		out := stdoutOf(t, func() { lerr = Land(r.c, o, nil) })
+		if lerr != nil || len(f.shown) != 0 {
+			t.Fatalf("json %v: err %v, shown %d", asJSON, lerr, len(f.shown))
+		}
+		if !asJSON {
+			if out != "Nothing to land in "+r.host+": 1 landed.\n" {
+				t.Errorf("text = %q", out)
+			}
+			continue
+		}
+		var doc importer.LandDoc
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Landed) != 0 || len(doc.LeftOut) != 1 || doc.LeftOut[0].Reason != importer.LeftLanded {
+			t.Errorf("doc = %+v, %v\n%s", doc, err, out)
+		}
+	}
+}
+
+func mustTaskName(t *testing.T, s string) repopkg.TaskName {
+	t.Helper()
+	n, err := repopkg.ParseTaskName(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}

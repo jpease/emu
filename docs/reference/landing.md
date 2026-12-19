@@ -6,6 +6,7 @@ it to a branch on your remote for a pull request.
 Contents:
 
 - [Landing a commit](#landing-a-commit)
+- [Landing what is ready](#landing-what-is-ready)
 - [Pushing a commit for a pull request](#pushing-a-commit-for-a-pull-request)
 
 ## Landing a commit
@@ -17,6 +18,8 @@ emu land --branch feat ~/src/app                    # merge the tip of refs/agen
 emu land --branch feat --apply ~/src/app            # stage its changes instead; you commit (and sign) them
 emu land --task fix-login --branch feat ~/src/app   # a task's branch, refs/agent/<task workspace>/feat
 emu land --task a --branch a --task b --branch b ~/src/app  # a series: a, then b, behind one confirmation
+emu land ~/src/app                                  # every branch that is ready, as one series (see below)
+emu land --new-branch ~/src/app                     # the same, into a new branch land/<issue numbers>
 emu land --push --task fix-login --branch feat ~/src/app   # push it as emu/fix-login/<sha12> instead (see below)
 emu land --abort ~/src/app                          # undo a landing that was killed
 ```
@@ -41,7 +44,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - The confirmation covers exactly the commits it showed, in that order. An answer naming any other list lands nothing.
   - The commits then land one at a time, each with every check below made again for it. The first one refused or failed stops the series: the ones before it stay landed and recorded, and the ones after it are not attempted. emu prints which, with the `emu land` that lands the rest behind a new confirmation.
   - A series merges; `--apply` takes a single `--branch`.
-  - The control surface asks for one branch per `task_land_request`. The owner can join the `emu land` commands it returns into one series.
+  - The control surface asks for one branch per `task_land_request`. While two or more requests are open, it returns `emu land REPO`, which plans the series itself ([below](#landing-what-is-ready)).
 - **Nothing skips it.** `emu land` takes no `--yes` or `--force`, does not ask at a terminal and reads no environment variable for it. `--no-input` does not skip the window. A missing helper refuses: `error: emu-confirm beside emu: ...`. The confirmation is the review a landing needs, so a tip `emu review --branch` never showed may land.
 - **Refusals.** Nothing changes when:
   - the branch is already in the checked-out branch;
@@ -77,6 +80,46 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A lead agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](host-agents.md#the-lead-agents-lock-down-profile)).
 
 Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194, D-530, D-531, D-532 ([DECISIONS.md](../../DECISIONS.md)).
+
+## Landing what is ready
+
+`emu land [--json] [--new-branch] [repo]`, with no `--branch`, plans the series itself from emu's own state and opens one window for it. Everything above about the window, the checks under the lock, the journal and the record holds: the window covers exactly the planned list, in order.
+
+- **Upstream first.** When the checked-out branch has an upstream, emu fetches it as `--push` does (that branch alone, into its remote-tracking ref, no tags, hooks off). Behind it, emu refuses and plans nothing: `error: main in <repo> is 3 commit(s) behind its upstream origin/main; ...`, `try: git -C <repo> pull --ff-only`. On a stale base, work a merged pull request already holds reads as landable or conflicting. With no upstream there is nothing to fetch; an upstream on the repo itself (`remote = .`) is read without a fetch.
+- **What it takes.** Every branch imported from the repo's own workspace and from its tasks whose state is `imported` or `reviewed`. It leaves out, each with a reason:
+  - `landed`, `pushed`, `published`: the checked-out branch, its upstream or a pull request holds it;
+  - `unchanged`: still at a commit its task was seeded with ([Imported branches and conflicts](../guides/delegated-tasks.md#imported-branches-and-conflicts));
+  - `superseded`: another task's branch holds its work, as `emu task conflicts` finds it;
+  - `task_queued`, `task_running`: its task has not finished;
+  - `flagged_base_passed`: verify flagged it and its base passed, so the failure is its own;
+  - `quarantined`: its task's workspace is quarantined (a quarantined repo refuses);
+  - `unreadable`: its task's branches could not be read;
+  - `conflict`, `changes_nothing`: below.
+- **Flagged branches.** A flagged branch whose base failed too, timed out, could not start or has no result is in the series. The window shows `flagged (base fails too)` (or `base not run`) with the last lines of its output, as for any flagged commit. It stays flagged: only a `verify_report` comparison clears a flag (D-148).
+- **Order.** The repo's own branches first, then each task's in the order the tasks finished (the last state emu recorded for the task; ties by task name), each task's branches in name order. A branch whose tip holds another candidate's tip goes after that one, wherever the finish order put it.
+- **Conflicts.** emu works the merges out as for any series, each on the ones before it. A branch that conflicts with the checked-out branch, or with a branch planned before it, is left out with its conflicting paths, and the others are worked out without it. So is one that changes nothing once the ones before it land, or that is already in the checked-out branch. For a task's branch emu names the fix: `emu task send NAME --base BRANCH --text 'rebase onto BRANCH and resolve the conflicts with it' REPO`, where BRANCH is the branch the series lands into. Any other refusal (a dirty tree, a file at a path a landing adds) still refuses the whole. An explicit `--branch` series still refuses a conflict.
+- **Before the window** emu lists, one line each in words, the branches left out that need you: a conflict (with a `fix:` line under it), a flag whose base passed, a queued or running task, a quarantined or unreadable one. The rest (landed, pushed, published, unchanged, superseded, changing nothing) are one line of counts. `--json` keeps every entry, with its reason code.
+
+  ```text
+  Left out of the series:
+    task i212 branch fix-ci (0123456789ab): it conflicts with task i205 branch i205 (89abcdef0123), planned before it in .github/workflows/ci.yml
+      fix: emu task send i212 --base main --text 'rebase onto main and resolve the conflicts with it' /Users/me/src/app
+    task i214 branch docs (456789abcdef): verify flagged it and its base passed: the failure is its own
+  Also left out: 6 pushed, 7 unchanged.
+  ```
+
+  With none that needs you, it is the count alone: `Left out of the series: 6 pushed, 7 unchanged.`
+- **Nothing to land.** emu lists the branches left out that need you, as above, then `Nothing to land in <repo>: 2 landed, 1 of a running task.` with a count for every reason (`no imported branch` when there is none), and exits 0.
+- **`--new-branch`.** Lands into a new branch `land/<numbers>`: the issue numbers the planned tasks' records hold (`emu task start --issue`, `task_start`'s `issues`), ascending and once each, then the name of each planned task that has none, joined by `-` (`land/205-210`, `land/205-fix-login`). The repo's own workspace adds no part; its branches alone make `land/<sha12>` of the first commit. A name over 100 bytes keeps the first parts that fit and ends in `-and-N-more` for the rest (30 issues from 1001 give `land/1001-1002-...-1016-and-14-more`). It works with an explicit `--branch` series too.
+  - A branch of that name refuses as soon as the series is planned, before the combined verify and the window: `error: <repo> already has a branch land/205-210, which emu land --new-branch creates; nothing landed`.
+  - The window names the new branch as the branch the commits land into. The branch is made only once you confirm, under the lock, at the commit the window showed, with `git update-ref` and `git symbolic-ref`: no checkout, no hook, and the index and work tree stay as they are. A cancelled window, or a refusal before it, changes nothing.
+  - When the series lands nothing (its first commit refused), emu switches back and deletes the branch. Once a commit landed, the branch stays checked out with what landed, and the branch it was made from is unchanged.
+  - If `emu land` is killed mid-landing, the journal is on the new branch: `emu land --abort` puts that branch back at the commit it was made from and leaves it checked out. `git switch <old branch>` and `git branch -d land/...` remove it.
+- **JSON.** `--json` prints the series document, with `left_out`: `[{"task", "branch", "commit", "reason", "detail", "paths", "fix"}]`, marked untrusted, since branch names and paths are the sessions'. `fix` is the `emu task send` action of a conflict (`"owner_step": true`), `null` otherwise. With nothing to land it prints the document with `"landed": []`. A refusal prints only its message. An explicit series carries `"left_out": []`.
+- **What chooses.** Only refs and emu's records: the branch states, the task records (state, seed, finish time, issues), the reviewed, published and verify records, and the quarantine. Nothing a session wrote picks a branch, its order or the new branch's name.
+- `--apply` and `--push` take a single `--branch`; `emu land --push` with no `--branch` is a usage error.
+
+Design: D-535, D-536, D-537, D-538, D-539 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Pushing a commit for a pull request
 
