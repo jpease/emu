@@ -131,6 +131,9 @@ You cannot file or edit issues. Write a draft as ~/emu-outbox/NAME.md (a plain f
 underscore, ending in .md); the owner reads each draft with ` + "`emu outbox --show NAME REPO`" + ` and sends it with
 ` + "`emu outbox --file REPO`" + ` after confirming. The drafts are never exported with your work.
 
+Write a draft for anything you found and did not do: a bug outside the task, a follow-up, a page the change left stale.
+A line in the handoff note files nothing; a draft is how the owner gets it as an issue.
+
 A draft starts with front matter. op is create (the default), comment, add-label, remove-label or close:
 
     ---

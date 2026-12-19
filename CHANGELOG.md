@@ -8,6 +8,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu task status --json`, `emu task result --json`, `emu task ls --json` and the control surface's `task_status`,
+  `task_result` and `task_list` carry `tool` and `model`, the tool and model the task runs on (`null`: not started yet,
+  or the tool's default model). A lead agent that picks up a task an earlier lead started no longer has to guess them.
+  The lead's guide also says to call `task_list` before starting a task and to name what a handoff note says the agent
+  found and left alone, and offers several ready branches as one `emu land` series; a session's guide says to write an
+  outbox draft for anything it found and did not do.
 - `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
   `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
   sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).

@@ -65,6 +65,8 @@ type ListEntry struct {
 	Repo       string     `json:"repo"`
 	State      string     `json:"state"`
 	Detail     string     `json:"detail"`
+	Tool       *string    `json:"tool"`     // as StatusDoc's
+	Model      *string    `json:"model"`    // as StatusDoc's
 	Cause      *string    `json:"cause"`    // as StatusDoc's
 	RetryAt    *time.Time `json:"retry_at"` // as StatusDoc's
 	StartedAt  time.Time  `json:"started_at"`
@@ -157,7 +159,7 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		s := view(t, now)
 		st := s.State
 		e := ListEntry{Name: t.Name.String(), Repo: root.String(), State: st, Detail: sys.SanitizeLine(s.Detail),
-			Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Notes: []string{}}
+			Tool: orNil(t.Tool), Model: orNil(t.Model), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Notes: []string{}}
 		if st == workspace.TaskRunning {
 			e.DeadlineAt = utcOrNil(t.Status.Deadline)
 		}

@@ -17,7 +17,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 - `task_status` (`name`, optional `wait_seconds`) says where it stands: `queued`, `running`, `waiting`, `ended`,
   `imported` or `refused`. `allowed_actions` lists the next valid steps; offer only those. To wait for a queued or
   running task, pass `wait_seconds` (up to 120): the call returns as soon as the task is neither, so do not call again and again.
-  `started_at`, `updated_at` and `deadline_at` say how long it has run and when its session is cut off. An `ended`
+  `started_at`, `updated_at` and `deadline_at` say how long it has run and when its session is cut off. `tool` and
+  `model` (null: the tool's default) say what the task runs on; report those, never a guess. An `ended`
   task whose session emu or the machine stopped has an `end_reason` (`deadline`, `idle-timeout`, `disk-floor`, `oom`,
   `signal`, `egress-lost`, `vm-exited`), and `detail` names the limit: report both to the owner; do not guess a cause
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
@@ -27,9 +28,12 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   `superseded`, with the branch that holds it, and left out of `conflicts`), `conflicts` (once the task is neither queued nor running: each merge of one of its branches with the
   checked-out branch or another finished task's branch that conflicts, with the paths), and the agent's handoff note.
   When the task's agent left issue drafts (`outbox_drafts` above 0), `allowed_actions` lists `outbox`, the owner's
-  step: show the owner the command, which lets them read the drafts and file the ones they choose.
-- `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, times, branch
-  count, verify result, `superseded` and `conflicts` counts; call it to find your tasks again instead of remembering their names. To
+  step: show the owner the command, which lets them read the drafts and file the ones they choose. Something the
+  handoff note says the agent found and left alone, with no draft for it, is filed nowhere: name it to the owner.
+- `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, `tool`, `model`,
+  times, branch count, verify result, `superseded` and `conflicts` counts. Call it before you start anything: a task for
+  the owner's issue may already exist from an earlier lead, and a second one for it wastes a slot and may conflict. Read
+  that one with `task_status` and `task_result` instead of starting another. Call it to find your tasks again instead of remembering their names. To
   wait on several queued or running tasks at once, pass `names` (separated by commas) and `wait_seconds` (up to 120):
   the call returns as soon as one of them is neither, and `finished` names which. Without `names` it waits on every
   queued or running task.
@@ -106,7 +110,9 @@ to the owner.
    Do not summarise away a flag.
 2. To land a branch, call `task_land_request` (`name`, `branch`). It lands nothing: it records the request and gives
    you the command the owner runs. Tell the owner to run it. The owner confirms the commit and diff in emu's own
-   window; you cannot confirm for them, and nothing you do replaces that step.
+   window; you cannot confirm for them, and nothing you do replaces that step. When several branches are ready and
+   do not conflict, you may join their `--task NAME --branch NAME` pairs into one `emu land` command: a series, one
+   confirmation. `--apply` takes a single branch, so an owner who wants to commit and sign each lands them one by one.
 3. You never push, and nothing you call pushes. After a landing the owner pushes the branch from their own terminal;
    say that. When `task_land_request` also returns `owner_step_push`, the repo lets the owner push the commit to a
    branch emu names instead (`emu land --push`), behind the same kind of confirmation: you may offer that step,

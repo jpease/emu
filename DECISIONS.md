@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
@@ -8632,3 +8632,20 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A read-only `task_tools` tool: the same information through a ninth tool, which changes the surface the tests pin
     and the guide.
   - Reword the guide only: a prompt that asks for the best pick stays unanswerable except by trying picks.
+
+### A task's status, result and list entry name its tool and model; the guides say what to do with findings {#D-526}
+
+- **Decision (owner, from a list of fixes after a six-task batch):** `emu task status --json`, `emu task result --json`
+  and `emu task ls --json` (and so `task_status`, `task_result` and `task_list`) carry `tool` and `model`, read from the
+  task record (`workspace.Task.Tool`, `.Model`). `tool` is `null` before the first session starts, `model` when the
+  tool's default runs. The lead's guide says to call `task_list` before starting anything, to name a finding a handoff
+  note mentions that has no draft, and that ready branches may be offered as one `emu land` series. A session's guide
+  says to write an outbox draft for anything it found and did not do.
+- **Reason:** a lead that picked up a task an earlier lead started reported all six as run on Sonnet; one ran on Opus.
+  The record held both facts and no document carried them. One of the six agents named a separate bug only in its
+  handoff note, which files nothing, and a second lead started a task for an issue an earlier lead's task already held.
+- **Consequence:** two fields on three documents, null-able, no change to the text forms. The text forms keep their
+  lines; a caller that wants the tool reads `--json`.
+- **Rejected:**
+  - An import check or policy key that flags or blocks AI-attribution trailers in task commits, which the batch also
+    showed: the owner's position is that emu does not enforce that rule; it respects the host's own (#214).

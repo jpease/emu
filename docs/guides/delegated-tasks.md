@@ -296,8 +296,8 @@ emu land --task fix-login --branch fix-login ~/src/app   # after your confirmati
 - **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` lists every task of the repo, by name, from the records under
   `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "hidden": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
-  `{"name", "repo", "state", "detail", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "conflicts", "notes"}`.
-  - `state`, `detail`, `cause`, `retry_at` and the three times are the ones `emu task status` reports (see
+  `{"name", "repo", "state", "detail", "tool", "model", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "conflicts", "notes"}`.
+  - `state`, `detail`, `tool`, `model`, `cause`, `retry_at` and the three times are the ones `emu task status` reports (see
     **status**), so a runner that died reads as `ended` here too.
   - `branches` counts the branches imported from the task's workspace that hold its work, `unchanged` those
     still at a commit the task was seeded with (see **Unchanged branches** below) and `superseded` those whose work
@@ -438,10 +438,13 @@ no conflicts
 ## Status, result and the handoff note
 
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
-  `{"name", "repo", "state", "detail", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
+  `{"name", "repo", "state", "detail", "tool", "model", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
     session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
     A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
+  - `tool` is the agent tool the task's sessions run and `model` the model it was started on, as emu recorded them
+    (not session text): `tool` is `null` before the first session starts, `model` when the tool's default runs. `emu task
+    send` resumes the same tool and model.
   - `exit_status` is the tool's exit status once its session ran, `null` while it runs and for a session that
     never started, but docker's own 125 or 127 when docker never started the container.
   - `end_reason` is why emu or the backend ended the session, with the same strings `emu log` shows: `deadline`

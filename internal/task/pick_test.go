@@ -3,12 +3,14 @@ package task
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
@@ -68,6 +70,60 @@ func newListed(t *testing.T) *pickFixture {
 	f := newPickFixture(t)
 	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root)+f.tasks())
 	return f
+}
+
+// A lead agent that reads a task's status, result or list entry sees the tool and model it runs on, as emu recorded
+// them, and null for a model the owner left at the tool's default: it has nothing else to tell a task a previous
+// lead started on another model from its own.
+func TestStatusResultAndListNameTheToolAndModelATaskRunsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		tool      tool.Tool
+		model     string
+		wantTool  string
+		wantModel any
+	}{
+		{"model picked", tool.ToolClaude, "sonnet", "claude", "sonnet"},
+		{"tool default", tool.ToolCodex, "", "codex", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newListed(t)
+			if err := f.start(t, tc.tool, tc.model); err != nil {
+				t.Fatal(err)
+			}
+			name := taskName(t, "fix-login")
+			var status, result bytes.Buffer
+			f.h.Out = &status
+			if err := Status(f.h, ShowOptions{Name: name, RepoArg: f.root, JSON: true}); err != nil {
+				t.Fatal(err)
+			}
+			f.h.Out = &result
+			f.h.Report = func(workspace.Task) (importer.ReviewDoc, error) { return importer.ReviewDoc{}, nil }
+			f.h.Drafts = func(workspace.Task) (int, error) { return 0, nil }
+			f.h.Handoff = func(workspace.Task) ([]byte, error) { return nil, nil }
+			if err := Result(f.h, ShowOptions{Name: name, RepoArg: f.root, JSON: true}); err != nil {
+				t.Fatal(err)
+			}
+			rt, _ := repo.SlugOf(repo.Path{Root: f.root})
+			listed := f.h.Listing(repo.Path{Root: f.root}, rt, []workspace.Task{f.task(t, "fix-login")}, "", time.Now(), false)
+			if len(listed.Tasks) != 1 {
+				t.Fatalf("list %+v; want one entry", listed)
+			}
+			entry, err := json.Marshal(listed.Tasks[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for label, doc := range map[string][]byte{"status": status.Bytes(), "result": result.Bytes(), "list entry": entry} {
+				var got map[string]any
+				if err := json.Unmarshal(doc, &got); err != nil {
+					t.Fatalf("%s %s: %v", label, doc, err)
+				}
+				if got["tool"] != tc.wantTool || got["model"] != tc.wantModel {
+					t.Errorf("%s has tool %v, model %v; want %s, %v", label, got["tool"], got["model"], tc.wantTool, tc.wantModel)
+				}
+			}
+		})
+	}
 }
 
 // A start with a listed tool and model runs that tool on that model, through the tool's own flag, and the start's

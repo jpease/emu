@@ -35,6 +35,11 @@ type StatusDoc struct {
 	State string `json:"state"` // queued, running, waiting, ended, imported or refused
 	// Detail says why the task is in State, as the runner recorded it; "" when there is nothing to add.
 	Detail string `json:"detail"`
+	// Tool is the agent tool the task's sessions run, and Model the model it was started on (workspace.Task's fields):
+	// emu's own record, not session text. Tool is null before the first session starts; Model is null when the tool's
+	// default model runs. emu task send resumes the same tool and model.
+	Tool  *string `json:"tool"`
+	Model *string `json:"model"`
 	// ExitStatus is the tool's exit status once its session ran; null while it runs, and for a session that never
 	// started.
 	ExitStatus *int `json:"exit_status"`
@@ -82,6 +87,8 @@ type ResultDoc struct {
 	Repo       string               `json:"repo"`
 	State      string               `json:"state"`
 	Detail     string               `json:"detail"`
+	Tool       *string              `json:"tool"`  // as StatusDoc's
+	Model      *string              `json:"model"` // as StatusDoc's
 	ExitStatus *int                 `json:"exit_status"`
 	EndReason  *string              `json:"end_reason"` // as StatusDoc's
 	Cause      *string              `json:"cause"`      // as StatusDoc's
@@ -190,7 +197,8 @@ func Status(h Host, o ShowOptions) error {
 	}
 	now := time.Now()
 	s := view(t, now)
-	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: s.State, Detail: sys.SanitizeLine(s.Detail), ExitStatus: s.Exit,
+	d := StatusDoc{Name: t.Name.String(), Repo: root.String(), State: s.State, Detail: sys.SanitizeLine(s.Detail),
+		Tool: orNil(t.Tool), Model: orNil(t.Model), ExitStatus: s.Exit,
 		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt),
 		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, Unchanged: []UnchangedBranch{},
 		AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
@@ -241,7 +249,8 @@ func Result(h Host, o ShowOptions) error {
 	now := time.Now()
 	s := view(t, now)
 	state := s.State
-	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(s.Detail), ExitStatus: s.Exit,
+	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(s.Detail),
+		Tool: orNil(t.Tool), Model: orNil(t.Model), ExitStatus: s.Exit,
 		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), GuestOOM: orNil(s.GuestOOM),
 		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {

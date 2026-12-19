@@ -84,8 +84,8 @@ func tools() []tool {
 		startTool(),
 		{
 			name: "task_status",
-			desc: "Where a task of the bound repo stands: its state (queued, running, waiting, ended, imported or refused), its " +
-				"session's exit status and, when emu stopped it, why (end_reason: deadline, idle-timeout, disk-floor, oom, signal, egress-lost or vm-exited), when it started, was last updated and will hit its deadline, where each branch imported from " +
+			desc: "Where a task of the bound repo stands: its state (queued, running, waiting, ended, imported or refused), the " +
+				"tool and model it runs on (model is null for the tool's default), its session's exit status and, when emu stopped it, why (end_reason: deadline, idle-timeout, disk-floor, oom, signal, egress-lost or vm-exited), when it started, was last updated and will hit its deadline, where each branch imported from " +
 				"it stands, and the next steps emu offers. With wait_seconds it blocks, up to 120 s, until the task is no " +
 				"longer queued or running: use it instead of calling again and again.",
 			args: []argSpec{nameArg, waitArg},
@@ -163,7 +163,7 @@ func listTool() tool {
 	return tool{
 		name: "task_list",
 		desc: "Every task of the bound repo, by name: its state (queued, running, waiting, ended, imported or refused), " +
-			"detail, when it started, was last updated and will hit its deadline, how many branches were imported from " +
+			"detail, the tool and model it runs on, when it started, was last updated and will hit its deadline, how many branches were imported from " +
 			"it, their verify result taken together and, once it is neither queued nor running, how many conflicts its " +
 			"branches have with the checked-out branch or another finished task's branch (task_result lists them) and how many " +
 			"of its branches another task's branch supersedes. With wait_seconds it blocks, up to 120 s, until one of the " +
