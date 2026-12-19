@@ -74,8 +74,8 @@ func Send(h Host, o SendOptions) error {
 }
 
 // checkSend resolves the task and refuses what send must not begin: a send run in a quarantined linked worktree
-// (refuseQuarantinedHere), a task that cannot be resumed and text that cannot be sent. It returns the repo's root, the
-// task and the policy.
+// (refuseQuarantinedHere), a task that cannot be resumed, a host missing an image its session needs (SessionImages)
+// and text that cannot be sent. It returns the repo's root, the task and the policy.
 func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Policy, error) {
 	r, t, err := h.findTaskIn(o.RepoArg, o.Name)
 	if err != nil {
@@ -98,6 +98,9 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 		if err := h.CheckIssues(p, root.String(), t.Issues); err != nil {
 			return root, t, nil, err
 		}
+	}
+	if err := h.SessionImages(); err != nil {
+		return root, t, nil, err
 	}
 	return root, t, p, h.scanText("text", "sent", o.Text)
 }

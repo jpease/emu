@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -103,10 +104,7 @@ func wantProxyImages(ctx context.Context, c *config.Config, st registry.Store) (
 	}
 	out := proxyImages{pulledProxyImage(roleSquid, sq)}
 	reg := os.Getenv(dockerdriver.RegistryEnv)
-	for _, h := range []struct {
-		role string
-		img  *dockerdriver.HelperImage
-	}{{roleGoProxy, dockerdriver.GoProxyImage}, {roleKeyProxy, dockerdriver.KeyForwarderImage}, {roleMCPGW, dockerdriver.GatewayImage}} {
+	for _, h := range proxyHelpers {
 		p, pinned, err := h.img.Pinned(reg)
 		if err != nil {
 			return nil, err
@@ -125,8 +123,7 @@ func wantProxyImages(ctx context.Context, c *config.Config, st registry.Store) (
 		}
 		im, err := st.Local(ref)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, sys.Refuse(fmt.Sprintf("image.pin pins no %s image for this emu's sources, and emu build has made none from them (%s)", h.role, ref),
-				"emu build base")
+			return nil, sys.Refuse(helperMissing(h.role, ref), "emu build base")
 		}
 		if err != nil {
 			return nil, err
@@ -134,6 +131,73 @@ func wantProxyImages(ctx context.Context, c *config.Config, st registry.Store) (
 		out = append(out, proxyImage{Role: h.role, Ref: ref, Host: im.ID(), Layers: layersOf(im.DiffIDs)})
 	}
 	return out, nil
+}
+
+// proxyHelpers are the proxy VM's helper images by role, in load order after Squid.
+var proxyHelpers = []struct {
+	role string
+	img  *dockerdriver.HelperImage
+}{{roleGoProxy, dockerdriver.GoProxyImage}, {roleKeyProxy, dockerdriver.KeyForwarderImage}, {roleMCPGW, dockerdriver.GatewayImage}}
+
+// helperMissing says why the proxy VM cannot load the helper image of role: image.pin pins none for this emu's sources
+// and the host's image cache holds no ref, its local build.
+func helperMissing(role, ref string) string {
+	return fmt.Sprintf("image.pin pins no %s image for this emu's sources, and emu build has made none from them (%s)", role, ref)
+}
+
+// missingProxyHelpers makes wantProxyImages' choice for each helper without pulling or loading anything: a helper is
+// missing when pinned reports image.pin pins it for no published image of this binary's sources and local finds no
+// image tagged with its local build's ref (fs.ErrNotExist). A pinned helper is no problem: the boot pulls it. Each
+// missing helper is one helperMissing line.
+func missingProxyHelpers(pinned func(*dockerdriver.HelperImage) (bool, error), local func(ref string) error) ([]string, error) {
+	var missing []string
+	for _, h := range proxyHelpers {
+		ok, err := pinned(h.img)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			continue
+		}
+		ref, err := h.img.Ref(shipped.Assets)
+		if err != nil {
+			return nil, err
+		}
+		if err := local(ref); errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, helperMissing(h.role, ref))
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+// ProxyHelperProblems is emu doctor's part for the proxy VM's helper images (missingProxyHelpers on this host's
+// image.pin and image cache): each that stops the proxy VM's boot, and with it every session of a macOS host (D-511,
+// D-512).
+func ProxyHelperProblems(c *config.Config) []string {
+	reg, st := os.Getenv(dockerdriver.RegistryEnv), imageStore(c)
+	missing, err := missingProxyHelpers(
+		func(h *dockerdriver.HelperImage) (bool, error) { _, ok, err := h.Pinned(reg); return ok, err },
+		func(ref string) error { _, err := st.Local(ref); return err })
+	if err != nil {
+		return []string{err.Error()}
+	}
+	return missing
+}
+
+// CheckProxyHelpers refuses, before anything starts, a session the proxy VM could not boot for: a helper image that
+// is neither pinned nor built (ProxyHelperProblems), with emu build base as the fix. nil on a host other than macOS,
+// whose sessions run in containers with no proxy VM (D-512). emu task start, emu task send and emu lead call it, so a
+// lead's task_start is refused at once rather than its task ending when its session cannot start (#212).
+func CheckProxyHelpers(c *config.Config) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	if p := ProxyHelperProblems(c); len(p) > 0 {
+		return sys.Refuse("the proxy VM cannot start: "+strings.Join(p, "; "), "emu build base")
+	}
+	return nil
 }
 
 // pulledProxyImage is the record of im, pulled for role.

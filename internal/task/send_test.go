@@ -741,3 +741,29 @@ func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testin
 		})
 	}
 }
+
+// A host that lacks an image its sessions need (on macOS, a proxy VM helper neither pinned nor built) refuses a start
+// before any task or runner exists, and a send before anything is spawned, with the refusal's fix: a lead's task_start
+// and task_send see it at once instead of a task that ends when its session cannot start (#212).
+func TestStartAndSendRefuseAHostMissingASessionImage(t *testing.T) {
+	missing := sys.Refuse("the proxy VM cannot start: image.pin pins no mcpgw image for this emu's sources, and emu build has made none from them (emu-mcpgw:1a103a92c3db9b35)", "emu build base")
+
+	fx := newFixture(t, 4)
+	var spawned []sys.Detached
+	h := testHost(fx.c)
+	h.Spawn = func(d sys.Detached) (int, error) { spawned = append(spawned, d); return os.Getpid(), nil }
+	h.SessionImages = func() error { return missing }
+	err := Start(h, StartOptions{Name: taskName(t, "fix-login"), RepoArg: fx.root, Prompt: "fix the login"})
+	var r sys.Refusal
+	if !errors.As(err, &r) || r.Try != "emu build base" || fx.hasTask(t, "fix-login") || len(spawned) != 0 {
+		t.Fatalf("start: %v (task %v, %d runners); want the refusal before any task or runner", err, fx.hasTask(t, "fix-login"), len(spawned))
+	}
+
+	f := newFlow(t, tool.ToolClaude)
+	f.note = "## Questions\n- Which key?\n"
+	f.start(t)
+	f.h.SessionImages = func() error { return missing }
+	if err := f.send(t, "go on"); !errors.As(err, &r) || r.Try != "emu build base" || len(f.spawned) != 0 {
+		t.Fatalf("send: %v (%d runners); want the refusal, nothing spawned", err, len(f.spawned))
+	}
+}

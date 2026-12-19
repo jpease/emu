@@ -112,6 +112,9 @@ type doctorEnv struct {
 	// LinuxGolden is what stops the Linux golden, which the Linux route's sessions, the proxy VM and the build VM clone
 	// (vm.LinuxGoldenProblems).
 	LinuxGolden func() []string
+	// ProxyHelpers is what stops the proxy VM loading its helper images: each neither pinned for this binary's sources
+	// nor built in the host's image cache (vm.ProxyHelperProblems).
+	ProxyHelpers func() []string
 	// LeftoverVolumes is this instance's emu volumes in the host's Docker, the workspaces of the container route a
 	// macOS host no longer has (D-512).
 	LeftoverVolumes func(ctx context.Context) ([]string, error)
@@ -286,8 +289,8 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 }
 
 // linuxVMChecks are what every session of a macOS host needs (required): emu-vm and vm-pf, which run the VMs of both
-// routes, the Linux golden, and the proxy VM every session leaves through (a stopped one is no problem: the next
-// session boots it).
+// routes, the Linux golden, the helper images the proxy VM loads, and the proxy VM every session leaves through (a
+// stopped one is no problem: the next session boots it).
 func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	var out []doctorCheck
 	check := func(name string, p []string, fix string) {
@@ -307,6 +310,7 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		out[len(out)-1].Detail = state
 	}
 	check("Linux golden", env.LinuxGolden(), "emu vm golden linux")
+	check("proxy VM helper images", env.ProxyHelpers(), "emu build base, then emu vm golden linux")
 	detail, problem := env.ProxyVM()
 	c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
 	if problem != "" {
@@ -601,7 +605,8 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 		Look:        exec.LookPath,
 		PFHelper:    func(context.Context) ([]string, string, error) { return vmdriver.PFHelperProblems(c) },
 		EmuVM:       func(ctx context.Context) []string { return vmdriver.EmuVMProblems(ctx, c) },
-		LinuxGolden: func() []string { return vmdriver.LinuxGoldenProblems(c) },
+		LinuxGolden:  func() []string { return vmdriver.LinuxGoldenProblems(c) },
+		ProxyHelpers: func() []string { return vmdriver.ProxyHelperProblems(c) },
 		LeftoverVolumes: func(ctx context.Context) ([]string, error) {
 			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()

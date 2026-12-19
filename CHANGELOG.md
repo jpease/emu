@@ -54,6 +54,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- On macOS, a missing proxy VM helper image is now caught before any session. This is an image that `image.pin` does
+  not pin for this build and that `emu build` has not made. `emu doctor` reports it as required, with the fix
+  `emu build base`, then `emu vm golden linux`. `emu task start`, `emu task send` and `emu lead` refuse with
+  `emu build base` before starting anything, where a lead's tasks used to end with "the proxy VM did not start". The
+  README quickstart and `emu install`'s closing hint now say that `emu build refresh` supplies these images on macOS
+  too.
 - A release's tarball pulls its own images. Its images are now published and pinned before the release is tagged, and
   the release workflow refuses a tag whose `image.pin` or `linux-image.pin` does not match its sources. The v0.5.0
   tarball pinned none of its five images. `emu build refresh` built the session and helper images in a build VM, and

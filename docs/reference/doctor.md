@@ -8,8 +8,12 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `docker build` needs), `docker compose` (which starts the proxy), and the image built from this binary's assets
   (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin`
   packages.
-- **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, and the Linux golden
-  (`emu vm golden linux`), all required; the proxy VM's state, reported only. When a Docker engine answers and holds
+- **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, the Linux golden
+  (`emu vm golden linux`), and the proxy VM's helper images (`emu-goproxy`, `emu-keyproxy`, `emu-mcpgw`), all
+  required. A helper image is missing when `image.pin` pins none for this binary's sources and `emu build` has not
+  built one into the image cache; the fix is `emu build base`, then `emu vm golden linux`. The proxy VM's state is
+  reported only. `emu task start`, `emu task send` and `emu lead` refuse on the same missing helper, naming
+  `emu build base`, before any task or session starts. When a Docker engine answers and holds
   this instance's emu volumes (label `emu=1`) the container route of an earlier emu used, one `Docker volumes` line
   (skipped, never missing, so it does not change the exit status) names `emu doctor --legacy` and the
   `docker volume rm` command for them.

@@ -71,6 +71,9 @@ type Host struct {
 	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
 	// public tracker the task's network profile and policy do not allow.
 	CheckIssues func(p *policy.Policy, root string, issues []int) error
+	// SessionImages refuses, before a runner exists, a host whose sessions cannot start for want of an image: on
+	// macOS a proxy VM helper image neither pinned nor built (vm.CheckProxyHelpers, #212).
+	SessionImages func() error
 }
 
 // StdHost is this process's host.
@@ -104,6 +107,7 @@ func StdHost(c *config.Config) (Host, error) {
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},
+		SessionImages: func() error { return vm.CheckProxyHelpers(c) },
 	}, nil
 }
 
@@ -292,7 +296,8 @@ func (h Host) refuseQuarantinedHere(r located) error {
 }
 
 // checkStart refuses what start must not begin: options the policy for the work tree the start ran in cannot give
-// (the same table as the task's repo, Policy.TaskRepo) and a prompt the scan flags. It returns the task's run options.
+// (the same table as the task's repo, Policy.TaskRepo), a host missing an image its session needs (SessionImages) and
+// a prompt the scan flags. It returns the task's run options.
 func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) {
 	if err := ghctx.CheckTaskIssues(o.Issues); err != nil {
 		return nil, err
@@ -305,6 +310,9 @@ func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) 
 		if err := h.CheckIssues(r.policy, r.here.String(), o.Issues); err != nil {
 			return nil, err
 		}
+	}
+	if err := h.SessionImages(); err != nil {
+		return nil, err
 	}
 	return opts, h.scanPrompt(o.Prompt)
 }

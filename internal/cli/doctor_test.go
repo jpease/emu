@@ -43,6 +43,7 @@ func healthy(goos string) doctorEnv {
 		OwnVersion:        func() (string, error) { return "emu v1 abc assets d1", nil },
 		ProxyVM:           func() (string, string) { return "ready at 192.168.64.9", "" },
 		LinuxGolden:       func() []string { return nil },
+		ProxyHelpers:      func() []string { return nil },
 		LeftoverVolumes:   func(context.Context) ([]string, error) { return nil, nil },
 	}
 }
@@ -91,6 +92,11 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		{"Linux golden", "darwin", func(e *doctorEnv) {
 			e.LinuxGolden = func() []string { return []string{"vm_dir holds no Linux golden (run: emu vm golden linux)"} }
 		}, "Linux golden", "emu vm golden linux", nil, true},
+		{"proxy VM helper image", "darwin", func(e *doctorEnv) {
+			e.ProxyHelpers = func() []string {
+				return []string{"image.pin pins no mcpgw image for this emu's sources, and emu build has made none from them (emu-mcpgw:1a103a92c3db9b35)"}
+			}
+		}, "proxy VM helper images", "emu build base, then emu vm golden linux", nil, true},
 		{"proxy VM failed", "darwin", func(e *doctorEnv) {
 			e.ProxyVM = func() (string, string) { return "not running", "it failed: no Linux golden" }
 		}, "proxy VM", "emu vm proxy status", nil, false},

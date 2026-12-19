@@ -162,6 +162,7 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
 		},
+		SessionImages: func() error { return nil },
 		Sleep:    time.Sleep,
 		Branches: f.branches,
 		Report:   f.report,

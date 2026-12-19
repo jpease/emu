@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/hostprofile"
 	"github.com/jpease/emu/internal/repo"
@@ -603,6 +604,9 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if err := leadPreflight(os.Stderr, taskChecks(td)); err != nil {
+		return err
+	}
+	if err := vmdriver.CheckProxyHelpers(c); err != nil {
 		return err
 	}
 	p, err := hostprofile.Generate(o.Tool, e, opts)

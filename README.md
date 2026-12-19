@@ -96,13 +96,15 @@ just install                              # from source; from a tarball, ./emu i
 emu doctor                                # what each route needs on this machine, and the fix for each gap
 sudo emu vm install                       # once (macOS): the VMs' network filter
 emu vm golden linux                       # macOS: the Linux VM image that sessions clone, with the session image in it
-emu build refresh                         # Linux host: get the container image and the helper images
+emu build refresh                         # both: the session image and the helper images (on macOS the proxy VM's too)
 ```
 
 `just install` builds the binaries, then runs `emu install`, which copies them into `~/.local/bin` and loads the
-reaper. On a new machine run `emu doctor` first. For each route it lists what is missing (on macOS emu-vm,
-vm-pf and the Linux VM image; on Linux Docker with buildx and compose and the image; Xcode, srt) and the command that
-fixes it. Where the images come from, and when to refresh them, is in [docs/install.md](docs/install.md#images).
+reaper. On a new machine run `emu doctor` first. For each route it lists what is missing and the command that fixes
+it: on macOS emu-vm, vm-pf, the Linux VM image and the helper images the proxy VM needs; on Linux Docker with buildx
+and compose and the image; Xcode, srt. On macOS, skipping `emu build refresh` leaves the proxy VM unable to boot
+whenever `image.pin` doesn't pin a helper image for this build. Where the images come from, and when to refresh
+them, is in [docs/install.md](docs/install.md#images).
 
 Your first session needs a model key or login; [Credentials](docs/guides/credentials.md) sets one up.
 

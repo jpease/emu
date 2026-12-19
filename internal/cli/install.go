@@ -128,7 +128,7 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 	if !onPath(dstDir, path) {
 		_, _ = fmt.Fprintf(w, "Add %s to PATH first: export PATH=\"%s:$PATH\"  (put that in ~/.zshrc)\n", dstDir, dstDir)
 	}
-	_, _ = fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the container image).")
+	_, _ = fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the session image and the helper images the proxy VM needs before any session starts).")
 	return nil
 }
 
