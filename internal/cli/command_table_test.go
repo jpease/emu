@@ -221,13 +221,14 @@ func TestHiddenWatchCommand(t *testing.T) {
 		t.Errorf("ParseCommand(%q) = %#v, %v; want a watch command", args, cmd, err)
 	}
 	for _, tc := range []struct {
-		args []string
-		help bool
-	}{{[]string{"watch", "-h"}, true}, {[]string{"watch"}, false}} {
+		args  []string
+		help  bool
+		usage string
+	}{{[]string{"watch", "-h"}, true, watchUsage}, {[]string{"watch"}, false, briefUsage([]string{"watch"}, watchUsage)}} {
 		_, err := ParseCommand(tc.args)
 		ue, ok := err.(sys.UsageError)
-		if !ok || ue.Help != tc.help || ue.Usage != watchUsage {
-			t.Errorf("%q: %#v; want a usage error with the watch usage, help %v", tc.args, err, tc.help)
+		if !ok || ue.Help != tc.help || ue.Usage != tc.usage {
+			t.Errorf("%q: %#v; want a usage error with %q, help %v", tc.args, err, tc.usage, tc.help)
 		}
 	}
 	for name, text := range map[string]string{

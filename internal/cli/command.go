@@ -139,27 +139,37 @@ func sessionFailure(err error) error {
 	return err
 }
 
-// parseUsing parses args for the command words names (e.g. run, or vm doctor). A typo'd option gets one line pointing
-// at the command's help rather than the whole usage; any other usage error carries the usage.
+// parseUsing parses args for the command words names (e.g. run, or vm doctor). --help carries the whole usage. A
+// typo'd option gets one line pointing at the command's help; any other usage error carries the brief usage.
 func parseUsing(words []string, usage string, args []string, parse func([]string) (Command, error)) (Command, error) {
 	cmd, err := parse(args)
-	if err != nil {
-		if ue, ok := err.(sys.UsageError); ok && strings.HasPrefix(ue.Msg, "unknown option: ") {
-			ue.Msg += "\nsee emu " + strings.Join(words, " ") + " --help"
-			return nil, ue
-		}
-		return nil, withUsage(err, usage)
+	if err == nil {
+		return cmd, nil
 	}
-	return cmd, nil
+	ue, ok := err.(sys.UsageError)
+	switch {
+	case !ok:
+		return nil, err
+	case ue.Help:
+		ue.Usage = usage
+	case strings.HasPrefix(ue.Msg, "unknown option: "):
+		ue.Msg += "\n" + helpPointer(words)
+	default:
+		ue.Usage = briefUsage(words, usage)
+	}
+	return nil, ue
 }
 
-// withUsage attaches usage to a UsageError; any other error is returned unchanged.
-func withUsage(err error, usage string) error {
-	if ue, ok := err.(sys.UsageError); ok {
-		ue.Usage = usage
-		return ue
-	}
-	return err
+// briefUsage is what a usage error prints for the command words names: the synopsis of its usage (the lines before
+// the first blank one) and a pointer to the whole text, which --help prints.
+func briefUsage(words []string, usage string) string {
+	synopsis, _, _ := strings.Cut(usage, "\n\n")
+	return strings.TrimSuffix(synopsis, "\n") + "\n" + helpPointer(words) + "\n"
+}
+
+// helpPointer is the line that names the command's --help.
+func helpPointer(words []string) string {
+	return "see emu " + strings.Join(words, " ") + " --help"
 }
 
 // operands returns args when they are at most limit operands. Help and options (none of these commands has any)

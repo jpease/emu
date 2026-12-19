@@ -29,7 +29,7 @@ At the three security gates, the `try:` command shows what is refused and is nev
 - for a blocked import, the `git -C REPO log -p --no-ext-diff --no-textconv HEAD..SHA` line the report prints. The
   blocked branch is not written, so `emu review` cannot show it.
 
-A usage error prints the command's usage instead and exits 2.
+A usage error prints the error, the command's synopsis and `see emu <command> --help` instead, and exits 2.
 
 ```
 $ emu rm /r < /dev/null

@@ -173,7 +173,7 @@ Every emu command exits with one of these (`emu run` and `emu task` also pass on
 |---|---|
 | 0 | It did what was asked, including a result that is only information. |
 | 1 | A refusal, a failure, a blocked import, a declined confirmation, or a `verify` result that flags the commit. |
-| 2 | A usage error. The usage goes to stderr and nothing runs. |
+| 2 | A usage error. The error, the command's synopsis and `see emu <command> --help` go to stderr, and nothing runs. |
 | 3 | `emu task ls --wait` only: the wait ran out with every watched task still queued or running. |
 | 4 | `emu task ls --wait` only: none of the selected tasks was queued or running, so there was nothing to wait for. |
 | 5 | `emu rm --archive` only: every workspace was archived and removed, but a bundle needs commits it does not hold. |

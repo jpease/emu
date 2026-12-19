@@ -119,7 +119,7 @@ func noTarget(c *config.Config) error {
 	if names, err := imageext.Defined(c.ConfigDir); err == nil && len(names) > 0 {
 		msg += " (defined: " + strings.Join(names, ", ") + ")"
 	}
-	return sys.UsageError{Msg: msg, Usage: buildUsage}
+	return sys.UsageError{Msg: msg, Usage: briefUsage([]string{"build"}, buildUsage)}
 }
 
 // buildExtension builds the image extension n on the local base image to a staging tag and tags it :latest once the

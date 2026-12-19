@@ -44,13 +44,13 @@ func TestParseBuildCommand(t *testing.T) {
 	} {
 		_, err := ParseCommand(args)
 		var ue sys.UsageError
-		if !errors.As(err, &ue) || ue.Help || ue.Usage != buildUsage {
-			t.Errorf("%q: %v; want a usage error with build's usage", args, err)
+		if !errors.As(err, &ue) || ue.Help || ue.Usage != briefUsage([]string{"build"}, buildUsage) {
+			t.Errorf("%q: %v; want a usage error with build's brief usage", args, err)
 		}
 	}
 }
 
-// Bare emu build builds nothing: it fails before Docker with build's usage and names the extensions defined here.
+// Bare emu build builds nothing: it fails before Docker with build's brief usage and names the extensions defined here.
 func TestBuildWithoutTargetNamesTheTargets(t *testing.T) {
 	cfg := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(cfg, imageext.DirName, "web-test"), 0o700); err != nil {
@@ -58,7 +58,7 @@ func TestBuildWithoutTargetNamesTheTargets(t *testing.T) {
 	}
 	err := buildCommand{}.Exec(&config.Config{ConfigDir: cfg})
 	var ue sys.UsageError
-	if !errors.As(err, &ue) || ue.Usage != buildUsage || !strings.Contains(ue.Msg, "refresh, all, base") || !strings.Contains(ue.Msg, "web-test") {
+	if !errors.As(err, &ue) || ue.Usage != briefUsage([]string{"build"}, buildUsage) || !strings.Contains(ue.Msg, "refresh, all, base") || !strings.Contains(ue.Msg, "web-test") {
 		t.Errorf("bare build: %#v; want a usage error naming the targets and web-test", err)
 	}
 }

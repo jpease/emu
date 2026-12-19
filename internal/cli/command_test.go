@@ -160,9 +160,26 @@ func TestParseCommandRejectsExtraOperand(t *testing.T) {
 			if ue.Usage != "" {
 				t.Errorf("%q: unknown option printed usage %q; want only the pointer", args, ue.Usage)
 			}
-		} else if ue.Usage == "" || ue.Usage == adminUsage {
-			t.Errorf("%q: = %v, %v; want a usage error with the command's usage", args, cmd, err)
+		} else if ue.Usage == "" || ue.Usage == adminUsage || strings.Contains(ue.Usage, "\n\n") || !strings.HasSuffix(ue.Usage, " --help\n") {
+			t.Errorf("%q: = %v, %v; want a usage error with the command's synopsis and a pointer to its help", args, cmd, err)
 		}
+	}
+}
+
+// A usage error is the error, the command's synopsis and a pointer to --help, not the whole usage text.
+func TestUsageErrorIsBrief(t *testing.T) {
+	_, err := ParseCommand([]string{"land"})
+	ue, ok := err.(sys.UsageError)
+	want := "usage: emu land [--json] [--task NAME] --branch NAME [[--task NAME] --branch NAME ...] [--apply] [repo]\n" +
+		"       emu land [--json] --push [--task NAME] --branch NAME [repo]\n" +
+		"       emu land --abort [repo]\n" +
+		"see emu land --help\n"
+	if !ok || ue.Help || ue.Msg != "--branch NAME is required" || ue.Usage != want {
+		t.Errorf("emu land: %#v; want the missing --branch, the synopsis and the pointer", err)
+	}
+	_, err = ParseCommand([]string{"land", "--help"})
+	if ue, ok := err.(sys.UsageError); !ok || !ue.Help || !strings.HasPrefix(ue.Usage, strings.TrimSuffix(want, "see emu land --help\n")+"\n") {
+		t.Errorf("emu land --help: %#v; want the whole usage", err)
 	}
 }
 
