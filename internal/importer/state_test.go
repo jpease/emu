@@ -448,3 +448,16 @@ func TestLandedCacheDiscardsOtherVersion(t *testing.T) {
 		t.Error("the old answer came back")
 	}
 }
+
+// A flagged branch's state line words the base's result as every other view does.
+func TestStateLineShowsFlagBase(t *testing.T) {
+	for _, tc := range []struct{ verify, base, want string }{
+		{VerifyFlagged, "failed", "   state: imported; verify flagged (base fails too)\n"},
+		{VerifyFlagged, "passed", "   state: imported; verify flagged (base passed)\n"},
+		{VerifyNotRun, "", "   state: imported; verify not run\n"},
+	} {
+		if got := (BranchStatus{State: StateImported, Verify: tc.verify, VerifyBase: tc.base}).stateLine(); got != tc.want {
+			t.Errorf("%s/%s: %q, want %q", tc.verify, tc.base, got, tc.want)
+		}
+	}
+}

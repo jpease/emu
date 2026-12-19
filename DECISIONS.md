@@ -8943,8 +8943,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   git would push the new branch to `remote.pushDefault` or `origin` whatever its source branch pushes to, so a repo
   whose remote is not called `origin`, or whose branches push to a fork, would get a command that fails or goes
   elsewhere.
-- **Consequence:** `--head` is the bare branch, as the owner asked. When the push remote is a fork of the base
-  repository, gh needs `--head OWNER:BRANCH`, which the owner edits in.
+- **Consequence:** `--head` is the bare branch, as the owner asked, when the push remote is the base's repository. When
+  it is a fork of the base repository, gh needs `--head OWNER:BRANCH` and `--repo`, and `importer.prTarget.withFork`
+  (#223) prints both. It compares the push remote's push URL with the base remote's fetch URL (`git remote get-url`)
+  through `ghctx.ParseRepoURL`, the parser `emu land --push` uses. Identical URLs are the same repository without
+  parsing. A URL that does not parse, or two hosts, keeps the bare line and `pr_draft.note` and a printed `Note:` say
+  emu could not tell.
 
 ### Session text in the draft is a code span, and `pr_draft` is marked untrusted (#219) {#D-542}
 

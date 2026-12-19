@@ -34,6 +34,7 @@ Paths shortened: `/path/to/repo` stands for the repo's real path. The command ex
 
 - After the commit list, `--branch` names every path some commit changed that the final diff does not show (added and removed, or changed and reverted). For each path it gives the commits and the `git -C <repo> log -p --no-ext-diff --no-textconv <revs> -- <path>` that shows it.
 - The diff header names the full tip commit.
+- Under each branch's heading, the `state:` line gives its state and verify class. A flagged branch has its base's result beside the flag, as `emu task ls` words it: `state: imported; verify flagged (base fails too)`, or `flagged (base passed)`, `flagged (base timed out)`, `flagged (base could not start)`, `flagged (base not run)`. The base's own result is on a separate line further down, and never unflags the branch.
 - The last lines are two commands:
   - the runnable `emu land --branch NAME <repo>` (with `--task NAME` for a task). It appears on macOS only, where emu-confirm exists. It is left out for a branch already landed or pushed, one whose verify result flags it, and one whose name sanitizing would change;
   - a merge command pinned to the commit: `git -C <repo> -c core.hooksPath=/dev/null merge <full-sha>`, with the filter and merge-driver settings of the repo turned off.

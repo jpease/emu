@@ -237,15 +237,15 @@ func TestPRTargetOf(t *testing.T) {
 		want             prTarget
 	}{
 		{"own branch with its upstream", "main", "main", map[string]string{"branch.main.remote": "origin", "branch.main.merge": "refs/heads/main"},
-			prTarget{remote: "origin", base: "main", own: true}},
+			prTarget{remote: "origin", base: "main", baseRemote: "origin", own: true}},
 		{"new branch, fork pushDefault", "land/1", "main", map[string]string{"branch.main.remote": "upstream", "branch.main.merge": "refs/heads/main",
-			"remote.pushDefault": "fork"}, prTarget{remote: "fork", base: "main"}},
+			"remote.pushDefault": "fork"}, prTarget{remote: "fork", base: "main", baseRemote: "upstream"}},
 		{"new branch, the branch's pushRemote first", "land/1", "main", map[string]string{"branch.main.remote": "upstream",
-			"branch.main.merge": "refs/heads/trunk", "remote.pushDefault": "fork", "branch.main.pushRemote": "mine"}, prTarget{remote: "mine", base: "trunk"}},
+			"branch.main.merge": "refs/heads/trunk", "remote.pushDefault": "fork", "branch.main.pushRemote": "mine"}, prTarget{remote: "mine", base: "trunk", baseRemote: "upstream"}},
 		{"new branch, the upstream's remote", "land/1", "main", map[string]string{"branch.main.remote": "github", "branch.main.merge": "refs/heads/main"},
-			prTarget{remote: "github", base: "main"}},
+			prTarget{remote: "github", base: "main", baseRemote: "github"}},
 		{"another branch tracking main", "integrate", "integrate", map[string]string{"branch.integrate.remote": "origin",
-			"branch.integrate.merge": "refs/heads/main"}, prTarget{remote: "origin", base: "main"}},
+			"branch.integrate.merge": "refs/heads/main"}, prTarget{remote: "origin", base: "main", baseRemote: "origin"}},
 		{"no upstream", "land/1", "main", map[string]string{}, prTarget{remote: "origin"}},
 		{"an upstream on the repo itself", "land/1", "main", map[string]string{"branch.main.remote": ".", "branch.main.merge": "refs/heads/dev"},
 			prTarget{remote: "origin"}},
@@ -361,5 +361,44 @@ func write(t *testing.T, dir, name, content string) {
 	}
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A fork as the push remote gets --repo and --head OWNER:BRANCH; the same repository on both keeps the plain line; a URL
+// emu cannot read keeps it too, with a note.
+func TestPRCreateNamesAFork(t *testing.T) {
+	p, sets := prPlan("land/1", []prStep{{task: "a"}, {task: "b"}})
+	for _, tc := range []struct {
+		name         string
+		push, base   string
+		wantCommand  string
+		wantNote     bool
+		pushRemote   string
+		baseRemoteIs string
+	}{
+		{"a fork", "git@github.com:me/app.git", "git@github.com:org/app.git", "gh pr create --repo org/app --base main --head me:land/1 --title", false, "fork", "upstream"},
+		{"a fork over https, owner in another case", "https://github.com/Me/app", "ssh://git@github.com/org/app.git", "--repo org/app --base main --head Me:land/1 ", false, "fork", "upstream"},
+		{"a fork on an enterprise host", "git@ghe.example.com:me/app.git", "https://ghe.example.com/org/app", "--repo ghe.example.com/org/app --base main --head me:land/1 ", false, "fork", "upstream"},
+		{"one repository, two URL forms", "git@github.com:org/app.git", "https://github.com/ORG/app", "gh pr create --base main --head land/1 --title", false, "fork", "upstream"},
+		{"one remote", "git@github.com:org/app.git", "git@github.com:org/app.git", "gh pr create --base main --head land/1 --title", false, "origin", "origin"},
+		{"one remote, a path", "/srv/app.git", "/srv/app.git", "gh pr create --base main --head land/1 --title", false, "origin", "origin"},
+		{"a URL emu cannot read", "git@gitlab.example.com:me/app.git/x", "git@github.com:org/app.git", "gh pr create --base main --head land/1 --title", true, "fork", "upstream"},
+		{"two hosts", "git@github.com:me/app.git", "git@ghe.example.com:org/app.git", "gh pr create --base main --head land/1 --title", true, "fork", "upstream"},
+		{"no URL", "", "", "gh pr create --base main --head land/1 --title", true, "fork", "upstream"},
+	} {
+		urls := map[string]string{tc.pushRemote: tc.push, tc.baseRemoteIs: tc.base}
+		tg := prTarget{remote: tc.pushRemote, base: "main", baseRemote: tc.baseRemoteIs}.withFork(func(remote string, push bool) string {
+			if remote == tc.baseRemoteIs && tc.pushRemote == tc.baseRemoteIs && push {
+				return tc.push
+			}
+			return urls[remote]
+		})
+		d := buildPRDraft(p, sets, prTree{}, tg, "/d.md")
+		if d.PRCreate == nil || !strings.Contains(d.PRCreate.Command, tc.wantCommand) || (d.Note != "") != tc.wantNote {
+			t.Errorf("%s: %+v, note %q; want %q (note %v)", tc.name, d.PRCreate, d.Note, tc.wantCommand, tc.wantNote)
+		}
+		if tc.wantNote && !strings.Contains(prDraftText(d), "Note: emu cannot tell whether remote "+tc.pushRemote) {
+			t.Errorf("%s: the note is not printed:\n%s", tc.name, prDraftText(d))
+		}
 	}
 }

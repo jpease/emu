@@ -248,7 +248,7 @@ func branchesText(ws []workspace.Info, branches [][]importer.BranchStatus) strin
 			if b.Len() == 0 {
 				b.WriteString("branches (where each imported branch stands; emu review --branch shows one):\n")
 			}
-			fmt.Fprintf(&b, "  %s  %s  %s  verify %s\n", ws[i].Slug, sys.SanitizeLine(s.Branch), s.State, strings.ReplaceAll(s.Verify, "_", " "))
+			fmt.Fprintf(&b, "  %s  %s  %s  verify %s\n", ws[i].Slug, sys.SanitizeLine(s.Branch), s.State, importer.VerifyLabel(s.Verify, s.VerifyBase))
 		}
 	}
 	return b.String()

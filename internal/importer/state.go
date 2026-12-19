@@ -385,5 +385,5 @@ func withStatus(repo string, heads []head, rec *reviewedRecord, sc scope) []head
 
 // stateLine is the report line that shows h's status.
 func (s BranchStatus) stateLine() string {
-	return "   state: " + s.State + "; verify " + strings.ReplaceAll(s.Verify, "_", " ") + "\n"
+	return "   state: " + s.State + "; verify " + VerifyLabel(s.Verify, s.VerifyBase) + "\n"
 }

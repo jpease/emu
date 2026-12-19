@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -795,24 +796,24 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	if hasTable {
 		out = append(out, applyRepoTable(o, table)...)
 	}
-	list := func(key string, vs []string, src policySource) {
+	list := func(show func(string, []string, policySource) Effective, key string, vs []string, src policySource) {
 		if len(vs) > 0 {
-			out = append(out, Effective{key, strings.Join(vs, " "), src})
+			out = append(out, show(key, vs, src))
 		}
 	}
-	list("include", o.RepoInclude, FromRepo)
-	list("include", o.Include, FromFlag)
-	list("context", o.Context, FromRepo)
-	list("siblings", o.Siblings, FromRepo)
+	list(PathList, "include", o.RepoInclude, FromRepo)
+	list(PathList, "include", o.Include, FromFlag)
+	list(PathList, "context", o.Context, FromRepo)
+	list(PathList, "siblings", o.Siblings, FromRepo)
 	if hasTable {
 		out = append(out, applyCommitHooks(o, table)...)
 	}
 	if o.Base != nil {
 		out = append(out, Effective{"base", o.Base.String(), FromRepo})
 	}
-	list("build_output", o.BuildOutput, FromRepo)
-	list("allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
-	list("allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	list(PathList, "build_output", o.BuildOutput, FromRepo)
+	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
+	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
 	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -901,6 +902,51 @@ func (p *Policy) VMDirSetting() Effective {
 		return Effective{"vm_dir", "(unset: emu vm golden refuses)", FromDefault}
 	}
 	return Effective{"vm_dir", p.VMDir, FromGlobal}
+}
+
+// hostList is the host-list setting key as `emu policy show` prints it: the hosts joined by spaces.
+func hostList(key string, hosts []string, src policySource) Effective {
+	return Effective{key, strings.Join(hosts, " "), src}
+}
+
+// pathListKeys are the settings whose value is a list of paths, shown as a TOML array so a path with a space stays
+// one entry.
+var pathListKeys = map[string]bool{"include": true, "context": true, "siblings": true, "build_output": true}
+
+// PathList is the path-list setting key as `emu policy show` prints it: a TOML array of quoted strings, the form
+// the policy file uses.
+func PathList(key string, paths []string, src policySource) Effective {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, p := range paths {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quoteString(p))
+	}
+	b.WriteByte(']')
+	return Effective{key, b.String(), src}
+}
+
+// quoteString is s as a double-quoted string that both TOML and JSON read back as s.
+func quoteString(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// Paths is e's paths when e is a path-list setting made by PathList, and false for any other setting.
+func (e Effective) Paths() ([]string, bool) {
+	if !pathListKeys[e.Key] {
+		return nil, false
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(e.Value), &paths); err != nil {
+		return nil, false
+	}
+	return paths, true
 }
 
 // FormatEffective renders settings for `emu policy show`, one aligned line per key.

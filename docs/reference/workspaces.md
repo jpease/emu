@@ -63,9 +63,11 @@ Each workspace in `emu ls --json` also carries these fields:
 - `"task"` and `"parent"`. For a task workspace, these are the task's name and the slug of the repo it belongs to
   ([design](../design/host-tasks.md#43-workspace)). Both are `""` for a repo's own workspace. Text `emu ls` shows the task
   as `NAME of PARENT` in its TASK column.
-- `"branches": [{"branch", "commit", "state", "verify", "verify_state", "allowed_actions", "untrusted"}]`. This says
-  where each branch imported from the workspace (`refs/agent/<workspace>/*`) stands. It is `[]` when there are none, or
-  when the repo is unknown or gone. Text `emu ls` lists the same states under `branches`.
+- `"branches": [{"branch", "commit", "state", "verify", "verify_state", "verify_base", "verify_tail", "allowed_actions", "untrusted"}]`.
+  This says where each branch imported from the workspace (`refs/agent/<workspace>/*`) stands. It is `[]` when there
+  are none, or when the repo is unknown or gone. `verify_base` and `verify_tail` are present only for a flagged branch,
+  as described below. Text `emu ls` lists the same states under `branches`, with the base's result
+  beside a flag: `app-1  feat  imported  verify flagged (base fails too)`.
 
 emu computes each branch's state on the host from refs and its own records, never from session text:
 

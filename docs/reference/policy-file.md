@@ -234,9 +234,9 @@ Design: D-139, D-154, D-402 ([DECISIONS.md](../../DECISIONS.md)).
 
 `emu policy show [repo]` prints the settings `emu run` applies to the repo when no flag overrides them. Each setting names its source: `default`, `policy` for a global key, or `policy [repo]` for the repo's table. The listing has:
 
-- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set;
+- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set. The path lists (`include`, `context`, `siblings`, `build_output`) print as a TOML array, `include ["My Dir", "vendor"]`, so a path with a space is one entry and `["My Dir"]` differs from `["My", "Dir"]`;
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
-- the detected build-output patterns (`build_output ... # default`);
+- the detected build-output patterns (`build_output [...] # default`);
 - the repo's `accept_risky_paths` and `verify`, when set;
 - the repo's `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`, when set;
 - the route (`route container # policy [repo]`; `# flag` under `--force-linux`; `# default` when detected);
@@ -245,6 +245,6 @@ Design: D-139, D-154, D-402 ([DECISIONS.md](../../DECISIONS.md)).
 
 `emu policy show --json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 
-- `settings` holds every line of the text listing, in its order. `source` is `default`, `policy` or `policy [repo]`.
+- `settings` holds every line of the text listing, in its order. `source` is `default`, `policy` or `policy [repo]`. `value` is a string, except for `include`, `context`, `siblings` and `build_output`, whose `value` is an array of paths (`["My Dir", "vendor"]`).
 - The `allow_dev` and `allow_llm` lists are the global ones, so they carry no source, and are empty when unset. The repo's own are in `settings`, with source `policy [repo]`.
 - `worktree_of` is present only when the repo is a linked worktree using its main repo's table. It holds that repo's path.

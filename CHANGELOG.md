@@ -92,6 +92,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking (JSON):** `emu policy show` prints the path lists `include`, `context`, `siblings` and `build_output` as a
+  TOML array (`include ["My Dir", "vendor"]`) instead of paths joined by spaces, so a path with a space is no longer
+  ambiguous. In `--json` their `value` is an array of strings, not a string. See
+  [docs/reference/policy-file.md](docs/reference/policy-file.md#checking-the-result-emu-policy-show).
+- `emu review`'s `state:` line and `emu ls`'s branch listing show a flagged branch's base result beside the flag
+  (`flagged (base fails too)`), as `emu task ls` does. `emu ls --json` already carried `verify_base`.
+- `emu land`'s `gh pr create` line names `--repo OWNER/NAME` and `--head OWNER:BRANCH` when the push remote is a fork
+  of the base's repository. When a remote's URL cannot be read as a GitHub repository, the line stays and a note says
+  so (`pr_draft.note` in `--json`). See
+  [docs/reference/landing.md](docs/reference/landing.md#the-pull-request-draft-of-a-series).
 - A usage error (such as `emu land --push` with no `--branch`) prints the error, the command's synopsis and
   `see emu <command> --help`, not the whole help text.
 - `emu <command> --help` prints the synopsis, a short description, the options and a `Docs:` link to the page that

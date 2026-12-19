@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -20,6 +21,7 @@ import (
 // D-540), as `emu land --json` carries it in pr_draft: Path the draft file, Title, Head the branch the series landed
 // into, Base the upstream branch of the branch it started from ("" for none, D-541), Remote the remote Push sends Head
 // to, and the two commands, which emu prints and never runs. PRCreate is nil when Head is its own upstream branch.
+// Note is "" unless emu could not tell whether Remote is a fork of the base's repository (D-541).
 // Closes and the commands are emu's own; every path, subject and changeset line is the sessions' text, sanitized and,
 // in the draft, quoted as code (D-542): the document is marked untrusted.
 type PRDraftDoc struct {
@@ -30,6 +32,7 @@ type PRDraftDoc struct {
 	Remote      string          `json:"remote"`
 	Push        sys.Action      `json:"push"`
 	PRCreate    *sys.Action     `json:"pr_create"`
+	Note        string          `json:"note"`
 	Closes      []int           `json:"closes"`
 	SharedFiles []SharedFileDoc `json:"shared_files"`
 	Commits     []PRCommitDoc   `json:"commits"`
@@ -105,7 +108,7 @@ func DraftPR(w io.Writer, stateDir string, p LandPlan, from string) (*PRDraftDoc
 			prev = s.Tree
 		}
 	}
-	d := buildPRDraft(p, sets, tree, prTargetOf(gitConfigGetter(repo), head, from), PRDraftPath(stateDir, head))
+	d := buildPRDraft(p, sets, tree, prTargetOf(gitConfigGetter(repo), head, from).withFork(remoteURLGetter(repo)), PRDraftPath(stateDir, head))
 	if err := os.MkdirAll(filepath.Dir(d.Path), 0o700); err != nil {
 		return nil, err
 	}
@@ -230,10 +233,14 @@ var breakingSubject = regexp.MustCompile(`^[A-Za-z]+(\([^()]*\))?!:`)
 
 // prTarget is where the draft's commands send the branch: the remote git push sends it to, and the upstream branch the
 // pull request is opened against ("" for none). Own is set when that upstream is the branch itself on that remote,
-// where no pull request can be opened.
+// where no pull request can be opened. baseRemote is the remote that upstream is on. fork is the repository remote
+// pushes to when it is not the one the base is in (head: "me/app" of a fork of "org/app"), and baseRepo the base's, as
+// gh names it (OWNER/NAME, with HOST/ before them off github.com); note says why emu could not tell.
 type prTarget struct {
-	remote, base string
-	own          bool
+	remote, base, baseRemote string
+	own                      bool
+	fork                     ghctx.Repo
+	baseRepo, note           string
 }
 
 // prTargetOf is the prTarget of the series landed into head, which started from branch from (head itself, or with
@@ -252,10 +259,56 @@ func prTargetOf(get func(key string) string, head, from string) prTarget {
 	}
 	up := get("branch." + from + ".remote")
 	if base, ok := strings.CutPrefix(get("branch."+from+".merge"), "refs/heads/"); ok && up != "" && up != "." {
-		t.base = base
+		t.base, t.baseRemote = base, up
 		t.own = base == head && up == t.remote
 	}
 	return t
+}
+
+// withFork is t with fork, baseRepo and note set from the URLs of the push remote and of the base's remote, which url
+// reads (the push URL when push is set, with insteadOf rewrites applied; "" when unreadable). The two are the same
+// repository when both parse as GitHub repository URLs, on one host, to one owner and name. A series with no base has
+// nothing to compare. A pair that is not a pair of such URLs, or is on two hosts, keeps the command as it was and sets a
+// note: emu cannot tell a fork from the base's own repository.
+func (t prTarget) withFork(url func(remote string, push bool) string) prTarget {
+	if t.base == "" || t.own {
+		return t
+	}
+	pushURL, baseURL := url(t.remote, true), url(t.baseRemote, false)
+	if pushURL != "" && pushURL == baseURL {
+		return t
+	}
+	pushHost, pushRepo, perr := ghctx.ParseRepoURL(pushURL)
+	baseHost, baseRepo, berr := ghctx.ParseRepoURL(baseURL)
+	switch {
+	case perr != nil || berr != nil || pushHost != baseHost:
+		t.note = fmt.Sprintf("emu cannot tell whether remote %s is a fork of the repository of remote %s: its URLs do not both name one GitHub host "+
+			"(https://HOST/OWNER/NAME, ssh://git@HOST/OWNER/NAME or git@HOST:OWNER/NAME). If it is a fork, run gh pr create with --repo OWNER/NAME and --head OWNER:BRANCH.",
+			sys.SanitizeLine(t.remote), sys.SanitizeLine(t.baseRemote))
+	case !pushRepo.Same(baseRepo):
+		t.fork = pushRepo
+		t.baseRepo = baseRepo.String()
+		if baseHost != ghctx.DefaultHost {
+			t.baseRepo = baseHost + "/" + t.baseRepo
+		}
+	}
+	return t
+}
+
+// remoteURLGetter reads the URL of a remote of repo through git, so insteadOf and pushInsteadOf apply; "" when git
+// cannot say.
+func remoteURLGetter(repo string) func(remote string, push bool) string {
+	return func(remote string, push bool) string {
+		args := []string{"remote", "get-url"}
+		if push {
+			args = append(args, "--push")
+		}
+		out, err := reviewOutput(repo, append(args, "--", remote)...)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
 }
 
 // gitConfigGetter reads git config keys of repo; "" for a key that is unset or cannot be read.
@@ -273,7 +326,7 @@ func gitConfigGetter(repo string) func(string) string {
 // leaves holds, t where its commands send it, and file the draft's path.
 func buildPRDraft(p LandPlan, sets [][]ChangesetDoc, tree prTree, t prTarget, file string) PRDraftDoc {
 	head := strings.TrimPrefix(p.Ref, "refs/heads/")
-	d := PRDraftDoc{Path: file, Head: head, Base: t.base, Remote: t.remote, Closes: []int{}, SharedFiles: []SharedFileDoc{}, Commits: []PRCommitDoc{},
+	d := PRDraftDoc{Path: file, Head: head, Base: t.base, Remote: t.remote, Note: t.note, Closes: []int{}, SharedFiles: []SharedFileDoc{}, Commits: []PRCommitDoc{},
 		Changesets: tree.changesets, CombinedVerify: verifyClass(p.CombinedVerify), CombinedBase: flagBase(p.CombinedVerify), Untrusted: true}
 	var names []string
 	for i, s := range p.Steps {
@@ -290,11 +343,14 @@ func buildPRDraft(p LandPlan, sets [][]ChangesetDoc, tree prTree, t prTarget, fi
 	d.Title = prTitle(d.Closes, slices.Compact(names), len(p.Steps))
 	d.Push = sys.NewOwnerAction("push", "git", "push", "-u", t.remote, head)
 	if !t.own {
-		words := []string{"gh", "pr", "create"}
+		words, ref := []string{"gh", "pr", "create"}, head
+		if !t.fork.IsZero() {
+			words, ref = append(words, "--repo", t.baseRepo), t.fork.Owner+":"+head
+		}
 		if t.base != "" {
 			words = append(words, "--base", t.base)
 		}
-		a := sys.NewOwnerAction("pr_create", append(words, "--head", head, "--title", d.Title, "--body-file", file)...)
+		a := sys.NewOwnerAction("pr_create", append(words, "--head", ref, "--title", d.Title, "--body-file", file)...)
 		d.PRCreate = &a
 	}
 	return d
@@ -519,7 +575,11 @@ func prDraftText(d PRDraftDoc) string {
 	s := "Pull request body drafted in " + d.Path + ". Read it first: its commit subjects, paths and changeset lines are the sessions' text.\n" +
 		"To push the branch (your pre-push hooks run) and open the pull request:\n  " + d.Push.Command + "\n"
 	if d.PRCreate != nil {
-		return s + "  " + d.PRCreate.Command + "\n"
+		s += "  " + d.PRCreate.Command + "\n"
+		if d.Note != "" {
+			s += "Note: " + d.Note + "\n"
+		}
+		return s
 	}
 	return s + "No pull request: " + d.Head + " pushes to its own upstream branch. emu land --new-branch lands a series into a branch of its own.\n"
 }

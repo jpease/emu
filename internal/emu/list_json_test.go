@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -148,5 +149,18 @@ func TestListDocTaskWorkspace(t *testing.T) {
 	}
 	if w := got.Workspaces[1]; w.Task != "" || w.Parent != "" || w.Branches == nil {
 		t.Errorf("own workspace = %+v", w)
+	}
+}
+
+// ls lists a flagged branch with its base's result beside the flag, and --json carries verify_base.
+func TestBranchesTextShowsFlagBase(t *testing.T) {
+	ws := []workspace.Info{{Slug: repo.Slug{S: "app-1"}}}
+	bs := [][]importer.BranchStatus{{{Branch: "feat", State: importer.StateImported, Verify: importer.VerifyFlagged, VerifyBase: "failed"}}}
+	if got, want := branchesText(ws, bs), "  app-1  feat  imported  verify flagged (base fails too)\n"; !strings.HasSuffix(got, want) {
+		t.Errorf("branchesText = %q, want it to end %q", got, want)
+	}
+	b, err := json.Marshal(bs[0][0])
+	if err != nil || !strings.Contains(string(b), `"verify_base":"failed"`) {
+		t.Errorf("json = %s, %v", b, err)
 	}
 }

@@ -59,7 +59,7 @@ has more than one directory. Without it, the pattern matches at any depth (`logs
 
 emu reads these patterns from the host's policy file only, never from the repo. It treats them exactly like the
 table's patterns: `--max-build` measures them, `clean` deletes them, the export and unimported work leave them out, and
-`--include` refuses them. `emu policy show` prints the detected patterns as `build_output ... # default` and the
+`--include` refuses them. `emu policy show` prints the detected patterns as a `build_output [...] # default` array and the
 declared ones as `# policy [repo]`.
 
 ## Cleaning build output and HOME

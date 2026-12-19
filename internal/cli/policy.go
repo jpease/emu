@@ -194,7 +194,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 	}
 	v = v.with(settingsItem(p.Apply(opts, dir, def)...), settingsItem(p.RouteSetting(dir, kind, opts.ForceLinux)), settingsItem(policy.ImageSetting(opts.Image, c.Image, kind.Linux())))
 	if pats := repo.BuildOf(context.Background(), dir, nil).Patterns(); len(pats) > 0 {
-		v = v.with(settingsItem(policy.Effective{Key: "build_output", Value: strings.Join(pats, " "), Source: policy.FromDefault}))
+		v = v.with(settingsItem(policy.PathList("build_output", pats, policy.FromDefault)))
 	}
 	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
@@ -230,7 +230,7 @@ func (v policyShowView) text() string {
 // settingDoc is one setting of `emu policy show --json`: Source is default, policy, policy [repo] or flag.
 type settingDoc struct {
 	Key    string `json:"key"`
-	Value  string `json:"value"`
+	Value  any    `json:"value"` // a string, or an array of paths for include, context, siblings and build_output
 	Source string `json:"source"`
 }
 
@@ -250,7 +250,11 @@ func (v policyShowView) doc() policyShowDoc {
 	d := policyShowDoc{Repo: v.repo, Route: v.route, Policy: v.file, Settings: []settingDoc{}, AllowDev: []string{}, AllowLLM: []string{}, WorktreeOf: v.worktreeOf}
 	for _, it := range v.items {
 		for _, e := range it.settings {
-			d.Settings = append(d.Settings, settingDoc{e.Key, e.Value, string(e.Source)})
+			var value any = e.Value
+			if paths, ok := e.Paths(); ok {
+				value = paths
+			}
+			d.Settings = append(d.Settings, settingDoc{e.Key, value, string(e.Source)})
 		}
 		switch it.allowKey {
 		case "allow_dev":

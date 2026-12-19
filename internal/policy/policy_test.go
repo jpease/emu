@@ -137,8 +137,8 @@ func TestPolicyRepoPathKeys(t *testing.T) {
 		t.Errorf("applied: %+v", mine)
 	}
 	for _, want := range []Effective{
-		{"include", "vendor", FromRepo}, {"include", "data", FromFlag}, {"context", "AGENTS.md .claude", FromRepo},
-		{"base", "main", FromRepo}, {"build_output", "/output/ /.moon/cache/ logs/", FromRepo},
+		{"include", `["vendor"]`, FromRepo}, {"include", `["data"]`, FromFlag}, {"context", `["AGENTS.md", ".claude"]`, FromRepo},
+		{"base", "main", FromRepo}, {"build_output", `["/output/", "/.moon/cache/", "logs/"]`, FromRepo},
 	} {
 		if !slices.Contains(shown, want) {
 			t.Errorf("policy show lacks %+v:\n%s", want, FormatEffective(shown))
@@ -385,5 +385,22 @@ func TestLoadPolicyForSkipsOtherReposFaults(t *testing.T) {
 	write("net = \"bogus\"\n[repo.\"" + mine + "\"]\nnet = \"dev\"\n")
 	if _, err := LoadPolicyFor(cfg, mine); err == nil {
 		t.Error("a bad global value was ignored")
+	}
+}
+
+// A path with a space is one entry of a path list, and is told apart from two entries: policy show prints the list as a
+// TOML array, and Paths reads the entries back for --json.
+func TestPathListKeepsSpacesInOnePath(t *testing.T) {
+	one, two := PathList("include", []string{"My Dir"}, FromRepo), PathList("include", []string{"My", "Dir"}, FromRepo)
+	if one.Value != `["My Dir"]` || two.Value != `["My", "Dir"]` {
+		t.Errorf("values = %s, %s", one.Value, two.Value)
+	}
+	odd := []string{"a\"b", `c\d`, "e\nf", "<g>&", "vendor"}
+	got, ok := PathList("siblings", odd, FromRepo).Paths()
+	if !ok || !slices.Equal(got, odd) {
+		t.Errorf("Paths = %q, %v; want %q", got, ok, odd)
+	}
+	if _, ok := (Effective{"net", `["x"]`, FromDefault}).Paths(); ok {
+		t.Error("a setting that is not a path list read as one")
 	}
 }

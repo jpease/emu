@@ -21,7 +21,7 @@ func TestSiblingsKey(t *testing.T) {
 	for _, e := range eff {
 		if e.Key == "siblings" {
 			shown = true
-			if e.Value != "../../acme/scripts ../x" || e.Source != FromRepo {
+			if e.Value != `["../../acme/scripts", "../x"]` || e.Source != FromRepo {
 				t.Errorf("policy show: %+v", e)
 			}
 		}
