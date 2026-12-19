@@ -36,7 +36,8 @@ func taskDoctorFor(t *testing.T, root, text string, langs ...repo.Lang) taskDoct
 	if err != nil {
 		t.Fatal(err)
 	}
-	return taskDoctor{root: root, policy: p, settings: p.Apply(&opts, root, driver.Defaults{}), langs: langs, proxy: proxyCurrent}
+	settings := p.Apply(&opts, root, driver.Defaults{})
+	return taskDoctor{root: root, policy: p, settings: settings, hookPolicy: hookPolicyOf(&opts), langs: langs, proxy: proxyCurrent}
 }
 
 func TestDoctorTaskMemoryOverTheLinuxVMCap(t *testing.T) {

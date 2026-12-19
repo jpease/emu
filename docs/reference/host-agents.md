@@ -34,9 +34,13 @@ goes through these steps:
    `verify_allow` for a host the tests need. The verify run reaches emu's registry proxy and those hosts only, whatever
    `task_net` says (see [Verifying imported branches](verify.md#verifying-imported-branches)).
 6. **Check.** `emu doctor --task REPO` says whether a task can start and what its worker reaches. The tasks group
-   lists the tool or the refusal, `task_net`, a line per language the repo uses, the caps, `verify` and the proxy (see
-   [Checking the host](doctor.md)). `emu policy show REPO` lists `task_net`, `task_yolo`,
-   `machine_cap` and `task_tools` with their sources.
+   lists the tool or the refusal, `task_net`, a line per language the repo uses, the caps, `verify`, the commit hooks
+   and the proxy (see [Checking the host](doctor.md)). The `commit hooks` line names each host `pre-commit` or
+   `commit-msg` hook whose `commit_hook` or `commit_msg_hook` is unset, so a worker's commits skip it, with the policy
+   lines to add, `commit_msg_hook` first, and an `include` line when the hook's script is untracked. A hook runs with
+   the session image's tools, so `emu doctor --task REPO --hooks` tries the configured keys in a session on a scratch
+   clone before tasks rely on them. It imports nothing and leaves no commit in the workspace. `emu policy show REPO`
+   lists `task_net`, `task_yolo`, `machine_cap` and `task_tools` with their sources.
 7. **After an upgrade.** An emu upgrade that changes the shipped allowlists leaves the running proxy on the older
    ones. The next session start replaces it when no session runs. While one runs, every start is refused, naming
    `emu reload`, which cuts the running sessions' connections while the proxy restarts. Run `emu reload` between

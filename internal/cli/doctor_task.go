@@ -24,12 +24,17 @@ const doctorTasks = "tasks"
 
 // taskDoctor is what `emu doctor --task` reads about one repo, so a test can set each part in turn: the repo's root,
 // the host policy, the settings emu run would apply to it (policy.Apply with the route's defaults), the languages its
-// tracked files show (repo.DetectLangs) and the shared proxy's state.
+// tracked files show (repo.DetectLangs), the host's commit hooks and the shared proxy's state.
 type taskDoctor struct {
 	root     string
 	policy   *policy.Policy
 	settings []policy.Effective
-	langs    []repo.Lang
+	// hookPolicy is the commit hook keys and include paths policy.Apply set for the repo.
+	hookPolicy hookPolicy
+	langs      []repo.Lang
+	// hooks are the commit hooks the host repo runs (readHostHooks), and hooksErr why they could not be read.
+	hooks    []hostHook
+	hooksErr error
 	// logins are the tools that hold a shared login (what `emu login ls` lists).
 	logins []string
 	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
@@ -53,9 +58,9 @@ var langReach = map[repo.Lang]struct{ name, dev string }{
 }
 
 // taskChecks are the checks of `emu doctor --task`: whether a task of the repo can start, what its worker reaches for
-// each language the repo uses, the caps it runs under, whether the import verifies its branches, and whether the
-// proxy serves the current allowlist. Only the first is required: the others are advice an orchestrator reads before
-// its first task, each with the policy line or command that changes it.
+// each language the repo uses, the caps it runs under, whether the import verifies its branches, the host commit
+// hooks a session would skip, and whether the proxy serves the current allowlist. Only the first is required: the
+// others are advice an orchestrator reads before its first task, each with the policy line or command that changes it.
 func taskChecks(t taskDoctor) []doctorCheck {
 	table := fmt.Sprintf("[repo.%q] of policy.toml", t.root)
 	check := func(name string, state checkState, detail, fix string) doctorCheck {
@@ -110,6 +115,7 @@ func taskChecks(t taskDoctor) []doctorCheck {
 		out = append(out, check("verify", checkMissing, "not set: the import does not check a task's branches",
 			`verify = "<the repo's test command>" in `+table))
 	}
+	out = append(out, hookCheck(t.hooks, t.hooksErr, t.hookPolicy, t.root, table)...)
 	return append(out, proxyCheck(t.proxy))
 }
 
@@ -222,7 +228,8 @@ func effectiveOf(es []policy.Effective, key string) (policy.Effective, bool) {
 }
 
 // hostTaskDoctor reads what `emu doctor --task` reports about the repo at arg from the host: its root, the policy, the
-// settings emu run would apply on its route, the languages its tracked files show and the running proxy.
+// settings emu run would apply on its route, the languages its tracked files show, its commit hooks and the running
+// proxy.
 func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoctor, error) {
 	root, err := repo.ResolveRepo(ctx, arg)
 	if err != nil {
@@ -241,13 +248,18 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		def = d.Defaults()
 	}
 	dir := root.String()
+	settings := p.Apply(&opts, dir, def)
+	hooks, hooksErr := readHostHooks(ctx, dir)
 	return taskDoctor{
-		root:     dir,
-		policy:   p,
-		settings: p.Apply(&opts, dir, def),
-		langs:    repo.BuildOf(ctx, dir, nil).Langs,
-		logins:   sharedLogins(c.StateDir),
-		memCap:   func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
+		root:       dir,
+		policy:     p,
+		settings:   settings,
+		hookPolicy: hookPolicyOf(&opts),
+		langs:      repo.BuildOf(ctx, dir, nil).Langs,
+		hooks:      hooks,
+		hooksErr:   hooksErr,
+		logins:     sharedLogins(c.StateDir),
+		memCap:     func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
 		proxy: func() (bool, string, error) {
 			digest, up := proxy.RunningDigest(ctx)
 			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })

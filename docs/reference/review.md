@@ -215,5 +215,16 @@ commit_msg_hook = 'check-msg "$1"'
   - A policy `env` table can't set any `GIT_CONFIG_*` name (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`): the policy is refused with an error naming the key.
 - **What it is not:** a gate. `git commit --no-verify` skips both hooks, and the agent can unset the variables. emu keeps no record of a passing run, because the hook runs where the agent could forge one. `emu import`'s checks, `verify` and the owner's review decide.
 - **The import pre-check.** In a session that has `EMU_PRECHECK`, the pre-commit hook runs `$EMU_PRECHECK --staged` before the owner's command. Status 1 refuses the commit, because `emu import` would refuse it. Another failure is reported and holds nothing up. The owner's command runs either way.
+- **Finding the host's hooks.** `emu doctor --task REPO` (and `emu lead`'s notes) has a `commit hooks` line when the host repo has a `pre-commit` or `commit-msg` hook, in `.git/hooks` or `core.hooksPath`, whose key is unset. It names the lines to add, `commit_msg_hook` first. When the hook's script lies under a directory git does not track, it adds an `include` line, since a clone lacks that directory. For hook shims that exec scripts under a gitignored `/.raven/`, that gives:
 
-Design: D-133, D-143, D-155 ([DECISIONS.md](../../DECISIONS.md)).
+  ```toml
+  [repo."/abs/path/to/repo"]
+  include = [".raven"]
+  commit_msg_hook = '.raven/git-hooks/commit-msg "$1"'
+  commit_hook = '.raven/git-hooks/pre-commit'
+  ```
+
+- **The session image's tools.** A hook runs with the tools of the session image, not the host's. A hook that calls a tool the image lacks refuses every commit the worker makes: a pre-commit that runs `just check-fast`, which needs pnpm, fails with `pnpm: not found` until `commit_hook` installs pnpm and the dependencies first. A commit-msg hook that only rewrites the message is the safe first step.
+- **Trying them.** `emu doctor --task REPO --hooks` runs the configured keys in a session of the repo on a scratch clone. It prints each hook's exit status, time and output tail, and the message as committed. It imports nothing and leaves no commit in the workspace. See [Checking the host](doctor.md).
+
+Design: D-133, D-143, D-155, D-545, D-546 ([DECISIONS.md](../../DECISIONS.md)).

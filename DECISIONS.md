@@ -43,8 +43,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-545, D-546
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-545, D-546
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -8793,3 +8793,60 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A ref under `refs/agent/<slug>/`: imports, `emu ls` and the task views would list it as an imported branch.
   - A pseudo-ref in the git directory (`EMU_..._HEAD`): it sits among git's own state files, and a bundle of one is
     not a documented use.
+
+### `emu doctor --task` notes the host's commit hooks a session skips, `commit_msg_hook` first (#218) {#D-545}
+
+- **Decision (owner, on #218; the implementer chose which directory is read and how the script is found):**
+  `emu doctor --task REPO` and `emu lead`'s notes add a `commit hooks` line (advice: `missing`, never required) when
+  the host repo has a hook a session won't run and the policy sets no key for it.
+  - The hooks are an executable `pre-commit` or `commit-msg` in the directory git runs hooks from: the one
+    `core.hooksPath` names in any config scope (relative to the work tree's top), else `.git/hooks`. A `.sample`
+    file, or one without an execute bit, is not a hook git runs. Each hook is checked against its own key
+    (`commit_hook`, `commit_msg_hook`).
+  - doctor finds the script a hook runs from its paths and text and never runs a hook: the hook itself when it lies
+    in the work tree, else what its symlink reaches, else the first path in its text that names a file of the repo
+    (raven's shims name `$(git rev-parse --show-toplevel)/.raven/git-hooks/<hook>`). When git tracks no file under a
+    leading part of that path, the fix adds that topmost untracked path to `include`, unless an include already
+    covers the script.
+  - The fix lists `commit_msg_hook` before `commit_hook`, and the line says that a hook runs with the session image's
+    tools and names `emu doctor --task REPO --hooks` (D-546) to try a `commit_hook`.
+- **Reason:** on 2026-12-18 six statebloom task commits carried `Co-Authored-By` trailers that the host's commit-msg
+  hook strips and its pre-push hook refuses; nothing said beforehand that the repo's hooks, raven shims into a
+  gitignored `/.raven/`, would not run in a session. Copying the pre-commit as it stood refused every commit, since
+  `just check-fast` needs pnpm, which the session image lacks. A commit-msg hook that only rewrites the message is
+  the safe first step.
+- **Consequence:** when `core.hooksPath` is set, hooks left in `.git/hooks` are not reported, because git does not
+  run them either. A hook whose script is outside the repo, or that names no file of it, gets a placeholder command
+  and a detail saying to copy the script into the repo. The line reads only the hooks' paths, symlinks and their
+  first 64 KiB.
+- **Rejected:** reporting `.git/hooks` beside a set `core.hooksPath` (a note about a hook the host itself never
+  runs); copying the host's hooks into the session (D-133: they exec host paths and need the host's tools).
+
+### `emu doctor --task REPO --hooks` tries the configured commit hooks in a session, on a scratch clone (#218) {#D-546}
+
+- **Decision (owner, on #218; the implementer chose how the session runs the hooks):** `--hooks` (with `--task`, text only) runs, after the checks, a shell session of the
+  repo through `emu.RunTrial`: the repo's own workspace, route, policy and `include` paths, as `emu run shell REPO`,
+  but without emu run's end (no import note, handoff or import offer). The session runs
+  `wsscript.HookTrialScript`:
+  - it clones the workspace into a scratch directory, removes the clone's `origin`, copies the include paths in, sets
+    a test identity and stages a one-line file with a message carrying `Co-Authored-By: Claude
+    <noreply@anthropic.com>`;
+  - it runs emu's installed hooks under `core.hooksPath` directly, as git would (from the work tree's top, commit-msg
+    with `.git/COMMIT_EDITMSG` as `$1`, stdin closed), each timed, and commit-msg even when pre-commit refused;
+  - it commits with `--no-verify` only when every hook passed, then compares the workspace's refs, `HEAD` and status
+    with their state before the trial and deletes the scratch directory.
+  - The report is marked lines on the tool's stdout (`o.Stdout`), which `parseHookTrial` reads past anything a
+    terminal adds. doctor prints each hook's key, command, exit status, time and last 20 output lines, the message as
+    committed or as the hooks left it, and whether the workspace stayed as it was. It exits 1 when a hook fails or the
+    workspace changed; a policy that sets neither key is refused before any session starts.
+- **Reason:** it automates the check done by hand on 2026-12-18 with `emu run shell REPO -- bash -c '...'`, which
+  found `pnpm: not found` in statebloom's pre-commit. Running each hook directly, rather than through one
+  `git commit`, is what gives each its own status, time and output; commit-msg still runs after a pre-commit failure
+  so one trial shows both.
+- **Consequence:** the hooks run only in the session, never on the host. A clone without `origin` gives a hook no
+  path back into the workspace; the before-and-after comparison reports a hook that writes there by absolute path.
+  Nothing is imported, and the workspace keeps no commit. The session needs the workspace idle, as any `emu run`
+  does.
+- **Rejected:** a throwaway workspace per trial (a second seed and its cleanup, where a scratch clone inside the
+  session leaves the workspace untouched); committing in the workspace and resetting (it would move the workspace's
+  refs and could lose its work); `--json` (no consumer yet).

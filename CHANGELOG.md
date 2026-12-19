@@ -8,6 +8,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu doctor --task REPO`, and `emu lead`'s notes, add a `commit hooks` line when the host repo has a `pre-commit`
+  or `commit-msg` hook (in `.git/hooks` or `core.hooksPath`) whose `commit_hook` or `commit_msg_hook` is unset, so a
+  session's commits skip it. The line names the policy lines to add, `commit_msg_hook` first, with an `include` line
+  when the hook's script lies under an untracked directory. It also warns that a hook runs with the session image's
+  tools. It reads the hooks and runs none. `emu doctor --task REPO --hooks` tries the configured keys in a session of
+  the repo on a scratch clone, and prints each hook's exit status, time and output tail and the message as
+  committed. It imports nothing and leaves no commit in the workspace. See
+  [docs/reference/doctor.md](docs/reference/doctor.md).
 - `emu task status --json`, `emu task result --json`, `emu task ls --json` and the control surface's `task_status`,
   `task_result` and `task_list` carry `tool` and `model`, the tool and model the task runs on (`null`: not started yet,
   or the tool's default model). A lead agent that picks up a task an earlier lead started no longer has to guess them.

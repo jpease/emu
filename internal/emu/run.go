@@ -367,6 +367,22 @@ const (
 // Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
 // the trace parent of its steps (the run's session.start, driver.StartPhases).
 func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
+	rc, err := runRepo(ctx, c, o, true)
+	if err != nil {
+		return err
+	}
+	return sys.ExitError{Code: rc}
+}
+
+// RunTrial runs o's session in the repo's own workspace as emu run does, without emu run's end: it names no import,
+// shows no handoff note and offers nothing, and returns the tool's exit status. `emu doctor --task REPO --hooks` runs
+// its trial commit through it (DECISIONS D-546).
+func RunTrial(ctx context.Context, c *config.Config, o *driver.RunOptions) (int, error) {
+	return runRepo(ctx, c, o, false)
+}
+
+// runRepo runs a session of the repo o names in its own workspace (runIn) and returns the tool's exit status.
+func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, attended bool) (int, error) {
 	ctx = docker.WithFacts(ctx) // the engine's version and the session image are asked of the daemon once per start
 	_, span := sys.StartSpan(ctx, spanTempSweep)
 	c.SweepTemp()
@@ -376,19 +392,16 @@ func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
 	root, err := repopkg.ResolveRepo(sctx, o.RepoArg)
 	span.End(err)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	_, span = sys.StartSpan(ctx, spanSlug)
 	slug, err := repopkg.SlugOf(root)
 	span.End(err)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	rc, _, err := runIn(ctx, c, o, root, slug, true)
-	if err != nil {
-		return err
-	}
-	return sys.ExitError{Code: rc}
+	rc, _, err := runIn(ctx, c, o, root, slug, attended)
+	return rc, err
 }
 
 // RunTask runs task t's session in the task's own workspace (docs/design/host-tasks.md section 4.3), seeded from the

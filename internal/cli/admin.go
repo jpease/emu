@@ -62,7 +62,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   mcp drop ID [repo]   delete one queued MCP call without running it
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
-  doctor [--json] [--task REPO] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches; exits 1 when a required check is missing
+  doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)
   version          print the version, commit and embedded asset digest
   policy init      write a starter policy.toml in the config directory, every default commented out; refuses to overwrite a file (see emu policy init --help)
@@ -232,12 +232,17 @@ network. Exits at once if the container ends first. One watcher per session.
 `
 
 	doctorUsage = `usage: emu doctor [--json] [--task REPO]
+       emu doctor --task REPO --hooks
        emu doctor --legacy
 
   --json       print one JSON object instead of the report: {"ok", "failed", "checks": [{route, name, state, detail,
                fix, required}]}, the checks in report order. state is ok, missing or skipped; fix is "" unless the check
                is missing; ok is false (and failed counts them) when a required check is missing. Exit status as below.
   --task REPO  also check what the tasks of REPO (emu task start) need, from the policy and the repo's tracked files.
+  --hooks      with --task, after the checks: try the repo's commit_hook and commit_msg_hook in a shell session of REPO.
+               It commits a one-line change with an AI attribution trailer in a scratch clone inside the session and
+               prints each hook's exit status, time and last output lines, and the message as committed. Nothing is
+               imported and the workspace keeps no commit. Takes no --json; exits 1 when a hook refuses the commit.
   --legacy     instead of the checks, report each workspace volume (emu-ws-*) of the old container route: its repo, the
                commits it holds that the host repo lacks, and its uncommitted files. Read-only: short containers with no
                network and the volume mounted read-only. Takes no --json or --task.
@@ -254,7 +259,10 @@ tasks (--task): whether emu task start can start a task of REPO (the policy tool
   language the repo uses (go modules, npm, python, rust, hex and swift packages): its registry on dev, none on llm,
   the caps it runs under (mem, cpus, timeout, min_free, machine_cap), whether verify checks its imported branches, and
   whether the running proxy serves the current allowlist (a stale one refuses every start while a session runs). Each
-  missing line names the policy key or command that changes it.
+  missing line names the policy key or command that changes it. A commit hooks line names the host's pre-commit and
+  commit-msg hooks (.git/hooks or core.hooksPath) whose commit_hook or commit_msg_hook is unset, with the lines that
+  run them in a session, commit_msg_hook first; a hook runs there with the session image's tools. It reads the hooks'
+  paths and text and runs none.
 
 Exits 1 when a container route check, or with --task the task start check, fails (a required check is missing); the
 other checks are reported but do not decide the exit status.

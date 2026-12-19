@@ -126,7 +126,7 @@ Contents:
 
 | Command | What it does | Section |
 | --- | --- | --- |
-| `doctor [--json] [--task REPO]`, `doctor --legacy` | Checks what each route needs on this host and prints the fix for each missing item; `--task` also checks that REPO's tasks can start; `--legacy` reports the old container route's workspace volumes. | [Checking the host](doctor.md) |
+| `doctor [--json] [--task REPO]`, `doctor --task REPO --hooks`, `doctor --legacy` | Checks what each route needs on this host and prints the fix for each missing item; `--task` also checks that REPO's tasks can start; `--hooks` tries REPO's commit hooks in a session; `--legacy` reports the old container route's workspace volumes. | [Checking the host](doctor.md) |
 | `policy init` | Writes a starter `policy.toml` in the config directory with every default commented out; refuses to overwrite a file. | [Policy file](policy-file.md) |
 | `policy show [--json] [repo]` | Prints the run defaults `policy.toml` gives the repo, with their sources. | [Checking the result](policy-file.md#checking-the-result-emu-policy-show) |
 | `reap` | Stops containers past their `--timeout` deadline or below their `--min-free` floor, removes orphan key forwarders and deletes exported macOS VM clones. | [Session watchers](environment.md#session-watchers) |

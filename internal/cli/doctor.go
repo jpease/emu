@@ -18,25 +18,29 @@ import (
 	"github.com/jpease/emu/internal/docker"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/hostprofile"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
 )
 
 // doctorCommand is `emu doctor`: what each route and platform feature needs on this host, found or missing, and the
-// command that fixes each. It changes nothing, and runs no session, VM or build. With json it prints a doctorDoc. With
-// taskRepo it also checks what the tasks of that repo need (taskChecks, D-270). With legacy it prints only the report
-// of the old container route's workspace volumes (legacyReport).
+// command that fixes each. Without hooks it changes nothing, and runs no session, VM or build. With json it prints a
+// doctorDoc. With taskRepo it also checks what the tasks of that repo need (taskChecks, D-270), and with hooks then
+// tries the repo's commit hooks in a session (tryHooks, D-546). With legacy it prints only the report of the old
+// container route's workspace volumes (legacyReport).
 type doctorCommand struct {
 	json     bool
 	legacy   bool
+	hooks    bool
 	taskRepo string
 }
 
 func parseDoctor(args []string) (Command, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
 	rest, legacy := sys.TakeFlag(rest, "--legacy")
-	o := doctorCommand{json: asJSON, legacy: legacy}
+	rest, hooks := sys.TakeFlag(rest, "--hooks")
+	o := doctorCommand{json: asJSON, legacy: legacy, hooks: hooks}
 	var pos []string
 	for i := 0; i < len(rest); i++ {
 		switch a := rest[i]; a {
@@ -53,8 +57,11 @@ func parseDoctor(args []string) (Command, error) {
 	if _, err := operands(pos, 0); err != nil {
 		return nil, err
 	}
-	if legacy && (asJSON || o.taskRepo != "") {
-		return nil, sys.Refuse("--legacy prints its own report and takes no --json or --task", "emu doctor --legacy")
+	if legacy && (asJSON || o.taskRepo != "" || hooks) {
+		return nil, sys.Refuse("--legacy prints its own report and takes no --json, --task or --hooks", "emu doctor --legacy")
+	}
+	if hooks && (asJSON || o.taskRepo == "") {
+		return nil, sys.Refuse("--hooks tries the commit hooks of the repo --task names, and prints its report as text only", "emu doctor --task REPO --hooks")
 	}
 	return o, nil
 }
@@ -504,7 +511,22 @@ func (o doctorCommand) Exec(c *config.Config) error {
 	if task != nil {
 		checks = append(checks, taskChecks(*task)...)
 	}
-	return reportDoctor(os.Stdout, checks, o.json)
+	err := reportDoctor(os.Stdout, checks, o.json)
+	if !o.hooks {
+		return err
+	}
+	trialErr := tryHooks(os.Stdout, *task, func(args []string, out io.Writer) (int, error) {
+		ro, err := emu.ParseRun(args)
+		if err != nil {
+			return 0, err
+		}
+		ro.Stdout = out
+		return emu.RunTrial(ctx, c, ro)
+	})
+	if trialErr != nil {
+		return trialErr
+	}
+	return err
 }
 
 // legacyReport is `emu doctor --legacy`: for each workspace volume of the old container route, its repo, the commits

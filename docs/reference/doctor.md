@@ -47,10 +47,32 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     missing on `llm` with the fix `task_net = "dev"`.
   - `caps` lists `mem`, `cpus`, `timeout`, `min_free` and `machine_cap` with their sources.
   - `verify` shows the repo's `verify` and `verify_timeout`, or is missing when the repo sets no `verify`.
+  - `commit hooks` appears only when the host repo has a hook a session won't run: an executable `pre-commit` or
+    `commit-msg` (not a `.sample`) in the directory `core.hooksPath` names in any config scope, else in `.git/hooks`,
+    whose policy key (`commit_hook`, `commit_msg_hook`) is unset. A session's clone has no hooks, so its commits skip
+    them. The line names each hook and the script it runs, which doctor finds from the hook's path, its symlink or
+    the repo paths its text names. It never runs a hook. The fix lists the policy lines to add, `commit_msg_hook`
+    first, and `include = ["<dir>"]` when the script lies under a directory git does not track (such as a gitignored
+    `/.raven/`). The line warns that a hook runs in the session image, with that image's tools: a hook that calls a
+    tool the image lacks refuses every commit the worker makes. A commit-msg hook that only rewrites the message is
+    the safe first step; `--hooks` tries a `commit_hook` before tasks rely on it. `emu lead` prints this line as a
+    note, like the other advice.
   - `proxy` is missing when the running proxy serves an older allowlist than this emu and policy render; its fix is
     `emu reload`. It is skipped when no proxy runs.
 
   Only `task start` changes the exit status. See [Running tasks for a repo](host-agents.md#running-tasks-for-a-repo).
+
+- **Trying the commit hooks (`--task REPO --hooks`):** after the checks, `emu doctor --task REPO --hooks` tries the
+  repo's configured `commit_hook` and `commit_msg_hook` in a shell session of the repo, on its route and with its
+  `include` paths, as `emu run shell REPO` would start it. Inside the session it clones the workspace into a scratch
+  directory, removes the clone's `origin`, copies the include paths in and stages a one-line file. It then writes a
+  message carrying a `Co-Authored-By: Claude <noreply@anthropic.com>` trailer and runs each hook as git would. The
+  commit-msg hook runs even when pre-commit refuses. The commit is made only when every hook passes. Per hook it
+  prints the exit status, how long it took and the last 20 lines of its output. It also prints the message as
+  committed (or as the hooks left it), and whether the workspace's refs, `HEAD` and status are as they were. Nothing
+  is imported, the workspace keeps no commit, and the scratch directory is deleted. The hooks run only in the
+  session, never on the host. It exits 1 when a hook refuses the commit, naming the key, and when the policy sets
+  neither key, before any session starts. It takes no `--json`.
 
 - **Legacy volumes (`--legacy`):** `emu doctor --legacy` replaces the checks with a report of the old container
   route's workspace volumes (`emu-ws-<repo>-<hash>`). Per volume it prints the repo, the commits its refs hold that the
@@ -62,4 +84,4 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
 `proxy failed to start`.
 
-Design: D-270, D-512 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-270, D-512, D-545, D-546 ([DECISIONS.md](../../DECISIONS.md)).
