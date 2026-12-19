@@ -54,6 +54,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A claude session now follows your host's commit-attribution setting. It used to add `Co-Authored-By: Claude ...` to
+  every commit, because neither your settings nor the repo's untracked `.claude/settings.json` reaches the session.
+  emu reads `attribution` and `includeCoAuthoredBy` from your user settings and the repo's `.claude/settings.json` and
+  `.claude/settings.local.json` on the host, and passes only those keys to claude with `--settings`. No other setting
+  is carried. codex, omp and gemini have no local setting to carry. See
+  [docs/reference/owner-config.md](docs/reference/owner-config.md#commit-attribution).
 - `emu run --issue`, `--pr`, `--issues` and `emu task start --issue` work with gh 2.108, whose `issue view` and `pr view`
   refuse the `authorAssociation` JSON field that emu asked for; an item's author association now comes from the REST API.
 - `emu lead` no longer lets macOS system-library log lines ("Sandbox restriction", from omp's spell-check lookups the

@@ -621,9 +621,10 @@ func refuseShellFlags(o *driver.RunOptions) error {
 }
 
 // resolveRun applies policy to o, refuses a repo whose policy turns docker on off the Linux VM route (DECISIONS D-360,
-// D-470), and checks the include paths (the policy's, then --include) and context paths against the repo: inside it,
-// not build output, and no path both included and context. It checks the policy's home_seed against the host last, so
-// a refused entry stops the run before anything is seeded or copied.
+// D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and checks the include paths
+// (the policy's, then --include) and context paths against the repo: inside it, not build output, and no path both
+// included and context. It checks the policy's home_seed against the host last, so a refused entry stops the run
+// before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
@@ -640,6 +641,11 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	slug, err := repopkg.SlugOf(root)
 	if err != nil {
 		return resolvedRun{}, err
+	}
+	if o.Tool == tool.ToolClaude {
+		if o.ClaudeSettings, err = claudeSettings(repo); err != nil {
+			return resolvedRun{}, err
+		}
 	}
 	r := resolvedRun{slug: slug, build: repopkg.BuildOf(ctx, repo, o.BuildOutput)}
 	if r.include, err = checkedIncludes(root, o, r.build); err != nil {

@@ -32,3 +32,16 @@ A session's HOME is per repo and starts empty. The instructions, skills and agen
 - With nothing listed and nothing placed before, no refresh runs and no extra container starts.
 - On docker the refresh runs in a network-less hardened container as the agent user, with the HOME volume mounted. On the macOS VM driver the host queues the files, and the guest applies them after the workspace and before the tool.
 - `emu rm` drops the record along with the HOME it describes.
+
+## Commit attribution
+
+A session's HOME holds none of your tool settings files, and emu does not carry them: they hold hooks, permissions, status lines, plugins and host paths that should not run in a session. The exception is whether the tool puts an AI attribution trailer (`Co-Authored-By: ...`) on its commits. emu carries that rule from the host where the tool has one. It does not set one of its own: it neither adds nor strips trailers, and `emu import` takes commits as they were written. A repo's own commit hooks do not run in a session; `commit_msg_hook` ([policy keys](policy-keys.md)) is the way to run one there.
+
+- **claude:** at each session start emu reads `attribution` and `includeCoAuthoredBy` from three files, lowest precedence first: your user settings (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`), then the repo's `.claude/settings.json` and `.claude/settings.local.json` in the host working tree, tracked or not, since a clone lacks an untracked one.
+  - A later file's value wins, as in Claude Code. Two `attribution` objects merge key by key (`commit`, `pr`, `sessionUrl`; other keys are dropped). `false` and an object replace each other whole.
+  - emu passes only those keys to claude as `--settings '<json>'`, for example `--settings '{"includeCoAuthoredBy":false}'`. Claude Code then applies its own rule between them: `includeCoAuthoredBy: false` is ignored once `attribution` sets `commit` or `pr`.
+  - Nothing is written to HOME. `--settings` ranks above the clone's own settings files and below managed settings; emu does not read the host's managed settings.
+  - A host that sets neither key adds no `--settings`; the session runs as before.
+  - A file that is not a JSON object, or that holds either key with the wrong type, is named on stderr and contributes nothing. The session still starts, as `claude -p` skips such a file.
+- **codex** (0.173.0): has no local setting. The trailer follows your ChatGPT account's own commit-attribution setting, which codex asks OpenAI for during a turn. A session signed in to the same account follows the same setting. With an API key, or when codex cannot read the setting, it adds no trailer.
+- **omp** (19.4.1) and **gemini** (0.72.0): neither adds an attribution trailer or has a setting for one, so there is nothing to carry.

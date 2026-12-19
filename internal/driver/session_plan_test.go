@@ -19,6 +19,8 @@ func TestToolArgs(t *testing.T) {
 		{"shell", RunOptions{Tool: tool.ToolShell, Yolo: true}, nil},
 		{"claude args", RunOptions{Tool: tool.ToolClaude, Extra: []string{"-p", "hi"}}, []string{"--append-system-prompt", guide.Prompt, "-p", "hi"}},
 		{"claude yolo", RunOptions{Tool: tool.ToolClaude, Yolo: true, Extra: []string{"x"}}, []string{"--append-system-prompt", guide.Prompt, "--dangerously-skip-permissions", "x"}},
+		{"claude attribution", RunOptions{Tool: tool.ToolClaude, Yolo: true, ClaudeSettings: `{"includeCoAuthoredBy":false}`},
+			[]string{"--append-system-prompt", guide.Prompt, "--settings", `{"includeCoAuthoredBy":false}`, "--dangerously-skip-permissions"}},
 		{"omp", RunOptions{Tool: tool.ToolOmp, Yolo: true}, []string{"--append-system-prompt", guide.Prompt, "--auto-approve"}},
 		{"codex", RunOptions{Tool: tool.ToolCodex}, []string{"--no-daemon", "-c", codexInstr}},
 		{"codex yolo", RunOptions{Tool: tool.ToolCodex, Yolo: true, Extra: []string{"x"}},

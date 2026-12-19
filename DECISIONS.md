@@ -36,7 +36,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511
@@ -8649,3 +8649,31 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - An import check or policy key that flags or blocks AI-attribution trailers in task commits, which the batch also
     showed: the owner's position is that emu does not enforce that rule; it respects the host's own (#214).
+
+### A claude session carries the host's commit-attribution keys and no other setting (#214) {#D-527}
+
+- **Decision (owner):** emu respects the host's attribution rule rather than enforcing one. For a claude session, emu
+  reads `attribution` and `includeCoAuthoredBy` from the host's user settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`)
+  and from the repo's `.claude/settings.json` and `.claude/settings.local.json` in the host working tree. It lays them
+  over each other as Claude Code does and passes only those keys as `--settings '<json>'` (`tool.ClaudeAttribution`,
+  `driver.ToolArgs`). A host that sets neither key adds nothing. codex 0.173.0 has no local key: its trailer follows
+  the ChatGPT account's server-side setting (`codex-rs/ext/git-attribution`), which a session on the same login already
+  shares. omp 19.4.1 and gemini 0.72.0 add no trailer. docs/reference/owner-config.md says so for each tool.
+- **Reason:** six commits from a statebloom task batch carried `Co-Authored-By: Claude ...` although the owner's user
+  settings, the repo's settings and the repo's commit-msg hook all said not to. None of the three reached the session:
+  HOME starts empty, the repo gitignores `.claude/`, and its hooks are untracked.
+- **Why settings files are otherwise not carried:** the owner's `~/.claude/settings.json` holds `hooks`, `statusLine`,
+  `enabledPlugins`, `permissions` and host paths. In a session these would run host commands or widen permissions,
+  and the paths would point nowhere. Owner config that should reach a session is listed in `home_seed`, one file at a
+  time and deny-listed.
+- **Mechanism (owner, from three options):** the `--settings` flag rather than writing `~/.claude/settings.json` in the
+  session's HOME. Nothing lands in HOME, so it cannot collide with `home_seed` or a settings file the session wrote,
+  nothing is left behind, and no route needs a pre-tool step. Trade-off: the value ranks above the clone's own project
+  settings. It differs from the host only when the clone's tracked `.claude/settings.json` disagrees with the host
+  working tree's.
+- **Rejected:**
+  - Replacing the session's `~/.claude/settings.json` with the keys at each start: a new pre-tool step on every route,
+    it wipes what the session saved there, and a `home_seed` entry for the path would refuse the start.
+  - Merging the keys into that file with jq: the same step, plus a JSON merge in shell and handling for a file that is
+    already broken.
+  - Seeding the whole settings file, and an emu-side rule, import check or policy key against trailers (D-526).

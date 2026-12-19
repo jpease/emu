@@ -120,6 +120,9 @@ type RunOptions struct {
 	// 0 when unset, which is VerifyTimeout's default.
 	Verify        string
 	VerifyTimeout time.Duration
+	// ClaudeSettings is the --settings JSON a claude session gets: the host's commit-attribution keys
+	// (tool.ClaudeAttribution, #214); "" when the host sets none, and for every other tool.
+	ClaudeSettings string
 	// RepoAllowLLM and RepoAllowDev are the repo's policy allow_llm and allow_dev: hosts the proxy allows to this
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
@@ -148,8 +151,9 @@ func (o *RunOptions) RepoHosts() []proxy.Host {
 func SessionStartFailed(rc int) bool { return rc == 125 || rc == 127 }
 
 // ToolArgs are the arguments the tool gets on every route. claude and omp get the pointer to the emu guide as an
-// appended system prompt (guide.Prompt), codex as developer_instructions. codex runs in-process (--no-daemon): its background
-// app-server copies a 426 MB binary into every repo's HOME.
+// appended system prompt (guide.Prompt), codex as developer_instructions. claude also gets the host's commit-attribution
+// keys as --settings (ClaudeSettings). codex runs in-process (--no-daemon): its background app-server copies a 426 MB
+// binary into every repo's HOME.
 func ToolArgs(o *RunOptions) []string {
 	var a []string
 	switch o.Tool {
@@ -157,6 +161,9 @@ func ToolArgs(o *RunOptions) []string {
 		a = append(a, "--no-daemon", "-c", "developer_instructions="+strconv.Quote(guide.Prompt))
 	case tool.ToolClaude, tool.ToolOmp: // both append to the system prompt; gemini has no such flag and finds the guide through HOME
 		a = append(a, "--append-system-prompt", guide.Prompt)
+	}
+	if o.Tool == tool.ToolClaude && o.ClaudeSettings != "" {
+		a = append(a, "--settings", o.ClaudeSettings)
 	}
 	if f := tool.YoloFlag(o.Tool); o.Yolo && f != "" {
 		a = append(a, f)
