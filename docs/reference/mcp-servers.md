@@ -29,8 +29,16 @@ Design: D-119 ([DECISIONS.md](../../DECISIONS.md)).
   - optionally `auto_budget` (auto calls per session before they queue; default 20), `issuer`, `scopes`, `client_id` and `unattended_writes`.
 
   A repo enables servers with `mcp = ["NAME"]`. `mcp_dev = true` lets `--net dev` sessions have them too (default: `llm` only). `[repo."...".mcp_pins.NAME]` binds named arguments to listed strings. `emu policy show` lists them, and `emu policy check HOST` adds an `mcp` line.
-- **Login.** `emu mcp login NAME` runs OAuth in the host's browser and stores the tokens in `$EMU_STATE/mcp/tokens.env`. The file has mode 600 and is dotenvx-encrypted when the env file is. `emu mcp status` lists logins without tokens. `emu mcp logout NAME` revokes and deletes one.
-- **Approval.** `emu mcp tools NAME` lists the server's tools with their class, the server's annotation claims and suggested TOML. `emu mcp tools NAME --approve [TOOL...]` (at a terminal) records the hash of each tool's cleaned definition in `$EMU_STATE/mcp/approved/NAME.json`. A session sees a tool only while its definition matches the approval.
+- **Login.** `emu mcp login NAME` runs OAuth in the host's browser and stores the tokens in `$EMU_STATE/mcp/tokens.env`. The file has mode 600 and is dotenvx-encrypted when the env file is.
+  - emu reads the server's protected resource metadata and finds its authorization server, which must be the policy `issuer` when that is set. `--new-issuer` accepts an authorization server other than the stored login's.
+  - It registers emu as a client: with a Client ID Metadata Document, else Dynamic Client Registration, else the policy `client_id`.
+  - It prints the authorization host and the scopes it asks for, waits for Enter at a terminal, opens the browser and waits up to five minutes for the redirect to a loopback port. Then it prints the granted scopes and the expiry, never a token.
+  - `emu mcp status` lists every `[mcp_server]` with its login: logged in (scopes, expiry), not logged in, or void (a login made for another url or issuer, or one whose refresh the server refused). It never prints a token.
+  - `emu mcp logout NAME` revokes the stored refresh token where the authorization server offers revocation, and deletes the login.
+- **Approval.** `emu mcp tools NAME` fetches the server's tools from the host with the stored login, through the proxy's `mcp` listener.
+  - Each tool shows its name, its policy class (`read`, `auto`, `write`, or `hidden` when no list names it), whether its current definition is approved, the annotations the server claims (hints only: they decide nothing) and its cleaned description.
+  - Tools that no list names are printed as suggested TOML for `[mcp_server.NAME]`: those that claim `readOnlyHint` under `read`, the rest under `write`.
+  - `emu mcp tools NAME --approve [TOOL...]` (at a terminal) records the hash of each named tool's cleaned definition in `$EMU_STATE/mcp/approved/NAME.json`; with no TOOL, of every tool policy lists. A session sees a tool only while its definition matches the approval, so a changed definition needs approving again.
 - **The session.** `emu run` starts a gateway for a session whose repo enables at least one server with a valid login. A server without a login is left out, with a note naming `emu mcp login`.
   - On the docker route the gateway is the container `<session>-mcp`: image `emu-mcpgw:<digest>`, 128 MiB, 1 CPU, 64 pids, the session's hardening, labelled for `emu watch` and `emu reap`. It sits on the session's network and on `<session>-mcpnet`, a /28 from the MCP pool whose only other member is the proxy. The session reaches it at `http://<session>-mcp:8080/NAME/mcp`, and the name is in its `NO_PROXY`.
   - On the VM routes it is a container of the MCP gateway's image in the instance's proxy VM, started over the proxy VM admin's ssh. An owner-only `mcpgw.sock` in a fresh mode 700 `$EMU_TMP/mcp-<pid>.*` directory is forwarded to it, and the tunnel forwards the guest's `127.0.0.1:3130` to that socket (`--publish 3130` is refused).
@@ -47,13 +55,13 @@ Design: D-119 ([DECISIONS.md](../../DECISIONS.md)).
   - `auto` calls are forwarded within the budget and queue after it.
   - `write` calls are never forwarded. The agent gets an `isError` result "emu: NOT RUN ... queued this call as mcp-XXXXXXXX", and `emu run` records the call in `$EMU_STATE/mcp/queue/<slug>/<id>.json` (mode 600; at most 200 per session, 64 KiB of arguments each).
 
-  Every request is logged to `$EMU_STATE/mcp/audit/<slug>/YYYY-MM.jsonl`, without arguments, results or tokens, and kept 90 days. `emu mcp log [REPO]` prints it.
-- **Filing.** Queued calls wait for you on the host.
-  - `emu mcp queue [REPO] [--json]` lists queued calls (ID, server, tool, age, status).
-  - `emu mcp show ID [REPO]` prints one with its stored argument bytes.
+  Every request is logged to `$EMU_STATE/mcp/audit/<slug>/YYYY-MM.jsonl`, without arguments, results or tokens, and kept 90 days. `emu mcp log [REPO] [--json]` prints it, oldest first: one line per request a session's gateway handled and per queued call filed, declined or dropped, with the time, the session, the server, the method, the tool, its class and the outcome. `--json` prints the entries as a JSON array. It first deletes the month files whose month ended more than 90 days ago.
+- **Filing.** Queued calls wait for you on the host. REPO defaults to the repo of the current directory.
+  - `emu mcp queue [REPO] [--json]` lists queued calls (ID, server, tool, age, status). `--json` prints them as a JSON array, each call's arguments included as the stored text. Nothing runs until `emu mcp file`.
+  - `emu mcp show ID [REPO]` prints one: its server, tool, the session that queued it, when, its status, the SHA-256 of the tool definition the session was shown, and the arguments exactly as stored, with only terminal control characters made visible. A call whose last run was sent without an outcome, or failed, also shows when and why.
   - `emu mcp drop ID [REPO]` deletes one under the run lock. A call sent without an outcome may have run, so it is dropped only after a yes at a terminal.
-  - `emu mcp file [REPO] [ID...] [--yes]` asks about each call. It shows the arguments, the tool's policy class and its current definition, with a note when its hash differs from the one the session saw. It sends the stored bytes unchanged through the `mcp` listener.
-  - `n` records a decline. The call stays as `declined`, and only naming its ID at a terminal files it.
+  - `emu mcp file [REPO] [ID...] [--yes]` asks about each call, or with no ID about every queued call. It shows the server and its URL, the arguments, the tool's policy class and its current definition (fetched with `tools/list`), with a note when its hash differs from the one the session saw. It sends the stored bytes unchanged through the `mcp` listener, with the stored login.
+  - `y` or `yes` runs the call and prints its result, sanitized and cut at 8 KiB. `n` or `no` records a decline. The call stays as `declined`, and only naming its ID at a terminal files it.
   - `--yes` skips declined calls, calls whose tool policy no longer lists under `write`, calls whose definition changed, calls already filed, and calls sent without an outcome (below).
   - Filing needs a terminal unless every server involved sets `unattended_writes = true`, and then only with `--yes`.
   - A call the server answered, an `isError` result included, leaves the queue for `$EMU_STATE/mcp/filed/<slug>.json` (ID, argument checksum, server, tool, time, outcome and result cut at 8 KiB; no arguments). The next `emu run` stages the results it has not staged yet at `$EMU_CONTEXT/mcp-results.md` as untrusted input.

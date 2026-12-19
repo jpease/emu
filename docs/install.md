@@ -54,6 +54,11 @@ together, because emu finds `emu-vm`, `emu-confirm`, `emu-taskctl` and the `emu-
 macOS blocks a binary that a browser downloaded, run `xattr -dr com.apple.quarantine` on the unpacked directory. There
 is no Homebrew formula yet.
 
+Run `emu install` from the directory that holds the binaries: an unpacked release, or `bin/` in a build. When emu
+already runs from `~/.local/bin` it copies nothing. Either way it loads the `com.emu.reap` LaunchAgent again with the
+`DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` settings of the shell it runs in. The LaunchAgent runs `emu reap` every 10
+seconds, which stops any session that outlives its deadline.
+
 Two things are shared by the whole machine, so two clones of emu share them:
 
 - `just install` replaces the `com.emu.reap` LaunchAgent, whichever clone installed the old one.
@@ -133,8 +138,9 @@ binary, and the work in workspaces is deleted for good.
    ```
 
 2. If you set up the VM routes, run `sudo emu vm uninstall`. It removes `/etc/sudoers.d/emu-vm` and
-   `/usr/local/libexec/emu-vm/vm-pf`, and is refused while an emu VM is running. Then delete the directory that `vm_dir`
-   names in `~/.config/emu/policy.toml`. It holds `base.bundle`, the goldens, the Linux build bundle and any trial.
+   `/usr/local/libexec/emu-vm/vm-pf`, and is refused while vm-pf's pf rules are loaded (an emu VM runs). Then delete
+   the directory that `vm_dir` names in `~/.config/emu/policy.toml`. It holds `base.bundle`, the goldens, the Linux
+   build bundle and any trial.
    `emu vm golden rm` never deletes the newest golden, so remove the directory itself.
 
 3. Remove the LaunchAgent and the seven binaries (`emu`, `emu-vm`, `emu-confirm`, `emu-taskctl` and the three

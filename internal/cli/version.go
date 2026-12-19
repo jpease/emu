@@ -11,7 +11,9 @@ import (
 const versionUsage = `usage: emu version
 
 Print the module version, the commit the binary was built from (-dirty when the tree had uncommitted changes), and
-the digest of its embedded assets (the directory name under ~/.local/state/emu/assets).
+the digest of its embedded assets.
+
+Docs: {docs}/reference/environment.md#implementation-and-environment
 `
 
 type versionCommand struct{}

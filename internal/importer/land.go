@@ -18,121 +18,25 @@ const LandUsage = `usage: emu land [--json] [--new-branch] [[--task NAME] --bran
        emu land [--json] --push [--task NAME] --branch NAME [repo]
        emu land --abort [repo]
 
+Brings reviewed commits into the checked-out branch, or with --push pushes one to your remote for a pull request,
+once you confirm them in emu's own window (Touch ID or the login password); nothing skips that confirmation.
+
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  an imported branch to land (refs/agent/<slug>/NAME): its tip, as the window shows it. Given more
                  than once, the tips land in that order behind one confirmation: a series. With no --branch, emu
-                 land plans the series itself from what is ready (below)
+                 land plans the series itself from what is ready
   --task NAME    the --branch after it is a branch of the repo's task NAME (refs/agent/<task workspace>/NAME), not of
                  the repo's own workspace; with a single --branch it may also come after it
-  --new-branch   once you confirm, create branch land/<numbers> at the checked-out commit, switch to it and land
-                 there: the issue numbers the planned tasks' records hold, ascending, joined by - (land/205-210),
-                 with a task's name for a task that has none. An existing branch of that name refuses
-  --apply        put the commit's changes in the index and work tree as staged changes, for you to commit (and
-                 sign); without it the commit is merged with hooks off. Takes a single --branch
-  --push         push the commit to the remote the repo's policy names (push_remote, reaching push_repo) as branch
-                 emu/<task>/<sha12> (emu/land/<sha12> for the repo's own workspace), with hooks off and no force,
-                 instead of landing it; the host tree is not touched. Takes a single --branch, not --apply or
-                 --new-branch
-  --abort        undo a landing that was interrupted: the branch, the index and the files it wrote go back; for an
-                 interrupted push, forget it (the remote is left as it is)
-  --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
-                 commit, mode, result}], "pushed", "stopped", "recovery", "combined_verify", "left_out",
-                 "pr_draft", "pr_draft_error", "allowed_actions", "untrusted"}. It is printed when a commit landed
-                 (also in a series that then stopped, with "stopped" saying where), was pushed ("pushed": {remote,
-                 repo, host, branch, base, commit, compare_url}), an interrupted landing was dealt with ("recovery")
-                 or emu land with no --branch found nothing to land; a refusal prints only its message on stderr.
-                 "combined_verify" is a series' combined verify ({tree, result, verify}), null for a single commit.
-                 "left_out" is each branch emu land with no --branch left out ({task, branch, commit, reason,
-                 detail, paths, fix}), [] otherwise. "pr_draft" is the pull request draft of a series that landed
-                 whole ({path, title, head, base, remote, push, pr_create, closes, shared_files, commits,
-                 changesets, untrusted}), null otherwise; "pr_draft_error" says why a draft was not written (""
-                 otherwise). The owner's confirmation is asked as always. Exit status: 0 landed, pushed or nothing
-                 to land, 1 refused or failed, 2 usage
+  --new-branch   once you confirm, create branch land/<issue numbers> at the checked-out commit, switch to it and
+                 land there
+  --apply        stage the commit's changes in the index and work tree for you to commit (and sign) instead of
+                 merging it with hooks off. Takes a single --branch
+  --push         push the commit to the policy's push_remote as branch emu/<task>/<sha12> instead of landing it;
+                 the host tree is not touched. Takes a single --branch, not --apply or --new-branch
+  --abort        undo a landing that was interrupted; for an interrupted push, forget it (the remote is left as it is)
+  --json         print one JSON object on stdout instead of the text
 
-Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
-(emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
-full commit, the commits it brings, its diff stat and every list of its import report (hooks and agent config,
-accepted by host policy, review before building, hidden characters, large files, CI configuration, issues its
-messages close when merged, the secret scan and the verify state, "not run" when it did not run, with the base's
-result beside a flagged one). When emu review --branch did not show a commit's diff at a terminal, the window's
-first line says the diff was not read, and so does the authentication prompt. For a series, it also shows the
-combined diff stat and the combined verify: before the window opens, emu runs the repo's verify command on the tree
-the whole series leaves, as emu import runs it on a branch, with the checked-out tip as its base ("passed",
-"flagged" or "not run"; a tree verified before keeps its result). Everything the session wrote is marked as
-untrusted there. Its Confirm button asks for Touch ID or the login password. That confirmation is the review a
-landing needs, and nothing skips it: no flag, no answer at a terminal, no setting, no --no-input. To read a whole diff
-first, run emu review --branch NAME (with --task NAME for a task's branch).
-
-A series, such as emu land --task a --branch a --task b --branch b, lands each commit in order with every check
-below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
-refused or failed stops the series: the ones before it stay landed and recorded, the ones after it are not
-attempted, and emu says which.
-
-Once a series of two or more commits has landed whole, emu writes a pull request body to
-$EMU_STATE/land/pr-<branch>.md (each / of the branch as -, any other byte but a letter, digit, ., _ or - as _) and
-prints the git push -u and gh pr create --base --head --title --body-file that push the branch and open the pull
-request; it runs neither, so your pre-push hooks run when you push. --base is the upstream of the branch the series
-started from, left out when it has none. The draft holds a Closes #N line for each issue the landed tasks' records
-hold, the breaking commits (a type(scope)!: subject, or a changeset starting **Breaking:**), the commits that change a
-package (a directory with a package.json) and add no changeset, the files more than one commit changes, and for each
-commit its subjects, the changesets it adds with their bumps (in a repo with .changeset/) and its verify state.
-Subjects, paths and changeset lines are the sessions' text: the draft shows them only as code spans. A single commit,
-or a series that stopped, gets no draft. A draft that cannot be written is a warning on stderr; the landing still
-exits 0.
-
-With no --branch, emu land lands what is ready as one series. When the checked-out branch has an upstream, emu first
-fetches it (that branch alone, hooks off, as --push does) and refuses, naming git pull --ff-only, when the
-checked-out branch is behind it. The series is every branch imported from the repo's own workspace and from its
-tasks whose state is imported or reviewed, less the ones it leaves out:
-  - landed, pushed or published;
-  - unchanged (still at a commit its task was seeded with) or superseded (another task's branch holds its work);
-  - of a task still queued or running, or of a quarantined task workspace;
-  - flagged by verify while its base passed: the failure is its own. A flagged branch whose base failed too, or has
-    no base result, is in the series, and the window shows its flag, which stays;
-  - conflicting with the checked-out branch or with a branch planned before it, or changing nothing once they land.
-The repo's own branches come first, then each task's in the order the tasks finished; a branch built on another
-comes after it. Before the window opens, emu lists each branch it left out that needs you, and why: a conflict with
-its paths and the emu task send --base that asks its task to rebase, a flag whose base passed, an unfinished,
-quarantined or unreadable task; it counts the rest by reason in one line. With nothing to land it says so, with the
-count per reason, and exits 0. Only refs and emu's own records choose the branches; nothing a session wrote does.
-
-emu land refuses a commit, and changes nothing for it, unless:
-  - the branch's tip is still, at the end, the commit the window showed;
-  - HEAD is on a branch, which has not moved since the window opened (except by the series' own landings);
-  - the host tree has no staged or unstaged change and no merge, rebase, cherry-pick or revert in progress, and no
-    file is already in the work tree at a path the landing adds;
-  - the commit merges into the branch without a conflict, and is not in it already; a file a merge driver of your
-    git config would merge counts as a conflict;
-  - the repo and its tasks are not quarantined (emu quarantine).
-
-The merge runs with hooks and fsmonitor off and no editor; it fast-forwards or makes a merge commit as your git
-configuration says. --apply leaves HEAD where it is and stages the same result. Either way every filter and merge
-driver your git config defines is off, since the session's .gitattributes picks which of them would run; the merge
-emu import and emu review print turns them off too. Each landed file is written as committed, and emu checks that
-it is: a git-lfs file lands as its pointer (git lfs checkout writes its content from the objects emu import copied
-into .git/lfs/objects). emu land --abort writes files back the same way.
-
-A landing is journaled in $EMU_STATE/land/ and holds the lock imports into the repo take, so no import and no other
-landing runs meanwhile. If emu land is killed, emu land --abort puts the branch, the index and every path the
-landing writes back as they were before it, and a rerun of emu land records a landing that had completed (also one
-you have committed on top of) or undoes one that had not before it lands again (with a new confirmation). Where the
-branch is neither where the landing began nor where it ended, nothing can be put back: a rerun refuses, and emu land
---abort drops the journal after printing what it drops, and changes nothing else. A journal file that holds no
-landing (an empty one, say) is removed. In a series that is the one commit being landed: the ones before it stay, and
-the ones after it need a new emu land. Without --push nothing is pushed: git push stays yours.
-
---push needs push_remote and push_repo in the repo's [repo] table of policy.toml. The base is the checked-out
-branch's upstream, which must be on push_remote. emu fetches it (refs/remotes/<remote>/<base>), and refuses unless
-the remote's effective fetch and push URLs (git remote get-url --all, and --push --all) are one each and name
-push_repo on gh_host; unless every commit the push adds to the base is one only refs/agent/ holds (none of yours
-the remote lacks); unless no commit changes .github/workflows, .github/actions or a ci_paths path (or
-push_allow_ci_changes = true); and unless no commit adds a Git LFS pointer (git-lfs's upload hook does not run). The
-window says where the commit goes and lists every commit the push adds. Under the lock emu fetches and checks all of
-it again, then runs git push --no-verify with hooks off and no force, by commit name, and prints the URL that opens
-the pull request. The repo's pre-push hook does not run: CI on the remote is the gate after your confirmation. A
-killed push is journaled too: a rerun asks the remote (git ls-remote) and records the push if the branch holds the
-commit, or forgets it and asks a new confirmation if the branch is not there; emu land --abort forgets it. emu never
-force-pushes, deletes a remote branch or opens the pull request.
+Docs: {docs}/reference/landing.md#landing-a-commit
 `
 
 // LandOptions is the parsed emu land command line.

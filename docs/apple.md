@@ -50,6 +50,33 @@ emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitleme
 
 `vm-pf` is a small helper that loads the packet filter (`pf`) rules for the VMs' network.
 
+What each step does:
+
+- **`emu vm install`** installs `/usr/local/libexec/emu-vm/vm-pf`, root-owned, and `/etc/sudoers.d/emu-vm`, which lets
+  you run exactly `vm-pf up`, `down`, `check` and `neighbours` as root without a password. Run it again after an emu
+  update changes `vm-pf`. vm-pf loads its pf rules only while an emu VM runs; installing loads none.
+- **`emu vm golden create [IPSW]`** makes the base image `vm_dir/base.bundle`. It installs macOS from IPSW, a restore
+  image file or an https URL downloaded into `vm_dir/ipsw` (`emu-vm ipsw-url` prints the newest), then boots it in a
+  window for the one manual step: Setup Assistant, Remote Login on, and `admin-setup.sh` run in the guest's Terminal.
+  That script gives the admin account emu's key and passwordless sudo, replaces the password typed in Setup Assistant
+  with one nobody keeps (it asks for it once), and reports the guest's SSH host key. emu pins the key in
+  `~/.config/emu/vm/known_hosts`, waits for ssh as the admin and shuts the guest down. A run that stopped after the
+  install resumes without IPSW. It takes a VM slot.
+- **`emu vm golden provision`** clones the base, boots the clone and provisions it over ssh as the admin: `chmod 700`
+  on the admin's home, the search domain and proxy settings, ad-hoc signing, the unprivileged user `agent` with its
+  own key and simulator device, and the host's Xcode and iOS simulator runtime. It then checks the clone as `agent`,
+  shuts it down and publishes it as `vm_dir/golden-<time>-<digest>.bundle`, deleting the older goldens. Nothing
+  happens when a golden of the same scripts, agent key, Xcode and runtime exists. It takes a VM slot.
+- **`emu vm doctor`** verifies that vm-pf is installed root-owned and matches this emu binary, that sudo allows exactly
+  its four commands, shows whether its pf rules are loaded, and checks that `emu-vm` beside `emu` carries the
+  virtualization entitlement. It then checks the newest golden in `vm_dir`: present, not running, and its base not
+  running. In a throwaway clone booted for the purpose (it takes a VM slot) it checks that `agent` cannot list the
+  admin's home, `scutil --dns` shows no inherited search domain, `agent` is neither staff-primary nor admin, the proxy
+  and ad-hoc signing variables are set, `agent`'s simulator device exists, loginwindow logs `agent` in to the desktop,
+  the guest's own pf filter (inbound only from the host) is loaded, and `testmanagerd` comes up in that desktop session
+  within 60 seconds ([macOS tests](#macos-tests)). It checks the Linux golden too
+  ([The proxy VM](reference/linux-vm-route.md#the-proxy-vm)).
+
 A session's traffic, its key forwarder and its MCP gateway go through the instance's proxy VM, a small Linux VM cloned
 from the Linux golden that the first session boots (see [The proxy VM](reference/linux-vm-route.md#the-proxy-vm)).
 Golden provisioning reaches npm and PyPI through it too, so make the Linux golden before `emu vm golden provision`.
@@ -399,11 +426,16 @@ emu vm golden rm xcode-27                  # delete the trial when done
 
 How trials behave:
 
+- A trial's NAME is lower-case letters, digits and hyphens.
 - A trial is never the golden that sessions clone by default, and no provision prunes it.
 - A golden built from the same inputs does not stop a trial from being built.
 - `--golden` applies to the macOS VM route only. The container route refuses it.
-- `emu vm golden rm` also deletes an older golden by its bundle name, but never the newest one.
-- `emu vm golden ls` lists trials after the goldens.
+- `emu vm golden rm` also deletes an older golden by its bundle name (`golden-<time>-<digest>.bundle`), but never the
+  newest one. A bundle a VM is running stays.
+- `emu vm golden ls` boots nothing. It lists the goldens oldest first (name, publication time in UTC, the digest of
+  what provisioning put in them, and state), then the trials, then the Linux goldens
+  ([Linux guest image](reference/linux-vm-route.md#linux-guest-image)), then the scratch bundles
+  ([Leftover scratch bundles](#leftover-scratch-bundles)).
 
 ## Keeping the guest current
 

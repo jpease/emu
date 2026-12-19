@@ -20,54 +20,33 @@ import (
 const (
 	policyCheckUsage = `usage: emu policy check [--json] HOST [--net llm|dev] [--tool TOOL] [--repo PATH]
 
+Report, per egress profile and tool, whether the proxy would allow HOST to that tool's sessions, and the allowlist or
+policy.toml entry that decides it. Runs no session; exits 0 for a denied host too.
+
   HOST         an exact hostname, as the allowlists list them
   --net NET    check only this profile (default: both)
   --tool TOOL  check only this tool's sessions: claude, codex, gemini, omp or shell (default: every tool)
   --repo PATH  check the sessions of the repo at PATH: its [repo] table's allow_llm and allow_dev count too
-  --json       print one JSON object instead of the lines: {"host", "results": [{profile, tool, allowed, source,
-               entry, forwarder_only, held_key_forwarder_only, detail}]}, one result per line, in the same order
-               (profile mcp has tool ""). A denied host is an answer, not a failure: the exit status is 0 either way
-               (1 for a failure, 2 for a usage error)
+  --json       print one JSON object instead of the lines
 
-Report, per egress profile and tool, whether the proxy would allow HOST to that tool's sessions and what decides it:
-the allowlist file entry (proxy/allow-llm-<tool>.txt, the tool's own vendor hosts; proxy/allow-dev.txt) or the
-allow_llm / allow_dev entry of policy.toml that matches, or none. A session reaches its own vendor's hosts and no
-other vendor's; an omp session reaches the vendor hosts of the providers emu configures it with (the line shows both:
-claude's and codex's); shell reaches none. When HOST is the provider API host of a tool whose key the key forwarder
-holds, the line says that such a session reaches it only through its forwarder. It reads the same lists the proxy is
-built from, and runs no session. dev includes everything llm allows. Without --net and --tool a last line reports the
-mcp listener, which only the MCP gateways and the host use: allowed when a [mcp_server] url of policy.toml names HOST.
-With --repo, a host only the repo's table allows is allowed with that table as its source, on both routes.
+Docs: {docs}/reference/allowlist.md#checking-a-host
 `
 	deniedAllowText = `usage: emu denied [--json] [--session NAME] [--repo PATH] [--all] [N]
        emu denied --allow HOST [--net llm|dev] [--repo PATH] [--yes]
 
-Show the last N (default 40) denied proxy requests: time (with the date when it is not today), client address, the
-session that had the address (from the session record, emu log; - when unknown), result, url. A macOS VM's requests
-reach the proxy through its tunnel, from the egress network's gateway address: those made while a macOS session ran
-show that session (with two VMs running, the one whose VM slot owns the listener the request came in on); the rest are
-the guest's own background traffic (Apple services), shown as vm-background and left out unless --all (a count of what
-was left out goes to stderr).
+Show the last N (default 40) denied proxy requests and the session that made each. With --allow, add HOST to the
+allowlist in policy.toml after asking; 'emu reload' then serves a global host.
 
   --session NAME  only the requests of session NAME (the id in the session column and in emu log --json)
   --repo PATH     only the requests of the sessions of the repo at PATH
-  --all           include the vm-background requests
-  --json          print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method,
-                  url, untrusted (always true: url is what a session asked for), session ("" when unknown),
-                  vm_background (true for the macOS VM's background traffic); [] when there are none. Not with --allow.
-  --allow HOST    add HOST to allow_dev (or allow_llm with --net llm) in ~/.config/emu/policy.toml after asking; the
-                  rest of the file is kept as written. The host then reaches every session of that profile, whatever
-                  its tool. Refused when every session of that profile already reaches HOST.
+  --all           include the macOS VM's background traffic (vm-background)
+  --json          print a JSON array, one object per request; not with --allow
+  --allow HOST    add HOST to allow_dev (or allow_llm with --net llm) in policy.toml, for every session of that profile
   --net NET       with --allow: the profile whose list gets HOST (default dev)
-  --repo PATH     with --allow: add HOST to the allow_dev (or allow_llm) of the [repo] table of the repo at PATH
-                  instead, creating the table when there is none. Only that repo's sessions reach it. A registry host
-                  the read-only registry proxy serves (npm, PyPI, crates.io) is refused
-  --yes           with --allow: add without asking. A security override: it too needs a terminal (stdin and stdout)
-                  and no --no-input, unless the global unattended_overrides in policy.toml names allow
+  --repo PATH     with --allow: add HOST to the [repo] table of the repo at PATH instead, for its sessions only
+  --yes           with --allow: add without asking; a security override that still needs a terminal
 
-The proxy's allowlists are read when it starts: 'emu reload' restarts it so that HOST reaches new sessions and, after
-the restart, sessions already running. The restart resets their open connections and cuts their network until the
-proxy is rejoined to it. A repo's hosts need no reload: each of its sessions gets them when it starts.
+Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
 `
 )
 

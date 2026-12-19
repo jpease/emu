@@ -2,7 +2,8 @@
 
 Every `emu` command and subcommand, grouped by what you want to do. The last column goes to the page and section that
 document it. `emu help all` prints the same list from the program, `emu help CMD` (or `emu CMD --help`) prints one
-command in full, and [Arguments and help](running.md#arguments-and-help) says how help behaves.
+command's options with a link to the page that documents it, and [Arguments and help](running.md#arguments-and-help)
+says how help behaves.
 
 Every command takes `--no-input`: it never prompts, and a command that would ask fails with an `error:` line and a
 `try:` line naming the command to run instead (see [Unattended use](../guides/unattended-use.md)). A few commands are
@@ -27,7 +28,7 @@ Contents:
 | --- | --- | --- |
 | `run [tool] [repo]` | Runs an agent on a clone of the repo; the tool may come from `policy.toml`. | [Running sessions](running.md#options) |
 | `import [--json] [--accept-risky] [--task NAME] [repo]` | Brings the agent's work back, or task NAME's, as refs you can review. | [The import report](review.md#the-import-report) |
-| `land [--json] --branch NAME [--task NAME] [--apply] [repo]` | Merges (or with `--apply` stages) one imported commit into the checked-out branch after your confirmation; `land --abort [repo]` undoes an interrupted one. | [Landing a commit](landing.md#landing-a-commit) |
+| `land [--json] [--new-branch] [repo]` | Lands every branch that is ready as one series, after your confirmation; `--branch NAME [--task NAME]` (repeatable) names the commits instead, `--apply` stages one, `--push` pushes one for a pull request, and `land --abort [repo]` undoes an interrupted landing. | [Landing a commit](landing.md#landing-a-commit) |
 | `sync [--branch NAME] [repo]` | Fetches the host's branch into `refs/host/` in the repo's workspace; refused while a session is live. | [Iterating on a repo](../guides/iterating-on-a-repo.md) |
 
 ## Inspect and review

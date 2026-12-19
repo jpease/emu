@@ -219,6 +219,7 @@ emu land ~/src/app                                      # every finished task's 
     cannot remove keeps the workspace and record, its refs of landed work already deleted (`cannot remove task NAME
     ...; its imported refs were deleted, ...`); `emu task forget NAME` finishes it (`--landed` keeps it, as it has
     no branch left).
+  - Nothing is landed or pushed, and no host branch is touched.
   - Each forgotten task writes a `forget` line to the session record; `emu log` adds `refs deleted` when its refs
     went. No tool of the control surface runs it.
 
@@ -488,7 +489,7 @@ no conflicts
   `allowed_actions` are the next valid steps, from the recorded state alone. An action marked
   `"owner_step": true` is one no tool runs, so the lead agent shows it to the owner; actions a tool takes lack the
   field.
-  - `cancel` while the task runs or waits; `send` while it waits.
+  - `cancel` while the task is queued, runs or waits; `send` while it waits.
   - `emu import --task NAME REPO` once it is `ended` or `refused` (marked `"owner_step": true`).
   - Before that import, for an `ended` task one gate lets start or send take, one of them, never
     both: `start` (`emu task start NAME --prompt '<prompt>' REPO`, the prompt a placeholder) when its first session

@@ -92,8 +92,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
-- A usage error (such as a bare `emu land`) prints the error, the command's synopsis and `see emu <command> --help`,
-  not the whole help text. `--help` still prints it all.
+- A usage error (such as `emu land --push` with no `--branch`) prints the error, the command's synopsis and
+  `see emu <command> --help`, not the whole help text.
+- `emu <command> --help` prints the synopsis, a short description, the options and a `Docs:` link to the page that
+  documents the command, at your release's tag (or `main` for a build from a checkout). The long prose it used to
+  print is in [docs/reference/](docs/reference/README.md); `emu policy show --help` keeps its key listing.
 - `emu doctor` no longer counts the old container route's Docker volumes as a missing requirement; it names
   `emu doctor --legacy` and the command that removes them.
 - The `emu run` note about a missing key or login and the `emu doctor` env file line now point to

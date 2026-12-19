@@ -15,7 +15,7 @@ usage: emu <command> [args]
   version                      print the version (also emu --version)
 
   emu help all                 every command, with its options
-  emu <command> --help         one command in full (emu help <command> is the same)
+  emu <command> --help         one command's options and docs link (emu help <command> is the same)
 `
 
 // unknownUsage is the one line printed with an unknown command's error and its suggestion.
@@ -126,102 +126,122 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
 const (
 	syncUsage = `usage: emu sync [--branch NAME] [repo]
 
-  repo             the git repository (default: the one containing the current directory)
-  --branch NAME    fetch NAME instead of the branch the host has checked out
+Fetch the host's checked-out branch into refs/host/ in the repo's workspace. Refused while a session is live.
 
-Fetches the host's branch into refs/host/ in the repo's workspace. Refused while a session is live.
+  repo           the git repository (default: the one containing the current directory)
+  --branch NAME  fetch NAME instead of the branch the host has checked out
+
+Docs: {docs}/guides/iterating-on-a-repo.md
 `
 	verifyUsage = `usage: emu verify [--json] [--task NAME] [--branch NAME] [repo]
 
-  repo             the git repository (default: the one containing the current directory)
-  --branch NAME    verify the imported branch refs/agent/<slug>/NAME instead of the commit HEAD points at
-  --task NAME      with --branch: the branch imported from the task NAME's workspace (refs/agent/<task slug>/BRANCH)
-  --json           print one JSON object instead of text: {"repo", "branch", "imported", "commit", "flagged", "verify",
-                   "allowed_actions", "untrusted"}, where verify is the object emu review --json prints for a branch's
-                   verify result: state (passed, failed, timed_out or could_not_start), exit (the command's own
-                   status, null when it did not run), duration_ms, the whole kept output, the base's result
+Run the repo's policy verify command now, as emu import does, on the commit HEAD points at or on an imported branch,
+and show its result beside the base's. Exits 1 when the result flags the commit.
 
-Runs the repo's policy verify command exactly as emu import does: a container from the repo's session image whose only
-network reaches emu's registry proxy, a writable copy of the commit, 2048 processes and a 30-minute limit; on the macOS VM
-route a throwaway clone of the newest golden in a VM slot of its own, refused while both slots are in use. It gets what a session of the repo gets from
-the host's policy: include paths, the [repo.env] table, siblings, the base branch as origin/<base> and shm. Uncommitted
-changes are not in it.
-Prints the result and all the kept output (the last 8 KiB), and records it in $EMU_STATE/verify/<slug>.json as a
-manual run, which emu review shows for that commit and an import does not reuse. A run that flags the commit (the
-command failed or timed out, or it could not start: docker or ssh did not start the run, or a step of emu's own failed) exits
-1, whatever the command's own exit status was: the result shows that status (exit in --json), so it cannot be taken for emu's
-own exit 1 (refused) or 2 (usage). It exits 0 when the result is not flagged. During a long run emu says on stderr once a
-minute that it is still running. Refused when the policy sets no verify key, Docker is not running or the image extension is not built; on the
-macOS VM route when the route is not set up, both VM slots are in use, or the VM does not come up.
+  repo           the git repository (default: the one containing the current directory)
+  --branch NAME  verify the imported branch refs/agent/<slug>/NAME instead of HEAD
+  --task NAME    with --branch: the branch imported from task NAME's workspace
+  --json         print one JSON object instead of text
 
-It also shows the same command's result on the commit's base, for comparison only: a failing commit stays flagged
-whatever the base did. The base is the merge base with the host's HEAD for --branch, and with the policy base branch
-(or origin/HEAD) for HEAD. Each base and run key (command, image and the policy inputs) runs once; the result is cached in $EMU_STATE/verify/base/.
+Docs: {docs}/reference/verify.md#verifying-imported-branches
 `
-	upUsage     = "usage: emu up\n\nOn macOS, start this instance's proxy VM (Squid, the Go module proxy and the sessions' key forwarders and MCP\ngateways), which every session leaves through; it stops again after 10 minutes without a session. On a Linux host,\nstart the egress proxy and the Go module proxy (building its image when it is missing), and build the provider key\nforwarder and MCP gateway images when they are missing.\n"
-	downUsage   = "usage: emu down\n\nOn macOS, stop this instance's proxy VM; running sessions' watches do not start it again, the next emu run or\nemu up does. On a Linux host, stop the egress proxy and the Go module proxy.\n"
-	reloadUsage = "usage: emu reload\n\nApply an edit of the global allow_dev or allow_llm in policy.toml in the config directory. A [repo] table's allow_dev\nand allow_llm need no reload: each session of the repo gets them when it starts. On macOS the proxy VM is stopped,\nwhich renders its files at each boot: a running session boots it again at once with the current policy, the next one\notherwise. On a Linux host the proxy and the Go module proxy restart.\n"
+	upUsage = `usage: emu up
+
+Start the egress proxy: on macOS this instance's proxy VM, on a Linux host the proxy and the Go module proxy.
+
+Docs: {docs}/reference/allowlist.md#reloading-the-proxy
+`
+	downUsage = `usage: emu down
+
+Stop the egress proxy: on macOS this instance's proxy VM, on a Linux host the proxy and the Go module proxy.
+
+Docs: {docs}/reference/allowlist.md#reloading-the-proxy
+`
+	reloadUsage = `usage: emu reload
+
+Restart the egress proxy after an edit of the global allow_dev or allow_llm in policy.toml.
+
+Docs: {docs}/reference/allowlist.md#reloading-the-proxy
+`
 	// denied and allowed take the same arguments.
 	deniedUsage  = deniedAllowText
-	allowedUsage = "usage: emu allowed [--json] [N]\n\nShow the last N (default 40) allowed proxy requests: time, client address, the session that had the address\n(from the session record; - when unknown), result, url.\n\n  --json  print a JSON array, one object per request: time (RFC 3339), client, result, status, bytes, method, url,\n          untrusted (always true), session (\"\" when unknown)\n"
-	lsUsage      = "usage: emu ls [--json]\n\nList workspaces on both routes: size, last use, work emu import has not brought back, source repo; then the running\ncontainers and macOS VM sessions.\n\n  --json  print one JSON object instead of text: workspaces [{route, workspace, size_bytes, last_used, unimported {commits, dirty, unknown}, repo,\n          allowed_actions [{action, command}]}], images [{workspace, image, state}], other_volumes, containers [{name, status}],\n          sessions [{route, workspace, name}], complete, notes; size_bytes and last_used are null when unknown; the lists are [] when empty;\n          allowed_actions are the next valid commands (import, review, verify, land), never an override\n"
-	rmUsage      = `usage: emu rm [--force] [--archive DIR] [repo|workspace]
+	allowedUsage = `usage: emu allowed [--json] [N]
 
-Delete a repo's workspaces and HOMEs (logins, caches) on both routes, after asking. Refused while a session is live,
-and while they hold unimported work unless --force, which also skips the question. Without a terminal, or with
---no-input, it refuses unless --force is given. The repo's task workspaces go too; a task's unimported work refuses
-the removal even with --force.
+Show the last N (default 40) allowed proxy requests and the session that made each.
 
-  --archive DIR  first write each workspace's branches, the repo's own and its tasks', as a git bundle into DIR
-                 (made when missing), <workspace>.<route>.bundle, imported nowhere; then delete them as --force
-                 does, tasks with unimported work included. A repo path is not checked against the workspace's
-                 recorded repository, so it also takes the workspaces of a repo whose history was rewritten.
-                 Exit status 5: all was archived and removed, but a bundle (named in a note) needs commits it
-                 does not hold, so git fetch reads it only in a clone that holds them.
+  --json  print a JSON array, one object per request
+
+Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
+`
+	lsUsage = `usage: emu ls [--json]
+
+List workspaces on both routes (size, last use, work emu import has not brought back, source repo), then the running
+containers and macOS VM sessions.
+
+  --json  print one JSON object instead of text
+
+Docs: {docs}/reference/workspaces.md#listing-workspaces
+`
+	rmUsage = `usage: emu rm [--force] [--archive DIR] [repo|workspace]
+
+Delete a repo's workspaces and HOMEs (logins, caches) on both routes, its task workspaces included, after asking.
+Refused while a session is live, and while they hold unimported work unless --force.
+
+  repo|workspace  a repo path, a workspace name from emu ls, or a repo's basename
+  --force         skip the question and delete unimported work too (never a task's)
+  --archive DIR   first save each workspace's branches as a git bundle in DIR, then delete them as --force does
+
+Docs: {docs}/reference/workspaces.md#removing-workspaces
 `
 	logUsage = `usage: emu log [--json] [repo]
 
-Print the session record of the repo, oldest first, from $EMU_STATE/sessions.jsonl (kept forever): each session's start
-(id, tool, route, --net, --yolo, --issue/--pr/--issues, --publish, its subnet or guest address, image) and end (exit
-status and why: exited, deadline, disk-floor, oom, signal, egress-lost, vm-exited); each emu import (branches, commits,
-the paths accept_risky_paths accepted, the blocking paths, the secret scan, whether --accept-risky was given and whether
-it imported); each emu outbox --file (draft name, checksum, issue); emu quarantine and its lift. Prompts, keys and draft
-text are never recorded. A session whose emu run was killed has a start and no end.
+Print the repo's session record, oldest first: each session's start and end, imports, filed drafts and quarantines.
+Prompts, keys and draft text are never recorded.
 
-  --json  print the events as a JSON array of the record's objects; branch and draft names are the agent's
-          (untrusted: true); [] when there are none
+  --json  print the events as a JSON array
+
+Docs: {docs}/reference/session-record.md#reading-the-record
 `
 	quarantineUsage = `usage: emu quarantine [--lift] [repo]
 
-After a suspected compromise: mark the repo's workspaces, its task workspaces included, quarantined, so emu run, emu
-import, emu sync, emu clean and scheduled runs refuse them, emu gc passes them over and no new task starts; stop the
-emu command using each (a session's emu run gets SIGTERM, as on a logout) and any session container left running.
-Nothing is deleted: the workspace and HOME volumes (or the macOS VM store) stay. It prints a read-only, network-less
-docker command to inspect the volumes, where the macOS VM store is, and how to lift or discard the quarantine. emu rm
---force discards it.
+After a suspected compromise: stop the repo's sessions and mark its workspaces, its tasks' included, so that emu run,
+import, sync, clean and scheduled runs refuse them. Nothing is deleted; it prints how to inspect them.
 
-  --lift  remove the mark, after asking; it needs a person at a terminal (stdin and stdout) and no --no-input
+  --lift  remove the mark, after asking; it needs a person at a terminal and no --no-input
+
+Docs: {docs}/reference/session-record.md#quarantine
 `
 	gcUsage = `usage: emu gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]]
 
-List idle workspaces matching every criterion and holding no unimported work (AGE e.g. 30d; SIZE e.g. 2g);
---delete removes them after asking. --force skips the question (it never deletes unimported work here); without a
-terminal, or with --no-input, --delete refuses unless --force is given. --delete also prunes the Go module proxy's
-cache ($EMU_STATE/gomod) to 10 GiB, least recently used first.
+List idle workspaces that match every criterion and hold no unimported work; --delete removes them after asking.
 
---json prints one JSON object instead of the lines: {"delete", "workspaces": [{route, workspace, action, reason,
-size_bytes, last_used, repo, untrusted}], "reclaimed_bytes", "reclaimed_exact", "go_mod_cache"}. action is would_remove,
-removed, keep (reason says why) or failed; size_bytes and last_used are null when unknown. Exit status: 0, or 1 when a
-workspace could not be removed or the question was declined; 2 for a usage error.
+  --older-than AGE    last used longer ago than AGE (e.g. 30d, 12h)
+  --larger-than SIZE  larger than SIZE (e.g. 2g)
+  --delete            remove them after asking, and prune the Go module proxy's cache to 10 GiB
+  --force             with --delete: skip the question (it never deletes unimported work)
+  --json              print one JSON object instead of the lines
+
+Docs: {docs}/reference/workspaces.md#removing-old-workspaces-emu-gc
 `
 	cleanUsage = `usage: emu clean [--home | --caches | --lang NAME[,NAME]...] [--force] [repo|workspace]
 
-Delete a repo's build output (target/, node_modules/, .build/, _build/ ...) on both routes, after asking; --caches
-also its HOME dependency caches. --home deletes the repo's HOME instead (logins, tool settings, shell history, caches:
-everything an earlier session may have left for the next one) and keeps the clone. Refused while a session is live.
---force skips the question; without a terminal, or with --no-input, it is required.
+Delete a repo's build output (target/, node_modules/, ...) on both routes, after asking. Refused while a session is
+live.
+
+  --caches         also delete its HOME dependency caches
+  --lang NAME,...  the languages whose build output goes (default: those of the repo's tracked files)
+  --home           delete the repo's HOME instead (logins, tool settings, shell history, caches); the clone stays
+  --force          skip the question; required without a terminal or with --no-input
+
+Docs: {docs}/reference/build-output.md#cleaning-build-output-and-home
 `
-	reapUsage  = "usage: emu reap\n\nStop containers past their --timeout deadline, and containers whose --min-free floor is above Docker's free disk\nspace; remove orphan key forwarders (emu.session containers whose session container is gone or has ended); delete macOS VM clones whose export was recorded, and unload the vm-pf rules when no emu VM of any instance runs (a\nLaunchAgent from 'just install' runs it every 10s). It touches only containers and networks of its own emu instance (the\nhash of $EMU_STATE in their emu.instance label) or with no such label. A run starts no docker or sudo command unless a\nmarker (reap/active in $EMU_STATE, vm/pf.loaded in $EMU_HOST_STATE) says that an emu process may have made something it acts on; it looks\nanyway once a day.\n"
+	reapUsage = `usage: emu reap
+
+Clean up what ended sessions and runs left: stop containers past their deadline or below their free-space floor,
+remove orphan key forwarders and leftover networks, and delete exported macOS VM clones. Runs every 10s on macOS.
+
+Docs: {docs}/reference/environment.md#session-watchers
+`
 	watchUsage = `usage: emu watch --pid PID --pid-start USEC --session ID --deadline UNIX --min-free BYTES
 
 Started by emu run, not by hand. Waits for emu run (PID, which started at USEC microseconds after the Unix epoch;
@@ -235,37 +255,16 @@ network. Exits at once if the container ends first. One watcher per session.
        emu doctor --task REPO --hooks
        emu doctor --legacy
 
-  --json       print one JSON object instead of the report: {"ok", "failed", "checks": [{route, name, state, detail,
-               fix, required}]}, the checks in report order. state is ok, missing or skipped; fix is "" unless the check
-               is missing; ok is false (and failed counts them) when a required check is missing. Exit status as below.
-  --task REPO  also check what the tasks of REPO (emu task start) need, from the policy and the repo's tracked files.
-  --hooks      with --task, after the checks: try the repo's commit_hook and commit_msg_hook in a shell session of REPO.
-               It commits a one-line change with an AI attribution trailer in a scratch clone inside the session and
-               prints each hook's exit status, time and last output lines, and the message as committed. Nothing is
-               imported and the workspace keeps no commit. Takes no --json; exits 1 when a hook refuses the commit.
-  --legacy     instead of the checks, report each workspace volume (emu-ws-*) of the old container route: its repo, the
-               commits it holds that the host repo lacks, and its uncommitted files. Read-only: short containers with no
-               network and the volume mounted read-only. Takes no --json or --task.
+Check what each route needs on this host and print the command that fixes each missing piece. It changes nothing,
+and exits 1 when a required check is missing.
 
-Check what this host has of what emu needs, and print the command that fixes each missing piece. It changes nothing.
+  --json       print one JSON object instead of the report
+  --task REPO  also check whether emu task start can start tasks of REPO, and what they need
+  --hooks      with --task: try the repo's commit hooks in a shell session of REPO; takes no --json
+  --legacy     instead of the checks, report the old container route's workspace volumes (read-only); takes no
+               --json or --task
 
-container route (every platform): the docker CLI, the daemon, docker buildx (BuildKit), docker compose, and the image
-  built from this binary's assets (emu build refresh).
-macOS only: Xcode and Swift 6 (build emu-vm), emu-vm beside emu and signed, vm-pf and its sudoers rule against the copy
-  this binary ships (emu vm install), srt for emu host, and the com.emu.reap LaunchAgent (emu install). The golden
-  image is not checked here: emu vm doctor boots a clone of it.
-tasks (--task): whether emu task start can start a task of REPO (the policy tool, else task_tools; required), what its
-  worker reaches on task_net (llm: the model API only; dev: GitHub and emu's registry proxy), with one line per
-  language the repo uses (go modules, npm, python, rust, hex and swift packages): its registry on dev, none on llm,
-  the caps it runs under (mem, cpus, timeout, min_free, machine_cap), whether verify checks its imported branches, and
-  whether the running proxy serves the current allowlist (a stale one refuses every start while a session runs). Each
-  missing line names the policy key or command that changes it. A commit hooks line names the host's pre-commit and
-  commit-msg hooks (.git/hooks or core.hooksPath) whose commit_hook or commit_msg_hook is unset, with the lines that
-  run them in a session, commit_msg_hook first; a hook runs there with the session image's tools. It reads the hooks'
-  paths and text and runs none.
-
-Exits 1 when a container route check, or with --task the task start check, fails (a required check is missing); the
-other checks are reported but do not decide the exit status.
+Docs: {docs}/reference/doctor.md
 `
 
 	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
@@ -285,10 +284,14 @@ stops while sessions use it, and it stops after 10 minutes without one; emu down
 
 Show whether this instance's proxy VM runs (its address, boot and slot), why its last boot ended, its bundle and the
 service images it holds, and its supervisor's log.
+
+Docs: {docs}/reference/linux-vm-route.md#the-proxy-vm
 `
 	vmProxyStopUsage = `usage: emu vm proxy stop
 
 Shut this instance's proxy VM down and end its supervisor; a VM session that runs or starts boots it again.
+
+Docs: {docs}/reference/linux-vm-route.md#the-proxy-vm
 `
 	vmProxyServeUsage = `usage: emu vm proxy serve [--idle DURATION]
 
@@ -297,22 +300,23 @@ long it runs without a session before it stops the proxy VM (default 10m).
 `
 	vmInstallUsage = `usage: emu vm install
 
-Install the root-owned pf helper /usr/local/libexec/emu-vm/vm-pf and /etc/sudoers.d/emu-vm, which lets you run
-exactly 'vm-pf up', 'vm-pf down', 'vm-pf check' and 'vm-pf neighbours' (read-only) as root without a password (needs
-sudo; run once, and again after an emu update changes vm-pf). vm-pf loads its pf rules only while an emu VM runs;
-installing loads none.
-`
-	vmUninstallUsage = "usage: emu vm uninstall\n\nRemove vm-pf and its sudoers rule (needs sudo). Refused while vm-pf's pf rules are loaded.\n"
-	vmDoctorUsage    = `usage: emu vm doctor
+Install the root-owned pf helper vm-pf and the sudoers rule that lets you run its four commands as root without a
+password (needs sudo; run once, and again after an emu update changes vm-pf).
 
-Verify that vm-pf is installed root-owned and matches this emu binary, that sudo allows exactly its four commands,
-show whether its pf rules are loaded, and check that emu-vm beside emu carries the virtualization entitlement. Then
-check the newest golden image in vm_dir: present, not running, its base not running, and, in a throwaway clone booted
-for the purpose (it takes a VM slot), that the guest user agent cannot list the admin's home, scutil --dns shows no
-inherited search domain, agent is neither staff-primary nor admin, the proxy and ad-hoc signing variables are set,
-agent's simulator device exists, loginwindow logs agent in to the desktop, the guest's own pf filter (inbound only from
-the host) is loaded, and testmanagerd (which a macOS-destination xcodebuild test
-needs) comes up in that desktop session within 60 seconds.
+Docs: {docs}/apple.md#setup
+`
+	vmUninstallUsage = `usage: emu vm uninstall
+
+Remove vm-pf and its sudoers rule (needs sudo). Refused while vm-pf's pf rules are loaded.
+
+Docs: {docs}/install.md#uninstalling
+`
+	vmDoctorUsage = `usage: emu vm doctor
+
+Verify vm-pf and its sudoers rule against this binary, show the pf state and check emu-vm's entitlement; then check
+the newest golden image, in a throwaway clone booted for the purpose (it takes a VM slot).
+
+Docs: {docs}/apple.md#setup
 `
 	vmGoldenUsage = `usage: emu vm golden <create|provision|ls|rm|linux>
 
@@ -322,57 +326,45 @@ describes one.
 `
 	vmGoldenCreateUsage = `usage: emu vm golden create [IPSW]
 
-Make the base image vm_dir/base.bundle: install macOS from IPSW (a restore image file, or an https URL downloaded
-into vm_dir/ipsw; 'emu-vm ipsw-url' prints the newest), then boot it in a window for the one manual step: Setup
-Assistant, Remote Login on, and admin-setup.sh run in the guest's Terminal, which gives the admin account emu's key
-and passwordless sudo, replaces the admin password typed in Setup Assistant with one nobody keeps (it asks for it
-once), and reports the guest's SSH host key. emu pins that key in ~/.config/emu/vm/known_hosts, waits
-for ssh as the admin, and shuts the guest down. A run that stopped after the install resumes without IPSW. Takes a
-VM slot.
+Install macOS into the base image vm_dir/base.bundle and boot it in a window for the one manual Setup Assistant
+step. Takes a VM slot.
+
+  IPSW  a restore image file, or an https URL to download ('emu-vm ipsw-url' prints the newest); a run that stopped
+        after the install resumes without it
+
+Docs: {docs}/apple.md#setup
 `
 	vmGoldenProvisionUsage = `usage: emu vm golden provision [--trial NAME]
 
-Clone the base image, boot the clone and provision it over ssh as the admin: chmod 700 on the admin's home, the
-search domain and proxy settings, ad-hoc signing, the unprivileged user agent with its own key and simulator device,
-the host's Xcode and iOS simulator runtime; then check it as agent, shut it down and publish it as
-vm_dir/golden-<time>-<digest>.bundle, deleting older goldens. Nothing happens when a golden of the same scripts, agent
-key, Xcode and runtime exists. Takes a VM slot.
+Provision a clone of the base image over ssh and publish it as the newest golden, the one sessions clone, deleting
+the older ones. Nothing happens when a golden of the same inputs exists. Takes a VM slot.
 
-  --trial NAME   build the trial golden vm_dir/trial-NAME.bundle instead: it is not published as the newest golden,
-                 no golden is deleted, and an existing golden of the same inputs does not stop it. Only a session
-                 started with emu run --golden NAME clones it; emu vm golden rm NAME deletes it. NAME is lower-case
-                 letters, digits and hyphens.
+  --trial NAME  build the trial golden vm_dir/trial-NAME.bundle instead, which only emu run --golden NAME clones
+
+Docs: {docs}/apple.md#trying-a-golden-without-replacing-the-current-one
 `
 	vmGoldenLsUsage = `usage: emu vm golden ls
 
-List the golden images in vm_dir, oldest first: name, publication time (UTC), the digest of what provisioning put in
-them, and state; then the trial goldens (emu vm golden provision --trial). The newest golden is the one every session
-clones; an older one is deleted by the next provision. Then the Linux goldens (emu vm golden linux; MACOS column
-linux, DIGEST that of their disk archive and session images), the newest marked as the one Linux VM sessions clone.
-Then the scratch bundles of a provision, doctor, verify or Linux golden run (provision-PID.bundle, doctor-PID.bundle,
-verify-PID.bundle, linux-PID.bundle): one whose process is gone and whose lock is free is marked stray, and the next
-emu reap, emu vm golden provision or emu vm doctor deletes it. Boots nothing.
+List the golden images in vm_dir, the trials, the Linux goldens and leftover scratch bundles, marking the goldens
+sessions clone and the stray bundles. Boots nothing.
+
+Docs: {docs}/apple.md#trying-a-golden-without-replacing-the-current-one
 `
 	vmGoldenLinuxUsage = `usage: emu vm golden linux [--file ARCHIVE] [--disk-gb N]
 
-Make the Linux golden image from emu's published Linux guest image: pull the image linux-image.pin names for this
-emu's image sources by its manifest digest, refuse it unless its manifest, its assets annotation and its disk match,
-and create vm_dir/linux-golden-<digest>.bundle from it with emu-vm linux-create. The golden's first boot gets a seed
-with a host key made here (pinned beside the golden in linux-golden-<digest>.bundle.known_hosts) and the admin's and
-agent's keys (~/.config/emu/vm/linux/); cloud-init installs them, disables itself, and the guest powers off. A
-second boot loads this host's session image (emu:latest, which must be built from this emu's sources: emu build
-refresh) and every image extension built on it into the guest's Docker, recorded in
-linux-golden-<digest>.bundle.images; Linux VM sessions run their tool in a container of it. The digest covers the
-archive and those images. Nothing happens when that golden exists; a new one replaces the older Linux goldens.
-Run it again after emu build refresh or emu build NAME: sessions refuse a golden without this emu's session image.
+Pull and verify the pinned Linux guest image and make the Linux golden from it, with this host's session image and
+image extensions loaded. Run it again after emu build refresh or emu build NAME.
 
-  --file ARCHIVE   use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz) instead of the
-                   published image; no pin checks it
-  --disk-gb N      the golden's disk size, sparse (default 32); every clone has it
+  --file ARCHIVE  use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz); no pin checks it
+  --disk-gb N     the golden's disk size in GB, sparse (default 32)
+
+Docs: {docs}/reference/linux-vm-route.md#linux-guest-image
 `
 	vmGoldenRmUsage = `usage: emu vm golden rm NAME
 
-Delete the trial golden NAME (vm_dir/trial-NAME.bundle), or the golden bundle called NAME (golden-<time>-<digest>.bundle)
-when it is not the newest: the newest is the one every session clones. A bundle a VM is running stays.
+Delete the trial golden NAME, or the older golden bundle called NAME; the newest golden, which sessions clone, and a
+bundle a VM is running stay.
+
+Docs: {docs}/apple.md#trying-a-golden-without-replacing-the-current-one
 `
 )

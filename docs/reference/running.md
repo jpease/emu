@@ -29,16 +29,19 @@ checkout's tasks (see [Delegated tasks](../guides/delegated-tasks.md)).
 
 Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `--timeout 8h`,
 `--idle-timeout DUR|off`, `--min-free 10g`, `--max-build 5g`, `--max-home 1g`, `--fresh [--force]`,
-`--branch NAME`, `--force-linux`, `--wait`, `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
+`--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` is a whole number with an m, g or t suffix; a bare number
   is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds.
-- **`--fresh`** refuses, like `rm`, while the workspace holds unimported work or its work cannot be measured. It asks
-  before discarding the clone. `--force` overrides the refusal, and is required without a terminal or with
+- **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
+  `--fresh` only.
+- **`--fresh`** refuses while a session of the repo is live. Like `rm`, it also refuses while the workspace holds
+  unimported work or its work cannot be measured, and asks before discarding the clone. `--force` overrides that
+  refusal and the question, and is required without a terminal or with
   `--no-input` (see [Unattended use](../guides/unattended-use.md)). For the workspace of another repository (see
   [Workspaces](workspaces.md)) it also discards the HOME, and the question says so.
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
-  except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--issue`, `--pr`,
+  except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`, `--pr`,
   `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the repo's policy `include` and
   `publish` lists.
 
@@ -110,8 +113,10 @@ starting with `-` cannot be a program; the `try:` line names the right form.
 [Commands](commands.md) lists every `emu` command and subcommand with its options, grouped by task, and links each to
 the section that documents it.
 
-`-h`/`--help` on any command prints that command's usage and exits 0 before it does anything, with or without
-Docker. An unexpected argument exits 2 with the same usage.
+`-h`/`--help` on any command prints its synopsis, a short description, its operands and options, and a `Docs:` line
+linking the page that documents it, then exits 0 before it does anything, with or without Docker. The link is to the
+docs of the version you run: a release's tag, or `main` for any other build. An unexpected argument exits 2 with the
+synopsis and a pointer to `--help`.
 
 `emu`, `emu -h` and `emu --help` print a short overview of about fifteen lines: the daily-loop commands (`run`,
 `import`, `review`, `land`), a few others, and the two ways to see more.
@@ -146,7 +151,7 @@ usage: emu <command> [args]
   version                      print the version (also emu --version)
 
   emu help all                 every command, with its options
-  emu <command> --help         one command in full (emu help <command> is the same)
+  emu <command> --help         one command's options and docs link (emu help <command> is the same)
 ```
 
 Design: D-114 ([DECISIONS.md](../../DECISIONS.md)).

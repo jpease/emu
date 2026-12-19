@@ -48,7 +48,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   - `memory` appears only when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds the Linux VM memory cap
     (`linux_vm_mem`, else half the host's memory, D-402): that many sessions cannot run at once and the others queue.
     It is missing, not required, and its fix is to lower `mem` or `machine_cap` or raise `linux_vm_mem`.
-  - `worker network` names `task_net` and its source, and what that profile reaches.
+  - `worker network` names `task_net` and its source, and what that profile reaches (`llm`: the model API only;
+    `dev`: GitHub and emu's registry proxy too).
   - One line per language the repo's tracked files show (`go modules`, `npm packages`, `python packages`,
     `rust crates`, `hex packages`, `swift packages`): ok on `dev`, saying how the worker reaches the registry, and
     missing on `llm` with the fix `task_net = "dev"`.
@@ -65,7 +66,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     the safe first step; `--hooks` tries a `commit_hook` before tasks rely on it. `emu lead` prints this line as a
     note, like the other advice.
   - `proxy` is missing when the running proxy serves an older allowlist than this emu and policy render; its fix is
-    `emu reload`. It is skipped when no proxy runs.
+    `emu reload`. A stale proxy refuses every session start while a session runs. It is skipped when no proxy runs.
 
   Only `task start` changes the exit status. See [Running tasks for a repo](host-agents.md#running-tasks-for-a-repo).
 

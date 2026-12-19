@@ -28,25 +28,12 @@ The lead agent itself is started with 'emu lead claude|codex|omp'; 'emu host set
 `
 	hostServeUsage = `usage: emu host serve [repo]
 
-Serve the task control surface of the repo until stopped (Ctrl-C, SIGTERM): emu's task verbs as typed MCP tools
-for a lead agent, on the owner-only Unix socket $EMU_STATE/host/<slug>.sock. Run it outside the lead tool's sandbox,
-as the owner; the lead tool starts the MCP front 'emu-taskctl SOCKET' as an MCP server, and its sandbox profile allows
-that one socket. The front only forwards; every check runs here.
-
-The tools are task_start, task_status, task_result, task_list, task_send,
-task_cancel, task_review and task_land_request. Every task they touch is the repo's: no tool takes a repo, a path, a
-network profile or a flag, and an argument a tool does not name is refused. A start runs as 'emu task start' does
-(the repo's policy tool and caps, --net llm unless the owner's task_net says dev). task_review does not mark a branch
-reviewed. task_land_request lands and pushes nothing: it records the request, prints it here and returns 'emu land
---task NAME --branch B REPO' ('emu land REPO' while two or more requests are open), which the owner runs and confirms,
-and, when the repo's policy sets push_remote and push_repo, 'emu land --push --task NAME --branch B REPO' beside it.
-emu host serve never pushes. Text the session wrote is returned only inside objects marked
-"untrusted": true. Every call, a refused one too, is written to the session record (emu log REPO: "call ... via
-control"), and one line per call is printed here.
+Serve the repo's task tools to a lead agent as typed MCP tools, on an owner-only Unix socket, until stopped. Run it
+outside the lead tool's sandbox; one server per repo. 'emu lead' runs it itself.
 
   repo   the git repository (default: the one containing the current directory)
 
-One server per repo; a second is refused while the first runs.
+Docs: {docs}/reference/host-agents.md#the-task-control-surface-emu-host-serve
 `
 )
 

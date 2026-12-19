@@ -163,7 +163,9 @@ emu host serve ~/src/app
   `land requested: task NAME branch B at COMMIT; the owner lands it with: emu land --task NAME --branch B REPO` on
   the server's output and returns
   `{"requested": true, "landed": false, "task", "branch": {...}, "owner_step": {"action": "land", "command"}, "note", "untrusted": true}`.
-  The owner runs `owner_step`, which shows emu's own confirmation.
+  The owner runs `owner_step`, which shows emu's own confirmation. When the repo's policy sets `push_remote` and
+  `push_repo`, the object also holds `owner_step_push`, `emu land --push --task NAME --branch B REPO`. The server
+  never pushes.
   - While two or more requests are open, `owner_step` is `emu land REPO`, and the note says how many. A request is
     open while emu's session record holds it without a refusal and its branch is still at the commit it named and
     still `imported` or `reviewed`; asking again for the same branch counts once. `emu land REPO` lands every branch
@@ -285,9 +287,10 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
 - **`emu host setup` options:**
   - `--print` shows the profile and writes nothing.
   - `--web` leaves the tool's server-side web search on. It runs at the provider, beyond srt, and its results are
-    untrusted.
-  - `--domain HOST` (repeatable) allows another host. omp reaches the provider of the model the owner picks, and
-    only `api.anthropic.com` is allowed by default.
+    untrusted. The tool's client-side fetch stays blocked by srt's network allowlist.
+  - `--domain HOST` (repeatable) allows another host, a name such as `api.example.com` or a wildcard such as
+    `*.example.com`. omp reaches the provider of the model the owner picks, and only `api.anthropic.com` is allowed
+    by default.
   - `--mcp-config FILE` names local stdio MCP servers to keep:
     `{"mcpServers": {"name": {"command": "/abs/path", "args": [...], "env": {...}}}}`. They run inside the sandbox,
     so they reach only what it lets the tool reach.

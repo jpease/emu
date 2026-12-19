@@ -36,23 +36,27 @@ policy.toml, enabled per repo by its mcp key; the OAuth login, its tokens and ev
 `
 	mcpLoginUsage = `usage: emu mcp login [--new-issuer] NAME
 
-Log in to the MCP server NAME of policy.toml with OAuth in the host's browser. emu reads the server's protected
-resource metadata, finds its authorization server (it must be the policy issuer when set), registers emu as a client
-(a Client ID Metadata Document, else Dynamic Client Registration, else the policy client_id), prints the
-authorization host and the scopes it asks for, waits for Enter at a terminal, opens the browser and waits up to five
-minutes for the redirect to a loopback port. The tokens go into $EMU_STATE/mcp/tokens.env (dotenvx-encrypted when the
-env file is, else mode 600); emu prints the granted scopes and the expiry, never a token.
+Log in to the MCP server NAME of policy.toml with OAuth in the host's browser, after Enter at a terminal. The tokens
+stay on the host, in $EMU_STATE/mcp/tokens.env; emu prints the granted scopes and the expiry, never a token.
 
+  NAME          the [mcp_server.NAME] table of policy.toml
   --new-issuer  accept an authorization server other than the one of the stored login
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 	mcpLogoutUsage = `usage: emu mcp logout NAME
 
 Revoke the stored refresh token of NAME where its authorization server offers revocation, and delete the login.
+
+  NAME  the [mcp_server.NAME] table of policy.toml
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 	mcpStatusUsage = `usage: emu mcp status
 
-List every [mcp_server] of policy.toml with its login: logged in (scopes, expiry), not logged in, or void (a login
-made for another url or issuer, or one whose refresh the server refused). It never prints a token.
+List every [mcp_server] of policy.toml with its login: logged in, not logged in, or void. It never prints a token.
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 )
 

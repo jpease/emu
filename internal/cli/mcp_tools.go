@@ -25,16 +25,14 @@ import (
 
 const mcpToolsUsage = `usage: emu mcp tools NAME [--approve [TOOL...]]
 
-List the tools the MCP server NAME offers, fetched from the host with the stored login through the proxy's mcp
-listener: each tool's name, its policy class (read, auto, write, or hidden when no list names it), whether its
-current definition is approved, the annotations the server claims (hints only: they decide nothing) and its cleaned
-description. Tools that policy lists in none of read, auto and write are printed as suggested TOML, tools that claim
-readOnlyHint under read and the rest under write, for you to edit into [mcp_server.NAME].
+List the tools the MCP server NAME offers, with their policy class and whether their current definition is approved;
+tools no policy list names are printed as suggested TOML. A session sees a tool only while its definition is approved.
 
-A session sees a listed tool only once you have approved its current definition, and again after any change to it.
-
+  NAME                 the [mcp_server.NAME] table of policy.toml
   --approve [TOOL...]  approve the current definition of the named tools, or of every tool policy lists when none
-                       is named, into $EMU_STATE/mcp/approved/NAME.json. Needs a person at a terminal.
+                       is named. Needs a person at a terminal.
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 
 type mcpToolsCommand struct {

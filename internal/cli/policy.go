@@ -29,17 +29,11 @@ describes the file.
 `
 	policyShowUsage = `usage: emu policy show [--json] [repo]
 
+Print the settings emu run applies to repo when no flag overrides them, each with its source: default, policy (the
+global keys) or policy [repo] (the repo's table), then the global extra allowlist hosts.
+
   repo     the git repository (default: the one containing the current directory)
   --json   print one JSON object instead of text
-
-Print the settings emu run applies to repo when no flag overrides them, each with its source: default, policy (the
-global keys) or policy [repo] (the repo's table; for a linked worktree with no table of its own, its main repo's,
-named in a comment line), then the global extra allowlist hosts. The repo's own allow_llm and allow_dev are settings
-with source policy [repo].
-
---json prints {"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [host...],
-"allow_llm": [host...], "worktree_of"}: the same settings and sources, the lists the global ones, empty when unset (so
-no source); worktree_of, only for a linked worktree using its main repo's table, is that repo.
 
 ~/.config/emu/policy.toml ($EMU_CONFIG/policy.toml); emu never reads policy from a repo:
 
@@ -135,105 +129,9 @@ env, include, context, base, build_output, accept_risky_paths, block_paths, issu
 verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
-repo-only; must come before a [repo."PATH".env] table. env names containing KEY, TOKEN, SECRET, PASSWORD or
-CREDENTIAL, GIT_CONFIG_* names (git's configuration channel, which emu uses for its hooks), token-shaped values,
-and names emu sets or provider keys are refused, and so are names that would point a Docker client at an engine
-(DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG and every TESTCONTAINERS_* name).
-accept_risky_paths entries are literal paths relative to the repo root (no globs, . or ..), each covering that path
-and everything below it; hook and agent settings paths below a named directory (.raven/git-hooks/, .claude/hooks/,
-.claude/settings.json, ...) stay blocked unless named themselves.
-route (repo-only) is container or macos and replaces the detection of Apple-platform repos (Package.swift, Xcode
-projects), for a repo that mixes them with other code; --force-linux still wins for one run. Every command that picks
-a repo's route (run, sync, import, outbox) obeys it.
-docker and verify_docker (repo-only, true or false, default false) ask for a Docker engine of the repo's own: docker
-for its sessions and tasks, verify_docker (needs verify, not docker) for its verify runs. docker_mem (repo-only, a size
-such as 4g, needs one of them on; default the sessions' mem) is that engine's memory. Neither goes with route =
-"macos": the macOS VM route has no Docker engine. Only the Linux VM route (the Linux route on macOS) serves them,
-with an engine in each session's VM; on a Linux host, where the engine VM does not run, an engine would share the
-host's own kernel with no reaper to stop it, so a session or verify run that turns one on is refused there. emu
-policy show marks them refused.
-siblings (repo-only) lists directories relative to the repo root that resolve outside it. Each is copied read-only
-into the session at the same position relative to the session's repo root, so the repo's relative symlinks into a
-sibling checkout resolve; the copy is refreshed at every start, size-capped like home_seed and never exported.
-issues_repo is owner/name and may differ from the code's repo; emu never derives it from the repo.
-push_remote and push_repo (repo-only) enable emu land --push: the remote must exist in the host repo's .git/config and
-its effective fetch and push URLs (after insteadOf and pushInsteadOf; exactly one each) must name push_repo on gh_host.
-ci_paths entries are literal paths like block_paths; a commit changing one of them or .github/workflows or
-.github/actions refuses emu land --push unless push_allow_ci_changes = true.
-allow_dev and allow_llm in a [repo] table reach that repo's sessions alone (allow_llm on both profiles, allow_dev on
-dev): each session gets an allow rule when it starts, for its own subnet in a container or its VM slot's listeners in
-a macOS VM, applied with squid -k reconfigure, so no emu reload is needed. A registry host the read-only registry
-proxy serves (registry.npmjs.org, pypi.org, crates.io and their file hosts) is refused there.
-allow_public_tracker (repo-only, default false): emu run warns whenever a public issues_repo's text is staged outside
---net llm, and refuses when the run is --yolo or has no terminal to ask (a schedule); this key lets those through.
-Without it, --issue N (and a task's issues) is still let through when every issue and comment fetched is by an owner,
-member or collaborator; --pr and --issues never are.
-gh_host (global only) pins the host's gh to one GitHub host; emu always sets GH_HOST, whatever the shell has.
-image (repo-only) names an image extension defined in ~/.config/emu/images/NAME/ and built by emu build
-NAME; the repo's container sessions run it instead of the base image, and refuse to start until it is built.
-publish ports (1-65535) are each published at the same port of the session's own loopback address; --publish adds
-to them.
-verify is one command line (no newline or control characters) that emu import runs with bash -c against a checkout of
-each imported branch, in a fresh container from the repo's session image whose only network reaches emu's read-only
-registry proxy, with no HOME or workspace of the session's and no provider keys, as the agent user, capped at the
-repo's cpus and mem, 2048 processes and 30 minutes. On the macOS VM route it runs in a throwaway clone of the newest
-golden, in a VM slot of its own (no free slot: not run, never waited for), reaching the registry proxy alone; its 30
-minutes start once the VM is up. A failure, a timeout or a run that could not start flags the branch in the import
-summary and emu review; it never blocks the import. emu verify runs the same command now, on HEAD or with --branch on an imported branch. A session's emu-verify runs
-it on a clean clone of HEAD as feedback. Only import's run counts.
-verify_timeout (repo-only, needs verify) replaces the 30 minutes with a limit from 5m to 4h, for import's run, emu
-verify and the session's emu-verify, on both routes. verify_allow (repo-only, needs verify) lists hosts the run also
-reaches through emu's proxy, as allow_dev hosts reach a session: a container run's own network gets the proxy, a macOS
-VM run its slot's verify listener, and either allows those hosts alone (no GitHub unless listed). The registry hosts
-allow_dev refuses are refused here too. The import summary, emu review and --json name the hosts a run reached.
-verify_report (repo-only, needs verify) is FORMAT:PATH: the test report the verify command writes, PATH relative to
-the checkout and inside it. The one format is junit (JUnit XML); other formats can be added. With it, emu import
-compares the branch's report with the same command's on the branch's base (cached beside the base result) and
-the summary lists the failures that are new, fixed and unchanged and the base's failing tests that disappeared
-(deleted, skipped or renamed). A failing branch whose report has no new failure and no disappeared failing test is
-not flagged, the only way a flag goes away; a branch that exited 0 is flagged for a new failure or a disappeared
-one. Without a usable report on both runs (missing, over 4 MiB, malformed, no tests, a failing exit its report does
-not show) there is no comparison: both exit statuses are shown and a failing branch stays flagged. A run that timed
-out or could not start is always flagged. The report is the command's own file and test names are untrusted, shown
-sanitized and fenced; emu verify applies the same rule.
-commit_hook and commit_msg_hook (repo-only) are one command line each, like verify, that run with bash -c in the
-session, in its image and workspace, on both routes: commit_hook from git's pre-commit hook in the work tree's top
-directory, commit_msg_hook from commit-msg with the message file as $1. A failure refuses the commit with the
-command's output. When the repo sets commit_hook and the session has the import pre-check ($EMU_PRECHECK), the
-pre-commit hook runs the pre-check first, and a commit emu import would refuse is refused too. emu installs the hooks
-read-only outside the workspace and HOME and selects them with GIT_CONFIG_COUNT in the session's environment, so
-editing the clone's .git/config or the repo does not change them; the repo's own hooks do not run. They are advice:
-git commit --no-verify skips them, nothing records a passing run, and import's checks and the owner's review stay the
-gate.
-provider_tools (repo-only) names provider-side tools a held key's forwarder lets through: web_search, web_fetch and
-code_execution; anything else is a policy error. Without it every provider-side tool is refused, and remote MCP
-servers and stored objects (files, stored responses, cached content, containers) are refused always. A session
-whose login is in HOME, not held by the forwarder, talks to the provider directly and is not filtered.
-allow_betas (repo-only) lists extra anthropic-beta values (each name-YYYY-MM-DD) the forwarder lets through for this
-repo's Claude sessions beyond its built-in list, so a new Claude Code beta needs no emu release; a beta that turns on
-a provider-side tool is refused here (use provider_tools). Without it a beta not on the built-in list gets a 403.
-home_seed (global only) copies each host file or directory into the session's HOME at every session start (container
-and macOS VM routes), replacing what the last start placed; a session's edits never persist or reach the host,
-and nothing emu did not place is deleted or overwritten. Credential, token, key and session stores (auth.json,
-.credentials.json, .netrc, .ssh, .env*, ~/.config/emu, ...) and symlinks that leave a listed directory are refused
-before anything is copied, as is a seed over 64 MiB; docs/reference/owner-config.md lists the full deny list.
-mcp_server.NAME (global only; NAME is 1-32 of a-z, 0-9, -) defines a remote MCP server: url, and the exact tool names
-in read, auto and write (one list each; any other tool is hidden). mcp (repo-only) names the servers a repo's
-sessions get; [repo."PATH".mcp_pins.NAME] ties an argument to 1-32 allowed values. A repo's own MCP files enable nothing.
-unattended_overrides lets a security-gate override run when stdin or stdout is not a terminal or --no-input is set,
-as a lead agent or script runs emu: allow (emu denied --allow --yes) globally; accept-risky (emu import
---accept-risky) and outbox (emu outbox --file --yes) per repo. Any other value is an error. Unset, each override
-refuses without a person at a terminal.
-task_net (repo-only, llm or dev, default llm) is the egress profile of the repo's tasks (emu task start); the
-repo's net key does not apply to them and no caller can choose either. task_yolo (repo-only, default true) runs the
-repo's tasks in the tool's no-prompt mode, the one --yolo maps to, as a schedule's RUN_ARGS may; false opts the repo
-out, and no caller can set it. It is the one place policy gives --yolo, and only to tasks. task_tools (repo-only, a
-table of tool = [models]) lists the tools, and per tool the models, that emu task start --tool/--model may pick; with
-no list neither is accepted, and the model reaches the tool through its own --model flag. machine_cap (global
-only, 1-16, default 2) is how many task sessions, schedule ticks and macOS VMs (any session's) run at once: a task
-start beyond it is refused (emu task start --wait queues it instead) and a tick skipped, never queued; interactive
-emu run is not refused, but its macOS VMs count.
-Precedence: emu run flag, then the repo's table, then the global keys, then the built-in default.
+repo-only; must come before a [repo."PATH".env] table.
+
+Docs: {docs}/reference/policy-file.md#checking-the-result-emu-policy-show
 `
 )
 

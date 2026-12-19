@@ -37,10 +37,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, ue.Msg)
 		}
 		if ue.Help {
-			_, _ = fmt.Fprint(stdout, ue.Usage)
+			_, _ = fmt.Fprint(stdout, cli.ExpandDocs(ue.Usage))
 			return 0
 		}
-		_, _ = fmt.Fprint(stderr, ue.Usage)
+		_, _ = fmt.Fprint(stderr, cli.ExpandDocs(ue.Usage))
 		return 2
 	case errors.As(err, &ee):
 		return ee.Code

@@ -49,9 +49,11 @@ pgrep -fl 'emu watch'
 
 A watcher still listed after its session's container is gone is a bug; check `emu-watch.log` and report it.
 
-`emu reap` (every 10 s) cleans up what ended sessions and runs leave behind:
+`emu reap` (every 10 s; on macOS the LaunchAgent `just install` loads runs it) cleans up what ended sessions and runs
+leave behind:
 
-- It stops overdue containers that have no watcher left.
+- It stops overdue containers that have no watcher left (past their `--timeout` deadline), and containers whose
+  `--min-free` floor is above Docker's free disk space.
 - It removes any orphan key forwarder: an `emu.session` container whose session container is gone or has ended.
 - It removes the networks sessions and verify runs left, as `emu run` also does when it starts:
   - a network carrying a deadline (`<session>-net`, `-keysnet`, `-mcpnet`, a verify run's) once it is a minute past
@@ -63,7 +65,13 @@ A watcher still listed after its session's container is gone is a bug; check `em
   `emu verify` leaves. A stage under ten minutes old, or whose container exists, is kept.
 - On the macOS VM route it deletes a stray scratch bundle in `vm_dir` (`verify-PID.bundle`, `provision-PID.bundle`,
   `doctor-PID.bundle`, and `linux-PID.bundle` from `emu vm golden linux`) once the process named in it is gone and
-  its VM's lock is free.
+  its VM's lock is free. It also deletes clones whose export was recorded, and unloads the vm-pf rules when no emu VM
+  of any instance runs ([Listing and cleanup](../apple.md#listing-and-cleanup)).
+- It touches only the containers and networks of its own emu instance (a hash of `$EMU_STATE` in their `emu.instance`
+  label) and those with no such label.
+- A run starts no `docker` or `sudo` command unless a marker (`reap/active` in `$EMU_STATE`, `vm/pf.loaded` in
+  `$EMU_HOST_STATE`) says an emu process may have made something it acts on, and looks anyway once a day (see
+  **reap** under [Signals, environment and cleanup](../guides/scheduled-runs.md#signals-environment-and-cleanup)).
 
 ## Implementation and environment
 
@@ -72,8 +80,9 @@ are shell: the root-owned pf helper `vm-pf`, its installer and the guest's scrip
 
 The binary embeds `compose.yaml`, `image/`, `proxy/`, `vm/host/` and the key forwarder's sources. It writes them to
 `~/.local/state/emu/assets/<digest>/` when a command needs them, so a copy of `bin/emu` runs from anywhere.
-`emu version` prints its commit and asset digest. Each extraction removes other digests' directories that no process
-holds; a running emu of another build keeps its directory until it exits.
+`emu version` prints the module version, the commit the binary was built from (`-dirty` when the tree had uncommitted
+changes) and the asset digest, the name of that directory. Each extraction removes other digests' directories that no
+process holds; a running emu of another build keeps its directory until it exits.
 
 Docker volumes, networks and labels (`emu-*`, `emu.*`) and environment variables (`EMU_*`) all use the `emu` name.
 

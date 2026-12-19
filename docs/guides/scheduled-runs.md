@@ -129,7 +129,8 @@ no schedules; 'emu schedule add --help' describes adding one
   schedule that is not paused it changes nothing.
 - **rm:** `emu schedule rm [--force] NAME` removes a schedule.
   - It first looks for a running session container of the schedule's repo (labelled with its slug). If it finds one
-    it names it and asks. Without a terminal or with `--no-input` it refuses unless `--force`.
+    it names it and asks; `--force` skips the question. Without a terminal or with `--no-input` it refuses unless
+    `--force`.
   - It then `launchctl bootout`s the agent, deletes its plist, record and last outcome (the log stays) and stops the
     session.
   - If Docker cannot be asked, it says so and removes the schedule anyway; the session's own deadline and

@@ -17,11 +17,11 @@ import (
 const installUsage = `usage: emu install [--dry-run]
 
 Install emu on this Mac: copy emu and the binaries beside it into ~/.local/bin, then load the com.emu.reap LaunchAgent,
-which runs emu reap every 10 seconds and stops any session that outlives its deadline. Run it from the directory that
-holds the binaries: an unpacked release, or bin/ in a build. It copies nothing when emu already runs from ~/.local/bin,
-and loads the LaunchAgent again with the DOCKER_HOST, DOCKER_CONTEXT and EMU_* settings of the shell it runs in.
+which stops sessions that outlive their deadline. Run it from the directory that holds the binaries.
 
   --dry-run   print what would be copied and the LaunchAgent, and change nothing
+
+Docs: {docs}/install.md#installing
 `
 
 // installFiles are the binaries emu install copies, in the order just uninstall lists them. emu finds the others

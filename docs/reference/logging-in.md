@@ -46,8 +46,8 @@ browser on the Mac. It stores the login in `$EMU_STATE/logins/codex/` (mode 700)
 - `account`: the ChatGPT account the login returned. Every later refresh must match it.
 - `lock`.
 
-Replacing a stored login asks first; `--force` skips the question and is required without a terminal. No session
-mounts or receives the store; only `emu` on the host reads it.
+Replacing a stored login asks first; `--force` skips the question and is required without a terminal or with
+`--no-input`. No session mounts or receives the store; only `emu` on the host reads it.
 
 At every codex `emu run` (both routes), emu:
 
@@ -71,9 +71,14 @@ Rules:
 - A store entry that is symlinked, hard-linked, owned by another user, or readable by group or others is refused, never
   followed.
 
-`emu login ls [--json]` lists the stored logins: account, email, access token expiry and last refresh, never a token.
-`emu login rm [--force] codex` revokes the refresh token at OpenAI (best effort) and deletes the store after asking.
-Running sessions keep their access token until it expires.
+`emu login ls [--json]` lists the stored logins: tool, account, email, access token expiry and last refresh, never a
+token. `--json` prints an array, `[]` when there are none, of one object per login: `tool`, `account`, `email`,
+`expires` and `refreshed` (RFC 3339, `null` when unknown), and `error` (`""` unless the store cannot be read or no
+longer matches its account).
+
+`emu login rm [--force] codex` revokes the refresh token at OpenAI and deletes the store after asking. The revocation
+is best effort: a failure is reported, not fatal. `--force` skips the question and is required without a terminal or
+with `--no-input`. Running sessions keep their access token until it expires.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no login stored:
 
@@ -272,8 +277,8 @@ is refused. Commands come only from this host-owned, owner-only file, never from
 
 ## Encrypting the env file
 
-`emu secrets encrypt` encrypts `~/.config/emu/env` once with [dotenvx](https://dotenvx.com). The `dotenvx` binary must
-be on `PATH`.
+`emu secrets encrypt` encrypts `~/.config/emu/env` (`$EMU_CONFIG/env`) once with [dotenvx](https://dotenvx.com). The
+`dotenvx` binary must be on `PATH`.
 
 - `NAME=VALUE` lines become `NAME="encrypted:..."`.
 - `NAME!=COMMAND` lines and comments stay as written, so command-sourced keys keep working beside encrypted ones.
@@ -281,6 +286,7 @@ be on `PATH`.
   private directory beside the file, which emu removes before it returns, so the key is never left on disk.
 - The encrypted file, mode 600, replaces the plaintext only after it decrypts with the Keychain key. A failure leaves
   the plaintext as it was.
+- A missing file becomes an empty encrypted store.
 - A file that is already encrypted is refused.
 
 At every session start emu runs `dotenvx get` and uses the decrypted values as if they were literal lines. It passes
@@ -288,11 +294,12 @@ arguments, never a shell string, in a clean environment that holds only the priv
 wrong key or a value that does not decrypt aborts the start with `env file: ...`, naming the file and never a value. A
 plaintext env file is still read; emu warns once per run that it is plaintext and names `emu secrets encrypt`.
 
-`emu secrets set NAME` writes one secret from standard input (`pbpaste | emu secrets set ANTHROPIC_API_KEY`). It is
-refused on a terminal. The write is crash-safe: emu builds the new file in a private directory beside the old one,
-decrypts it to check that it holds the old secrets plus the new value, fsyncs it and renames it over the old one. Any
-failure, or a kill in the middle, keeps the old file, and the command fails. `dotenvx set` by hand also works, but it
-writes a world-readable file and is not atomic.
+`emu secrets set NAME` writes one secret from standard input (`pbpaste | emu secrets set ANTHROPIC_API_KEY`): one line,
+its newline trimmed. It is refused on a terminal, so the value is not typed into the shell history, and on a plaintext
+env file: run `emu secrets encrypt` first. The write is crash-safe: emu builds the new file in a private directory
+beside the old one, decrypts it to check that it holds the old secrets plus the new value, fsyncs it and renames it over
+the old one. Any failure, or a kill in the middle, keeps the old file, and the command fails. `dotenvx set` by hand also
+works, but it writes a world-readable file and is not atomic.
 
 **Limits.** Encryption protects the file at rest (backups, Time Machine, copies), not the live account: any process
 running as you can ask the Keychain for the private key. Backups and snapshots made before encrypting still hold the

@@ -25,61 +25,23 @@ import (
 
 const outboxUsage = `usage: emu outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
 
+Lists, shows or sends the issue drafts a session's agent wrote to ~/emu-outbox/NAME.md in its HOME. --file sends
+them with the host's gh to the repo's issues_repo, asking for each; nothing from a draft runs.
+
   repo         the git repository (default: the one containing the current directory)
   --task NAME  the drafts the agent of the repo's task NAME wrote, in that task's own HOME (see emu task start),
-               instead of the repo's own; listing, --show and --file work as for the repo, and the commands it
-               prints carry --task NAME
-  --json       list the drafts as a JSON array, one object per route (see below)
+               instead of the repo's own
+  --json       list the drafts as a JSON array, one object per route
   --show NAME  print one draft as it would be sent, with the tracker's visibility and the secret scan's result
   --file       send the ready drafts to the repo's issues_repo with the host's gh, asking for each
   --yes        with --file: send without asking, only the drafts you name with --sum NAME=SHA256 (repeatable) or all
-               the ready ones if --reviewed DIGEST is the digest the list printed last; any other ready draft is
-               skipped as changed since review and the command exits non-zero. Read each with --show first. A
-               security override: it too needs a terminal (stdin and stdout) and no --no-input, unless the repo's
-               unattended_overrides in policy.toml names outbox
+               the ready ones if --reviewed DIGEST is the digest the list printed last. A security override: it
+               needs a terminal unless the repo's unattended_overrides in policy.toml names outbox
   --sum, --reviewed  see --yes
   --accept-secret NAME  with --file: send draft NAME although the secret scan flagged it (repeatable; needs a
-               terminal, whatever policy.toml says). Every draft is scanned with gitleaks before it is offered; a
-               finding refuses the draft, naming the rule and line, never the value
+               terminal)
 
---json prints [{"repo", "task", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels",
-"body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason",
-"untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}]. task is "" for the repo's own outbox.
-allowed_actions is file (emu outbox --file [--task NAME] REPO)
-while a draft is ready, never an override. secret_scan is clean, flagged, failed or skipped, the scan --file runs. untrusted is
-always true: the file name, title, labels and body were written by the session's agent.
-
-A session's agent writes drafts to ~/emu-outbox/NAME.md in its HOME (never exported). Each starts with
-front matter. op is create (the default), comment, add-label, remove-label or close; repo is optional and must be
-the issues_repo. create needs title and a body, labels optional:
-
-  ---
-  title: Task: add the export check
-  labels: [type:task, priority:P2]
-  ---
-  ## Description
-  ...
-
-The other ops name an existing issue: comment needs issue and a body; add-label and remove-label need issue and
-labels and take no body; close needs issue, and its optional body is the closing comment:
-
-  ---
-  op: add-label
-  issue: 12
-  labels: [status:in-progress]
-  ---
-
-emu reads the drafts (on the container route from the repo's HOME volume, with the session's network cut; on the
-macOS VM route from the host store, below) and runs nothing from them; it
-refuses unsafe file names, anything but regular files, unknown ops and keys, a key the op does not take, a missing
-field and control characters. Sending needs issues_repo in the repo's [repo] table of policy.toml; it refuses a
-draft naming another repo, a label the repo lacks, and an issue number that is missing there or is a pull request.
-Each draft is shown in full, with the target issue's current title and state, before asking. Values go to gh as
-arguments or on stdin, never through a shell, and the host records what it sent, so a draft is sent once: drafts with
-the same bytes are one draft, and a second --file of the repo waits for the first to finish, then skips what it sent.
-Routes: the container route and the macOS VM route. On the VM route emu reads the drafts from the
-home.tar in the host store, which a session writes when it stops: while a VM session runs, the list is the last
-finished session's, and a session that ended without its export is recovered by emu import first.
+Docs: {docs}/reference/github-outbox.md#listing-drafts-emu-outbox
 `
 
 type outboxCommand struct {

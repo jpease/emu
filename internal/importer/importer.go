@@ -16,26 +16,17 @@ import (
 
 const ImportUsage = `usage: emu import [--json] [--accept-risky] [--task NAME] [repo]
 
+Brings the agent's branches back as refs/agent/<slug>/* after checking them for risky changes and secrets, and runs
+the repo's policy verify command, if set, on each. Nothing is checked out or merged; review before you land.
+
   repo             the git repository (default: the one containing the current directory)
   --accept-risky   import even if a branch changes git hooks, agent or editor config, or gitleaks finds a secret in
-                   its commits (review it first); all or nothing. A security override: when a branch would block,
-                   it needs a terminal (stdin and stdout) and no --no-input, unless the repo's
-                   unattended_overrides in policy.toml names accept-risky
-  --task NAME      import the workspace of the repo's task NAME (emu task start) instead of the repo's own, as
-                   refs/agent/<task workspace>/*; a task whose own import refused stays refused until this succeeds
-  --json           print one JSON object on stdout instead of the text report: {"imported", "repo", "current",
-                   "branches", "allowed_actions"}, the branches as emu review --json prints them (verify result
-                   included). A blocked import prints it too, with "imported": false, a branch's "blocking" and
-                   "secrets" saying why, and still exits 1 with the refusal on stderr. Any other failure prints no
-                   document, only its message on stderr. Exit status: 0 imported, 1 refused or failed, 2 usage
+                   its commits (review it first); all or nothing. A security override: it needs a terminal unless
+                   the repo's unattended_overrides in policy.toml names accept-risky
+  --task NAME      import the workspace of the repo's task NAME (emu task start) instead of the repo's own
+  --json           print one JSON object on stdout instead of the text report
 
-Every imported commit is untrusted code. Nothing is checked out or merged. The imported commits are scanned for
-secrets with gitleaks when it is installed; the report says when it is not. A repo's accept_risky_paths in
-policy.toml (emu policy show --help) lets changes to the named paths through; the report lists them as accepted
-and any other hook or agent config change still blocks. Once the branches are written, a repo's policy verify
-command runs against each branch tip in a fresh container, or on the macOS VM route a throwaway clone of the golden,
-that reaches only emu's read-only registry proxy; a failure or timeout flags the branch in the summary and in emu
-review, and never blocks the import.
+Docs: {docs}/reference/review.md#the-import-report
 `
 
 // ImportOptions is the parsed emu import command line.

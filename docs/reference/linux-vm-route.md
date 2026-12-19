@@ -252,8 +252,9 @@ for it (`emu vm golden linux`).
   and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
   VM session does not count it. Measured, it held 1.2 to 1.5 GiB of the host's memory and, with no session, a median
   of 0.3 % of one core ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)).
-- **Commands.** `emu vm proxy status` shows whether it runs, where, its last failure and its images; `emu vm proxy
-  stop` shuts it down (a running session boots it again). `emu up` starts it; `emu down` and `emu reload` stop it,
+- **Commands.** `emu vm proxy status` shows whether it runs (its address, boot and slot), why its last boot ended, its
+  bundle, the service images it holds and its supervisor's log; `emu vm proxy stop` shuts it down and ends its
+  supervisor (a session that runs or starts boots it again). `emu up` starts it; `emu down` and `emu reload` stop it,
   each warning first with the count of emu's live VMs; `emu reap` clears what a killed supervisor left. `emu doctor`
   and `emu vm doctor` show its state.
 - **Its log.** On macOS `emu denied` and `emu allowed` read the proxy VM's Squid log, and refuse with `emu up` as the

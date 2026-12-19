@@ -14,7 +14,7 @@ Contents:
 - [macOS VM keys](#macos-vm-keys)
 - [Checking the result (`emu policy show`)](#checking-the-result-emu-policy-show)
 
-`emu policy init` writes a starter file with every default commented out at its real value. It refuses to overwrite an existing `policy.toml`, a symlink included. `emu policy show` names the file, and says `no policy file; defaults` when there is none.
+`emu policy init` writes a starter file in the config directory with every default commented out at its real value; uncomment a line to change it. It refuses to overwrite an existing `policy.toml`, a symlink included, and then changes nothing. `emu policy show` names the file, and says `no policy file; defaults` when there is none.
 
 ```toml
 net = "dev"             # llm | dev; net, mem, shm, cpus, timeout, idle_timeout, min_free, max_build and max_home show the defaults
@@ -107,11 +107,11 @@ Design: D-115 ([DECISIONS.md](../../DECISIONS.md)).
 ## Defaults for `emu run`
 
 - `net`, `mem`, `shm`, `cpus`, `timeout`, `idle_timeout`, `min_free`, `max_build`, `max_home` and `tool` take the values of the matching `emu run` flags, and emu checks them the same way.
-  - `tool` is `claude`, `codex`, `gemini` or `shell`.
+  - `tool` is `claude`, `codex`, `gemini`, `omp` or `shell`.
   - `idle_timeout` also takes `"off"`, and `max_home` also takes `"0"` (off).
   - `cpus` must be greater than zero.
 - When policy sets `tool` for the repo (or globally), the tool argument of `emu run` is optional. A lone argument that is not a tool name is then the repo: `emu run ~/path/to/repo`.
-- `--branch`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--issue`, `--pr` and `--issues` have no policy key. Policy can't set `--yolo` for `emu run` or a schedule. Only a task's no-prompt mode comes from policy, through the repo-only `task_yolo`.
+- `--branch`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`, `--pr` and `--issues` have no policy key. Policy can't set `--yolo` for `emu run` or a schedule. Only a task's no-prompt mode comes from policy, through the repo-only `task_yolo`.
 - `--include` adds to the repo's `include`, and `--publish` to its `publish`.
 
 Design: D-139 ([DECISIONS.md](../../DECISIONS.md)).
@@ -246,5 +246,5 @@ Design: D-139, D-154, D-402 ([DECISIONS.md](../../DECISIONS.md)).
 `emu policy show --json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 
 - `settings` holds every line of the text listing, in its order. `source` is `default`, `policy` or `policy [repo]`.
-- The `allow_dev` and `allow_llm` lists are the global ones, so they carry no source. The repo's own are in `settings`, with source `policy [repo]`.
+- The `allow_dev` and `allow_llm` lists are the global ones, so they carry no source, and are empty when unset. The repo's own are in `settings`, with source `policy [repo]`.
 - `worktree_of` is present only when the repo is a linked worktree using its main repo's table. It holds that repo's path.

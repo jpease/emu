@@ -12,10 +12,11 @@ import (
 
 const completionUsage = `usage: emu completion <zsh|fish>
 
-Print a static completion script for the shell. Install it once:
+Print a static completion script for the shell.
 
-  emu completion zsh > ~/.zfunc/_emu                      # ~/.zfunc must be in fpath before compinit
-  emu completion fish > ~/.config/fish/completions/emu.fish
+  zsh|fish   the shell
+
+Docs: {docs}/reference/environment.md#shell-completion
 `
 
 // shell is a shell emu prints a completion script for.

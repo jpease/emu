@@ -58,50 +58,35 @@ func pinnedRoute(c *config.Config) func(repopkg.Path) (repopkg.Route, bool, erro
 
 const RunUsage = `usage: emu run [options] [claude|codex|gemini|omp|shell] [repo] [-- tool args...]
 
+Runs an agent, or a shell, on a clone of the repo; your repo is never touched, and emu import brings the work back.
+Arguments after -- go to the tool; for shell they are the command to run instead of bash.
+
   tool             optional when policy.toml sets tool; a lone argument that is not a tool name is the repo
   repo             the git repository (default: the one containing the current directory)
   --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub (default dev)
-  --mem SIZE       memory (and swap) cap            (default 6g container; a macOS VM takes the policy's mem, at least 4g)
-  --shm SIZE       /dev/shm size                    (default 1g container; not used on the macOS VM route)
-  --cpus N         CPU cap                          (default 3 container; a macOS VM takes the policy's cpus)
+  --mem SIZE       memory (and swap) cap            (default 6g; a macOS VM takes the policy's mem, at least 4g)
+  --shm SIZE       /dev/shm size                    (default 1g; not used on the macOS VM route)
+  --cpus N         CPU cap                          (default 3; a macOS VM takes the policy's cpus)
   --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m)
   --idle-timeout DUR|off
-                   stop the session when the tool writes nothing to stdout or stderr for DUR (default off; 20m in a
-                   schedule's ticks); never applies at a terminal
-  --min-free SIZE  stop the session when free space on its disk drops below SIZE (default 10g; see docs/concepts.md)
+                   stop the session when the tool writes nothing to stdout or stderr for DUR (default off)
+  --min-free SIZE  stop the session when free space on its disk drops below SIZE (default 10g)
   --max-build SIZE warn when the repo's build output and caches exceed SIZE (default 5g; deletes nothing)
-  --max-home SIZE  macOS VM route: warn at session end when the stored HOME (home.tar) is larger than SIZE (default 1g; 0 turns it off)
+  --max-home SIZE  macOS VM route: warn when the stored HOME is larger than SIZE (default 1g; 0 turns it off)
   --yolo           pass the tool's "skip permission prompts" flag (the sandbox is the permission boundary)
   --branch NAME    seed the workspace from this branch instead of the checked-out one (first run or --fresh only)
-  --fresh          discard this repo's workspace and re-clone from the host repo, after asking (refused while a session is
-                   live, and while the workspace holds work emu import has not brought back or that cannot be measured);
-                   a workspace made for another repository that sat at this path loses its HOME too
-  --force          with --fresh: discard the workspace even when it holds unimported or unmeasurable work, and do not
-                   ask; without a terminal, or with --no-input, --fresh needs it
-  --include PATH   copy an untracked/ignored path, relative to the repo root, into the workspace (repeatable; never .git)
-  --force-linux    run Apple-platform-looking repos in the Linux container instead of a macOS VM
-  --wait           on the VM routes, queue instead of refusing when no slot is free (macOS VM: both VM slots; Linux VM: the
-                   four Linux slots and linux_vm_mem); no effect on the container route
-  --golden NAME    on the macOS VM route, clone the trial golden NAME (emu vm golden provision --trial NAME) instead of
-                   the newest golden; the container route refuses it
-  --issue N        stage issue N of the repo's policy issues_repo, fetched with the host's gh, read-only in the session
-                   at $EMU_CONTEXT as issue-N.md and issue-N.json (repeatable; container and macOS VM routes; untrusted
-                   input: exposed repos want --net llm)
+  --fresh          discard this repo's workspace and re-clone from the host repo, after asking
+  --force          with --fresh: discard the workspace even when it holds unimported work, and do not ask
+  --include PATH   copy an untracked or ignored path into the workspace (repeatable)
+  --force-linux    run an Apple-platform repo on the Linux route instead of a macOS VM
+  --wait           on the VM routes, queue instead of refusing when no slot is free
+  --golden NAME    macOS VM route: clone the trial golden NAME instead of the newest golden
+  --issue N        stage issue N of the policy's issues_repo at $EMU_CONTEXT/issue-N.md, read-only (repeatable)
   --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)
-  --issues         the open issues of issues_repo as $EMU_CONTEXT/issues.md (an index, then bodies up to 2 MiB) and
-                   $EMU_CONTEXT/issues.json (the same for scripts; see docs/reference/github-outbox.md)
-  --publish PORT   publish the session's PORT at http://127.0.0.N:PORT, the session's own loopback address, and nowhere
-                   else (repeatable; container and macOS VM routes; the pages are the agent's: open them in a separate
-                   browser profile)
+  --issues         the open issues of issues_repo as $EMU_CONTEXT/issues.md and issues.json
+  --publish PORT   publish the session's PORT at http://127.0.0.N:PORT and nowhere else (repeatable)
 
-Defaults for every option but --branch, --include, --yolo, --fresh, --force, --force-linux, --wait, --golden, --issue, --pr, --issues
-and --publish can be set per user and per repo in ~/.config/emu/policy.toml (see emu policy show --help); a flag
-always wins. --include and --publish add to the repo's policy include and publish lists.
-
-Arguments after -- go to the tool. For claude, codex and gemini they are its arguments; for shell they are the command to
-run instead of bash, so a script is: emu run shell -- bash -c '<script>' (a first argument starting with - is refused).
-
-The agent works on a clone, never on your repo. Bring results back with: emu import [repo]
+Docs: {docs}/reference/running.md#options
 `
 
 const defaultTimeout = sys.Timeout(8 * time.Hour)

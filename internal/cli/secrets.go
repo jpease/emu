@@ -21,21 +21,19 @@ The env file ~/.config/emu/env, encrypted at rest with dotenvx; the private key 
 `
 	secretsEncryptUsage = `usage: emu secrets encrypt
 
-Encrypt the env file ($EMU_CONFIG/env, default ~/.config/emu/env) with dotenvx, once. dotenvx makes the keypair in a
-private directory beside the file; the private key goes into the login Keychain (service emu-dotenvx, account env) and
-the directory is removed. The encrypted file replaces the plaintext only after it decrypts with the Keychain key, so a
-failure leaves the plaintext as it was. NAME=VALUE lines are encrypted; NAME!=COMMAND lines and comments stay as
-written. A missing file becomes an empty encrypted store. A file that is already encrypted is refused.
+Encrypt the env file ($EMU_CONFIG/env, default ~/.config/emu/env) with dotenvx, once, with its private key in the
+login Keychain. Needs the dotenvx binary on PATH.
 
-Needs the dotenvx binary on PATH. A backup or snapshot made before still holds the plaintext: rotate the provider keys
-that mattered. This protects the file at rest; another process running as you can ask the Keychain for the key.
+Docs: {docs}/reference/logging-in.md#encrypting-the-env-file
 `
 	secretsSetUsage = `usage: emu secrets set NAME
 
-Set NAME in the encrypted env file to the value on standard input (one line, newline trimmed), e.g.
-'pbpaste | emu secrets set ANTHROPIC_API_KEY'. It is refused on a terminal, so the value is not typed into the shell
-history. The old file is replaced only after the new one decrypts to the old secrets plus the new value; any failure
-keeps the old file. A plaintext env file is refused: run emu secrets encrypt first.
+Set NAME in the encrypted env file to the value on standard input, e.g. 'pbpaste | emu secrets set ANTHROPIC_API_KEY'.
+Refused on a terminal and on a plaintext env file.
+
+  NAME  the variable to set
+
+Docs: {docs}/reference/logging-in.md#encrypting-the-env-file
 `
 )
 

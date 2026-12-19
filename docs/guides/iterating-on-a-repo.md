@@ -4,8 +4,8 @@ A repo's workspace is a clone that persists. A second `emu run` on the same repo
 its commits and its HOME, and nothing is seeded again. Three things to know:
 
 - Commits you made on the host since the seed are not in the workspace. `emu sync [repo]` fetches the host's
-  checked-out branch into `refs/host/` in the workspace without changing the workspace's branch. It is refused while a
-  session is live.
+  checked-out branch into `refs/host/` in the workspace without changing the workspace's branch; `--branch NAME`
+  fetches NAME instead. It is refused while a session is live.
 - Uncommitted host changes are never cloned, on the first run or after `--fresh`. Commit them first.
 - `emu run --fresh` throws the workspace away and clones it again, after asking. It is refused while a session is live
   or while the workspace holds commits that `emu import` hasn't brought back. `--force` discards those too.

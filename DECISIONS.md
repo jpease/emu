@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -9093,3 +9093,26 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** comparing file modification times (a rebase or `git pull` moves them without new commits, and they
   say nothing about which commits are missing); failing the doctor on it (a stale binary is not a missing
   requirement, and a checkout one commit ahead should not exit 1).
+
+### `--help` is the synopsis, a short description, the options and a link to the docs of the running version (#217) {#D-555}
+
+- **Decision (owner, on #217):** a command's `--help` prints its synopsis, one to three lines on what it does, its
+  operand and option table, and a last line `Docs: <url>` naming the page and section that document it. The prose
+  that used to follow (refusal lists, JSON shapes, exit codes, caveats) lives only in `docs/`; every fact a help text
+  dropped was first checked to be in the docs, or moved there.
+  - The usage text holds the placeholder `{docs}`, which `cmd/emu` expands when it prints (`cli.ExpandDocs`) to
+    `https://github.com/jpease/emu/blob/<ref>/docs`. `<ref>` is the module version when it names a release tag
+    (`vMAJOR.MINOR.PATCH`, an optional pre-release, no pseudo-version and no `+dirty`), else `main`.
+  - `emu policy show --help` keeps its `policy.toml` key listing, which `internal/policy/policy.go` names as a list to
+    keep in step with the code.
+  - `TestEveryHelpLinksItsDocs` (`internal/cli/docs_test.go`) checks that every command's help ends in such a line
+    and that the page and heading exist in the checkout.
+- **Reason:** most help texts repeated their reference page (`emu land --help` was 76 lines, `emu policy show --help`
+  207), so the two copies drifted, and a usage text was the wrong place to read a JSON shape.
+- **Consequence:** a binary installed from a release links the docs of its own tag; a checkout build links `main`,
+  which may describe a newer emu. Help needs a browser or a checkout for the detail it leaves out. Renaming a docs
+  heading breaks a help link, which the test catches.
+- **Rejected:** a repo path such as `docs/reference/landing.md` (an installed binary has no `docs/` beside it);
+  embedding the docs in the binary and printing a page (`emu help land --full`; a second renderer of the same
+  markdown, and the binary grows by every page); linking `main` from every build (a release user would read docs
+  for features their version lacks).

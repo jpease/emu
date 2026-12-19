@@ -29,7 +29,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - The window shows the repo, the branch the commit lands into, the mode, the full commit, the commits it brings, and the diff stat of the landing (from HEAD to the tree the landing leaves).
   - It also shows every list of the import report: hooks and agent config, accepted by host policy (so an accepted `AGENTS.md` is listed by path), review before building, hidden or bidi characters, large files, CI configuration (`.github/workflows`, `.github/actions` and the repo's `ci_paths`), the issues the commits' messages close when merged (a reference after `fixes`, `closes`, `resolves` and their forms), the secret scan and the verify state (`NOT RUN` when it did not run).
   - A flagged verify shows its base's result beside the flag: `Verify: FAILED, flagged (base fails too)` or `flagged (base passed)` (also `base timed out`, `base could not start`, `base not run`). The base is the branch's merge base with HEAD ([The base commit](verify.md#verifying-imported-branches)). It is shown, never counted: the commit stays flagged.
-  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff. When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse.
+  - It says whether `emu review --branch` showed this commit's diff at a terminal. The window itself shows the diff stat, not the diff: to read the whole diff first, run `emu review --branch NAME` (with `--task NAME` for a task's branch). When the diff was not shown, the window's first line says `Diff not read: nobody ran emu review --branch on this commit at a terminal.` and the authentication prompt reads `land unread commit <sha12> (merge)`. It warns and does not refuse.
   - Everything the session wrote is shown escaped, under a heading that marks it untrusted. None of it is used in the window's own words or in the authentication prompt.
   - The Confirm button asks LocalAuthentication for Touch ID, or for the login password when Touch ID is unavailable or the owner picks the password.
   - Cancel, closing the window, or no answer within 15 minutes lands nothing.
@@ -155,7 +155,7 @@ Design: D-540, D-541, D-542, D-543, D-544 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Pushing a commit for a pull request
 
-`emu land --push [--task NAME] --branch B [repo]` ([design/pr-landing.md](../design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply`.
+`emu land --push [--task NAME] --branch B [repo]` ([design/pr-landing.md](../design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply` or `--new-branch`.
 
 ```toml
 [repo."/Users/me/src/app"]

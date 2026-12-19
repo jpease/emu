@@ -202,7 +202,7 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 
 The outbox is a way out of a session on every `--net` profile, `llm` included: what a draft says is posted under your login. So `emu outbox --file` checks each ready draft and asks before sending it (`y` or `yes`).
 
-- **Secret scan.** `--file` scans each draft's title and body with gitleaks, as import does commits. It refuses a draft with a finding, naming the rule and line, never the value. `--accept-secret NAME` sends that draft anyway, on a terminal only. Without gitleaks it says `secret scan skipped: gitleaks not installed`.
+- **Secret scan.** `--file` scans each draft's title and body with gitleaks, as import does commits. It refuses a draft with a finding, naming the rule and line, never the value. `--accept-secret NAME` (repeatable) sends that draft anyway, on a terminal only: `unattended_overrides` does not cover it. Without gitleaks it says `secret scan skipped: gitleaks not installed`.
 - **Checks before asking.** `--file` refuses a draft whose `repo` is not `issues_repo`, and a label the repository lacks (`gh label list`; when the list can't be read, `gh` refuses an unknown label itself).
   - For the ops on an issue it runs `gh issue view N -R <issues_repo> --json number,title,state,url,labels`.
   - It refuses a number gh can't read, a pull request, and an issue gh reports at another repository (a transferred issue). `gh issue view` answers for a pull request number too, so the URL decides.

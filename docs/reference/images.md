@@ -46,12 +46,13 @@ build VM reaches the network only through the proxy VM: the dev profile's allowl
 (`deb.debian.org`, `security.debian.org`). Every image a Dockerfile's `FROM` or `--from` names is pulled on the host
 by its digest and loaded into the build VM, which pulls none; one with no digest is refused. Sessions never
 get the Debian archive from emu. The helper images build first with no network at all: the host pulls their pinned Go
-image itself, and the build VM gets its tunnel only after them, since the proxy VM runs them. RUN steps of the base
+image itself, and the build VM gets its tunnel only after them, since the proxy VM runs them. So any `emu build`, an
+extension's too, first makes a helper image that is missing. RUN steps of the base
 and extensions see the proxy, and a Dockerfile that declares `ARG npm_config_registry`
 (or another of a dev session's registry settings, such as `UV_DEFAULT_INDEX` or `GOPROXY`) without a default gets
 emu's registry proxy for it. After `emu build`, run `emu vm golden linux` so the golden holds the new images. In a
 checkout whose session image is not published yet, the first `emu vm golden linux` makes only the build bundle and
-names `emu build base && emu vm golden linux`.
+names `emu build base && emu vm golden linux`. On a Linux host `emu build` pulls and builds in the host's Docker.
 
 `refresh` rebuilds `emu:latest` only when its `emu.assets` label is not this binary's (see [Stale images](#stale-images)).
 It builds a helper image only when its content-named tag is missing. It rebuilds only the extensions emu built before
@@ -151,7 +152,8 @@ A missing pin, file or match is skipped. The note names both values; fix it by e
 Install everything at build time, pinned by version and sha256: sessions reach only the allowlist, and
 `api.github.com` is denied. Build-time downloads use the host's network, not emu's proxy.
 
-**Templates.** None is enabled by default. `image/extensions/` among emu's assets has:
+**Templates.** None is enabled by default. `image/extensions/` among emu's assets has (`emu build NAME` names its path
+when no extension NAME is defined):
 
 - `web-test`: Chromium and Playwright's libraries, PostgreSQL with `emu-pg`, pnpm, dotenvx, goose, ast-grep, nc.
 - `audio-rust`: ALSA/JACK/GL/X11/XCB headers, python3-dev.

@@ -19,8 +19,9 @@ import (
 const policyInitUsage = `usage: emu policy init
 
 Write a starter policy.toml in the config directory ($EMU_CONFIG, default ~/.config/emu), with each run default
-commented out at the value emu uses when the file is silent. Uncomment a line to change it; 'emu policy show --help'
-describes every key. Refuses when policy.toml already exists, a symlink included, and changes nothing.
+commented out at its value. Refuses when policy.toml already exists.
+
+Docs: {docs}/reference/policy-file.md
 `
 
 type policyInitCommand struct{}

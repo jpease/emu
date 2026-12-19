@@ -16,13 +16,13 @@ import (
 
 const mcpLogUsage = `usage: emu mcp log [REPO] [--json]
 
-Print the MCP gateway's audit log of REPO (default: the repo of the current directory), oldest first: one line per
-request a session's gateway handled, and per queued call filed, declined or dropped, from
-$EMU_STATE/mcp/audit/<slug>/YYYY-MM.jsonl. Each line names the time, the session, the server, the method, the tool,
-its class and the outcome, never arguments, results or tokens. Month files whose month ended more than 90 days ago
-are deleted first.
+Print the MCP gateway's audit log of REPO, oldest first: one line per request a session's gateway handled, and per
+queued call filed, declined or dropped. It never shows arguments, results or tokens.
 
+  REPO    the git repository (default: the one containing the current directory)
   --json  print the entries as a JSON array
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 
 type mcpLogCommand struct {

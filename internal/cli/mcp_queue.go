@@ -23,45 +23,44 @@ import (
 const (
 	mcpQueueUsage = `usage: emu mcp queue [REPO] [--json]
 
-List the write calls sessions on REPO (default: the repo of the current directory) queued for you to confirm, from
-$EMU_STATE/mcp/queue/<slug>/: ID, server, tool, age and status: queued, or declined once you said no, then ", sent
-without an outcome" after a run whose request went out and got no answer, or ", last attempt failed" after one that
-never went out. Nothing runs until emu mcp file.
+List the write calls sessions on REPO queued for you to confirm: ID, server, tool, age and status. Nothing runs until
+emu mcp file.
 
+  REPO    the git repository (default: the one containing the current directory)
   --json  print the calls as a JSON array, arguments included as the stored text
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 	mcpShowUsage = `usage: emu mcp show ID [REPO]
 
-Print one queued call: server, tool, the session that queued it, when, its status, the SHA-256 of the tool definition
-the session was shown, and the arguments exactly as stored (only terminal control characters are made visible). A call
-whose last run was sent without an outcome, or failed, also shows when and why. emu mcp file sends these bytes
-unchanged.
+Print one queued call with its arguments exactly as stored, the bytes emu mcp file sends.
+
+  ID    the queued call, as emu mcp queue lists it
+  REPO  the git repository (default: the one containing the current directory)
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 	mcpFileUsage = `usage: emu mcp file [REPO] [ID...] [--yes]
 
-Run queued calls of REPO (default: the repo of the current directory) on the host, through the proxy's mcp listener
-with the stored login, after asking about each: the server and its URL, the arguments, the tool's policy class, and
-its current definition, fetched with tools/list, with a note when it differs from the one the session was shown. y
-or yes runs the call and prints its result (sanitized, cut at 8 KiB); n or no records a decline. Without IDs every
-queued call is asked about; a declined call is filed only when its ID is named at a terminal.
+Run queued calls of REPO on the host with the stored login, after asking about each at a terminal. Without a
+terminal, or with --no-input, it refuses unless every server involved sets unattended_writes = true (then only
+with --yes).
 
-A run call leaves the queue for $EMU_STATE/mcp/filed/<slug>.json (ID, argument checksum, server, tool, time,
-outcome and result; not the arguments), and the next emu run stages the results at $EMU_CONTEXT/mcp-results.md.
-A call whose run failed before its request went out, or whose request went out and got no answer, stays queued with
-the error recorded. The second kind is marked sent: it may have run, so the next emu mcp file says so when it asks,
-and --yes does not file it again. One call at a time runs per repo, across emu mcp file processes too.
+  REPO   the git repository (default: the one containing the current directory)
+  ID     the queued calls to run (default: every queued call); a declined call runs only when named at a terminal
+  --yes  answer yes for queued calls; skips declined calls and any call that changed or may already have run
 
-Filing needs a person at a terminal: with --no-input, or without a terminal, it refuses unless every server involved
-sets unattended_writes = true in policy.toml (and then only with --yes).
-
-  --yes  answer yes for queued calls; declined calls are skipped, and so is a call whose tool policy no longer lists
-         under write, whose definition changed since it was queued, that was already filed, or that was sent without
-         an outcome
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 	mcpDropUsage = `usage: emu mcp drop ID [REPO]
 
-Delete one queued call of REPO (default: the repo of the current directory) without running it. A call that was sent
-without an outcome may have run: emu says so and drops it only when you confirm at a terminal.
+Delete one queued call without running it. A call sent without an outcome may have run, so it is dropped only after
+a yes at a terminal.
+
+  ID    the queued call, as emu mcp queue lists it
+  REPO  the git repository (default: the one containing the current directory)
+
+Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 )
 

@@ -31,72 +31,36 @@ const (
 	hostSetupUsage = `usage: emu host setup claude|codex|omp [--print] [--web] [--domain HOST ...] [--mcp-config FILE] [repo]
        emu host setup claude|codex|omp --refresh [repo]
 
-Write the lock-down profile of a lead agent's tool for the repo (docs/design/host-tasks.md section 6.2): the tool's own
-configuration with no shell, edit or write tool, no web tool and emu's task control surface (emu-taskctl, bound to the
-repo's socket) as its only MCP server; and the srt settings (Anthropic's sandbox-runtime) that confine the tool
-itself: the repo's tracked files readable and nothing else under the home directory, writes only to the tool's own
-state and never under $EMU_STATE, the tool's provider as the only network host and the control socket as the only
-socket. Confinement is required: the profile is meant to be launched with 'emu lead', which starts the tool under
-srt, and 'emu host check' fails on a tool that runs outside it. srt 0.0.79 or newer is a requirement: npm
-install -g @anthropic-ai/sandbox-runtime.
+Write the lock-down profile of a lead agent's tool for the repo: its configuration, with emu's task tools as its only
+way to act, and the srt settings that confine it. Needed only to set options; 'emu lead' writes a default profile.
 
-The files go to $EMU_STATE/host/profile/<repo slug>/<tool>/ (read-only to the sandbox), with what the tool must write
-under $EMU_TMP/host/<repo slug>/<tool>/. emu never edits the tool's own configuration (~/.claude, ~/.codex, ~/.omp,
-the repo's): the profile has a home of its own where the tool allows one, and the launcher passes the rest as
-arguments. claude keeps the owner's login; codex and omp keep a login of their own in that home, which the setup
-output says how to make.
+  --print            write nothing; print each file and where it would go
+  --web              leave the tool's server-side web search on
+  --domain HOST      let the sandbox reach HOST too (repeatable)
+  --mcp-config FILE  keep the stdio MCP servers FILE lists; they run inside the sandbox
+  --refresh          write the profile again from the options the last setup saved
+  repo               the git repository (default: the one containing the current directory)
 
-  --print          write nothing; print each file and where it would go
-  --web            leave the tool's server-side web search on (it runs at the provider, beyond srt; its results are
-                   untrusted input). The tool's client-side fetch stays blocked by srt's network allowlist
-  --domain HOST    let the sandbox reach HOST too (repeatable; *.example.com allowed): omp's provider is the one of
-                   the model the owner picks, and only api.anthropic.com is allowed by default
-  --mcp-config FILE  keep the stdio MCP servers FILE lists ({"mcpServers": {"name": {"command": "/abs/path", "args":
-                   [...], "env": {...}}}}); they run inside the sandbox with the tool. Without it the tool has no MCP
-                   server but emu's
-  --refresh        write the profile again from the options saved by the last setup, with the repo's current
-                   untracked files denied by name; 'emu lead' does this at each launch
-
-The options are saved with the profile, so a launch regenerates the same files; a setup without options resets them.
-
-  repo   the git repository (default: the one containing the current directory)
+Docs: {docs}/reference/host-agents.md#the-lead-agents-lock-down-profile
 `
 	hostCheckUsage = `usage: emu host check [repo]
 
-Check each tool's profile for the repo (claude, codex, omp) and exit non-zero on a problem:
-  - a profile file that differs from what 'emu host setup' would write now, said as what it gives back: the shell,
-    a file-writing or web tool, another MCP server, hooks, a wider srt allowance (a sandbox that can write under
-    $EMU_STATE, a host it can reach, a path it can read);
-  - a tool running in the repo that was not started under srt, or under srt with other settings than the profile's
-    (confinement is required: start it with 'emu lead');
-  - srt or the tool missing;
-  - a codex configuration (the user's, the repo's) whose MCP servers or hooks run outside codex's own sandbox while
-    sandbox_workspace_write.network_access is on (a warning: the profile does not load it, a codex run directly does);
-  - for omp, a file in the repo that omp reads MCP servers from (.mcp.json, .omp/mcp.json, .codex/config.toml and the
-    rest), named with its servers (a warning: the profile's overlay keeps them out of omp).
-A tool with no profile is reported and does not fail the check unless it is running unconfined.
-
-For each tool it also lists what the profile cannot restrict: the provider, server-side web search, the repo's .git,
-what stays readable outside the home directory (/etc, /usr, /opt, /Library and the like), claude's keychain token,
-codex's weaker network isolation, the repo's own omp settings, and a tool started without the wrapper.
+Check the repo's lead-agent profiles and that each tool running in the repo runs under srt with them; exit non-zero
+on a problem. Also list what each profile cannot restrict.
 
   repo   the git repository (default: the one containing the current directory)
+
+Docs: {docs}/reference/host-agents.md#the-lead-agents-lock-down-profile
 `
 	leadUsage = `usage: emu lead claude|codex|omp [repo] [-- TOOL-ARGUMENT ...]
 
-Start a lead agent: the tool under srt with the repo's lock-down profile, which plans the work and hands it to
-sandboxed workers (emu's tasks) through the control surface and can run, edit or fetch nothing itself. First it reads
-the checks of 'emu doctor --task': a repo whose tasks cannot start is refused with the policy line that fixes it, and
-advice (no verify command, no registry for a language, a stale proxy) is printed as notes. Then it writes the profile
-again with the repo's current untracked files (the default options on first use; 'emu host setup' sets --web, --domain
-or --mcp-config, and they are kept), starts the control surface of 'emu host serve' in this process, outside the
-sandbox (unless one already serves the repo), runs the tool under srt in the repo with the profile's own environment
-(the parent's variables are not passed on, except the few the tool needs for its login), and stops the surface when
-the tool ends.
-Arguments after -- go to the tool (for example -p "prompt" to claude). The surface's log is
-$EMU_STATE/host/<repo slug>.log.
+Start a lead agent: check that the repo's tasks can start, write the tool's lock-down profile, serve the task control
+surface outside the sandbox and run the tool under srt in the repo.
 
-  repo   the git repository (default: the one containing the current directory)
+  repo              the git repository (default: the one containing the current directory)
+  TOOL-ARGUMENT     passed to the tool (for example -p "prompt" to claude)
+
+Docs: {docs}/reference/host-agents.md#the-lead-agents-lock-down-profile
 `
 )
 

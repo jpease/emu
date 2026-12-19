@@ -28,6 +28,9 @@ Each tool's sessions reach their own vendor's hosts and no other vendor's:
 | gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | all but `generativelanguage.googleapis.com` |
 | shell | none | (no key is held) |
 
+An omp session reaches the vendor hosts of the providers emu configures it with: claude's and codex's. Its
+`emu policy check` line names both.
+
 On top of its vendor hosts:
 
 - every session gets the `allow_llm` hosts.
@@ -113,6 +116,16 @@ the `proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. Wi
 repo's sessions, and its table's `allow_llm` and `allow_dev` count too; such a line names
 `[repo."PATH"] allow_dev` (or `allow_llm`) as the source. It uses the same matching as the proxy, and `dev` includes
 everything `llm` allows. A line for a tool's provider API host adds `with a held key only through the key forwarder`.
+
+- `--tool` takes `claude`, `codex`, `gemini`, `omp` or `shell`. Without it, every tool is checked; without `--net`,
+  both profiles.
+- Without `--net` and `--tool`, a last line reports the `mcp` listener, which only the MCP gateways and the host use.
+  HOST is allowed there when the `url` of a `[mcp_server]` table in `policy.toml` names it.
+- With `--repo`, a host that only the repo's table allows is allowed on both routes.
+- `--json` prints one object instead of the lines: `{"host", "results": [{"profile", "tool", "allowed", "source",
+  "entry", "forwarder_only", "held_key_forwarder_only", "detail"}]}`, one result for each line of the text, in the
+  same order. The `mcp` result has tool `""`.
+- A denied host is an answer, not a failure: the exit status is 0 either way, 1 for a failure and 2 for a usage error.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no `policy.toml`:
 
@@ -323,6 +336,12 @@ Design: D-112, D-188 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Reloading the proxy
 
+`emu up` starts the egress proxy and the Go module proxy, and builds the Go module proxy, key forwarder and MCP
+gateway images that are missing ([Building images](images.md#building-images-emu-build)). On macOS it starts the instance's proxy VM
+instead ([The proxy VM](linux-vm-route.md#the-proxy-vm)), which stops again after 10 minutes without a session.
+`emu reload` applies an edit of the global `allow_dev` or `allow_llm`. A `[repo]` table's hosts need no reload: each
+session of the repo gets them when it starts.
+
 `emu up`, `emu run` and `emu reload` render `squid.conf` and the allowlists into `$EMU_STATE/proxy/` (default
 `~/.local/state/emu/proxy/`), which `compose.yaml` mounts. The allowlists are the shipped vendor, dev and Swift lists,
 `allow-llm-extra.txt` holding `allow_llm`, `allow-dev.txt` with `allow_dev` merged in, `allow-keys.txt`,
@@ -351,8 +370,9 @@ A running session's network is back once `emu reload` returns, and it then reach
 `emu down` stops both containers and drops live sessions' network until `emu up` (or the next `emu run`) starts the
 proxy again, which joins it to the live sessions' networks the same way. It also stops the instance's proxy VM, which
 the Linux VM route uses instead of these containers ([Linux VM route](linux-vm-route.md#linux-vm-route)); it stays down, running Linux VM
-sessions without egress, until the next `emu run`. `emu reload` stops it too, and running sessions boot it again at once
-with the new policy.
+sessions without egress, until the next `emu run` or `emu up`; the watches of running sessions do not start it again.
+`emu reload` stops it too, and since the proxy VM renders its files at each boot, a running session boots it again at
+once with the new policy, and otherwise the next session does.
 
 Only one emu process of an instance brings the proxy up at a time. `emu run`, `emu up`, a task's session start, a
 verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
