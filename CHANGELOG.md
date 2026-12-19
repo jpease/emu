@@ -8,6 +8,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu doctor` adds a `source checkout` line, in the reaper group, when the running emu was built by `just build` or
+  `just install` and the checkout it was built in has gained commits since: `emu is <n> commits behind <checkout>; run
+  just install there`. It is advice (`skipped`, never required, in `--json` too). A release binary, a checkout that is
+  gone, or one that lacks the build's revision gives no line. `just build` now records the checkout in `bin/emu`; a
+  bare `just bins`, which the release workflow runs, records none. See
+  [docs/reference/doctor.md](docs/reference/doctor.md).
 - `emu doctor --task REPO`, and `emu lead`'s notes, add a `commit hooks` line when the host repo has a `pre-commit`
   or `commit-msg` hook (in `.git/hooks` or `core.hooksPath`) whose `commit_hook` or `commit_msg_hook` is unset, so a
   session's commits skip it. The line names the policy lines to add, `commit_msg_hook` first, with an `include` line

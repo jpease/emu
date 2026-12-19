@@ -136,6 +136,11 @@ type doctorEnv struct {
 	ReapVersion func(ctx context.Context, program string) (string, error)
 	// OwnVersion is the version line of the binary that asks (what `emu version` prints).
 	OwnVersion func() (string, error)
+	// Source is the checkout this binary was built in and the VCS revision it was built from ("" for either: the
+	// binary records none, as a release's does); CommitsBehind is how many commits that checkout's HEAD has beyond
+	// the revision, an error when it cannot say (D-551).
+	Source        func() (checkout, revision string)
+	CommitsBehind func(ctx context.Context, checkout, revision string) (int, error)
 	// ProxyVM is the proxy VM (vm.ProxyVMDoctor): its state, and a problem.
 	ProxyVM func() (detail, problem string)
 }
@@ -162,6 +167,9 @@ func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
 	}
 	if env.GOOS == "linux" {
 		out = append(out, linuxReaperCheck(env.ReapScheduled(ctx)))
+	}
+	if c, ok := sourceBehindCheck(ctx, env); ok {
+		out = append(out, c)
 	}
 	return append(out, envFileCheck(env.EnvFile))
 }
@@ -646,6 +654,8 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			}
 			return versionLine(buildInfo(), sum), nil
 		},
+		Source:        func() (string, string) { return sourceCheckout, buildRevision(buildInfo()) },
+		CommitsBehind: commitsBehind,
 		EnvFile: func() (string, error) {
 			path := filepath.Join(c.ConfigDir, "env")
 			_, err := os.Stat(path)

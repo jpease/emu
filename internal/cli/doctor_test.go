@@ -41,6 +41,8 @@ func healthy(goos string) doctorEnv {
 		ReapInstalled:     func() (string, error) { return "/home/u/.local/bin/emu", nil },
 		ReapVersion:       func(context.Context, string) (string, error) { return "emu v1 abc assets d1", nil },
 		OwnVersion:        func() (string, error) { return "emu v1 abc assets d1", nil },
+		Source:            func() (string, string) { return "", "" },
+		CommitsBehind:     func(context.Context, string, string) (int, error) { return 0, errGone },
 		ProxyVM:           func() (string, string) { return "ready at 192.168.64.9", "" },
 		LinuxGolden:       func() []string { return nil },
 		ProxyHelpers:      func() []string { return nil },

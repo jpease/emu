@@ -16,16 +16,19 @@ default:
     @just --list
 
 # Check the tools, then build every binary (see bins).
-build: preflight bins
+build: preflight (bins justfile_directory())
 
 # Build bin/emu, bin/emu-taskctl (the MCP front a lead agent's tool starts for emu host serve), bin/emu-vm,
 # bin/emu-confirm (emu land's confirmation window) and bin/emu-precheck-<os>-<arch>, the import pre-check emu mounts
 # into a session (#281): one static binary per session platform (linux containers on either architecture, the macOS VM
 # guest), each bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the
 # pre-checks are built: signing it later would change that hash.
-# Build all the binaries without the tool check (the release workflow runs this).
-bins: emu-vm emu-confirm
-    go build -o bin/emu ./cmd/emu
+# Build all the binaries without the tool check (the release workflow runs this). With CHECKOUT, the path of this
+# source checkout, bin/emu records it (-ldflags -X, before it is signed and hashed into the pre-checks), so `emu doctor`
+# can say when it is behind that checkout (D-550). `build` passes it; a bare `just bins`, which is what the release
+# workflow runs, records none, so a release binary never names a CI runner's directory.
+bins checkout="": emu-vm emu-confirm
+    checkout={{quote(checkout)}}; ld=""; [ -z "$checkout" ] || ld="-X 'github.com/jpease/emu/internal/cli.sourceCheckout=$checkout'"; go build -ldflags "$ld" -o bin/emu ./cmd/emu
     [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
     for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$(shasum -a 256 bin/emu | cut -d' ' -f1)" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done

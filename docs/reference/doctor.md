@@ -24,6 +24,13 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   be this binary's (`just install` replaces it); and `program of loaded com.emu.reap`, shown only when the program
   launchd runs for the loaded agent (`launchctl print`) differs from the `~/.local/bin/emu` that `emu install` puts in
   place, with the fix `just install`. It is quiet when they match. The golden image is left to `emu vm doctor`, which boots a clone.
+- **Installed emu behind its source:** a binary built by `just build` or `just install` records the checkout it was
+  built in, and the VCS revision it was built from (the commit `emu version` prints). When that checkout still exists
+  and its `HEAD` is ahead of that revision, a `source checkout` line in the reaper group reads `emu is <n> commits
+  behind <checkout>; run just install there`. It is advice: `skipped`, never `missing`, never required, so it does not
+  change the exit status, and `--json` carries it like any check. A release binary, a `go build` or `go install`
+  binary, a binary built without a VCS revision, a checkout that is gone or no longer holds the revision, and a
+  checkout at the revision all give no line. It counts the checkout's current `HEAD`, whatever branch that is.
 - **Linux:** emu installs no scheduler there. doctor looks for a crontab entry or systemd user timer that runs
   `emu reap`. If none exists, it gives a systemd user timer (`OnUnitActiveSec=10s`) and a crontab line to set up.
 - **Exit status:** the reaper checks never change it; it is non-zero only when a container route check fails, or with
@@ -84,4 +91,4 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
 `proxy failed to start`.
 
-Design: D-270, D-512, D-545, D-546 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-270, D-512, D-545, D-546, D-550, D-551 ([DECISIONS.md](../../DECISIONS.md)).
