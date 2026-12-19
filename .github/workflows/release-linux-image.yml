@@ -8,8 +8,9 @@
 # linux-image.pin line to commit on main. When linux-image.pin already pins an image for these assets, nothing is
 # built and that image only gains the version tag. A pull request that changes the image's inputs or this workflow
 # builds only, so a broken build shows before merge. Run by hand (workflow_dispatch) on any branch, it builds only,
-# unless build_only is unchecked: then it publishes under assets-<digest> alone. Actions are pinned by commit, oras
-# by version and sha256.
+# unless build_only is unchecked: then it publishes under assets-<digest> alone. A release runs it that way on main
+# before it is tagged, commits the printed line to linux-image.pin, and tags that commit, so the tag run only adds the
+# version tag (DECISIONS D-528). Actions are pinned by commit, oras by version and sha256.
 name: release-linux-image
 on:
   push:

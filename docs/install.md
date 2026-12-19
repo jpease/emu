@@ -71,6 +71,21 @@ throwaway Linux VM, after which `emu vm golden linux` loads the new images. On L
 into Docker, or builds them there. Run `emu build refresh` again after any update that changes `image/`: sessions
 refuse an older image. `emu build all`, `emu build base` and `emu build NAME` cover the other cases.
 
+What you get depends on what you installed:
+
+- **A release (its tarball, or a build of its tag).** A release's images are published before it is tagged, and the
+  tagged commit pins all five: the session image, the three helper images and the Linux guest image. `emu build
+  refresh` and `emu vm golden linux` pull them and build nothing. The release workflow refuses a tag whose pins do not
+  match its sources.
+- **A build from `main` between releases.** The pins name what the last release published. An image whose sources
+  changed since then is built locally: `emu build` says `no published image for this binary's ... assets; building
+  ...` (in a build VM on macOS). `emu vm golden linux` refuses when the Linux guest's sources changed, until you build
+  the guest image with `just linux-image OUT` and run `emu vm golden linux --file OUT/disk.tar.xz`
+  ([Linux VM route](reference/linux-vm-route.md)).
+- **The v0.5.0 tarball and earlier.** These were built before their images were pinned, so they behave like a build
+  from `main`. The images are built locally, and the Linux golden needs a checkout for `just linux-image`. Use a later
+  release.
+
 ## Upgrading from an emu with the container route on macOS
 
 On macOS this emu runs every non-Apple session in a Linux VM and no longer uses Docker. It doesn't

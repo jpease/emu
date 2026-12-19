@@ -35,10 +35,13 @@ sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
 - **`linux-image.pin`.** At most one line, `<asset digest> <repository>@sha256:<manifest digest>`. The asset digest is
   the digest of `vm/host/guest/linux` (`go run ./ci/image-assets emu-linux`). A line for other assets than the
   binary's means no published image matches it.
-- **Publishing.** `.github/workflows/release-linux-image.yml` builds the image on a `v*` tag and pushes it to
+- **Publishing.** `.github/workflows/release-linux-image.yml` builds the image and pushes it to
   `ghcr.io/<owner>/emu-linux` as an OCI artifact (one `disk.tar.xz` layer, annotation `dev.emu.assets`). Its summary
-  prints the `linux-image.pin` line; commit it on main. Run by hand (Actions, release-linux-image, Run workflow) on
+  prints the `linux-image.pin` line to commit on main. Run by hand (Actions, release-linux-image, Run workflow) on
   any branch, it only builds and keeps the disk as a workflow artifact for 7 days, unless `build_only` is unchecked.
+  A release runs it by hand on `main` with `build_only` unchecked, commits the line and tags that commit. The `v*`
+  tag's run then only adds the version tag to the pinned image, and `release-binaries.yml` refuses a tag whose
+  `linux-image.pin` does not pin its sources (D-528).
   A pull request that changes `vm/host/guest/linux/` or the workflow also runs the build, and never publishes.
   The package must be public for emu's anonymous pull. The Linux VM route needs an image published after its
   packages were added to `provision.sh`: an earlier pin (v0.4.0's included) names other assets, so until a

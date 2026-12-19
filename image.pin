@@ -3,10 +3,11 @@
 # the session image (ghcr.io/jpease/emu; asset digest = the digest of image/) and the helper images (emu-keyproxy,
 # emu-mcpgw, emu-goproxy under the same namespace; asset digest = the digest of the helper's build inputs, its local
 # tag). emu build pulls an image by digest when its line's first field is the binary's digest for it, and builds it
-# from the embedded assets otherwise. The release workflow (.github/workflows/release-image.yml) prints one line per
-# image after it publishes; replace that image's line here and commit it on main. A line naming other assets than the
-# binary's is ignored, so editing image/ or a helper's sources falls back to the local build of that image until the
-# next release publishes and pins it.
+# from the embedded assets otherwise. A release publishes its images before it is tagged (D-528): the release workflow
+# (.github/workflows/release-image.yml), run by hand on main, prints one line per image it publishes; replace that
+# image's line here, commit it on main, and tag that commit. A line naming other assets than the binary's is ignored,
+# so a build from main after an edit to image/ or a helper's sources builds that image locally until the next release
+# pins it. A release tag always pins its own sources: release-binaries.yml refuses one that does not.
 c7b27fc440f6866a ghcr.io/jpease/emu@sha256:f6c4a2ae7ef347ed0f4dbb0b4d0b898650baf4d2d87a3324e1147304b02c6b2c
 bbefc1b461c97f8c ghcr.io/jpease/emu-keyproxy@sha256:7f301732dbe2825b2d8dc02497e08d4eef318cd15007ff0aaeafb4a6fbc904b5
 a8790061056c2045 ghcr.io/jpease/emu-mcpgw@sha256:ea52a65f16481eb8bc34692a518cbaf16068301b01d73078601514024092da80

@@ -154,6 +154,9 @@ func (h *HelperImage) Source(assets fs.FS) (dockerfile string, ctx *bytes.Buffer
 // What names the image in messages.
 func (h *HelperImage) What() string { return h.what }
 
+// Repo is the repository h is published under, which names its image.pin line.
+func (h *HelperImage) Repo() string { return h.repo }
+
 // Stale picks from tags (repository:tag) those of h's repository other than current, as Prune does from Docker's.
 func (h *HelperImage) Stale(tags []string, current string) []string {
 	return h.stale(strings.Join(tags, "\n"), current)

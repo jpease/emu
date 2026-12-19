@@ -4,6 +4,7 @@
 # OCI artifact the release workflow (.github/workflows/release-linux-image.yml) pushed, by manifest digest. emu vm
 # golden linux pulls it by that digest when the first field is the binary's asset digest for the image, and refuses
 # an artifact whose manifest, assets annotation or disk does not match. A line naming other assets means no published
-# image matches the binary (its image sources changed): the next release publishes one, and its summary prints the
-# line to put here, committed on main. No line yet: no image has been published.
+# image matches the binary (its image sources changed). A release publishes one before it is tagged (D-528): the
+# workflow, run by hand on main with build_only unchecked, prints the line to put here; commit it on main and tag that
+# commit. No line yet: no image has been published.
 7f383a30c62de8f4 ghcr.io/jpease/emu-linux@sha256:f5f8eec4f34f713f9739dc616a0c951976fceb9c43bed3379d01c71d76e29269

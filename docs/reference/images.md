@@ -76,9 +76,10 @@ image.
   last release), they build it here from the embedded Dockerfile and print that they do.
 - While the GHCR (GitHub Container Registry) packages are private, run `docker login ghcr.io` first, with a token that
   can read packages. A failed pull refuses with `emu build base --local` as the fix.
-- Images are published only by `.github/workflows/release-image.yml` on a `v*` tag (one matrix job per image), which
-  prints the `image.pin` line to commit for each. An image whose sources are unchanged keeps its pinned image and gains
-  the version tag.
+- Images are published only by `.github/workflows/release-image.yml` (one matrix job per image), which prints the
+  `image.pin` line to commit for each. A release runs it by hand on `main` before tagging, commits the lines, and tags
+  that commit. The tag's run then finds every image pinned and only adds the version tag, and `release-binaries.yml`
+  refuses a tag whose pins do not match its sources. An image whose sources are unchanged keeps its pinned image.
 
 Design: D-120, D-162, D-163, D-512 ([DECISIONS.md](../../DECISIONS.md)).
 

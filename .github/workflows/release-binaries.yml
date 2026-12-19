@@ -1,5 +1,8 @@
 # Builds the macOS arm64 binaries for a version tag and attaches a tarball, its SHA-256 and a build attestation to the
-# GitHub release. The session image is published by release-image.yml for the same tag.
+# GitHub release. The images are published before the tag (release-image.yml and release-linux-image.yml run by hand on
+# main, their lines committed to image.pin and linux-image.pin), and a tag whose pin files do not pin its own sources
+# fails before anything is built (`go run ./ci/image-assets -check-pins`, DECISIONS D-528): its tarball would build
+# those images itself, and could not make a Linux golden at all.
 #
 # Signing: the binaries are signed ad hoc unless the Developer ID secrets below exist. With them the build signs every
 # binary with the hardened runtime (emu-vm keeps its virtualization entitlement) and the tarball's contents are
@@ -59,6 +62,9 @@ jobs:
             echo "PUBLISH=$publish"
             echo "NAME=emu_${version}_darwin_arm64"
           } >> "$GITHUB_ENV"
+      - name: Check that the tag's pin files pin its own images
+        if: env.PUBLISH == 'true'
+        run: go run ./ci/image-assets -check-pins
       - name: Write the release notes
         if: env.PUBLISH == 'true'
         run: scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/release-notes.md"

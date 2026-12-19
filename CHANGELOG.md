@@ -54,6 +54,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A release's tarball pulls its own images. Its images are now published and pinned before the release is tagged, and
+  the release workflow refuses a tag whose `image.pin` or `linux-image.pin` does not match its sources. The v0.5.0
+  tarball pinned none of its five images. `emu build refresh` built the session and helper images in a build VM, and
+  `emu vm golden linux` refused, so the Linux route needed a checkout. See
+  [docs/install.md](docs/install.md#images).
 - A claude session now follows your host's commit-attribution setting. It used to add `Co-Authored-By: Claude ...` to
   every commit, because neither your settings nor the repo's untracked `.claude/settings.json` reaches the session.
   emu reads `attribution` and `includeCoAuthoredBy` from your user settings and the repo's `.claude/settings.json` and
