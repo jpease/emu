@@ -296,6 +296,101 @@ func TestLandBareNewBranch(t *testing.T) {
 	if err := Land(s.c, o, nil); err != nil || gitT(t, s.host, "symbolic-ref", "HEAD") != "refs/heads/land/205" {
 		t.Errorf("explicit series: %v, HEAD %s; want land/205", err, gitT(t, s.host, "symbolic-ref", "HEAD"))
 	}
+	if _, err := os.Lstat(importer.PRDraftPath(s.c.StateDir, "land/205")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a single commit landed, and a pull request draft was written: %v", err)
+	}
+}
+
+// A series of two tasks recorded with issues 205 and 210 drafts the pull request body with a Closes line for each,
+// and prints the git push and gh pr create of the branch it landed into, against the upstream of the branch it started
+// from; a series landed into a branch with no upstream gets no --base, and --json carries the draft, marked untrusted.
+// Nothing is pushed.
+func TestLandSeriesDraftsThePullRequest(t *testing.T) {
+	s := newSeriesRepo(t)
+	bare := filepath.Join(t.TempDir(), "up.git")
+	gitT(t, s.host, "init", "-q", "--bare", bare)
+	gitT(t, s.host, "remote", "add", "origin", bare)
+	gitT(t, s.host, "push", "-q", "-u", "origin", "main")
+	parent, err := repopkg.SlugOf(repopkg.Path{Root: s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, issues := range map[string][]int{"a": {210}, "b": {205}} {
+		tk, ok := workspace.FindTask(s.c, parent, mustTaskName(t, n))
+		if !ok {
+			t.Fatalf("no task %s", n)
+		}
+		if _, err := workspace.UpdateTask(s.c, tk, func(cur *workspace.Task) { cur.Issues = issues }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	o, err := importer.ParseLand([]string{"--new-branch", "--task", "a", "--branch", "a", "--task", "b", "--branch", "b", s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	out := stdoutOf(t, func() { lerr = Land(s.c, o, nil) })
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	draft := importer.PRDraftPath(s.c.StateDir, "land/205-210")
+	lines := "  git push -u origin land/205-210\n  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file " +
+		sys.ShellQuote(draft) + "\n"
+	if !strings.Contains(out, lines) {
+		t.Errorf("printed:\n%s\nwant:\n%s", out, lines)
+	}
+	if b, err := os.ReadFile(draft); err != nil || !strings.Contains(string(b), "\nCloses #205\nCloses #210\n\n") {
+		t.Errorf("draft: %v\n%s", err, b)
+	}
+
+	o, err = importer.ParseLand([]string{"--json", "--task", "c", "--branch", "c", "--branch", "feat", s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := gitT(t, s.host, "rev-parse", "refs/agent/"+parent.String()+"/feat")
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{s.tips[2], own}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	out = stdoutOf(t, func() { lerr = Land(s.c, o, nil) })
+	var doc importer.LandDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || lerr != nil {
+		t.Fatalf("%v, %v\n%s", lerr, err, out)
+	}
+	d := doc.PRDraft
+	create := "gh pr create --head land/205-210 --title 'Land c' --body-file " + sys.ShellQuote(draft)
+	if d == nil || !d.Untrusted || d.Path != draft || d.Base != "" || d.PRCreate == nil || d.PRCreate.Command != create || len(d.Commits) != 2 ||
+		d.Commits[1].Branch != "feat" || d.Push.Command != "git push -u origin land/205-210" || len(doc.AllowedActions) != 0 {
+		t.Errorf("pr_draft = %+v; want %s", d, create)
+	}
+	if refs := gitT(t, bare, "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main" {
+		t.Errorf("the remote holds %q; want main alone: nothing pushed", refs)
+	}
+}
+
+// A draft that cannot be written (here a directory holds its path) does not fail a series that landed: emu warns on
+// stderr with the path and the error, exits 0, and --json has pr_draft null and the warning in pr_draft_error.
+func TestLandSeriesDraftFailureIsAWarning(t *testing.T) {
+	s := newSeriesRepo(t)
+	draft := importer.PRDraftPath(s.c.StateDir, "main")
+	if err := os.MkdirAll(filepath.Join(draft, "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	o, err := importer.ParseLand([]string{"--json", "--task", "a", "--branch", "a", "--task", "b", "--branch", "b", s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	var out string
+	stderr := captureStderr(t, func() { out = stdoutOf(t, func() { lerr = Land(s.c, o, nil) }) })
+	var doc importer.LandDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || lerr != nil {
+		t.Fatalf("err %v, %v; want the landing to succeed\n%s", lerr, err, out)
+	}
+	want := "the series landed, but its pull request draft " + draft + " was not written: "
+	if len(doc.Landed) != 2 || doc.PRDraft != nil || !strings.HasPrefix(doc.PRDraftError, want) || !strings.Contains(stderr, "emu: warning: "+want) {
+		t.Errorf("landed %d, pr_draft %+v, pr_draft_error %q, stderr %q; want two landed and the warning", len(doc.Landed), doc.PRDraft,
+			doc.PRDraftError, stderr)
+	}
 }
 
 // An existing land/<issues> branch refuses as soon as the series is planned: the combined verify never looks up a

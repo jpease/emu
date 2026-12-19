@@ -40,10 +40,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-545, D-546, D-551
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -8899,6 +8899,104 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   only after the confirmation means a cancelled window, a refusal before it, or a landing of nothing changes nothing.
 - **Rejected:**
   - `git switch -c` before the window: it runs the post-checkout hook, and a cancelled window would leave a branch.
+
+### Once a series lands whole, `emu land` drafts the pull request body and prints the push and `gh pr create`, and runs neither (#219) {#D-540}
+
+- **Decision (owner, on #219; the implementer chose when a draft is written and how the file is named):** once a
+  series of two or more commits has landed whole, with or without `--branch` and `--new-branch`, `emu land` writes a
+  pull request body to `$EMU_STATE/land/pr-<branch>.md` (`importer.DraftPR`) and prints `git push -u <remote>
+  <branch>` and `gh pr create [--base <base>] --head <branch> --title '<title>' --body-file <draft>` (D-541). It
+  pushes nothing and opens no pull request.
+  - **When.** A single commit gets no draft. A series that stopped gets none either: some of its issues did not land,
+    and the owner deals with the stop before anything is pushed. The draft is written under the import lock once the
+    last commit is recorded. A draft that cannot be written is a warning on stderr naming its path and the error, and
+    `--json` carries it in `pr_draft_error` with `pr_draft` null; `emu land` still exits 0, since the series landed and
+    is recorded, and automation reads exit 1 as refused or failed.
+  - **File.** `<branch>` is the branch the series landed into, with each `/` as `-` and every other byte but an ASCII
+    letter, digit, `.`, `_` or `-` as `_`, cut to 200 bytes: one file name under `land/`, never a path. Names that
+    map alike (`land/a` and `land-a`, or two repos landing into `main`) share the file, and the later draft replaces
+    the earlier; the next series into the same branch replaces it too.
+  - **Title.** `Land`, then the landed tasks' issues ascending, then the name of each task with none (`Land #205,
+    #210, fix-login`), the parts D-539 names a new branch with; `Land N commits` for the repo's own workspace's
+    commits alone.
+- **Reason:** on 2026-12-18 the body of statebloom#237 was written by hand from inputs emu already held. The owner's
+  `git push` runs the repo's pre-push hooks, which that day caught six AI attribution trailers; `emu land --push`
+  runs none (D-194).
+- **Rejected:** pushing the branch or opening the pull request from emu (deferred, #275); a draft for a stopped
+  series, whose `Closes` lines would name issues whose commits did not land.
+
+### The draft's push remote is the one `git push` would use, and its base the upstream of the branch the series started from (#219) {#D-541}
+
+- **Decision (the implementer, within the owner's brief):** `importer.prTargetOf` reads git config only.
+  - **Remote.** `branch.<branch>.pushRemote`, then `remote.pushDefault`, then `branch.<branch>.remote`: git's own
+    order for the branch the series landed into. A branch `--new-branch` made has no config yet and stands in for the
+    branch it was made from, so that branch's `pushRemote` comes before `remote.pushDefault` and its `remote` after.
+    With none set, `origin`, as git falls back. A remote of `.` (the repo itself) or one that starts with `-` counts
+    as unset.
+  - **Base.** The upstream branch of the branch the series started from (`branch.<name>.merge` without
+    `refs/heads/`) when `branch.<name>.remote` names a remote. Otherwise `--base` is left out and gh uses the
+    repository's default branch.
+  - **No pull request.** When that base is the branch itself on the push remote (a series landed on `main` tracking
+    `origin/main`), emu prints the push, says there is no pull request to open and names `--new-branch`; `pr_create`
+    is `null`.
+- **Reason:** without `--new-branch` this is git's answer, and `git push -u` then records it. With `--new-branch`,
+  git would push the new branch to `remote.pushDefault` or `origin` whatever its source branch pushes to, so a repo
+  whose remote is not called `origin`, or whose branches push to a fork, would get a command that fails or goes
+  elsewhere.
+- **Consequence:** `--head` is the bare branch, as the owner asked. When the push remote is a fork of the base
+  repository, gh needs `--head OWNER:BRANCH`, which the owner edits in.
+
+### Session text in the draft is a code span, and `pr_draft` is marked untrusted (#219) {#D-542}
+
+- **Decision (owner, on #219, that session text is quoted as data and marked; the implementer chose how):** every
+  commit subject, path, package name and changeset line in the draft passes `sys.SanitizeLine` and is written as an
+  inline code span (`importer.mdCode`): a backtick fence one longer than the longest backtick run in the text, with a
+  space inside each fence when the text starts or ends with a backtick or a space (CommonMark strips one again). The
+  rest is emu's own: the `Closes` lines, headings, task names, short commit names, the bump words (only `major`,
+  `minor` and `patch` are read) and verify labels. An imported branch of the repo's own workspace is a code span too.
+  An HTML comment at the top, which GitHub does not show, tells the owner which text is the sessions'. `--json`'s
+  `pr_draft` is `"untrusted": true`.
+- **Reason:** GitHub does not turn `#123`, `@name`, URLs, emoji or HTML inside a code span into links, mentions or
+  markup, so a subject reading `fixes #99 cc @someone` neither closes nor pings anything: only emu's `Closes` lines
+  name issues. A span opened before the text is closed only by a backtick run of its own length, which the text
+  cannot hold, and the text keeps every character.
+- **Rejected:** escaping markdown characters (GitHub links more than CommonMark marks: `#N`, `GH-N`, commit names,
+  mentions, bare URLs); one fenced block for all of it (it reads poorly per commit, and a fence needs the same
+  longer-run rule); replacing backticks, which changes the text.
+
+### A changeset is a `.changeset/*.md` a commit adds, and a package is a directory with a `package.json` (#219) {#D-543}
+
+- **Decision (owner, on #219, on what is breaking and that a package change with no changeset is named; the
+  implementer on the rules):**
+  - **Changesets.** The `.md` files directly under `.changeset/`, other than `README.md`, that a commit adds to the
+    tree the commits before it leave. The bumps come from the front matter between the first two `---` lines:
+    `'<package>': major|minor|patch`, with single, double or no quotes; other lines are skipped. A changeset whose
+    text after the front matter starts with `**Breaking:**` is breaking. A file over 64 KiB is listed with no bump
+    read.
+  - **Packages.** A directory below the top of the repo that holds a `package.json` in the tree the series leaves; a
+    changed file belongs to the nearest one above it. A commit that changes a package's files and adds no changeset
+    is named with those packages. The top `package.json` is the workspace's, not a package.
+  - With no `.changeset/` in that tree there are no changeset lines and no package section; a `!` subject is still
+    breaking (D-544).
+- **Reason:** every workspace package has a `package.json`, so the directory rule finds statebloom's (`packages/*`,
+  `examples/*`) without reading `pnpm-workspace.yaml` or a `workspaces` field, whose forms differ per package manager.
+  Changesets versions private packages by default, so `examples/*` count.
+- **Consequence:** a `package.json` outside the workspace (a test fixture, a vendored copy) counts as a package. A
+  commit with a changeset for one package that also changes another is not named: the note is for a commit with none.
+
+### A draft commit lists its merge's files, every subject it brings and the verify the window showed (#219) {#D-544}
+
+- **Decision (the implementer):** each landed commit of the draft comes from the plan the owner confirmed.
+  - **Files.** The paths its merge changes in the tree the commits before it leave (`LandStep.Paths`, which the
+    window's diff stat counts). A path two or more commits change is listed once, with those commits; a commit that
+    makes a change the one before it already made changes nothing there and is not counted.
+  - **Subjects.** Every commit it brings, oldest first, from the window's list. Any subject `type!:` or
+    `type(scope)!:` makes it breaking; a `BREAKING CHANGE:` footer is not read.
+  - **Verify.** The result and base the window showed, in `VerifyLabel`'s words, and the series' combined verify.
+  - **Names.** A commit is named by its task (or its branch, for the repo's own workspace) and its first 12 hex
+    digits, not by issue number: only the `Closes` lines name issues.
+- **Reason:** the draft says what the window said, from the same merges, and reads git only for the changesets and
+  the tree's file list.
 
 ### `emu doctor --task` notes the host's commit hooks a session skips, `commit_msg_hook` first (#218) {#D-545}
 

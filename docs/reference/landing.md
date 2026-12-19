@@ -7,6 +7,7 @@ Contents:
 
 - [Landing a commit](#landing-a-commit)
 - [Landing what is ready](#landing-what-is-ready)
+- [The pull request draft of a series](#the-pull-request-draft-of-a-series)
 - [Pushing a commit for a pull request](#pushing-a-commit-for-a-pull-request)
 
 ## Landing a commit
@@ -77,7 +78,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - Some journal files hold no landing: empty (as a power loss can leave one), not JSON, or with a ref that is not a branch, an id that is not 40 or 64 hex digits, or a path outside the work tree. `emu land` and `--abort` alike remove such a file with a note, and `emu land` goes ahead.
   - In a series, the journal is the commit being landed. `--abort` and a rerun deal with that commit alone, and say which commits of the series landed and which need a new `emu land`.
 - **Lock.** While it works out the landing and while it does it, `emu land` holds the lock every import into the repo's git directory takes, without waiting: `error: an import or a landing into <repo> is running; run emu land again once it has finished`. The lock is not held while the window waits for the owner.
-- **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A lead agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](host-agents.md#the-lead-agents-lock-down-profile)).
+- **Not done.** A landing pushes nothing. `git push` stays the owner's, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. After a series, emu prints the `git push` and `gh pr create` for you to run ([below](#the-pull-request-draft-of-a-series)). A lead agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the lock-down profile ([above](host-agents.md#the-lead-agents-lock-down-profile)).
 
 Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194, D-530, D-531, D-532 ([DECISIONS.md](../../DECISIONS.md)).
 
@@ -120,6 +121,37 @@ Design: D-123, D-138, D-147, D-149, D-150, D-157, D-194, D-530, D-531, D-532 ([D
 - `--apply` and `--push` take a single `--branch`; `emu land --push` with no `--branch` is a usage error.
 
 Design: D-535, D-536, D-537, D-538, D-539 ([DECISIONS.md](../../DECISIONS.md)).
+
+## The pull request draft of a series
+
+Once a series of two or more commits has landed whole, with or without `--branch` and `--new-branch`, `emu land` writes a pull request body to `$EMU_STATE/land/pr-<branch>.md` and prints the two commands that push the branch and open the pull request:
+
+```text
+Pull request body drafted in /Users/me/.local/state/emu/land/pr-land-205-210.md. Read it first: its commit subjects, paths and changeset lines are the sessions' text.
+To push the branch (your pre-push hooks run) and open the pull request:
+  git push -u origin land/205-210
+  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file /Users/me/.local/state/emu/land/pr-land-205-210.md
+```
+
+- **emu runs neither.** It pushes nothing and opens no pull request: your `git push` runs the repo's pre-push hooks, which stay the gate. `emu land --push` still takes a single commit.
+- **No draft** for a single commit, or for a series that stopped (some of it landed, and `emu land` exits 1). The next series into the same branch replaces the draft.
+- **A draft that cannot be written** (a full disk, say) does not fail the landing: emu prints `emu: warning: the series landed, but its pull request draft <path> was not written: <error>` on stderr and exits 0. `--json` then has `"pr_draft": null` and that text in `pr_draft_error`.
+- **The file.** `<branch>` is the branch the series landed into, with each `/` as `-` and any other byte but an ASCII letter, digit, `.`, `_` or `-` as `_`, cut to 200 bytes. Two branches that map to the same name share the file, and the later draft replaces the earlier one.
+- **The push remote** is the one `git push` would use for the branch: `branch.<branch>.pushRemote`, then `remote.pushDefault`, then `branch.<branch>.remote`. A branch `--new-branch` made has none of its own, so it takes the branch it was made from in its place: that branch's `pushRemote`, then `remote.pushDefault`, then its `remote`. With none of them set it is `origin`. A remote of `.` (the repo itself) counts as unset.
+- **The base** (`--base`) is the upstream branch of the branch the series started from: the checked-out branch, or with `--new-branch` the branch it was made from (`branch.<name>.merge` on a remote). With no upstream, or one on the repo itself, `--base` is left out and gh picks the repository's default branch. When the series landed into a branch that is its own upstream (on `main` tracking `origin/main`, say), emu prints the `git push` and says there is no pull request to open from it; `--new-branch` lands a series into a branch of its own.
+- **The title** is `Land` and the issues of the landed tasks, then the name of each landed task that has none (`Land #205, #210, fix-login`); `Land N commits` for the repo's own workspace's commits alone.
+- **The draft** holds, in this order:
+  - a `Closes #N` line for each issue the landed tasks' records hold (`emu task start --issue`, `task_start`'s `issues`), ascending and once each. Nothing a session wrote adds one;
+  - the combined verify of the tree the series leaves;
+  - **Breaking changes**: each commit with a conventional subject marked breaking (`feat(x)!:`, `fix!:`), and each changeset whose text starts with `**Breaking:**`;
+  - **Package changes with no changeset**: each commit that changes a package's files and adds no changeset, with those packages;
+  - **Files more than one commit changes**: each path two or more of the landed commits change, once, with those commits. A commit's files are the ones its merge changes in the tree the commits before it leave, as the window counts them;
+  - then each commit, by its task (or, for the repo's own workspace, its branch) and its first 12 hex digits: the subject of every commit it brings, oldest first; the changesets it adds, each with its package bumps, `breaking` and its first line; `No changeset` when it adds none; and its verify state as the window showed it (`passed`, `not run`, `flagged (base fails too)`).
+- **Changesets** are the `.changeset/*.md` files a commit adds, other than `.changeset/README.md`. emu reads the bumps from the front matter between the first two `---` lines (`'<package>': major|minor|patch`, quoted or not) and reads no file over 64 KiB. A **package** is a directory below the top of the repo with a `package.json` in the tree the series leaves; a file belongs to the nearest one above it. A repo without a `.changeset/` directory gets no changeset lines and no package section.
+- **Session text.** Commit subjects, paths, package names and changeset lines are the sessions' text. The draft shows each one sanitized as `emu review` shows it, as a markdown code span whose backtick fence is longer than any backtick run inside it. GitHub renders none of it as a link, a mention (`@name`), an issue reference (`#123`), an emoji or HTML, so only emu's own `Closes` lines close an issue. A comment at the top of the file, which GitHub does not show, tells you so. Read the draft before you run `gh pr create`.
+- **JSON.** `--json` adds `pr_draft_error` (`""` unless a draft could not be written) and `pr_draft` (`null` when there is no draft): `{"path", "title", "head", "base", "remote", "push", "pr_create", "closes", "shared_files", "commits", "changesets", "combined_verify", "combined_verify_base", "untrusted": true}`. `push` and `pr_create` are actions (`{"action", "command", "owner_step": true}`); `pr_create` is `null` when the branch is its own upstream. `base` is `""` when there is none. Each of `commits` is `{"commit", "task", "branch", "issues", "subjects", "breaking", "breaking_subject", "changesets": [{"path", "bumps": [{"package", "bump"}], "breaking", "summary"}], "packages_without_changeset", "verify", "verify_base"}`; `shared_files` is `[{"path", "commits"}]`.
+
+Design: D-540, D-541, D-542, D-543, D-544 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Pushing a commit for a pull request
 

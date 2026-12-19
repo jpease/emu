@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
@@ -89,8 +90,10 @@ func Land(c *config.Config, o importer.LandOptions, tasks TaskLandables) (err er
 
 // landConfirmed shows plan in the window, with left the branches left out of it, and lands what the owner confirmed
 // under the git directory's lock: with --new-branch into the branch planLand named, made once the owner confirmed (git
-// update-ref refuses it again there if it appeared meanwhile) and removed again when nothing landed (D-539). The
-// document is nil when nothing was attempted.
+// update-ref refuses it again there if it appeared meanwhile) and removed again when nothing landed (D-539). A series
+// of two or more that landed whole gets its pull request draft (importer.DraftPR, D-540); a draft that cannot be
+// written is a warning on stderr and in the document's pr_draft_error, and the landing still succeeds. The document is
+// nil when nothing was attempted.
 func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importer.LandOptions, plan importer.LandPlan, left []importer.LeftOutDoc,
 	journal string) (*importer.LandDoc, error) {
 	importer.ConflictFixes(left, plan.Confirmation.Into, root.String())
@@ -104,6 +107,7 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 		return nil, err
 	}
 	defer lock.Release()
+	from := strings.TrimPrefix(plan.Ref, "refs/heads/")
 	undo := func() error { return nil }
 	if o.NewBranch {
 		if undo, err = importer.SwitchNewBranch(&plan, plan.Confirmation.Into, journal); err != nil {
@@ -115,6 +119,14 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 	landed.LeftOut = left
 	if len(landed.Landed) == 0 {
 		err = errors.Join(err, undo())
+	}
+	if err == nil && len(plan.Steps) > 1 {
+		var derr error
+		if landed.PRDraft, derr = importer.DraftPR(out, c.StateDir, plan, from); derr != nil {
+			landed.PRDraftError = fmt.Sprintf("the series landed, but its pull request draft %s was not written: %s",
+				importer.PRDraftPath(c.StateDir, strings.TrimPrefix(plan.Ref, "refs/heads/")), sys.SanitizeLine(derr.Error()))
+			_, _ = fmt.Fprintln(os.Stderr, "emu: warning: "+landed.PRDraftError)
+		}
 	}
 	return &landed, err
 }

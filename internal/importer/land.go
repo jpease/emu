@@ -37,14 +37,17 @@ const LandUsage = `usage: emu land [--json] [--new-branch] [[--task NAME] --bran
                  interrupted push, forget it (the remote is left as it is)
   --json         print one JSON object on stdout instead of the text: {"repo", "into", "landed": [{branch, task,
                  commit, mode, result}], "pushed", "stopped", "recovery", "combined_verify", "left_out",
-                 "allowed_actions", "untrusted"}. It is printed when a commit landed (also in a series that then
-                 stopped, with "stopped" saying where), was pushed ("pushed": {remote, repo, host, branch, base,
-                 commit, compare_url}), an interrupted landing was dealt with ("recovery") or emu land with no
-                 --branch found nothing to land; a refusal prints only its message on stderr. "combined_verify" is
-                 a series' combined verify ({tree, result, verify}), null for a single commit. "left_out" is each
-                 branch emu land with no --branch left out ({task, branch, commit, reason, detail, paths, fix}),
-                 [] otherwise. The owner's confirmation is asked as always. Exit status: 0 landed, pushed or
-                 nothing to land, 1 refused or failed, 2 usage
+                 "pr_draft", "pr_draft_error", "allowed_actions", "untrusted"}. It is printed when a commit landed
+                 (also in a series that then stopped, with "stopped" saying where), was pushed ("pushed": {remote,
+                 repo, host, branch, base, commit, compare_url}), an interrupted landing was dealt with ("recovery")
+                 or emu land with no --branch found nothing to land; a refusal prints only its message on stderr.
+                 "combined_verify" is a series' combined verify ({tree, result, verify}), null for a single commit.
+                 "left_out" is each branch emu land with no --branch left out ({task, branch, commit, reason,
+                 detail, paths, fix}), [] otherwise. "pr_draft" is the pull request draft of a series that landed
+                 whole ({path, title, head, base, remote, push, pr_create, closes, shared_files, commits,
+                 changesets, untrusted}), null otherwise; "pr_draft_error" says why a draft was not written (""
+                 otherwise). The owner's confirmation is asked as always. Exit status: 0 landed, pushed or nothing
+                 to land, 1 refused or failed, 2 usage
 
 Brings reviewed commits into the checked-out branch once you have reviewed them in a window of emu's own
 (emu-confirm, installed beside emu). The window shows the repo, the branch they land into, and for each commit the
@@ -64,6 +67,18 @@ A series, such as emu land --task a --branch a --task b --branch b, lands each c
 below made again for it. The confirmation covers exactly the commits it showed, in that order. The first commit
 refused or failed stops the series: the ones before it stay landed and recorded, the ones after it are not
 attempted, and emu says which.
+
+Once a series of two or more commits has landed whole, emu writes a pull request body to
+$EMU_STATE/land/pr-<branch>.md (each / of the branch as -, any other byte but a letter, digit, ., _ or - as _) and
+prints the git push -u and gh pr create --base --head --title --body-file that push the branch and open the pull
+request; it runs neither, so your pre-push hooks run when you push. --base is the upstream of the branch the series
+started from, left out when it has none. The draft holds a Closes #N line for each issue the landed tasks' records
+hold, the breaking commits (a type(scope)!: subject, or a changeset starting **Breaking:**), the commits that change a
+package (a directory with a package.json) and add no changeset, the files more than one commit changes, and for each
+commit its subjects, the changesets it adds with their bumps (in a repo with .changeset/) and its verify state.
+Subjects, paths and changeset lines are the sessions' text: the draft shows them only as code spans. A single commit,
+or a series that stopped, gets no draft. A draft that cannot be written is a warning on stderr; the landing still
+exits 0.
 
 With no --branch, emu land lands what is ready as one series. When the checked-out branch has an upstream, emu first
 fetches it (that branch alone, hooks off, as --push does) and refuses, naming git pull --ff-only, when the

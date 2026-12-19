@@ -8,6 +8,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- Once a series of two or more commits has landed whole, `emu land` writes a pull request body to
+  `$EMU_STATE/land/pr-<branch>.md` and prints the `git push -u <remote> <branch>` and `gh pr create --base <upstream>
+  --head <branch> --title 'Land #205, #210' --body-file <draft>` that push the branch and open the pull request. It
+  runs neither, so your pre-push hooks stay the gate. The draft holds a `Closes #N` line for each issue the landed
+  tasks' records hold, the breaking commits (a `feat(x)!:` subject or a changeset starting `**Breaking:**`), the
+  commits that change a package with no changeset, the files more than one commit changes, and each commit's subjects,
+  changesets with their bumps and verify state. Commit subjects, paths and changeset lines are the sessions' text and
+  appear only as code spans, so none of them links, mentions or closes anything. `--json` adds `pr_draft`, marked
+  untrusted. A single commit gets no draft. See
+  [docs/reference/landing.md](docs/reference/landing.md#the-pull-request-draft-of-a-series).
 - `emu land` with no `--branch` lands every branch that is ready as one series behind one confirmation: each branch
   imported from the repo's own workspace and its tasks that is imported or reviewed, the repo's own first, then each
   task's in the order the tasks finished, a branch built on another after it. It first fetches the checked-out

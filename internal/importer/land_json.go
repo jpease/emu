@@ -9,10 +9,12 @@ import (
 // no --branch found nothing to land, and not for a refusal, which prints only its message on stderr. Landed holds each
 // commit that landed, in order, even when a series then stopped (Stopped says where) and emu land exits 1. Recovery is
 // what emu land did first about a landing an earlier emu land left unfinished. Pushed is what emu land --push pushed.
-// LeftOut is each branch emu land with no --branch left out of the series it planned, [] otherwise. Nothing else is
-// pushed, so AllowedActions is [] (git push stays the owner's, and the pull request is the owner's to open). Branch
-// names and the messages quoting them are the session's: every string passes sys.SanitizeLine and the document is
-// marked "untrusted": true.
+// LeftOut is each branch emu land with no --branch left out of the series it planned, [] otherwise. PRDraft is the
+// pull request draft written once a series of two or more commits landed whole (DraftPR), with the git push and gh pr
+// create the owner runs; PRDraftError says why a draft that should have been written was not ("" otherwise), which
+// fails nothing. Nothing else is pushed, so AllowedActions is [] (git push stays the owner's, and the pull request is
+// the owner's to open). Branch names and the messages quoting them are the session's: every string passes
+// sys.SanitizeLine and the document is marked "untrusted": true.
 type LandDoc struct {
 	Repo     string       `json:"repo"`
 	Into     string       `json:"into"` // the checked-out branch the commits landed in; "" when only a journal was dealt with
@@ -24,6 +26,8 @@ type LandDoc struct {
 	// showed it (VerifyCombined); null for a single landing, a push and a journal dealt with alone.
 	CombinedVerify *CombinedVerifyDoc `json:"combined_verify"`
 	LeftOut        []LeftOutDoc       `json:"left_out"`
+	PRDraft        *PRDraftDoc        `json:"pr_draft"` // null unless a series of two or more commits landed whole
+	PRDraftError   string             `json:"pr_draft_error"`
 	AllowedActions []sys.Action       `json:"allowed_actions"`
 	Untrusted      bool               `json:"untrusted"`
 }

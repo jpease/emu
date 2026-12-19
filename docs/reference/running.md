@@ -240,7 +240,7 @@ The shapes:
   - `branch` is the imported branch (`imported` true) or the host's branch (`detached` when HEAD is).
   - `allowed_actions` are the branch's next steps as `emu review --json` lists them (`[]` for HEAD).
   - A command that was not run at all is a refusal, with no document.
-- **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "combined_verify", "left_out", "allowed_actions", "untrusted"}`.
+- **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "combined_verify", "left_out", "pr_draft", "pr_draft_error", "allowed_actions", "untrusted"}`.
   - `landed` lists each commit that landed, in order: `{"branch", "task", "commit", "mode", "result", "untrusted"}`.
     `mode` is `merge` or `apply`. `result` is the checked-out branch's commit after a merge, and `null` for
     `--apply`, which stages the changes and leaves HEAD.
@@ -264,6 +264,11 @@ The shapes:
     `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing` or `unreadable`; `paths` are a conflict's
     paths, and `fix` its `emu task send ... --base` action for a task's branch, else `null`
     ([Landing what is ready](landing.md#landing-what-is-ready)).
+  - `pr_draft` is `null` unless a series of two or more commits landed whole. Then it is the pull request draft emu
+    wrote, with its `path`, the `push` and `pr_create` commands emu printed and did not run, and what the draft holds,
+    marked untrusted ([The pull request draft of a series](landing.md#the-pull-request-draft-of-a-series)).
+    `pr_draft_error` is `""` unless that draft could not be written; then it says why, `pr_draft` is `null`, and emu
+    still exits 0.
   - The document is printed when a commit landed, a journal was dealt with, or `emu land` with no `--branch` found
     nothing to land (`"landed": []`). It is not printed for a refusal, a declined confirmation or a series that
     stopped at its first commit.
