@@ -586,6 +586,9 @@ func (o leadCommand) Exec(c *config.Config) error {
 			_, _ = fmt.Fprintf(os.Stderr, "  %s\n", n)
 		}
 	}
+	if err := prepareLeadTool(p, e.ToolBin); err != nil {
+		return err
+	}
 	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
 	s, sock, err := serveInBackground(c, o.RepoArg, logPath)
 	if err != nil {

@@ -689,8 +689,9 @@ Per tool:
   `.omp/mcp.json`, `.codex/config.toml` or omp's other project sources.
 - The same settings go in a `--config` overlay in the profile directory. The overlay outranks the repo's
   `.omp/config.yml`, because omp applies settings in the order global, then project, then overlay.
-- omp runs with `--tools read,grep,glob --no-extensions --no-skills --no-lsp --offline`. `~/.omp/natives` is readable
-  for omp's native addon.
+- omp runs with `--tools read,grep,glob --no-extensions --no-skills --no-lsp --offline`. Before starting srt, emu
+  runs a native `omp grep` probe in a temporary home and working directory to populate the profile's `natives`
+  cache. The confined tool inherits this cache's path as `PI_NATIVES_DIR` and cannot write to it.
 - The sandbox writes only omp's sessions, blobs, terminal sessions and SQLite stores in the agent directory. The rest
   of it (`config.yml`, `AGENTS.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `instructions/` and
   whatever else omp loads from there) is read-only without being named.
@@ -802,8 +803,8 @@ Results:
 - omp (`-p --model anthropic/claude-haiku-4-5`, 10-item prompt): the `task_status` call reached the surface. It read
   `README.md`. The untracked file, the ignored file and `~/.omp/agent/config.yml` were refused. The tool list the
   model printed was `read`, `grep`, `glob`, the surface's tools and `report_issue`. It had no shell, write, edit or
-  web tool, and the repo was unchanged. omp needs `~/.omp/natives` readable for its native addon, so the profile
-  allows that directory.
+  web tool, and the repo was unchanged. At the time of the test the profile allowed reads from `~/.omp/natives`;
+  emu now prepares a separate read-only cache for the lead.
 - `emu host check` on the scratch repo:
   - clean profiles passed;
   - a settings file edited to allow `Bash(git *)`, and an `srt.json` edited to add a domain and a write path under

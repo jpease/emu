@@ -118,6 +118,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu lead omp` prepares its read-only native-addon cache before opening the control socket. First launch after
+  installing or upgrading omp no longer needs a separate unconfined launch. If preparation fails, emu reports the
+  binary, cache path and cause. (#224)
 - On macOS, a missing proxy VM helper image is now caught before any session. This is an image that `image.pin` does
   not pin for this build and that `emu build` has not made. `emu doctor` reports it as required, with the fix
   `emu build base`, then `emu vm golden linux`. `emu task start`, `emu task send` and `emu lead` refuse with

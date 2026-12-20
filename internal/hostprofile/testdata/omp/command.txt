@@ -17,6 +17,7 @@ GIT_CONFIG_NOSYSTEM=1
 GIT_TERMINAL_PROMPT=0
 OMP_DAEMON_DIR=/home/u/.cache/emu/host/app-1a2b3c/omp/tmp/daemon
 PI_CODING_AGENT_DIR=/home/u/.cache/emu/host/app-1a2b3c/omp/agent
+PI_NATIVES_DIR=/home/u/.local/state/emu/host/profile/app-1a2b3c/omp/natives
 TMPDIR=/home/u/.cache/emu/host/app-1a2b3c/omp/tmp
 --- passed from the parent
 HOME

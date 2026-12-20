@@ -67,9 +67,8 @@ func ompProfile(e Env, o Options) (Profile, error) {
 	}
 
 	s := srtBase(OMP, e, o, ompProvider)
-	// omp loads its native addon from ~/.omp/natives, and nothing else of ~/.omp: the owner's own agent directory,
-	// with its credentials and sessions, stays out of reach.
-	s.Filesystem.AllowRead = append(s.Filesystem.AllowRead, agent, filepath.Join(e.Home, ".omp", "natives"))
+	// The addon cache lives under dir, already readable and write-denied by srtBase.
+	s.Filesystem.AllowRead = append(s.Filesystem.AllowRead, agent)
 	for _, n := range ompAgentWrite {
 		if err := s.Filesystem.addPattern(&s.Filesystem.AllowWrite, agent, n); err != nil {
 			return Profile{}, err
@@ -93,6 +92,7 @@ func ompProfile(e Env, o Options) (Profile, error) {
 			"--tools", strings.Join(tools, ",")),
 		Env: map[string]string{
 			"PI_CODING_AGENT_DIR": agent,
+			"PI_NATIVES_DIR":      filepath.Join(dir, "natives"),
 			"TMPDIR":              filepath.Join(run, "tmp"),
 			"OMP_DAEMON_DIR":      filepath.Join(run, "tmp", "daemon"),
 			"GIT_CONFIG_GLOBAL":   "/dev/null",

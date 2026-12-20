@@ -246,6 +246,9 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
     `.codex/config.toml` and the other project sources omp reads): `mcp.enableProjectConfig` is false and
     `mcp.allowedServers` names emu's server and the `--mcp-config` ones. omp also gets these settings as a
     `--config` overlay in the profile directory, which outranks the repo's `.omp/config.yml`.
+    - Before opening the control socket, `emu lead omp` uses the installed omp to prepare its native addon in the
+      profile's `natives` cache. It does not use `~/.omp/natives`. Confined omp can read the prepared cache but cannot
+      change it.
     - omp 19.8 coordinates through a daemon whose socket lives in `~/.omp/run`, which the sandbox cannot read. The
       profile sets `OMP_DAEMON_DIR` to a directory under its own `tmp`, so omp finds its daemon there, inside the sandbox.
     - omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach, so a login made
