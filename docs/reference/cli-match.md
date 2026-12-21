@@ -101,7 +101,8 @@ applies to the whole host, not one repo.
 The match is refused, and the session runs the version it had, when:
 
 - npm has no such version, or npm fails in the build environment;
-- the new lock is not `lockfileVersion` 3, lacks an integrity value, or resolves a package from another registry;
+- the new lock is not `lockfileVersion` 3, lacks an integrity value, links a package to a local path, or resolves a
+  package from another registry;
 - a new claude-code does not list its linux-arm64, linux-x64 and darwin-arm64 packages at its own version (its install
   script places the native binary from them);
 - a new omp declares an `engines.bun` range emu cannot read, or one the pinned Bun is above;

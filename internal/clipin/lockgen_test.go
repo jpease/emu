@@ -141,6 +141,10 @@ func TestMatchRefusals(t *testing.T) {
 		{"other registry", tool.ToolCodex, func(r genRequest) genResult {
 			return genResult{Lock: npmLike(t, r, "https://mirror.example/", nil)}
 		}, "not " + NPMRegistry},
+		{"a link entry", tool.ToolCodex, func(r genRequest) genResult {
+			return genResult{Lock: npmLike(t, r, NPMRegistry, map[string]map[string]any{
+				"node_modules/local-thing": {"link": true, "resolved": "../local-thing"}})}
+		}, "links node_modules/local-thing to a local path"},
 		{"claude without its platforms", tool.ToolClaude, func(r genRequest) genResult {
 			return genResult{Lock: npmLike(t, r, NPMRegistry, nil)}
 		}, "does not list @anthropic-ai/claude-code-linux-arm64"},

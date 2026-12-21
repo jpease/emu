@@ -205,9 +205,9 @@ func bunFor(pkg, lock []byte, ompName string) ([]byte, error) {
 var claudePlatforms = []string{"linux-arm64", "linux-x64", "darwin-arm64"}
 
 // checkMatch refuses a match's files unless: checkFiles passes (a lockfileVersion 3 lock pinning what package.json
-// does); the lock installs t at v; every package but the root has an integrity value and resolves under
-// NPMRegistry; and claude-code, when the match is claude, lists each of claudePlatforms at v as an optional
-// dependency, which the lock holds at v.
+// does); the lock installs t at v; every package but the root is a registry package (no link to a local path) with
+// an integrity value, resolved under NPMRegistry; and claude-code, when the match is claude, lists each of
+// claudePlatforms at v as an optional dependency, which the lock holds at v.
 func checkMatch(f Files, t tool.Tool, v string) error {
 	if _, err := checkFiles(f); err != nil {
 		return refuse("%v", err)
@@ -221,8 +221,11 @@ func checkMatch(f Files, t tool.Tool, v string) error {
 		return refuse("the generated lock installs %s %q, not %s", name, got, v)
 	}
 	for p, e := range l.Packages {
-		if p == "" || e.Link {
+		if p == "" {
 			continue
+		}
+		if e.Link {
+			return refuse("the generated lock links %s to a local path, which no registry or integrity value covers", p)
 		}
 		if e.Integrity == "" {
 			return refuse("the generated lock has no integrity value for %s", p)
