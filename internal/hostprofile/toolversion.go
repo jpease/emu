@@ -1,8 +1,10 @@
 package hostprofile
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -14,19 +16,50 @@ import (
 // report_issue tool), so a launch and `emu host check` say so; they never refuse for it.
 var TestedVersion = map[Tool]string{OMP: "19.8.2"}
 
-// ToolVersionOutput runs `path --version` for a tool that has a TestedVersion and returns what it printed, "" for any
-// other tool or when the run fails.
+// ToolVersionOutput runs `path --version` for a tool that has a TestedVersion (VersionOutput) and returns what it
+// printed, "" for any other tool or when the run fails.
 func ToolVersionOutput(ctx context.Context, t Tool, path string) string {
 	if _, ok := TestedVersion[t]; !ok || path == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+	return VersionOutput(ctx, path)
+}
+
+// maxVersionOutput caps what VersionOutput keeps of a `--version` run's stdout.
+const maxVersionOutput = 4 << 10
+
+// VersionOutput runs `path --version` the way emu runs a host binary it only asks something of (as emu lead's omp
+// native-cache probe does): in a fresh temp directory that is also its HOME and TMPDIR, with only PATH and those in
+// its environment, stdin from /dev/null and a 20 s deadline. It returns the first 4 KiB of stdout, "" when the run
+// fails: stderr is never read, since a runtime's warning there can name a version of its own (Node's).
+func VersionOutput(ctx context.Context, path string) string {
+	home, err := os.MkdirTemp("", "emu-version-")
 	if err != nil {
 		return ""
 	}
-	return string(out)
+	defer func() { _ = os.RemoveAll(home) }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Dir = home
+	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + os.Getenv("PATH")}
+	var out capped
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	return out.String()
+}
+
+// capped keeps the first maxVersionOutput bytes written to it and drops the rest.
+type capped struct{ bytes.Buffer }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := maxVersionOutput - c.Len(); room > 0 {
+		c.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 // ToolVersionWarning is a sentence when the version out (the output of `--version`) is newer than the tool's

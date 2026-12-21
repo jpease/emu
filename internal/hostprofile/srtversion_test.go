@@ -51,3 +51,20 @@ func TestCheckSRTRunsTheBinary(t *testing.T) {
 		t.Error("a missing binary passed")
 	}
 }
+
+// The real `--version` formats of the four CLIs emu pins (gemini's assumed, unverified on a host), and a prerelease,
+// which emu run compares with image/clis' pins.
+func TestParseVersion(t *testing.T) {
+	for out, want := range map[string]string{
+		"2.1.352 (Claude Code)\n":         "2.1.352",
+		"codex-cli 0.179.0\n":             "0.179.0",
+		"omp/19.8.6\n":                    "19.8.6",
+		"0.72.0\n":                        "0.72.0",
+		"0.73.0-nightly.20261201.abc12\n": "0.73.0-nightly.20261201.abc12",
+		"usage: tool\n":                   "",
+	} {
+		if got, _ := ParseVersion(out); got != want {
+			t.Errorf("ParseVersion(%q) = %q, want %q", out, got, want)
+		}
+	}
+}
