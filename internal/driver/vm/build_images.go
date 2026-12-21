@@ -170,7 +170,7 @@ func (ib *imageBuilds) runHelpers(ctx context.Context) error {
 // whether c.Image gets another image.
 func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool, error) {
 	c := ib.c
-	assets, err := dockerdriver.ImageAssets()
+	assets, a, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +178,11 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 		fmt.Printf("%s is up to date\n", c.Image)
 		return false, nil
 	}
-	if !local {
+	switch {
+	case local:
+	case a.Overridden():
+		fmt.Printf("your agent CLI override (%s) is active and no published image carries it; building %s in a build VM\n", a.Summary(), c.Image)
+	default:
 		p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
 		if err != nil {
 			return false, err
@@ -193,7 +197,7 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 		}
 		fmt.Printf("no published image for this binary's image/ assets (%s); building %s in a build VM\n", assets, c.Image)
 	}
-	src, err := fs.Sub(shipped.Assets, "image")
+	src, err := a.ImageFS()
 	if err != nil {
 		return false, err
 	}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -168,15 +169,21 @@ func (in inputs) digest() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// hostInputs reads the inputs from the host: the shipped guest scripts under root, the agent key, the selected
-// Xcode, the ready simulator runtimes want names (the newest iOS one when it names no iOS one) and the tool set.
-func hostInputs(ctx context.Context, r runner, root string, k keys, admin string, want vmWant) (inputs, error) {
+// hostInputs reads the inputs from the host: the shipped guest scripts under root, the agent CLIs' image/clis (clis:
+// the embedded files, or an agent CLI override's), the agent key, the selected Xcode, the ready simulator runtimes
+// want names (the newest iOS one when it names no iOS one) and the tool set, its agent CLIs at clis' versions.
+func hostInputs(ctx context.Context, r runner, root string, clis clipin.Files, k keys, admin string, want vmWant) (inputs, error) {
 	in := inputs{admin: admin}
 	var err error
 	if in.tools, err = toolSet(want.tools); err != nil {
 		return in, err
 	}
-	if err = readAssets(root, &in); err != nil {
+	m, err := clipin.ParseManifest(clis.Package)
+	if err != nil {
+		return in, err
+	}
+	in.tools = withCLIVersions(in.tools, m)
+	if err = readAssets(root, clis, &in); err != nil {
 		return in, err
 	}
 	pub, err := os.ReadFile(k.agent() + ".pub")
@@ -211,17 +218,17 @@ func hostInputs(ctx context.Context, r runner, root string, k keys, admin string
 	return in, err
 }
 
-// readAssets reads the inputs that are emu's own files under root: the guest scripts, the agent CLIs' package
-// files, omp's settings, cargo's source replacement and the session's git attributes.
-func readAssets(root string, in *inputs) error {
+// readAssets reads the inputs that are emu's own files under root: the guest scripts, omp's settings, cargo's source
+// replacement and the session's git attributes; and the agent CLIs' package files from clis, the image/clis a build on
+// this host uses (clipin.Active), not root's embedded copy.
+func readAssets(root string, clis clipin.Files, in *inputs) error {
+	in.clisPackage, in.clisLock = clis.Package, clis.Lock
 	for _, f := range []struct {
 		dst  *[]byte
 		path string
 	}{
 		{&in.provision, filepath.Join(guestDir, provisionScript)},
 		{&in.agent, filepath.Join(guestDir, agentScript)},
-		{&in.clisPackage, filepath.Join(clisDir, "package.json")},
-		{&in.clisLock, filepath.Join(clisDir, "package-lock.json")},
 		{&in.ompSettings, ompSettingsFile},
 		{&in.registryAttributes, registryAttributesFile},
 	} {

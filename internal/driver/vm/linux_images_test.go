@@ -41,23 +41,23 @@ func TestCheckGoldenImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	none := filepath.Join(t.TempDir(), linuxGoldenPrefix+"abcdef012345.bundle")
-	if err := checkGoldenImages(none); err == nil || !strings.Contains(err.Error(), "holds no session image") || !strings.Contains(err.Error(), "emu vm golden linux") {
+	if err := checkGoldenImagesFor(none, want); err == nil || !strings.Contains(err.Error(), "holds no session image") || !strings.Contains(err.Error(), "emu vm golden linux") {
 		t.Errorf("a golden without a record: %v", err)
 	}
 	stale := goldenWithImages(t, goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: "fedcba9876543210"}})
-	err = checkGoldenImages(stale)
+	err = checkGoldenImagesFor(stale, want)
 	if err == nil || !strings.Contains(err.Error(), "built from image sources fedcba9876543210, this emu's are "+want) ||
 		sys.RefusalOf(err.Error()).Try != "emu vm golden linux (after emu build refresh when the host's image is out of date too)" {
 		t.Errorf("a golden with a stale session image: %v", err)
 	}
 	good := goldenWithImages(t, goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: want}})
-	if err := checkGoldenImages(good); err != nil {
+	if err := checkGoldenImagesFor(good, want); err != nil {
 		t.Errorf("a golden with this emu's session image: %v", err)
 	}
 	if err := os.WriteFile(linuxGoldenImages(good), []byte(`{"base":{"ref":"emu:latest","guest_id":"latest"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkGoldenImages(good); err == nil || !strings.Contains(err.Error(), "without a guest image ID") {
+	if err := checkGoldenImagesFor(good, want); err == nil || !strings.Contains(err.Error(), "without a guest image ID") {
 		t.Errorf("a record without a guest image ID: %v", err)
 	}
 }

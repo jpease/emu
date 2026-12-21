@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
-	"github.com/jpease/emu/internal/docker"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/sys"
@@ -109,13 +108,13 @@ func buildBase(c *config.Config, refresh, local bool) error {
 	current := false
 	if refresh {
 		var err error
-		if current, err = dockerdriver.BaseCurrent(c.Image); err != nil {
+		if current, err = dockerdriver.BaseCurrent(c); err != nil {
 			return err
 		}
 	}
 	if current {
 		fmt.Printf("%s is up to date\n", c.Image)
-	} else if err := makeBase(c, local); err != nil {
+	} else if err := dockerdriver.MakeBase(context.Background(), c, local); err != nil {
 		return err
 	}
 	for _, h := range dockerdriver.HelperImages {
@@ -128,25 +127,6 @@ func buildBase(c *config.Config, refresh, local bool) error {
 		}
 	}
 	return imageext.PruneStaging(imageext.LockDir(c.TmpDir), os.Stdout)
-}
-
-// makeBase pulls the session image published for this binary's image/ assets and tags it c.Image (DECISIONS D-162),
-// or builds c.Image from those assets when local is set or none is published for them.
-func makeBase(c *config.Config, local bool) error {
-	assets, err := dockerdriver.ImageAssets()
-	if err != nil {
-		return err
-	}
-	if !local {
-		pulled, err := dockerdriver.PullPublished(context.Background(), c.Image, "", assets, os.Getenv(dockerdriver.RegistryEnv))
-		if pulled || err != nil {
-			return err
-		}
-		fmt.Printf("no published image for this binary's image/ assets (%s); building %s here\n", assets, c.Image)
-	}
-	b := docker.Docker(buildArgs(c, assets)...)
-	b.Stdout, b.Stderr = os.Stdout, os.Stderr
-	return b.Run()
 }
 
 // outdated picks from names the extensions emu built before that are now out of date (on an earlier base, or edited

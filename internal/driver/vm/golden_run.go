@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
@@ -33,6 +34,9 @@ type env struct {
 	want vmWant // vm_runtimes and vm_tools
 	// pfHelper is vm-pf as installed: a provisioning or doctor guest runs under its rules, as a session's does.
 	pfHelper string
+	// clis is the image/clis a provision installs the agent CLIs from: nil is the host's (clipin.Load), a match's
+	// pending overlay otherwise, which is written only once its golden is published (D-556).
+	clis *clipin.Active
 }
 
 func loadEnv(c *config.Config) (*env, error) {
@@ -334,7 +338,15 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	if err != nil {
 		return err
 	}
-	in, err := hostInputs(ctx, e.fx.r, e.c.Root, e.keys, admin, e.want)
+	clis := e.clis
+	if clis == nil {
+		a, _, err := clipin.Load(e.c.HostStateDir)
+		if err != nil {
+			return err
+		}
+		clis = &a
+	}
+	in, err := hostInputs(ctx, e.fx.r, e.c.Root, clis.Files, e.keys, admin, e.want)
 	if err != nil {
 		return err
 	}
@@ -389,6 +401,7 @@ func (e *env) storeGolden(clone, trial string, in inputs, trees map[string]strin
 	sidecars := []struct{ path, body string }{
 		{e.img.macosFile(name), in.macOS.version + " " + in.macOS.build + "\n"},
 		{e.img.treesFile(name), formatTrees(trees)},
+		{e.img.clisFile(name), formatCLIs(in.tools)},
 		// This golden's provision.sh has session-id-read with the per-boot host key (#187, #344): sessions may boot it.
 		{g + sessionIDMarker, "session-id-read host-key\n"},
 	}

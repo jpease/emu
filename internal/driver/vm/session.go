@@ -137,7 +137,7 @@ func (d *Driver) runBase(slug repo.Slug, repoRoot, trial string) (sessionPlan, e
 	case err != nil:
 		return p, err
 	case d.plat.linux:
-		return p, checkGoldenImages(p.golden)
+		return p, checkGoldenImages(d.c, p.golden)
 	}
 	return p, checkSessionIDGolden(p.golden)
 }

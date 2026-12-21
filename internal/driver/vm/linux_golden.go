@@ -102,7 +102,7 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		if o.File != "" {
 			again += " --file " + o.File
 		}
-		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources, and emu build has built none from them; "+
+		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources (or an agent CLI override is active, which no published image carries), and emu build has built none from them; "+
 			"build it in a build VM, then make the golden with it", "emu build base && "+again)
 	}
 	return err

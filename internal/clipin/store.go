@@ -134,6 +134,9 @@ func (s Store) write(st State) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
 	return config.WriteAtomic(s.Path(), append(b, '\n'), 0o600)
 }
 
@@ -333,6 +336,64 @@ func (s Store) Prune(emb Files) ([]string, error) {
 		return nil
 	})
 	return notes, err
+}
+
+// Pending is the image/clis a match builds from before anything is written: f (the package.json with the matched
+// versions and the lock the build environment generated for it) over the embedded files emb, overriding each tool
+// whose version f pins other than emb does. It refuses f unless checkFiles passes.
+func Pending(emb, f Files) (Active, error) {
+	m, err := checkFiles(f)
+	if err != nil {
+		return Active{}, err
+	}
+	pins, err := ParseManifest(emb.Package)
+	if err != nil {
+		return Active{}, err
+	}
+	a := Active{Files: f, Embedded: emb, Overrides: map[tool.Tool]string{}}
+	for t := range packages {
+		if v := m.Version(t); v != pins.Version(t) {
+			a.Overrides[t] = v
+		}
+	}
+	return a, nil
+}
+
+// Commit writes a, a match's Pending once its artifact is built and checked: its overrides, each with the version
+// the embedded files pin, and its files as the overlay. A suspended override a does not carry is dropped: the overlay
+// pins the embedded version for it. The caller holds Lock across the build's check and its retag; Commit takes no
+// lock of its own, so call it with that lock held.
+func (s Store) Commit(a Active) error {
+	st, err := s.Read()
+	if err != nil {
+		return err
+	}
+	pins, err := ParseManifest(a.Embedded.Package)
+	if err != nil {
+		return err
+	}
+	st.Overrides = map[tool.Tool]Override{}
+	for t, v := range a.Overrides {
+		st.Overrides[t] = Override{Version: v, Pin: pins.Version(t)}
+	}
+	st.Overlay = nil
+	if a.Overridden() {
+		st.Overlay = &Overlay{Package: string(a.Package), Lock: string(a.Lock), Embedded: a.Embedded.Digest()}
+	}
+	return s.write(st)
+}
+
+// Quiet records that the owner said to stop asking about the host's t at version v.
+func (s Store) Quiet(t tool.Tool, v string) error {
+	return s.Update(func(st *State) error {
+		if !st.Quieted(t, v) {
+			if st.Quiet == nil {
+				st.Quiet = map[tool.Tool][]string{}
+			}
+			st.Quiet[t] = append(st.Quiet[t], v)
+		}
+		return nil
+	})
 }
 
 // Reset removes the overrides of tools (every tool when none is named) and, with them, the overlay; it returns the
