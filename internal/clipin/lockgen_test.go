@@ -209,7 +209,13 @@ func TestMatchMovesBunForOmp(t *testing.T) {
 			}
 		}
 		if want := map[bool]int{false: 1, true: 2}[tc.moved]; len(g.reqs) != want {
-			t.Errorf("%s: %d generations, want %d", tc.rng, len(g.reqs), want)
+			t.Fatalf("%s: %d generations, want %d", tc.rng, len(g.reqs), want)
+		}
+		if tc.moved {
+			// --before is the later of the two publish times, so a Bun floor newer than the omp still resolves.
+			if c := g.reqs[1].Cutoff; c["@oh-my-pi/pi-coding-agent"] != "19.8.6" || c[BunPackages[0]] != "99.0.0" {
+				t.Errorf("%s: the second generation's cutoff is %v", tc.rng, c)
+			}
 		}
 	}
 }

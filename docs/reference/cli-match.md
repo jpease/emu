@@ -109,8 +109,8 @@ The match is refused, and the session runs the version it had, when:
 - the pins in use changed while it built: another `emu run` (of any instance) matched a CLI, or `emu pins reset` ran.
   The match writes nothing rather than undo that; run `emu run` again to match on top of it.
 
-When the pinned Bun is below a new omp's `engines.bun` floor, the three `@oven/bun-*` pins move to that floor. The
-macOS golden's Bun moves with them.
+When the pinned Bun is below a new omp's `engines.bun` floor, the three `@oven/bun-*` pins move to that floor, and the
+`--before` cutoff becomes the later of the omp's and that Bun's publish times. The macOS golden's Bun moves with them.
 
 ## Other routes and stale artifacts
 

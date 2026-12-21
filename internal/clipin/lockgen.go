@@ -148,6 +148,13 @@ func Match(ctx context.Context, gen Generator, cur Active, t tool.Tool, v string
 		}
 		if moved != nil {
 			pkg = moved
+			// The cutoff is the later of omp's and the Bun floor's publish times: a floor released after this omp
+			// would otherwise be outside --before.
+			m, err := ParseManifest(pkg)
+			if err != nil {
+				return a, diff, err
+			}
+			cutoff[BunPackages[0]] = m.Bun()
 			if lock, err = generate(ctx, gen, pkg, lock, cutoff); err != nil {
 				return a, diff, err
 			}
