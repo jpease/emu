@@ -240,6 +240,9 @@ type Active struct {
 	Files
 	Embedded  Files
 	Overrides map[tool.Tool]string
+	// From is, for a match's Pending, the active files the match started from: Commit refuses when the store no longer
+	// makes them (another match or a reset landed meanwhile).
+	From Files
 }
 
 // Overridden reports whether a is an overlay's.
@@ -371,8 +374,9 @@ func (s Store) Prune(emb Files) ([]string, error) {
 
 // Pending is the image/clis a match builds from before anything is written: f (the package.json with the matched
 // versions and the lock the build environment generated for it) over the embedded files emb, overriding each tool
-// whose version f pins other than emb does. It refuses f unless checkFiles passes.
-func Pending(emb, f Files) (Active, error) {
+// whose version f pins other than emb does; from is the active files the match started from. It refuses f unless
+// checkFiles passes.
+func Pending(emb, from, f Files) (Active, error) {
 	m, err := checkFiles(f)
 	if err != nil {
 		return Active{}, err
@@ -381,7 +385,7 @@ func Pending(emb, f Files) (Active, error) {
 	if err != nil {
 		return Active{}, err
 	}
-	a := Active{Files: f, Embedded: emb, Overrides: map[tool.Tool]string{}}
+	a := Active{Files: f, Embedded: emb, Overrides: map[tool.Tool]string{}, From: from}
 	for t := range packages {
 		if v := m.Version(t); v != pins.Version(t) {
 			a.Overrides[t] = v
@@ -393,11 +397,17 @@ func Pending(emb, f Files) (Active, error) {
 // Commit writes a, a match's Pending once its artifact is built and checked: its overrides, each with the version
 // the embedded files pin, and its files as the overlay. A suspended override a does not carry is dropped: the overlay
 // pins the embedded version for it. The caller holds Lock across the build's check and its retag; Commit takes no
-// lock of its own, so call it with that lock held.
+// lock of its own, so call it with that lock held. When the store no longer makes a.From the active files (another
+// emu run's match, or emu pins reset, landed while this one built: the store is host-wide, a match's lock is not),
+// it writes nothing and returns a MatchError, so neither is silently undone.
 func (s Store) Commit(a Active) error {
 	st, err := s.Read()
 	if err != nil {
 		return err
+	}
+	if now, _ := Resolve(st, a.Embedded); now.Digest() != a.From.Digest() {
+		return MatchError{Why: "the agent CLI pins changed while this match was building (another emu run matched a CLI, or " +
+			ResetCommand + " ran), so it wrote nothing; run emu run again to match on top of them"}
 	}
 	pins, err := ParseManifest(a.Embedded.Package)
 	if err != nil {

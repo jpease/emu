@@ -93,7 +93,9 @@ The match is refused, and the session runs the version it had, when:
 - the new lock is not `lockfileVersion` 3, lacks an integrity value, or resolves a package from another registry;
 - a new claude-code does not list its linux-arm64, linux-x64 and darwin-arm64 packages at its own version (its install
   script places the native binary from them);
-- a new omp declares an `engines.bun` range emu cannot read, or one the pinned Bun is above.
+- a new omp declares an `engines.bun` range emu cannot read, or one the pinned Bun is above;
+- the pins in use changed while it built: another `emu run` (of any instance) matched a CLI, or `emu pins reset` ran.
+  The match writes nothing rather than undo that; run `emu run` again to match on top of it.
 
 When the pinned Bun is below a new omp's `engines.bun` floor, the three `@oven/bun-*` pins move to that floor. The
 macOS golden's Bun moves with them.

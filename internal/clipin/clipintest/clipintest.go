@@ -78,7 +78,11 @@ func Answer(tb testing.TB, req []byte) []byte {
 func Override(tb testing.TB, hostState string, t tool.Tool, v string) clipin.Active {
 	tb.Helper()
 	emb, f := Files(tb, t, v)
-	a, err := clipin.Pending(emb, f)
+	cur, _, err := clipin.Load(hostState)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	a, err := clipin.Pending(emb, cur.Files, f)
 	if err != nil {
 		tb.Fatal(err)
 	}

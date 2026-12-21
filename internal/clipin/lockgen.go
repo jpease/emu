@@ -157,7 +157,7 @@ func Match(ctx context.Context, gen Generator, cur Active, t tool.Tool, v string
 	if err := checkMatch(f, t, v); err != nil {
 		return a, diff, err
 	}
-	if a, err = Pending(cur.Embedded, f); err != nil {
+	if a, err = Pending(cur.Embedded, cur.Files, f); err != nil {
 		return a, diff, refuse("%v", err)
 	}
 	diff, err = Diff(cur.Lock, lock)

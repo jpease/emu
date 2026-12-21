@@ -252,3 +252,47 @@ func TestDiff(t *testing.T) {
 		t.Errorf("String: %s", s)
 	}
 }
+
+// matchIn is a match of t at v on hostState's active pins, its lock as npm would write it.
+func matchIn(t *testing.T, hostState string, tl tool.Tool, v string) Active {
+	t.Helper()
+	cur, _, err := Load(hostState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &fakeGen{t: t, registry: NPMRegistry}
+	g.answer = func(r genRequest) genResult { return genResult{Lock: npmLike(t, r, NPMRegistry, nil)} }
+	a, _, err := Match(context.Background(), g, cur, tl, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// The store is host-wide and a match holds no lock while it builds: a match or a reset that lands meanwhile makes
+// the slower match's Commit refuse, writing nothing, instead of silently undoing it.
+func TestCommitRefusesWhenThePinsMoved(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	slow, fast := matchIn(t, dir, tool.ToolCodex, "0.179.0"), matchIn(t, dir, tool.ToolGemini, "0.73.0")
+	if err := s.Commit(fast); err != nil {
+		t.Fatal(err)
+	}
+	var me MatchError
+	if err := s.Commit(slow); !errors.As(err, &me) {
+		t.Fatalf("a match begun before another landed: %v", err)
+	}
+	if a, _, _ := Load(dir); a.Summary() != "gemini 0.73.0" {
+		t.Errorf("after the refused commit: %q", a.Summary())
+	}
+	onTop := matchIn(t, dir, tool.ToolCodex, "0.179.0")
+	if _, err := s.Reset(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(onTop); !errors.As(err, &me) {
+		t.Fatalf("a match begun before a reset: %v", err)
+	}
+	if a, _, _ := Load(dir); a.Overridden() {
+		t.Errorf("the reset was undone: %q", a.Summary())
+	}
+}
