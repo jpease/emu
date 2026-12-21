@@ -87,7 +87,7 @@ func TestSessionBaseUnbuilt(t *testing.T) {
 		t.Skipf("image.pin pins this binary's session image (%v): the base is pulled", err)
 	}
 	c := &config.Config{HostStateDir: t.TempDir(), Image: "emu:latest"}
-	if _, err := sessionBase(context.Background(), c, imageStore(c)); !errors.Is(err, errNoBase) {
+	if _, err := sessionBase(context.Background(), c, imageStore(c), nil); !errors.Is(err, errNoBase) {
 		t.Errorf("no cached base: %v", err)
 	}
 }

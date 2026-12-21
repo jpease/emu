@@ -9166,10 +9166,18 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     fails, the lock is not `lockfileVersion` 3, a new claude-code lacks its linux-arm64, linux-x64 or darwin-arm64
     platform package at the same version, or a new omp's `engines.bun` names a range emu cannot meet. When the
     pinned Bun is below that range's floor, the three `@oven/bun-*` pins move to it (and so does the golden's Bun).
-  - **Build.** A match rebuilds only the artifact the current run uses: the container image, or the build VM's base
-    plus the Linux golden (each with the run's image extension), or the macOS golden. It builds to a staging tag or a
-    new bundle, checks each overridden CLI's `--version` inside the result, then under the store's lock writes the
-    override and retags. A failed match leaves the old artifact in place and the override unwritten.
+  - **Build.** A match rebuilds only the artifact the current run uses, and writes the override last:
+    - Container: the base to a staging tag, each overridden CLI's `--version` checked in it, then under the store's
+      lock the tag moved to `emu:latest`, the run's image extension rebuilt on it, and the override written.
+    - Linux VM: the base built and checked in the build VM and tagged in the image cache, the run's extension
+      rebuilt, then the Linux golden made with them, and only then the override written.
+    - macOS VM: a new golden provisioned (its manifest check runs each CLI's `--version`) and published, then the
+      override written.
+    A failure before the write leaves the override unwritten and puts the base tag back on the image it named; the
+    old Linux golden stays until a new one is made. An extension rebuilt before such a failure reads as on an earlier
+    base until `emu build refresh`. The write is refused (a `MatchError`, nothing written) when the pins in use changed
+    since the match began (another instance's match, or a reset: the store is host-wide). On the VM routes the golden
+    is then already rebuilt, which the message says; the next `emu run` offers to rebuild it.
   - **Other routes.** An artifact behind the active pins (another route's, or after `emu pins reset`) is not
     rebuilt by the match. The next attended `emu run` that uses it offers its rebuild. Without a terminal the
     container and Linux VM routes refuse with the command, as before; the macOS VM route, which never compared its

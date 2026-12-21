@@ -75,6 +75,8 @@ type imageBuilds struct {
 	start     func(ctx context.Context) (imageBuilder, error)
 	pull      func(ctx context.Context, ref registry.Ref) (registry.Image, error)
 	stopProxy func() (bool, error)
+	// golden makes the Linux golden with the session image built from clis (a match's, before it is written).
+	golden func(ctx context.Context, clis *clipin.Active) error
 }
 
 func newImageBuilds(c *config.Config) *imageBuilds {
@@ -82,6 +84,7 @@ func newImageBuilds(c *config.Config) *imageBuilds {
 	ib.start = func(ctx context.Context) (imageBuilder, error) { return NewLinux(c).StartBuildVM(ctx) }
 	ib.pull = func(ctx context.Context, ref registry.Ref) (registry.Image, error) { return pullRef(ctx, ib.st, ref) }
 	ib.stopProxy = func() (bool, error) { return StopProxyVM(c, false) }
+	ib.golden = func(_ context.Context, clis *clipin.Active) error { return GoldenLinuxCommand{}.make(c, clis) }
 	return ib
 }
 

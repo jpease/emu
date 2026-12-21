@@ -95,13 +95,15 @@ func TestGoldenToolsFollowTheOverride(t *testing.T) {
 }
 
 // A match on the Linux VM route generates the lock with the image's Node in the build VM, online through the registry
-// proxy, builds the base from it, checks the CLI's --version in the built image without network, and only then writes
-// the override and tags the image in the host's cache. A CLI that prints another version writes and tags nothing.
+// proxy, builds the base from it, checks the CLI's --version in the built image without network, tags it in the
+// host's cache, stops the build VM, makes the Linux golden with it, and only then writes the override. A CLI that
+// prints another version, or a Linux golden that fails, writes nothing and leaves c.Image untagged as it was.
 func TestMatchLinuxVMCommitsOnlyAChecked(t *testing.T) {
 	for _, tc := range []struct {
-		printed string
-		commit  bool
-	}{{"codex-cli 0.179.0\n", true}, {"codex-cli 0.173.0\n", false}} {
+		printed   string
+		goldenErr error
+		commit    bool
+	}{{"codex-cli 0.179.0\n", nil, true}, {"codex-cli 0.173.0\n", nil, false}, {"codex-cli 0.179.0\n", errors.New("boot failed"), false}} {
 		var events []string
 		c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), Image: "emu:latest"}
 		ib := newImageBuilds(c)
@@ -112,13 +114,16 @@ func TestMatchLinuxVMCommitsOnlyAChecked(t *testing.T) {
 		ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
 			return registry.Image{Ref: ref}, nil
 		}
-		pending, err := ib.matchLock(context.Background(), tool.ToolCodex, "0.179.0")
-		if err != nil {
-			t.Fatal(err)
+		ib.golden = func(_ context.Context, clis *clipin.Active) error {
+			events = append(events, "golden "+clis.Summary())
+			return tc.goldenErr
 		}
-		err = ib.commitBase(context.Background(), pending, "")
+		err := ib.matchLinux(context.Background(), tool.ToolCodex, "0.179.0", "")
 		ib.close()
-		want := []string{"start", "online", "run emu-build/node:", "build emu:latest offline=false", "run emu:latest codex online=false", "close"}
+		want := []string{"start", "online", "run emu-build/node:", "build emu:latest offline=false", "run emu:latest codex online=false", "close", "golden codex 0.179.0"}
+		if tc.printed != "codex-cli 0.179.0\n" {
+			want = want[:6]
+		}
 		if len(events) != len(want) {
 			t.Fatalf("events %q", events)
 		}

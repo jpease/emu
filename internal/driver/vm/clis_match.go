@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/clipin"
@@ -67,26 +68,17 @@ func (ib *imageBuilds) matchLock(ctx context.Context, t tool.Tool, v string) (cl
 	return pending, nil
 }
 
-// commitBase builds the base from pending in the build VM (the job a refresh would run, built with pending's
-// image/clis), checks each overridden CLI's --version in the built image there, then, under the override store's
-// lock, writes pending as the override and tags the image c.Image in the host's cache. A failure before that leaves
-// c.Image and the store as they were. ext, when not "", is the run's image extension, rebuilt on the new base.
-func (ib *imageBuilds) commitBase(ctx context.Context, pending clipin.Active, ext imageext.Name) error {
+// stageBase builds the base from pending in the build VM (the job a refresh would run, built with pending's
+// image/clis), checks each overridden CLI's --version in the built image there and tags it c.Image in the host's
+// cache; ext, when not "", is the run's image extension, then rebuilt on it. It writes no override: matchLinux does,
+// once the Linux golden holds the image.
+func (ib *imageBuilds) stageBase(ctx context.Context, pending clipin.Active, ext imageext.Name) error {
 	assets, err := dockerdriver.ActiveImageAssets(pending)
 	if err != nil {
 		return err
 	}
 	j, err := ib.baseJob(pending, assets, func(im registry.Image) error {
 		if err := ib.checkCLIs(ctx, registry.Tagged{Image: im, Tag: ib.c.Image}, pending.Overrides); err != nil {
-			return err
-		}
-		store := clipin.Open(ib.c.HostStateDir)
-		unlock, err := store.Lock()
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		if err := store.Commit(pending); err != nil {
 			return err
 		}
 		return ib.tag(ib.c.Image, im)
@@ -172,18 +164,54 @@ func MatchLinuxVM(ctx context.Context, c *config.Config, t tool.Tool, v string, 
 	}
 	defer release()
 	ib := newImageBuilds(c)
-	err = func() error {
-		defer ib.close()
-		pending, err := ib.matchLock(ctx, t, v)
-		if err != nil {
-			return err
-		}
-		return ib.commitBase(ctx, pending, ext)
-	}()
+	defer ib.close()
+	return ib.matchLinux(ctx, t, v, ext)
+}
+
+// matchLinux is MatchLinuxVM's work: the lock, the base and extension (stageBase), the build VM stopped, the Linux
+// golden made with them, and only then, under the store's lock, the override written. A failure at any step writes
+// nothing and puts c.Image back in the host's cache as it was; the Linux golden is replaced only when made, so the
+// one sessions use stays until then. An extension rebuilt before a failure reads as on an earlier base until emu
+// build refresh. When the write is refused after the golden was made (another match or a reset landed meanwhile), the
+// golden holds the matched image and the next emu run offers to rebuild it.
+func (ib *imageBuilds) matchLinux(ctx context.Context, t tool.Tool, v string, ext imageext.Name) error {
+	c := ib.c
+	pending, err := ib.matchLock(ctx, t, v)
 	if err != nil {
 		return err
 	}
-	return GoldenLinuxCommand{}.Exec(c)
+	tags, _ := ib.st.LocalTags()
+	prev, prevErr := ib.st.Local(c.Image)
+	restore := func() {
+		switch {
+		case prevErr == nil:
+			_ = ib.st.Tag(c.Image, prev)
+		case !slices.Contains(tags, c.Image):
+			_ = ib.st.Untag(c.Image)
+		}
+	}
+	if err := ib.stageBase(ctx, pending, ext); err != nil {
+		restore()
+		return err
+	}
+	ib.close()
+	ib.vm, ib.online = nil, false
+	if err := ib.golden(ctx, &pending); err != nil {
+		restore()
+		return fmt.Errorf("making the Linux golden with the matched CLIs: %w", err)
+	}
+	store := clipin.Open(c.HostStateDir)
+	unlock, err := store.Lock()
+	if err != nil {
+		restore()
+		return err
+	}
+	defer unlock()
+	if err := store.Commit(pending); err != nil {
+		restore()
+		return clipin.MatchError{Why: err.Error() + "; the Linux golden was already remade with the match, so the next emu run offers to rebuild it"}
+	}
+	return nil
 }
 
 // RebuildLinuxVM is the Linux VM route's own rebuild when its golden is behind the active pins (D-556, after a match
@@ -234,7 +262,10 @@ func MatchMacOS(ctx context.Context, c *config.Config, t tool.Tool, v string) er
 		return err
 	}
 	defer unlock()
-	return store.Commit(pending)
+	if err := store.Commit(pending); err != nil {
+		return clipin.MatchError{Why: err.Error() + "; the macOS golden was already provisioned with the match, so the next emu run offers to rebuild it"}
+	}
+	return nil
 }
 
 // RebuildMacOS provisions the macOS golden from clis (nil: the host's active image/clis), as emu vm golden provision

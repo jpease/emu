@@ -75,11 +75,22 @@ The steps:
    the cutoff keeps the rest of the tree no newer than it.
 2. **Summary.** emu prints what the lock changes, by package: added, removed, changed, and any new install script.
    Install scripts still do not run, except claude-code's own, as with the pinned lock.
-3. **Build.** The artifact is built to a staging tag or a new golden bundle. emu then runs each matched CLI's
-   `--version` inside it. Only then, under a lock, does it write the override and move the tag.
+3. **Build.** The override is written last, after everything the session needs is built:
+   - **Container:** the base is built to a staging tag and each matched CLI's `--version` is run in it. Then, under a
+     lock, the tag moves to `emu:latest`, the repo's image extension is rebuilt on it, and the override is written.
+   - **Linux VM:** the base is built and checked in a build VM and tagged in emu's image cache, the repo's image
+     extension is rebuilt, the Linux golden is made with them, and then the override is written.
+   - **macOS VM:** a new golden is provisioned, its own check runs each CLI's `--version`, it is published, and then
+     the override is written.
 
-A match that fails at any step leaves the old artifact in place and writes no override. The session then runs the
-version it would have run, and emu says why.
+A match that fails before the override is written writes nothing and puts `emu:latest` back on the image it named.
+The Linux golden and the macOS golden sessions use are replaced only when a new one is made. The session then runs
+the version it would have run, and emu says why. An image extension rebuilt before the failure reads as built on an
+earlier base until `emu build refresh`.
+
+If the override cannot be written because the pins changed meanwhile (see below), a Linux or macOS golden made for
+the match stays, and emu says so: the next `emu run` on that route finds it behind the pins in use and offers to
+rebuild it.
 
 A match costs a rebuild before the session starts: a few minutes for the container image, longer for the Linux golden,
 an hour or more for a macOS golden. On the VM routes the rebuilt golden serves every repo on that route. The override
