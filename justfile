@@ -236,7 +236,21 @@ worktree-setup:
     done
 
 # Fast static checks for the pre-commit hook
-check-fast: vet lint-go test syntax lint-sh
+check-fast: vet lint-go test syntax lint-sh fmt-check staged-build
+
+# Build and vet what is staged, not the working tree: the pre-commit hook runs check-fast on the working tree, which
+# passes a partial commit whose unstaged half it needs. The index is exported to a scratch directory and checked there.
+staged-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if git diff --cached --quiet; then exit 0; fi
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/emu-staged.XXXXXX")"
+    trap 'rm -rf "$tmp"' EXIT
+    git checkout-index -a --prefix="$tmp/"
+    cd "$tmp"
+    go vet ./...
+    files="$(gofmt -l .)"
+    if [ -n "$files" ]; then printf 'staged but not gofmt-ed:\n%s\n' "$files"; exit 1; fi
 
 # Full local verification (also run by the pre-push hook).
 # A successful run credits the pre-push stamp too, so a manual `just check`
