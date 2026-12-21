@@ -33,6 +33,47 @@ func Files(tb testing.TB, t tool.Tool, v string) (emb, f clipin.Files) {
 	return emb, f
 }
 
+// Answer is what the lock generator (clipin's lockgen.js) prints for its request req when npm resolves every changed
+// pin to itself: the request's lock with the root pinning what its package.json does and each changed package at its
+// new version, resolved from the request's registry.
+func Answer(tb testing.TB, req []byte) []byte {
+	tb.Helper()
+	var r struct {
+		Package, Lock, Registry string
+	}
+	if err := json.Unmarshal(req, &r); err != nil {
+		tb.Fatal(err)
+	}
+	var pkg struct{ Dependencies, OptionalDependencies map[string]string }
+	if err := json.Unmarshal([]byte(r.Package), &pkg); err != nil {
+		tb.Fatal(err)
+	}
+	var l map[string]any
+	if err := json.Unmarshal([]byte(r.Lock), &l); err != nil {
+		tb.Fatal(err)
+	}
+	ps := l["packages"].(map[string]any)
+	root := ps[""].(map[string]any)
+	root["dependencies"], root["optionalDependencies"] = pkg.Dependencies, pkg.OptionalDependencies
+	for _, deps := range []map[string]string{pkg.Dependencies, pkg.OptionalDependencies} {
+		for name, v := range deps {
+			e := ps["node_modules/"+name].(map[string]any)
+			if e["version"] != v {
+				e["version"], e["integrity"], e["resolved"] = v, "sha512-new", r.Registry+name+"/-/x-"+v+".tgz"
+			}
+		}
+	}
+	lock, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	out, err := json.Marshal(map[string]string{"lock": string(lock)})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return out
+}
+
 // Override writes an override of t at v into hostState's store and returns it as it is active.
 func Override(tb testing.TB, hostState string, t tool.Tool, v string) clipin.Active {
 	tb.Helper()

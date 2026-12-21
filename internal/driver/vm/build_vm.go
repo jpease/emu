@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/repo"
@@ -217,21 +218,8 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 	if !spec.Offline && !b.online {
 		return registry.Image{}, fmt.Errorf("building %s needs the build VM's network, which it does not have", spec.Tag)
 	}
-	var load []registry.Tagged
-	for _, t := range spec.Loads {
-		if k := loadedKey(t.Image.ID(), t.Tag); !slices.Contains(b.loaded, k) {
-			sys.Info("loading %s into the build VM's Docker", t.Tag)
-			load = append(load, t)
-			b.loaded = append(b.loaded, k)
-		}
-	}
-	if len(load) > 0 {
-		if err := streamArchive(ctx, s.g, s.p.admin, b.store, load); err != nil {
-			b.loaded = slices.DeleteFunc(b.loaded, func(k string) bool {
-				return slices.ContainsFunc(load, func(t registry.Tagged) bool { return k == loadedKey(t.Image.ID(), t.Tag) })
-			})
-			return registry.Image{}, err
-		}
+	if err := b.load(ctx, spec.Loads); err != nil {
+		return registry.Image{}, err
 	}
 	pr, pw := io.Pipe()
 	go func() { _ = pw.CloseWithError(spec.Context(pw)) }()
@@ -245,6 +233,70 @@ func (b *BuildVM) Build(ctx context.Context, spec BuildSpec) (registry.Image, er
 		b.loaded = append(b.loaded, loadedKey(im.ID(), spec.Tag)) // an extension's base built here needs no load
 	}
 	return im, err
+}
+
+// load loads into the guest's Docker each of loads it does not hold under that tag yet.
+func (b *BuildVM) load(ctx context.Context, loads []registry.Tagged) error {
+	var load []registry.Tagged
+	for _, t := range loads {
+		if k := loadedKey(t.Image.ID(), t.Tag); !slices.Contains(b.loaded, k) {
+			sys.Info("loading %s into the build VM's Docker", t.Tag)
+			load = append(load, t)
+			b.loaded = append(b.loaded, k)
+		}
+	}
+	if len(load) == 0 {
+		return nil
+	}
+	if err := streamArchive(ctx, b.s.g, b.s.p.admin, b.store, load); err != nil {
+		b.loaded = slices.DeleteFunc(b.loaded, func(k string) bool {
+			return slices.ContainsFunc(load, func(t registry.Tagged) bool { return k == loadedKey(t.Image.ID(), t.Tag) })
+		})
+		return err
+	}
+	return nil
+}
+
+// RunSpec is a throwaway container a build VM runs: Image, loaded from the host's cache under its tag unless the
+// guest holds it there (built there, or loaded before), with its entrypoint cleared, hardened as a session is (D-411),
+// running Command with HOME=/tmp. Online runs it on the guest's network with a build's proxy and registry settings
+// (buildArgs' values); else with none.
+type RunSpec struct {
+	Image   registry.Tagged
+	Command []string
+	Online  bool
+	Stdin   io.Reader
+	Stdout  io.Writer
+}
+
+// runCommand is the admin's `docker run` of spec.
+func runCommand(spec RunSpec) string {
+	argv := []string{"/usr/bin/sudo", "-n", "/usr/bin/docker", "run", "--rm", "-i", "--entrypoint", ""}
+	argv = append(argv, dockerdriver.HardenArgs()...)
+	if spec.Online {
+		argv = append(argv, "--network", "host")
+		for _, kv := range append(proxyBuildArgs(), driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)...) {
+			argv = append(argv, "-e", kv)
+		}
+	} else {
+		argv = append(argv, "--network", "none")
+	}
+	argv = append(append(argv, "-e", "HOME=/tmp", spec.Image.Tag), spec.Command...)
+	return remoteCommand(argv...)
+}
+
+// Run runs spec in the guest's Docker, its stderr on the owner's terminal.
+func (b *BuildVM) Run(ctx context.Context, spec RunSpec) error {
+	if spec.Online && !b.online {
+		return fmt.Errorf("running %s needs the build VM's network, which it does not have", spec.Image.Tag)
+	}
+	if err := b.load(ctx, []registry.Tagged{spec.Image}); err != nil {
+		return err
+	}
+	if err := b.s.g.ssh(ctx, b.s.p.admin, runCommand(spec), cmdIO{stdin: spec.Stdin, stdout: spec.Stdout}); err != nil {
+		return b.lost(fmt.Errorf("running %s in the build VM: %w", spec.Image.Tag, err))
+	}
+	return nil
 }
 
 // loadedKey names an image the build VM's Docker holds under a tag: a build takes an image by its tag, so one loaded

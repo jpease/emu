@@ -3,6 +3,7 @@ package vm
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/clipin/clipintest"
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -88,5 +91,53 @@ func TestGoldenToolsFollowTheOverride(t *testing.T) {
 	}
 	if got, ok := GoldenCLIs(dir, ""); ok {
 		t.Errorf("a sidecar with a wildcard version read as %v", got)
+	}
+}
+
+// A match on the Linux VM route generates the lock with the image's Node in the build VM, online through the registry
+// proxy, builds the base from it, checks the CLI's --version in the built image without network, and only then writes
+// the override and tags the image in the host's cache. A CLI that prints another version writes and tags nothing.
+func TestMatchLinuxVMCommitsOnlyAChecked(t *testing.T) {
+	for _, tc := range []struct {
+		printed string
+		commit  bool
+	}{{"codex-cli 0.179.0\n", true}, {"codex-cli 0.173.0\n", false}} {
+		var events []string
+		c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), Image: "emu:latest"}
+		ib := newImageBuilds(c)
+		ib.start = func(context.Context) (imageBuilder, error) {
+			events = append(events, "start")
+			return fakeBuilder{events: &events, t: t, printed: tc.printed}, nil
+		}
+		ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
+			return registry.Image{Ref: ref}, nil
+		}
+		pending, err := ib.matchLock(context.Background(), tool.ToolCodex, "0.179.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = ib.commitBase(context.Background(), pending, "")
+		ib.close()
+		want := []string{"start", "online", "run emu-build/node:", "build emu:latest offline=false", "run emu:latest codex online=false", "close"}
+		if len(events) != len(want) {
+			t.Fatalf("events %q", events)
+		}
+		for i := range want {
+			if !strings.HasPrefix(events[i], strings.TrimSuffix(want[i], ":")) {
+				t.Errorf("event %d %q, want %q", i, events[i], want[i])
+			}
+		}
+		if !strings.Contains(events[2], "node online=true") {
+			t.Errorf("the lock generator ran %q", events[2])
+		}
+		tags, _ := ib.st.LocalTags()
+		tagged := slices.Contains(tags, c.Image)
+		a, _, _ := clipin.Load(c.HostStateDir)
+		if tc.commit && (err != nil || !tagged || a.Overrides[tool.ToolCodex] != "0.179.0") {
+			t.Errorf("a checked build: %v, tagged %v, overrides %v", err, tagged, a.Overrides)
+		}
+		if !tc.commit && (err == nil || tagged || a.Overridden()) {
+			t.Errorf("a build printing another version: %v, tagged %v, overrides %v", err, tagged, a.Overrides)
+		}
 	}
 }

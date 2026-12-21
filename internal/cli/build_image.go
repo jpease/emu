@@ -83,24 +83,6 @@ func noTarget(c *config.Config) error {
 	return sys.UsageError{Msg: msg, Usage: briefUsage([]string{"build"}, buildUsage)}
 }
 
-// buildExtension builds the image extension n on the local base image to a staging tag and tags it :latest once the
-// result checks out (see imageext.Extension.Build).
-func buildExtension(c *config.Config, n imageext.Name) error {
-	e, err := imageext.Load(c.ConfigDir, n, imageext.TemplatesDir(c.Root))
-	if err != nil {
-		return err
-	}
-	baseID, ok := imageext.Images{}.ImageID(context.Background(), c.Image)
-	if !ok {
-		return sys.Refuse(fmt.Sprintf("base image %s not found", c.Image), "emu build base")
-	}
-	if err := e.Build(imageext.LockDir(c.TmpDir), c.Image, baseID, os.Stdout); err != nil {
-		return err
-	}
-	fmt.Printf("built %s on %s (%d pins)\n", n.Tag(), c.Image, len(e.Pins))
-	return nil
-}
-
 // buildBase makes the base image (makeBase) and builds the helper images, removes the helper images of earlier emu
 // versions and the staging tags killed extension builds left. With refresh it makes the base only when it was not
 // built from this binary's assets, and builds a helper image only when its tag is missing.

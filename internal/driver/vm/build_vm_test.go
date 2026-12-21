@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/clipin/clipintest"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
@@ -92,19 +94,43 @@ func TestSessionBaseUnbuilt(t *testing.T) {
 
 // fakeBuilder records what imageBuilds asks of a build VM, in order.
 type fakeBuilder struct {
-	events *[]string
-	assets string // the emu.assets a built base carries
+	events  *[]string
+	assets  string // the emu.assets a built base carries
+	t       *testing.T
+	printed string // what a CLI's --version prints
 }
 
 func (f fakeBuilder) Build(_ context.Context, spec BuildSpec) (registry.Image, error) {
 	*f.events = append(*f.events, fmt.Sprintf("build %s offline=%v", spec.Tag, spec.Offline))
 	sum := sha256.Sum256([]byte(spec.Tag))
-	labels := map[string]string{dockerdriver.LabelAssets: f.assets, "emu": "1"}
+	assets := f.assets
+	for _, a := range spec.Args {
+		if v, ok := strings.CutPrefix(a, dockerdriver.LabelAssets+"="); ok && assets == "" {
+			assets = v
+		}
+	}
+	labels := map[string]string{dockerdriver.LabelAssets: assets, "emu": "1"}
 	if n := instance.Name(); n != "" {
 		labels[instance.NameLabel] = n
 	}
 	return registry.Image{Ref: registry.Ref{Digest: "sha256:" + hex.EncodeToString(sum[:])},
 		Entrypoint: []string{"/" + spec.Tag}, Labels: labels}, nil
+}
+
+// Run records the container and answers it: the lock generator as npm would (clipintest.Answer), a CLI's --version
+// with f.printed.
+func (f fakeBuilder) Run(_ context.Context, spec RunSpec) error {
+	*f.events = append(*f.events, fmt.Sprintf("run %s %s online=%v", spec.Image.Tag, spec.Command[0], spec.Online))
+	if spec.Command[0] == "node" {
+		req, err := io.ReadAll(spec.Stdin)
+		if err != nil {
+			return err
+		}
+		_, err = spec.Stdout.Write(clipintest.Answer(f.t, req))
+		return err
+	}
+	_, err := io.WriteString(spec.Stdout, f.printed)
+	return err
 }
 
 func (f fakeBuilder) Online(_ context.Context, hosts []proxy.Host) error {

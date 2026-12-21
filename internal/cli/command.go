@@ -431,7 +431,7 @@ func (o buildCommand) dockerBuild(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return buildEach(names, func(n imageext.Name) error { return buildExtension(c, n) })
+	return buildEach(names, func(n imageext.Name) error { return dockerdriver.BuildExtension(c, n) })
 }
 
 // extensions is what o builds after the base: every defined extension for all, the outdated ones in im for refresh
