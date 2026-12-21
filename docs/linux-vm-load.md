@@ -98,22 +98,36 @@ transaction and no OOM kill.
   - With the guest disk cached (the default) `ps` reached 3.65 GiB against a 2.06 GiB footprint, and `vmmap`'s
     regions held 2.7 GiB resident. With the disk attached uncached `ps` was 2.8 to 3.0 GiB, within 0.3 GiB of the
     2.7 GiB `vmmap` showed. So about 0.9 GiB of the cached run's excess is outside the process's regions and follows
-    the disk's caching mode; the other 0.7 to 0.9 GiB is resident in the regions but not in the footprint, and the
-    uncached run kept it.
+    the disk's caching mode. The other 0.7 to 0.9 GiB is resident in the regions but not in the footprint, and the
+    uncached run kept it: 0.56 GiB of it is clean macOS system-library pages the process maps and shares with the rest
+    of the host (`__TEXT` 318 MiB, `__LINKEDIT` 193 MiB, about 40 MiB of `__AUTH_CONST` and `__DATA_CONST`). They
+    are not the VM's memory, and no `mem` setting changes them.
   - The host's file-backed pages (`vm_stat`) rose by 4.8 GiB during the cached session, 1.5 GiB of it during the
     `dd` with fsync, while `ps` did not move. They and the host's free memory returned to their starting values
     (22.5 GiB and 12.1 GiB, from 22.4 and 12.0) within 3 minutes of the session's end. Purgeable pages stayed at
     2.29 GiB throughout. That fits the cached excess being the host's cache of the disk image, released when the
-    session ended. That it can be dropped under memory pressure was not tried, so read `linux_vm_mem` as a count of
-    what the VMs hold, not a promise about the host's total.
+    session ended.
+  - Under memory pressure the excess went. In one run of the same session (guest disk cached, 64 GiB host, no swap
+    in use), `memory_pressure -l warn` raised the host to the kernel's warning level for 48 s. Free memory fell to
+    about 0.1 GiB and the host's file-backed pages from 22.9 to 13.1 GiB. The VM's `ps` resident size fell from 3.63
+    to 0.65 GiB, while its `footprint` stayed at 2.06 GiB and swap-outs stayed at 0. The guest kept working: the
+    Docker stack came down in 1.2 s afterwards. The fall is larger than the 0.9 GiB cache excess because the host also
+    compressed the VM's own pages, which `footprint` still counts. So `ps` does not measure what a VM costs under
+    pressure, and the VM's memory (`mem`) is what the host loses, as `linux_vm_mem` counts it. Whether the disk cache
+    alone drops without compressing the VM's memory was not separated.
   - Not settled: one run of each, on a host whose other processes moved its file-backed pages by 6 GiB during the
-    uncached run, so the uncached free-memory figures say nothing; the 0.7 to 0.9 GiB resident outside the footprint
-    was not identified.
+    uncached run, so the uncached free-memory figures say nothing; one pressure run, which stopped at the first
+    stage (`warn`), so a harder squeeze was not tried.
+- **Uncached guest disk.** Five runs each of the Docker workload, interleaved, on a quiet host: the stack's pgbench
+  load took 5.5 s uncached (5.3 to 5.6) against 4.2 s cached (4.0 to 4.2), and the 1 GiB sort 2.8 s (2.8 to 2.9)
+  against 2.4 s (2.3 to 2.4). The pull and build step (22.6 s against 22.2 s), the 1.5 GiB `dd` with fsync (651
+  against 599 MB/s), the redis fill and the shutdown did not differ beyond the runs' spread. The whole session took
+  215 s against 212 s. emu uses the cached mode; uncached is not a setting.
 - **Disk.** A session's clone in `vm_dir` grew by 0.7 GiB with the Go workload and 3.2 to 3.4 GiB with the Docker
   workload. emu deletes it at the session's end.
 - **`emu-vm` itself** stayed at 13 MB or less.
 
-Issues: #171.
+Issues: #171, #225, #226.
 
 ## The proxy VM
 
@@ -146,9 +160,11 @@ Issues: #171.
   slower than in 2 GiB + 2 GiB. Set `docker_mem` to what the stack's containers hold. The engine does not enforce
   their own `--memory`.
 - **`linux_vm_mem` is the sum you can spare.** Count each session's VM and the proxy VM's 2 GiB, and expect a
-  working VM to show up to 1.9 times its size as resident. On this host, with Docker Desktop's VM and other work
-  running, 14 GiB of Linux VMs ran with no swap, and the compressor took 1.1 to 1.3 GiB more, some of it the proxy
-  VM's memory or Docker Desktop's. The default, half the host's memory, was not run.
+  working VM to show up to 1.9 times its size as resident. In the traced 2 GiB run about 0.9 GiB of that excess was
+  the host's cache of the disk and about 0.6 GiB shared system pages, and a host under pressure took it back. On this
+  host, with Docker Desktop's VM and other work running, 14 GiB of Linux VMs ran with no swap, and the compressor
+  took 1.1 to 1.3 GiB more, some of it the proxy VM's memory or Docker Desktop's. The default, half the host's
+  memory, was not run.
 - **CPUs.** Three 2-vCPU sessions on 16 cores slowed each other by about 8 %.
 - **Disk.** Keep room in `vm_dir` for what each session writes (0.7 to 3.4 GiB here) and in the state directory for
   each repo's workspace (106m to 687m here). The guest's own disk had 22 GiB free at a session's start.
