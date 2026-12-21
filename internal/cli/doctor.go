@@ -14,6 +14,7 @@ import (
 	"time"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/docker"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
@@ -75,6 +76,7 @@ const (
 	doctorHost      = "host tools (emu host)"
 	doctorReaper    = "reaper"
 	doctorCreds     = "credentials"
+	doctorPins      = "agent CLI pins"
 )
 
 // checkState is what a check found.
@@ -143,6 +145,9 @@ type doctorEnv struct {
 	CommitsBehind func(ctx context.Context, checkout, revision string) (int, error)
 	// ProxyVM is the proxy VM (vm.ProxyVMDoctor): its state, and a problem.
 	ProxyVM func() (detail, problem string)
+	// CLIPins is the agent CLI pins builds use on this host (clipin.Load): the active overrides, what the store holds
+	// that does not apply, and an unreadable store's error.
+	CLIPins func() (clipin.Active, []string, error)
 }
 
 // swiftMajor is the lowest Swift major version vm/Package.swift (tools version 6.0) builds with.
@@ -171,7 +176,27 @@ func runDoctor(ctx context.Context, env doctorEnv) []doctorCheck {
 	if c, ok := sourceBehindCheck(ctx, env); ok {
 		out = append(out, c)
 	}
-	return append(out, envFileCheck(env.EnvFile))
+	out = append(out, envFileCheck(env.EnvFile))
+	return append(out, cliPinsChecks(env.CLIPins)...)
+}
+
+// cliPinsChecks report the agent CLI override (D-556): none, the active one, and each override the store holds that
+// does not apply (suspended or caught up by emu's pins). None of them is required: emu's pins are a working state.
+func cliPinsChecks(load func() (clipin.Active, []string, error)) []doctorCheck {
+	a, notes, err := load()
+	if err != nil {
+		return []doctorCheck{{Route: doctorPins, Name: "agent CLI override", State: checkMissing, Detail: firstLine(err.Error()),
+			Fix: clipin.ResetCommand}}
+	}
+	detail := "none: the agent CLIs are at emu's pins"
+	if a.Overridden() {
+		detail = "active: " + a.Summary() + " (matched from the host by emu run; " + clipin.ResetCommand + " removes it)"
+	}
+	out := []doctorCheck{{Route: doctorPins, Name: "agent CLI override", Detail: detail}}
+	for _, n := range notes {
+		out = append(out, doctorCheck{Route: doctorPins, Name: "agent CLI override", State: checkSkipped, Detail: n})
+	}
+	return out
 }
 
 // containerChecks are a Linux host's container route: the docker CLI, its daemon, buildx, compose and the image.
@@ -655,6 +680,7 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			return versionLine(buildInfo(), sum), nil
 		},
 		Source:        func() (string, string) { return sourceCheckout, buildRevision(buildInfo()) },
+		CLIPins:       func() (clipin.Active, []string, error) { return clipin.Load(c.HostStateDir) },
 		CommitsBehind: commitsBehind,
 		EnvFile: func() (string, error) {
 			path := filepath.Join(c.ConfigDir, "env")

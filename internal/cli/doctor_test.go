@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/clipin"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 )
 
@@ -47,6 +48,7 @@ func healthy(goos string) doctorEnv {
 		LinuxGolden:       func() []string { return nil },
 		ProxyHelpers:      func() []string { return nil },
 		LeftoverVolumes:   func(context.Context) ([]string, error) { return nil, nil },
+		CLIPins:           func() (clipin.Active, []string, error) { return clipin.Active{}, nil, nil },
 	}
 }
 

@@ -17,6 +17,8 @@ to do.
   starts.
 - [Upgrading](upgrading.md): what an existing install may have to redo after an upgrade.
 - [Updating pins](pins.md): moving emu's pinned images and CLIs forward.
+- [Matching the host's agent CLI versions](cli-match.md): what `emu run` asks when the host's CLI differs from the
+  pin, what a match builds, and `emu pins reset`.
 
 ## Workspaces and review
 

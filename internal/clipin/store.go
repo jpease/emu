@@ -396,8 +396,9 @@ func (s Store) Quiet(t tool.Tool, v string) error {
 	})
 }
 
-// Reset removes the overrides of tools (every tool when none is named) and, with them, the overlay; it returns the
-// overrides it removed. Remaining overrides stay suspended: their overlay pinned the removed ones too.
+// Reset removes the overrides of tools (every tool when none is named) and, with them, the overlay, and their "stop
+// asking" answers, so emu run asks again; it returns the overrides it removed. Remaining overrides stay suspended:
+// their overlay pinned the removed ones too.
 func (s Store) Reset(tools []tool.Tool) (map[tool.Tool]Override, error) {
 	removed := map[tool.Tool]Override{}
 	err := s.Update(func(st *State) error {
@@ -405,6 +406,11 @@ func (s Store) Reset(tools []tool.Tool) (map[tool.Tool]Override, error) {
 			if len(tools) == 0 || slices.Contains(tools, t) {
 				removed[t] = o
 				delete(st.Overrides, t)
+			}
+		}
+		for t := range st.Quiet {
+			if len(tools) == 0 || slices.Contains(tools, t) {
+				delete(st.Quiet, t)
 			}
 		}
 		if len(removed) > 0 {

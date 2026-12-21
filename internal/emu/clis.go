@@ -1,0 +1,271 @@
+package emu
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/jpease/emu/internal/clipin"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/imageext"
+	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+// cliRoute is what an attended emu run asks of its route about the agent CLIs (D-556): the artifact its sessions run
+// (the container image, the Linux golden, the macOS golden), whether it is behind the active pins, which version of a
+// CLI it runs, and how to rebuild it or match a CLI into it.
+type cliRoute struct {
+	what string // "the container image", ...
+	cost string // what a match costs, for the prompt
+	fix  string // the command that rebuilds the artifact
+	// behind reports whether the artifact is not built from the active pins a; warn says so without a terminal (the
+	// container and Linux VM routes refuse the session themselves, naming fix).
+	behind func(ctx context.Context, a clipin.Active) bool
+	warn   bool
+	// runs is the version of t the artifact runs, with the active pins a; rebuilt says it was just rebuilt from them.
+	runs    func(t tool.Tool, a clipin.Active, rebuilt bool) string
+	rebuild func(ctx context.Context) error
+	match   func(ctx context.Context, t tool.Tool, v string) error
+}
+
+// activeVersion is the version the active pins give t: the artifact runs it once it is current.
+func activeVersion(t tool.Tool, a clipin.Active, _ bool) string { return a.Manifest().Version(t) }
+
+// cliRouteFor is the route of kind for a session with options o.
+func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cliRoute {
+	ext := o.Image
+	switch kind {
+	case workspace.KindLinuxVM:
+		return cliRoute{
+			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
+			cost:    "the session image in a build VM, then the Linux golden: many minutes, and every Linux VM session on this host runs it",
+			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
+			runs:    activeVersion,
+			rebuild: func(ctx context.Context) error { return vmdriver.RebuildLinuxVM(ctx, c, ext) },
+			match: func(ctx context.Context, t tool.Tool, v string) error {
+				return vmdriver.MatchLinuxVM(ctx, c, t, v, ext)
+			},
+		}
+	case workspace.KindMacOS:
+		golden := func() (map[tool.Tool]string, bool) { return vmdriver.MacGoldenCLIs(c, o.Golden) }
+		return cliRoute{
+			what: "the macOS golden", fix: "emu vm golden provision", warn: true,
+			cost: "a new macOS golden: an hour or more, and every macOS VM session on this host runs it",
+			behind: func(_ context.Context, a clipin.Active) bool {
+				have, ok := golden()
+				if !ok {
+					return false // provisioned before emu recorded its CLIs: nothing to compare
+				}
+				for _, t := range clipin.Tools() {
+					if v, ok := have[t]; ok && v != a.Manifest().Version(t) {
+						return true
+					}
+				}
+				return false
+			},
+			runs: func(t tool.Tool, a clipin.Active, rebuilt bool) string {
+				if have, ok := golden(); ok && !rebuilt && have[t] != "" {
+					return have[t]
+				}
+				return a.Manifest().Version(t)
+			},
+			rebuild: func(ctx context.Context) error { return vmdriver.RebuildMacOS(ctx, c, nil) },
+			match:   func(ctx context.Context, t tool.Tool, v string) error { return vmdriver.MatchMacOS(ctx, c, t, v) },
+		}
+	}
+	return cliRoute{
+		what: "the container image", fix: "emu build refresh",
+		cost: "the container image: a few minutes",
+		behind: func(context.Context, clipin.Active) bool {
+			current, err := dockerdriver.BaseCurrent(c)
+			return err == nil && !current
+		},
+		runs: activeVersion,
+		rebuild: func(ctx context.Context) error {
+			if err := dockerdriver.MakeBase(ctx, c, false); err != nil {
+				return err
+			}
+			return buildExt(c, ext)
+		},
+		match: func(ctx context.Context, t tool.Tool, v string) error {
+			if err := dockerdriver.MatchBase(ctx, c, t, v); err != nil {
+				return err
+			}
+			return buildExt(c, ext)
+		},
+	}
+}
+
+// buildExt rebuilds the run's image extension n on the new base; "" is none.
+func buildExt(c *config.Config, n imageext.Name) error {
+	if n == "" {
+		return nil
+	}
+	return dockerdriver.BuildExtension(c, n)
+}
+
+// cliHook is the check an attended emu run makes of its tool's CLI before the session (D-556).
+type cliHook struct {
+	store clipin.Store
+	con   sys.Console
+	route cliRoute
+	probe func(ctx context.Context, t tool.Tool) (version, bin string)
+	trial bool // --golden NAME: warn only, never build
+}
+
+// cliCheck is emu run's agent CLI check, run by runIn for an attended run only: emu task runs and the trial session
+// of emu doctor --task --hooks never ask. Tests replace it.
+var cliCheck = func(ctx context.Context, c *config.Config, d driver.Driver, o *driver.RunOptions, root repopkg.Path) error {
+	if _, ok := clipin.Package(o.Tool); !ok {
+		return nil
+	}
+	h := cliHook{store: clipin.Open(c.HostStateDir), con: sys.StdConsole(), route: cliRouteFor(c, d.Kind(), o),
+		probe: clipin.NewProber(c.HostStateDir, root.String()).HostVersion, trial: o.Golden != ""}
+	return h.run(ctx, o.Tool)
+}
+
+// the answers of the match prompt
+const (
+	keepPin = iota
+	matchHost
+	keepQuiet
+)
+
+// run checks t: it says what the store dropped or suspended, offers to rebuild the route's artifact when it is behind
+// the active pins, then compares the host's t with the version the session runs and, when they differ, asks whether to
+// keep it, match the host, or keep it and stop asking for that host version. Without a terminal, with --no-input or
+// with a trial golden it only warns. A refused or failed match runs the session on what it had, saying why.
+func (h cliHook) run(ctx context.Context, t tool.Tool) error {
+	st, active, err := h.load()
+	if err != nil {
+		return err
+	}
+	canAsk := h.con.CanAsk() && !h.trial
+	rebuilt, err := h.offerRebuild(ctx, active, canAsk)
+	if err != nil {
+		return err
+	}
+	runs := h.route.runs(t, active, rebuilt)
+	host, bin := h.probe(ctx, t)
+	if host == "" || host == runs || st.Quieted(t, host) {
+		return nil
+	}
+	whose := "emu's pin"
+	if active.Overrides[t] == runs {
+		whose = "your override"
+	}
+	if !canAsk {
+		h.say("warning: %s on this host is %s %s; this session runs %s (%s). To match it, run emu run %s at a terminal (and choose to stop asking there to silence this)\n",
+			bin, t, host, runs, whose, t)
+		return nil
+	}
+	return h.answer(ctx, h.ask(t, host, runs, whose, bin), t, host, runs)
+}
+
+// load prunes the store, saying what it dropped or suspended, and returns it with the active pins it makes.
+func (h cliHook) load() (clipin.State, clipin.Active, error) {
+	emb, err := clipin.Embedded()
+	if err != nil {
+		return clipin.State{}, clipin.Active{}, err
+	}
+	notes, err := h.store.Prune(emb)
+	if err != nil {
+		return clipin.State{}, clipin.Active{}, err
+	}
+	for _, n := range notes {
+		h.say("note: %s\n", n)
+	}
+	st, err := h.store.Read()
+	if err != nil {
+		return st, clipin.Active{}, err
+	}
+	active, _ := clipin.Resolve(st, emb)
+	return st, active, nil
+}
+
+// offerRebuild offers, when canAsk, to rebuild the route's artifact when it is behind the active pins, and reports
+// whether it did; without a terminal a route that does not refuse such an artifact itself warns.
+func (h cliHook) offerRebuild(ctx context.Context, active clipin.Active, canAsk bool) (bool, error) {
+	if !h.route.behind(ctx, active) {
+		return false, nil
+	}
+	if !canAsk {
+		if h.route.warn {
+			h.say("warning: %s is not built from the agent CLI pins in use (%s); run: %s\n", h.route.what, pinsNamed(active), h.route.fix)
+		}
+		return false, nil
+	}
+	yes, err := h.con.Ask(fmt.Sprintf("%s is not built from the agent CLI pins in use (%s); rebuild it now with %s?", h.route.what, pinsNamed(active), h.route.fix))
+	if err != nil || !yes {
+		return false, err
+	}
+	if err := h.route.rebuild(ctx); err != nil {
+		h.say("rebuilding %s failed: %v\n", h.route.what, err)
+		return false, nil
+	}
+	return true, nil
+}
+
+// answer acts on the prompt's answer for the host's t at host, the session running runs.
+func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs string) error {
+	switch choice {
+	case keepQuiet:
+		if err := h.store.Quiet(t, host); err != nil {
+			return err
+		}
+		h.say("running %s %s; emu will not ask about %s %s again (%s %s asks again)\n", t, runs, t, host, clipin.ResetCommand, t)
+	case matchHost:
+		if err := h.route.match(ctx, t, host); err != nil {
+			var me clipin.MatchError
+			if !errors.As(err, &me) {
+				err = fmt.Errorf("the build failed: %w", err)
+			}
+			h.say("%s %s not matched: %v; running %s %s\n", t, host, err, t, runs)
+			return nil
+		}
+		h.say("matched: this session runs %s %s (%s removes the override)\n", t, host, clipin.ResetCommand)
+	default:
+		h.say("running %s %s\n", t, runs)
+	}
+	return nil
+}
+
+// say writes to the console's stream; a failed write to the terminal is not the run's to stop.
+func (h cliHook) say(format string, a ...any) { _, _ = fmt.Fprintf(h.con.Out, format, a...) }
+
+// pinsNamed names the active pins: emu's own, or the override's.
+func pinsNamed(a clipin.Active) string {
+	if a.Overridden() {
+		return "your override: " + a.Summary()
+	}
+	return "emu's pins"
+}
+
+// ask puts the three-way question and reads one line: 2 matches, 3 keeps and stops asking, anything else (an empty
+// line, end of input) keeps the version the session runs.
+func (h cliHook) ask(t tool.Tool, host, runs, whose, bin string) int {
+	h.say("%s on this host is %s %s; this session would run %s (%s).\n", bin, t, host, runs, whose)
+	h.say("emu has not tested %s %s: the key forwarder refuses an anthropic-beta header it has not reviewed, and omp's settings are written for one omp version.\n", t, host)
+	h.say("  1) keep %s (default)\n  2) match the host: build %s into %s first (%s)\n  3) keep %s and stop asking about %s %s\nchoose [1/2/3]: ",
+		runs, host, h.route.what, h.route.cost, runs, t, host)
+	line, err := bufio.NewReader(h.con.In).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return keepPin
+	}
+	switch strings.TrimSpace(line) {
+	case "2":
+		return matchHost
+	case "3":
+		return keepQuiet
+	}
+	return keepPin
+}

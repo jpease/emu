@@ -12,6 +12,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/hostprofile"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -123,6 +124,32 @@ func (ib *imageBuilds) checkCLIs(ctx context.Context, image registry.Tagged, wan
 		}
 	}
 	return nil
+}
+
+// LinuxGoldenCurrent reports whether the newest Linux golden holds the session image a build on this host makes
+// (EffectiveImageAssets): false when it holds another, or records none. A host with no Linux golden, or whose policy
+// or vm_dir cannot be read, reports true: the session's own checks name what is missing.
+func LinuxGoldenCurrent(c *config.Config) bool {
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil || p.VMDir == "" {
+		return true
+	}
+	m := images{dir: p.VMDir}
+	g, err := newestLinuxGolden(m)
+	if err != nil || g == "" {
+		return true
+	}
+	want, _, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
+	return err != nil || goldenImagesProblem(m.golden(g), want) == ""
+}
+
+// MacGoldenCLIs is GoldenCLIs of the newest macOS golden in the policy's vm_dir (or the trial golden trial).
+func MacGoldenCLIs(c *config.Config, trial string) (map[tool.Tool]string, bool) {
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil || p.VMDir == "" {
+		return nil, false
+	}
+	return GoldenCLIs(p.VMDir, trial)
 }
 
 // lockMatch takes the instance's match lock without waiting, so two runs never build one staging image.

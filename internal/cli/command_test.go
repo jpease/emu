@@ -71,6 +71,7 @@ var commandLines = []struct {
 	{[]string{"host", "serve"}, "usage: emu host serve "},
 	{[]string{"host", "setup"}, "usage: emu host setup "},
 	{[]string{"host", "check"}, "usage: emu host check "},
+	{[]string{"pins", "reset"}, "usage: emu pins reset "},
 	{[]string{"lead"}, "usage: emu lead "},
 	{[]string{"login", "add"}, "usage: emu login add "},
 	{[]string{"login", "ls"}, "usage: emu login ls "},

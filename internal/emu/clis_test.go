@@ -1,0 +1,164 @@
+package emu
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jpease/emu/internal/clipin"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
+)
+
+var errStopRun = errors.New("stop the run here")
+
+// stopAtDoctor is a container backend whose session never starts: its Doctor stops the run.
+type stopAtDoctor struct{ withDefaults }
+
+func (stopAtDoctor) Doctor(context.Context, repo.Path, sys.Size) error { return errStopRun }
+
+// Only an attended emu run checks its tool's CLI: runIn with attended false (emu task's RunTask, emu doctor's
+// RunTrial) goes on to the session without it.
+func TestCLICheckOnlyForAttendedRuns(t *testing.T) {
+	root := commitRepo(t, "a.go")
+	slug, _ := repo.SlugOf(root)
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: t.TempDir()}
+	oldNeed, oldDrivers, oldCheck := needDocker, hostDrivers, cliCheck
+	t.Cleanup(func() { needDocker, hostDrivers, cliCheck = oldNeed, oldDrivers, oldCheck })
+	needDocker = func(context.Context) error { return nil }
+	b := stopAtDoctor{withDefaults{&fakeBackend{kind: workspace.KindContainer}}}
+	hostDrivers = func(*config.Config) driver.Registry { return driver.Registry{Container: b} }
+	for _, attended := range []bool{false, true} {
+		checks := 0
+		cliCheck = func(context.Context, *config.Config, driver.Driver, *driver.RunOptions, repo.Path) error {
+			checks++
+			return errStopRun
+		}
+		_, _, err := runIn(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude}, root, slug, attended)
+		if want := map[bool]int{false: 0, true: 1}[attended]; checks != want || !errors.Is(err, errStopRun) {
+			t.Errorf("attended %v: %d checks (want %d), err %v", attended, checks, want, err)
+		}
+	}
+}
+
+// failReader fails the test when anything reads it: nothing may be asked.
+type failReader struct{ t *testing.T }
+
+func (r failReader) Read([]byte) (int, error) {
+	r.t.Error("the hook read stdin")
+	return 0, errors.New("read")
+}
+
+// hookFor is a cliHook on a route that runs claude 2.1.334, with the host at host.
+func hookFor(t *testing.T, con sys.Console, host string) (cliHook, *[]string) {
+	var calls []string
+	route := cliRoute{what: "the container image", cost: "minutes", fix: "emu build refresh",
+		behind:  func(context.Context, clipin.Active) bool { return false },
+		runs:    func(tool.Tool, clipin.Active, bool) string { return "2.1.334" },
+		rebuild: func(context.Context) error { calls = append(calls, "rebuild"); return nil },
+		match: func(_ context.Context, tl tool.Tool, v string) error {
+			calls = append(calls, "match "+string(tl)+" "+v)
+			return nil
+		}}
+	return cliHook{store: clipin.Open(t.TempDir()), con: con, route: route,
+		probe: func(context.Context, tool.Tool) (string, string) { return host, "/usr/local/bin/claude" }}, &calls
+}
+
+// Without a terminal, with --no-input, or with a trial golden (--golden NAME), the hook only warns: it reads nothing
+// and builds nothing.
+func TestCLIHookOnlyWarnsWhenItCannotAsk(t *testing.T) {
+	for name, tc := range map[string]struct {
+		con   func(*bytes.Buffer) sys.Console
+		trial bool
+	}{
+		"no terminal": {con: func(out *bytes.Buffer) sys.Console { return sys.Console{In: failReader{t}, Out: out} }},
+		"--no-input": {con: func(out *bytes.Buffer) sys.Console {
+			return sys.Console{In: failReader{t}, Out: out, TTY: true, NoInput: true}
+		}},
+		"--golden": {con: func(out *bytes.Buffer) sys.Console { return sys.Console{In: failReader{t}, Out: out, TTY: true} }, trial: true},
+	} {
+		var out bytes.Buffer
+		h, calls := hookFor(t, tc.con(&out), "2.1.352")
+		h.trial = tc.trial
+		h.route.behind = func(context.Context, clipin.Active) bool { return true }
+		if err := h.run(context.Background(), tool.ToolClaude); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(*calls) > 0 {
+			t.Errorf("%s: %q", name, *calls)
+		}
+		if s := out.String(); !strings.Contains(s, "claude 2.1.352; this session runs 2.1.334 (emu's pin)") {
+			t.Errorf("%s: output %q", name, s)
+		}
+	}
+}
+
+// Equal versions, a host without the tool, and a host version the owner said to stop asking about print nothing,
+// with or without a terminal.
+func TestCLIHookSilentCases(t *testing.T) {
+	for name, host := range map[string]string{"equal": "2.1.334", "absent": "", "quiet": "2.1.352"} {
+		var out bytes.Buffer
+		h, calls := hookFor(t, sys.Console{In: failReader{t}, Out: &out}, host)
+		if name == "quiet" {
+			if err := h.store.Quiet(tool.ToolClaude, "2.1.352"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := h.run(context.Background(), tool.ToolClaude); err != nil || out.Len() > 0 || len(*calls) > 0 {
+			t.Errorf("%s: %v, output %q, calls %q", name, err, out.String(), *calls)
+		}
+	}
+}
+
+// At a terminal the three answers: keep (the default), match (the route's match with the host's version) and keep
+// while stopping the question for that host version. A refused match runs the session anyway and says why.
+func TestCLIHookAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		answer, call, says string
+		matchErr           error
+	}{
+		{"\n", "", "running claude 2.1.334", nil},
+		{"2\n", "match claude 2.1.352", "matched", nil},
+		{"2\n", "match claude 2.1.352", "claude 2.1.352 not matched: npm has no x; running claude 2.1.334", clipin.MatchError{Why: "npm has no x"}},
+		{"3\n", "", "will not ask about claude 2.1.352 again", nil},
+	} {
+		var out bytes.Buffer
+		h, calls := hookFor(t, sys.Console{In: strings.NewReader(tc.answer), Out: &out, TTY: true}, "2.1.352")
+		if tc.matchErr != nil {
+			match := h.route.match
+			h.route.match = func(ctx context.Context, tl tool.Tool, v string) error { _ = match(ctx, tl, v); return tc.matchErr }
+		}
+		if err := h.run(context.Background(), tool.ToolClaude); err != nil {
+			t.Fatalf("%q: %v", tc.answer, err)
+		}
+		if got := strings.Join(*calls, ","); got != tc.call {
+			t.Errorf("%q: calls %q, want %q", tc.answer, got, tc.call)
+		}
+		if !strings.Contains(out.String(), tc.says) || !strings.Contains(out.String(), "emu has not tested claude 2.1.352") {
+			t.Errorf("%q: output %q", tc.answer, out.String())
+		}
+		st, _ := h.store.Read()
+		if st.Quieted(tool.ToolClaude, "2.1.352") != (tc.answer == "3\n") {
+			t.Errorf("%q: quiet %v", tc.answer, st.Quiet)
+		}
+	}
+}
+
+// An artifact behind the active pins is offered its rebuild at a terminal; the session then runs what it rebuilt.
+func TestCLIHookOffersTheRouteRebuild(t *testing.T) {
+	var out bytes.Buffer
+	h, calls := hookFor(t, sys.Console{In: strings.NewReader("y\n"), Out: &out, TTY: true}, "")
+	h.route.behind = func(context.Context, clipin.Active) bool { return true }
+	if err := h.run(context.Background(), tool.ToolClaude); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(*calls, ",") != "rebuild" || !strings.Contains(out.String(), "rebuild it now with emu build refresh?") {
+		t.Errorf("calls %q, output %q", *calls, out.String())
+	}
+}

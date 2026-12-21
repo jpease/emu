@@ -414,6 +414,12 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	if err != nil {
 		return 0, "", err
 	}
+	// Before the workspace lock: a prompt, or the rebuild a match makes, must not hold it (D-556).
+	if attended {
+		if err := cliCheck(ctx, c, d, o, root); err != nil {
+			return 0, "", err
+		}
+	}
 	_, span := sys.StartSpan(ctx, spanLock)
 	lock, err := workspace.LockWorkspace(c, slug)
 	span.End(err)

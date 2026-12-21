@@ -86,6 +86,7 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `build [--local] refresh \| all \| base [NAME ...] \| NAME ...` | Rebuilds what is out of date, or builds the agent image (`emu:latest`) and its image extensions. | [Building images](images.md#building-images-emu-build) |
+| `pins reset [TOOL ...]` | Removes the agent CLI overrides a match on `emu run` wrote, of the tools named or every tool, and says what to rebuild. | [Undoing a match](cli-match.md#undoing-a-match-emu-pins-reset) |
 | `vm install` | Installs the root-owned pf helper `vm-pf` and the sudoers rule that runs it (needs sudo; run once). | [Setup](../apple.md#setup) |
 | `vm uninstall` | Removes them; refused while `vm-pf`'s pf rules are loaded. | [Uninstalling](../install.md#uninstalling) |
 | `vm doctor` | Verifies `vm-pf` and its sudoers rule against this binary, shows the pf state, checks `emu-vm`'s entitlement, then checks the golden image. | [Setup](../apple.md#setup) |

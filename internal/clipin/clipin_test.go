@@ -192,7 +192,8 @@ func TestStoreRoundTripAndStrictRead(t *testing.T) {
 	}
 }
 
-// Reset removes the named tools' overrides and the overlay; with no tool named, every override.
+// Reset removes the named tools' overrides and the overlay; with no tool named, every override. Their "stop asking"
+// answers go too, so emu run asks again.
 func TestReset(t *testing.T) {
 	pin := embeddedClaude(t)
 	emb := files(t, pin)
@@ -200,8 +201,14 @@ func TestReset(t *testing.T) {
 	if err := s.Update(func(cur *State) error { *cur = stateWith(t, emb, "2.1.999", pin); return nil }); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Quiet(tool.ToolOmp, "19.8.6"); err != nil {
+		t.Fatal(err)
+	}
 	if removed, err := s.Reset([]tool.Tool{tool.ToolOmp}); err != nil || len(removed) > 0 {
 		t.Fatalf("reset omp: %v, %v", removed, err)
+	}
+	if st, err := s.Read(); err != nil || st.Quieted(tool.ToolOmp, "19.8.6") || st.Overlay == nil {
+		t.Fatalf("after reset omp: %+v, %v", st, err)
 	}
 	removed, err := s.Reset(nil)
 	if err != nil || removed[tool.ToolClaude].Version != "2.1.999" {
