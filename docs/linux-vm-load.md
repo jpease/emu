@@ -87,13 +87,28 @@ transaction and no OOM kill.
   back before the session ends.
 - **Resident size.** `ps` showed more than the VM's size: 4.5 to 4.7 GiB for a 4 GiB Go session, 3.5 GiB for a 2 GiB
   one, 1.9 GiB for a 1 GiB one, and 7.3, 5.4 and 3.7 GiB for the Docker sessions of 4, 3 and 2 GiB. The excess was
-  not traced to a cause. In a repeat of the 2 GiB Docker run, `vmmap` put 2.4 GiB resident in the regions of the
+  traced only in part, below. In a repeat of the 2 GiB Docker run, `vmmap` put 2.4 GiB resident in the regions of the
   VM's process while `ps` showed 3.6 GiB. The Docker sessions wrote 3.2 to 3.4 GiB to their clones and stood 1.7 to
   3.3 GiB over their size. The host's free memory fell by 7.7 GiB during the 4 GiB Docker session and came back when
   it ended. The excess came with the footprint, not with the writes: in the 2 GiB Docker run `ps` showed 1.52 GiB, then
   3.36 GiB 5 s later, while the guest disk grew by 0.67 GiB, and the three Docker sessions held 1.8 times their
-  footprint from the first minute to the end. The idle proxy VM showed 2.21 GiB resident for a 1.51 GiB footprint. The
-  cause is still open.
+  footprint from the first minute to the end. The idle proxy VM showed 2.21 GiB resident for a 1.51 GiB footprint.
+  A traced pair of runs of one 2 GiB Docker session (one run each, `vmmap` full, `footprint -v` and `vm_stat` every
+  3 s) found where part of it is:
+  - With the guest disk cached (the default) `ps` reached 3.65 GiB against a 2.06 GiB footprint, and `vmmap`'s
+    regions held 2.7 GiB resident. With the disk attached uncached `ps` was 2.8 to 3.0 GiB, within 0.3 GiB of the
+    2.7 GiB `vmmap` showed. So about 0.9 GiB of the cached run's excess is outside the process's regions and follows
+    the disk's caching mode; the other 0.7 to 0.9 GiB is resident in the regions but not in the footprint, and the
+    uncached run kept it.
+  - The host's file-backed pages (`vm_stat`) rose by 4.8 GiB during the cached session, 1.5 GiB of it during the
+    `dd` with fsync, while `ps` did not move. They and the host's free memory returned to their starting values
+    (22.5 GiB and 12.1 GiB, from 22.4 and 12.0) within 3 minutes of the session's end. Purgeable pages stayed at
+    2.29 GiB throughout. That fits the cached excess being the host's cache of the disk image, released when the
+    session ended. That it can be dropped under memory pressure was not tried, so read `linux_vm_mem` as a count of
+    what the VMs hold, not a promise about the host's total.
+  - Not settled: one run of each, on a host whose other processes moved its file-backed pages by 6 GiB during the
+    uncached run, so the uncached free-memory figures say nothing; the 0.7 to 0.9 GiB resident outside the footprint
+    was not identified.
 - **Disk.** A session's clone in `vm_dir` grew by 0.7 GiB with the Go workload and 3.2 to 3.4 GiB with the Docker
   workload. emu deletes it at the session's end.
 - **`emu-vm` itself** stayed at 13 MB or less.
