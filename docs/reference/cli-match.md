@@ -57,9 +57,9 @@ modification time, so an unchanged CLI is not run again. A binary under the repo
 directories (`$EMU_STATE`, `$EMU_TMP`, where exported workspaces live), is never run.
 
 A version manager's shim (mise, asdf) picks its version from the current directory and HOME. Run from an empty
-temporary directory, it reports your global version, not one a repo's `.tool-versions` or `.mise.toml` selects, so
-emu compares the session with the global version. emu does not run the shim in the repo, since that would run the
-repo's configuration.
+temporary directory with a temporary HOME, it sees neither a repo's `.tool-versions` or `.mise.toml` nor your own
+configuration: it fails, and emu says nothing, or reports whatever it falls back to, which may not be the version you
+run in that repo. emu does not run the shim in the repo, since that would run the repo's configuration.
 
 ## What a match builds
 
