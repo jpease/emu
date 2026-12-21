@@ -12,7 +12,8 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 **What to redo after some upgrades:**
 
 - **Container image.** A change to what `image/` contains changes the image's digest, so the first session after the
-  upgrade is refused until `emu build refresh` has pulled or built the new image.
+  upgrade is refused until `emu build refresh` has pulled or built the new image. At a terminal, `emu run` of an agent
+  tool offers to run that rebuild (and, on the Linux VM route, `emu vm golden linux` after it) before refusing.
 - **Agent CLI override.** An override `emu run` matched from the host is suspended, with one notice, when the
   upgrade changes `image/clis`: nothing builds from it until the next `emu run` of that tool matches again. One the
   new pins have caught up with is dropped. `emu pins reset` removes overrides by hand

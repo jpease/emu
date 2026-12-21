@@ -101,6 +101,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- An attended `emu run` of claude, codex, gemini or omp whose image or Linux golden is not built from the pins in use
+  (after an upgrade that changes `image/`, a missing image, a match on another route, or `emu pins reset`) asks
+  whether to rebuild it now (`emu build refresh`, or `emu build refresh && emu vm golden linux`) instead of only
+  refusing; declined, or without a terminal, the session refuses as before. On the macOS VM route a golden whose
+  recorded CLI versions differ is offered `emu vm golden provision`, and warned about without a terminal. See
+  [docs/reference/cli-match.md](docs/reference/cli-match.md#other-routes-and-stale-artifacts).
 - **Breaking (JSON):** `emu policy show` prints the path lists `include`, `context`, `siblings` and `build_output` as a
   TOML array (`include ["My Dir", "vendor"]`) instead of paths joined by spaces, so a path with a space is no longer
   ambiguous. In `--json` their `value` is an array of strings, not a string. See

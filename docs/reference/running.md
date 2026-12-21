@@ -44,6 +44,10 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
   `<tool> --version` with the version the session would run. When they differ, at a terminal it offers to keep the
   version, match the host's (a rebuild first) or keep it and stop asking; without one it warns. `emu task` sessions
   never check. See [Matching the host's agent CLI versions](cli-match.md).
+- **Stale image or golden:** for those tools, an attended `emu run` whose image or Linux golden is not built from the
+  pins in use (after an upgrade that changes `image/`, or with no image yet) asks whether to rebuild it now instead of
+  only refusing. Declined, or without a terminal, the session refuses as before, naming the command. On the Linux VM
+  route the rebuild is the session image in a build VM and then the Linux golden: many minutes.
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
   except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`, `--pr`,
   `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the repo's policy `include` and
