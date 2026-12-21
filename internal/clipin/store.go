@@ -80,7 +80,38 @@ func (s Store) Read() (State, error) {
 }
 
 func (s Store) bad(err error) error {
-	return fmt.Errorf("%s: %v (remove the overrides with: %s)", s.Path(), err, ResetCommand)
+	return badStore{path: s.Path(), why: err}
+}
+
+// badStore is Read's error for a file that does not parse or fails check: what DiscardUnreadable removes.
+type badStore struct {
+	path string
+	why  error
+}
+
+func (e badStore) Error() string {
+	return fmt.Sprintf("%s: %v (remove the overrides with: %s)", e.path, e.why, ResetCommand)
+}
+
+// DiscardUnreadable removes the store's file, under its lock, when it does not parse or fails check, and returns why
+// it could not be read; nil when it reads (or is absent) and nothing was removed. An error reading it at all (its
+// permissions) removes nothing. It is how `emu pins reset` with no tool named gets past a corrupt or hand-edited file
+// that would otherwise refuse every build and session.
+func (s Store) DiscardUnreadable() (why, err error) {
+	release, err := s.Lock()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	_, rerr := s.Read()
+	var bad badStore
+	if !errors.As(rerr, &bad) {
+		return nil, rerr
+	}
+	if err := os.Remove(s.Path()); err != nil {
+		return nil, err
+	}
+	return bad.why, nil
 }
 
 // Update reads the state under the store's lock, applies f and writes the result atomically, mode 0600. f's error

@@ -56,6 +56,17 @@ func parsePinsReset(args []string) (Command, error) {
 
 func (o pinsResetCommand) Exec(c *config.Config) error {
 	store := clipin.Open(c.HostStateDir)
+	if len(o.tools) == 0 {
+		why, err := store.DiscardUnreadable()
+		if err != nil {
+			return err
+		}
+		if why != nil {
+			fmt.Printf("removed %s, which emu could not read (%v): every override and stop-asking answer in it is gone\n", store.Path(), why)
+			printRebuild()
+			return nil
+		}
+	}
 	removed, err := store.Reset(o.tools)
 	if err != nil {
 		return err
@@ -74,6 +85,12 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 		}
 		fmt.Printf("suspended until matched again (the next emu run of the tool offers it): %s\n", strings.Join(left, ", "))
 	}
+	printRebuild()
+	return nil
+}
+
+// printRebuild names the rebuilds that bring the host's artifacts back to the pins in use.
+func printRebuild() {
 	fmt.Println("rebuild what ran the override (the next emu run on each route offers this too):")
 	if macOSHost {
 		fmt.Println("  Linux VM sessions: emu build refresh && emu vm golden linux")
@@ -81,5 +98,4 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 	} else {
 		fmt.Println("  container sessions: emu build refresh")
 	}
-	return nil
 }

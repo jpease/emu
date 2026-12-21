@@ -122,7 +122,9 @@ emu pins reset [TOOL...]
 
 Removes the overrides of each named tool, or of every tool, along with the "stop asking" answers for those tools. It
 prints what to rebuild. The next `emu run` on each route also offers that rebuild. Resetting one tool of several
-suspends the others: their lock was built together, so each is offered again on its next `emu run`.
+suspends the others: their lock was built together, so each is offered again on its next `emu run`. With no tool
+named it also removes a store emu cannot read (a hand edit, a damaged file), which otherwise refuses every build and
+session, and says so.
 
 `emu doctor` lists the active override and any override that no longer applies.
 
