@@ -297,6 +297,17 @@ func TestParseHookTrial(t *testing.T) {
 	if _, err := parseHookTrial(strings.TrimSuffix(out, m+" done\r\n")); err == nil {
 		t.Error("a report without its last line parsed")
 	}
+	hostile := m + " hook pre-commit\x1b 1 1 2\n\x1b]52;c;cGF5\x07\x1b[2Jout\n" + m + " end\n" + m + " message committed\n\x1b[31mfix\n" +
+		m + " end\n" + m + " workspace unchanged\n" + m + " done\n"
+	tr, err = parseHookTrial(hostile)
+	var report strings.Builder
+	writeHookTrial(&report, hookPolicy{}, tr)
+	if err != nil || strings.ContainsAny(report.String(), "\x1b\x07") || !strings.Contains(report.String(), "| [31mfix") {
+		t.Errorf("the hooks' escapes reached the report (%v):\n%q", err, report.String())
+	}
+	if tr, _ := parseHookTrial(m + " error clone \x1b[2Jfailed\n"); tr.problem != "clone [2Jfailed" {
+		t.Errorf("the script's error text was not sanitised: %q", tr.problem)
+	}
 	err = tryHooks(io.Discard, taskDoctor{root: "/r/app", hookPolicy: hookPolicy{commitHook: "x"}},
 		func([]string, io.Writer) (int, error) { return 125, nil })
 	if err == nil || !strings.Contains(err.Error(), "did not start (exit 125)") {
