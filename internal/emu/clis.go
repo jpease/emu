@@ -1,7 +1,6 @@
 package emu
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -239,6 +238,29 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 // say writes to the console's stream; a failed write to the terminal is not the run's to stop.
 func (h cliHook) say(format string, a ...any) { _, _ = fmt.Fprintf(h.con.Out, format, a...) }
 
+// readLine reads one line from r a byte at a time, so nothing after its newline is consumed: the session the run
+// then starts reads the same stdin. End of input ends the line. (internal/sys is among the MCP gateway image's
+// inputs, so a line reader there would change that image's digest and its image.pin line.)
+func readLine(r io.Reader) (string, error) {
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				return string(line), nil
+			}
+			line = append(line, b[0])
+		}
+		if errors.Is(err, io.EOF) {
+			return string(line), nil
+		}
+		if err != nil {
+			return string(line), err
+		}
+	}
+}
+
 // pinsNamed names the active pins: emu's own, or the override's.
 func pinsNamed(a clipin.Active) string {
 	if a.Overridden() {
@@ -254,8 +276,8 @@ func (h cliHook) ask(t tool.Tool, host, runs, whose, bin string) int {
 	h.say("emu has not tested %s %s: the key forwarder refuses an anthropic-beta header it has not reviewed, and omp's settings are written for one omp version.\n", t, host)
 	h.say("  1) keep %s (default)\n  2) match the host: build %s into %s first (%s)\n  3) keep %s and stop asking about %s %s\nchoose [1/2/3]: ",
 		runs, host, h.route.what, h.route.cost, runs, t, host)
-	line, err := bufio.NewReader(h.con.In).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
+	line, err := readLine(h.con.In)
+	if err != nil {
 		return keepPin
 	}
 	switch strings.TrimSpace(line) {

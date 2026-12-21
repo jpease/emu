@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -160,5 +161,17 @@ func TestCLIHookOffersTheRouteRebuild(t *testing.T) {
 	}
 	if strings.Join(*calls, ",") != "rebuild" || !strings.Contains(out.String(), "rebuild it now with emu build refresh?") {
 		t.Errorf("calls %q, output %q", *calls, out.String())
+	}
+}
+
+// The prompt reads its one line and leaves the rest of stdin to the session the run starts.
+func TestCLIHookAskLeavesTheRestOfStdin(t *testing.T) {
+	in := strings.NewReader("1\nfor the session\n")
+	h, _ := hookFor(t, sys.Console{In: in, Out: &bytes.Buffer{}, TTY: true}, "2.1.352")
+	if err := h.run(context.Background(), tool.ToolClaude); err != nil {
+		t.Fatal(err)
+	}
+	if rest, _ := io.ReadAll(in); string(rest) != "for the session\n" {
+		t.Errorf("left %q on stdin", rest)
 	}
 }
