@@ -129,7 +129,8 @@ var cliCheck = func(ctx context.Context, c *config.Config, d driver.Driver, o *d
 		return nil
 	}
 	h := cliHook{store: clipin.Open(c.HostStateDir), con: sys.StdConsole(), route: cliRouteFor(c, d.Kind(), o),
-		probe: clipin.NewProber(c.HostStateDir, root.String()).HostVersion, trial: o.Golden != ""}
+		// Skip the repo and emu's own state and temp directories, where exported workspaces and staged files live.
+		probe: clipin.NewProber(c.HostStateDir, root.String(), c.StateDir, c.TmpDir).HostVersion, trial: o.Golden != ""}
 	return h.run(ctx, o.Tool)
 }
 

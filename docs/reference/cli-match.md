@@ -53,7 +53,13 @@ holds.
 
 The version check runs `<tool> --version` in an empty temporary directory that is also its HOME, with only `PATH` in
 its environment and stdin closed. It reads stdout only. The answer is cached by the binary's path, size and
-modification time, so an unchanged CLI is not run again.
+modification time, so an unchanged CLI is not run again. A binary under the repo, or under emu's own state and temp
+directories (`$EMU_STATE`, `$EMU_TMP`, where exported workspaces live), is never run.
+
+A version manager's shim (mise, asdf) picks its version from the current directory and HOME. Run from an empty
+temporary directory, it reports your global version, not one a repo's `.tool-versions` or `.mise.toml` selects, so
+emu compares the session with the global version. emu does not run the shim in the repo, since that would run the
+repo's configuration.
 
 ## What a match builds
 
