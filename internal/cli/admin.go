@@ -35,6 +35,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   sync [--branch NAME] [repo]   fetch the host's branch into refs/host/ in the repo's workspace (refused while a session is live)
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
+  pins reset [TOOL...]   remove the agent CLI overrides emu run wrote when you matched a host version, and say what to rebuild
   up | down        start / stop the egress proxy
   reload           restart the proxy after editing the global allow_dev / allow_llm in ~/.config/emu/policy.toml
   denied [--json] [--session NAME] [--repo PATH] [--all] [N]   show the last N (default 40) denied proxy requests; --all adds macOS VM background traffic

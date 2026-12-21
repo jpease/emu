@@ -16,7 +16,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jpease/emu/internal/clipin"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 )
 
 // images is the layout of vm_dir (docs/design/vm-driver.md 4.2). The base image is the installed macOS after the
@@ -97,6 +100,7 @@ func (m images) removeBundle(g, verb string) bool {
 	}
 	_ = os.Remove(m.macosFile(g))
 	_ = os.Remove(m.treesFile(g))
+	_ = os.Remove(m.clisFile(g))
 	_ = os.Remove(linuxKnownHosts(b))
 	_ = os.Remove(linuxGoldenAssets(b))
 	_ = os.Remove(linuxGoldenImages(b))
@@ -304,6 +308,50 @@ func (m images) macosFile(golden string) string { return m.golden(golden) + ".ma
 func (m images) readMacOS(golden string) guestOS {
 	b, _ := os.ReadFile(m.macosFile(golden))
 	return parseGuestOS(b)
+}
+
+// clisFile is the sidecar beside a golden that records its agent CLIs' versions (formatCLIs), like macosFile: emu run
+// compares the host's CLI with what the golden runs, not with what the next provision would install (D-556).
+func (m images) clisFile(golden string) string { return m.golden(golden) + ".clis" }
+
+// formatCLIs is a clisFile: "TOOL VERSION" for each agent CLI among tools, sorted.
+func formatCLIs(tools []policy.VMTool) string {
+	var lines []string
+	for _, t := range clipin.Tools() {
+		pkg, _ := clipin.Package(t)
+		if i := slices.IndexFunc(tools, func(v policy.VMTool) bool { return v.Name == pkg && isAgentCLI(v) }); i >= 0 {
+			lines = append(lines, string(t)+" "+tools[i].Version+"\n")
+		}
+	}
+	return strings.Join(lines, "")
+}
+
+// GoldenCLIs is the agent CLI versions of the newest macOS golden in vmDir (or of the trial golden trial), by tool, from
+// its clisFile; ok is false when there is no golden or it records none (provisioned before emu recorded them).
+func GoldenCLIs(vmDir, trial string) (versions map[tool.Tool]string, ok bool) {
+	m := images{dir: vmDir}
+	g := trialBundle(trial)
+	if trial == "" {
+		gs, err := m.goldens()
+		if err != nil || newest(gs) == "" {
+			return nil, false
+		}
+		g = newest(gs)
+	}
+	b, err := os.ReadFile(m.clisFile(g))
+	if err != nil {
+		return nil, false
+	}
+	versions = map[tool.Tool]string{}
+	for line := range strings.Lines(string(b)) {
+		name, v, found := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		t, err := clipin.ParseTool(name)
+		if !found || err != nil || !clipin.ValidVersion(v) {
+			return nil, false
+		}
+		versions[t] = v
+	}
+	return versions, true
 }
 
 // goldenMaxAge is how old a golden may get before `emu vm doctor` warns: the guest's macOS never updates.

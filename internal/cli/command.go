@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +22,6 @@ import (
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
-	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -394,13 +391,6 @@ func (o watchCommand) Exec(c *config.Config) error {
 	return dockerdriver.Watch(c, dockerdriver.WatchOptions(o))
 }
 
-// buildArgs labels the image emu=1 so prune filters can exclude it, and emu.assets=assets so sessions can tell an image
-// older than the binary, and a named instance's image with its name. A rebuild relabels an image built without them.
-func buildArgs(c *config.Config, assets string) []string {
-	a := slices.Concat([]string{"build", "--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets}, instance.Labels(), docker.BuildLoadArgs())
-	return append(a, "-t", c.Image, filepath.Join(c.Root, "image"))
-}
-
 // Exec builds o's targets: on macOS into emu's image store, in a build VM (D-512); on a Linux host in its Docker.
 func (o buildCommand) Exec(c *config.Config) error {
 	if !o.all && !o.refresh && !o.base && len(o.names) == 0 {
@@ -441,7 +431,7 @@ func (o buildCommand) dockerBuild(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return buildEach(names, func(n imageext.Name) error { return buildExtension(c, n) })
+	return buildEach(names, func(n imageext.Name) error { return dockerdriver.BuildExtension(c, n) })
 }
 
 // extensions is what o builds after the base: every defined extension for all, the outdated ones in im for refresh

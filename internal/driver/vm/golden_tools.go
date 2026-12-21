@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/policy"
@@ -42,6 +43,24 @@ var agentCLIs = []policy.VMTool{
 	{Name: "@oh-my-pi/pi-coding-agent", Version: "19.4.1", Kind: policy.VMToolNPM, Bin: []string{"omp"}, Check: []string{"--version"}},
 }
 
+// withCLIVersions is tools with each agent CLI (agentCLIs) at the version the image/clis package.json m pins: the
+// embedded pins, or an agent CLI override's (D-556). The golden's digest, its manifest and agent.sh's check of each
+// CLI's --version all follow it.
+func withCLIVersions(tools []policy.VMTool, m clipin.Manifest) []policy.VMTool {
+	out := slices.Clone(tools)
+	for i, t := range out {
+		if !isAgentCLI(t) {
+			continue
+		}
+		if v, ok := m.Dependencies[t.Name]; ok {
+			out[i].Version = v
+		} else if v, ok := m.OptionalDependencies[t.Name]; ok {
+			out[i].Version = v
+		}
+	}
+	return out
+}
+
 // gitLFS is the git-lfs every golden carries unless vm_tools provides its own `git-lfs` (#20, DECISIONS D-185): the
 // upstream darwin-arm64 release, pinned by the sha256 GitHub publishes for the asset, which the host checks and
 // provision.sh tool-archive checks again in the guest. A session's clone reads the LFS objects the host copied in;
@@ -50,9 +69,6 @@ var gitLFS = policy.VMTool{Name: "git-lfs", Version: "3.8.1", Kind: policy.VMToo
 	URL:    "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip",
 	SHA256: "0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c",
 	Bin:    []string{"git-lfs-3.8.1/git-lfs"}, Check: []string{"--version"}}
-
-// clisDir holds the agent CLIs' package.json and package-lock.json, relative to the materialized assets.
-const clisDir = "image/clis"
 
 // ompSettingsFile is omp's settings overlay, relative to the materialized assets; the image copies the same file.
 const ompSettingsFile = "image/omp-settings.yml"

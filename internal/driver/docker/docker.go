@@ -8,6 +8,7 @@ import (
 	"time"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/instance"
@@ -84,6 +85,28 @@ func ImageAssets() (string, error) {
 	return imageAssets(sub)
 }
 
+// EffectiveImageAssets is the asset digest of the image/ tree a build on this host uses: ImageAssets, or with an agent
+// CLI override (clipin, D-556) the digest of the embedded tree with the override's image/clis in it. It is what a
+// session's image must carry; ImageAssets stays the release's, which image.pin and the published images go by. a is
+// the active image/clis it was taken over.
+func EffectiveImageAssets(hostState string) (digest string, a clipin.Active, err error) {
+	a, _, err = clipin.Load(hostState)
+	if err != nil {
+		return "", a, err
+	}
+	digest, err = ActiveImageAssets(a)
+	return digest, a, err
+}
+
+// ActiveImageAssets is the asset digest of the image/ tree with a's image/clis.
+func ActiveImageAssets(a clipin.Active) (string, error) {
+	fsys, err := a.ImageFS()
+	if err != nil {
+		return "", err
+	}
+	return imageAssets(fsys)
+}
+
 // imageAssets is config.AssetDigest over the imageInputs of the image/ tree fsys.
 func imageAssets(fsys fs.FS) (string, error) {
 	in := make(fstest.MapFS, len(imageInputs))
@@ -97,12 +120,16 @@ func imageAssets(fsys fs.FS) (string, error) {
 	return config.AssetDigest(in)
 }
 
-// checkImageAssets refuses an image whose recorded asset digest have is not the binary's want.
-func checkImageAssets(image, have, want string) error {
-	if have != want {
-		return sys.Refuse(fmt.Sprintf("image %s was not built by this version of emu (it predates an emu update or was built by another build)", image), "emu build refresh")
+// checkImageAssets refuses an image whose recorded asset digest have is not want, the effective one; override names
+// the agent CLI override want includes, "" for none.
+func checkImageAssets(image, have, want, override string) error {
+	if have == want {
+		return nil
 	}
-	return nil
+	if override != "" {
+		return sys.Refuse(fmt.Sprintf("image %s was not built with your agent CLI override (%s), or predates an emu update", image, override), "emu build refresh")
+	}
+	return sys.Refuse(fmt.Sprintf("image %s was not built by this version of emu (it predates an emu update or was built by another build)", image), "emu build refresh")
 }
 
 // imageAssetsLabel is image's LabelAssets value; ok is false when the local store lacks the image. ctx is the trace
@@ -120,21 +147,21 @@ func ensureImage(ctx context.Context, c *config.Config) error {
 	if !ok {
 		return sys.Errorf("image %s not found; run: emu build refresh", c.Image)
 	}
-	want, err := ImageAssets()
+	want, a, err := EffectiveImageAssets(c.HostStateDir)
 	if err != nil {
 		return err
 	}
-	return checkImageAssets(c.Image, have, want)
+	return checkImageAssets(c.Image, have, want, a.Summary())
 }
 
-// BaseCurrent reports whether the local store holds image built from the binary's image/ assets, the case in which
-// emu build refresh does not rebuild it.
-func BaseCurrent(image string) (bool, error) {
-	have, ok := imageAssetsLabel(context.Background(), image)
+// BaseCurrent reports whether the local store holds c.Image built from the image/ assets a build on this host uses
+// (EffectiveImageAssets), the case in which emu build refresh does not rebuild it.
+func BaseCurrent(c *config.Config) (bool, error) {
+	have, ok := imageAssetsLabel(context.Background(), c.Image)
 	if !ok {
 		return false, nil
 	}
-	want, err := ImageAssets()
+	want, _, err := EffectiveImageAssets(c.HostStateDir)
 	return have == want, err
 }
 

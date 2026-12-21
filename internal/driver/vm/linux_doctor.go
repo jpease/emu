@@ -23,7 +23,7 @@ func LinuxGoldenProblems(c *config.Config) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	wantImage, err := dockerdriver.ImageAssets()
+	wantImage, _, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
 	if err != nil {
 		return []string{err.Error()}
 	}

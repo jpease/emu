@@ -8,6 +8,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run claude|codex|gemini|omp` compares the host's `<tool> --version` with the version the session would run.
+  When they differ, at a terminal it offers to keep the version, match the host's, or keep it and stop asking for that
+  host version; without a terminal, with `--no-input` or with `--golden` it only warns. A match is a per-host override
+  kept in `$EMU_HOST_STATE`: emu generates its lock inside the build environment (never with the host's npm), shows a
+  package-level diff, rebuilds only the artifact this run uses (the container image, the Linux golden or the macOS
+  golden), checks the CLI's `--version` in it, and only then writes the override. A refused or failed match runs the
+  session on what it had and says why. Another route's artifact is offered its rebuild when it next runs. emu's own
+  pins, `image.pin` and the published images are unchanged. `emu pins reset [TOOL...]` removes overrides, and
+  `emu doctor` lists them. See [docs/reference/cli-match.md](docs/reference/cli-match.md) (#240).
 - Once a series of two or more commits has landed whole, `emu land` writes a pull request body to
   `$EMU_STATE/land/pr-<branch>.md` and prints the `git push -u <remote> <branch>` and `gh pr create --base <upstream>
   --head <branch> --title 'Land #205, #210' --body-file <draft>` that push the branch and open the pull request. It
@@ -92,6 +101,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- An attended `emu run` of claude, codex, gemini or omp whose image or Linux golden is not built from the pins in use
+  (after an upgrade that changes `image/`, a missing image, a match on another route, or `emu pins reset`) asks
+  whether to rebuild it now (`emu build refresh`, or `emu build refresh && emu vm golden linux`) instead of only
+  refusing; declined, or without a terminal, the session refuses as before. On the macOS VM route a golden whose
+  recorded CLI versions differ is offered `emu vm golden provision`, and warned about without a terminal. See
+  [docs/reference/cli-match.md](docs/reference/cli-match.md#other-routes-and-stale-artifacts).
 - **Breaking (JSON):** `emu policy show` prints the path lists `include`, `context`, `siblings` and `build_output` as a
   TOML array (`include ["My Dir", "vendor"]`) instead of paths joined by spaces, so a path with a space is no longer
   ambiguous. In `--json` their `value` is an array of strings, not a string. See

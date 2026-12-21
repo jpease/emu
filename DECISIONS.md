@@ -36,14 +36,14 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -434,6 +434,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Consequence:** A rebuild or `up` picks up no image or CLI change until a pin is edited. `just pins` lists the pins
   that are behind, and `just audit` scans the lock. A CLI bump regenerates the lock, and its diff is reviewed.
 - **Rejected / deferred:** Installing the CLIs from upstream release binaries (not every CLI publishes one; deferred).
+- **Amended (#240, D-556):** one exception to "no CLI change until a pin is edited": an owner who matches a host CLI's
+  version on `emu run` gets a per-host override whose lock is generated in the build environment at that time and
+  shown, not reviewed and committed. The install is still `npm ci --omit=dev --ignore-scripts` from a lock with
+  integrity hashes, with only claude-code's postinstall run. The golden takes `agentCLIs`' versions from the
+  package.json in use, override included; the test keeps checking `agentCLIs` against the embedded lock.
 
 ### Hostname allowlist via Squid, with no TLS inspection {#D-019}
 
@@ -3073,6 +3078,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Allowing the catalog and registry hosts the test saw.
   - A per-session login inside omp.
   - Antigravity: it downloads Google's agy at first use and would need its own pin and hosts.
+- **Amended (#240, D-556):** "at the version `image/clis` pins" is the version of the pins in use on the host: emu's
+  own, or an override `emu run` matched from the host's omp. A matched omp whose `engines.bun` the pinned Bun misses
+  moves the three `@oven/bun-*` pins with it; `image/omp-settings.yml` stays written for the pinned omp, which the
+  match prompt says.
 
 ### omp's ChatGPT login is held on the host and by the key forwarder (#180) {#D-107}
 
@@ -4944,6 +4953,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#213, D-528):** a release publishes its images before it is tagged. The workflow also runs by hand on
   `main`, where it pushes `:assets-<digest>` only. The owner commits the lines and tags that commit, so a release's
   tagged commit holds its own pins, and `release-binaries.yml` refuses a tag that does not.
+- **Amended (#240, D-556):** `go run ./ci/image-assets`, `image.pin` and the published label stay the digest of the
+  embedded image/ files. A local build (`emu build base --local`, or any `emu build` while an agent CLI override is
+  active) labels its image with the digest of the image/ tree it was built from, the override's `image/clis` included.
+  With an override no line of `image.pin` matches, so `emu build` builds locally and says why.
 
 ### The helper images are published and pinned by the same workflow and format, one image.pin line each (#323) {#D-163}
 
@@ -9120,3 +9133,88 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   embedding the docs in the binary and printing a page (`emu help land --full`; a second renderer of the same
   markdown, and the binary grows by every page); linking `main` from every build (a release user would read docs
   for features their version lacks).
+
+### `emu run` offers to match a tool's host version; the match is a per-user pin override (#240) {#D-556}
+
+- **Decision (owner, on #240):** when `emu run <tool>` (omp, claude, codex, gemini) finds the host's `<tool> --version`
+  differs from the version the session would run, it offers a choice instead of silently running the pin.
+  - **Prompt (terminal attached, `--no-input` off).** Keep the pin; match the host; keep the pin and stop asking for
+    this host version. The prompt says the host version is untested by emu: the key forwarder refuses an
+    `anthropic-beta` value it has not reviewed, and `image/omp-settings.yml` is written for one omp version. Keep
+    prints one line naming the version that runs. "Stop asking" is stored per tool and host version.
+  - **No terminal.** A warning on stderr naming both versions. Never a prompt, never a rebuild. A tool absent from the
+    host, a binary inside the repo, or equal versions print nothing. "Stop asking" silences the warning too, so a
+    scheduled run does not warn on every tick.
+  - **Where it runs.** An attended `emu run` only, after the route is picked and before the workspace lock is taken.
+    Tasks (`emu task`) and the trial run of `emu doctor --task --hooks` never ask. With `--golden NAME` (a trial
+    golden, D-165) it only warns.
+  - **Probe.** `<tool> --version` runs in a temp directory that is also its HOME, with only PATH in its environment,
+    stdin from `/dev/null`, a timeout, and only stdout read. The answer is cached by the binary's path, size and
+    modification time.
+  - **Match.** The override lives in `EMU_HOST_STATE/clipin/state.json` (shared by instances, as the macOS goldens and
+    the image cache are; mode 0600, written atomically under a file lock). It holds the matched versions, the
+    `image/clis` package.json and lock built for them, and the digest of the embedded `image/clis` they were made
+    from. Every build that takes `image/clis` (the container image, the build VM's base, the macOS golden) takes the
+    override's files instead.
+  - **Lock.** The lock is generated inside the build environment (a container of the image's pinned Node on a Linux
+    host, the build VM on macOS), never on the host, starting from the current lock:
+    `npm install --package-lock-only --ignore-scripts` with an empty npm userconfig, the registry named explicitly
+    and `--before` set to the matched version's own publish time (`npm view <package> time`). Every `resolved` URL
+    must be `https://registry.npmjs.org/`. emu shows a package-level summary (added, removed, changed, new install
+    scripts) before it builds. The install stays `npm ci --omit=dev --ignore-scripts` with integrity hashes (D-018).
+  - **Refusals.** The session runs the version it would have run, and says why, when npm has no such version, npm
+    fails, the lock is not `lockfileVersion` 3, a new claude-code lacks its linux-arm64, linux-x64 or darwin-arm64
+    platform package at the same version, or a new omp's `engines.bun` names a range emu cannot meet. When the
+    pinned Bun is below that range's floor, the three `@oven/bun-*` pins move to it (and so does the golden's Bun).
+  - **Build.** A match rebuilds only the artifact the current run uses, and writes the override last:
+    - Container: the base to a staging tag, each overridden CLI's `--version` checked in it, then under the store's
+      lock the tag moved to `emu:latest`, the run's image extension rebuilt on it, and the override written.
+    - Linux VM: the base built and checked in the build VM and tagged in the image cache, the run's extension
+      rebuilt, then the Linux golden made with them, and only then the override written.
+    - macOS VM: a new golden provisioned (its manifest check runs each CLI's `--version`) and published, then the
+      override written.
+    A failure before the write leaves the override unwritten and puts the base tag back on the image it named; the
+    old Linux golden stays until a new one is made. An extension rebuilt before such a failure reads as on an earlier
+    base until `emu build refresh`. The write is refused (a `MatchError`, nothing written) when the pins in use changed
+    since the match began (another instance's match, or a reset: the store is host-wide). On the VM routes the golden
+    is then already rebuilt, which the message says; the next `emu run` offers to rebuild it.
+  - **Other routes.** An artifact behind the active pins (another route's, or after `emu pins reset`) is not
+    rebuilt by the match. The next attended `emu run` that uses it offers its rebuild. Without a terminal the
+    container and Linux VM routes refuse with the command, as before; the macOS VM route, which never compared its
+    golden with its inputs, warns and runs it.
+  - **Undo.** `emu pins reset [TOOL...]` removes the overrides and "stop asking" answers (every tool's when none is
+    named) and prints what to rebuild. `emu doctor` lists active and suspended overrides.
+  - **Drop and suspend.** An override is dropped, and said so, once an emu pins the tool at a version other than the
+    one recorded with the override and at or past the matched version; a deliberate downgrade survives until emu's
+    own pin moves. An override made from other embedded `image/clis` (an emu upgrade) is suspended with one notice:
+    nothing builds from it, `emu build refresh` included, and the next `emu run` of the tool offers the match again.
+  - **Unchanged.** The embedded pins, `just pins`, `just audit`, `ImageAssets`, `image.pin` and the released image
+    digests (D-162): the release tooling and the tests never read the override. `emu lead` keeps running the host's
+    tool.
+- **Reason:** `emu lead omp` runs the host's omp and `emu run omp` an older pin, which surprises a user who expects
+  the version they run directly. A prompt closes the gap when the user wants it and leaves the reviewed pin when they
+  do not. The `--before` cutoff is the matched version's own publish time, not the 7-day cooldown of
+  `docs/reference/pins.md`: the host already runs that version, so a cooldown would refuse the usual case (a release
+  under a week old), and its publish time keeps the rest of the new tree no newer than the version itself. The lock
+  is generated in the build environment so the host needs no npm (the release binary needs nothing installed). The
+  store is host-wide because the macOS golden is.
+- **Consequence:**
+  - D-018's "a rebuild picks up no CLI change until a pin is edited" has one exception: a user-chosen override. Its
+    lock is generated at build time and shown, not reviewed and committed.
+  - Matching costs a rebuild before the session: minutes for the container image, longer for a golden. A macOS
+    golden or Linux golden rebuilt for a match changes the version for every repo's sessions on that route.
+  - Published image digests do not cover an override build; it is built locally, and image.pin never names it.
+  - A matched version can build and still fail at run time (an unreviewed beta header, an omp setting); the way back
+    is `emu pins reset`.
+  - A macOS golden records its CLI versions beside it (`<golden>.clis`), so `emu run` compares the host with what the
+    golden runs; a golden provisioned before this records none and is not compared.
+- **Rejected:**
+  - Installing the host's version on every build with no lock (non-reproducible, drops transitive integrity).
+  - Editing `image/clis/` in a source tree (a release binary embeds its pins).
+  - Copying the host's install tree into the image (darwin binaries do not run in the Linux image).
+  - Warn only (leaves lead and run apart until someone bumps a pin by hand).
+  - Generating the lock with the host's npm (a new host requirement; the release binary needs nothing installed).
+  - The 7-day `--before` cooldown (refuses the version the host already runs).
+  - Rebuilding every artifact on a match (a match from one route would stop the others' sessions until each was
+    rebuilt; each route rebuilds its own when next run instead).
+  - The per-instance config directory as the store (the macOS golden and the image cache are shared by instances).

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/linuximage"
 	"github.com/jpease/emu/internal/policy"
@@ -51,7 +52,11 @@ type GoldenLinuxCommand struct {
 	DiskGB int    // 0: linuxDefaultDisk
 }
 
-func (o GoldenLinuxCommand) Exec(c *config.Config) error {
+func (o GoldenLinuxCommand) Exec(c *config.Config) error { return o.make(c, nil) }
+
+// make is Exec with the session image built from clis (nil: the host's active image/clis): a match makes the Linux
+// golden with its pending override before it writes it (D-556).
+func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 	if err := hostSupport(true); err != nil {
 		return err
 	}
@@ -77,7 +82,7 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		disk = linuxDefaultDisk
 	}
 	st := imageStore(c)
-	gi, err := sessionImages(ctx, c, st)
+	gi, err := sessionImages(ctx, c, st, clis)
 	buildOnly := errors.Is(err, errNoBase)
 	if err != nil && !buildOnly {
 		return err
@@ -102,7 +107,7 @@ func (o GoldenLinuxCommand) Exec(c *config.Config) error {
 		if o.File != "" {
 			again += " --file " + o.File
 		}
-		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources, and emu build has built none from them; "+
+		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources (or an agent CLI override is active, which no published image carries), and emu build has built none from them; "+
 			"build it in a build VM, then make the golden with it", "emu build base && "+again)
 	}
 	return err

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
@@ -53,6 +54,7 @@ type buildJob struct {
 // imageBuilder is a build VM as imageBuilds drives it.
 type imageBuilder interface {
 	Build(ctx context.Context, spec BuildSpec) (registry.Image, error)
+	Run(ctx context.Context, spec RunSpec) error
 	Online(ctx context.Context, hosts []proxy.Host) error
 	Close()
 }
@@ -73,6 +75,8 @@ type imageBuilds struct {
 	start     func(ctx context.Context) (imageBuilder, error)
 	pull      func(ctx context.Context, ref registry.Ref) (registry.Image, error)
 	stopProxy func() (bool, error)
+	// golden makes the Linux golden with the session image built from clis (a match's, before it is written).
+	golden func(ctx context.Context, clis *clipin.Active) error
 }
 
 func newImageBuilds(c *config.Config) *imageBuilds {
@@ -80,6 +84,7 @@ func newImageBuilds(c *config.Config) *imageBuilds {
 	ib.start = func(ctx context.Context) (imageBuilder, error) { return NewLinux(c).StartBuildVM(ctx) }
 	ib.pull = func(ctx context.Context, ref registry.Ref) (registry.Image, error) { return pullRef(ctx, ib.st, ref) }
 	ib.stopProxy = func() (bool, error) { return StopProxyVM(c, false) }
+	ib.golden = func(_ context.Context, clis *clipin.Active) error { return GoldenLinuxCommand{}.make(c, clis) }
 	return ib
 }
 
@@ -170,7 +175,7 @@ func (ib *imageBuilds) runHelpers(ctx context.Context) error {
 // whether c.Image gets another image.
 func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool, error) {
 	c := ib.c
-	assets, err := dockerdriver.ImageAssets()
+	assets, a, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +183,11 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 		fmt.Printf("%s is up to date\n", c.Image)
 		return false, nil
 	}
-	if !local {
+	switch {
+	case local:
+	case a.Overridden():
+		fmt.Printf("your agent CLI override (%s) is active and no published image carries it; building %s in a build VM\n", a.Summary(), c.Image)
+	default:
 		p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
 		if err != nil {
 			return false, err
@@ -193,30 +202,41 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 		}
 		fmt.Printf("no published image for this binary's image/ assets (%s); building %s in a build VM\n", assets, c.Image)
 	}
-	src, err := fs.Sub(shipped.Assets, "image")
+	j, err := ib.baseJob(a, assets, func(im registry.Image) error { return ib.tag(c.Image, im) })
 	if err != nil {
 		return false, err
+	}
+	ib.jobs = append(ib.jobs, j)
+	return true, nil
+}
+
+// baseJob is the build of the base c.Image from a's image/ tree, labelled with its asset digest assets: refused unless
+// the built image carries that label, else handed to commit, which tags it.
+func (ib *imageBuilds) baseJob(a clipin.Active, assets string, commit func(registry.Image) error) (buildJob, error) {
+	c := ib.c
+	src, err := a.ImageFS()
+	if err != nil {
+		return buildJob{}, err
 	}
 	df, err := fs.ReadFile(src, "Dockerfile")
 	if err != nil {
-		return false, err
+		return buildJob{}, err
 	}
 	froms, err := imageext.FromImages(string(df), nil, "")
 	if err != nil {
-		return false, fmt.Errorf("image/Dockerfile: %w", err)
+		return buildJob{}, fmt.Errorf("image/Dockerfile: %w", err)
 	}
 	args := slices.Concat([]string{"--label", "emu=1", "--label", dockerdriver.LabelAssets + "=" + assets}, instance.Labels())
-	ib.jobs = append(ib.jobs, buildJob{
+	return buildJob{
 		spec:  BuildSpec{Tag: c.Image, Args: args, Context: func(w io.Writer) error { return tarFS(w, src) }},
 		froms: froms,
 		done: func(im registry.Image) error {
 			if have := im.Labels[dockerdriver.LabelAssets]; have != assets {
 				return sys.Errorf("the build VM's %s carries emu.assets %q, not this binary's %q: not tagged", c.Image, have, assets)
 			}
-			return ib.tag(c.Image, im)
+			return commit(im)
 		},
-	})
-	return true, nil
+	}, nil
 }
 
 // planHelpers does planBase's work for each helper image, tagged by the digest of its sources (with refresh, one
@@ -392,6 +412,18 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 	if err := ib.takeFroms(ctx, &j.spec, j.froms); err != nil {
 		return err
 	}
+	if err := ib.ready(ctx, !j.spec.Offline); err != nil {
+		return err
+	}
+	im, err := ib.vm.Build(ctx, j.spec)
+	if err != nil {
+		return err
+	}
+	return j.done(im)
+}
+
+// ready starts the build VM unless it runs, and gives it its network when online.
+func (ib *imageBuilds) ready(ctx context.Context, online bool) error {
 	if ib.vm == nil {
 		vm, err := ib.start(ctx)
 		if err != nil {
@@ -399,7 +431,7 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 		}
 		ib.vm = vm
 	}
-	if !j.spec.Offline && !ib.online {
+	if online && !ib.online {
 		hosts, err := buildHosts()
 		if err != nil {
 			return err
@@ -409,11 +441,7 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 		}
 		ib.online = true
 	}
-	im, err := ib.vm.Build(ctx, j.spec)
-	if err != nil {
-		return err
-	}
-	return j.done(im)
+	return nil
 }
 
 // debianArchive are the Debian archive's hosts, which every build VM gets for apt-get (D-512) and no session does.

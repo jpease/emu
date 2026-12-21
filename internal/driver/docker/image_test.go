@@ -250,14 +250,26 @@ func TestImageDockerfileInstallsLockedPackages(t *testing.T) {
 	}
 }
 
+func TestBaseBuildArgsLabelImage(t *testing.T) {
+	t.Setenv("BUILDX_BUILDER", "")
+	args := BaseBuildArgs("emu:latest", "abc123", "/r/image")
+	want := []string{"build", "--label", "emu=1", "--label", "emu.assets=abc123", "-t", "emu:latest", "/r/image"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("got %v, want %v", args, want)
+	}
+}
+
 // A base image built from other assets than the binary's is refused with emu build named; one with no label (built
-// before the label existed) is refused too.
+// before the label existed) is refused too. With an agent CLI override the refusal says the image lacks it.
 func TestCheckImageAssets(t *testing.T) {
-	if err := checkImageAssets("emu:latest", "abc", "abc"); err != nil {
+	if err := checkImageAssets("emu:latest", "abc", "abc", ""); err != nil {
 		t.Errorf("matching digests: %v", err)
 	}
+	if err := checkImageAssets("emu:latest", "old", "abc", "claude 2.1.352"); err == nil || !strings.Contains(err.Error(), "agent CLI override (claude 2.1.352)") {
+		t.Errorf("with an override: %v", err)
+	}
 	for _, have := range []string{"", "old"} {
-		err := checkImageAssets("emu:latest", have, "abc")
+		err := checkImageAssets("emu:latest", have, "abc", "")
 		if err == nil || !strings.Contains(err.Error(), "emu build") {
 			t.Errorf("image digest %q: %v; want a refusal naming emu build", have, err)
 		} else if strings.Contains(err.Error(), "abc") || (have != "" && strings.Contains(err.Error(), have)) {

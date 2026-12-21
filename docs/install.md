@@ -41,6 +41,9 @@ to build it there (CI builds it on Linux with `go build ./...`).
   @anthropic-ai/sandbox-runtime`, version 0.0.79 or newer), only for `emu lead` and `emu host`, where a lead agent's tool runs under
   it.
 - **The session image**, a multi-GB download (a rough figure, not measured): see [Images](#images).
+- **No npm on the host.** When `emu run` matches a host CLI's version, npm runs inside the build environment (a
+  container of the image's Node, or the build VM), never on the host
+  ([Matching the host's agent CLI versions](reference/cli-match.md)).
 
 ## Installing
 

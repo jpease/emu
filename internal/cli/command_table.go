@@ -161,6 +161,12 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{choice("target", imageext.TargetRefresh, imageext.TargetAll, imageext.TargetBase)},
 		flags:    []flagSpec{{"--local", valueHint{}, "build the base image here instead of pulling the published one"}},
 	},
+	{name: "pins", summary: "the agent CLI versions builds use on this host: undo a match emu run made", usage: pinsUsage, sub: []commandSpec{
+		{
+			name: "reset", summary: "remove the agent CLI overrides a match wrote, of the tools named or every tool", usage: pinsResetUsage,
+			parse: parsePinsReset, operands: []valueHint{choice("tool", "claude", "codex", "gemini", "omp")},
+		},
+	}},
 	{name: "up", summary: "start the egress proxy", usage: upUsage, parse: bare(upCommand{})},
 	{name: "down", summary: "stop the egress proxy", usage: downUsage, parse: bare(downCommand{})},
 	{name: "reload", summary: "restart the proxy after editing the allowlists", usage: reloadUsage, parse: bare(reloadCommand{})},

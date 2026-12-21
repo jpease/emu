@@ -175,6 +175,12 @@ A container session, and every helper that runs the image, refuses with `emu bui
 label is missing or is not the binary's, as after a pin bump and `just install` without a rebuild. `emu build refresh`
 uses the same label to decide whether the base is current.
 
+With an agent CLI override (a version `emu run` matched from the host, see
+[Matching the host's agent CLI versions](cli-match.md)), the digest the image must carry covers the override's
+`image/clis` instead of the embedded one. The published image never carries an override, so `emu build` builds the
+base locally while one is active, and says so. `emu run` at a terminal offers the rebuild of an image that is behind
+the pins in use; the refusal names it otherwise.
+
 On the VM routes a session refuses when the installed `vm-pf` differs from the copy this binary ships (`emu vm
 install`). The key forwarder and the MCP gateway are the proxy VM's images, checked by their layers when it boots.
 

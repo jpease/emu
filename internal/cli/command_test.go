@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
@@ -72,6 +71,7 @@ var commandLines = []struct {
 	{[]string{"host", "serve"}, "usage: emu host serve "},
 	{[]string{"host", "setup"}, "usage: emu host setup "},
 	{[]string{"host", "check"}, "usage: emu host check "},
+	{[]string{"pins", "reset"}, "usage: emu pins reset "},
 	{[]string{"lead"}, "usage: emu lead "},
 	{[]string{"login", "add"}, "usage: emu login add "},
 	{[]string{"login", "ls"}, "usage: emu login ls "},
@@ -269,15 +269,6 @@ func TestParseCommand(t *testing.T) {
 	rc, ok := cmd.(runCommand)
 	if err != nil || !ok || rc.Tool != "claude" || !reflect.DeepEqual(rc.Extra, []string{"--help"}) {
 		t.Errorf("%q = %#v, %v; want claude with --help passed to the tool", args, cmd, err)
-	}
-}
-
-func TestBuildArgsLabelImage(t *testing.T) {
-	t.Setenv("BUILDX_BUILDER", "")
-	args := buildArgs(&config.Config{Root: "/r", Image: "emu:latest"}, "abc123")
-	want := []string{"build", "--label", "emu=1", "--label", "emu.assets=abc123", "-t", "emu:latest", "/r/image"}
-	if !slices.Equal(args, want) {
-		t.Fatalf("got %v, want %v", args, want)
 	}
 }
 

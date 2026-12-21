@@ -103,6 +103,10 @@ var (
 	checkArg         = regexp.MustCompile(`^-{0,2}[A-Za-z0-9][A-Za-z0-9._=-]*$`)
 )
 
+// IsNPMVersion reports whether v is an exact npm version as vm_tools takes one: x.y.z and an optional prerelease or
+// build suffix, never a range, a tag, "*", a file: path or a git URL.
+func IsNPMVersion(v string) bool { return npmVersion.MatchString(v) }
+
 // parseVM checks the VM keys into p.
 func (p *Policy) parseVM(name string, d vmDoc) []error {
 	var errs []error

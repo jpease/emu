@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
@@ -120,12 +121,18 @@ func goldenImagesProblem(golden, want string) string {
 	return ""
 }
 
-// checkGoldenImages refuses a golden goldenImagesProblem finds fault with, naming the command that remakes it.
-func checkGoldenImages(golden string) error {
-	want, err := dockerdriver.ImageAssets()
+// checkGoldenImages refuses a golden goldenImagesProblem finds fault with, judged against the session image a build on
+// this host makes (EffectiveImageAssets: with an agent CLI override, its image), naming the command that remakes it.
+func checkGoldenImages(c *config.Config, golden string) error {
+	want, _, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
 	if err != nil {
 		return err
 	}
+	return checkGoldenImagesFor(golden, want)
+}
+
+// checkGoldenImagesFor is checkGoldenImages against the asset digest want.
+func checkGoldenImagesFor(golden, want string) error {
 	if why := goldenImagesProblem(golden, want); why != "" {
 		return sys.Refuse(why, "emu vm golden linux (after emu build refresh when the host's image is out of date too)")
 	}
@@ -189,13 +196,13 @@ var errNoBase = errors.New("no session image for this emu's image sources")
 // for them, the one emu build made from them in the build VM, refused (errNoBase) when there is none. Then each image
 // extension defined under the config directory that emu build made on that base (current or edited since); the others
 // are named and left out.
-func sessionImages(ctx context.Context, c *config.Config, st registry.Store) (goldenImages, error) {
+func sessionImages(ctx context.Context, c *config.Config, st registry.Store, clis *clipin.Active) (goldenImages, error) {
 	names, err := imageext.Defined(c.ConfigDir)
 	if err != nil {
 		return goldenImages{}, err
 	}
 	var gi goldenImages
-	if gi.Base, err = sessionBase(ctx, c, st); err != nil {
+	if gi.Base, err = sessionBase(ctx, c, st, clis); err != nil {
 		return gi, err
 	}
 	im := imageext.StoreImages(st)
@@ -220,21 +227,29 @@ func sessionImages(ctx context.Context, c *config.Config, st registry.Store) (go
 }
 
 // sessionBase is the base of sessionImages: pinned and pulled, or emu build's, built from this binary's image sources.
-func sessionBase(ctx context.Context, c *config.Config, st registry.Store) (goldenImage, error) {
-	p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
+// With an agent CLI override (D-556) no published image carries it, so it is emu build's, built with the override.
+// clis is the image/clis to judge it by: nil for the host's active one, a match's pending one before it is written.
+func sessionBase(ctx context.Context, c *config.Config, st registry.Store, clis *clipin.Active) (goldenImage, error) {
+	want, a, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
+	if clis != nil {
+		a = *clis
+		want, err = dockerdriver.ActiveImageAssets(a)
+	}
 	if err != nil {
 		return goldenImage{}, err
 	}
-	if pinned {
-		im, err := pullPublished(ctx, st, p)
+	if !a.Overridden() {
+		p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
 		if err != nil {
 			return goldenImage{}, err
 		}
-		return goldenImage{Ref: c.Image, Host: im.ID(), Pulled: im.Ref.String(), Assets: im.Labels[dockerdriver.LabelAssets]}, nil
-	}
-	want, err := dockerdriver.ImageAssets()
-	if err != nil {
-		return goldenImage{}, err
+		if pinned {
+			im, err := pullPublished(ctx, st, p)
+			if err != nil {
+				return goldenImage{}, err
+			}
+			return goldenImage{Ref: c.Image, Host: im.ID(), Pulled: im.Ref.String(), Assets: im.Labels[dockerdriver.LabelAssets]}, nil
+		}
 	}
 	im, err := st.Local(c.Image)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && im.Labels[dockerdriver.LabelAssets] != want {

@@ -118,7 +118,7 @@ func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 		return g, err
 	}
 	if d.plat.linux {
-		return g, checkGoldenImages(g)
+		return g, checkGoldenImages(d.c, g)
 	}
 	return g, checkSessionIDGolden(g)
 }
