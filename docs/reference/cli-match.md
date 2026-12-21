@@ -92,6 +92,9 @@ If the override cannot be written because the pins changed meanwhile (see below)
 the match stays, and emu says so: the next `emu run` on that route finds it behind the pins in use and offers to
 rebuild it.
 
+Only this repo's image extension is rebuilt. Other image extensions you defined keep the CLIs they were built with
+until `emu build refresh` (and, for the Linux VM route, `emu vm golden linux`); emu says so after the match.
+
 A match costs a rebuild before the session starts: a few minutes for the container image, longer for the Linux golden,
 an hour or more for a macOS golden. On the VM routes the rebuilt golden serves every repo on that route. The override
 applies to the whole host, not one repo.

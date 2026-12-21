@@ -59,7 +59,7 @@ func (r failReader) Read([]byte) (int, error) {
 // hookFor is a cliHook on a route that runs claude 2.1.334, with the host at host.
 func hookFor(t *testing.T, con sys.Console, host string) (cliHook, *[]string) {
 	var calls []string
-	route := cliRoute{what: "the container image", cost: "minutes", fix: "emu build refresh",
+	route := cliRoute{what: "the container image", cost: "minutes", fix: "emu build refresh", others: "other extensions keep theirs",
 		behind:  func(context.Context, clipin.Active) bool { return false },
 		runs:    func(tool.Tool, clipin.Active, bool) string { return "2.1.334" },
 		rebuild: func(context.Context) error { calls = append(calls, "rebuild"); return nil },
@@ -125,7 +125,7 @@ func TestCLIHookAnswers(t *testing.T) {
 		matchErr           error
 	}{
 		{"\n", "", "running claude 2.1.334", nil},
-		{"2\n", "match claude 2.1.352", "matched", nil},
+		{"2\n", "match claude 2.1.352", "matched: this session runs claude 2.1.352 (emu pins reset removes the override)\nnote: other extensions keep theirs", nil},
 		{"2\n", "match claude 2.1.352", "claude 2.1.352 not matched: npm has no x; running claude 2.1.334", clipin.MatchError{Why: "npm has no x"}},
 		{"3\n", "", "will not ask about claude 2.1.352 again", nil},
 	} {

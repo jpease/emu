@@ -26,6 +26,8 @@ type cliRoute struct {
 	what string // "the container image", ...
 	cost string // what a match costs, for the prompt
 	fix  string // the command that rebuilds the artifact
+	// others says, after a match, what the match did not rebuild ("" when it leaves nothing behind).
+	others string
 	// behind reports whether the artifact is not built from the active pins a; warn says so without a terminal (the
 	// container and Linux VM routes refuse the session themselves, naming fix).
 	behind func(ctx context.Context, a clipin.Active) bool
@@ -46,6 +48,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	case workspace.KindLinuxVM:
 		return cliRoute{
 			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
+			others:  "image extensions other than this repo's keep the CLIs they were built with until: emu build refresh && emu vm golden linux",
 			cost:    "the session image in a build VM, then the Linux golden: many minutes, and every Linux VM session on this host runs it",
 			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
 			runs:    activeVersion,
@@ -83,7 +86,8 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	}
 	return cliRoute{
 		what: "the container image", fix: "emu build refresh",
-		cost: "the container image: a few minutes",
+		others: "image extensions other than this repo's keep the CLIs they were built with until: emu build refresh",
+		cost:   "the container image: a few minutes",
 		behind: func(context.Context, clipin.Active) bool {
 			current, err := dockerdriver.BaseCurrent(c)
 			return err == nil && !current
@@ -229,6 +233,9 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 			return nil
 		}
 		h.say("matched: this session runs %s %s (%s removes the override)\n", t, host, clipin.ResetCommand)
+		if h.route.others != "" {
+			h.say("note: %s\n", h.route.others)
+		}
 	default:
 		h.say("running %s %s\n", t, runs)
 	}
