@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,25 +123,19 @@ func TestVerifyBranchesBuildNoSeedWithoutJobs(t *testing.T) {
 	}
 }
 
-// Building the seed puts nothing in the host repo: git's own pack-objects given a destination writes a temporary pack
-// in the repo's object directory and links it into place, which fails across volumes and leaves the temporary files
-// behind. The seed is one pack and its index (and the reverse index git writes), all written in the seed.
+// Building the seed writes nothing in the host repo: git's own pack-objects given a destination writes a temporary
+// pack in the repo's object directory and links it into place, which fails across volumes and leaves the temporary
+// files behind. The repo's object directory is made read-only here, so any write into it (the cross-volume case's
+// temporary pack included) fails the build. The seed is one pack and its index (and the reverse index git writes), all
+// written in the seed.
 func TestBuildVerifySeedLeavesTheRepoAlone(t *testing.T) {
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "-b", "main")
 	commitFile(t, host, "a.txt", "a\n")
-	packDir := filepath.Join(host, ".git", "objects", "pack")
-	before, err := os.ReadDir(packDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	readOnlyDirs(t, filepath.Join(host, ".git", "objects"))
 	seed, err := BuildVerifySeed(host, "", func() (string, error) { return t.TempDir(), nil })
 	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.ReadDir(packDir)
-	if err != nil || len(after) != len(before) {
-		t.Errorf("the repo's pack directory went from %d to %d entries (%v)", len(before), len(after), err)
+		t.Fatalf("building the seed wrote into the repo's object directory: %v", err)
 	}
 	var names []string
 	ents, err := os.ReadDir(filepath.Join(seed.Dir, "objects", "pack"))
@@ -156,6 +151,31 @@ func TestBuildVerifySeedLeavesTheRepoAlone(t *testing.T) {
 	if !slices.Equal(names, []string{".idx", ".pack"}) {
 		t.Errorf("the seed's pack directory holds %v, want one .idx and one .pack", names)
 	}
+}
+
+// readOnlyDirs makes root and every directory under it read-only until the test ends.
+func readOnlyDirs(t *testing.T, root string) {
+	t.Helper()
+	var dirs []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dirs {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, d := range dirs {
+			_ = os.Chmod(d, 0o755)
+		}
+	})
 }
 
 // The seed holds the base branch's history and names its commit, even when HEAD is elsewhere.
