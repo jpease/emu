@@ -434,6 +434,11 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Consequence:** A rebuild or `up` picks up no image or CLI change until a pin is edited. `just pins` lists the pins
   that are behind, and `just audit` scans the lock. A CLI bump regenerates the lock, and its diff is reviewed.
 - **Rejected / deferred:** Installing the CLIs from upstream release binaries (not every CLI publishes one; deferred).
+- **Amended (#240, D-556):** one exception to "no CLI change until a pin is edited": an owner who matches a host CLI's
+  version on `emu run` gets a per-host override whose lock is generated in the build environment at that time and
+  shown, not reviewed and committed. The install is still `npm ci --omit=dev --ignore-scripts` from a lock with
+  integrity hashes, with only claude-code's postinstall run. The golden takes `agentCLIs`' versions from the
+  package.json in use, override included; the test keeps checking `agentCLIs` against the embedded lock.
 
 ### Hostname allowlist via Squid, with no TLS inspection {#D-019}
 
@@ -3073,6 +3078,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Allowing the catalog and registry hosts the test saw.
   - A per-session login inside omp.
   - Antigravity: it downloads Google's agy at first use and would need its own pin and hosts.
+- **Amended (#240, D-556):** "at the version `image/clis` pins" is the version of the pins in use on the host: emu's
+  own, or an override `emu run` matched from the host's omp. A matched omp whose `engines.bun` the pinned Bun misses
+  moves the three `@oven/bun-*` pins with it; `image/omp-settings.yml` stays written for the pinned omp, which the
+  match prompt says.
 
 ### omp's ChatGPT login is held on the host and by the key forwarder (#180) {#D-107}
 
@@ -4944,6 +4953,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#213, D-528):** a release publishes its images before it is tagged. The workflow also runs by hand on
   `main`, where it pushes `:assets-<digest>` only. The owner commits the lines and tags that commit, so a release's
   tagged commit holds its own pins, and `release-binaries.yml` refuses a tag that does not.
+- **Amended (#240, D-556):** `go run ./ci/image-assets`, `image.pin` and the published label stay the digest of the
+  embedded image/ files. A local build (`emu build base --local`, or any `emu build` while an agent CLI override is
+  active) labels its image with the digest of the image/ tree it was built from, the override's `image/clis` included.
+  With an override no line of `image.pin` matches, so `emu build` builds locally and says why.
 
 ### The helper images are published and pinned by the same workflow and format, one image.pin line each (#323) {#D-163}
 
@@ -9153,15 +9166,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     fails, the lock is not `lockfileVersion` 3, a new claude-code lacks its linux-arm64, linux-x64 or darwin-arm64
     platform package at the same version, or a new omp's `engines.bun` names a range emu cannot meet. When the
     pinned Bun is below that range's floor, the three `@oven/bun-*` pins move to it (and so does the golden's Bun).
-  - **Build.** A match rebuilds only the artifact the current run uses: the container image (and the run's image
-    extension), the build VM's base plus the Linux golden, or the macOS golden. It builds to a staging tag or a new
-    bundle, checks each overridden CLI's `--version` inside the result, then under the store's lock writes the
+  - **Build.** A match rebuilds only the artifact the current run uses: the container image, or the build VM's base
+    plus the Linux golden (each with the run's image extension), or the macOS golden. It builds to a staging tag or a
+    new bundle, checks each overridden CLI's `--version` inside the result, then under the store's lock writes the
     override and retags. A failed match leaves the old artifact in place and the override unwritten.
   - **Other routes.** An artifact behind the active pins (another route's, or after `emu pins reset`) is not
-    rebuilt by the match. The next attended `emu run` that uses it offers its rebuild; without a terminal it refuses
-    with the command, as before.
-  - **Undo.** `emu pins reset [TOOL...]` removes the overrides (every tool when none is named) and prints what to
-    rebuild. `emu doctor` lists active and suspended overrides.
+    rebuilt by the match. The next attended `emu run` that uses it offers its rebuild. Without a terminal the
+    container and Linux VM routes refuse with the command, as before; the macOS VM route, which never compared its
+    golden with its inputs, warns and runs it.
+  - **Undo.** `emu pins reset [TOOL...]` removes the overrides and "stop asking" answers (every tool's when none is
+    named) and prints what to rebuild. `emu doctor` lists active and suspended overrides.
   - **Drop and suspend.** An override is dropped, and said so, once an emu pins the tool at a version other than the
     one recorded with the override and at or past the matched version; a deliberate downgrade survives until emu's
     own pin moves. An override made from other embedded `image/clis` (an emu upgrade) is suspended with one notice:

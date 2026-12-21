@@ -13,6 +13,10 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 
 - **Container image.** A change to what `image/` contains changes the image's digest, so the first session after the
   upgrade is refused until `emu build refresh` has pulled or built the new image.
+- **Agent CLI override.** An override `emu run` matched from the host is suspended, with one notice, when the
+  upgrade changes `image/clis`: nothing builds from it until the next `emu run` of that tool matches again. One the
+  new pins have caught up with is dropped. `emu pins reset` removes overrides by hand
+  ([Matching the host's agent CLI versions](cli-match.md#after-an-emu-upgrade)).
 - **Proxy.** An upgrade that changes the shipped allowlists leaves the running proxy on the older ones. The next
   session start replaces it when no session runs, and is refused, naming `emu reload`, while one does. Run
   `emu reload` when no session needs its connections. `emu doctor --task REPO` reports it as `proxy`.

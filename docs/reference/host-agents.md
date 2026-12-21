@@ -272,6 +272,9 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
       `dev.autoqa: false`, so the lead's tools are `read`, `grep`, `glob` and the eight `task_*` ones.
     - Tested with omp 19.8.2. `emu lead` and `emu host check` warn, and never refuse, when the installed omp is newer,
       since a newer omp can add a tool, a setting or a file the profile does not cover.
+- **`emu lead` and `emu run` versions:** `emu lead` runs the host's own CLI, so it is often newer than the version
+  `emu run` runs in a session, which `image/clis` pins. `emu run` notices the difference and offers to match the host's
+  version for this host (see [Matching the host's agent CLI versions](cli-match.md)); `emu lead` is unchanged by it.
 - **What srt allows**, for every tool:
   - Reads: the repo's tracked files, and nothing else under the home directory. `emu-taskctl` is readable. The
     owner's temporary directories (`$TMPDIR`, `/private/tmp`) and `/Users/Shared` are unreadable.

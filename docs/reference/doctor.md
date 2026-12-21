@@ -37,6 +37,10 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `--task` the `task start` check.
 - **Credentials:** a `credentials` line reports whether the env file (`$EMU_CONFIG/env`) exists, and its fix names
   what to put in it. It never reads the file or changes the exit status.
+- **Agent CLI pins:** an `agent CLI override` line says whether the CLIs are at emu's pins or at an override
+  `emu run` matched from the host, and names each override that no longer applies (suspended after an upgrade, or
+  caught up by emu's pins). A store it cannot read is `missing`, with `emu pins reset` as the fix. None of these
+  lines changes the exit status ([Matching the host's agent CLI versions](cli-match.md)).
 - **Tasks (`--task REPO`):** `emu doctor --task REPO` adds a `tasks` group about that repo's tasks. It reads
   the policy and the repo's tracked files and starts nothing.
   - `task start` runs the policy checks of `emu task start` without starting a task. It is ok when a start would run

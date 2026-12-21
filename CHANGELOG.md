@@ -8,6 +8,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run claude|codex|gemini|omp` compares the host's `<tool> --version` with the version the session would run.
+  When they differ, at a terminal it offers to keep the version, match the host's, or keep it and stop asking for that
+  host version; without a terminal, with `--no-input` or with `--golden` it only warns. A match is a per-host override
+  kept in `$EMU_HOST_STATE`: emu generates its lock inside the build environment (never with the host's npm), shows a
+  package-level diff, rebuilds only the artifact this run uses (the container image, the Linux golden or the macOS
+  golden), checks the CLI's `--version` in it, and only then writes the override. A refused or failed match runs the
+  session on what it had and says why. Another route's artifact is offered its rebuild when it next runs. emu's own
+  pins, `image.pin` and the published images are unchanged. `emu pins reset [TOOL...]` removes overrides, and
+  `emu doctor` lists them. See [docs/reference/cli-match.md](docs/reference/cli-match.md) (#240).
 - Once a series of two or more commits has landed whole, `emu land` writes a pull request body to
   `$EMU_STATE/land/pr-<branch>.md` and prints the `git push -u <remote> <branch>` and `gh pr create --base <upstream>
   --head <branch> --title 'Land #205, #210' --body-file <draft>` that push the branch and open the pull request. It

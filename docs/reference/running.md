@@ -40,6 +40,10 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
   refusal and the question, and is required without a terminal or with
   `--no-input` (see [Unattended use](../guides/unattended-use.md)). For the workspace of another repository (see
   [Workspaces](workspaces.md)) it also discards the HOME, and the question says so.
+- **Agent CLI version:** before a claude, codex, gemini or omp session, `emu run` compares the host's
+  `<tool> --version` with the version the session would run. When they differ, at a terminal it offers to keep the
+  version, match the host's (a rebuild first) or keep it and stop asking; without one it warns. `emu task` sessions
+  never check. See [Matching the host's agent CLI versions](cli-match.md).
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
   except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`, `--pr`,
   `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the repo's policy `include` and
