@@ -97,10 +97,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 			return buildExt(c, ext)
 		},
 		match: func(ctx context.Context, t tool.Tool, v string) error {
-			if err := dockerdriver.MatchBase(ctx, c, t, v); err != nil {
-				return err
-			}
-			return buildExt(c, ext)
+			return dockerdriver.MatchBase(ctx, c, t, v, ext)
 		},
 	}
 }

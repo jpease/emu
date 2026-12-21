@@ -15,6 +15,7 @@ import (
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/clipin/clipintest"
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -114,11 +115,22 @@ func matchConfig(t *testing.T) *config.Config {
 }
 
 // fakeMatchDocker stands in for the daemon during a match: the Node container answers as npm would, a build fails
-// with buildErr, and a CLI's --version prints printed.
-func fakeMatchDocker(t *testing.T, buildErr error, printed string) *[]string {
+
+// matchFault is where a faked match fails.
+type matchFault struct {
+	build    error  // the staging build
+	printed  string // what the CLI's --version prints
+	tag      error  // the tag of the staged image as c.Image
+	ext      error  // the extension's rebuild
+	sneak    bool   // another match lands in the store while this one builds
+	hadImage bool   // c.Image named an image before the match
+}
+
+// fakeMatchDocker stands in for the daemon during a match on c, failing as f says, and records each call.
+func fakeMatchDocker(t *testing.T, c *config.Config, f matchFault) *[]string {
 	t.Helper()
 	var calls []string
-	oldIn, old := runDockerIn, runDocker
+	oldIn, old, oldExt := runDockerIn, runDocker, buildExtension
 	runDockerIn = func(_ context.Context, stdin *bytes.Reader, w *bytes.Buffer, args ...string) error {
 		calls = append(calls, "node")
 		req, _ := io.ReadAll(stdin)
@@ -126,32 +138,47 @@ func fakeMatchDocker(t *testing.T, buildErr error, printed string) *[]string {
 		return nil
 	}
 	runDocker = func(_ context.Context, w io.Writer, args ...string) error {
-		switch args[0] {
-		case "build":
+		switch {
+		case args[0] == "build":
 			calls = append(calls, "build "+args[slices.Index(args, "-t")+1])
-			return buildErr
-		case "run":
+			if f.sneak {
+				clipintest.Override(t, c.HostStateDir, tool.ToolGemini, "0.73.0")
+			}
+			return f.build
+		case args[0] == "run":
 			calls = append(calls, "run "+strings.Join(args[len(args)-3:], " "))
-			_, err := io.WriteString(w, printed)
+			_, err := io.WriteString(w, f.printed)
+			return err
+		case args[0] == "image" && args[1] == "inspect":
+			if !f.hadImage {
+				return errors.New("no such image")
+			}
+			_, err := io.WriteString(w, "sha256:prev\n")
 			return err
 		}
 		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "tag" && args[1] == "emu:clis-staging" {
+			return f.tag
+		}
 		return nil
 	}
-	t.Cleanup(func() { runDockerIn, runDocker = oldIn, old })
+	buildExtension = func(*config.Config, imageext.Name) error { calls = append(calls, "extension"); return f.ext }
+	t.Cleanup(func() { runDockerIn, runDocker, buildExtension = oldIn, old, oldExt })
 	return &calls
 }
 
-// A match on the container route builds to a staging tag, checks the CLI's --version there, and only then writes the
-// override and tags the image; a build that fails, or a CLI that prints another version, leaves the image tag and
-// the store as they were (and the staging tag removed).
+// A match on the container route builds to a staging tag, checks the CLI's --version there, tags the image, rebuilds
+// the run's extension on it, and only then writes the override. A failure at any step writes nothing, puts c.Image
+// back on the image it named before (or removes the tag when it named none) once it was moved, and the staging tag
+// is removed on every path.
 func TestMatchBaseCommitsOnlyAChecked(t *testing.T) {
+	ok := matchFault{printed: "codex-cli 0.179.0\n", hadImage: true}
 	c := matchConfig(t)
-	calls := fakeMatchDocker(t, nil, "codex-cli 0.179.0\n")
-	if err := MatchBase(context.Background(), c, tool.ToolCodex, "0.179.0"); err != nil {
+	calls := fakeMatchDocker(t, c, ok)
+	if err := MatchBase(context.Background(), c, tool.ToolCodex, "0.179.0", "web"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"node", "build emu:clis-staging", "run emu:clis-staging codex --version", "tag emu:clis-staging emu:latest", "image rm emu:clis-staging"}
+	want := []string{"node", "build emu:clis-staging", "run emu:clis-staging codex --version", "tag emu:clis-staging emu:latest", "extension", "image rm emu:clis-staging"}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("calls %q, want %q", *calls, want)
 	}
@@ -159,21 +186,32 @@ func TestMatchBaseCommitsOnlyAChecked(t *testing.T) {
 		t.Errorf("override %v, %v", a.Overrides, err)
 	}
 	for _, tc := range []struct {
-		name     string
-		buildErr error
-		printed  string
-	}{{"build fails", errors.New("exit 1"), ""}, {"another version", nil, "codex-cli 0.173.0\n"}} {
+		name    string
+		edit    func(*matchFault)
+		restore string // the call that puts c.Image back, "" when it was never moved
+	}{
+		{"build fails", func(f *matchFault) { f.build = errors.New("exit 1") }, ""},
+		{"another version", func(f *matchFault) { f.printed = "codex-cli 0.173.0\n" }, ""},
+		{"tag fails", func(f *matchFault) { f.tag = errors.New("exit 1") }, ""},
+		{"extension fails", func(f *matchFault) { f.ext = errors.New("exit 1") }, "tag sha256:prev emu:latest"},
+		{"extension fails, no earlier image", func(f *matchFault) { f.ext, f.hadImage = errors.New("exit 1"), false }, "image rm emu:latest"},
+		{"another match landed", func(f *matchFault) { f.sneak = true }, "tag sha256:prev emu:latest"},
+	} {
+		f := ok
+		tc.edit(&f)
 		c := matchConfig(t)
-		calls := fakeMatchDocker(t, tc.buildErr, tc.printed)
-		err := MatchBase(context.Background(), c, tool.ToolCodex, "0.179.0")
-		if err == nil {
+		calls := fakeMatchDocker(t, c, f)
+		if err := MatchBase(context.Background(), c, tool.ToolCodex, "0.179.0", "web"); err == nil {
 			t.Fatalf("%s: matched", tc.name)
 		}
-		if slices.ContainsFunc(*calls, func(s string) bool { return strings.HasPrefix(s, "tag ") }) || !slices.Contains(*calls, "image rm emu:clis-staging") {
-			t.Errorf("%s: calls %q", tc.name, *calls)
+		if got := (*calls)[len(*calls)-1]; got != "image rm emu:clis-staging" {
+			t.Errorf("%s: the staging tag stays (last call %q)", tc.name, got)
 		}
-		if _, a, _ := EffectiveImageAssets(c.HostStateDir); a.Overridden() {
-			t.Errorf("%s: the override was written", tc.name)
+		if tc.restore != "" && !slices.Contains(*calls, tc.restore) {
+			t.Errorf("%s: c.Image not put back: %q", tc.name, *calls)
+		}
+		if _, a, _ := EffectiveImageAssets(c.HostStateDir); a.Overrides[tool.ToolCodex] != "" {
+			t.Errorf("%s: the override was written: %v", tc.name, a.Overrides)
 		}
 	}
 }

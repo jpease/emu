@@ -39,9 +39,10 @@ var runDockerIn = func(ctx context.Context, stdin *bytes.Reader, w *bytes.Buffer
 }
 
 // MatchBase matches the container route's CLI t to version v (D-556): the lock is generated in a Node container
-// from the active one (clipin.Match), its package-level diff printed, then CommitBase builds and installs it. A
-// refusal is a clipin.MatchError; nothing is written and c.Image is untouched.
-func MatchBase(ctx context.Context, c *config.Config, t tool.Tool, v string) error {
+// from the active one (clipin.Match), its package-level diff printed, then CommitBase builds and installs it with
+// the run's image extension ext ("" for none). A refusal is a clipin.MatchError; any failure writes nothing and
+// leaves c.Image as it was.
+func MatchBase(ctx context.Context, c *config.Config, t tool.Tool, v string, ext imageext.Name) error {
 	release, err := c.TryLockFile("clis-match")
 	if errors.Is(err, config.ErrLockBusy) {
 		return clipin.MatchError{Why: "another emu run is matching an agent CLI on this instance"}
@@ -67,7 +68,7 @@ func MatchBase(ctx context.Context, c *config.Config, t tool.Tool, v string) err
 		return err
 	}
 	fmt.Println(diff)
-	return CommitBase(ctx, c, pending)
+	return CommitBase(ctx, c, pending, ext)
 }
 
 // StagingTag is the tag a match builds c.Image to before it is checked: the same repository, tag clis-staging.
@@ -79,10 +80,12 @@ func StagingTag(image string) string {
 	return repo + ":clis-staging"
 }
 
-// CommitBase builds the base from pending to StagingTag, checks each overridden CLI's --version in it, then, under
-// the override store's lock, writes pending as the override and tags the staged image c.Image. A failed build or
-// check removes the staging tag and leaves c.Image and the store as they were.
-func CommitBase(ctx context.Context, c *config.Config, pending clipin.Active) error {
+// CommitBase builds the base from pending to StagingTag and checks each overridden CLI's --version in it. Then, under
+// the override store's lock, it tags the staged image c.Image, rebuilds the image extension ext on it (when not ""),
+// and only then writes pending as the override. A failure after the tag puts c.Image back on the image it named
+// before (or removes it, when it named none), so c.Image and the store never disagree; the staging tag is removed on
+// every path. An extension rebuilt before such a failure reads as on an earlier base until emu build refresh.
+func CommitBase(ctx context.Context, c *config.Config, pending clipin.Active, ext imageext.Name) error {
 	assets, err := ActiveImageAssets(pending)
 	if err != nil {
 		return err
@@ -93,32 +96,48 @@ func CommitBase(ctx context.Context, c *config.Config, pending clipin.Active) er
 		return err
 	}
 	defer done()
-	unstage := func() { _ = runDocker(ctx, &bytes.Buffer{}, "image", "rm", staging) }
+	defer func() { _ = runDocker(ctx, &bytes.Buffer{}, "image", "rm", staging) }()
 	if err := runDocker(ctx, os.Stdout, BaseBuildArgs(staging, assets, dir)...); err != nil {
-		unstage()
 		return fmt.Errorf("building %s with the matched CLIs: %w", staging, err)
 	}
 	if err := checkCLIs(ctx, staging, pending.Overrides); err != nil {
-		unstage()
 		return err
 	}
 	store := clipin.Open(c.HostStateDir)
 	unlock, err := store.Lock()
 	if err != nil {
-		unstage()
 		return err
 	}
 	defer unlock()
-	if err := store.Commit(pending); err != nil {
-		unstage()
-		return err
+	var prev bytes.Buffer
+	if err := runDocker(ctx, &prev, "image", "inspect", "--format", "{{.Id}}", c.Image); err != nil {
+		prev.Reset() // c.Image names no image yet
+	}
+	restore := func() {
+		if id := strings.TrimSpace(prev.String()); id != "" {
+			_ = runDocker(ctx, &bytes.Buffer{}, "tag", id, c.Image)
+		} else {
+			_ = runDocker(ctx, &bytes.Buffer{}, "image", "rm", c.Image)
+		}
 	}
 	if err := runDocker(ctx, os.Stdout, "tag", staging, c.Image); err != nil {
+		return fmt.Errorf("tagging the matched image %s: %w", c.Image, err)
+	}
+	if ext != "" {
+		if err := buildExtension(c, ext); err != nil {
+			restore()
+			return fmt.Errorf("rebuilding the image extension %s on the matched base: %w", ext, err)
+		}
+	}
+	if err := store.Commit(pending); err != nil {
+		restore()
 		return err
 	}
-	unstage()
 	return nil
 }
+
+// buildExtension is BuildExtension; a variable so a test can stand in for the extension build.
+var buildExtension = BuildExtension
 
 // checkCLIs runs each CLI of want (by tool, the version it must print) with --version in image, without network, and
 // refuses one that prints another version.
