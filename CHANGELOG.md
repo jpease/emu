@@ -25,6 +25,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   refused for a repo with no `issues_repo` or a quarantined one, when gitleaks finds a secret in it, and while 20 wait
   unfiled. A plain `emu outbox` says when the lead left drafts, and `emu outbox --json` adds `lead`. See
   [docs/reference/github-outbox.md](docs/reference/github-outbox.md#the-lead-agents-drafts-emu-outbox---lead) (#252).
+- When a session ends, emu copies the transcripts of claude, codex, gemini and omp from its HOME into
+  `$EMU_STATE/transcripts` (mode 0600), on the container route and both VM routes, so a later session cannot rewrite
+  the record of an earlier one and `emu rm` does not delete it. A killed session gets its copy when its workspace is
+  next exported. Links and anything but regular files are left out, with a warning. A snapshot takes at most 256 MiB
+  and a repo 2 GiB; a full archive keeps what it has and takes no more. `emu transcripts ls [REPO]` lists the snapshots
+  and `emu transcripts rm REPO` deletes them. See
+  [docs/reference/session-record.md](docs/reference/session-record.md#transcripts) (#256).
 - The policy key `task_notify` (global, or per repo, which wins; default off) shows a macOS notification when a task's
   runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
   A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours

@@ -231,6 +231,18 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		parse: parseQuarantineCommand, operands: []valueHint{dir("repo")},
 		flags: []flagSpec{{"--lift", valueHint{}, "remove the quarantine, after asking (needs a terminal)"}},
 	},
+	{name: "transcripts", summary: "the transcripts of ended sessions emu copied out of their HOMEs", usage: transcriptsUsage, sub: []commandSpec{
+		{
+			name: "ls", summary: "list the archived repos, or one repo's snapshots and their files", usage: transcriptsLsUsage,
+			parse: parseTranscriptsLs, operands: []valueHint{dir("repo|workspace")},
+			flags: []flagSpec{{"--json", valueHint{}, "print a JSON array"}},
+		},
+		{
+			name: "rm", summary: "delete a repo's archived transcripts", usage: transcriptsRmUsage, parse: parseTranscriptsRm,
+			operands: []valueHint{dir("repo|workspace")},
+			flags:    []flagSpec{{"--force", valueHint{}, "do not ask (required without a terminal)"}},
+		},
+	}},
 	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
 	{name: "install", summary: "copy emu and its binaries into ~/.local/bin and load the reap LaunchAgent (macOS)", usage: installUsage, parse: parseInstall,
 		flags: []flagSpec{{"--dry-run", valueHint{}, "print what would be copied and the LaunchAgent, and change nothing"}}},

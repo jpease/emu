@@ -26,6 +26,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/transcripts"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -213,4 +214,33 @@ func (x *vmIT) importWork(root repo.Path) error {
 		return err
 	}
 	return importer.ImportBundle(root.String(), slug, job.Bundle(), importer.Acceptance{}, importer.Verification{})
+}
+
+// writeTranscripts is a session's shell lines that leave a transcript of each CLI and links planted among them.
+const writeTranscripts = `mkdir -p "$HOME/.claude/projects/r" "$HOME/.codex/sessions" "$HOME/.gemini/tmp/r/chats" "$HOME/.omp/agent/sessions"
+for f in .claude/projects/r/a.jsonl .codex/sessions/a.jsonl .gemini/tmp/r/chats/a.jsonl .omp/agent/sessions/a.jsonl; do echo said > "$HOME/$f"; done
+ln -s /etc/passwd "$HOME/.claude/projects/r/planted.jsonl"; ln -s /etc "$HOME/.codex/archived_sessions"
+`
+
+// checkTranscripts checks that slug's archive holds want snapshots, each with the files of writeTranscripts, 0600, and
+// neither link (D-562).
+func (x *vmIT) checkTranscripts(slug repo.Slug, want int) {
+	t := x.t
+	t.Helper()
+	snaps, err := transcripts.List(x.c, slug)
+	if err != nil || len(snaps) != want {
+		t.Fatalf("%d snapshots, %v; want %d", len(snaps), err, want)
+	}
+	for _, s := range snaps {
+		if len(s.Files) != 4 || s.LeftOutCount != 2 {
+			t.Errorf("snapshot %+v; want the four transcripts and two links left out", s)
+		}
+		for _, f := range s.Files {
+			p := filepath.Join(s.Dir, "home", f.Path)
+			fi, err := os.Lstat(p)
+			if b, _ := os.ReadFile(p); err != nil || fi.Mode() != 0o600 || string(b) != "said\n" {
+				t.Errorf("%s: %v, %v, %q", p, fi, err, b)
+			}
+		}
+	}
 }

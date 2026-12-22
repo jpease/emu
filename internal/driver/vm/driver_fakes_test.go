@@ -141,7 +141,7 @@ type rig struct {
 	sockets         map[string]string // the control socket each labelled guest command rode ("" none), the last one per label
 	muxExits        []string          // "USER SOCKET" of each shared connection the session asked to exit
 	buildKiB        string            // what the guest's size script prints; "FAIL" makes it exit 1
-	homeTar         string            // what the guest's home.tar command writes; "HOMETAR" when empty
+	homeTar         string            // what the guest's home.tar command writes; a tar with no entry when empty
 	bridgeAfter     int               // polls of vmnet's bridge that find it absent; above 0 its arrival is an event
 	bridgePolls     int
 	keyLine         chan string       // the first line the fake key forwarder read on its stdin
@@ -484,7 +484,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		if r.homeTar != "" {
 			return out(r.homeTar)
 		}
-		return out("HOMETAR")
+		return out(strings.Repeat("\x00", 1024)) // tar's end mark
 	case "session id":
 		r.mu.Lock()
 		reply := r.idReply

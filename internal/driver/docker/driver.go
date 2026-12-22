@@ -22,6 +22,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/transcripts"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -70,6 +71,7 @@ const (
 	spanNetCheck        sys.SpanName = "net.check"
 	spanImageID         sys.SpanName = "image.id"
 	spanContainerUp     sys.SpanName = "container.started"
+	spanTranscripts     sys.SpanName = "transcripts" // a step of session.end
 )
 
 // Doctor refuses a session when the image, proxy or Docker's free space is not ready. ctx is the trace parent of its
@@ -164,6 +166,7 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) e
 	if _, err := siblingPaths(s.Siblings.Rels); err != nil {
 		return err
 	}
+	archiveTranscripts(ctx, d.Config, s.Slug) // a killed session's, before this one writes to its HOME
 	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
 	err := ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
 	span.End(err)
@@ -250,7 +253,13 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 		return 0, err
 	}
 	defer pub.Close()
-	return d.runOnNetwork(ctx, p, h, s)
+	rc, err := d.runOnNetwork(ctx, p, h, s)
+	if err == nil {
+		end, span := sys.StartSpan(driver.ToolExited(ctx), spanTranscripts)
+		archiveTranscripts(end, d.Config, s.Slug)
+		span.End(nil) // failures are reported, not returned
+	}
+	return rc, err
 }
 
 // runOnNetwork creates the session's networks, starts its key forwarder and MCP gateway when it has them, checks its
@@ -300,6 +309,7 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 	// OnStart must return within seconds: the key forwarder and MCP gateway have no session container to belong to until
 	// superviseContainer creates it, and emu reap removes a sidecar in that state after startGrace.
 	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id})
+	markTranscripts(d.Config, transcripts.SourceOf(d.Config, p.id.String(), s.Slug, d.Kind()))
 	return superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes), nil
 }
 
@@ -491,10 +501,11 @@ func (d Driver) Clean(_ context.Context, idle workspace.Idle, b repo.Build, cach
 	return cleanContainer(d.Config, idle, b, caches)
 }
 
-func (d Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Scope) error {
+func (d Driver) Destroy(ctx context.Context, idle workspace.Idle, scope driver.Scope) error {
 	if scope == driver.ScopeClone {
 		return discardWorkspace(idle)
 	}
+	archiveTranscripts(ctx, d.Config, idle.Slug)
 	if err := removeVolumes(stateVolumes(idle.Slug, scope)); err != nil {
 		return err
 	}

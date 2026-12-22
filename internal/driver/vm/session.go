@@ -1411,6 +1411,7 @@ func (s *session) export(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", step.what, err)
 		}
 	}
+	_ = sys.InSpan(ctx, spanTranscripts, func(context.Context) error { return s.archiveTranscripts(filepath.Join(staging, homeTar)) })
 	if err := s.w.commitExport(staging, filepath.Base(s.clone)); err != nil {
 		return err
 	}
