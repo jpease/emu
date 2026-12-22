@@ -65,6 +65,15 @@ mem = "%s"
 	if c, ok := with(fmt.Sprintf(table, root, "11g"), 24, false)["memory"]; ok {
 		t.Errorf("a product that fits the cap reports nothing: %+v", c)
 	}
+	// A mem that is not whole GiB counts in full: 3 x 1536m is 4.5 GiB, so with the proxy VM it is 7 GiB and passes a
+	// 6 GiB cap only if the 0.5 GiB is rounded away (it was).
+	const frac = "machine_cap = 3\n[repo.%[1]q]\ntool = \"claude\"\nmem = \"1536m\"\n"
+	if c := with(frac, 6, false)["memory"]; c.State != checkMissing || !strings.Contains(c.Detail, "is 7 GiB") {
+		t.Errorf("a fractional-GiB mem over the cap: %+v", c)
+	}
+	if c, ok := with(frac, 7, false)["memory"]; ok {
+		t.Errorf("a fractional-GiB mem that fits once rounded up reports nothing: %+v", c)
+	}
 	if c, ok := with("machine_cap = 2\n", 24, false)["memory"]; ok {
 		t.Errorf("no mem set reports nothing: %+v", c)
 	}
@@ -122,6 +131,10 @@ func TestDoctorTaskFreshPolicyThenChecklist(t *testing.T) {
 	if c := fresh["go modules"]; c.State != checkMissing || c.Required || !strings.Contains(c.Fix, `task_net = "dev"`) {
 		t.Errorf("go modules on llm: %+v", c)
 	}
+	if c := fresh["issues_repo"]; c.State != checkMissing || c.Required || !strings.Contains(c.Detail, "task_start with issues is refused") ||
+		!strings.Contains(c.Fix, `issues_repo = "OWNER/NAME"`) {
+		t.Errorf("issues_repo unset: %+v", c)
+	}
 	if c := fresh["verify"]; c.State != checkMissing || c.Required || !strings.Contains(c.Fix, "verify = ") {
 		t.Errorf("verify unset: %+v", c)
 	}
@@ -138,6 +151,7 @@ func TestDoctorTaskFreshPolicyThenChecklist(t *testing.T) {
 tool = "claude"
 task_net = "dev"
 verify = "go test ./..."
+issues_repo = "acme/app"
 `, repo.LangGo)))
 	for name, c := range ready {
 		if c.State != checkOK {
@@ -290,5 +304,30 @@ func TestDoctorTaskToolsNeedLogins(t *testing.T) {
 		if _, ok := byName[name]; ok {
 			t.Errorf("%s reported: it has a login or is the default tool", name)
 		}
+	}
+}
+
+// A claude entry in task_tools with no key in the env file is a finding with the fix; a held key (a command-sourced one
+// included, which is never run), a repo without claude in task_tools and an unreadable env file are not.
+func TestDoctorTaskToolsNeedKeys(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	with := func(text string, held bool, err error) map[string]doctorCheck {
+		td := taskDoctorFor(t, root, text)
+		td.holdsKey = func(string) (bool, error) { return held, err }
+		return checksByName(t, taskChecks(td))
+	}
+	const claude = "[repo.%[1]q]\ntool = \"codex\"\ntask_tools = { claude = [], codex = [] }\n"
+	c, ok := with(claude, false, nil)["key claude"]
+	if !ok || c.State != checkMissing || c.Required || !strings.Contains(c.Fix, "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(c.Detail, "empty HOME") {
+		t.Errorf("claude without a key: %+v", c)
+	}
+	if c, ok := with(claude, true, nil)["key claude"]; ok {
+		t.Errorf("a held key reported: %+v", c)
+	}
+	if c := with(claude, false, errors.New("boom\nmore"))["key claude"]; c.State != checkSkipped || strings.Contains(c.Detail, "more") {
+		t.Errorf("an unreadable env file: %+v", c)
+	}
+	if c, ok := with("[repo.%[1]q]\ntool = \"codex\"\ntask_tools = { codex = [] }\n", false, nil)["key claude"]; ok {
+		t.Errorf("no claude in task_tools: %+v", c)
 	}
 }

@@ -49,8 +49,16 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     repo whose tasks cannot start makes `emu doctor --task` exit 1.
   - `login TOOL` is missing for each `task_tools` tool with no shared login (`emu login ls`), with the fix `emu login
     add TOOL`. A tool with a login, the repo's default `tool`, and a tool that has no shared login to add give no line.
+  - `key claude` is missing, not required, when `task_tools` lists `claude` and the env file holds no
+    `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: claude has no shared login, and a task's
+    HOME is empty, so it cannot log in at a prompt. The fix names the keys to add. A `NAME!=COMMAND` line counts as a
+    key and its command is never run. It is skipped when the env file cannot be read.
+  - `issues_repo` shows the repo's `issues_repo`, or is missing, not required, when it is unset: `task_start` with
+    `issues` is then refused and `emu outbox --file` cannot file a task's drafts. The fix is `issues_repo =
+    "OWNER/NAME"` in the repo's table.
   - `memory` appears only when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds the Linux VM memory cap
     (`linux_vm_mem`, else half the host's memory, D-402): that many sessions cannot run at once and the others queue.
+    The product is summed in bytes and rounded up to whole GiB, so `mem = "1536m"` counts as 1.5 GiB a session.
     It is missing, not required, and its fix is to lower `mem` or `machine_cap` or raise `linux_vm_mem`.
   - `worker network` names `task_net` and its source, and what that profile reaches (`llm`: the model API only;
     `dev`: GitHub and emu's registry proxy too).
@@ -83,14 +91,17 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   prints the exit status, how long it took and the last 20 lines of its output. It also prints the message as
   committed (or as the hooks left it), and whether the workspace's refs, `HEAD` and status are as they were. Nothing
   is imported, the workspace keeps no commit, and the scratch directory is deleted. The hooks run only in the
-  session, never on the host. It exits 1 when a hook refuses the commit, naming the key, and when the policy sets
+  session, never on the host. Each hook may run 2 minutes and the whole session 10: a hook still running is stopped
+  and reported as such, and the exit is 1 naming the key. A line of hook output that starts with the report's own
+  mark is shown with `| ` in front, so a hook cannot forge the report. It exits 1 when a hook refuses the commit, naming the key, and when the policy sets
   neither key, before any session starts. It takes no `--json`.
 
 - **Legacy volumes (`--legacy`):** `emu doctor --legacy` replaces the checks with a report of the old container
   route's workspace volumes (`emu-ws-<repo>-<hash>`). Per volume it prints the repo, the commits its refs hold that the
   host repo lacks (and the local branches among them), and the uncommitted file count. It writes nothing: each volume
   is read by a short container of emu's image with no network and the volume mounted read-only, and the host repo is
-  only asked which commits it holds. It takes no `--json` or `--task`, and exits 0. Once work is saved, or not wanted,
+  only asked which commits it holds. A volume whose clone git cannot read (`git status`, `for-each-ref` or `rev-list`
+  fails, or the scan is cut short) is printed as `not read` with the reason, never as 0 commits and 0 files. It takes no `--json` or `--task`, and exits 0. Once work is saved, or not wanted,
   `docker volume rm NAME` removes a volume.
 
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of

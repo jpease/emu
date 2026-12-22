@@ -43,6 +43,9 @@ type taskDoctor struct {
 	// memCap is the Linux VM route's memory cap in GiB and whether linux_vm_mem set it (vm.LinuxVMMemCapGB); nil when
 	// it cannot be read.
 	memCap func() (gb uint64, fromPolicy bool, err error)
+	// holdsKey reports whether the env file holds a provider key for the tool (tool.WouldHoldKey: names only, no key
+	// command runs; a command-sourced key counts as held); nil when it cannot be read.
+	holdsKey func(name string) (bool, error)
 }
 
 // langReach says, for each language a repo's tracked files show, what a task's worker on the dev profile gets to
@@ -93,7 +96,9 @@ func taskChecks(t taskDoctor) []doctorCheck {
 			`task_net = "dev" in `+table))
 	}
 
+	out = append(out, issuesRepoCheck(t, table))
 	out = append(out, loginChecks(t)...)
+	out = append(out, keyChecks(t)...)
 
 	caps := make([]string, 0, 5)
 	for _, k := range []string{"mem", "cpus", "timeout", "min_free"} {
@@ -135,7 +140,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		return nil
 	}
 	const proxyGB = 2 // the instance's proxy VM (vm.proxyVMMemGB)
-	want := uint64(size/sys.GiB)*uint64(n) + proxyGB
+	// Sum in bytes and round up: a mem that is not whole GiB (1536m) must not be rounded down before it is multiplied.
+	want := (uint64(size)*uint64(n)+uint64(sys.GiB)-1)/uint64(sys.GiB) + proxyGB
 	if want <= limit {
 		return nil
 	}
@@ -147,6 +153,46 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + the %d GiB proxy VM is %d GiB, over the Linux VM memory cap of %d GiB (%s): the %d sessions cannot run at once, and the others queue",
 			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source, n),
 		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
+}
+
+// issuesRepoCheck reports the repo's issues_repo: without it task_start refuses `issues`, and emu outbox --file has no
+// tracker to file a task's drafts to. Not required: a task needs neither.
+func issuesRepoCheck(t taskDoctor, table string) doctorCheck {
+	c := doctorCheck{Route: doctorTasks, Name: "issues_repo"}
+	if e, ok := effectiveOf(t.settings, "issues_repo"); ok {
+		c.Detail = fmt.Sprintf("%s (%s): task_start may stage its issues, and emu outbox --file files a task's drafts there", e.Value, e.Source)
+		return c
+	}
+	c.State = checkMissing
+	c.Detail = "not set: task_start with issues is refused, and emu outbox --file cannot file a task's drafts"
+	c.Fix = `issues_repo = "OWNER/NAME" in ` + table
+	return c
+}
+
+// keyChecks reports each task_tools tool that has no shared login to hold its credential (claude) and finds none in
+// the env file. A task's HOME is empty, so the tool cannot log in at its prompt either. It reads key names only and
+// runs no NAME!= command (tool.WouldHoldKey).
+func keyChecks(t taskDoctor) []doctorCheck {
+	if t.holdsKey == nil {
+		return nil
+	}
+	var out []doctorCheck
+	for _, name := range t.policy.TaskToolNames(t.root) {
+		if name != string(tool.ToolClaude) {
+			continue
+		}
+		held, err := t.holdsKey(name)
+		switch {
+		case err != nil:
+			out = append(out, doctorCheck{Route: doctorTasks, Name: "key " + name, State: checkSkipped,
+				Detail: "cannot read the env file: " + firstLine(err.Error())})
+		case !held:
+			out = append(out, doctorCheck{Route: doctorTasks, Name: "key " + name, State: checkMissing,
+				Detail: "task_tools lists " + name + " but the env file holds no key for it, and a task's empty HOME holds no login, so a start with --tool " + name + " cannot authenticate",
+				Fix:    "add CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) or ANTHROPIC_API_KEY=... to the env file (docs/guides/credentials.md)"})
+		}
+	}
+	return out
 }
 
 // loginChecks reports each task_tools tool that has no shared login, with the command that adds one. The repo's own
@@ -259,6 +305,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		hooks:      hooks,
 		hooksErr:   hooksErr,
 		logins:     sharedLogins(c.StateDir),
+		holdsKey:   func(name string) (bool, error) { return tool.WouldHoldKey(c, tool.Tool(name)) },
 		memCap:     func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
 		proxy: func() (bool, string, error) {
 			digest, up := proxy.RunningDigest(ctx)
