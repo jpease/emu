@@ -1,11 +1,15 @@
 package policy
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -152,10 +156,39 @@ func TestTaskPickRefusalNamesTheLine(t *testing.T) {
 }
 
 func TestIssuesRepoFixNamesTheLine(t *testing.T) {
-	got := IssuesRepoFix("/r/app")
-	for _, want := range []string{`issues_repo = "owner/name"`, `[repo."/r/app"]`} {
+	got := IssuesRepoFix("/etc/emu/policy.toml", "/r/app")
+	for _, want := range []string{`issues_repo = "owner/name"`, `[repo."/r/app"]`, "/etc/emu/policy.toml"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+}
+
+// The refusal names the policy file the policy was read from, not a default location, and quotes it in the try line.
+func TestTaskPickRefusalNamesTheLoadedPolicyFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my config")
+	root := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, PolicyFile)
+	for _, text := range []string{"", "[repo.\"" + root + "\"]\ntool = \"claude\"\n"} { // no file, then no task_tools
+		if text != "" {
+			if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := LoadPolicy(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = p.CheckTaskPick(root, tool.ToolClaude, "opus")
+		var r sys.Refusal
+		if !errors.As(err, &r) {
+			t.Fatalf("%v is not a refusal", err)
+		}
+		if !strings.Contains(r.What, file) || r.Try != "${EDITOR:-vi} "+sys.ShellQuote(file) {
+			t.Errorf("refusal %+v does not name %s", r, file)
 		}
 	}
 }

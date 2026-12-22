@@ -156,16 +156,17 @@ func (o outboxCommand) check(pos []string) error {
 // outbox is one workspace's drafts, the repo's own or one of its tasks', as read from its HOME, with the host's filed
 // record.
 type outbox struct {
-	root    repo.Path
-	task    *repo.TaskName // the task whose HOME holds the drafts; nil for the repo's own
-	target  ghctx.Repo     // the repo's issues_repo; zero when unset
-	drafts  []ghctx.Draft
-	refused []ghctx.Refused
-	skipped int
-	record  string
-	filed   ghctx.Filed
-	route   string // which route's HOME the drafts came from; "" when the repo has state on one route only
-	dir     string // where the agent wrote the drafts, as that route's guest sees it
+	root       repo.Path
+	task       *repo.TaskName // the task whose HOME holds the drafts; nil for the repo's own
+	target     ghctx.Repo     // the repo's issues_repo; zero when unset
+	policyFile string         // the policy file the target was read from, for the refusal that names it
+	drafts     []ghctx.Draft
+	refused    []ghctx.Refused
+	skipped    int
+	record     string
+	filed      ghctx.Filed
+	route      string // which route's HOME the drafts came from; "" when the repo has state on one route only
+	dir        string // where the agent wrote the drafts, as that route's guest sees it
 	// unattended: the repo's unattended_overrides names outbox, so --file --yes needs no terminal.
 	unattended bool
 	live       []string                      // running container sessions of the repo, when its route is the container
@@ -314,7 +315,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		if err != nil {
 			return nil, err
 		}
-		ob := outbox{root: root, task: task, target: p.Repo(root.String()).IssuesRepo, skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
+		ob := outbox{root: root, task: task, target: p.Repo(root.String()).IssuesRepo, policyFile: p.PolicyPath(), skipped: skipped, record: workspace.OutboxRecordPath(c, slug), dir: ghctx.OutboxDir,
 			quarantined: quarantined,
 			unattended:  p.Unattended(root.String(), policy.OverrideOutbox), host: p.GHHost,
 			note: func(filed []workspace.FiledDraft, err error) {
@@ -641,8 +642,9 @@ func (ob outbox) refuseFiling() error {
 		return ob.quarantined
 	}
 	if ob.target.IsZero() {
-		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs it; %s", ob.root, policy.IssuesRepoFix(ob.root.Root)),
-			policy.EditPolicyTry)
+		file := cmp.Or(ob.policyFile, policy.PolicyFile)
+		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs it; %s", ob.root, policy.IssuesRepoFix(file, ob.root.Root)),
+			policy.EditPolicyTry(file))
 	}
 	return nil
 }

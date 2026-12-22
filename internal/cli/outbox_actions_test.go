@@ -75,3 +75,13 @@ func TestOutboxAllowedActions(t *testing.T) {
 		}
 	}
 }
+
+// The no-issues_repo refusal of --file names the policy file the outbox was read with, quoted in the try line.
+func TestRefuseFilingNamesThePolicyFile(t *testing.T) {
+	ob := outbox{root: repo.Path{Root: "/r/app"}, policyFile: "/my cfg/policy.toml"}
+	err := ob.refuseFiling()
+	if err == nil || !strings.Contains(err.Error(), "table of /my cfg/policy.toml") ||
+		!strings.Contains(err.Error(), "try: ${EDITOR:-vi} '/my cfg/policy.toml'") {
+		t.Errorf("refuseFiling: %v", err)
+	}
+}

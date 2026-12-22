@@ -169,6 +169,7 @@ type policyDoc struct {
 type Policy struct {
 	global   settings
 	repos    map[string]settings // by cleaned absolute path
+	file     string              // the policy file it was read from (PolicyPath); "" when built by hand
 	wtMu     sync.Mutex          // guards wtMatch
 	wtMatch  map[string]string   // repo root -> the table key it matched as a linked worktree, "" for none (policy_worktree.go)
 	AllowDev []proxy.Host
@@ -311,7 +312,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 		return nil, fmt.Errorf("%s: unknown key(s) %s%s; see emu policy show --help",
 			name, strings.Join(keys, ", "), didYouMean(extra))
 	}
-	p := &Policy{repos: map[string]settings{}}
+	p := &Policy{repos: map[string]settings{}, file: name}
 	var errs []error
 	if p.global, err = resolveSettings(doc.policySettings, false); err != nil {
 		errs = append(errs, fmt.Errorf("%s: %w", name, err))
@@ -547,7 +548,7 @@ func LoadGlobalPolicy(dir string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}}, nil
+		return &Policy{repos: map[string]settings{}, file: path}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -591,7 +592,7 @@ func loadPolicy(dir, only string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}}, nil
+		return &Policy{repos: map[string]settings{}, file: path}, nil
 	}
 	if err != nil {
 		return nil, err

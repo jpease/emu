@@ -180,9 +180,18 @@ func formatTaskTools(v map[string][]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// EditPolicyTry is the try line of a refusal that only the owner's edit of policy.toml gets past: emu writes nothing
-// there, and a session never reads the file.
-const EditPolicyTry = "${EDITOR:-vi} ~/.config/emu/policy.toml"
+// PolicyPath is the policy file p was read from, as the owner edits it (<config dir>/policy.toml, also when the file
+// does not exist yet); PolicyFile alone for a policy not read from a directory.
+func (p *Policy) PolicyPath() string {
+	if p == nil || p.file == "" {
+		return PolicyFile
+	}
+	return p.file
+}
+
+// EditPolicyTry is the try line of a refusal that only the owner's edit of the policy file at path gets past: emu
+// writes nothing there, and a session never reads the file.
+func EditPolicyTry(path string) string { return "${EDITOR:-vi} " + sys.ShellQuote(path) }
 
 // repoTable is the policy.toml table header of the repo at root, as the owner writes it.
 func repoTable(root string) string {
@@ -195,8 +204,8 @@ func repoTable(root string) string {
 // IssuesRepoFix is what a refusal for a repo with no issues_repo tells the owner to write: the line, and where. The
 // key is unset, so adding it cannot duplicate one; the tracker is the owner's to name, so owner/name stays a
 // placeholder (emu never derives it from the repo).
-func IssuesRepoFix(root string) string {
-	return "add the line issues_repo = \"owner/name\" to the " + repoTable(root) + " table of policy.toml, among its keys " +
+func IssuesRepoFix(path, root string) string {
+	return "add the line issues_repo = \"owner/name\" to the " + repoTable(root) + " table of " + path + ", among its keys " +
 		"and before any sub-table such as .env"
 }
 
@@ -204,7 +213,7 @@ func IssuesRepoFix(root string) string {
 // "") is allowed: the one task_tools line, the repo's current list kept and the pick added. A repo may define
 // task_tools as an inline key or as a [repo."PATH".task_tools] sub-table but not both (TOML refuses a key defined
 // twice and the whole policy stops loading), so the text says to replace whichever exists with the line.
-func taskToolsFix(root string, list map[string][]string, t tool.Tool, model string) string {
+func taskToolsFix(path, root string, list map[string][]string, t tool.Tool, model string) string {
 	if t == tool.ToolShell {
 		return "" // a task cannot run the shell tool; no line allows it
 	}
@@ -230,9 +239,9 @@ func taskToolsFix(root string, list map[string][]string, t tool.Tool, model stri
 	}
 	line := "task_tools = { " + strings.Join(parts, ", ") + " }"
 	if list == nil {
-		return "add the line " + line + " to the " + repoTable(root) + " table of policy.toml, among its keys and before any sub-table such as .env"
+		return "add the line " + line + " to the " + repoTable(root) + " table of " + path + ", among its keys and before any sub-table such as .env"
 	}
-	return "replace the repo's existing task_tools in policy.toml (the inline key, or the whole " + strings.TrimSuffix(repoTable(root), "]") +
+	return "replace the repo's existing task_tools in " + path + " (the inline key, or the whole " + strings.TrimSuffix(repoTable(root), "]") +
 		".task_tools] table) with the one line " + line + "; defining task_tools both ways stops the policy loading"
 }
 
@@ -242,15 +251,16 @@ func taskToolsFix(root string, list map[string][]string, t tool.Tool, model stri
 // since a caller can never widen what the owner set (D-154). The refusal says what is listed and the one line the owner writes to allow the pick.
 func (p *Policy) CheckTaskPick(root string, t tool.Tool, model string) error {
 	list := p.table(root).taskTools
-	try := EditPolicyTry
+	path := p.PolicyPath()
+	try := EditPolicyTry(path)
 	fix := func() string {
-		if f := taskToolsFix(root, list, t, model); f != "" {
+		if f := taskToolsFix(path, root, list, t, model); f != "" {
 			return "; the owner can allow it: " + f
 		}
 		return ""
 	}
 	if list == nil {
-		return sys.Refuse("policy.toml sets no task_tools for "+root+", so a task runs the repo's policy tool and its default model "+
+		return sys.Refuse(path+" sets no task_tools for "+root+", so a task runs the repo's policy tool and its default model "+
 			"(start without --tool and --model)"+fix(), try)
 	}
 	models, ok := list[string(t)]

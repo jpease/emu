@@ -43,6 +43,12 @@ func TestStageGitHubContextRefusals(t *testing.T) {
 		!strings.Contains(err.Error(), `issues_repo = "owner/name"`) {
 		t.Errorf("without issues_repo: %v", err)
 	}
+	// The refusal names the policy file of the configured config dir, quoted in the try line.
+	c.ConfigDir = "/my cfg"
+	_, _, err = stageGitHubContext(context.Background(), c, &driver.RunOptions{Issues: []int{1}, RepoArg: "/r/app"}, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "/my cfg/policy.toml") || !strings.Contains(err.Error(), "try: ${EDITOR:-vi} '/my cfg/policy.toml'") {
+		t.Errorf("without issues_repo, config dir elsewhere: %v", err)
+	}
 }
 
 // fakeGH answers by the first two arguments: a visibility, a token header, and a tracker item. item is gh issue view's
