@@ -303,8 +303,8 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	tk := f.task(t, "fix-login")
-	if tk.Status.State != workspace.TaskEnded || !strings.Contains(tk.Status.Detail, "cancelled") || tk.Status.Live() || tk.Status.Resumable() {
-		t.Fatalf("after cancel: %+v; want ended, cancelled, and not offered to emu task send", tk.Status)
+	if tk.Status.State != workspace.TaskEnded || !strings.Contains(tk.Status.Detail, "cancelled") || tk.Status.Live() || !tk.OwnerCancelled() {
+		t.Fatalf("after cancel: %+v; want ended, cancelled, and held by the owner's cancel", tk)
 	}
 	if _, err := os.Stat(filepath.Join(f.c.StateDir, "imported")); err == nil {
 		t.Error("a cancelled task was imported")

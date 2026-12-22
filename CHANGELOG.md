@@ -8,6 +8,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu task send` and the lead agent's `task_send` continue a cancelled claude, codex or omp task: the text resumes its
+  conversation on the same workspace, uncommitted work included, so a lead can stop a worker and redirect it. A task you
+  cancelled at a terminal only you can continue there: a lead's send is refused, also after your import, and so is one
+  for a task cancelled before this version. Running `emu task cancel` on a task the lead cancelled makes that stop
+  yours. `allowed_actions` now list `send` whenever a send would be accepted, for an `imported` task too. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#answering-a-waiting-task) (#257).
 - `emu task status` and the lead agent's `task_status` show what a running claude, codex or omp task did last: `activity`
   holds its agent's latest 20 messages and tool calls, each cut at 500 bytes, sanitized and marked untrusted. A call's
   output is never in it, and it changes no `allowed_actions`. claude tasks now run with `--output-format stream-json

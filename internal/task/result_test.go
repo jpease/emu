@@ -316,10 +316,16 @@ func TestEndedAndRefusedTasksOfferTheImportAsTheOwnersStep(t *testing.T) {
 			t.Errorf("%s: text %q lacks the owner's step", state, s.out.String())
 		}
 	}
-	for _, st := range []workspace.TaskStatus{{State: workspace.TaskWaiting}, {State: workspace.TaskImported}} {
-		for _, a := range actions(workspace.Task{Name: taskName(t, "fix-login")}, st, "/repo", time.Now()) {
+	now := time.Now()
+	for state, want := range map[string]int{workspace.TaskWaiting: 2, workspace.TaskImported: 1} {
+		tk := workspace.Task{Name: taskName(t, "fix-login"), Tool: "claude", Session: convoID, Status: workspace.TaskStatus{State: state, Updated: now}}
+		acts := actions(tk, tk.Status, "/repo", workspace.SurfaceControl, now)
+		if len(acts) != want {
+			t.Errorf("%s: actions %+v; want %d", state, acts, want)
+		}
+		for _, a := range acts {
 			if a.OwnerStep {
-				t.Errorf("%s: action %s is marked owner_step; a tool takes it", st.State, a.Action)
+				t.Errorf("%s: action %s is marked owner_step; a tool takes it", state, a.Action)
 			}
 		}
 	}

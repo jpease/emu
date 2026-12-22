@@ -375,7 +375,6 @@ func TestSendRecordsLengthAndHashOnly(t *testing.T) {
 // Send refuses a task that has nothing to resume, saying why and naming the command that does apply; a spawn that
 // fails leaves the task as it was, with the time it had.
 func TestSendRefusals(t *testing.T) {
-	exit143 := 143
 	f := newFlow(t, tool.ToolClaude)
 	f.note = "## Questions\n- Which key?\n"
 	f.start(t)
@@ -393,8 +392,7 @@ func TestSendRefusals(t *testing.T) {
 	}{
 		{"running", workspace.TaskStatus{State: workspace.TaskRunning, PID: os.Getpid(), PIDStart: mustStart(t)}, "is running", "emu task status"},
 		{"refused", workspace.TaskStatus{State: workspace.TaskRefused, Updated: time.Now()}, "paused on a refused import", "emu import --task fix-login"},
-		{"ended", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled", Updated: time.Now()}, "ended", "emu import --task fix-login"},
-		{"cancelled after its session exited non-zero", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: &exit143, Cancel: true, Updated: time.Now()}, "ended", "emu import --task fix-login"},
+		{"ended", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the task's runner exited without recording an end", Updated: time.Now()}, "ended", "emu import --task fix-login"},
 	} {
 		set(tc.st)
 		err := f.send(t, "go on")
@@ -645,7 +643,7 @@ func TestAFailedTaskIsResumableAndItsCauseIsOnlyAProviders(t *testing.T) {
 
 // One gate decides whether an ended task is tried again under its name (#75 with #78): a resumed session docker never
 // started (exit 125, a conversation id) is sent again, never taken for a session that failed; a session that ran and
-// exited 1 is continued; a first session that never started is started, not sent; a cancelled one is neither. Each
+// exited 1, or was cancelled, is continued; a first session that never started is started, not sent. Each
 // offers at most one of start and send, and send accepts exactly the tasks it is offered for.
 func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testing.T) {
 	ranThenFailed := func(f *flow) {
@@ -691,7 +689,7 @@ func TestTheSendGateTellsAResumeThatNeverStartedFromASessionThatFailed(t *testin
 				return 1, "", nil
 			}
 			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
-		}, retryNone, []string{"import"}, "continues one whose session exited non-zero"},
+		}, retryResume, []string{"send", "import"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFlow(t, tool.ToolClaude)
