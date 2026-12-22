@@ -100,7 +100,9 @@ type TaskStatus struct {
 	Updated time.Time `json:"updated,omitzero"`
 	// GuestOOM is the fact that a Linux VM session's guest kernel killed processes for memory, read from the session's
 	// console at its teardown (D-521): "the guest kernel killed 1 process for memory (oxlint)". "" when none was seen,
-	// for a session on another route and for a record from before it existed.
+	// for a session on another route and for a record from before it existed. It is set in the write that settles the
+	// session, never after it. It is parsed from console output the guest writes, so the guest can spoof it: a hint
+	// to a reader, not proof of a kill.
 	GuestOOM string `json:"guest_oom,omitempty"`
 	// Deadline is when the running session's own deadline (--timeout) ends it; zero until the runner has started the
 	// session, and again once the state moves on.
@@ -388,6 +390,13 @@ func lockFile(path string, wait bool) (*os.File, error) {
 // records under $EMU_STATE and nothing in the host repo. A quarantined repo opens no task, and neither does a repo
 // whose own workspace's record names another repository at root (refuseOtherRepo).
 func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.BranchName) (t Task, made bool, err error) {
+	return OpenTaskWithIssues(c, root, name, base, nil)
+}
+
+// OpenTaskWithIssues is OpenTask for a task that names issues (Task.Issues): a new task's record is written once,
+// with them, so no failure between the record and its issues leaves a task that has none. A task that exists is
+// returned as it is, its issues untouched.
+func OpenTaskWithIssues(c *config.Config, root repo.Path, name repo.TaskName, base *repo.BranchName, issues []int) (t Task, made bool, err error) {
 	parent, err := repo.SlugOf(root)
 	if err != nil {
 		return Task{}, false, err
@@ -431,7 +440,7 @@ func OpenTask(c *config.Config, root repo.Path, name repo.TaskName, base *repo.B
 	if err := writeRecord(c, slug, wsRecord{Repo: root.String(), Roots: roots, LastUsed: now}); err != nil {
 		return Task{}, false, err
 	}
-	t = Task{Name: name, Repo: root.String(), Parent: parent, Slug: slug, Base: src.Branch(), Created: now}
+	t = Task{Name: name, Repo: root.String(), Parent: parent, Slug: slug, Base: src.Branch(), Created: now, Issues: slices.Clone(issues)}
 	if err := writeTask(c, t); err != nil {
 		return Task{}, false, err
 	}

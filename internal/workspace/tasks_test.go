@@ -716,3 +716,22 @@ func TestTaskRemovalIsAllOrNothing(t *testing.T) {
 		}
 	}
 }
+
+// OpenTaskWithIssues writes the record once, with the issues (#235): the record found right after holds them, so no
+// second write can fail and leave a task with none. A task that exists keeps its own.
+func TestOpenTaskWithIssuesWritesThemWithTheRecord(t *testing.T) {
+	c := taskConfig(t)
+	root := initRepo(t, t.TempDir()+"/app", "init")
+	name := mustTaskName(t, "fix-login")
+	made, ok, err := OpenTaskWithIssues(c, root, name, nil, []int{5, 6})
+	if err != nil || !ok || len(made.Issues) != 2 {
+		t.Fatalf("made %+v, %v, %v", made, ok, err)
+	}
+	if got, found := FindTask(c, made.Parent, name); !found || len(got.Issues) != 2 || got.Issues[0] != 5 || got.Issues[1] != 6 {
+		t.Errorf("record on disk = %+v", got)
+	}
+	again, ok, err := OpenTaskWithIssues(c, root, name, nil, []int{9})
+	if err != nil || ok || len(again.Issues) != 2 {
+		t.Errorf("a second open = %+v, %v, %v", again, ok, err)
+	}
+}

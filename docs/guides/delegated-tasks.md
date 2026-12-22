@@ -513,7 +513,9 @@ no conflicts
   status's, with five differences:
   - `guest_oom` is, for a Linux VM session whose guest kernel killed processes for memory, the fact read from the
     session's console at its end (`the guest kernel killed 1 process for memory (oxlint)`), `null` otherwise; the text
-    form prints it as `guest memory: ...`. macOS guests have no such console, so it is `null` for them.
+    form prints it as `guest memory: ...`. macOS guests have no such console, so it is `null` for them. It is set in the same write as the `ended` state, so a
+    poll never sees one without the other. It is parsed from console output the guest writes, so the guest can spoof
+    it: treat it as a hint, not proof.
   - `branches` holds the objects `emu review --json` prints for each branch imported from the task's workspace but
     those in `unchanged` and `superseded` (commits, `blocking`, `accepted`, `review`, `hidden`, `large_files` and `secrets` flag lists, `verify`, `state`,
     `verify_result`, and for a flagged tip `verify_base` and `verify_tail` as in **ls**). The text form's branch line
