@@ -48,7 +48,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 	case q.Empty():
 		return "", func() {}, nil
 	case o.IssuesRepo.IsZero():
-		return "", nil, refuseNoTracker(c, "--issue, --pr and --issues")
+		return "", nil, refuseNoTracker(c, o.RepoArg, "--issue, --pr and --issues")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
 	defer cancel()
@@ -89,9 +89,9 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 }
 
 // refuseNoTracker is the refusal of what (the flags or arguments that name issues) for a repo with no issues_repo.
-func refuseNoTracker(c *config.Config, what string) error {
-	return sys.Refuse(fmt.Sprintf("%s need the repo's tracker: set issues_repo = \"owner/name\" in its [repo] table of %s (emu never derives it from the repo)",
-		what, filepath.Join(c.ConfigDir, policy.PolicyFile)), "${EDITOR:-vi} "+filepath.Join(c.ConfigDir, policy.PolicyFile))
+func refuseNoTracker(c *config.Config, root, what string) error {
+	path := filepath.Join(c.ConfigDir, policy.PolicyFile)
+	return sys.Refuse(what+" need the repo's tracker: "+policy.IssuesRepoFix(path, root)+" (emu never derives it from the repo)", policy.EditPolicyTry(path))
 }
 
 // CheckTaskIssues is a task start's (or send's) early look at the issues the task names, before any runner exists
@@ -107,7 +107,7 @@ func CheckTaskIssues(ctx context.Context, c *config.Config, p *policy.Policy, ro
 	}
 	k := p.Repo(root)
 	if k.IssuesRepo.IsZero() {
-		return refuseNoTracker(c, "a task's issues")
+		return refuseNoTracker(c, root, "a task's issues")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
 	defer cancel()

@@ -92,7 +92,12 @@ emu land ~/src/app                                      # every finished task's 
     name a listed tool and a model listed for it. Either may be given alone: the tool defaults to the policy tool,
     the model to the tool's own default.
   - An unlisted choice, or any choice when the repo has no `task_tools`, is refused with `error:` and `try:` lines
-    and starts nothing.
+    and starts nothing. The error names the owner's step and the exact line to write, keeping what is already listed
+    (`task_tools = { codex = [], omp = ["haiku"] }`), and says whether it replaces the existing key. emu writes
+    nothing; the owner edits `policy.toml`.
+  - Define `task_tools` once, in one form. An inline key plus a `[repo."/abs/path".task_tools]` sub-table is a
+    duplicate key, and the whole policy stops loading. To change the list, replace the existing key or table with the
+    printed line.
   - The model reaches the tool as one argument after its own flag (claude `--model`, codex `--model`, omp
     `--model`), never through a shell string. It must be a short identifier: at most 64 letters, digits and
     `. _ - / :`, starting with a letter or digit. gemini takes no model.

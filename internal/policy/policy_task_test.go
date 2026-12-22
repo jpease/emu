@@ -1,11 +1,15 @@
 package policy
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -101,5 +105,90 @@ func TestTaskTools(t *testing.T) {
 	}
 	if _, err := ParsePolicy("p.toml", "[repo.\"/r/app\".task_tools]\ngemini = []"); err != nil {
 		t.Errorf("gemini with no models: %v", err)
+	}
+}
+
+// A refusal names the one line the owner writes, and applying it to a policy that lists task_tools inline, as a
+// sub-table, or not at all loads and allows the pick; a second definition of the key (the mistake of adding a
+// sub-table beside an inline key) does not load (#247).
+func TestTaskPickRefusalNamesTheLine(t *testing.T) {
+	const root = "/r/app"
+	for _, tc := range []struct {
+		name, repoText, want string
+		tool                 tool.Tool
+		model                string
+	}{
+		{"inline", "task_tools = { omp = [], codex = [] }\n", `task_tools = { codex = [], omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
+		{"sub-table", "[repo.\"/r/app\".task_tools]\nomp = []\ncodex = [\"gpt-5.2\"]\n", `task_tools = { codex = ["gpt-5.2"], omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
+		{"none", "tool = \"claude\"\n", `task_tools = { gemini = [] }`, tool.ToolGemini, ""},
+		{"new tool", "task_tools = { omp = [\"a\"] }\n", `task_tools = { claude = [], omp = ["a"] }`, tool.ToolClaude, ""},
+	} {
+		text := "[repo.\"" + root + "\"]\n" + tc.repoText
+		p, err := ParsePolicy("p.toml", text)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		err = p.CheckTaskPick(root, tc.tool, tc.model)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v; want a refusal containing %q", tc.name, err, tc.want)
+		}
+		if tc.name == "inline" || tc.name == "sub-table" {
+			if !strings.Contains(err.Error(), "replace the repo's existing task_tools") {
+				t.Errorf("%s: the refusal does not say it replaces the key: %v", tc.name, err)
+			}
+		}
+		// Apply the printed line: replace the existing key (either form), or add it among the repo's keys.
+		fixed := "[repo.\"" + root + "\"]\n" + tc.want + "\n"
+		if tc.name == "none" {
+			fixed += "tool = \"claude\"\n"
+		}
+		q, err := ParsePolicy("p.toml", fixed)
+		if err != nil {
+			t.Fatalf("%s: the printed line does not load: %v", tc.name, err)
+		}
+		if err := q.CheckTaskPick(root, tc.tool, tc.model); err != nil {
+			t.Errorf("%s: after the printed line: %v", tc.name, err)
+		}
+	}
+	if _, err := ParsePolicy("p.toml", "[repo.\""+root+"\"]\ntask_tools = { omp = [] }\n[repo.\""+root+"\".task_tools]\nomp = []\n"); err == nil {
+		t.Errorf("both forms of task_tools loaded; the refusal's warning would be wrong")
+	}
+}
+
+func TestIssuesRepoFixNamesTheLine(t *testing.T) {
+	got := IssuesRepoFix("/etc/emu/policy.toml", "/r/app")
+	for _, want := range []string{`issues_repo = "owner/name"`, `[repo."/r/app"]`, "/etc/emu/policy.toml"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+}
+
+// The refusal names the policy file the policy was read from, not a default location, and quotes it in the try line.
+func TestTaskPickRefusalNamesTheLoadedPolicyFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my config")
+	root := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, PolicyFile)
+	for _, text := range []string{"", "[repo.\"" + root + "\"]\ntool = \"claude\"\n"} { // no file, then no task_tools
+		if text != "" {
+			if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := LoadPolicy(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = p.CheckTaskPick(root, tool.ToolClaude, "opus")
+		var r sys.Refusal
+		if !errors.As(err, &r) {
+			t.Fatalf("%v is not a refusal", err)
+		}
+		if !strings.Contains(r.What, file) || r.Try != "${EDITOR:-vi} "+sys.ShellQuote(file) {
+			t.Errorf("refusal %+v does not name %s", r, file)
+		}
 	}
 }
