@@ -17,7 +17,7 @@ emu land ~/src/app                              # or every branch that is ready,
 git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
 ```
 
-`emu lead` writes the profile with default options on first use; run `emu host setup` only to set options (`--web`, `--domain`, `--mcp-config`). It prints a one-time login command for codex and omp. The agent calls `task_start`, `task_result`,
+`emu lead` writes the profile with default options on first use; run `emu host setup` only to set options (`--web`, `--domain`, `--mcp-config`). It prints the login command for codex and omp at every launch. The agent calls `task_start`, `task_result`,
 `task_send` and `task_land_request`. Only a tool started with `emu lead` is confined; one you start any other way
 is not.
 

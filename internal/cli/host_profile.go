@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -580,12 +581,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if _, err := hostprofile.Write(p); err != nil {
 		return err
 	}
-	if first {
-		_, _ = fmt.Fprintf(os.Stderr, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", o.Tool, e.Repo, o.Tool)
-		for _, n := range p.Notes {
-			_, _ = fmt.Fprintf(os.Stderr, "  %s\n", n)
-		}
-	}
+	printLeadNotes(os.Stderr, first, string(o.Tool), e.Repo, p.Notes)
 	if err := prepareLeadTool(p, e.ToolBin); err != nil {
 		return err
 	}
@@ -601,6 +597,18 @@ func (o leadCommand) Exec(c *config.Config) error {
 		_, _ = fmt.Fprintf(os.Stderr, "emu lead: serving the control surface on %s (log %s)\n", sock, logPath)
 	}
 	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
+}
+
+// printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line comes once; the
+// profile's notes (the login command, the one domain it reaches) come at every launch, because a profile that has no
+// login yet needs them each time it starts without one.
+func printLeadNotes(w io.Writer, first bool, tool, repo string, notes []string) {
+	if first {
+		_, _ = fmt.Fprintf(w, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", tool, repo, tool)
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintf(w, "  %s\n", n)
+	}
 }
 
 // leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
@@ -650,9 +658,7 @@ func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
 		undo = append(undo, closeLog, func() { _ = filter.Close() })
 	}
 	if sys.IsTTY(os.Stdin) {
-		if restore, err := sys.MakeRaw(os.Stdin); err == nil {
-			undo = append(undo, restore)
-		}
+		undo = append(undo, enterRaw(os.Stdin, os.Stderr, sys.MakeRaw))
 	}
 	return func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -661,14 +667,31 @@ func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
 	}
 }
 
-// relaySignals handles what this process receives while the tool runs. The terminal sends Ctrl-C to the tool's own
-// process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen that takes Ctrl-C as
-// input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a third with SIGKILL.
-// SIGTERM and SIGHUP are relayed.
-func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal) {
+// enterRaw puts the terminal f in raw mode with makeRaw and returns what restores it. When that fails the tool starts
+// with the terminal as it is (line-buffered, echo on), so a note on w says so and why.
+func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) func() {
+	restore, err := makeRaw(f)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "emu lead: note: could not put the terminal in raw mode (%v); the tool starts with the terminal as it is, so input may be line-buffered with echo on and its terminal replies may print as text\n", err)
+		return func() {}
+	}
+	return restore
+}
+
+// relaySignals handles what this process receives while the tool runs, until done is closed. The terminal sends Ctrl-C
+// to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen
+// that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a
+// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed.
+func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}) {
 	var last time.Time
 	presses := 0
-	for sig := range sigs {
+	for {
+		var sig os.Signal
+		select {
+		case sig = <-sigs:
+		case <-done:
+			return
+		}
 		if sig != syscall.SIGINT {
 			_ = cmd.Process.Signal(sig)
 			continue
@@ -683,9 +706,73 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal) {
 		case 2:
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		default:
-			_ = cmd.Process.Kill()
+			killTree(cmd.Process)
 		}
 	}
+}
+
+// killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
+// Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
+// descendants are found by parent pid instead. The tree is read before anything is killed, since a child outlives its
+// parent as an orphan that no longer leads back to it, and read again until nothing new shows up, for a process that
+// forked while the first round was being killed.
+func killTree(p *os.Process) {
+	killed := map[int]bool{}
+	for round := 0; round < 5; round++ {
+		pids := descendants(p.Pid)
+		fresh := false
+		for _, pid := range pids {
+			if !killed[pid] {
+				killed[pid], fresh = true, true
+			}
+		}
+		for _, pid := range pids {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		if !fresh {
+			break
+		}
+	}
+	_ = p.Kill()
+}
+
+// descendants lists the pids below root from `ps`, which macOS and Linux share.
+func descendants(root int) []int {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	return treeBelow(root, string(out))
+}
+
+// treeBelow parses `ps -o pid=,ppid=` output and returns the pids below root, root itself not included.
+func treeBelow(root int, psOut string) []int {
+	kids := map[int][]int{}
+	for _, line := range strings.Split(psOut, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			kids[ppid] = append(kids[ppid], pid)
+		}
+	}
+	var all []int
+	seen := map[int]bool{root: true}
+	queue := []int{root}
+	for len(queue) > 0 {
+		for _, k := range kids[queue[0]] {
+			if !seen[k] {
+				seen[k] = true
+				all = append(all, k)
+				queue = append(queue, k)
+			}
+		}
+		queue = queue[1:]
+	}
+	return all
 }
 
 // runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the
@@ -704,8 +791,10 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go relaySignals(cmd, sigs)
+	relayDone := make(chan struct{})
+	go relaySignals(cmd, sigs, relayDone)
 	err := cmd.Wait()
+	close(relayDone)
 	var ee *exec.ExitError
 	switch {
 	case err == nil:

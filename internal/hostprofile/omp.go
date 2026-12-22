@@ -12,10 +12,11 @@ import (
 // ompProvider is the one domain omp reaches under the profile; --domain adds the provider of another model.
 const ompProvider = "api.anthropic.com"
 
-// ompBuiltin are the built-in tools omp keeps: reads only. omp adds the MCP tools of the servers it loads, and some
+// ompBuiltin are the built-in tools omp keeps: reads only, and ask, which puts a structured choice to the owner and
+// reads and writes nothing. omp adds the MCP tools of the servers it loads, and some
 // tools of its own whatever --tools says, which ompConfig turns off: report_issue and goal (which lets the model keep
 // itself working).
-var ompBuiltin = []string{"read", "grep", "glob"}
+var ompBuiltin = []string{"read", "grep", "glob", "ask"}
 
 // ompAgentWrite are what omp keeps in its agent directory and writes as it runs: its sessions, their blobs, the
 // terminal sessions, and its SQLite stores with their -wal and -shm files (agent.db holds the login it refreshes,

@@ -10,7 +10,7 @@
 --no-skills
 --offline
 --tools
-read,grep,glob
+read,grep,glob,ask
 --- environment
 GIT_CONFIG_GLOBAL=/dev/null
 GIT_CONFIG_NOSYSTEM=1

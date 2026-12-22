@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -235,5 +238,109 @@ func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a second Ctrl-C did not end the tool")
+	}
+}
+
+// A tool that ignores SIGTERM and has started a child of its own: the third Ctrl-C within three seconds must leave no
+// process of the tool's tree running, not only the wrapper.
+func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := "trap '' INT TERM; sleep 60 & echo $! > " + pidFile + "; wait"
+	p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
+	done := make(chan error, 1)
+	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
+	var child int
+	for i := 0; i < 100 && child == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if b, err := os.ReadFile(pidFile); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+	}
+	if child == 0 {
+		t.Fatal("the tool never started its child")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	self := syscall.Getpid()
+	for i := 0; i < 3; i++ {
+		_ = syscall.Kill(self, syscall.SIGINT)
+		time.Sleep(200 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		_ = err // the killed tool's exit status
+	case <-time.After(10 * time.Second):
+		t.Fatal("three Ctrl-Cs did not end the tool")
+	}
+	for i := 0; i < 50; i++ {
+		if !pidAlive(child) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("the tool's child %d survived the third Ctrl-C", child)
+}
+
+// pidAlive is whether pid is a running process; a zombie that nothing has reaped yet is not.
+func pidAlive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	return err != nil || !strings.Contains(string(b), ") Z")
+}
+
+func TestTreeBelow(t *testing.T) {
+	ps := "  1 0\n 10 1\n 11 10\n 12 11\n 20 1\n x y\n"
+	got := treeBelow(10, ps)
+	if !slices.Equal(got, []int{11, 12}) {
+		t.Errorf("treeBelow = %v, want [11 12]", got)
+	}
+}
+
+// relaySignals returns once done is closed, so a launch does not leave its goroutine behind.
+func TestRelaySignalsReturnsWhenDone(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	done, returned := make(chan struct{}), make(chan struct{})
+	go func() { relaySignals(cmd, make(chan os.Signal), done); close(returned) }()
+	close(done)
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relaySignals kept running after done was closed")
+	}
+}
+
+// A terminal that cannot enter raw mode is said, not dropped.
+func TestEnterRawSaysWhenItFails(t *testing.T) {
+	var w bytes.Buffer
+	restore := enterRaw(os.Stdin, &w, func(*os.File) (func(), error) { return nil, errors.New("inappropriate ioctl") })
+	restore()
+	if got := w.String(); !strings.HasPrefix(got, "emu lead: note: ") || !strings.Contains(got, "inappropriate ioctl") {
+		t.Errorf("note = %q", got)
+	}
+	w.Reset()
+	called := false
+	enterRaw(os.Stdin, &w, func(*os.File) (func(), error) { return func() { called = true }, nil })()
+	if w.Len() != 0 || !called {
+		t.Errorf("a working raw mode printed %q or did not restore (%v)", w.String(), called)
+	}
+}
+
+// The profile's notes (the login command) are printed at every launch; the first-use line only the first.
+func TestPrintLeadNotesEveryLaunch(t *testing.T) {
+	notes := []string{"give it a login with omp login"}
+	for _, first := range []bool{true, false} {
+		var w bytes.Buffer
+		printLeadNotes(&w, first, "omp", "/r", notes)
+		if !strings.Contains(w.String(), notes[0]) {
+			t.Errorf("first=%v: notes missing: %q", first, w.String())
+		}
+		if got := strings.Contains(w.String(), "first use"); got != first {
+			t.Errorf("first=%v: first-use line present = %v", first, got)
+		}
 	}
 }
