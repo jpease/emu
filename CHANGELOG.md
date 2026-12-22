@@ -151,6 +151,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- The session guide's "Task tools are not in this session" section names every lead-agent tool, including `task_info`,
+  `task_status`, `task_cancel`, `issue_read` and `outbox_draft` (#262).
 - `emu task ls` and `task_list` read the repo's imported refs and checked-out tips once per listing instead of once for
   each task, and keep the landed check of pushed branches, so a repeat listing no longer runs more git processes for
   each landed task (#248).
