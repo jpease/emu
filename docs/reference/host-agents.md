@@ -132,7 +132,9 @@ emu host serve ~/src/app
   - `task_land_request` (`name`, `branch`);
   - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call.
   - `issue_read` (`number`): one issue of the repo's `issues_repo`, returned only when an owner, member or
-    collaborator wrote every part of it.
+    collaborator wrote every part of it;
+  - `outbox_draft` (`name`, `title`, `body`): a new-issue draft in the lead agent's outbox, which the owner files with
+    `emu outbox --lead`.
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
@@ -158,6 +160,11 @@ emu host serve ~/src/app
     `issues_repo`, a number `gh` cannot fetch as an issue of it (a pull request included) and anything but one
     positive number refuse it too. The `call issue_read` line in the session record names the number, never the
     text (D-558).
+  - `outbox_draft` returns `{"written": true, "filed": false, "draft", "sha256", "owner_step", "note", "untrusted":
+    true}`, `owner_step` being `emu outbox --lead REPO`. It writes a `create` draft to the lead agent's outbox on the
+    host and files nothing; the owner reads, confirms and files it ([The lead agent's
+    drafts](github-outbox.md#the-lead-agents-drafts-emu-outbox---lead) lists what it refuses). The `call outbox_draft`
+    line names the draft and its SHA-256, never the text (D-559).
   - `task_review` returns the `emu review --task --json` object with an `unchanged` list beside `branches`: a branch
     still at a commit the task was seeded with is moved there, as in `task_result` (see **Unchanged branches**), and
     is refused as `branch`. With `branch` it returns
@@ -206,7 +213,7 @@ emu host serve ~/src/app
   tool can go around it (design section 1.2). The lock-down profile ([below](#the-lead-agents-lock-down-profile))
   removes those tools and runs the agent under srt (confinement is required).
 
-Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260, D-557, D-558 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260, D-557, D-558, D-559 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## The lead agent's lock-down profile
 

@@ -280,7 +280,9 @@ type callRecord struct {
 	tool           string
 	task           workspace.Task // Parent is always the bound repo's; Name and Slug once the call named a task
 	branch, commit string
-	issues         []int // task_start and issue_read: the issue numbers named, never their text
+	issues         []int  // task_start and issue_read: the issue numbers named, never their text
+	draft          string // outbox_draft: the draft's name, once it is a valid one
+	draftSHA       string // outbox_draft: the draft's SHA-256, once it parsed
 }
 
 // maxRecordedError caps a refusal's text in the record and the log: it can quote a caller's argument.
@@ -288,7 +290,8 @@ const maxRecordedError = 512
 
 // note writes the call to the session record and one line to the server's log.
 func (s *Server) note(rec callRecord, err error) {
-	call := workspace.ControlCall{Tool: rec.tool, Branch: rec.branch, Commit: rec.commit, Issues: rec.issues}
+	call := workspace.ControlCall{Tool: rec.tool, Branch: rec.branch, Commit: rec.commit, Issues: rec.issues, Draft: rec.draft,
+		DraftSHA256: rec.draftSHA}
 	outcome := "ok"
 	if err != nil {
 		call.Error = clip(err.Error(), maxRecordedError)

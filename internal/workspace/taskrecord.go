@@ -141,6 +141,8 @@ func landRecorded(c *config.Config, id string) bool {
 type ControlCall struct {
 	Tool, Branch, Commit, Error string
 	Issues                      []int // task_start and issue_read: the issue numbers named, never their text
+	// outbox_draft: the draft's file name (the lead agent's, checked by ghctx.CheckName) and SHA-256, never its text
+	Draft, DraftSHA256 string
 }
 
 // NoteControlCall records one tool call on the control surface. a.Task may name a task the repo does not have,
@@ -149,6 +151,7 @@ func NoteControlCall(c *config.Config, a TaskAction, call ControlCall) {
 	a.Surface = SurfaceControl
 	e := a.event(ActionCall)
 	e.Call, e.Branch, e.Commit, e.Error, e.Issues = call.Tool, call.Branch, call.Commit, call.Error, call.Issues
+	e.Draft, e.DraftSHA256 = call.Draft, call.DraftSHA256
 	NoteSession(c, e)
 }
 

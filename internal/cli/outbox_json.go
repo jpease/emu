@@ -8,8 +8,11 @@ import (
 // outboxDoc is one route's outbox in `emu outbox --json`. Task is "" for the repo's own outbox, IssuesRepo "" when
 // unset, Route "" when the workspace has state on one route only.
 type outboxDoc struct {
-	Repo       string `json:"repo"`
-	Task       string `json:"task"`
+	Repo string `json:"repo"`
+	Task string `json:"task"`
+	// Lead is true for the lead agent's outbox (emu outbox --lead, D-559): drafts the lead agent wrote with
+	// outbox_draft, not a session.
+	Lead       bool   `json:"lead"`
 	Route      string `json:"route"`
 	Dir        string `json:"dir"`
 	IssuesRepo string `json:"issues_repo"`
@@ -57,6 +60,7 @@ func (ob outbox) doc() outboxDoc {
 	if ob.task != nil {
 		d.Task = ob.task.String()
 	}
+	d.Lead = ob.lead
 	if !ob.target.IsZero() {
 		d.IssuesRepo = ob.target.String()
 		d.Visibility = ob.vis

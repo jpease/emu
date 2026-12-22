@@ -23,13 +23,15 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-const outboxUsage = `usage: emu outbox [--task NAME] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
+const outboxUsage = `usage: emu outbox [--task NAME | --lead] [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]
 
 Lists, shows or sends the issue drafts a session's agent wrote to ~/emu-outbox/NAME.md in its HOME. --file sends
 them with the host's gh to the repo's issues_repo, asking for each; nothing from a draft runs.
 
   repo         the git repository (default: the one containing the current directory)
   --task NAME  the drafts the agent of the repo's task NAME wrote, in that task's own HOME (see emu task start),
+               instead of the repo's own
+  --lead       the drafts the repo's lead agent wrote with its outbox_draft tool (see emu lead), kept on the host,
                instead of the repo's own
   --json       list the drafts as a JSON array, one object per route
   --show NAME  print one draft as it would be sent, with the tracker's visibility and the secret scan's result
@@ -47,6 +49,7 @@ Docs: {docs}/reference/github-outbox.md#listing-drafts-emu-outbox
 type outboxCommand struct {
 	repo, show      string
 	task            *repo.TaskName // --task: the task whose HOME holds the drafts; nil for the repo's own
+	lead            bool           // --lead: the lead agent's drafts (D-559)
 	file, yes, json bool
 	sums            map[string]string // --sum NAME=SHA256
 	digest          string            // --reviewed
@@ -117,12 +120,7 @@ func parseOutboxCommand(args []string) (Command, error) {
 			if err != nil {
 				return nil, err
 			}
-		case a == "--file":
-			o.file = true
-		case a == "--yes":
-			o.yes = true
-		case a == "--json":
-			o.json = true
+		case o.setSwitch(a):
 		case sys.IsHelp(a):
 			return nil, sys.UsageError{Help: true}
 		case strings.HasPrefix(a, "-"):
@@ -135,10 +133,28 @@ func parseOutboxCommand(args []string) (Command, error) {
 	return o, o.check(pos)
 }
 
+// setSwitch records a flag that takes no value (--file, --lead, --yes, --json) and reports whether a was one.
+func (o *outboxCommand) setSwitch(a string) bool {
+	p := map[string]*bool{"--file": &o.file, "--lead": &o.lead, "--yes": &o.yes, "--json": &o.json}[a]
+	if p != nil {
+		*p = true
+	}
+	return p != nil
+}
+
 func (o outboxCommand) check(pos []string) error {
 	switch {
 	case len(pos) > 1:
 		return sys.UsageError{Msg: "unexpected argument: " + pos[1]}
+	case o.lead && o.task != nil:
+		return sys.UsageError{Msg: "--lead and --task do not go together"}
+	}
+	return o.checkFile()
+}
+
+// checkFile refuses the flags that apply only to --file, --file --yes or listing when given without them.
+func (o outboxCommand) checkFile() error {
+	switch {
 	case o.yes && !o.file:
 		return sys.UsageError{Msg: "--yes applies only to --file"}
 	case (len(o.sums) > 0 || o.digest != "") && !o.yes:
@@ -158,6 +174,7 @@ func (o outboxCommand) check(pos []string) error {
 type outbox struct {
 	root       repo.Path
 	task       *repo.TaskName // the task whose HOME holds the drafts; nil for the repo's own
+	lead       bool           // the lead agent's outbox (D-559), kept under $EMU_STATE rather than in a HOME
 	target     ghctx.Repo     // the repo's issues_repo; zero when unset
 	policyFile string         // the policy file the target was read from, for the refusal that names it
 	drafts     []ghctx.Draft
@@ -190,7 +207,14 @@ type outbox struct {
 }
 
 func (o outboxCommand) Exec(c *config.Config) error {
-	obs, err := loadOutboxes(c, cmp.Or(o.repo, "."), o.task)
+	var obs []outbox
+	var err error
+	if o.lead {
+		obs, err = loadLeadOutbox(c, cmp.Or(o.repo, "."))
+	} else {
+		noteLeadDrafts(c, cmp.Or(o.repo, "."), o.task, os.Stderr)
+		obs, err = loadOutboxes(c, cmp.Or(o.repo, "."), o.task)
+	}
 	if err != nil {
 		return err
 	}
@@ -346,6 +370,83 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 	return obs, nil
 }
 
+// leadRoot is the repo whose lead agent's outbox arg names: the repo at arg, or its main checkout when arg is a
+// linked worktree with no [repo] table of its own, as the control surface binds it (Policy.TaskRepo, D-240); its slug;
+// the slugs whose quarantine refuses --file (the repo's and arg's own); and the policy.
+func leadRoot(c *config.Config, arg string) (repo.Path, repo.Slug, []repo.Slug, *policy.Policy, error) {
+	ctx := context.Background()
+	dir, err := repo.ResolveRepo(ctx, arg)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	root := p.TaskRepo(ctx, dir)
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	own, err := repo.SlugOf(dir)
+	if err != nil {
+		return repo.Path{}, repo.Slug{}, nil, nil, err
+	}
+	return root, slug, []repo.Slug{slug, own}, p, nil
+}
+
+// loadLeadOutbox reads the lead agent's outbox of the repo at arg (D-559): the drafts outbox_draft wrote under
+// $EMU_STATE, with their own filed record and lock. The issues_repo, unattended_overrides and quarantine are the
+// repo's, as for its own outbox.
+func loadLeadOutbox(c *config.Config, arg string) ([]outbox, error) {
+	root, slug, marks, p, err := leadRoot(c, arg)
+	if err != nil {
+		return nil, err
+	}
+	raw, skipped, err := workspace.ReadLeadOutbox(c, slug)
+	if err != nil {
+		return nil, err
+	}
+	ob := outbox{root: root, lead: true, target: p.Repo(root.String()).IssuesRepo, policyFile: p.PolicyPath(), skipped: skipped,
+		record: workspace.LeadOutboxRecordPath(c, slug), dir: workspace.LeadOutboxDir(c, slug),
+		quarantined: refuseQuarantinedAny(c, marks),
+		unattended:  p.Unattended(root.String(), policy.OverrideOutbox), host: p.GHHost,
+		note: func(filed []workspace.FiledDraft, err error) {
+			e := workspace.SessionEvent{Event: workspace.EventOutbox, Repo: root.String(), Slug: slug.String(), Filed: filed}
+			if err != nil {
+				e.Error = err.Error()
+			}
+			workspace.NoteSession(c, e)
+		},
+		lock: func() (func(), error) {
+			return lockVisibly(c, "outbox-lead-"+slug.String(), "emu outbox --lead --file", os.Stderr)
+		}}
+	if ob.drafts, ob.refused, err = ghctx.ReadDrafts(raw); err != nil {
+		return nil, err
+	}
+	if ob.filed, err = ghctx.LoadFiled(ob.record); err != nil {
+		return nil, err
+	}
+	return []outbox{ob}, nil
+}
+
+// noteLeadDrafts says on w, before the repo's own outbox is read (which can fail for a repo that never ran a session
+// of its own), that the repo's lead agent left drafts, and the command that lists them. Nothing for a task's outbox,
+// or when there are none or the repo cannot be resolved.
+func noteLeadDrafts(c *config.Config, arg string, task *repo.TaskName, w io.Writer) {
+	if task != nil {
+		return
+	}
+	root, slug, _, _, err := leadRoot(c, arg)
+	if err != nil {
+		return
+	}
+	if names, err := workspace.LeadDrafts(c, slug); err == nil && len(names) > 0 {
+		_, _ = fmt.Fprintf(w, "note: the lead agent left %d draft(s) for %s; list them with: %s\n", len(names), root,
+			sys.NewAction("", "emu", "outbox", "--lead", root.String()).Command)
+	}
+}
+
 // refuseQuarantinedAny is the quarantine refusal of the first of slugs that is quarantined, nil when none is.
 func refuseQuarantinedAny(c *config.Config, slugs []repo.Slug) error {
 	for _, s := range slugs {
@@ -358,6 +459,9 @@ func refuseQuarantinedAny(c *config.Config, slugs []repo.Slug) error {
 
 // owner names whose drafts these are: the repo, or its task.
 func (ob outbox) owner() string {
+	if ob.lead {
+		return "the lead agent of " + ob.root.String()
+	}
 	if ob.task == nil {
 		return ob.root.String()
 	}
@@ -369,6 +473,9 @@ func (ob outbox) command(name string, args ...string) sys.Action {
 	words := append([]string{"emu", "outbox"}, args...)
 	if ob.task != nil {
 		words = append(words, "--task", ob.task.String())
+	}
+	if ob.lead {
+		words = append(words, "--lead")
 	}
 	return sys.NewAction(name, append(words, ob.root.String())...)
 }

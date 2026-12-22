@@ -277,6 +277,8 @@ func TestLogLineShowsTaskActions(t *testing.T) {
 			Branch: "feat\x1b[2J", Commit: "0123456789abcdef"}, "call task_land_request fix via control branch feat[2J 0123456789ab"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_start", Task: "fix", Surface: workspace.SurfaceControl,
 			Issues: []int{187, 197}}, "call task_start fix via control --issue 187 --issue 197"},
+		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "outbox_draft", Surface: workspace.SurfaceControl,
+			Draft: "login\x1b[2J.md", DraftSHA256: "0123456789abcdef0123"}, "call outbox_draft via control draft login[2J.md 0123456789ab"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "start", Task: "fix", Surface: workspace.SurfaceControl, Tool: "claude",
 			Yolo: true, Issues: []int{187}}, "start fix via control claude --yolo --issue 187"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_status", Surface: workspace.SurfaceControl,

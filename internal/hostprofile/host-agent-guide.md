@@ -34,7 +34,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   checked-out branch or another finished task's branch that conflicts, with the paths), and the agent's handoff note.
   When the task's agent left issue drafts (`outbox_drafts` above 0), `allowed_actions` lists `outbox`, the owner's
   step: show the owner the command, which lets them read the drafts and file the ones they choose. Something the
-  handoff note says the agent found and left alone, with no draft for it, is filed nowhere: name it to the owner.
+  handoff note says the agent found and left alone, with no draft for it, is filed nowhere: draft it with
+  `outbox_draft` or name it to the owner.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, `tool`, `model`,
   times, branch count, verify result, `superseded` and `conflicts` counts. Call it before you start anything: a task for
   the owner's issue may already exist from an earlier lead, and a second one for it wastes a slot and may conflict. Read
@@ -56,6 +57,17 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again
   later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when a slot frees.
   Queued tasks start in no set order and wait without a time limit; cancel the ones you no longer need.
+
+## Draft issues for the owner
+
+- `outbox_draft` (`name`, `title`, `body`) writes a new issue for the repo's tracker into your outbox. It files
+  nothing: the owner reads your drafts with `emu outbox --lead REPO` (its `owner_step`) and confirms each one they
+  file. Use it when the owner asks you to record what you found, or for friction, a bug outside the work or a
+  finding no task is handling. `name` is a file name such as `export-check.md`, never reused. Write the body as a
+  complete issue: what happened, where, and why it matters.
+- Never put a secret in a draft; emu refuses one it finds. The tracker may be public. A draft names no labels and
+  acts on no existing issue: only the owner comments, labels or closes. When 20 drafts wait unfiled, emu refuses
+  more: tell the owner.
 
 ## Plan a batch
 

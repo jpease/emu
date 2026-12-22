@@ -37,7 +37,7 @@ Contents:
 | --- | --- | --- |
 | `review [--json] [--task NAME] [--branch NAME] [repo]` | Lists imported branches, or shows one's commits and diff, without running repo code. | [Reviewing imported work](review.md#the-branch-view) |
 | `verify [--json] [--task NAME] [--branch NAME] [repo]` | Runs the policy `verify` command now, as `emu import` does, against `HEAD` or an imported branch; exits 1 when its result flags the commit. | [Verifying imported branches](verify.md#verifying-imported-branches) |
-| `outbox [--task NAME] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (with the host's `gh`, after confirmation) the issue drafts a session wrote. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
+| `outbox [--task NAME \| --lead] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (with the host's `gh`, after confirmation) the issue drafts a session wrote, or with `--lead` the lead agent's. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
 | `log [--json] [repo]` | Prints the repo's session record: each session's tool, profile, flags, start, end and why, imports and filed drafts. | [Reading the record](session-record.md#reading-the-record) |
 
 ## Workspaces and cleanup

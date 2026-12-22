@@ -88,6 +88,10 @@ type SessionEvent struct {
 	SendSHA256 string   `json:"send_sha256,omitempty"`
 	Base       string   `json:"base,omitempty"`    // send: the host branch --base resets the task's workspace to (D-300)
 	Dropped    bool     `json:"dropped,omitempty"` // forget: the task's imported refs were deleted too (#98)
+	// call outbox_draft: the draft the lead agent wrote to its outbox (D-559), by name (untrusted) and SHA-256, never
+	// its text
+	Draft       string `json:"draft,omitempty"`
+	DraftSHA256 string `json:"draft_sha256,omitempty"`
 }
 
 // ImportedBranch is one branch of an import as the record keeps it. Branch is the agent's name for it (untrusted).

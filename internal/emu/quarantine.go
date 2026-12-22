@@ -303,6 +303,22 @@ func startFields(e workspace.SessionEvent) []string {
 	return append(f, "addr "+e.Addr, "image "+e.Image)
 }
 
+// namedFields are what a task action or call named: a branch and its commit, and an outbox_draft's draft and its
+// SHA-256, each hash cut to 12 characters.
+func namedFields(e workspace.SessionEvent) []string {
+	var f []string
+	if e.Branch != "" {
+		f = append(f, "branch "+sys.SanitizeLine(e.Branch))
+	}
+	if e.Commit != "" {
+		f = append(f, e.Commit[:min(12, len(e.Commit))])
+	}
+	if e.Draft != "" {
+		f = append(f, "draft "+sys.SanitizeLine(e.Draft), e.DraftSHA256[:min(12, len(e.DraftSHA256))])
+	}
+	return f
+}
+
 // taskSummary is a task action: what, which task, who called, and the action's own fields. A send shows the text's
 // length and SHA-256, never the text; a control-surface call shows the tool and, for a land request, the branch and
 // tip it named.
@@ -324,12 +340,7 @@ func taskSummary(e workspace.SessionEvent) string {
 	for _, n := range e.Issues {
 		f = append(f, "--issue "+strconv.Itoa(n))
 	}
-	if e.Branch != "" {
-		f = append(f, "branch "+sys.SanitizeLine(e.Branch))
-	}
-	if e.Commit != "" {
-		f = append(f, e.Commit[:min(12, len(e.Commit))])
-	}
+	f = append(f, namedFields(e)...)
 	if e.Action == workspace.ActionLand {
 		f = append(f, e.Mode, "confirmed "+sys.SanitizeLine(e.Confirmed))
 		if e.PushRepo != "" {

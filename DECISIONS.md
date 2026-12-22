@@ -41,10 +41,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -9293,3 +9293,50 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Letting `allow_public_tracker` lift it: that key admits strangers' text to a worker on the dev profile, a
     sandbox the owner chose to expose; the lead runs on the host.
   - A list or search tool (`--issues`): the list carries no association, so its text could not be attributed.
+
+### The lead agent drafts new issues into an outbox of its own, which the owner files with `emu outbox --lead` (#252) {#D-559}
+
+- **Decision (owner, 2026-12-21, in #252, on the tool; implementer on where the drafts live):** the control surface
+  gets `outbox_draft` (`name`, `title`, `body`). It writes one new-issue draft for the bound repo's `issues_repo`; the
+  owner lists, reads and files the drafts with `emu outbox --lead REPO`, which confirms each as `emu outbox --file`
+  does. No tool files.
+  - **Where:** `$EMU_STATE/outbox/lead/<repo slug>/NAME.md` (mode 600, directory 700), keyed by the repo the surface
+    is bound to (its main checkout from a linked worktree, D-240). Neither a session nor the lead's sandbox writes
+    under `$EMU_STATE`. What was filed is recorded in `$EMU_STATE/outbox/<slug>.lead.json`, with its own lock.
+  - **New issues only:** emu writes the front matter (a quoted `title`) around the lead's values. A title with a line
+    break is refused before anything is composed, and the file must parse back (`ghctx.ParseDraft`) as a `create`
+    draft of exactly that title and body, with no labels, `issue` or `repo`. So no value adds a key or an op.
+  - **Checks, each refusing with nothing written:** an `issues_repo`; no quarantine of the repo's main checkout or of
+    the bound work tree; a plain draft name the outbox does not have (a draft is never replaced, so what the owner
+    read under a name is what is filed); everything the outbox's reader checks (title of 1 to 256 characters, a body,
+    at most 64 KiB, no control, C1 or bidi characters); gitleaks, as for a task's prompt (a finding or a failed scan
+    refuses, a missing gitleaks writes and says so); at most 20 drafts not yet filed (`workspace.MaxLeadPending`)
+    and 200 files (`ghctx.MaxDrafts`, what `emu outbox` reads).
+  - **Record:** the `call outbox_draft` line carries `draft` and `draft_sha256`, never the text; the server's output
+    names the draft and `emu outbox --lead`.
+  - **The owner's side:** `emu outbox --lead` is the repo outbox's code with the lead's drafts: listing, `--show`, the
+    secret scan again, visibility, the confirmation of each draft, `--yes` only with `--sum` or `--reviewed` and the
+    repo's `unattended_overrides`, and `--file` refused while the repo is quarantined. Its header says
+    `outbox of the lead agent of REPO`, its commands carry `--lead`, and `--json` has `"lead": true`. A plain
+    `emu outbox REPO` prints a note on stderr when the lead's outbox holds drafts.
+- **Reason:** the owner asked a lead to open issues for the friction it hit. It had no way to file or draft one, so a
+  finding survived only if a task was spent writing it down. A draft is the outbox's existing shape: the owner reads
+  it and files it under their login after emu's confirmation, which is where the tracker's gate already is.
+  - A flag of its own, as `--task` is (D-310), keeps the lead's drafts apart from the sessions' drafts the owner
+    reviews, and lets `emu outbox --lead` work for a repo that never ran a session of its own, whose own outbox read
+    fails for want of a HOME.
+- **Consequence:**
+  - The lead can put text of its choosing, which may come from session output or an issue it read, in front of the
+    owner as a proposed issue. It reaches the tracker only through the owner's confirmation; the secret scan runs at
+    the write and again at `--file`.
+  - Drafts stay on the host until the owner deletes them; filed ones count toward the 200 files and leave the 20
+    pending. `emu rm` of the repo does not remove them.
+  - The surface has eleven tools.
+- **Rejected:**
+  - Comment, label and close drafts: the issue asks for new issues only, and each acts on an issue someone else wrote.
+  - Labels on a new draft: no part of the issue asks for them, and the owner can add them when filing.
+  - Writing into the repo's own HOME outbox: the lead has no session, the HOME may not exist or may be a VM store's
+    `home.tar`, and the drafts would mix with a session's.
+  - Listing the lead's drafts inside the plain `emu outbox` output: that read fails for a repo with no session HOME,
+    which is the common case for a repo driven by a lead.
+  - A tool that files after the lead's own approval dialog: filing stays the owner's step (R8).

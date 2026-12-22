@@ -136,6 +136,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--task", text("NAME"), "the drafts of the repo's task NAME instead of the repo's own"},
+			{"--lead", valueHint{}, "the drafts the repo's lead agent wrote, instead of the repo's own"},
 			{"--json", valueHint{}, "list the drafts as a JSON array"},
 			{"--show", text("NAME"), "print one draft"},
 			{"--file", valueHint{}, "file the drafts with the host's gh, confirming each"},

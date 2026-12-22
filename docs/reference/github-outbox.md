@@ -9,6 +9,7 @@ Contents:
 - [Writing drafts](#writing-drafts)
 - [Listing drafts (`emu outbox`)](#listing-drafts-emu-outbox)
 - [A task's drafts (`emu outbox --task`)](#a-tasks-drafts-emu-outbox---task)
+- [The lead agent's drafts (`emu outbox --lead`)](#the-lead-agents-drafts-emu-outbox---lead)
 - [Sending drafts (`emu outbox --file`)](#sending-drafts-emu-outbox---file)
 - [Outbox JSON (`emu outbox --json`)](#outbox-json-emu-outbox---json)
 
@@ -37,6 +38,7 @@ emu outbox                        # list the session's drafts
 emu outbox --show issue-a.md      # print one as it would be sent
 emu outbox --file                 # send them, asking for each
 emu outbox --task fix-login       # list the drafts of the repo's task fix-login
+emu outbox --lead                 # list the drafts the repo's lead agent wrote with outbox_draft
 ```
 
 Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
@@ -198,6 +200,36 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 - What was sent is recorded per task workspace (`$EMU_STATE/outbox/<task slug>.json`, deleted with the task), and `--file` locks that record. `--file` refuses (`try: emu log REPO`) while the repo's main checkout or the task workspace is quarantined, as for a quarantined repo's own outbox.
 - `emu task result` lists the command as its `outbox` next step while the task's outbox holds a draft. `NAME` is resolved as `emu import --task` resolves it: in a linked worktree, it is the main checkout's task.
 
+## The lead agent's drafts (`emu outbox --lead`)
+
+- A lead agent (`emu lead`) has no HOME of a session. Its control-surface tool `outbox_draft` (`name`, `title`, `body`)
+  writes a new-issue draft to `$EMU_STATE/outbox/lead/<repo slug>/NAME.md` on the host (mode 600, in a mode 700
+  directory), which neither a session nor the lead's sandbox can write. `emu outbox --lead [--json | --show D |
+  --file ...] REPO` lists, shows and files them.
+- `outbox_draft` writes only `create` drafts: emu writes the front matter (`title`) around the lead's title and body,
+  and refuses one that does not read back as exactly that draft, so no labels, `op`, `issue` or `repo` key reaches
+  the file. It refuses, writing nothing: a repo with no `issues_repo`; a quarantined repo (its main checkout, or the
+  linked worktree the surface is bound to); a name that is not a plain `NAME.md` or that the outbox already has (a
+  draft is never replaced); a title that is not one line; any draft the outbox's reader would refuse (an empty or
+  over-long title, an empty body, more than 64 KiB, control characters); a secret gitleaks finds in the title or body,
+  or a scan that fails (without gitleaks it writes the draft and says the scan was skipped); and a write while 20 of
+  the lead's drafts are not filed, or the outbox holds 200 files.
+- The tool files nothing. Its result has `"written": true`, `"filed": false`, the draft's `sha256` and
+  `owner_step`, `emu outbox --lead REPO`; its call line in the session record names the draft and its SHA-256, never
+  the text, and the server's output says where it is.
+- Everything else is the repo outbox's: the listing (its header says `# outbox of the lead agent of REPO`), `--show`,
+  the secret scan, the visibility, `--file` asking for each draft, `--yes` with `--sum` or `--reviewed`,
+  `--accept-secret`, the repo's `issues_repo` and `unattended_overrides`. Every command emu prints for it carries
+  `--lead`, and `--json` has `"lead": true`.
+- What was sent is recorded in `$EMU_STATE/outbox/<repo slug>.lead.json`, apart from the repo's own record, and
+  `--file` takes its own lock. `--file` refuses (`try: emu log REPO`) while the repo is quarantined. In a linked
+  worktree with no policy table of its own, `--lead` reads the main checkout's lead outbox, as the control surface
+  binds it.
+- A plain `emu outbox REPO` prints a note on stderr when the lead's outbox holds drafts, with the `--lead` command.
+  `--lead` and `--task` do not go together.
+
+Design: D-559 ([DECISIONS.md](../../DECISIONS.md)).
+
 ## Sending drafts (`emu outbox --file`)
 
 The outbox is a way out of a session on every `--net` profile, `llm` included: what a draft says is posted under your login. So `emu outbox --file` checks each ready draft and asks before sending it (`y` or `yes`).
@@ -246,5 +278,5 @@ A confirmed draft runs one command:
 
 ## Outbox JSON (`emu outbox --json`)
 
-- `emu outbox --json` lists the drafts instead of the text listing. It prints an array with one object per route: `{"repo", "task", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
-- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` before `REPO` for a task's outbox) while a draft is `ready`, `issues_repo` is set and the repo (for a task's outbox, also the task workspace) is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
+- `emu outbox --json` lists the drafts instead of the text listing. It prints an array with one object per route: `{"repo", "task", "lead", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
+- `allowed_actions` is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` before `REPO` for a task's outbox, `--lead` for the lead agent's) while a draft is `ready`, `issues_repo` is set and the repo (for a task's outbox, also the task workspace) is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.

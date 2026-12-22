@@ -426,12 +426,12 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 			t.Errorf("%s: schema allows properties it does not name", tl.Name)
 		}
 		for p := range tl.InputSchema["properties"].(map[string]any) {
-			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names", "wait", "issues", "number"}, p) {
+			if !slices.Contains([]string{"name", "prompt", "base", "text", "branch", "tool", "model", "wait_seconds", "state", "names", "wait", "issues", "number", "title", "body"}, p) {
 				t.Errorf("%s takes %q", tl.Name, p)
 			}
 		}
 	}
-	want := []string{"task_start", "task_status", "task_result", "task_list", "task_send", "task_cancel", "task_review", "task_land_request", "task_info", "issue_read"}
+	want := []string{"task_start", "task_status", "task_result", "task_list", "task_send", "task_cancel", "task_review", "task_land_request", "task_info", "issue_read", "outbox_draft"}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools = %v; want %v", names, want)
 	}

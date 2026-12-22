@@ -615,7 +615,7 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 
 - It binds to the repo when it starts.
 - It serves the tools `task_start`, `task_status`, `task_result`, `task_list`, `task_send`, `task_cancel`,
-  `task_review`, `task_land_request`, `task_info` and `issue_read` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
+  `task_review`, `task_land_request`, `task_info`, `issue_read` and `outbox_draft` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
   `$EMU_STATE/host/<repo slug>.sock`. There is one server per repo, held by a lock beside the socket.
 - The lead's tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
   It copies bytes between its stdio and the socket and decides nothing.
@@ -628,6 +628,9 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
   only when an owner, member or collaborator wrote every part of it (D-524), checked on every call. Issue text then
   reaches the lead agent, which can start tasks and request landings; landing stays behind the owner's confirmation
   (R6), and the text is marked as R4 marks session text.
+- `outbox_draft` (#252, D-559) writes a new-issue draft to the lead agent's outbox on the host, after a gitleaks
+  scan; the owner lists, reads and files it with `emu outbox --lead`, behind the outbox's own confirmation. No tool
+  files, comments, labels or closes (R8: `--file` stays a person's step).
 - `task_send` runs `emu task send` (#271, D-151). `task_review` does not mark a branch reviewed. `task_land_request`
   records the request and returns `emu land --task NAME --branch B REPO` for the owner; it lands nothing.
 - `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count,

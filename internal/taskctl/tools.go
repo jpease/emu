@@ -80,7 +80,8 @@ func startTool() tool {
 }
 
 // tools is the surface: emu's task verbs (docs/design/host-tasks.md section 5), task_info, a read of the owner's
-// policy for the bound repo (D-557), and issue_read, a read of one issue of its tracker (D-558), and nothing else.
+// policy for the bound repo (D-557), issue_read, a read of one issue of its tracker (D-558), and outbox_draft, a
+// draft for the owner to file (D-559), and nothing else.
 func tools() []tool {
 	return []tool{
 		startTool(),
@@ -138,6 +139,7 @@ func tools() []tool {
 		},
 		infoTool(),
 		issueTool(),
+		draftTool(),
 	}
 }
 
