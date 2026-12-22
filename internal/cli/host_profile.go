@@ -12,8 +12,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -681,8 +683,9 @@ func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) f
 // relaySignals handles what this process receives while the tool runs, until done is closed. The terminal sends Ctrl-C
 // to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen
 // that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a
-// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed.
-func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}) {
+// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed. Before the SIGTERM it records
+// the tool's descendants in rec, for the sweep after the tool exits.
+func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, rec *treeRecord) {
 	var last time.Time
 	presses := 0
 	for {
@@ -704,9 +707,58 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}) {
 		switch presses {
 		case 1:
 		case 2:
+			rec.record(cmd.Process.Pid)
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		default:
-			killTree(cmd.Process)
+			rec.record(cmd.Process.Pid)
+			killTree(cmd.Process, rec)
+		}
+	}
+}
+
+// proc is a process as `ps` shows it: its pid and the time it started, which tells it from an unrelated process that
+// later got the same pid.
+type proc struct {
+	pid   int
+	start string
+}
+
+// treeRecord holds the descendants of the tool seen when a second Ctrl-C ended it. A tool that exits on SIGTERM leaves
+// a child that ignores it running, and no third press can follow once the tool is gone, so sweep kills what is left.
+type treeRecord struct {
+	mu    sync.Mutex
+	procs []proc
+}
+
+// record adds the descendants of root now alive to the record.
+func (r *treeRecord) record(root int) {
+	ps := descendants(root)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range ps {
+		if !slices.Contains(r.procs, p) {
+			r.procs = append(r.procs, p)
+		}
+	}
+}
+
+// sweep SIGKILLs every recorded process that is still the one recorded: a pid now started at another time belongs to
+// some other process and is left alone.
+func (r *treeRecord) sweep() {
+	r.mu.Lock()
+	recorded := r.procs
+	r.procs = nil
+	r.mu.Unlock()
+	if len(recorded) == 0 {
+		return
+	}
+	alive := map[proc]bool{}
+	for _, p := range psRows() {
+		alive[proc{p.pid, p.start}] = true
+	}
+	for _, p := range recorded {
+		if alive[p] {
+			_ = syscall.Kill(p.pid, syscall.SIGKILL)
 		}
 	}
 }
@@ -716,58 +768,78 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}) {
 // descendants are found by parent pid instead. The tree is read before anything is killed, since a child outlives its
 // parent as an orphan that no longer leads back to it, and read again until nothing new shows up, for a process that
 // forked while the first round was being killed.
-func killTree(p *os.Process) {
+func killTree(p *os.Process, rec *treeRecord) {
 	killed := map[int]bool{}
 	for round := 0; round < 5; round++ {
-		pids := descendants(p.Pid)
+		ps := descendants(p.Pid)
 		fresh := false
-		for _, pid := range pids {
-			if !killed[pid] {
-				killed[pid], fresh = true, true
+		for _, q := range ps {
+			if !killed[q.pid] {
+				killed[q.pid], fresh = true, true
 			}
 		}
-		for _, pid := range pids {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		for _, q := range ps {
+			_ = syscall.Kill(q.pid, syscall.SIGKILL)
 		}
 		if !fresh {
 			break
 		}
 	}
 	_ = p.Kill()
+	rec.mu.Lock()
+	rec.procs = nil
+	rec.mu.Unlock()
 }
 
-// descendants lists the pids below root from `ps`, which macOS and Linux share.
-func descendants(root int) []int {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+// psRows lists every process from `ps` (pid, parent pid, start time), which macOS and Linux share.
+func psRows() []procRow {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=").Output()
 	if err != nil {
 		return nil
 	}
-	return treeBelow(root, string(out))
+	return parsePS(string(out))
 }
 
-// treeBelow parses `ps -o pid=,ppid=` output and returns the pids below root, root itself not included.
-func treeBelow(root int, psOut string) []int {
-	kids := map[int][]int{}
+type procRow struct {
+	proc
+	ppid int
+}
+
+// parsePS parses `ps -o pid=,ppid=,lstart=` output; lstart is five words ("Mon Dec 22 04:22:41 2026").
+func parsePS(psOut string) []procRow {
+	var rows []procRow
 	for _, line := range strings.Split(psOut, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 2 {
+		if len(f) != 7 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
 		if err1 == nil && err2 == nil {
-			kids[ppid] = append(kids[ppid], pid)
+			rows = append(rows, procRow{proc{pid, strings.Join(f[2:], " ")}, ppid})
 		}
 	}
-	var all []int
+	return rows
+}
+
+// descendants lists the processes below root.
+func descendants(root int) []proc { return treeBelow(root, psRows()) }
+
+// treeBelow returns the processes below root in rows, root itself not included.
+func treeBelow(root int, rows []procRow) []proc {
+	kids := map[int][]procRow{}
+	for _, r := range rows {
+		kids[r.ppid] = append(kids[r.ppid], r)
+	}
+	var all []proc
 	seen := map[int]bool{root: true}
 	queue := []int{root}
 	for len(queue) > 0 {
 		for _, k := range kids[queue[0]] {
-			if !seen[k] {
-				seen[k] = true
-				all = append(all, k)
-				queue = append(queue, k)
+			if !seen[k.pid] {
+				seen[k.pid] = true
+				all = append(all, k.proc)
+				queue = append(queue, k.pid)
 			}
 		}
 		queue = queue[1:]
@@ -791,10 +863,13 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	relayDone := make(chan struct{})
-	go relaySignals(cmd, sigs, relayDone)
+	relayDone, relayExited := make(chan struct{}), make(chan struct{})
+	rec := &treeRecord{}
+	go func() { relaySignals(cmd, sigs, relayDone, rec); close(relayExited) }()
 	err := cmd.Wait()
 	close(relayDone)
+	<-relayExited
+	rec.sweep()
 	var ee *exec.ExitError
 	switch {
 	case err == nil:

@@ -290,10 +290,79 @@ func pidAlive(pid int) bool {
 }
 
 func TestTreeBelow(t *testing.T) {
-	ps := "  1 0\n 10 1\n 11 10\n 12 11\n 20 1\n x y\n"
-	got := treeBelow(10, ps)
+	ps := "  1 0 Mon Dec 22 04:00:00 2026\n 10 1 Mon Dec 22 04:00:01 2026\n 11 10 Mon Dec 22 04:00:02 2026\n" +
+		" 12 11 Mon Dec 22 04:00:03 2026\n 20 1 Mon Dec 22 04:00:04 2026\n x y\n"
+	var got []int
+	for _, p := range treeBelow(10, parsePS(ps)) {
+		got = append(got, p.pid)
+	}
 	if !slices.Equal(got, []int{11, 12}) {
 		t.Errorf("treeBelow = %v, want [11 12]", got)
+	}
+}
+
+// A tool that exits on SIGTERM leaves a child that ignores it: no third press can follow, so the sweep after the tool
+// exits must kill that child.
+func TestRunUnderSRTSecondCtrlCSweepsTheChildThatOutlivesTheTool(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := "(trap '' INT TERM; exec sleep 60) & echo $! > " + pidFile + "; trap 'exit 0' TERM; trap '' INT; while :; do sleep 0.1; done"
+	p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
+	done := make(chan error, 1)
+	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
+	var child int
+	for i := 0; i < 100 && child == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if b, err := os.ReadFile(pidFile); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+	}
+	if child == 0 {
+		t.Fatal("the tool never started its child")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	self := syscall.Getpid()
+	for i := 0; i < 2; i++ {
+		_ = syscall.Kill(self, syscall.SIGINT)
+		time.Sleep(200 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		_ = err // the tool's own exit status
+	case <-time.After(10 * time.Second):
+		t.Fatal("two Ctrl-Cs did not end the tool")
+	}
+	for i := 0; i < 50; i++ {
+		if !pidAlive(child) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("the tool's child %d survived the tool", child)
+}
+
+// The sweep leaves alone a pid that now belongs to a process that started at another time.
+func TestSweepSkipsAReusedPid(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	rec := &treeRecord{procs: []proc{{pid: cmd.Process.Pid, start: "Mon Jan  1 00:00:00 1990"}}}
+	rec.sweep()
+	time.Sleep(200 * time.Millisecond)
+	if !pidAlive(cmd.Process.Pid) {
+		t.Error("sweep killed a process whose start time differs from the recorded one")
+	}
+	// With the start time ps reports, the same pid is the recorded process and is killed.
+	for _, r := range psRows() {
+		if r.pid == cmd.Process.Pid {
+			rec = &treeRecord{procs: []proc{r.proc}}
+		}
+	}
+	rec.sweep()
+	_ = cmd.Wait()
+	if pidAlive(cmd.Process.Pid) {
+		t.Error("sweep did not kill the recorded process")
 	}
 }
 
@@ -305,7 +374,7 @@ func TestRelaySignalsReturnsWhenDone(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	done, returned := make(chan struct{}), make(chan struct{})
-	go func() { relaySignals(cmd, make(chan os.Signal), done); close(returned) }()
+	go func() { relaySignals(cmd, make(chan os.Signal), done, &treeRecord{}); close(returned) }()
 	close(done)
 	select {
 	case <-returned:
