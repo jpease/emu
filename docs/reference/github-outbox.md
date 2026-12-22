@@ -225,8 +225,10 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
   `--file` takes its own lock. `--file` refuses (`try: emu log REPO`) while the repo is quarantined. In a linked
   worktree with no policy table of its own, `--lead` reads the main checkout's lead outbox, as the control surface
   binds it.
-- A plain `emu outbox REPO` prints a note on stderr when the lead's outbox holds drafts, with the `--lead` command.
-  `--lead` and `--task` do not go together.
+- Drafts stay until you delete their files; `emu rm` does not remove them. Delete one you will not file, so it stops
+  counting toward the 20.
+- A plain `emu outbox REPO` prints a note on stderr while the lead's outbox holds drafts not filed yet, with the
+  `--lead` command. `--lead` and `--task` do not go together.
 
 Design: D-559 ([DECISIONS.md](../../DECISIONS.md)).
 
