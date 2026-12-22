@@ -303,7 +303,7 @@ func scanAdditions(repo, revs, branch string, r *branchReport) (err error) {
 		return err
 	}
 	if r.hidden, err = scanHidden(repo, revs); err != nil {
-		return sys.Errorf("cannot scan the added lines of %s for hidden characters", sys.SanitizeLine(branch))
+		return sys.Errorf("cannot scan the added lines of %s for hidden characters: %w", sys.SanitizeLine(branch), err)
 	}
 	return nil
 }

@@ -3,8 +3,10 @@ package emu
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -85,6 +87,37 @@ func citedDecisions(name, text string, have map[int]bool) []string {
 	return problems
 }
 
+// readTree reads every directory under root except .git. filepath.WalkDir reads each directory it enters, so the test
+// cache records them.
+func readTree(root string) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" && p != root {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+}
+
+// decisionFiles lists the files of the repository at dir that TestDecisionsIDs scans: the tracked files and the
+// untracked ones git does not ignore, so a new file is checked before it is committed. Ignored files are left out.
+func decisionFiles(dir string) ([]string, error) {
+	cmd := exec.Command("git", "-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files: %w", err)
+	}
+	var names []string
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
 func TestDecisionsIDs(t *testing.T) {
 	raw, err := os.ReadFile("DECISIONS.md")
 	if err != nil {
@@ -101,14 +134,17 @@ func TestDecisionsIDs(t *testing.T) {
 			have[n] = true
 		}
 	}
-	out, err := exec.Command("git", "ls-files", "-z").Output()
-	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+	// Go's test cache reruns a test only when a file or directory it reads changes. The files to scan come from git,
+	// which the cache cannot see, so the tree is walked here too: a file added or removed anywhere changes its
+	// directory, and a cached pass is not reused. Each scanned file is read below, which the cache also tracks.
+	if err := readTree("."); err != nil {
+		t.Fatalf("read the tree: %v", err)
 	}
-	for _, name := range strings.Split(string(out), "\x00") {
-		if name == "" {
-			continue
-		}
+	names, err := decisionFiles(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			continue // listed but deleted in the working tree
@@ -157,5 +193,54 @@ func TestCheckDecisionsFlagsBreaches(t *testing.T) {
 	}
 	if p := citedDecisions("x.go", "// see DECISIONS D-001 and D-007\n", map[int]bool{1: true}); len(p) != 1 {
 		t.Errorf("citedDecisions = %v, want one problem", p)
+	}
+}
+
+// The scan's file list: tracked files and untracked files that git does not ignore, and nothing ignored.
+func TestDecisionFilesListsUntrackedNotIgnored(t *testing.T) {
+	dir := t.TempDir()
+	// -c core.hooksPath= keeps the repo's commit hooks, which the environment may set, out of this throwaway repo.
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "core.hooksPath=", "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("tracked.go", "x\n")
+	write(".gitignore", "*.log\n")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	write("untracked.go", "x\n")
+	write("sub/untracked.go", "x\n")
+	write("ignored.log", "x\n")
+	write("sub/ignored.log", "x\n")
+	names, err := decisionFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, n := range names {
+		got[n] = true
+	}
+	for _, want := range []string{"tracked.go", "untracked.go", "sub/untracked.go", ".gitignore"} {
+		if !got[want] {
+			t.Errorf("%s is not scanned: %v", want, names)
+		}
+	}
+	for _, not := range []string{"ignored.log", "sub/ignored.log"} {
+		if got[not] {
+			t.Errorf("%s is ignored but scanned: %v", not, names)
+		}
 	}
 }

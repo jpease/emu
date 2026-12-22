@@ -1,7 +1,9 @@
 package importer
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -183,5 +185,33 @@ func TestScanHiddenIgnoresDiffPrefixConfig(t *testing.T) {
 	}
 	if want := []hiddenFile{{"b/x.txt", 1}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("hidden = %+v, want %+v", got, want)
+	}
+}
+
+// A failed hidden-character scan keeps its cause: the refusal says the scan failed, and the error it wraps (here git
+// log's exit status) is still reachable, so the owner can see why.
+func TestScanAdditionsKeepsTheScanError(t *testing.T) {
+	r := initRepo(t)
+	writeFile(t, r, "a.txt")
+	gitT(t, r, "add", "-A")
+	gitT(t, r, "commit", "-qm", "one")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *\" log \"*) echo 'fake git: log refused' >&2; exit 1;; esac\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var rep branchReport
+	err = scanAdditions(r, "HEAD", "feature", &rep)
+	if err == nil || !strings.Contains(err.Error(), "cannot scan the added lines of feature for hidden characters") {
+		t.Fatalf("err = %v, want the scan refusal", err)
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Errorf("err = %v does not wrap the git error", err)
 	}
 }
