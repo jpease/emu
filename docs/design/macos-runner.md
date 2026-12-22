@@ -1,7 +1,7 @@
 # Design: an ephemeral macOS GitHub Actions runner in an emu VM (#244)
 
-Status: proposal. Nothing in it is built, and no decision in it is taken: section 9 holds the owner decisions, each with
-numbered options and a recommendation. DECISIONS.md gets entries for the answers once the owner gives them.
+Status: declined (DECISIONS D-560). Nothing in it is built. The repository's macOS jobs stay on GitHub-hosted runners,
+so section 9's decisions were not taken. The rest is the analysis as it stood on 2026-12-22.
 
 The problem in one line: statebloom/statebloom (public) needs its macOS WebKit jobs in a required check, and GitHub's
 hosted `macos-latest` capacity cancelled them twice on statebloom/statebloom#242 ("not acquired by Runner of type
