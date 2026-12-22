@@ -573,7 +573,7 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 	if _, err := env.Docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
 		return sys.Errorf("the docker daemon does not answer, so the legacy volumes cannot be read")
 	}
-	n, unsaved := 0, 0
+	n, unsaved, unread := 0, 0, 0
 	err := scan(func(v dockerdriver.LegacyVolume) {
 		n++
 		repoName := v.Repo
@@ -581,6 +581,7 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 			repoName = "(no repo label)"
 		}
 		if v.Problem != "" {
+			unread++
 			_, _ = fmt.Fprintf(w, "%s\n  repo %s\n  not read: %s\n", v.Volume, sys.SanitizeLine(repoName), sys.SanitizeLine(v.Problem))
 			return
 		}
@@ -596,11 +597,17 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 	if err != nil {
 		return err
 	}
-	if n == 0 {
+	switch {
+	case n == 0:
 		_, _ = fmt.Fprintln(w, "no workspace volumes of the earlier container route")
-		return nil
+	case unread == 0:
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed; remove a volume you no longer need with: docker volume rm NAME\n", n, unsaved)
+	case unread == n:
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d not read, so what they hold is unknown: do not remove them. Nothing was changed.\n", n, unread)
+	default:
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s): %d read, %d of them holding work the host repo lacks; %d not read, so what they hold is unknown: do not remove those. "+
+			"Nothing was changed; remove a volume that was read and you no longer need with: docker volume rm NAME\n", n, n-unread, unsaved, unread)
 	}
-	_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed; remove a volume you no longer need with: docker volume rm NAME\n", n, unsaved)
 	return nil
 }
 

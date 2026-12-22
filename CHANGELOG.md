@@ -79,7 +79,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `emu lead`, and to stop instead of imitating them. The lead agent's guide adds how to plan a batch: queued tasks start
   in no set order, coupled issues go in one task, and work that needs the owner is handed back.
 - `emu doctor --legacy` lists the old container route's workspace volumes that hold commits the host repo lacks, or
-  uncommitted files. It reads them in containers with no network and read-only mounts.
+  uncommitted files. It reads them in containers with no network and read-only mounts. A volume it cannot read is
+  counted as not read, and it does not suggest removing it.
 - `emu doctor --task` warns when `mem` times `machine_cap`, plus the proxy VM, exceeds the Linux VM memory cap
   (`linux_vm_mem`, else half the host's memory), so the sessions could not all run at once.
 - `emu task result` states when a Linux VM session's kernel killed a process for memory (`guest memory:` line,

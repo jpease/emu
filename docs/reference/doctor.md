@@ -101,7 +101,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   host repo lacks (and the local branches among them), and the uncommitted file count. It writes nothing: each volume
   is read by a short container of emu's image with no network and the volume mounted read-only, and the host repo is
   only asked which commits it holds. A volume whose clone git cannot read (`git status`, `for-each-ref` or `rev-list`
-  fails, or the scan is cut short) is printed as `not read` with the reason, never as 0 commits and 0 files. It takes no `--json` or `--task`, and exits 0. Once work is saved, or not wanted,
+  fails, or the scan is cut short) is printed as `not read` with the reason, never as 0 commits and 0 files. The last
+  line counts such volumes apart from the ones that hold nothing and does not suggest removing them. It takes no `--json` or `--task`, and exits 0. Once work is saved, or not wanted,
   `docker volume rm NAME` removes a volume.
 
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
