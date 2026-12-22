@@ -127,11 +127,13 @@ Design: D-535, D-536, D-537, D-538, D-539 ([DECISIONS.md](../../DECISIONS.md)).
 Once a series of two or more commits has landed whole, with or without `--branch` and `--new-branch`, `emu land` writes a pull request body to `$EMU_STATE/land/pr-<branch>.md` and prints the two commands that push the branch and open the pull request:
 
 ```text
-Pull request body drafted in /Users/me/.local/state/emu/land/pr-land-205-210.md. Read it first: its commit subjects, paths and changeset lines are the sessions' text.
+Pull request body drafted in /Users/me/.local/state/emu/land/pr-land-205-210-5dd9579c373c.md. Read it first: its commit subjects, paths and changeset lines are the sessions' text.
 To push the branch (your pre-push hooks run) and open the pull request:
   git push -u origin land/205-210
-  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file /Users/me/.local/state/emu/land/pr-land-205-210.md
+  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file /Users/me/.local/state/emu/land/pr-land-205-210-5dd9579c373c.md
 ```
+
+The file name is the branch name with each `/` made `-` and each other byte outside letters, digits, `.`, `_` and `-` made `_`, cut to 200 bytes. When that changes the name, or the cut shortens it, the name ends in `-` and the first 12 hex digits of the SHA-256 of the raw branch name, so `land/205-210` and `land-205-210` get different drafts and one series cannot overwrite another's body.
 
 When the push remote is a fork, not the repository the base is in, the `gh pr create` line names both: `gh pr create --repo org/app --base main --head me:land/205-210 --title ... --body-file ...`.
 
