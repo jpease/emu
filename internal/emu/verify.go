@@ -74,6 +74,7 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 		v.Hosts = append(v.Hosts, string(h))
 	}
 	v.SeedDir = func() (string, error) { return c.MkTemp(config.TempVerifySeed, 0o755) }
+	v.ScratchRepo = func() (string, error) { return c.MkTemp(config.TempVerifyRepo, 0o700) }
 	if keys.Base != nil {
 		v.Trunk = keys.Base.String()
 	}

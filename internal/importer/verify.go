@@ -23,16 +23,19 @@ import (
 // VerifyJob is one run of a repo's verify command (policy verify) against one imported commit. The backend gets the
 // commit from Ref in the host repo Repo; nothing of the repo runs on the host.
 type VerifyJob struct {
-	Repo    string // the host repo
-	Slug    repopkg.Slug
-	Ref     string // refs/agent/<slug>/<branch>, already written; it points at Commit
-	Branch  string // the imported branch, checked out under this name
-	Commit  string
-	Tree    string        // Commit's tree, stored with the result, so a commit with the same tree finds it
-	Command string        // run with bash -c
-	Image   imageext.Name // the repo's policy image; "" is the base image
-	CPUs    string        // the repo's cpus and mem, as its sessions get them on this backend
-	Mem     sys.Mem
+	Repo   string // the host repo
+	Slug   repopkg.Slug
+	Ref    string // refs/agent/<slug>/<branch>, already written; it points at Commit
+	Branch string // the imported branch, checked out under this name
+	Commit string
+	// BundleRepo is the repo the job's bundle is made in, where Ref names Commit; "" is Repo. emu land's combined verify
+	// sets it to a throwaway repo that borrows Repo's objects, so the owner's repo never holds the ref (#234).
+	BundleRepo string
+	Tree       string        // Commit's tree, stored with the result, so a commit with the same tree finds it
+	Command    string        // run with bash -c
+	Image      imageext.Name // the repo's policy image; "" is the base image
+	CPUs       string        // the repo's cpus and mem, as its sessions get them on this backend
+	Mem        sys.Mem
 	// What a session of the repo gets from host policy, all from the host's policy and files, never from the branch:
 	Include  []repopkg.IncludePath // policy include, checked against the host repo; copied into the checkout
 	Env      []string              // the [repo.env] table as NAME=value
@@ -264,22 +267,23 @@ func (r VerifyResult) tail(n int) string {
 // Verification is the repo's verify command for emu import and emu review, from the host policy only, and the file
 // its results are kept in.
 type Verification struct {
-	Command   string        // policy verify; "" when the repo's table sets none
-	Image     imageext.Name // policy image
-	CPUs      string        // import only: the caps the backend gives the run
-	Mem       sys.Mem
-	Store     string                 // VerifyStore of the repo
-	BaseStore string                 // VerifyBaseStore of the repo: the base commit's results
-	Combined  string                 // VerifyCombinedStore of the repo: the results of the trees emu land's series leave
-	Trunk     string                 // policy base: the host branch emu verify takes HEAD's base from; "" when the repo's table sets none
-	Landed    string                 // where the landed check of a branch tip is kept (workspace.LandedCachePath)
-	Reviewed  string                 // where emu review --branch records the commit it showed (workspace.ReviewedRecordPath)
-	Published string                 // where emu land --push records the commit it pushed (workspace.PublishedRecordPath)
-	Analyses  string                 // where the review analysis of a branch tip is kept (workspace.AnalysisCachePath)
-	Verifier  Verifier               // import only: the backend the import exported from
-	SeedDir   func() (string, error) // makes the empty directory a run's VerifySeed is built in; nil is a directory in os.TempDir
-	Push      bool                   // the repo's policy sets push_remote and push_repo: the land step offered is emu land --push
-	Task      string                 // import only: the task whose workspace this is, for the --task of the commands the report prints; "" for the repo's own
+	Command     string        // policy verify; "" when the repo's table sets none
+	Image       imageext.Name // policy image
+	CPUs        string        // import only: the caps the backend gives the run
+	Mem         sys.Mem
+	Store       string                 // VerifyStore of the repo
+	BaseStore   string                 // VerifyBaseStore of the repo: the base commit's results
+	Combined    string                 // VerifyCombinedStore of the repo: the results of the trees emu land's series leave
+	Trunk       string                 // policy base: the host branch emu verify takes HEAD's base from; "" when the repo's table sets none
+	Landed      string                 // where the landed check of a branch tip is kept (workspace.LandedCachePath)
+	Reviewed    string                 // where emu review --branch records the commit it showed (workspace.ReviewedRecordPath)
+	Published   string                 // where emu land --push records the commit it pushed (workspace.PublishedRecordPath)
+	Analyses    string                 // where the review analysis of a branch tip is kept (workspace.AnalysisCachePath)
+	Verifier    Verifier               // import only: the backend the import exported from
+	SeedDir     func() (string, error) // makes the empty directory a run's VerifySeed is built in; nil is a directory in os.TempDir
+	ScratchRepo func() (string, error) // makes the empty directory emu land's combined verify builds its throwaway repo in; nil is a directory in os.TempDir
+	Push        bool                   // the repo's policy sets push_remote and push_repo: the land step offered is emu land --push
+	Task        string                 // import only: the task whose workspace this is, for the --task of the commands the report prints; "" for the repo's own
 
 	// The inputs a session of the repo gets from host policy, as the policy states them (so emu review and emu import
 	// agree on Key without the host checks below):

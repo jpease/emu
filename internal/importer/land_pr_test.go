@@ -262,13 +262,36 @@ func TestPRTargetOf(t *testing.T) {
 }
 
 func TestPRDraftPath(t *testing.T) {
+	// A name the sanitising leaves alone is the file name as it is.
 	for in, want := range map[string]string{
-		"land/205-210":           "pr-land-205-210.md",
-		"feat/x y+z@{ä}":         "pr-feat-x_y_z_____.md",
-		strings.Repeat("a", 300): "pr-" + strings.Repeat("a", 200) + ".md",
+		"landx":      "pr-landx.md",
+		"land_x-1.2": "pr-land_x-1.2.md",
 	} {
 		if got := PRDraftPath("/s", in); got != filepath.Join("/s", "land", want) {
 			t.Errorf("PRDraftPath(%q) = %s, want %s", in, got, want)
+		}
+	}
+	// A name the sanitising changed, or the 200-byte cut shortened, ends in "-" and 12 hex digits of its hash, and
+	// stays within 200 bytes (#233).
+	for _, in := range []string{"land/205-210", "feat/x y+z@{ä}", strings.Repeat("a", 300), strings.Repeat("a", 200) + "x"} {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(PRDraftPath("/s", in)), "pr-"), ".md")
+		i := strings.LastIndex(name, "-")
+		if len(name) > 200 || i < 0 || len(name)-i-1 != 12 || strings.Trim(name[i+1:], "0123456789abcdef") != "" {
+			t.Errorf("PRDraftPath(%q) names %q, want a hash-suffixed name of at most 200 bytes", in, name)
+		}
+	}
+}
+
+// Branches that sanitise to the same name get different drafts, so one series' --body-file cannot be another's body (#233).
+func TestPRDraftPathKeepsBranchesApart(t *testing.T) {
+	long := strings.Repeat("a", 250)
+	for _, pair := range [][2]string{
+		{"land/x", "land-x"},
+		{"a?b", "a_b"},
+		{long + "x", long + "y"},
+	} {
+		if a, b := PRDraftPath("/s", pair[0]), PRDraftPath("/s", pair[1]); a == b {
+			t.Errorf("%q and %q both draft to %s", pair[0], pair[1], a)
 		}
 	}
 }
@@ -328,7 +351,7 @@ func TestDraftPRFromALandedSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(state, "land", "pr-land-205-232.md")
+	path := PRDraftPath(state, "land/205-232") // a sanitised name, so it carries its hash (#233)
 	push := "git push -u origin land/205-232"
 	create := "gh pr create --base main --head land/205-232 --title 'Land #205, #232' --body-file " + path
 	if d.Path != path || !strings.Contains(out.String(), "\n  "+push+"\n  "+create+"\n") {

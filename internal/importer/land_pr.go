@@ -2,6 +2,8 @@ package importer
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -121,8 +123,10 @@ func DraftPR(w io.Writer, stateDir string, p LandPlan, from string) (*PRDraftDoc
 
 // PRDraftPath is the draft of a series landed into branch: $EMU_STATE/land/pr-<branch>.md, the branch made a file
 // name (D-540): each "/" becomes "-", every byte but an ASCII letter, digit, ".", "_" or "-" becomes "_", and the
-// name is cut to 200 bytes.
+// name is cut to 200 bytes. A name the sanitising or the cut changed ends in "-" and the first 12 hex digits of the
+// SHA-256 of the raw branch name, so branches that sanitise alike (land/x and land-x) keep apart (#233).
 func PRDraftPath(stateDir, branch string) string {
+	const maxName = 200
 	b := []byte(branch)
 	for i, c := range b {
 		switch {
@@ -133,7 +137,13 @@ func PRDraftPath(stateDir, branch string) string {
 			b[i] = '_'
 		}
 	}
-	return filepath.Join(stateDir, "land", "pr-"+string(b[:min(len(b), 200)])+".md")
+	name := string(b)
+	if name != branch || len(name) > maxName {
+		sum := sha256.Sum256([]byte(branch))
+		suffix := "-" + hex.EncodeToString(sum[:6])
+		name = name[:min(len(name), maxName-len(suffix))] + suffix
+	}
+	return filepath.Join(stateDir, "land", "pr-"+name+".md")
 }
 
 // prTree is what the draft reads from the tree a series leaves: whether it has a .changeset directory, and every

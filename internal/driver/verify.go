@@ -135,6 +135,15 @@ func VerifyScriptArgs(job importer.VerifyJob) []string {
 	return []string{"emu", job.Ref, job.Branch, job.Commit, job.Command, repo.BaseRefOf(job.Base), job.Report.Path, strconv.Itoa(importer.ReportMax + 1)}
 }
 
+// bundleRepo is the repo job's bundle is made in: its BundleRepo when set, a combined verify's throwaway repo that names
+// job.Ref, else its Repo (#234).
+func bundleRepo(job importer.VerifyJob) string {
+	if job.BundleRepo != "" {
+		return job.BundleRepo
+	}
+	return job.Repo
+}
+
 // verifyBundleArgs are the arguments of the git command that makes job's bundle: the job's ref, thin, with the commits
 // of the seed's tips as prerequisites, so it holds the commits of the branch and nothing else.
 func verifyBundleArgs(job importer.VerifyJob) []string {
@@ -156,7 +165,7 @@ func verifyBundleNeeded(job importer.VerifyJob) bool {
 	for _, tip := range job.Seed.Tips {
 		args = append(args, "^"+tip)
 	}
-	out, err := repo.Git(context.Background(), job.Repo, args...)
+	out, err := repo.Git(context.Background(), bundleRepo(job), args...)
 	return err != nil || strings.TrimSpace(out) != ""
 }
 
@@ -188,7 +197,7 @@ func RunVerifyClient(job importer.VerifyJob, image, what string, limit time.Dura
 	var bundleErr bytes.Buffer
 	if verifyBundleNeeded(job) {
 		var cancelBundle context.CancelFunc
-		bundle, bundleCtx, cancelBundle = repo.GitBounded(job.Repo, verifyBundleArgs(job)...)
+		bundle, bundleCtx, cancelBundle = repo.GitBounded(bundleRepo(job), verifyBundleArgs(job)...)
 		defer cancelBundle()
 		bundle.Stderr = &bundleErr
 		var err error

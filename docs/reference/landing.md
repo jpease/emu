@@ -39,7 +39,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - **Combined verify.** Each branch was verified alone at import, so two branches that pass alone can still fail together. Once the merges are worked out, emu runs the repo's `verify` on the tree the whole series leaves, as `emu import` runs it on a branch: the same backend, no network but the registry proxy (and `verify_allow`), the same run key and time limit ([Verify](verify.md#verifying-imported-branches)).
     - The window says `Combined verify (the tree all N commits leave): passed`, `flagged (base passed)` (or another base, as above) or `not run`, and shows its detail and last output under the combined diff stat, in the untrusted pane. With no `verify` key it says `not run`.
     - A flagged combined verify flags the series, as a flagged branch flags its commit; it does not block the landing. emu does not resolve it: a worker rebases the branches (`emu task start NAME --base BRANCH --prompt "rebase onto ..."`), and the merges stay emu's own.
-    - It runs before the window opens and outside the lock, so an import into the repo is not held up meanwhile. The trees are checked again under the lock when each commit lands. While it runs, `refs/emu/verify/<stand-in>` names the commit it runs on; emu deletes it afterwards.
+    - It runs before the window opens and outside the lock, so an import into the repo is not held up meanwhile. The trees are checked again under the lock when each commit lands. The run's bundle is made in a throwaway repo under emu's temp directory, which borrows the repo's objects and holds `refs/emu/verify/<stand-in>` for the commit it runs on; emu deletes that repo afterwards. The repo's own refs never change, so a killed `emu land` leaves nothing in them: only the throwaway repo, which the next `emu run` or `emu import` removes with its temp sweep.
     - A series whose tree was verified before, under the same run key, reuses that result without a run. The base, the checked-out tip, runs once and is cached like every base.
     - `emu land --json` carries it as `combined_verify` ([JSON output](running.md#json-output)).
   - The confirmation covers exactly the commits it showed, in that order. An answer naming any other list lands nothing.
@@ -127,11 +127,13 @@ Design: D-535, D-536, D-537, D-538, D-539 ([DECISIONS.md](../../DECISIONS.md)).
 Once a series of two or more commits has landed whole, with or without `--branch` and `--new-branch`, `emu land` writes a pull request body to `$EMU_STATE/land/pr-<branch>.md` and prints the two commands that push the branch and open the pull request:
 
 ```text
-Pull request body drafted in /Users/me/.local/state/emu/land/pr-land-205-210.md. Read it first: its commit subjects, paths and changeset lines are the sessions' text.
+Pull request body drafted in /Users/me/.local/state/emu/land/pr-land-205-210-5dd9579c373c.md. Read it first: its commit subjects, paths and changeset lines are the sessions' text.
 To push the branch (your pre-push hooks run) and open the pull request:
   git push -u origin land/205-210
-  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file /Users/me/.local/state/emu/land/pr-land-205-210.md
+  gh pr create --base main --head land/205-210 --title 'Land #205, #210' --body-file /Users/me/.local/state/emu/land/pr-land-205-210-5dd9579c373c.md
 ```
+
+The file name is the branch name with each `/` made `-` and each other byte outside letters, digits, `.`, `_` and `-` made `_`, cut to 200 bytes. When that changes the name, or the cut shortens it, the name ends in `-` and the first 12 hex digits of the SHA-256 of the raw branch name, so `land/205-210` and `land-205-210` get different drafts and one series cannot overwrite another's body.
 
 When the push remote is a fork, not the repository the base is in, the `gh pr create` line names both: `gh pr create --repo org/app --base main --head me:land/205-210 --title ... --body-file ...`.
 
