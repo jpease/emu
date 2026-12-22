@@ -29,7 +29,7 @@ func newWaited(t *testing.T) waited {
 	w := waited{f: newFixture(t, 4), out: &bytes.Buffer{}}
 	w.h = testHost(w.f.c)
 	w.h.Out = w.out
-	w.h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, nil }
+	w.h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) { return nil, nil }
 	for _, name := range []string{"one", "two", "idle"} {
 		if _, _, err := workspace.OpenTask(w.f.c, repo.Path{Root: w.f.root}, taskName(t, name), nil); err != nil {
 			t.Fatal(err)

@@ -41,7 +41,7 @@ func newPickFixture(t *testing.T) *pickFixture {
 		return 0, "", nil
 	}
 	f.h.Import = func(workspace.Task) error { return nil }
-	f.h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, nil }
+	f.h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) { return nil, nil }
 	return f
 }
 

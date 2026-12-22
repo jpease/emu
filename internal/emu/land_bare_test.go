@@ -30,7 +30,7 @@ func taskLandables(c *config.Config, finished map[string]time.Time) TaskLandable
 		}
 		var l importer.Landables
 		for _, t := range workspace.TasksOf(c, parent) {
-			bs, err := TaskBranches(c, t)
+			bs, err := TaskBranches(c, t, importer.NewReads())
 			if err != nil {
 				return importer.Landables{}, err
 			}

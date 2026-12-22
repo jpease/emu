@@ -138,6 +138,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu task ls` and `task_list` read the repo's imported refs and checked-out tips once per listing instead of once for
+  each task, and keep the landed check of pushed branches, so a repeat listing no longer runs more git processes for
+  each landed task (#248).
 - The refusal of a `--tool` or `--model` pick that `task_tools` does not allow no longer prints a policy line that stops
   the policy loading: for a model on gemini it says emu passes gemini no model, and it says to delete a
   `[repo."PATH".task_tools]` sub-table and put the line under `[repo."PATH"]` (#247).

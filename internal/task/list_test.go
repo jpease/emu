@@ -38,7 +38,7 @@ func listed(t *testing.T) (Host, *bytes.Buffer, string) {
 	out := &bytes.Buffer{}
 	h := testHost(f.c)
 	h.Out = out
-	h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
+	h.Branches = func(tk workspace.Task, _ *importer.Reads) ([]importer.BranchStatus, error) {
 		switch tk.Name.String() {
 		case "add-docs":
 			return []importer.BranchStatus{{Branch: "docs", Verify: importer.VerifyPassed}, {Branch: "more", Commit: "0123456789abcdef", Verify: importer.VerifyFlagged,

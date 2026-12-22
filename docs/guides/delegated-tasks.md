@@ -413,7 +413,8 @@ no conflicts
   The conflict check also keeps, in `$EMU_STATE/pushed-landed/<repo slug>.json`, its answer to whether the checked-out
   branch holds a pushed branch's work under the patch-id and closing-reference rules, keyed by the two tips and the
   name the closing rule matched by, so a second listing with no ref change runs no git process for them (#248);
-  `emu rm` of the repo deletes that file too.
+  `emu rm` of the repo deletes that file too. Each listing reads the repo's imported refs and checked-out tips once
+  for all its tasks, so the git processes it runs do not grow with landed branches.
   - A branch the other branch's tip reaches is not superseded by it: that branch is stacked on it, with the same
     commits. Of two branches that hold each other's work, the one of the task whose state emu recorded last
     (`updated_at`, then the later name) supersedes the other.

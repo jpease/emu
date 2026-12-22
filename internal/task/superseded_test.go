@@ -129,7 +129,7 @@ func TestConflictsLeavesOutABranchSquashedIntoTheHost(t *testing.T) {
 	gitRun(t, r.root, "reset", "-q", "--hard", again)
 	tk := r.task(t, "sq", imported(), map[string]string{"feat": s2})
 
-	if bs, err := r.h.Branches(tk); err != nil || len(bs) != 1 || bs[0].State != importer.StateLanded {
+	if bs, err := r.h.Branches(tk, importer.NewReads()); err != nil || len(bs) != 1 || bs[0].State != importer.StateLanded {
 		t.Fatalf("branches of sq = %+v, %v; want feat landed", bs, err)
 	}
 	d := r.conflicts(t)
@@ -154,7 +154,7 @@ func TestConflictsLeavesOutAPushedSquashTheHostChangedAgain(t *testing.T) {
 	gitRun(t, r.root, "config", "branch.main.merge", "refs/heads/up")
 	gitRun(t, r.root, "reset", "-q", "--hard", again)
 	tk := r.task(t, "sq", imported(), map[string]string{"feat": s2})
-	if bs, err := r.h.Branches(tk); err != nil || len(bs) != 1 || bs[0].State != importer.StatePushed {
+	if bs, err := r.h.Branches(tk, importer.NewReads()); err != nil || len(bs) != 1 || bs[0].State != importer.StatePushed {
 		t.Fatalf("branches of sq = %+v, %v; want feat pushed", bs, err)
 	}
 	if d := r.conflicts(t); len(d.Branches) != 0 || len(d.Conflicts) != 0 {
@@ -173,9 +173,9 @@ func TestStatusWithNoWorkBranchReadsNoOtherTask(t *testing.T) {
 	r.task(t, "other", imported(), map[string]string{"fix": r.commit(t, r.base, map[string]string{"other.txt": "x\n"})})
 	var read []string
 	branches := r.h.Branches
-	r.h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
+	r.h.Branches = func(tk workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
 		read = append(read, tk.Name.String())
-		return branches(tk)
+		return branches(tk, reads)
 	}
 	r.out.Reset()
 	if err := Status(r.h, ShowOptions{Name: taskName(t, "seeded"), RepoArg: r.root, JSON: true}); err != nil {

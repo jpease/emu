@@ -124,12 +124,13 @@ func checkText(what, text string) error {
 
 // TaskBranches is where each branch imported from task t's workspace stands (importer.BranchStates), with the
 // task's own commands in the allowed actions.
-func TaskBranches(c *config.Config, t workspace.Task) ([]importer.BranchStatus, error) {
-	root, p, err := taskRepoPolicy(c, t)
+// reads shares the git reads of the tasks one answer covers.
+func TaskBranches(c *config.Config, t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+	root, p, err := taskRepoPolicyBy(c, t, reads.Root)
 	if err != nil {
 		return nil, err
 	}
-	return importer.BranchStates(root, t.Slug, &t.Name, verificationOf(c, p, root, t.Slug))
+	return reads.BranchStates(root, t.Slug, &t.Name, verificationOf(c, p, root, t.Slug))
 }
 
 // TaskReport is the import report of each branch imported from task t's workspace, as emu review --task --json
@@ -155,7 +156,12 @@ func TaskBranchReview(c *config.Config, t workspace.Task, b repopkg.BranchName, 
 // taskRepoPolicy is the root of task t's repo, once it is known that the task and the repo are still what the record
 // says, and the host policy.
 func taskRepoPolicy(c *config.Config, t workspace.Task) (string, *policy.Policy, error) {
-	root, err := taskRoot(c, t)
+	return taskRepoPolicyBy(c, t, resolveRepo)
+}
+
+// taskRepoPolicyBy is taskRepoPolicy with the task's repo resolved by resolve.
+func taskRepoPolicyBy(c *config.Config, t workspace.Task, resolve func(string) (repopkg.Path, error)) (string, *policy.Policy, error) {
+	root, err := taskRootBy(c, t, resolve)
 	if err != nil {
 		return "", nil, err
 	}

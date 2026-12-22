@@ -67,7 +67,7 @@ type Host struct {
 	notifyRoot string
 	// What status and result read about a task: the state of each branch imported from its workspace, the import
 	// report of each, the outbox's draft count and the raw handoff note (at most ghctx.MaxHandoffBytes+1 bytes).
-	Branches func(t workspace.Task) ([]importer.BranchStatus, error)
+	Branches func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error)
 	Report   func(t workspace.Task) (importer.ReviewDoc, error)
 	Drafts   func(t workspace.Task) (int, error)
 	Handoff  func(t workspace.Task) ([]byte, error)
@@ -117,15 +117,17 @@ func StdHost(c *config.Config) (Host, error) {
 		Session: func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error) {
 			return emu.RunTask(ctx, c, t, o)
 		},
-		Import:   func(t workspace.Task) error { return emu.ImportTask(c, t) },
-		Reset:    func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
-		Sleep:    time.Sleep,
-		Notify:   schedule.Notify,
-		Branches: func(t workspace.Task) ([]importer.BranchStatus, error) { return emu.TaskBranches(c, t) },
-		Report:   func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
-		Drafts:   func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
-		Handoff:  func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
-		Backend:  func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
+		Import: func(t workspace.Task) error { return emu.ImportTask(c, t) },
+		Reset:  func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
+		Sleep:  time.Sleep,
+		Notify: schedule.Notify,
+		Branches: func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+			return emu.TaskBranches(c, t, reads)
+		},
+		Report:  func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
+		Drafts:  func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
+		Handoff: func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
+		Backend: func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},

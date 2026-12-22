@@ -103,7 +103,7 @@ func newFlow(t *testing.T, tl tool.Tool) *flow {
 	f.h.Import = func(workspace.Task) error { f.imports++; return nil }
 	f.h.Handoff = func(workspace.Task) ([]byte, error) { return []byte(f.note), nil }
 	f.h.Spawn = func(d sys.Detached) (int, error) { f.spawned = append(f.spawned, d); return os.Getpid(), nil }
-	f.h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, nil }
+	f.h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) { return nil, nil }
 	return f
 }
 

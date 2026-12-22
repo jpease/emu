@@ -642,7 +642,7 @@ func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 			}
 			var out bytes.Buffer
 			h.Out = &out
-			h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, nil }
+			h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) { return nil, nil }
 			if err := Status(h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, JSON: true}); err != nil {
 				t.Fatal(err)
 			}

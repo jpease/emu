@@ -124,13 +124,22 @@ func BranchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Veri
 	if err != nil {
 		return nil, err
 	}
+	var tips hostTips
+	if len(heads) > 0 {
+		tips = readTips(repo)
+	}
+	return branchStates(repo, slug, task, v, heads, tips), nil
+}
+
+// branchStates is BranchStates of the heads already read, against tips.
+func branchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Verification, heads []head, tips hostTips) []BranchStatus {
 	sc := taskScope(task)
 	if task == nil {
 		s, err := repopkg.SlugOf(repopkg.Path{Root: repo})
 		sc.commands = err == nil && s == slug
 	}
 	sc.records(v)
-	return statuses(repo, withVerify(heads, v), loadReviewed(v.Reviewed), sc), nil
+	return statuses(repo, tips, withVerify(heads, v), loadReviewed(v.Reviewed), sc)
 }
 
 // BranchStateOf is the status of branch: unimported when slug has no imported ref for it.
@@ -148,14 +157,23 @@ func BranchStateOf(repo string, slug repopkg.Slug, task *repopkg.TaskName, branc
 		AllowedActions: []sys.Action{taskScope(task).importAction(repo)}, Untrusted: true}, nil
 }
 
-// statuses computes the status of each head, whose verify results are already set (withVerify). sc says which
-// workspace's refs they are, and so which commands AllowedActions carries.
-func statuses(repo string, heads []head, rec *reviewedRecord, sc scope) []BranchStatus {
-	cur, up := resolve(repo, "HEAD"), resolve(repo, "@{upstream}")
-	host := hostNames(repo)
+// hostTips is what the status of a branch is taken against: the checked-out commit and its upstream's ("" for none),
+// and the names the closing-reference rule never matches (hostNames).
+type hostTips struct {
+	cur, up string
+	names   []string
+}
+
+func readTips(repo string) hostTips {
+	return hostTips{cur: resolve(repo, "HEAD"), up: resolve(repo, "@{upstream}"), names: hostNames(repo)}
+}
+
+// statuses computes the status of each head, whose verify results are already set (withVerify), against tips. sc says
+// which workspace's refs they are, and so which commands AllowedActions carries.
+func statuses(repo string, tips hostTips, heads []head, rec *reviewedRecord, sc scope) []BranchStatus {
 	out := make([]BranchStatus, len(heads))
 	for i, h := range heads {
-		out[i] = statusOf(repo, h, rec, cur, up, nameForm(h.branch, host), sc)
+		out[i] = statusOf(repo, h, rec, tips.cur, tips.up, nameForm(h.branch, tips.names), sc)
 	}
 	sc.landed.save()
 	return out
@@ -376,7 +394,7 @@ func statusOf(repo string, h head, rec *reviewedRecord, cur, up, name string, sc
 // withStatus is heads with the status of each set, for the reports of emu review of the workspace of scope sc.
 func withStatus(repo string, heads []head, rec *reviewedRecord, sc scope) []head {
 	out := make([]head, len(heads))
-	for i, st := range statuses(repo, heads, rec, sc) {
+	for i, st := range statuses(repo, readTips(repo), heads, rec, sc) {
 		out[i] = heads[i]
 		out[i].status = &st
 	}

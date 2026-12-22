@@ -46,8 +46,8 @@ func TestLandableLeavesOutWhatIsNotReady(t *testing.T) {
 	r.task(t, "busy", workspace.TaskStatus{State: workspace.TaskRunning, PID: os.Getpid(), PIDStart: mustStart(t), Deadline: time.Now().Add(time.Hour)},
 		map[string]string{"z": busy})
 	read := r.h.Branches
-	r.h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
-		bs, err := read(tk)
+	r.h.Branches = func(tk workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+		bs, err := read(tk, reads)
 		for i := range bs {
 			switch tk.Name.String() {
 			case "flaky":

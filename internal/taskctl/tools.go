@@ -603,7 +603,7 @@ func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) 
 		return nil, err
 	}
 	rec.branch = b.String()
-	bs, err := s.host.Branches(t)
+	bs, err := s.host.Branches(t, importer.NewReads())
 	if err != nil {
 		return nil, err
 	}
@@ -679,12 +679,13 @@ func (s *Server) openRequests(t workspace.Task, st importer.BranchStatus) int {
 // no task of, or whose branches cannot be read.
 func (s *Server) branchesOf() func(name string) []importer.BranchStatus {
 	read := map[string][]importer.BranchStatus{}
+	reads := importer.NewReads()
 	return func(name string) []importer.BranchStatus {
 		bs, ok := read[name]
 		if !ok {
 			if n, err := repo.ParseTaskName(name); err == nil {
 				if t, found := workspace.FindTask(s.c, s.parent, n); found {
-					bs, _ = s.host.Branches(t)
+					bs, _ = s.host.Branches(t, reads)
 				}
 			}
 			read[name] = bs

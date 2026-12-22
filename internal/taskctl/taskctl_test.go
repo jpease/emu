@@ -237,7 +237,7 @@ func (f *fixture) session(_ context.Context, _ workspace.Task, o *driver.RunOpti
 	return f.endRC, f.endReason, nil
 }
 
-func (f *fixture) branches(tk workspace.Task) ([]importer.BranchStatus, error) {
+func (f *fixture) branches(tk workspace.Task, _ *importer.Reads) ([]importer.BranchStatus, error) {
 	f.saw(tk)
 	return []importer.BranchStatus{{Branch: "feat", Ref: "feat", Commit: featTip, State: importer.StateImported, Verify: importer.VerifyNotRun,
 		VerifyState: "not_run", AllowedActions: []sys.Action{}, Untrusted: true}}, nil

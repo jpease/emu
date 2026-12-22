@@ -5,10 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -34,78 +34,91 @@ func gitLog(t *testing.T) (calls func() []string, reset func()) {
 	return calls, func() { _ = os.Remove(logf) }
 }
 
-// gitSub is the subcommand of a recorded git call, after the global options -C and -c with their values.
-func gitSub(call string) string {
-	f := strings.Fields(call)
-	for i := 0; i < len(f); i++ {
-		switch {
-		case f[i] == "-C" || f[i] == "-c":
-			i++
-		case !strings.HasPrefix(f[i], "-"):
-			return f[i]
-		}
-	}
-	return ""
-}
-
-// pushedRepo is n tasks each with one branch the checked-out branch's upstream holds as a squash that a later commit of
-// the checked-out branch changed again, so neither ancestry nor a merge shows it held: only the patch-id rule does.
-func pushedRepo(t *testing.T, n int) (conflictRepo, []string) {
+// landedRepo is n tasks each with one branch whose work is in the checked-out branch in the way kind names: "merged"
+// (merged into it), "squash-landed" (held as a squash that a later commit changed again, so neither ancestry nor a
+// merge shows it held: only the patch-id rule does) or "pushed" (the same, held by its upstream too).
+func landedRepo(t *testing.T, n int, kind string) (conflictRepo, []string) {
 	t.Helper()
 	r := newConflictRepo(t)
-	r.h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
-		return importer.BranchStates(r.root, tk.Slug, &tk.Name, importer.Verification{Landed: workspace.LandedCachePath(r.c, tk.Slug)})
-	}
 	host := r.base
-	var names []string
-	var tips []string
+	var names, tips []string
 	for i := 0; i < n; i++ {
 		f := fmt.Sprintf("f%d.txt", i)
 		b1 := r.commit(t, r.base, map[string]string{f: "one\ntwo\n"})
 		tips = append(tips, r.commit(t, b1, map[string]string{f: "one\nTWO\n"}))
-		host = r.commit(t, host, map[string]string{f: "one\nTWO\n"})
-		host = r.commit(t, host, map[string]string{f: "one\nTWO\nthree\n"})
+		if kind != "merged" {
+			host = r.commit(t, host, map[string]string{f: "one\nTWO\n"})
+			host = r.commit(t, host, map[string]string{f: "one\nTWO\nthree\n"})
+		}
 		names = append(names, fmt.Sprintf("t%02d", i))
 	}
 	gitRun(t, r.root, "reset", "-q", "--hard", host)
-	gitRun(t, r.root, "update-ref", "refs/heads/up", host)
-	gitRun(t, r.root, "config", "branch.main.remote", ".")
-	gitRun(t, r.root, "config", "branch.main.merge", "refs/heads/up")
+	if kind == "merged" {
+		for _, tip := range tips {
+			gitRun(t, r.root, "merge", "-q", "--no-ff", "-m", "merge", tip)
+		}
+	}
+	if kind == "pushed" {
+		gitRun(t, r.root, "update-ref", "refs/heads/up", host)
+		gitRun(t, r.root, "config", "branch.main.remote", ".")
+		gitRun(t, r.root, "config", "branch.main.merge", "refs/heads/up")
+	}
 	for i, name := range names {
 		r.task(t, name, imported(), map[string]string{"feat/" + name: tips[i]})
+	}
+	// As emu reads them, so that the git it runs per task is counted too.
+	r.h.Branches = func(tk workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+		return emu.TaskBranches(r.c, tk, reads)
 	}
 	return r, names
 }
 
-// A second listing with no ref change runs no patch-id, diff or log for the pushed branches: the landed check of the
-// conflict check is kept by commit pair (#248).
+// A second listing with no ref change runs as many git processes for 8 tasks with a landed branch each as for 2: the
+// refs are read once for the listing and the landed checks are kept by commit pair (#248).
 func TestListKeepsTheLandedCheckOfPushedBranches(t *testing.T) {
-	r, names := pushedRepo(t, 4)
-	calls, reset := gitLog(t)
-	r.list(t)
-	first := len(calls())
-	reset()
-	ls := r.list(t)
-	var heavy []string
-	for _, c := range calls() {
-		if slices.Contains([]string{"patch-id", "diff", "log", "merge-tree", "merge-base"}, gitSub(c)) {
-			heavy = append(heavy, c)
-		}
+	for _, kind := range []string{"pushed", "merged", "squash-landed"} {
+		t.Run(kind, func(t *testing.T) {
+			calls, reset := gitLog(t)
+			var second [][]string
+			for _, n := range []int{2, 8} {
+				r, names := landedRepo(t, n, kind)
+				r.list(t)
+				reset()
+				ls := r.list(t)
+				second = append(second, calls())
+				for _, name := range names {
+					if e := ls[name]; e.Landed == nil || *e.Landed != 1 {
+						t.Errorf("task ls %s = %+v; want 1 landed", name, e)
+					}
+				}
+			}
+			if len(second[0]) != len(second[1]) {
+				t.Errorf("second listing ran %d git processes for 2 tasks and %d for 8; want the same:\n%s",
+					len(second[0]), len(second[1]), strings.Join(second[1], "\n"))
+			}
+		})
 	}
-	if len(heavy) != 0 {
-		t.Errorf("second listing ran %d git commands for the landed check, e.g. %q; want none (first ran %d in all)", len(heavy), heavy[0], first)
+}
+
+// A listing reads the refs anew: a branch that lands, and one that is imported, between two listings show in the second.
+func TestListReadsTheRefsOfEachListing(t *testing.T) {
+	r, _ := landedRepo(t, 2, "merged")
+	open := r.commit(t, r.base, map[string]string{"open.txt": "x\n"})
+	tk := r.task(t, "pending", imported(), map[string]string{"feat/pending": open})
+	if e := r.list(t)["pending"]; e.Landed == nil || *e.Landed != 0 {
+		t.Fatalf("task ls pending = %+v; want 0 landed", e)
 	}
-	for _, n := range names {
-		if e := ls[n]; e.Landed == nil || *e.Landed != 1 {
-			t.Errorf("task ls %s = %+v; want 1 landed", n, e)
-		}
+	gitRun(t, r.root, "merge", "-q", "--no-ff", "-m", "merge", open)
+	gitRun(t, r.root, "update-ref", tk.RefPrefix()+"feat/more", r.commit(t, r.base, map[string]string{"more.txt": "x\n"}))
+	if e := r.list(t)["pending"]; e.Branches == nil || *e.Branches != 2 || e.Landed == nil || *e.Landed != 1 {
+		t.Errorf("task ls pending = branches %v landed %v; want 2 branches, 1 landed", e.Branches, e.Landed)
 	}
 }
 
 // task ls counts each task's landed branches (landed or pushed) and notes, once, the tasks that are fully landed with
 // the owner's step to retire them.
 func TestListCountsLandedBranchesAndNamesForgetLanded(t *testing.T) {
-	r, names := pushedRepo(t, 2)
+	r, names := landedRepo(t, 2, "pushed")
 	open := r.commit(t, r.base, map[string]string{"open.txt": "x\n"})
 	r.task(t, "pending", imported(), map[string]string{"feat/pending": open})
 	d := listJSON(t, r.h, r.out, ListOptions{RepoArg: r.root})
