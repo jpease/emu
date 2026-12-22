@@ -354,7 +354,11 @@ func TestSweepSkipsAReusedPid(t *testing.T) {
 		t.Error("sweep killed a process whose start time differs from the recorded one")
 	}
 	// With the start time ps reports, the same pid is the recorded process and is killed.
-	for _, r := range psRows() {
+	rows, err := psRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
 		if r.pid == cmd.Process.Pid {
 			rec = &treeRecord{procs: []proc{r.proc}}
 		}
@@ -411,5 +415,60 @@ func TestPrintLeadNotesEveryLaunch(t *testing.T) {
 		if got := strings.Contains(w.String(), "first use"); got != first {
 			t.Errorf("first=%v: first-use line present = %v", first, got)
 		}
+	}
+}
+
+// fakePS puts a `ps` first in PATH that prints rows in the C locale's format and anything else under another locale,
+// as macOS's ps does, or fails when body says so.
+func fakePS(t *testing.T, body string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// ps runs in the C locale whatever the owner's locale is: lstart is locale-formatted, and a format that does not parse
+// would leave the escape and the sweep with nothing.
+func TestPSRowsRunsInTheCLocale(t *testing.T) {
+	fakePS(t, `if [ "$LC_ALL" = C ] && [ -z "$LANG" ] && [ -z "$LC_TIME" ]; then echo " 10 1 Mon Dec 22 04:00:01 2026"; else echo " 10 1 lun. 22 déc. 04:00:01 2026"; fi
+`)
+	t.Setenv("LC_ALL", "fr_FR.UTF-8")
+	t.Setenv("LANG", "fr_FR.UTF-8")
+	t.Setenv("LC_TIME", "fr_FR.UTF-8")
+	rows, err := psRows()
+	if err != nil || len(rows) != 1 || rows[0].start != "Mon Dec 22 04:00:01 2026" {
+		t.Errorf("psRows = %v, %v", rows, err)
+	}
+}
+
+func TestCLocaleEnv(t *testing.T) {
+	got := cLocaleEnv([]string{"PATH=/bin", "LANG=de_DE", "LC_TIME=de_DE", "LC_ALL=de_DE", "LANGUAGE=de", "LCX=keep"})
+	want := []string{"PATH=/bin", "LCX=keep", "LC_ALL=C"}
+	if !slices.Equal(got, want) {
+		t.Errorf("cLocaleEnv = %v, want %v", got, want)
+	}
+}
+
+// A ps that fails, or prints nothing that parses, is said once with an emu lead note, not skipped silently.
+func TestProcessListFailureIsSaid(t *testing.T) {
+	for name, body := range map[string]string{
+		"fails":      "exit 3\n",
+		"unparsable": "echo 'lun. 22 déc. 04:00:01'\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakePS(t, body)
+			var w bytes.Buffer
+			rec := &treeRecord{warn: &w}
+			if got := rec.rows(); got != nil {
+				t.Errorf("rows = %v", got)
+			}
+			rec.record(os.Getpid())
+			rec.sweep()
+			if got := w.String(); !strings.HasPrefix(got, "emu lead: note: could not list processes") || strings.Count(got, "\n") != 1 {
+				t.Errorf("note = %q, want one emu lead: note: line", got)
+			}
+		})
 	}
 }

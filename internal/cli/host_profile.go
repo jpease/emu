@@ -726,13 +726,31 @@ type proc struct {
 // treeRecord holds the descendants of the tool seen when a second Ctrl-C ended it. A tool that exits on SIGTERM leaves
 // a child that ignores it running, and no third press can follow once the tool is gone, so sweep kills what is left.
 type treeRecord struct {
-	mu    sync.Mutex
-	procs []proc
+	mu     sync.Mutex
+	procs  []proc
+	warn   io.Writer // where a failure to list processes is said; nil says nothing
+	warned bool      // the note was printed, once per launch
+}
+
+// rows lists the processes. When that fails the Ctrl-C escape and the sweep can only do less than they should, so a
+// note on r.warn says so, once.
+func (r *treeRecord) rows() []procRow {
+	rows, err := psRows()
+	if err == nil {
+		return rows
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.warn != nil && !r.warned {
+		r.warned = true
+		_, _ = fmt.Fprintf(r.warn, "emu lead: note: could not list processes (%v); Ctrl-C may leave the tool's child processes running\n", err)
+	}
+	return nil
 }
 
 // record adds the descendants of root now alive to the record.
 func (r *treeRecord) record(root int) {
-	ps := descendants(root)
+	ps := treeBelow(root, r.rows())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range ps {
@@ -753,7 +771,7 @@ func (r *treeRecord) sweep() {
 		return
 	}
 	alive := map[proc]bool{}
-	for _, p := range psRows() {
+	for _, p := range r.rows() {
 		alive[proc{p.pid, p.start}] = true
 	}
 	for _, p := range recorded {
@@ -771,7 +789,7 @@ func (r *treeRecord) sweep() {
 func killTree(p *os.Process, rec *treeRecord) {
 	killed := map[int]bool{}
 	for round := 0; round < 5; round++ {
-		ps := descendants(p.Pid)
+		ps := treeBelow(p.Pid, rec.rows())
 		fresh := false
 		for _, q := range ps {
 			if !killed[q.pid] {
@@ -791,13 +809,32 @@ func killTree(p *os.Process, rec *treeRecord) {
 	rec.mu.Unlock()
 }
 
-// psRows lists every process from `ps` (pid, parent pid, start time), which macOS and Linux share.
-func psRows() []procRow {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=").Output()
+// psRows lists every process from `ps` (pid, parent pid, start time), which macOS and Linux share. lstart is
+// formatted by the locale, so ps runs in the C locale. A failing ps, or output with no row that parses, is an error:
+// an empty list would pass for "nothing is running".
+func psRows() ([]procRow, error) {
+	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=")
+	cmd.Env = cLocaleEnv(os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parsePS(string(out))
+	rows := parsePS(string(out))
+	if len(rows) == 0 {
+		return nil, errors.New("no row of the ps output could be read")
+	}
+	return rows, nil
+}
+
+// cLocaleEnv is env with every locale setting replaced by the C locale.
+func cLocaleEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k != "LANG" && k != "LANGUAGE" && !strings.HasPrefix(k, "LC_") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "LC_ALL=C")
 }
 
 type procRow struct {
@@ -821,9 +858,6 @@ func parsePS(psOut string) []procRow {
 	}
 	return rows
 }
-
-// descendants lists the processes below root.
-func descendants(root int) []proc { return treeBelow(root, psRows()) }
 
 // treeBelow returns the processes below root in rows, root itself not included.
 func treeBelow(root int, rows []procRow) []proc {
@@ -864,7 +898,7 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 		return err
 	}
 	relayDone, relayExited := make(chan struct{}), make(chan struct{})
-	rec := &treeRecord{}
+	rec := &treeRecord{warn: os.Stderr}
 	go func() { relaySignals(cmd, sigs, relayDone, rec); close(relayExited) }()
 	err := cmd.Wait()
 	close(relayDone)
