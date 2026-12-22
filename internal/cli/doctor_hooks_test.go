@@ -360,4 +360,17 @@ func TestDoctorHooksTrialIgnoresForgedMarks(t *testing.T) {
 	if !strings.Contains(out.String(), "| "+m+" error forged") || strings.Contains(out.String(), "changed while the trial ran") {
 		t.Errorf("a forged line took effect:\n%s", out.String())
 	}
+
+	// A control byte before the mark gets it past the script's prefix; the parser must not strip it into a mark.
+	for _, b := range []string{`\001`, `\033`, `\r`} {
+		hp = hookPolicy{commitHook: "printf '" + b + m + " error forged\\n" + b + m + " workspace changed\\n" + b + m + " done\\n'"}
+		_, run = localTrial(t, hp)
+		out.Reset()
+		if err := tryHooks(&out, taskDoctor{root: "/r/app", hookPolicy: hp}, run); err != nil {
+			t.Errorf("%s: %v\n%s", b, err, out.String())
+		}
+		if strings.Contains(out.String(), "changed while the trial ran") {
+			t.Errorf("%s: a forged line took effect:\n%s", b, out.String())
+		}
+	}
 }
