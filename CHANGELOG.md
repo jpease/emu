@@ -133,6 +133,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu lead omp` turns off omp's `goal` tool (`goal.enabled: false`), which omp 19.8.9 offered the model whatever
+  `--tools` said, and `emu host check` fails on an omp profile that leaves it on. omp 19.8.9 is now the tested version,
+  so a launch with it no longer warns that it is newer. (#241)
 - `emu lead omp` prepares its read-only native-addon cache before opening the control socket. First launch after
   installing or upgrading omp no longer needs a separate unconfined launch. If preparation fails, emu reports the
   binary, cache path and cause. (#224)

@@ -335,6 +335,9 @@ func ompConfigProblems(got string, o Options) []string {
 	if y["dev.autoqa"] != "false" {
 		out = append(out, "omp's report_issue tool is back: dev.autoqa is not false")
 	}
+	if y["goal.enabled"] != "false" {
+		out = append(out, "omp's goal tool is back: goal.enabled is not false")
+	}
 	if y["mcp.shared"] != "false" {
 		out = append(out, "MCP servers would run in omp's shared daemon, outside the sandbox: mcp.shared is not false")
 	}

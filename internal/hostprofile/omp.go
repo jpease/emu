@@ -12,8 +12,9 @@ import (
 // ompProvider is the one domain omp reaches under the profile; --domain adds the provider of another model.
 const ompProvider = "api.anthropic.com"
 
-// ompBuiltin are the built-in tools omp keeps: reads only. omp adds the MCP tools of the servers it loads, and its
-// report_issue tool, which only records a note on this machine.
+// ompBuiltin are the built-in tools omp keeps: reads only. omp adds the MCP tools of the servers it loads, and some
+// tools of its own whatever --tools says, which ompConfig turns off: report_issue and goal (which lets the model keep
+// itself working).
 var ompBuiltin = []string{"read", "grep", "glob"}
 
 // ompAgentWrite are what omp keeps in its agent directory and writes as it runs: its sessions, their blobs, the
@@ -41,6 +42,7 @@ func ompConfig(e Env, o Options) string {
 		ownerOMP(e) +
 		"bash:\n  enabled: false\n" +
 		"dev:\n  autoqa: false\n" +
+		"goal:\n  enabled: false\n" +
 		"web_search:\n  enabled: " + web + "\n" +
 		"mcp:\n  shared: false\n  enableProjectConfig: false\n  allowedServers: [" + strings.Join(allowed, ", ") + "]\n"
 }

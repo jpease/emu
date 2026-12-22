@@ -14,7 +14,7 @@ import (
 // (docs/reference/host-agents.md). A tool not listed has no version check. A newer version can add a tool, a setting or
 // a file the profile does not name (omp 19.8 added a daemon under ~/.omp/run, a keychain-encrypted login store and the
 // report_issue tool), so a launch and `emu host check` say so; they never refuse for it.
-var TestedVersion = map[Tool]string{OMP: "19.8.2"}
+var TestedVersion = map[Tool]string{OMP: "19.8.9"}
 
 // ToolVersionOutput runs `path --version` for a tool that has a TestedVersion (VersionOutput) and returns what it
 // printed, "" for any other tool or when the run fails.

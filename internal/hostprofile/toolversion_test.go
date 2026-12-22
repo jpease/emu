@@ -14,9 +14,9 @@ func TestToolVersionWarning(t *testing.T) {
 		out  string
 		warn bool
 	}{
-		{"tested", OMP, "omp/19.8.2\n", false},
+		{"tested", OMP, "omp/19.8.9\n", false},
 		{"older", OMP, "omp/19.4.1\n", false},
-		{"newer patch", OMP, "omp/19.8.3\n", true},
+		{"newer patch", OMP, "omp/19.8.10\n", true},
 		{"newer minor", OMP, "omp/19.9.0\n", true},
 		{"newer major", OMP, "omp/20.0.0\n", true},
 		{"older major", OMP, "omp/18.99.99\n", false},

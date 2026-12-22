@@ -683,7 +683,8 @@ Per tool:
 **omp.**
 
 - It gets an agent directory of its own under `$EMU_TMP` (`PI_CODING_AGENT_DIR`), with `mcp.json` and a
-  `config.yml`. The `config.yml` turns off bash and web search. It turns off `mcp.shared`, so MCP servers run in the
+  `config.yml`. The `config.yml` turns off bash, web search and the `report_issue` and `goal` tools, which omp adds
+  whatever `--tools` says. It turns off `mcp.shared`, so MCP servers run in the
   session and not in omp's daemon, which would be outside the sandbox. It turns off `mcp.enableProjectConfig` and sets
   `mcp.allowedServers` to emu's server and the `--mcp-config` ones. So no server loads from the repo's `.mcp.json`,
   `.omp/mcp.json`, `.codex/config.toml` or omp's other project sources.
