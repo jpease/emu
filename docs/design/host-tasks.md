@@ -695,7 +695,7 @@ Per tool:
   `.omp/mcp.json`, `.codex/config.toml` or omp's other project sources.
 - The same settings go in a `--config` overlay in the profile directory. The overlay outranks the repo's
   `.omp/config.yml`, because omp applies settings in the order global, then project, then overlay.
-- omp runs with `--tools read,grep,glob --no-extensions --no-skills --no-lsp --offline`. Before starting srt, emu
+- omp runs with `--tools read,grep,glob,ask --no-extensions --no-skills --no-lsp --offline`. Before starting srt, emu
   runs a native `omp grep` probe in a temporary home and working directory to populate the profile's `natives`
   cache. The confined tool inherits this cache's path as `PI_NATIVES_DIR` and cannot write to it.
 - The sandbox writes only omp's sessions, blobs, terminal sessions and SQLite stores in the agent directory. The rest

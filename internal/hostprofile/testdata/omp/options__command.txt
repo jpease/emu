@@ -10,4 +10,4 @@
 --no-skills
 --offline
 --tools
-read,grep,glob,web_search
+read,grep,glob,ask,web_search

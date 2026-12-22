@@ -12,7 +12,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -580,12 +583,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if _, err := hostprofile.Write(p); err != nil {
 		return err
 	}
-	if first {
-		_, _ = fmt.Fprintf(os.Stderr, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", o.Tool, e.Repo, o.Tool)
-		for _, n := range p.Notes {
-			_, _ = fmt.Fprintf(os.Stderr, "  %s\n", n)
-		}
-	}
+	printLeadNotes(os.Stderr, first, string(o.Tool), e.Repo, p.Notes)
 	if err := prepareLeadTool(p, e.ToolBin); err != nil {
 		return err
 	}
@@ -601,6 +599,18 @@ func (o leadCommand) Exec(c *config.Config) error {
 		_, _ = fmt.Fprintf(os.Stderr, "emu lead: serving the control surface on %s (log %s)\n", sock, logPath)
 	}
 	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
+}
+
+// printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line comes once; the
+// profile's notes (the login command, the one domain it reaches) come at every launch, because a profile that has no
+// login yet needs them each time it starts without one.
+func printLeadNotes(w io.Writer, first bool, tool, repo string, notes []string) {
+	if first {
+		_, _ = fmt.Fprintf(w, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", tool, repo, tool)
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintf(w, "  %s\n", n)
+	}
 }
 
 // leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
@@ -650,9 +660,7 @@ func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
 		undo = append(undo, closeLog, func() { _ = filter.Close() })
 	}
 	if sys.IsTTY(os.Stdin) {
-		if restore, err := sys.MakeRaw(os.Stdin); err == nil {
-			undo = append(undo, restore)
-		}
+		undo = append(undo, enterRaw(os.Stdin, os.Stderr, sys.MakeRaw))
 	}
 	return func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -661,14 +669,32 @@ func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
 	}
 }
 
-// relaySignals handles what this process receives while the tool runs. The terminal sends Ctrl-C to the tool's own
-// process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen that takes Ctrl-C as
-// input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a third with SIGKILL.
-// SIGTERM and SIGHUP are relayed.
-func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal) {
+// enterRaw puts the terminal f in raw mode with makeRaw and returns what restores it. When that fails the tool starts
+// with the terminal as it is (line-buffered, echo on), so a note on w says so and why.
+func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) func() {
+	restore, err := makeRaw(f)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "emu lead: note: could not put the terminal in raw mode (%v); the tool starts with the terminal as it is, so input may be line-buffered with echo on and its terminal replies may print as text\n", err)
+		return func() {}
+	}
+	return restore
+}
+
+// relaySignals handles what this process receives while the tool runs, until done is closed. The terminal sends Ctrl-C
+// to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen
+// that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a
+// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed. Before the SIGTERM it records
+// the tool's descendants in rec, for the sweep after the tool exits.
+func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, rec *treeRecord) {
 	var last time.Time
 	presses := 0
-	for sig := range sigs {
+	for {
+		var sig os.Signal
+		select {
+		case sig = <-sigs:
+		case <-done:
+			return
+		}
 		if sig != syscall.SIGINT {
 			_ = cmd.Process.Signal(sig)
 			continue
@@ -681,11 +707,178 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal) {
 		switch presses {
 		case 1:
 		case 2:
+			rec.record(cmd.Process.Pid)
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		default:
-			_ = cmd.Process.Kill()
+			rec.record(cmd.Process.Pid)
+			killTree(cmd.Process, rec)
 		}
 	}
+}
+
+// proc is a process as `ps` shows it: its pid and the time it started, which tells it from an unrelated process that
+// later got the same pid.
+type proc struct {
+	pid   int
+	start string
+}
+
+// treeRecord holds the descendants of the tool seen when a second Ctrl-C ended it. A tool that exits on SIGTERM leaves
+// a child that ignores it running, and no third press can follow once the tool is gone, so sweep kills what is left.
+type treeRecord struct {
+	mu     sync.Mutex
+	procs  []proc
+	warn   io.Writer // where a failure to list processes is said; nil says nothing
+	warned bool      // the note was printed, once per launch
+}
+
+// rows lists the processes. When that fails the Ctrl-C escape and the sweep can only do less than they should, so a
+// note on r.warn says so, once.
+func (r *treeRecord) rows() []procRow {
+	rows, err := psRows()
+	if err == nil {
+		return rows
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.warn != nil && !r.warned {
+		r.warned = true
+		_, _ = fmt.Fprintf(r.warn, "emu lead: note: could not list processes (%v); Ctrl-C may leave the tool's child processes running\n", err)
+	}
+	return nil
+}
+
+// record adds the descendants of root now alive to the record.
+func (r *treeRecord) record(root int) {
+	ps := treeBelow(root, r.rows())
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range ps {
+		if !slices.Contains(r.procs, p) {
+			r.procs = append(r.procs, p)
+		}
+	}
+}
+
+// sweep SIGKILLs every recorded process that is still the one recorded: a pid now started at another time belongs to
+// some other process and is left alone.
+func (r *treeRecord) sweep() {
+	r.mu.Lock()
+	recorded := r.procs
+	r.procs = nil
+	r.mu.Unlock()
+	if len(recorded) == 0 {
+		return
+	}
+	alive := map[proc]bool{}
+	for _, p := range r.rows() {
+		alive[proc{p.pid, p.start}] = true
+	}
+	for _, p := range recorded {
+		if alive[p] {
+			_ = syscall.Kill(p.pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
+// Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
+// descendants are found by parent pid instead. The tree is read before anything is killed, since a child outlives its
+// parent as an orphan that no longer leads back to it, and read again until nothing new shows up, for a process that
+// forked while the first round was being killed.
+func killTree(p *os.Process, rec *treeRecord) {
+	killed := map[int]bool{}
+	for round := 0; round < 5; round++ {
+		ps := treeBelow(p.Pid, rec.rows())
+		fresh := false
+		for _, q := range ps {
+			if !killed[q.pid] {
+				killed[q.pid], fresh = true, true
+			}
+		}
+		for _, q := range ps {
+			_ = syscall.Kill(q.pid, syscall.SIGKILL)
+		}
+		if !fresh {
+			break
+		}
+	}
+	_ = p.Kill()
+	rec.mu.Lock()
+	rec.procs = nil
+	rec.mu.Unlock()
+}
+
+// psRows lists every process from `ps` (pid, parent pid, start time), which macOS and Linux share. lstart is
+// formatted by the locale, so ps runs in the C locale. A failing ps, or output with no row that parses, is an error:
+// an empty list would pass for "nothing is running".
+func psRows() ([]procRow, error) {
+	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,lstart=")
+	cmd.Env = cLocaleEnv(os.Environ())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	rows := parsePS(string(out))
+	if len(rows) == 0 {
+		return nil, errors.New("no row of the ps output could be read")
+	}
+	return rows, nil
+}
+
+// cLocaleEnv is env with every locale setting replaced by the C locale.
+func cLocaleEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k != "LANG" && k != "LANGUAGE" && !strings.HasPrefix(k, "LC_") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "LC_ALL=C")
+}
+
+type procRow struct {
+	proc
+	ppid int
+}
+
+// parsePS parses `ps -o pid=,ppid=,lstart=` output; lstart is five words ("Mon Dec 22 04:22:41 2026").
+func parsePS(psOut string) []procRow {
+	var rows []procRow
+	for _, line := range strings.Split(psOut, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 7 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			rows = append(rows, procRow{proc{pid, strings.Join(f[2:], " ")}, ppid})
+		}
+	}
+	return rows
+}
+
+// treeBelow returns the processes below root in rows, root itself not included.
+func treeBelow(root int, rows []procRow) []proc {
+	kids := map[int][]procRow{}
+	for _, r := range rows {
+		kids[r.ppid] = append(kids[r.ppid], r)
+	}
+	var all []proc
+	seen := map[int]bool{root: true}
+	queue := []int{root}
+	for len(queue) > 0 {
+		for _, k := range kids[queue[0]] {
+			if !seen[k.pid] {
+				seen[k.pid] = true
+				all = append(all, k.proc)
+				queue = append(queue, k.pid)
+			}
+		}
+		queue = queue[1:]
+	}
+	return all
 }
 
 // runUnderSRT runs the profile's command in dir with the profile's environment and the terminal, and returns the
@@ -704,8 +897,13 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go relaySignals(cmd, sigs)
+	relayDone, relayExited := make(chan struct{}), make(chan struct{})
+	rec := &treeRecord{warn: os.Stderr}
+	go func() { relaySignals(cmd, sigs, relayDone, rec); close(relayExited) }()
 	err := cmd.Wait()
+	close(relayDone)
+	<-relayExited
+	rec.sweep()
 	var ee *exec.ExitError
 	switch {
 	case err == nil:

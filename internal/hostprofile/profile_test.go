@@ -233,7 +233,7 @@ func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 		}
 	}
 	po, _ := Generate(OMP, envFor(OMP), Options{})
-	if c := strings.Join(po.Argv, " "); !strings.Contains(c, "--tools read,grep,glob") || strings.Contains(c, "bash") {
+	if c := strings.Join(po.Argv, " "); !strings.Contains(c, "--tools read,grep,glob,ask") || strings.Contains(c, "bash") {
 		t.Errorf("omp command: %s", c)
 	}
 	pc, _ := Generate(Codex, envFor(Codex), Options{})

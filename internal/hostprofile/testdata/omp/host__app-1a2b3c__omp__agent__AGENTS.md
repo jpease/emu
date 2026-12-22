@@ -124,7 +124,8 @@ to the owner.
 
 A task that asks a question ends its turn and waits (`state: waiting`). Read the questions in the handoff note. If
 the owner's instructions answer them, call `task_send` with the answer; otherwise ask the owner, then send what they
-say. Each send is a new session of the same task; never send a secret.
+say. When your tool list has `ask`, use it to put a decision to the owner as a structured choice (your recommendation
+first) and not as a question in prose at the end of your turn. Each send is a new session of the same task; never send a secret.
 
 ## Never
 

@@ -241,7 +241,7 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   - **codex:** `danger-full-access` (its own sandbox cannot run inside srt); shell and the machine-acting tools off;
     web search off; emu's server only; srt's weaker network isolation. It has no file tool without its shell tool,
     so it reads nothing in the repo.
-  - **omp:** `read`, `grep`, `glob` and emu's tools; bash and web search off; MCP servers run in the session (not
+  - **omp:** `read`, `grep`, `glob`, `ask` (a structured choice put to you; it reads and writes nothing) and emu's tools; bash and web search off; MCP servers run in the session (not
     omp's daemon); extensions and skills off. No MCP server comes from the repo (`.mcp.json`, `.omp/mcp.json`,
     `.codex/config.toml` and the other project sources omp reads): `mcp.enableProjectConfig` is false and
     `mcp.allowedServers` names emu's server and the `--mcp-config` ones. omp also gets these settings as a
@@ -253,24 +253,25 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
       profile sets `OMP_DAEMON_DIR` to a directory under its own `tmp`, so omp finds its daemon there, inside the sandbox.
     - omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach, so a login made
       the usual way reads back as "No API key found". Log in with `OMP_AUTH_ENCRYPT=off` (the login command `emu lead`
-      prints on first use does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
+      prints at every launch does); the credential is then stored readably in the profile's own `agent.db` and nowhere else.
       A login made without it is repaired by
       `omp auth export | OMP_AUTH_ENCRYPT=off omp auth import -`, both run with the profile's `PI_CODING_AGENT_DIR`.
     - omp asks macOS system services (spell and data detection) on each key typed; the sandbox refuses, and the system
       libraries log "Sandbox restriction" lines to stderr. `emu lead` writes those lines, when stderr is the terminal, to
-      `$EMU_STATE/host/<repo slug>.tool.log`; other stderr text still reaches the terminal. The checks fail harmlessly.
+      `$EMU_STATE/host/<repo slug>.tool.log` (kept to 1 MiB: a larger file is emptied at the next launch); other stderr text still reaches the terminal, and a line longer than 64 KiB is passed on without waiting for its newline. The checks fail harmlessly.
     - srt lets the sandboxed tool read and write the terminal it inherited but not change its modes, and the setting
       that would (`allowPty`) opens every terminal of yours to it: it could write to them (checked) and read what is typed
       into them. So `emu lead` puts your terminal in raw mode itself before the tool starts, keeping Ctrl-C as a signal,
       and restores it when the tool ends. Without that omp ran line-buffered with echo on, and what the terminal answers
-      to omp's start-up queries showed as `^[[...` text. A `kill -9` of `emu lead` leaves the terminal raw; run `reset`.
+      to omp's start-up queries showed as `^[[...` text. A `kill -9` of `emu lead` leaves the terminal raw; run `reset`. When the terminal cannot be put in raw mode, `emu lead` prints an `emu lead: note:` line and starts the tool anyway.
+    - Ctrl-C reaches the tool and `emu lead` together. A second press within three seconds sends the tool SIGTERM; a third sends SIGKILL to the tool and every process below it. Before the SIGTERM, `emu lead` records the tool's descendants; when the tool then exits, it kills any of them still running (matched by pid and start time, so a process that reused a pid is left alone). It runs `ps` in the C locale, since `lstart` is locale-formatted; when `ps` fails or prints nothing it can read, `emu lead` prints an `emu lead: note:` line and the escape does less.
     - The profile's omp does not read your own omp configuration (theme, tools, hooks and MCP servers stay out), with
       two exceptions it copies as plain values from `~/.omp/agent/config.yml` (or `$PI_CODING_AGENT_DIR`): `setupVersion`,
       so omp's first-run setup does not start again, and `modelRoles.default`, the default model. Without them omp opens
       its setup screen. A default model of another provider than Anthropic needs `emu host setup omp --domain HOST`.
     - omp's `report_issue` tool (Auto QA, which sends reports to omp's own service) and its `goal` tool (which lets the
       model keep itself working) are off: the overlay sets `dev.autoqa: false` and `goal.enabled: false`, since omp
-      adds them whatever `--tools` says. The lead's tools are `read`, `grep`, `glob` and the eight `task_*` ones.
+      adds them whatever `--tools` says. The lead's tools are `read`, `grep`, `glob`, `ask` and the eight `task_*` ones.
     - Tested with omp 19.8.9, against a local stand-in for the model. `emu lead` and `emu host check` warn, and never
       refuse, when the installed omp is newer,
       since a newer omp can add a tool, a setting or a file the profile does not cover. They read the version from
