@@ -261,11 +261,16 @@ staged-build:
     files="$(gofmt -l .)"
     if [ -n "$files" ]; then printf 'staged but not gofmt-ed:\n%s\n' "$files"; exit 1; fi
 
+# Record the commit `check` starts from, so its last line credits the pre-push
+# stamp only when the run ends on that same commit with a clean tree.
+_verify-begin:
+    @h=.raven/git-hooks/lib/with-verified-cache.sh; [ -f "$h" ] || h="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')/$h"; [ -f "$h" ] && sh "$h" --begin check "$PPID" || true
+
 # Full local verification (also run by the pre-push hook).
 # A successful run credits the pre-push stamp too, so a manual `just check`
 # right before pushing skips a redundant rerun in the hook.
-check: check-fast fmt-check config vm-test-if-swift
-    [ -f .raven/git-hooks/lib/with-verified-cache.sh ] && sh .raven/git-hooks/lib/with-verified-cache.sh check true || true
+check: _verify-begin check-fast fmt-check config vm-test-if-swift
+    @h=.raven/git-hooks/lib/with-verified-cache.sh; [ -f "$h" ] || h="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')/$h"; [ -f "$h" ] && sh "$h" --finish check "$PPID" || true
 
 # Read-only: compare each pinned image digest and tool version with upstream (registry, npm and GitHub queries; builds
 # nothing), and the Linux guest image's inputs (image.env) with Debian's and Docker's (curl, gpg when installed). A
