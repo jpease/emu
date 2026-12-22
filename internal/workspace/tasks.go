@@ -33,8 +33,8 @@ type Task struct {
 	Created time.Time
 	Status  TaskStatus
 	// Tool is the agent tool the task's first session ran, which later sessions resume (emu task send, #271); "" before
-	// that session starts. Session is that tool's conversation id, read from its structured output once it ended and
-	// kept for the next resume; "" until a session printed one. It is the tool's text: check it before use
+	// that session starts. Session is that tool's conversation id, recorded as soon as its structured output gives it,
+	// while the session still runs, and kept for the next resume; "" until a session printed one. It is the tool's text: check it before use
 	// (tool.ParseSessionID). StaleNote is the SHA-256 (hex) of the handoff note that was in HOME when the latest resumed
 	// session started: a note that still has that digest when the session ends is the earlier session's, not its own.
 	Tool, Session, StaleNote string

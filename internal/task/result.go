@@ -27,8 +27,8 @@ const startingGrace = time.Minute
 
 // StatusDoc is `emu task status --json` (docs/design/host-tasks.md section 5.2): where the task stands and what
 // emu offers next. Everything in it is emu's own record or computed from refs, except Detail, which can quote an
-// import refusal (paths and branch names the session wrote) and the branch names: Untrusted is always true, and
-// each branch carries its own. Nothing the session wrote decides AllowedActions (rule R5).
+// import refusal (paths and branch names the session wrote), the branch names and Activity: Untrusted is always true,
+// and each branch and Activity carry their own. Nothing the session wrote decides AllowedActions (rule R5).
 type StatusDoc struct {
 	Name  string `json:"name"`
 	Repo  string `json:"repo"`
@@ -61,6 +61,9 @@ type StatusDoc struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
+	// Activity is what the session did last while the task is running (D-564); null in any other state, and when it
+	// could not be read. It is session text and decides nothing.
+	Activity *Activity `json:"activity"`
 	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates), but those in
 	// Unchanged and Superseded.
 	Branches []importer.BranchStatus `json:"branches"`
@@ -204,6 +207,9 @@ func Status(h Host, o ShowOptions) error {
 		AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
 	if s.State == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
+		if d.Activity, err = readActivity(h.C, t); err != nil {
+			d.Notes = append(d.Notes, "the session's recent activity could not be read: "+sys.SanitizeLine(err.Error()))
+		}
 	}
 	branches := h.branchReader()
 	bs, err := branches(t)
@@ -376,6 +382,7 @@ func (d StatusDoc) text() string {
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
+	out.WriteString(d.Activity.text())
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
 	for _, b := range d.Branches {
 		out.WriteString(nextLines(b.AllowedActions))

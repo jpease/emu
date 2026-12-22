@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/jpease/emu/internal/sys"
@@ -37,7 +38,7 @@ func CanResume(t Tool) bool {
 
 // ResumeArgs are the tool arguments that resume conversation id of t once, without a terminal, on text, with the
 // structured output Capture reads, as PromptArgs are for a first run. Each is the form that was run: claude
-// `-p --resume ID TEXT --output-format json`, codex `exec resume ID --json TEXT`, omp `-p --mode json -r ID TEXT`.
+// `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`, omp `-p --mode json -r ID TEXT`.
 // The text is one argument that must not start with "-", and id must have the shape of ParseSessionID. A model that is
 // not "" is passed as ModelArgs does, before the text (codex takes it after `exec resume`, as its help lists it).
 func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
@@ -53,7 +54,7 @@ func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
 	}
 	switch t {
 	case ToolClaude:
-		return append([]string{"-p", "--resume", id, text, "--output-format", "json"}, m...), nil
+		return append([]string{"-p", "--resume", id, text, "--output-format", "stream-json", "--verbose"}, m...), nil
 	case ToolCodex:
 		return append(append([]string{"exec", "resume", id, "--json"}, m...), text), nil
 	case ToolOmp:
@@ -72,23 +73,32 @@ func NoResume(t Tool) error {
 }
 
 // maxCaptureLine caps one line of the tool's output the capture keeps to parse: a claude result is one JSON line
-// holding the whole answer. A longer line is skipped, and then no id is found.
+// holding the whole answer. A longer line is skipped: nothing is read from it.
 const maxCaptureLine = 4 << 20
 
-// Capture relays the tool's standard output to a writer and reads two things from it: the conversation id and the
-// model provider's error the session ended on (Failure, failure.go). It reads what the tool prints as structured
-// output: claude's `--output-format json` result (its session_id), codex's first event (thread.started, thread_id)
-// and omp's first line (type session, id). The first id of the right shape wins; a line that is not the tool's own
-// event, or an id of another shape, finds none. Capture is not safe for concurrent use; exec copies a command's output
+// Capture relays the tool's standard output to a writer and reads three things from it: the conversation id, the
+// model provider's error the session ended on (Failure, failure.go) and the agent's latest messages and tool calls
+// (Activity, activity.go). It reads what the tool prints as structured output. The id is in the first event of each:
+// claude's `--output-format stream-json` events all carry session_id, codex prints thread.started (thread_id) and omp
+// type session (id). The first id of the right shape wins; a line that is not the tool's own event, or an id of
+// another shape, finds none. Capture is not safe for concurrent use but for Activity; exec copies a command's output
 // from one goroutine, and ID and Failure are read after the command has ended.
 type Capture struct {
+	// OnID, when set before the first Write, is called once with the conversation id as soon as it is read, from the
+	// goroutine that writes the output.
+	OnID func(id string)
+
 	tool    Tool
 	dst     io.Writer
 	line    []byte
 	over    bool // the current line is past maxCaptureLine
 	id      string
 	failure Failure
-	now     func() time.Time // the clock a retry-after wait counts from
+	now     func() time.Time // the clock a retry-after wait counts from, and the time of an Event
+
+	mu     sync.Mutex // guards events and seen, which only Write changes
+	events []Event    // the latest MaxEvents
+	seen   int
 }
 
 // NewCapture is a capture of t's output that relays everything to dst (io.Discard when nil).
@@ -148,7 +158,7 @@ func (c *Capture) keep(b []byte) {
 	c.line = append(c.line, b...)
 }
 
-// parse reads one line of t's output: the conversation id until one is found, and the provider's error.
+// parse reads one line of t's output: the conversation id until one is found, the provider's error and the activity.
 func (c *Capture) parse(line []byte) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' && line[0] != '[' {
@@ -158,6 +168,7 @@ func (c *Capture) parse(line []byte) {
 		c.parseID(line)
 	}
 	c.parseFailure(line)
+	c.parseActivity(line)
 }
 
 // parseID takes the conversation id from one line of t's output, when it is the line that carries it.
@@ -185,10 +196,13 @@ func (c *Capture) parseID(line []byte) {
 	}
 	if id, err := ParseSessionID(id); err == nil {
 		c.id = id
+		if c.OnID != nil {
+			c.OnID(id)
+		}
 	}
 }
 
-// claudeID is the session_id of claude's JSON result: one object, or an array of events whose result holds it.
+// claudeID is the session_id of one of claude's events, or of the result in an array of events.
 func claudeID(line []byte) string {
 	type event struct {
 		Type      string `json:"type"`

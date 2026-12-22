@@ -137,6 +137,8 @@ emu host serve ~/src/app
     `emu outbox --lead`.
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
+    While a task runs, `task_status`'s `activity` holds its agent's latest messages and tool calls, untrusted
+    ([Status](../guides/delegated-tasks.md#status-result-and-the-handoff-note)).
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
     tasks**); it is the object `emu task ls --json --wait` prints.
   - The conflict check (`emu task conflicts`) reaches the surface as `task_result`'s `conflicts` and

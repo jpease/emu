@@ -136,7 +136,7 @@ var (
 
 // parseFailure reads one line of t's output for the provider's error the session ended on: the last such error wins,
 // and an event that shows the session went on past it (a later result, turn or retry that succeeded) clears it.
-//   - claude prints one result (`--output-format json`): with is_error, its api_error_status and result text.
+//   - claude ends with one result event: with is_error, its api_error_status and result text.
 //   - codex prints `turn.failed` (error.message) and `error` (message) events; `turn.completed` clears.
 //   - omp prints `auto_retry_end` (success, finalError, which carries a fail-fast wait) and `message_end` of the
 //     assistant (stopReason error, errorMessage); a retry that succeeded or an assistant message that did not fail
@@ -258,7 +258,7 @@ type claudeEvent struct {
 	Result         string `json:"result"`
 }
 
-// claudeResult is claude's result: the one object it prints, or the result event of an array of events.
+// claudeResult is claude's result: an event of that type, or the result event of an array of events.
 func claudeResult(line []byte) (claudeEvent, bool) {
 	if line[0] == '{' {
 		var ev claudeEvent

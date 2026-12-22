@@ -67,8 +67,9 @@ Defaults:
 
 - Off for a one-off run.
 - `20m` for the `emu run` a schedule's tick starts.
-- Off for claude with `-p` (every claude task, and a tick that runs `claude -- -p ...`) and for gemini with `-p` and
-  `--output-format json`. claude prints its answer only at the end of the turn, and `--timeout` still ends a hung one.
+- Off for a tool that prints only at the end of its turn: claude with `-p` and no `--output-format stream-json` (a tick
+  that runs `claude -- -p ...`), and gemini with `-p` and `--output-format json`. `--timeout` still ends a hung one.
+- `20m` for a task's session, but off for every claude task.
 
 The flag, then the repo's `idle_timeout`, then the global one override either default.
 

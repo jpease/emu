@@ -456,6 +456,9 @@ The runner records the tool's exit status. When emu or the backend stopped the s
 `end_reason`: `deadline`, `idle-timeout`, `disk-floor`, `oom`, `signal`, `egress-lost` or `vm-exited` (#389).
 `detail` repeats the reason with the limit that applied.
 
+Built (#258, D-564): while the task runs, `activity` holds the latest messages and tool calls the tool's structured
+output reported, bounded, sanitized and marked `"untrusted": true`. It reaches no action (R5).
+
 ### 5.3 result
 
 Implemented by #265. `emu task result NAME [--json]` returns what a subagent returns: state, exit status, branch,
@@ -492,13 +495,13 @@ Implemented by #271, on the mechanism the per-tool spike recommends (#262, secti
 Built (D-151, D-152): `emu task send NAME --text TEXT [repo]`, flag-for-flag like `start --prompt`, and the control
 surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes into a running session.
 
-- The runner reads the conversation id from the first run's structured output: `claude -p --output-format json`,
-  `codex exec --json`, `omp -p --mode json` (gemini keeps its plain `-p`). It stores the id, with the tool, in the
-  task's record. The id is text the tool printed: a lowercase UUID or nothing. It is checked again before it is used
+- The runner reads the conversation id from the first event of the first run's structured output: `claude -p --output-format
+  stream-json --verbose`, `codex exec --json`, `omp -p --mode json` (gemini keeps its plain `-p`). It stores the id,
+  with the tool, in the task's record as soon as it reads it, while the session runs (D-564). The id is text the tool printed: a lowercase UUID or nothing. It is checked again before it is used
   as an argument, and it is never a command, path or flag. A later session's id replaces it.
 - `send` resumes that id in a new session on the same workspace. A new runner (`emu task runner --resume`) starts the
   session, with a slot of the machine cap taken at the send. It uses the flags of section 13:
-  claude `-p --resume ID TEXT --output-format json`, codex `exec resume ID --json TEXT`,
+  claude `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`,
   omp `-p --mode json -r ID TEXT`. The options are the first run's, and the tool is the one the first session ran. The
   runner's stdin is `/dev/null`, as section 13.2 requires for codex.
 - gemini (unverified, section 13.3) and shell are refused with an error and a `try:` line, as is a task with no id.
@@ -1278,6 +1281,10 @@ emu's own start. "Fresh" is the control: the same prompt with no resume.
   `--continue` works too. First byte 4.5 s, exit 5.3 s (`--continue`: 4.2 s, 5.0 s; fresh: 4.4 s, 5.1 s).
 - The JSON arrives at the end of the turn, so the first byte is the answer. A task longer than the 20m idle limit
   would write nothing for all of it, so claude `-p` gets no idle default (#358).
+- With `--output-format stream-json`, which needs `--verbose`, `-p` prints an event per message, tool call and tool
+  result, each with `session_id`, and ends with the same `result` object (claude 2.1.352, run on the host). A resume
+  keeps the id from its first event on. A 429 and a 529 gave the same `is_error`, `api_error_status` and `result` text in
+  both formats. Tasks run this form (D-564).
 - Resume survives a session killed by `--timeout`: the resume after the kill answered from the killed session's turn.
 - Streamed input: `claude -p --input-format stream-json --output-format stream-json --verbose`, one
   `{"type":"user","message":{"role":"user","content":"..."}}` line per turn. A second turn sent into the running

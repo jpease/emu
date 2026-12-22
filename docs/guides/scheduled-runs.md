@@ -38,7 +38,8 @@ emu schedule rm deps
   - A run that exits nonzero for any reason (a busy repo, a refusal, a tool that failed or was stopped by
     `--timeout` or `--idle-timeout`) imports nothing. `emu import <repo>` brings back what it left.
   - A tick's emu run ends a tool silent for 20 minutes, unless RUN_ARGS or the policy's `idle_timeout` says
-    otherwise. claude `-p` and gemini `-p -o json` are exempt, since they print only at the end (see
+    otherwise. claude `-p` without `--output-format stream-json` and gemini `-p -o json` are exempt, since they print
+    only at the end (see
     `--idle-timeout` under [Running](../reference/running.md)).
 - **RUN_ARGS:** emu run's options and tool, then its own `--` and the tool's arguments. emu run's parser checks them
   at add time.

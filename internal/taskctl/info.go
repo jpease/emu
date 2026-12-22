@@ -69,7 +69,7 @@ func infoOf(p *policy.Policy, root string, def driver.Defaults, inUse *int) info
 	}
 	d.Note = "The owner's policy decides each of these; no tool argument changes them. task_start refuses a tool or model " +
 		"not in task_tools, and a start while slots_in_use has reached machine_cap unless wait is \"true\". A task whose " +
-		"idle_timeout comes from the default runs with 20m instead, off for a tool that prints only at the end of its turn."
+		"idle_timeout comes from the default runs with 20m instead, off for claude."
 	return d
 }
 
