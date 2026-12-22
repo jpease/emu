@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,6 +126,41 @@ func CheckTaskIssues(ctx context.Context, c *config.Config, p *policy.Policy, ro
 		return refuseStrangers(o, verify, strangers)
 	}
 	return nil
+}
+
+// LeadIssue is issue n of the repo's issues_repo for the lead agent's issue_read (#251, D-558): the issue-N.md a
+// session would stage, with its untrusted-input header and nonce-marked block. It is refused when the repo at root
+// has no issues_repo, when gh cannot fetch n as an issue of it, and when any part of the issue is by someone other
+// than an owner, member or collaborator or cannot be attributed (ghctx's strangers, D-524). That last check runs
+// always: the tracker's visibility, the repo's task_net and allow_public_tracker do not lift it. The refusal names
+// the parts by number and association, never their text.
+func LeadIssue(ctx context.Context, c *config.Config, p *policy.Policy, root string, n int, gh ghctx.Runner) (string, error) {
+	k := p.Repo(root)
+	if k.IssuesRepo.IsZero() {
+		return "", refuseNoTracker(c, root, "issues the lead agent reads")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
+	defer cancel()
+	files, strangers, err := ghctx.Fetch(ctx, gh, k.IssuesRepo, ghctx.Request{Issues: []int{n}},
+		ghctx.Header{Fetched: time.Now(), Nonce: ghctx.NewNonce()})
+	if err != nil {
+		return "", err
+	}
+	if len(strangers) > 0 {
+		shown, more := strangers, ""
+		if len(shown) > maxStrangersShown {
+			shown, more = shown[:maxStrangersShown], fmt.Sprintf(" and %d more", len(strangers)-maxStrangersShown)
+		}
+		return "", sys.RefuseNoTry(fmt.Sprintf("issue #%d of %s is not shown to the lead agent: only an issue whose every part is by "+
+			"an owner, member or collaborator is (%s%s). Its number in task_start's issues stages it in a task's session "+
+			"under that rule's own checks, or the owner can tell you what it asks", n, k.IssuesRepo, strings.Join(shown, "; "), more))
+	}
+	for _, f := range files {
+		if f.Name == "issue-"+strconv.Itoa(n)+".md" {
+			return f.Text, nil
+		}
+	}
+	return "", sys.Errorf("gh returned no issue #%d", n)
 }
 
 // checkTracker applies the public-tracker rule: nothing on --net llm; otherwise a warning when the tracker may be

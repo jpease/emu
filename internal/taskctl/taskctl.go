@@ -280,7 +280,7 @@ type callRecord struct {
 	tool           string
 	task           workspace.Task // Parent is always the bound repo's; Name and Slug once the call named a task
 	branch, commit string
-	issues         []int // task_start: the issue numbers it named, never their text
+	issues         []int // task_start and issue_read: the issue numbers named, never their text
 }
 
 // maxRecordedError caps a refusal's text in the record and the log: it can quote a caller's argument.
@@ -295,7 +295,11 @@ func (s *Server) note(rec callRecord, err error) {
 		outcome = "refused: " + clip(strings.SplitN(err.Error(), "\n", 2)[0], maxRecordedError)
 	}
 	workspace.NoteControlCall(s.c, workspace.TaskAction{Root: s.root, Task: rec.task}, call)
-	s.logf("%s: %s", strings.TrimSpace(rec.tool+" "+rec.task.Name.String()), outcome)
+	what := strings.TrimSpace(rec.tool + " " + rec.task.Name.String())
+	for _, n := range rec.issues {
+		what += fmt.Sprintf(" #%d", n)
+	}
+	s.logf("%s: %s", what, outcome)
 }
 
 // logf prints one timestamped, sanitized line on the server's log.

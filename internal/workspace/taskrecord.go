@@ -140,7 +140,7 @@ func landRecorded(c *config.Config, id string) bool {
 // request named and its tip, and why the call was refused ("" when it was not). It never holds a prompt or sent text.
 type ControlCall struct {
 	Tool, Branch, Commit, Error string
-	Issues                      []int // task_start: the issue numbers it named, never their text
+	Issues                      []int // task_start and issue_read: the issue numbers named, never their text
 }
 
 // NoteControlCall records one tool call on the control surface. a.Task may name a task the repo does not have,

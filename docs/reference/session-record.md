@@ -48,7 +48,8 @@ Each event adds its own fields:
   - `call` is one tool call on the control surface (`emu host serve`). It is written for every call, refused ones and
     unknown tools too. It has `call` (the tool); `task` and `workspace` when the call named a task the repo has (`task`
     alone when the repo has none of that name, neither when the name was invalid); `branch` and `commit` (the branch a
-    `task_review` or `task_land_request` named, and its tip); and `error` (why it was refused). A call that acts adds
+    `task_review` or `task_land_request` named, and its tip); `issues` (the numbers a `task_start` or `issue_read`
+    named, never their text); and `error` (why it was refused). A call that acts adds
     the verb's own line as well (`start via control`).
 
   `emu task start` and `emu task cancel` write their own lines. A cancel of a task that is not queued, running or

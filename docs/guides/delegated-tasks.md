@@ -107,8 +107,9 @@ emu land ~/src/app                                      # every finished task's 
 - **Issues:** `--issue N` (repeatable; the control surface's `task_start` takes `issues`, numbers separated by commas
   or spaces) names issues of the repo's policy `issues_repo`, which is the only tracker a task can read. Every session
   of the task finds each as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, marked as untrusted input as for
-  `emu run --issue` (see [Issues in the session](../reference/github-outbox.md#issues-in-the-session)). The host
-  agent never sees the text.
+  `emu run --issue` (see [Issues in the session](../reference/github-outbox.md#issues-in-the-session)). A start
+  hands the lead agent only the numbers; its `issue_read` shows it an issue whose every part an owner, member or
+  collaborator wrote, and refuses any other ([the control surface](../reference/host-agents.md#the-task-control-surface-emu-host-serve)).
   - At most 20 issues, each once, each a positive number. No `--pr`, `--issues` or repo argument.
   - `start` refuses at once, creating nothing, when the repo's policy has no `issues_repo`, or when the task runs on
     `--net dev` (`task_net = "dev"`) and the tracker is public or its visibility cannot be read, unless the repo's

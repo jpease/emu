@@ -77,6 +77,9 @@ type Host struct {
 	// RouteDefaults is the defaults of the route a session of the repo at root runs on (its memory cap when the
 	// policy sets none), for what task_info reports; nil reports the policy's values alone.
 	RouteDefaults func(root repo.Path) driver.Defaults
+	// ReadIssue is issue n of the issues_repo in p for root, as the lead agent's issue_read returns it
+	// (emu.LeadIssue, D-558): refused unless an owner, member or collaborator wrote every part of it.
+	ReadIssue func(p *policy.Policy, root string, n int) (string, error)
 }
 
 // SlotsInUse is how many units of the machine cap are held now: task sessions, schedule ticks and VM slots in use
@@ -121,6 +124,9 @@ func StdHost(c *config.Config) (Host, error) {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},
 		SessionImages: func() error { return vm.CheckProxyHelpers(c) },
+		ReadIssue: func(p *policy.Policy, root string, n int) (string, error) {
+			return emu.LeadIssue(context.Background(), c, p, root, n, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
+		},
 		RouteDefaults: func(root repo.Path) driver.Defaults {
 			if d, err := emu.Drivers(c).For(context.Background(), root, false); err == nil {
 				return d.Defaults()

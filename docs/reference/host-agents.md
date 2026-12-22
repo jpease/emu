@@ -118,7 +118,8 @@ emu host serve ~/src/app
     `wait`: `"true"` queues the start on a full machine cap as `--wait` does, `"false"` or absent refuses it, anything
     else refuses the call). `issues` is issue numbers of the repo's own tracker (`"187,197"` or `"187 197"`, at most
     20, each once) that emu stages in the task's sessions as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, untrusted
-    input the lead agent never sees. A repo with no `issues_repo`, or a public tracker on a `task_net = "dev"` task the
+    input. The start returns only the numbers; `issue_read` shows the lead an issue whose every part an owner,
+    member or collaborator wrote. A repo with no `issues_repo`, or a public tracker on a `task_net = "dev"` task the
     owner has not allowed and whose issues or comments someone other than an owner, member or collaborator wrote,
     refuses the call. The `call task_start` line in the session record names the numbers, never the text;
   - `task_status` (`name`, optional `wait_seconds`);
@@ -130,6 +131,8 @@ emu host serve ~/src/app
   - `task_review` (`name`, optional `branch`);
   - `task_land_request` (`name`, `branch`);
   - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call.
+  - `issue_read` (`number`): one issue of the repo's `issues_repo`, returned only when an owner, member or
+    collaborator wrote every part of it.
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
@@ -146,6 +149,15 @@ emu host serve ~/src/app
     commit hooks are not named. The policy is read at each call, so an owner's edit shows at the next one; the
     `task_tools` list at the end of `task_start`'s description is read only when the client asks `tools/list`.
     Counting the slots probes each one with a lock it drops at once (D-557).
+  - `issue_read` returns `{"issue", "text", "untrusted": true}`, `text` being the `issue-N.md` a session would stage
+    (emu's untrusted-input header, then the title, labels, author, body and comments between nonce-marked lines). It
+    fetches the issue with the host's `gh`, as a session start does, and checks every part's author association
+    (D-524) on every call, whatever the tracker's visibility, `task_net` or `allow_public_tracker` say: an issue, a
+    comment or a sub-issue list by anyone but an owner, member or collaborator, or of unknown association, refuses
+    the call, naming at most five parts by number and association and never a login or any text. A repo with no
+    `issues_repo`, a number `gh` cannot fetch as an issue of it (a pull request included) and anything but one
+    positive number refuse it too. The `call issue_read` line in the session record names the number, never the
+    text (D-558).
   - `task_review` returns the `emu review --task --json` object with an `unchanged` list beside `branches`: a branch
     still at a commit the task was seeded with is moved there, as in `task_result` (see **Unchanged branches**), and
     is refused as `branch`. With `branch` it returns
@@ -194,7 +206,7 @@ emu host serve ~/src/app
   tool can go around it (design section 1.2). The lock-down profile ([below](#the-lead-agents-lock-down-profile))
   removes those tools and runs the agent under srt (confinement is required).
 
-Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260, D-557 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260, D-557, D-558 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## The lead agent's lock-down profile
 

@@ -41,10 +41,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
-- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
+- **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -8522,7 +8522,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (owner, choice B of three offered):** `emu task start --issue N` (repeatable) and the control surface's
   `task_start` argument `issues` (numbers separated by commas or spaces, as a string) name issues of the repo's policy
   `issues_repo`. Every session of the task stages them as `$EMU_CONTEXT/issue-N.md` and `issue-N.json`, as
-  `emu run --issue N` does, with the same untrusted-input header and markers. The host agent never handles the text.
+  `emu run --issue N` does, with the same untrusted-input header and markers. The host agent never handles the text
+  (**amended by D-558:** `issue_read` shows the lead an issue an owner, member or collaborator wrote all of).
   - Only issue numbers: no `--pr`, no `--issues` list, no repo argument. The tracker is always the policy's
     `issues_repo`; none set refuses the start with the `try:` line `emu run --issue` gives, naming the policy key.
     At most 20 numbers (`ghctx.MaxTaskIssues`), each once, each a positive integer.
@@ -9255,3 +9256,40 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     the issue asks for names and settings only.
   - Counting slots from task records: the cap also counts schedule ticks, VMs and other repos' tasks, which the bound
     surface does not read.
+
+### The lead agent reads an issue of the repo's tracker when an owner, member or collaborator wrote all of it (#251; D-522 amended) {#D-558}
+
+- **Decision (owner, 2026-12-21, in #251):** the control surface gets `issue_read` (`number`). It returns one issue
+  of the bound repo's `issues_repo` as a session stages it (`issue-N.md`: emu's untrusted-input header, then the
+  issue and its comments between nonce-marked lines), in `{"issue", "text", "untrusted": true}`.
+  - The author rule of D-524 is applied on every call: the issue, each comment and a sub-issue list must be by an
+    `OWNER`, `MEMBER` or `COLLABORATOR`. Unlike a task start, the tracker's visibility, `task_net` and
+    `allow_public_tracker` change nothing: a private tracker and a public one are checked alike, and the owner's key
+    does not lift it.
+  - A refusal names at most five parts by number and association (`ghctx`'s own words) and never a login, title or
+    body.
+  - The check reads the fetch it returns (`ghctx.Fetch`'s strangers), so nothing changes between them.
+  - A repo with no `issues_repo`, a number `gh` cannot fetch as an issue of it (a pull request is refused by the
+    URL check of `ghctx.view`) and anything but one positive number refuse the call.
+  - Each call is a `call issue_read` line with the number in `issues`, never the text; the server's output line
+    names it (`issue_read #7: ok`).
+  - D-522's "the host agent never handles the text" no longer holds for such an issue. `task_start` still names
+    issues by number only, and its description, the guide and the design say where the text can be read.
+- **Reason:** the lead got issue numbers only. It grouped 16 issues into tasks from titles the owner pasted and
+  could not tell whether one needed an owner decision. The issue text is what the work is about. An issue written
+  by people with a role in the repo is text the owner already trusts with a task's session; the author rule says who
+  wrote it and keeps a stranger's text away from a session that can start tasks and request landings.
+- **Consequence:**
+  - Issue text reaches the lead agent, which starts tasks and requests landings. An injected instruction in a trusted
+    author's issue (a compromised member account, or an owner quoting a stranger) can steer the lead's next calls.
+    The bounds stay: the surface is bound to one repo, every tool's arguments are typed, landing needs the owner's
+    confirmation (R6), pushing stays the owner's (R7), and the guide tells the lead to read the text as data.
+  - A large organization's members count as trusted, as under D-524.
+  - Each read costs one `gh issue view` and, when its JSON lacks the association, one `gh api` call with the host's
+    `gh`.
+- **Rejected:**
+  - Applying the check only on a public tracker or the dev profile, as `task start` does: the lead runs on the host
+    outside a session's sandbox, and the issue asks for the check always.
+  - Letting `allow_public_tracker` lift it: that key admits strangers' text to a worker on the dev profile, a
+    sandbox the owner chose to expose; the lead runs on the host.
+  - A list or search tool (`--issues`): the list carries no association, so its text could not be attributed.
