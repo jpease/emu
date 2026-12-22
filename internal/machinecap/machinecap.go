@@ -123,6 +123,42 @@ func Adopt(hostState string, f *os.File) (Slot, error) {
 	return Slot{}, errors.New("the handed-down file is not a machine slot")
 }
 
+// InUse is how many units of the machine cap are held now: the slot files another process holds, and the VM slots in
+// use (vm, as Take reads them) that no such slot already counts. It holds nothing afterwards and creates no file. It
+// probes each slot with a shared lock it drops at once, so a Take at that very instant may count the probe as a holder
+// and refuse; a start with wait queues instead and takes the slot when it tries again (D-557).
+func InUse(hostState string, vm []string) (int, error) {
+	dir := slotsDir(hostState)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	var held []string
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil || !e.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		f, err := os.Open(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return 0, err
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			b, _ := os.ReadFile(path) // best effort: the holder's slug, so its VM is not counted twice
+			held = append(held, strings.TrimSpace(string(b)))
+		}
+		_ = f.Close()
+		if err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+			return 0, fmt.Errorf("lock %s: %w", path, err)
+		}
+	}
+	return len(held) + len(extraVMs(held, "", vm)), nil
+}
+
 // slotFiles is how many slot files to look at: the limit, or more when a slot past it exists (the limit was lowered
 // while work held it), so every holder is counted.
 func slotFiles(dir string, limit int) (int, error) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,17 @@ func TestTaskTools(t *testing.T) {
 		if e.Key == "task_tools" {
 			t.Errorf("an unset task_tools is shown: %v", e)
 		}
+	}
+	tt := p.TaskTools("/r/app")
+	if !reflect.DeepEqual(tt, map[string][]string{"claude": {"opus", "sonnet"}, "codex": {}}) {
+		t.Errorf("TaskTools = %v", tt)
+	}
+	tt["claude"][0] = "changed"
+	if p.TaskTools("/r/app")["claude"][0] != "opus" {
+		t.Error("TaskTools hands out the policy's own list")
+	}
+	if tt := p.TaskTools("/r/lib"); tt != nil {
+		t.Errorf("TaskTools of a repo with none = %v; want nil", tt)
 	}
 	for _, tc := range []struct{ name, text, want string }{
 		{"global", "[task_tools]\nclaude = [\"opus\"]", "task_tools: only allowed inside a [repo"},

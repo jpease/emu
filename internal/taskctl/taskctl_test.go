@@ -431,7 +431,7 @@ func TestAnAgentWithNoShellStartsATaskReadsItsResultAndRequestsALanding(t *testi
 			}
 		}
 	}
-	want := []string{"task_start", "task_status", "task_result", "task_list", "task_send", "task_cancel", "task_review", "task_land_request"}
+	want := []string{"task_start", "task_status", "task_result", "task_list", "task_send", "task_cancel", "task_review", "task_land_request", "task_info"}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools = %v; want %v", names, want)
 	}

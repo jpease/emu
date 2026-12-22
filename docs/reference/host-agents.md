@@ -21,7 +21,8 @@ goes through these steps:
 2. **Tool.** Set `tool` in the repo's table (or at the top of the file). Every task runs it unless the start names
    another. `shell` runs no task. To let a caller pick with `--tool` and `--model` (the control surface's `tool` and
    `model`), list the choices in `task_tools`. Without that key every pick is refused, and the refusal prints the line the owner writes. The lead agent cannot read the
-   policy file, so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools.
+   policy file, so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools,
+   and `task_info` returns it, with the rest of what this checklist sets, read at each call.
 3. **Network.** Set `task_net = "dev"` when the worker must fetch dependencies or reach GitHub. The repo's `net` key
    does not apply to tasks. The default `llm` leaves a worker the model API and the `allow_llm` hosts. See the table
    below.
@@ -127,7 +128,8 @@ emu host serve ~/src/app
     imported one or continues one whose session exited non-zero, `base` being `--base` (an imported task only);
   - `task_cancel` (`name`), which also takes a queued task off the queue;
   - `task_review` (`name`, optional `branch`);
-  - `task_land_request` (`name`, `branch`).
+  - `task_land_request` (`name`, `branch`);
+  - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call.
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
@@ -135,6 +137,15 @@ emu host serve ~/src/app
   - The conflict check (`emu task conflicts`) reaches the surface as `task_result`'s `conflicts` and
     `task_list`'s per-task `conflicts` count; it has no tool of its own.
   - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
+  - `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "task_net", "task_yolo", "caps",
+    "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`. `tool` is the policy's tool (null when it names
+    none), `task_tools` each listed tool with its models (null when the owner set none), `slots_in_use` the machine
+    cap's units held now by any repo's tasks, schedule ticks and VMs (null when emu cannot count them), and `caps`
+    `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free`, each `{"value", "source"}` with source `repo`, `global`
+    or `default` (the route's own). The three `_set` fields are booleans: the tracker, the verify command and the
+    commit hooks are not named. The policy is read at each call, so an owner's edit shows at the next one; the
+    `task_tools` list at the end of `task_start`'s description is read only when the client asks `tools/list`.
+    Counting the slots probes each one with a lock it drops at once (D-557).
   - `task_review` returns the `emu review --task --json` object with an `unchanged` list beside `branches`: a branch
     still at a commit the task was seeded with is moved there, as in `task_result` (see **Unchanged branches**), and
     is refused as `branch`. With `branch` it returns
@@ -183,7 +194,7 @@ emu host serve ~/src/app
   tool can go around it (design section 1.2). The lock-down profile ([below](#the-lead-agents-lock-down-profile))
   removes those tools and runs the agent under srt (confinement is required).
 
-Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-127, D-137, D-146, D-147, D-168, D-190, D-193, D-220, D-260, D-557 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## The lead agent's lock-down profile
 

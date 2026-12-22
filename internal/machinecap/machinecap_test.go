@@ -139,3 +139,31 @@ func TestAdopt(t *testing.T) {
 	}
 	s.Release()
 }
+
+// InUse counts the slots held now and the VM slots no held slot counts, holds nothing afterwards, and reads an empty
+// state as none in use.
+func TestInUseCountsHoldersAndTakesNothing(t *testing.T) {
+	state := t.TempDir()
+	if n, err := InUse(state, nil); err != nil || n != 0 {
+		t.Fatalf("no slots dir: %d, %v; want 0", n, err)
+	}
+	a := mustTake(t, state, 3, "emu-aaaaaa task a", nil)
+	b := mustTake(t, state, 3, "emu-bbbbbb task b", nil)
+	b.Release()
+	vm := []string{"emu-aaaaaa session, pid 9", "emu-vvvvvv session, pid 10"}
+	if n, err := InUse(state, vm); err != nil || n != 2 {
+		t.Fatalf("one held slot, its own VM and another VM: %d, %v; want 2", n, err)
+	}
+	// The probe left every free slot free: two more takes fit beside a under a cap of 3.
+	c := mustTake(t, state, 3, "emu-cccccc task c", nil)
+	d := mustTake(t, state, 3, "emu-dddddd task d", nil)
+	if n, err := InUse(state, nil); err != nil || n != 3 {
+		t.Fatalf("three held slots: %d, %v; want 3", n, err)
+	}
+	for _, s := range []Slot{a, c, d} {
+		s.Release()
+	}
+	if n, err := InUse(state, nil); err != nil || n != 0 {
+		t.Fatalf("after every release: %d, %v; want 0", n, err)
+	}
+}

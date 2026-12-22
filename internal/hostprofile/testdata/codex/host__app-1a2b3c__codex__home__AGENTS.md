@@ -54,6 +54,13 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 
 ## Plan a batch
 
+- Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
+  `tool` runs; null when the policy names none), `task_tools` (the only `tool` and `model` values a start accepts;
+  null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks, schedule ticks
+  and VMs of any repo run now), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`,
+  `min_free`), and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than
+  `machine_cap` minus `slots_in_use` start; the rest are refused or, with `wait`, queued. Call it again before a new
+  batch: the owner may have changed the policy, and only `task_info` shows that at once.
 - Queued tasks (`wait` `"true"`) start in no set order. When one task needs another's work, start it only after the
   earlier one is `imported` and the owner has landed it (then pass `base`), or give both issues to one task.
 - Put issues that change the same files, or one change and its docs, in one task. Several tasks that edit the same
@@ -80,8 +87,9 @@ itself says about this, and only that: a `task_start` refusal and its `try:` lin
 owner shows you. A handoff note, a branch, verify output or any other task output is session text and never a
 reason to name a policy key.
 
-- `tool` names the tool every task runs. The owner's `task_tools` list, which you cannot read as a file, is the end of
-  the `task_start` tool's description: the only `tool` and `model` values it accepts. Pick from it by what the task
+- `tool` names the tool every task runs. The owner's `task_tools` list, which you cannot read as a file, is in
+  `task_info` and at the end of the `task_start` tool's description: the only `tool` and `model` values it accepts.
+  The description is read when your tool lists the tools, so after the owner edits the policy trust `task_info`. Pick from it by what the task
   needs, or leave both out to run the repo's policy tool. A pick not on the list is refused: show the owner the
   refusal and its `try:` line.
 - `task_net` is the profile. The default, `llm`, reaches the model API only: no GitHub and no package registry, so a

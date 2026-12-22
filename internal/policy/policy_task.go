@@ -75,6 +75,20 @@ func (p *Policy) TaskToolNames(root string) []string {
 	return slices.Sorted(maps.Keys(p.table(root).taskTools))
 }
 
+// TaskTools is a copy of the repo at root's task_tools: each tool with the models a task may pick on it (empty: the
+// tool's default only); nil when it sets none.
+func (p *Policy) TaskTools(root string) map[string][]string {
+	list := p.table(root).taskTools
+	if list == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(list))
+	for name, models := range list {
+		out[name] = append([]string{}, models...)
+	}
+	return out
+}
+
 // TaskToolsList is the repo at root's task_tools as `emu policy show` prints it (`claude: opus, sonnet; codex`), or ""
 // when it sets none. Every name and model in it passed resolveTaskTools, so the text holds only tool names and model
 // identifiers.

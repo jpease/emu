@@ -615,12 +615,15 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 
 - It binds to the repo when it starts.
 - It serves the tools `task_start`, `task_status`, `task_result`, `task_list`, `task_send`, `task_cancel`,
-  `task_review` and `task_land_request` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
+  `task_review`, `task_land_request` and `task_info` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
   `$EMU_STATE/host/<repo slug>.sock`. There is one server per repo, held by a lock beside the socket.
 - The lead's tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
   It copies bytes between its stdio and the socket and decides nothing.
 - Every argument is a string the tool names. Anything else refuses the call before it does anything.
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
+- `task_info` (#246, D-557) takes no argument and returns what a task of the repo can run and reach, read from the
+  policy at each call: the default tool, `task_tools`, `machine_cap` with the units held now, `task_net`, `task_yolo`,
+  the caps, and whether `issues_repo`, `verify` and commit hooks are set. Names and settings only.
 - `task_send` runs `emu task send` (#271, D-151). `task_review` does not mark a branch reviewed. `task_land_request`
   records the request and returns `emu land --task NAME --branch B REPO` for the owner; it lands nothing.
 - `task_list` runs `emu task ls` (#39, D-190): every task of the bound repo with its state, times, branch count,

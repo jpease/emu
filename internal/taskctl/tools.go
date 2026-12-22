@@ -78,7 +78,8 @@ func startTool() tool {
 	}
 }
 
-// tools is the surface: emu's task verbs (docs/design/host-tasks.md section 5) and nothing else.
+// tools is the surface: emu's task verbs (docs/design/host-tasks.md section 5) and task_info, a read of the owner's
+// policy for the bound repo (D-557), and nothing else.
 func tools() []tool {
 	return []tool{
 		startTool(),
@@ -134,6 +135,7 @@ func tools() []tool {
 			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", true}},
 			run:  (*Server).landRequest,
 		},
+		infoTool(),
 	}
 }
 

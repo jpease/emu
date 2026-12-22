@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529
@@ -8643,7 +8643,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   refused. A prompt that said "pick the best tool and model from the allowed list" could not be followed.
   - The names in it passed `resolveTaskTools` (tool names and `tool.ParseModel` identifiers), so the text carries nothing
     an agent could take as an instruction.
-- **Consequence:** `tools()` stays static and the eight tools stay the whole surface; `toolDefs` is a method of the
+- **Consequence:** `tools()` stays static and the eight tools stay the whole surface (**amended by D-557:** a ninth,
+  `task_info`, returns the list from the policy at each call); `toolDefs` is a method of the
   server. A policy that cannot be read leaves the description without the list; the call that needs the policy reports
   the error. The list the agent saw can be out of date after the owner edits the policy until its next `tools/list`;
   `CheckTaskPick` still decides.
@@ -9218,3 +9219,39 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rebuilding every artifact on a match (a match from one route would stop the others' sessions until each was
     rebuilt; each route rebuilds its own when next run instead).
   - The per-instance config directory as the store (the macOS golden and the image cache are shared by instances).
+
+### The lead agent reads what a task can run and reach with `task_info`, from the policy at each call (#246; D-525 amended) {#D-557}
+
+- **Decision (owner, in #246):** the control surface gets a ninth tool, `task_info`. It takes no argument and returns,
+  from the policy as it is at that call: the tool a start without `tool` runs (`null` when the policy names none),
+  `task_tools` with each tool's models (`null` when unset), `machine_cap` and `slots_in_use`, `task_net`, `task_yolo`,
+  the caps `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free` with where each came from (`repo`, `global` or
+  `default`, the route's own), and whether `issues_repo`, `verify` and commit hooks are set.
+  - Names and settings only: the tracker's name, the verify command, the hook commands, paths, `env` values and
+    credentials are not in it. The three `_set` fields are booleans.
+  - `slots_in_use` is `machinecap.InUse`: each slot file another process holds, plus each VM slot in use that no held
+    slot counts, as `machinecap.Take` counts them. It probes each slot file with a non-blocking shared `flock` that
+    it drops at once, and creates no file. `null` when the VM slots cannot be read.
+  - The guide tells the lead to call it before it plans a batch and again before a new one.
+  - `task_start`'s description keeps the `task_tools` list of D-525.
+- **Reason:** the lead learned a repo's limits by being refused. Its one source, the list at the end of
+  `task_start`'s description, names no default tool and is read at `tools/list`, so a client that caches the list keeps
+  the old one after the owner edits the policy, while the server reloads the policy on every call. A lead probed with
+  a real `task_start` to see a refusal, and planned eight tasks without knowing `machine_cap`. D-525 rejected a
+  read-only `task_tools` tool as the same information through a ninth tool. `task_info` carries what the description
+  cannot: the default tool, the cap and its use now, and the current policy.
+- **Consequence:**
+  - The surface has nine tools; the tests that pin the list, the guide and the reference name it.
+  - It widens what the lead reads and leaves what it can do as it was: every value is the owner's setting or emu's
+    count, and `task_start` still decides each pick (`CheckTaskPick`) and the cap (`machinecap.Take`).
+  - A `Take` that runs while the probe holds a slot's shared lock counts that slot as held and may refuse a start
+    that would have fit. The probe holds each lock for the length of one `flock` call; a start with `wait` queues and
+    takes the slot on its next try.
+  - Each call is recorded as a `call task_info` line, refused ones with their error.
+- **Rejected:**
+  - Adding the default tool and `machine_cap` to `task_start`'s description: still stale in a client that caches
+    `tools/list`, and the slots in use change between calls.
+  - Reporting the tracker's name and the verify and hook commands: the lead needs to know whether they are set, and
+    the issue asks for names and settings only.
+  - Counting slots from task records: the cap also counts schedule ticks, VMs and other repos' tasks, which the bound
+    surface does not read.

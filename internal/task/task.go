@@ -74,6 +74,19 @@ type Host struct {
 	// SessionImages refuses, before a runner exists, a host whose sessions cannot start for want of an image: on
 	// macOS a proxy VM helper image neither pinned nor built (vm.CheckProxyHelpers, #212).
 	SessionImages func() error
+	// RouteDefaults is the defaults of the route a session of the repo at root runs on (its memory cap when the
+	// policy sets none), for what task_info reports; nil reports the policy's values alone.
+	RouteDefaults func(root repo.Path) driver.Defaults
+}
+
+// SlotsInUse is how many units of the machine cap are held now: task sessions, schedule ticks and VM slots in use
+// (machinecap.InUse). It takes no slot.
+func (h Host) SlotsInUse() (int, error) {
+	vms, err := h.VMSlots()
+	if err != nil {
+		return 0, fmt.Errorf("cannot count the macOS VM slots in use: %w", err)
+	}
+	return machinecap.InUse(h.C.HostStateDir, vms)
 }
 
 // StdHost is this process's host.
@@ -108,6 +121,12 @@ func StdHost(c *config.Config) (Host, error) {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},
 		SessionImages: func() error { return vm.CheckProxyHelpers(c) },
+		RouteDefaults: func(root repo.Path) driver.Defaults {
+			if d, err := emu.Drivers(c).For(context.Background(), root, false); err == nil {
+				return d.Defaults()
+			}
+			return driver.Defaults{}
+		},
 	}, nil
 }
 
