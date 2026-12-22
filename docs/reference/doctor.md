@@ -57,7 +57,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
     `issues` is then refused and `emu outbox --file` cannot file a task's drafts. The fix is `issues_repo =
     "OWNER/NAME"` in the repo's table.
   - `memory` appears only when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds the Linux VM memory cap
-    (`linux_vm_mem`, else half the host's memory, D-402): that many sessions cannot run at once and the others queue.
+    (`linux_vm_mem`, else half the host's memory): that many sessions cannot run at once and the others queue.
     The product is summed in bytes and rounded up to whole GiB, so `mem = "1536m"` counts as 1.5 GiB a session.
     It is missing, not required, and its fix is to lower `mem` or `machine_cap` or raise `linux_vm_mem`.
   - `worker network` names `task_net` and its source, and what that profile reaches (`llm`: the model API only;
@@ -107,4 +107,4 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 A `docker compose` run that fails for lack of the plugin says so and names the package to install, instead of
 `proxy failed to start`.
 
-Design: D-270, D-512, D-545, D-546, D-550, D-551 ([DECISIONS.md](../../DECISIONS.md)).
+Design: D-270, D-402, D-512, D-545, D-546, D-550, D-551 ([DECISIONS.md](../../DECISIONS.md)).

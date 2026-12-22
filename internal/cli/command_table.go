@@ -234,7 +234,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
 	{name: "install", summary: "copy emu and its binaries into ~/.local/bin and load the reap LaunchAgent (macOS)", usage: installUsage, parse: parseInstall,
 		flags: []flagSpec{{"--dry-run", valueHint{}, "print what would be copied and the LaunchAgent, and change nothing"}}},
-	{name: "doctor", summary: "check what each route needs on this host (Docker, buildx, compose, Xcode, srt, vm-pf, the image) and print the fix for each missing one", usage: doctorUsage, parse: parseDoctor,
+	{name: "doctor", summary: "check what each route needs on this host (Docker, buildx, compose, the image, srt, vm-pf; optional Xcode) and print the fix for each missing one", usage: doctorUsage, parse: parseDoctor,
 		flags: []flagSpec{{"--json", valueHint{}, "print the checks as JSON"}, {"--legacy", valueHint{}, "report the old container route's workspace volumes (read-only)"}, {"--task", dir("REPO"), "also check what that repo's tasks need: tool, task_net per language, caps, verify, commit hooks, proxy"}, {"--hooks", valueHint{}, "with --task: try the repo's commit_hook and commit_msg_hook in a session (nothing imported)"}}},
 	{name: "version", summary: "print the version, commit and asset digest", usage: versionUsage, parse: bare(versionCommand{})},
 	{name: "policy", summary: "the run defaults in ~/.config/emu/policy.toml", usage: policyUsage, sub: []commandSpec{

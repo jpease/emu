@@ -114,7 +114,7 @@ emu land ~/src/app                                      # every finished task's 
   - `start` refuses at once, creating nothing, when the repo's policy has no `issues_repo`, or when the task runs on
     `--net dev` (`task_net = "dev"`) and the tracker is public or its visibility cannot be read, unless the repo's
     policy sets `allow_public_tracker`, or unless every issue and comment is by an owner, member or collaborator
-    (D-524), which `start` reads from `gh` to decide. A comment by anyone else refuses the start, naming the comment's
+    , which `start` reads from `gh` to decide. A comment by anyone else refuses the start, naming the comment's
     number and its author's association, never its text. On `--net llm`, the default, nothing is checked.
   - The host's `gh` fetches the issues when each session starts, so a queued task, and the resumed session of every
     `send`, read them as they are then. The task's record keeps the numbers, never the text, and `emu log` shows
@@ -372,7 +372,7 @@ emu land ~/src/app                                      # every finished task's 
       esac
     done
     ```
-  - Tasks have no ordering (DECISIONS D-520): a task that needs another's work starts, from the host branch, only
+  - Tasks have no ordering: a task that needs another's work starts, from the host branch, only
     after the owner has landed that work. No task is seeded from another task's imported branch before it is landed.
 
 ## Imported branches and conflicts
@@ -582,4 +582,5 @@ no conflicts
 - **Cleanup:** task cleanup keeps a task whose runner is running or queued, as it keeps one in use.
 
 Design: D-127, D-135 to D-152, D-154, D-168, D-190, D-192, D-193, D-220, D-231, D-240, D-260, D-280, D-281, D-300,
-D-301, D-330, D-440 to D-442; issues #42, #53, #70, #71, #88, #98, #211, #273 ([DECISIONS.md](../../DECISIONS.md)).
+D-301, D-330, D-440 to D-442, D-520, D-524; issues #42, #53, #70, #71, #88, #98, #211, #273
+([DECISIONS.md](../../DECISIONS.md)).
