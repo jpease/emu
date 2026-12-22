@@ -170,7 +170,8 @@ func listTool() tool {
 			"it, their verify result taken together (each flagged branch with its base's verify state, which never clears " +
 			"the flag, and the last lines of its output) and, once it is neither queued nor running, how many conflicts its " +
 			"branches have with the checked-out branch or another finished task's branch (task_result lists them) and how many " +
-			"of its branches another task's branch supersedes. With wait_seconds it blocks, up to 120 s, until one of the " +
+			"of its branches another task's branch supersedes and how many are landed (a task with every branch landed is finished history; " +
+			"the notes then name the owner's step, emu task forget --landed). With wait_seconds it blocks, up to 120 s, until one of the " +
 			"listed tasks that was queued or running when the call began is neither, and finished names each such " +
 			"task: use it to wait on several tasks at once instead of calling task_status for each.",
 		args: []argSpec{

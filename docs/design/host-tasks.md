@@ -296,6 +296,11 @@ The shared computation is `importer.BranchStates` (every imported branch of a re
 Cost (#290, D-158). The landed and pushed checks run `git merge-base`. For a tip that is not an ancestor, they also run
 `git merge-tree` against both the upstream and the checked-out tip.
 
+The conflict check that `emu task ls` runs asks one more question of each pushed branch the checked-out branch does not
+hold by merge: whether it holds the work under the patch-id and closing-reference rules (`importer.Landed`), about
+a dozen git processes. It is cached by commit pair and name in `$EMU_STATE/pushed-landed/` (#248); before, a repo
+with 43 finished tasks paid it for each on every listing.
+
 This was measured on an Apple M4 Max with a large repo: an 875 MB `.git` with 5,388 commits at HEAD. The test used a
 `git clone --shared --no-checkout` copy, a throwaway under `$TMPDIR`, so the source repo stayed read-only. The copy
 held 50 imported refs off older commits: a third ancestors, a third a squash of an older tree, a third adding a file.

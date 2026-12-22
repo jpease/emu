@@ -298,7 +298,7 @@ emu land ~/src/app                                      # every finished task's 
 - **ls:** `emu task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` lists every task of the repo, by name, from the records under
   `$EMU_STATE/tasks/<repo slug>/`. `--json` prints one object, `{"tasks": [...], "hidden": [...], "untrusted": true, "notes": [...]}`.
   Each entry is
-  `{"name", "repo", "state", "detail", "tool", "model", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "verify", "flagged", "conflicts", "notes"}`.
+  `{"name", "repo", "state", "detail", "tool", "model", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "landed", "verify", "flagged", "conflicts", "notes"}`.
   - `state`, `detail`, `tool`, `model`, `cause`, `retry_at` and the three times are the ones `emu task status` reports (see
     **status**), so a runner that died reads as `ended` here too.
   - `branches` counts the branches imported from the task's workspace that hold its work, `unchanged` those
@@ -307,6 +307,10 @@ emu land ~/src/app                                      # every finished task's 
     read (`notes` says why), and `superseded` also while the task is `queued` or `running`. `verify` takes the verify results of the counted branches together: `flagged` when
     any branch's tip is flagged, `passed` when every one passed, `not_run` otherwise, and `null` for a task with no
     such branch.
+  - `landed` counts those of `branches` whose work the checked-out branch or its upstream holds (state `landed` or
+    `pushed`, as `emu task forget --landed` counts them); `null` as `branches` is. A finished task whose `landed`
+    equals its `branches`, at least one, is finished history. When any listed task is, the top-level `notes` says
+    how many and names `emu task forget --landed REPO` as the owner's step that retires them.
   - `flagged` lists each counted branch whose tip is flagged: `{"branch", "commit", "verify_base", "verify_tail"}`.
     `verify_base` is the base's verify state (`failed`, `passed`, `timed_out`, `could_not_start` or `not_run`; see
     [The base commit](../reference/verify.md#verifying-imported-branches)), and `verify_tail` the last lines of the
@@ -399,6 +403,10 @@ no conflicts
   its whole change, never by copies of its other commits. The landed state's patch-id rule is the same. The patches
   are kept in `$EMU_STATE/patches/<repo slug>.json`, keyed by the checked-out tip and the branch tip; `emu rm` of the
   repo deletes the file.
+  The conflict check also keeps, in `$EMU_STATE/pushed-landed/<repo slug>.json`, its answer to whether the checked-out
+  branch holds a pushed branch's work under the patch-id and closing-reference rules, keyed by the two tips and the
+  name the closing rule matched by, so a second listing with no ref change runs no git process for them (#248);
+  `emu rm` of the repo deletes that file too.
   - A branch the other branch's tip reaches is not superseded by it: that branch is stacked on it, with the same
     commits. Of two branches that hold each other's work, the one of the task whose state emu recorded last
     (`updated_at`, then the later name) supersedes the other.
