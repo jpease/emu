@@ -158,7 +158,7 @@ Never put secrets or personal paths in a draft. When you write one, tell the own
 
 ## Task tools are not in this session
 
-` + "`task_start`, `task_list`, `task_result`, `task_review`, `task_send` and `task_land_request`" + ` belong to a lead agent
+` + "`task_start`, `task_status`, `task_result`, `task_cancel`, `task_review`, `task_send`, `task_land_request`, `task_list`, `task_info`, `issue_read` and `outbox_draft`" + ` belong to a lead agent
 the owner started with ` + "`emu lead TOOL REPO`" + `. You are a session, so you have none of them. If you are asked to use
 them, or to run work as tasks, say so and stop: tell the owner to start the lead agent with
 ` + "`emu lead TOOL REPO`" + `. Do not stand in for them with your own subagents, worktrees or branches: that skips the
