@@ -151,6 +151,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
+  names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
+  (#261).
 - `emu task ls` and `task_list` read the repo's imported refs and checked-out tips once per listing instead of once for
   each task, and keep the landed check of pushed branches, so a repeat listing no longer runs more git processes for
   each landed task (#248).

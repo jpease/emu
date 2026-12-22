@@ -13,4 +13,4 @@
 --append-system-prompt-file
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/host-agent-guide.md
 --tools
-Read,Grep,Glob,WebSearch
+Read,Grep,Glob,AskUserQuestion,WebSearch

@@ -262,15 +262,19 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   Nothing enforces this advice. `emu host check` fails when the installed copy differs.
 - **No global configuration is edited.** `~/.claude`, `~/.codex`, `~/.omp` and the repo's own tool files stay as
   they are; no flag edits them.
-  - claude is started with arguments (`--setting-sources "" --strict-mcp-config --mcp-config --settings --tools Read,Grep,Glob`)
+  - claude is started with arguments (`--setting-sources "" --strict-mcp-config --mcp-config --settings --tools Read,Grep,Glob,AskUserQuestion`)
     and keeps the owner's login.
   - codex (`CODEX_HOME`) and omp (`PI_CODING_AGENT_DIR`) get a home of their own and need one login there. Setup
     prints the command. emu does not copy a login: two copies of a rotating one sign each other out.
 - **What each profile has:**
-  - **claude:** reads only (`Read`, `Grep`, `Glob`) and emu's tools.
+  - **claude:** reads only (`Read`, `Grep`, `Glob`), `AskUserQuestion` (a structured choice put to you; it reads and
+    writes nothing) and emu's tools.
   - **codex:** `danger-full-access` (its own sandbox cannot run inside srt); shell and the machine-acting tools off;
     web search off; emu's server only; srt's weaker network isolation. It has no file tool without its shell tool,
-    so it reads nothing in the repo.
+    so it reads nothing in the repo. The profile leaves codex's own question tools as codex has them:
+    `request_user_input` works in Plan mode (in Default mode it needs the under-development feature
+    `default_mode_request_user_input`, which the profile does not turn on), and `request_user_input_async` is offered
+    only with models whose catalog lists it.
   - **omp:** `read`, `grep`, `glob`, `ask` (a structured choice put to you; it reads and writes nothing) and emu's tools; bash and web search off; MCP servers run in the session (not
     omp's daemon); extensions and skills off. No MCP server comes from the repo (`.mcp.json`, `.omp/mcp.json`,
     `.codex/config.toml` and the other project sources omp reads): `mcp.enableProjectConfig` is false and

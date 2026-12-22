@@ -13,7 +13,7 @@
 --append-system-prompt-file
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/host-agent-guide.md
 --tools
-Read,Grep,Glob
+Read,Grep,Glob,AskUserQuestion
 --- environment
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 GIT_CONFIG_GLOBAL=/dev/null
