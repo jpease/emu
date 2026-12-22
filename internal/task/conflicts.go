@@ -81,17 +81,19 @@ type conflictScan struct {
 	pushed        map[ConflictSide]bool
 }
 
-// branchReader is h.Branches read at most once for each task of one answer.
+// branchReader is h.Branches read at most once for each task of one answer, the git reads the tasks have in common
+// (importer.Reads) made once for the answer too.
 func (h Host) branchReader() func(workspace.Task) ([]importer.BranchStatus, error) {
 	type read struct {
 		bs  []importer.BranchStatus
 		err error
 	}
 	seen := map[repo.TaskName]read{}
+	reads := importer.NewReads()
 	return func(t workspace.Task) ([]importer.BranchStatus, error) {
 		r, ok := seen[t.Name]
 		if !ok {
-			r.bs, r.err = h.Branches(t)
+			r.bs, r.err = h.Branches(t, reads)
 			seen[t.Name] = r
 		}
 		return r.bs, r.err

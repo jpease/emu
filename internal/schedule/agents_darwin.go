@@ -1,9 +1,11 @@
 package schedule
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/jpease/emu/internal/sys"
 )
@@ -26,9 +28,14 @@ func runLaunchctl(args ...string) error {
 	return nil
 }
 
-// osascript displays a notification.
-func osascript(title, body string) error {
-	if out, err := exec.Command("/usr/bin/osascript", notifyArgv(title, body)...).CombinedOutput(); err != nil {
+// notifyTimeout bounds osascript, so a notification never holds up the tick or task runner that shows it.
+const notifyTimeout = 10 * time.Second
+
+// Notify displays a notification (osascript), for a tick's result and a task's task_notify.
+func Notify(title, body string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "/usr/bin/osascript", notifyArgv(title, body)...).CombinedOutput(); err != nil {
 		return sys.Errorf("osascript: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

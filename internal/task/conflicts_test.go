@@ -34,8 +34,8 @@ func newConflictRepo(t *testing.T) conflictRepo {
 	gitRun(t, f.root, "reset", "-q", "--hard", r.base)
 	r.h = testHost(f.c)
 	r.h.Out = r.out
-	r.h.Branches = func(tk workspace.Task) ([]importer.BranchStatus, error) {
-		return importer.BranchStates(f.root, tk.Slug, &tk.Name, importer.Verification{})
+	r.h.Branches = func(tk workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+		return reads.BranchStates(f.root, tk.Slug, &tk.Name, importer.Verification{})
 	}
 	r.h.Report = func(workspace.Task) (importer.ReviewDoc, error) { return importer.ReviewDoc{}, nil }
 	r.h.Drafts = func(workspace.Task) (int, error) { return 0, nil }
@@ -339,7 +339,7 @@ func TestConflictsChecksAPushedBranchTheCheckedOutBranchLacks(t *testing.T) {
 	r.task(t, "beta", imported(), map[string]string{"fix": other})
 	host := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nthree!\nfour\nfive\n"})
 	gitRun(t, r.root, "reset", "-q", "--hard", host)
-	if bs, err := r.h.Branches(alpha); err != nil || len(bs) != 1 || bs[0].State != importer.StatePushed {
+	if bs, err := r.h.Branches(alpha, importer.NewReads()); err != nil || len(bs) != 1 || bs[0].State != importer.StatePushed {
 		t.Fatalf("alpha's branches = %+v, %v; want fix pushed", bs, err)
 	}
 

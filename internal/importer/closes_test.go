@@ -154,7 +154,7 @@ func TestBranchStatesClosingReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
-	for _, s := range statuses(r, heads, nil, scope{}) {
+	for _, s := range statuses(r, readTips(r), heads, nil, scope{}) {
 		got[s.Branch] = s.State
 	}
 	if got["feat/98-forget"] != StateLanded {

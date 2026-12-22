@@ -129,6 +129,7 @@ func testHost(c *config.Config) Host {
 		},
 		Import:        func(workspace.Task) error { return errors.New("no import in this test") },
 		Sleep:         time.Sleep,
+		Notify:        func(string, string) error { return nil },
 		Handoff:       func(workspace.Task) ([]byte, error) { return nil, nil },
 		SessionImages: func() error { return nil },
 	}
@@ -641,7 +642,7 @@ func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 			}
 			var out bytes.Buffer
 			h.Out = &out
-			h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, nil }
+			h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) { return nil, nil }
 			if err := Status(h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, JSON: true}); err != nil {
 				t.Fatal(err)
 			}

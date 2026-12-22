@@ -226,7 +226,8 @@ func IssuesRepoFix(path, root string) string {
 // taskToolsFix is what a task_tools refusal tells the owner to write so the pick (tool t, model model, either may be
 // "") is allowed: the one task_tools line, the repo's current list kept and the pick added. A repo may define
 // task_tools as an inline key or as a [repo."PATH".task_tools] sub-table but not both (TOML refuses a key defined
-// twice and the whole policy stops loading), so the text says to replace whichever exists with the line.
+// twice and the whole policy stops loading), so the text says to delete whichever exists. The line goes under the
+// repo's own header, never where a sub-table stood: there it would join whatever table precedes it.
 func taskToolsFix(path, root string, list map[string][]string, t tool.Tool, model string) string {
 	if t == tool.ToolShell {
 		return "" // a task cannot run the shell tool; no line allows it
@@ -252,11 +253,14 @@ func taskToolsFix(path, root string, list map[string][]string, t tool.Tool, mode
 		parts = append(parts, name+" = ["+strings.Join(quoted, ", ")+"]")
 	}
 	line := "task_tools = { " + strings.Join(parts, ", ") + " }"
+	header := repoTable(root)
+	under := "under " + header + " in " + path + " (add that header at the end of the file if it is not there), " +
+		"among its keys and before any sub-table such as .env"
 	if list == nil {
-		return "add the line " + line + " to the " + repoTable(root) + " table of " + path + ", among its keys and before any sub-table such as .env"
+		return "add the line " + line + " " + under
 	}
-	return "replace the repo's existing task_tools in " + path + " (the inline key, or the whole " + strings.TrimSuffix(repoTable(root), "]") +
-		".task_tools] table) with the one line " + line + "; defining task_tools both ways stops the policy loading"
+	return "replace the repo's existing task_tools with the one line " + line + ": delete the inline key, or delete the whole " +
+		strings.TrimSuffix(header, "]") + ".task_tools] table, and put the line " + under + "; defining task_tools both ways stops the policy loading"
 }
 
 // CheckTaskPick refuses a task's choice of tool t and model (either may be "": the policy's tool, and the tool's own
@@ -268,10 +272,18 @@ func (p *Policy) CheckTaskPick(root string, t tool.Tool, model string) error {
 	path := p.PolicyPath()
 	try := EditPolicyTry(path)
 	fix := func() string {
-		if f := taskToolsFix(path, root, list, t, model); f != "" {
-			return "; the owner can allow it: " + f
+		note, want := "", model
+		if model != "" && t != tool.ToolShell && !tool.TakesModel(t) {
+			// No line can list this model (the policy would not load), at most the tool on its default one.
+			note, want = fmt.Sprintf("; emu passes no model to the %s tool, so start it without a model", t), ""
+			if _, ok := list[string(t)]; ok {
+				return note
+			}
 		}
-		return ""
+		if f := taskToolsFix(path, root, list, t, want); f != "" {
+			return note + "; the owner can allow it: " + f
+		}
+		return note
 	}
 	if list == nil {
 		return sys.Refuse(path+" sets no task_tools for "+root+", so a task runs the repo's policy tool and its default model "+

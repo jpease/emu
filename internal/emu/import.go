@@ -71,10 +71,19 @@ func importTask(c *config.Config, t workspace.Task, acceptRisky bool, doc io.Wri
 // taskRoot is the root of the repo task t belongs to, once it is known that the task still exists and the repo at
 // t.Repo is still that repo.
 func taskRoot(c *config.Config, t workspace.Task) (repopkg.Path, error) {
+	return taskRootBy(c, t, resolveRepo)
+}
+
+func resolveRepo(arg string) (repopkg.Path, error) {
+	return repopkg.ResolveRepo(context.Background(), arg)
+}
+
+// taskRootBy is taskRoot with the task's repo resolved by resolve.
+func taskRootBy(c *config.Config, t workspace.Task, resolve func(string) (repopkg.Path, error)) (repopkg.Path, error) {
 	if _, ok := workspace.TaskOf(c, t.Slug); !ok {
 		return repopkg.Path{}, sys.Errorf("task %s (workspace %s) no longer exists", t.Name, t.Slug)
 	}
-	root, err := repopkg.ResolveRepo(context.Background(), t.Repo)
+	root, err := resolve(t.Repo)
 	if err != nil {
 		return repopkg.Path{}, err
 	}

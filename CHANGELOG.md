@@ -8,6 +8,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- The policy key `task_notify` (global, or per repo, which wins; default off) shows a macOS notification when a task's
+  runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
+  A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours
+  do not apply, and on Linux the key is reported as unsupported. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#notifications) (#259).
 - `emu run claude|codex|gemini|omp` compares the host's `<tool> --version` with the version the session would run.
   When they differ, at a terminal it offers to keep the version, match the host's, or keep it and stop asking for that
   host version; without a terminal, with `--no-input` or with `--golden` it only warns. A match is a per-host override
@@ -133,6 +138,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu task ls` and `task_list` read the repo's imported refs and checked-out tips once per listing instead of once for
+  each task, and keep the landed check of pushed branches, so a repeat listing no longer runs more git processes for
+  each landed task (#248).
+- The refusal of a `--tool` or `--model` pick that `task_tools` does not allow no longer prints a policy line that stops
+  the policy loading: for a model on gemini it says emu passes gemini no model, and it says to delete a
+  `[repo."PATH".task_tools]` sub-table and put the line under `[repo."PATH"]` (#247).
 - `emu lead omp` turns off omp's `goal` tool (`goal.enabled: false`), which omp 19.8.9 offered the model whatever
   `--tools` said, and `emu host check` fails on an omp profile that leaves it on. omp 19.8.9 is now the tested version,
   so a launch with it no longer warns that it is newer. (#241)

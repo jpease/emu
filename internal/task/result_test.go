@@ -45,7 +45,7 @@ func newShown(t *testing.T, state workspace.TaskStatus) *shown {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) {
+	h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) {
 		return []importer.BranchStatus{{Branch: "feat", Ref: "feat", Commit: strings.TrimSpace(string(head)), State: importer.StateImported, Verify: importer.VerifyNotRun,
 			VerifyState: "not_run", AllowedActions: []sys.Action{sys.NewAction("review", "emu", "review", "--task", "fix-login", "--branch", "feat", f.root)},
 			Untrusted: true}}, nil
@@ -276,7 +276,9 @@ func TestStatusStates(t *testing.T) {
 	}
 
 	// Branches that cannot be read are a note, not a failed status.
-	dead.h.Branches = func(workspace.Task) ([]importer.BranchStatus, error) { return nil, errors.New("git is down") }
+	dead.h.Branches = func(workspace.Task, *importer.Reads) ([]importer.BranchStatus, error) {
+		return nil, errors.New("git is down")
+	}
 	dead.out.Reset()
 	if err := Status(dead.h, dead.opts(t, true)); err != nil {
 		t.Fatal(err)

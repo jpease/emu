@@ -36,6 +36,7 @@ import (
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -60,9 +61,13 @@ type Host struct {
 	// send --base, D-300), and returns the commit base named.
 	Reset func(t workspace.Task, base repo.BranchName) (string, error)
 	Sleep func(time.Duration)
+	// Notify shows a desktop notification (schedule.Notify), for task_notify (notify.go).
+	Notify func(title, body string) error
+	// notifyRoot is the repo whose policy a runner's notifications follow; unset outside Runner, which notifies nothing.
+	notifyRoot string
 	// What status and result read about a task: the state of each branch imported from its workspace, the import
 	// report of each, the outbox's draft count and the raw handoff note (at most ghctx.MaxHandoffBytes+1 bytes).
-	Branches func(t workspace.Task) ([]importer.BranchStatus, error)
+	Branches func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error)
 	Report   func(t workspace.Task) (importer.ReviewDoc, error)
 	Drafts   func(t workspace.Task) (int, error)
 	Handoff  func(t workspace.Task) ([]byte, error)
@@ -112,14 +117,17 @@ func StdHost(c *config.Config) (Host, error) {
 		Session: func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error) {
 			return emu.RunTask(ctx, c, t, o)
 		},
-		Import:   func(t workspace.Task) error { return emu.ImportTask(c, t) },
-		Reset:    func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
-		Sleep:    time.Sleep,
-		Branches: func(t workspace.Task) ([]importer.BranchStatus, error) { return emu.TaskBranches(c, t) },
-		Report:   func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
-		Drafts:   func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
-		Handoff:  func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
-		Backend:  func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
+		Import: func(t workspace.Task) error { return emu.ImportTask(c, t) },
+		Reset:  func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
+		Sleep:  time.Sleep,
+		Notify: schedule.Notify,
+		Branches: func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
+			return emu.TaskBranches(c, t, reads)
+		},
+		Report:  func(t workspace.Task) (importer.ReviewDoc, error) { return emu.TaskReport(c, t) },
+		Drafts:  func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
+		Handoff: func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
+		Backend: func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},
@@ -546,12 +554,19 @@ func stateWord(s workspace.TaskStatus) string {
 // the session started that a start or send may try again (TaskStatus.StartFailed, D-231); a cancel's mark stays and
 // wins over it, so a cancelled task is neither started nor sent again (D-280).
 func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
-	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+	ended := false
+	cur, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		if s.State == "" || s.State == workspace.TaskRunning || s.State == workspace.TaskQueued {
 			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: detail, Cancel: s.Cancel, StartFailed: startFailed && !s.Cancel}
+			ended = true
 		}
-	}); err != nil {
+	})
+	if err != nil {
 		_, _ = fmt.Fprintf(h.Out, "warning: cannot record the end of task %s: %v\n", t.Name, err)
+		return
+	}
+	if ended {
+		h.notify(t, cur.Status)
 	}
 }
 
@@ -688,6 +703,7 @@ func Runner(h Host, o RunnerOptions) error {
 		return err
 	}
 	root, p := r.root, r.policy
+	h.notifyRoot = root.String()
 	var slot machinecap.Slot
 	if o.Wait {
 		var queued bool
@@ -1056,12 +1072,22 @@ func exitOf(rc int, err error) *int {
 	return &rc
 }
 
-// record writes s as the task's status, replacing what it held, and logs its state and detail.
+// record writes s as the task's status, replacing what it held, logs its state and detail, and notifies the owner
+// (notify). A cancel the record already held keeps the task from notifying.
 func (h Host) record(t workspace.Task, s workspace.TaskStatus) {
 	h.log(t, strings.TrimSpace(s.State+": "+s.Detail))
-	if _, err := workspace.UpdateTaskStatus(h.C, t, func(cur *workspace.TaskStatus) { *cur = s }); err != nil {
+	cancelled := false
+	recorded, err := workspace.UpdateTaskStatus(h.C, t, func(cur *workspace.TaskStatus) {
+		cancelled = cur.Cancel
+		*cur = s
+	})
+	if err != nil {
 		h.log(t, "cannot record the end: "+err.Error())
+		return
 	}
+	s = recorded.Status
+	s.Cancel = s.Cancel || cancelled
+	h.notify(t, s)
 }
 
 // log prints one timestamped runner line on the runner's log.

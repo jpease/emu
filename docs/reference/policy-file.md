@@ -32,6 +32,7 @@ allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS 
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
 machine_cap = 2                 # task sessions, schedule ticks and VMs at once; global only
+task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 linux_vm_mem = "24g"            # memory the Linux VMs (sessions, builds) get at once, every instance's; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
 home_seed = [                  # copied into the session's HOME at every start; global only
@@ -191,7 +192,8 @@ Each of these is an error inside a `[repo]` table.
 - `task_net` (repo only, `llm` or `dev`, default `llm`) is the profile the repo's tasks start on. The `net` key does not apply to tasks, and no caller can choose either.
 - `task_yolo` (repo only, a boolean, **default true**) runs the repo's tasks in the tool's no-prompt mode, the one `--yolo` maps to, as a schedule's RUN_ARGS may name `--yolo`. `task_yolo = false` opts the repo out. No caller can set it.
 - `task_tools` (repo only, a table of tool = [models]) lists what `emu task start --tool/--model` may pick, and nothing else can. See [Delegated tasks](../guides/delegated-tasks.md).
-- `emu policy show` prints `task_net`, `task_yolo` and `machine_cap` (`task_net llm # default`, `task_yolo true # default`, `machine_cap 2 # default`).
+- `task_notify` (global or repo, a boolean, default `false`) shows a macOS notification when a task's runner records `waiting`, `imported`, `refused` or `ended`; see [Notifications](../guides/delegated-tasks.md#notifications). A repo's value wins over the global one, so it can turn the global one off. `quiet` does not apply to it. No caller of `emu task start` or `emu task send` can set it. On Linux there are no notifications: `emu policy show` marks a key that is on as `true (unsupported: notifications need macOS)`, and the runner's log says each notification failed.
+- `emu policy show` prints `task_net`, `task_yolo`, `machine_cap` and `task_notify` (`task_net llm # default`, `task_yolo true # default`, `machine_cap 2 # default`, `task_notify false # default`).
 - `emu doctor --task REPO` says whether the repo's tasks can start and what their worker reaches for each language the repo uses. [Running tasks for a repo](host-agents.md#running-tasks-for-a-repo) lists the keys a repo needs before its first task.
 - `unattended_overrides` lists the security overrides that may run with no person at a terminal (stdin or stdout not a terminal, or `--no-input`). Unset, every override needs a terminal.
   - In the global keys: `allow` (`emu denied --allow --yes`).
