@@ -76,16 +76,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   [docs/reference/github-outbox.md](docs/reference/github-outbox.md).
 - `task_start`'s description lists the repo's `task_tools`, read from the policy each time the lead agent asks for its
   tools, so the lead agent picks a `tool` and `model` from what the owner allows instead of finding out by refusal.
-- **Breaking:** `emu lead claude|codex|omp [repo]` starts the agent that plans work and hands it to sandboxed workers.
-  It replaces `emu host run`, which is removed. It checks the repo's task setup (`emu doctor --task`) first, refusing a
-  repo whose tasks cannot start with the policy line to set and printing advice as notes, and it writes the default
-  profile on first use, so `emu host setup` is only for options. The agent is now called the lead agent and a task's
-  session a worker. Upgrade steps: [docs/reference/upgrading.md](docs/reference/upgrading.md).
+- `emu lead claude|codex|omp [repo]` starts the agent that plans work and hands it to sandboxed workers. It checks the
+  repo's task setup (`emu doctor --task`) first, refusing a repo whose tasks cannot start with the policy line to set and
+  printing advice as notes, and it writes the default profile on first use, so `emu host setup` is only for options. The
+  agent is now called the lead agent and a task's session a worker.
 - `emu-guide.md` tells a session asked to use `task_start` and its siblings that they belong to a lead agent started with
   `emu lead`, and to stop instead of imitating them. The lead agent's guide adds how to plan a batch: queued tasks start
   in no set order, coupled issues go in one task, and work that needs the owner is handed back.
 - `emu doctor --legacy` lists the old container route's workspace volumes that hold commits the host repo lacks, or
-  uncommitted files. It reads them in containers with no network and read-only mounts.
+  uncommitted files. It reads them in containers with no network and read-only mounts. A volume it cannot read is
+  counted as not read, and it does not suggest removing it.
 - `emu doctor --task` warns when `mem` times `machine_cap`, plus the proxy VM, exceeds the Linux VM memory cap
   (`linux_vm_mem`, else half the host's memory), so the sessions could not all run at once.
 - `emu task result` states when a Linux VM session's kernel killed a process for memory (`guest memory:` line,
@@ -106,6 +106,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `emu doctor` reports Xcode and Swift 6 as optional: when absent or too old they are `skipped` with no fix, since they
+  only build emu from source. `scripts/preflight.sh` no longer warns that macOS needs Docker, as sessions run in Linux
+  VMs. See [docs/reference/doctor.md](docs/reference/doctor.md).
+- A policy that still sets `linux_route` is refused as an unknown key (`unknown key(s) linux_route`). v0.5.0 gave a
+  message that named the removed key and said to delete the line.
+- `emu lead omp` turns off omp's `report_issue` tool (`dev.autoqa: false`), and `emu host check` fails when it is back.
+  `emu lead` and `emu host check` warn, and never refuse, when omp is newer than the version emu records as tested.
 - An attended `emu run` of claude, codex, gemini or omp whose image or Linux golden is not built from the pins in use
   (after an upgrade that changes `image/`, a missing image, a match on another route, or `emu pins reset`) asks
   whether to rebuild it now (`emu build refresh`, or `emu build refresh && emu vm golden linux`) instead of only
@@ -115,7 +122,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking (JSON):** `emu policy show` prints the path lists `include`, `context`, `siblings` and `build_output` as a
   TOML array (`include ["My Dir", "vendor"]`) instead of paths joined by spaces, so a path with a space is no longer
   ambiguous. In `--json` their `value` is an array of strings, not a string. See
-  [docs/reference/policy-file.md](docs/reference/policy-file.md#checking-the-result-emu-policy-show).
+  [docs/reference/policy-file.md](docs/reference/policy-file.md#checking-the-result-emu-policy-show). Upgrade steps:
+  [docs/reference/upgrading.md](docs/reference/upgrading.md).
 - `emu review`'s `state:` line and `emu ls`'s branch listing show a flagged branch's base result beside the flag
   (`flagged (base fails too)`), as `emu task ls` does. `emu ls --json` already carried `verify_base`.
 - `emu land`'s `gh pr create` line names `--repo OWNER/NAME` and `--head OWNER:BRANCH` when the push remote is a fork
@@ -136,6 +144,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu land` sends emu-confirm an `emu-land-confirm/4` document. An emu-confirm from an earlier install refuses it, so
   install emu and emu-confirm together (`just install`, or both from one release).
 
+### Removed
+
+- **Breaking:** `emu host run` is removed, with no alias. `emu lead claude|codex|omp [repo]` replaces it, and profiles
+  already written stay valid. Upgrade steps: [docs/reference/upgrading.md](docs/reference/upgrading.md).
+
 ### Fixed
 
 - `emu task ls` and `task_list` read the repo's imported refs and checked-out tips once per listing instead of once for
@@ -144,6 +157,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - The refusal of a `--tool` or `--model` pick that `task_tools` does not allow no longer prints a policy line that stops
   the policy loading: for a model on gemini it says emu passes gemini no model, and it says to delete a
   `[repo."PATH".task_tools]` sub-table and put the line under `[repo."PATH"]` (#247).
+- A third Ctrl-C in `emu lead` kills everything the tool started, not only `srt`, including a process whose parent
+  exited after the first press (#231).
 - `emu lead omp` turns off omp's `goal` tool (`goal.enabled: false`), which omp 19.8.9 offered the model whatever
   `--tools` said, and `emu host check` fails on an omp profile that leaves it on. omp 19.8.9 is now the tested version,
   so a launch with it no longer warns that it is newer. (#241)

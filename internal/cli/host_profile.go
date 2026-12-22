@@ -683,11 +683,13 @@ func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) f
 // relaySignals handles what this process receives while the tool runs, until done is closed. The terminal sends Ctrl-C
 // to the tool's own process group, so a first Ctrl-C is the tool's to act on. A tool that does not (hung, or a screen
 // that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a
-// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed. Before the SIGTERM it records
-// the tool's descendants in rec, for the sweep after the tool exits.
+// third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed. The tool's descendants are
+// listed at the first press, and once a second one escalates, those and the ones alive then go into rec, for the sweep
+// after the tool exits: a process whose parent has exited in between no longer leads back to the tool.
 func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, rec *treeRecord) {
 	var last time.Time
 	presses := 0
+	var first []proc // the tool's descendants at the first press
 	for {
 		var sig os.Signal
 		select {
@@ -706,7 +708,9 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, re
 		last = time.Now()
 		switch presses {
 		case 1:
+			first = treeBelow(cmd.Process.Pid, rec.rows())
 		case 2:
+			rec.add(first)
 			rec.record(cmd.Process.Pid)
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		default:
@@ -749,8 +753,10 @@ func (r *treeRecord) rows() []procRow {
 }
 
 // record adds the descendants of root now alive to the record.
-func (r *treeRecord) record(root int) {
-	ps := treeBelow(root, r.rows())
+func (r *treeRecord) record(root int) { r.add(treeBelow(root, r.rows())) }
+
+// add puts ps into the record.
+func (r *treeRecord) add(ps []proc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range ps {
@@ -783,7 +789,7 @@ func (r *treeRecord) sweep() {
 
 // killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
 // Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
-// descendants are found by parent pid instead. The tree is read before anything is killed, since a child outlives its
+// descendants are found by parent pid instead, and the sweep kills the recorded ones this no longer finds. The tree is read before anything is killed, since a child outlives its
 // parent as an orphan that no longer leads back to it, and read again until nothing new shows up, for a process that
 // forked while the first round was being killed.
 func killTree(p *os.Process, rec *treeRecord) {
@@ -804,9 +810,6 @@ func killTree(p *os.Process, rec *treeRecord) {
 		}
 	}
 	_ = p.Kill()
-	rec.mu.Lock()
-	rec.procs = nil
-	rec.mu.Unlock()
 }
 
 // psRows lists every process from `ps` (pid, parent pid, start time), which macOS and Linux share. lstart is

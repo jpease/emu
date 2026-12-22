@@ -153,7 +153,7 @@ usage: emu <command> [args]
   run [tool] [repo]            run an agent on a clone of the repo
   import [repo]                bring the agent's work back
   review [repo]                show imported branches and their diffs without running repo code
-  land --branch NAME [repo]    bring one reviewed commit into the checked-out branch, after your confirmation
+  land [--branch NAME] [repo]  bring one reviewed commit into the checked-out branch, after your confirmation
   ls                           list workspaces
   doctor                       check what each route needs on this host
   version                      print the version (also emu --version)

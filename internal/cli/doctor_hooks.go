@@ -338,23 +338,23 @@ type hookTrial struct {
 }
 
 // parseHookTrial reads HookTrialScript's report from the session's output. Lines outside its blocks (a terminal's
-// output, the session's own) are skipped. Every line is sys.Sanitized as it is read: the hooks are repo code, so their
-// output, the message they leave and the script's own fields are session text that must not reach the owner's
-// terminal as escapes. A report without its last line is an error: the session ended before the trial did.
+// output, the session's own) are skipped. The mark is matched on the line as read, as the script prefixes only lines
+// that start with it: a line sanitized first could lose a leading control byte and become a mark. What is kept is then
+// sys.Sanitized: the hooks are repo code, so their output, the message they leave and the script's own fields are
+// session text that must not reach the owner's terminal as escapes. A report without its last line is an error: the session ended before the trial did.
 func parseHookTrial(out string) (hookTrial, error) {
 	var t hookTrial
 	var block *[]string
 	for _, line := range strings.Split(out, "\n") {
-		line = sys.Sanitize(line)
 		rest, marked := strings.CutPrefix(line, wsscript.HookTrialMark+" ")
 		if !marked {
 			if block != nil {
-				*block = append(*block, line)
+				*block = append(*block, sys.Sanitize(line))
 			}
 			continue
 		}
 		var err error
-		if block, err = t.take(rest); err != nil {
+		if block, err = t.take(sys.Sanitize(rest)); err != nil {
 			return hookTrial{}, err
 		}
 		if t.problem != "" {

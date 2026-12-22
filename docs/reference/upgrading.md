@@ -34,6 +34,10 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
   Assistant step ([apple.md](../apple.md)).
 - **`emu host run` is now `emu lead`.** Change scripts, notes and shell history: `emu lead claude|codex|omp REPO`. Profiles
   you already wrote stay valid and are rewritten at each launch; with none, `emu lead` writes the default.
+- **`emu policy show --json` path lists.** `settings[].value` is an array of paths for `include`, `context`, `siblings`
+  and `build_output`. Before, it was one string with the paths joined by spaces. A script that reads it as a string must
+  read the array instead, where each path with a space is one element. See
+  [Checking the result](policy-file.md#checking-the-result-emu-policy-show).
 - **Lead-agent profiles.** When the profiles' rules get stricter, run `emu host setup claude|codex|omp REPO` again for
   each repo you set up. `emu host check REPO` reports a profile that differs from the one the new build would write and
   exits non-zero. `emu lead` also rewrites the profile at its next launch.

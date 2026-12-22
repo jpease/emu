@@ -295,6 +295,28 @@ func TestLaunchctlProgram(t *testing.T) {
 	}
 }
 
+// A volume that could not be read does not count as holding nothing, and no removal is suggested for it.
+func TestDoctorLegacyReportUnreadIsNotClean(t *testing.T) {
+	scan := func(each func(dockerdriver.LegacyVolume)) error {
+		each(dockerdriver.LegacyVolume{Volume: "emu-ws-old-2", Repo: "/r/old", Problem: "gone"})
+		return nil
+	}
+	var out strings.Builder
+	if err := legacyReport(context.Background(), &out, healthy("darwin"), scan); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1 workspace volume(s)", "1 not read", "do not remove"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, bad := range []string{"0 holding", "0 of them", "docker volume rm"} {
+		if strings.Contains(out.String(), bad) {
+			t.Errorf("report says %q of a volume it did not read:\n%s", bad, out.String())
+		}
+	}
+}
+
 // emu doctor --legacy prints each volume's repo, the commits the host repo lacks and its uncommitted files, and
 // writes nothing; it is its own report, so --json and --task are refused with it.
 func TestDoctorLegacyReport(t *testing.T) {
@@ -308,7 +330,8 @@ func TestDoctorLegacyReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"emu-ws-app-1", "repo /r/app", "3 commit(s) the host repo lacks (branches feat); 2 uncommitted file(s)",
-		"not read: cannot compare with /r/old: gone", "2 workspace volume(s), 1 holding work", "Nothing was changed"} {
+		"not read: cannot compare with /r/old: gone", "2 workspace volume(s): 1 read, 1 of them holding work", "1 not read",
+		"do not remove those", "remove a volume that was read", "Nothing was changed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}

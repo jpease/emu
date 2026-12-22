@@ -9,7 +9,7 @@ usage: emu <command> [args]
   run [tool] [repo]            run an agent on a clone of the repo
   import [repo]                bring the agent's work back
   review [repo]                show imported branches and their diffs without running repo code
-  land --branch NAME [repo]    bring one reviewed commit into the checked-out branch, after your confirmation
+  land [--branch NAME] [repo]  bring one reviewed commit into the checked-out branch, after your confirmation
   ls                           list workspaces
   doctor                       check what each route needs on this host
   version                      print the version (also emu --version)
@@ -63,7 +63,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   mcp drop ID [repo]   delete one queued MCP call without running it
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
-  doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also Xcode, Swift, emu-vm, vm-pf, srt, the reap LaunchAgent) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
+  doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also emu-vm, vm-pf, srt, the reap LaunchAgent, and Xcode and Swift, which are optional: only a build from source needs them) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)
   version          print the version, commit and embedded asset digest
   policy init      write a starter policy.toml in the config directory, every default commented out; refuses to overwrite a file (see emu policy init --help)
