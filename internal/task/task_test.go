@@ -129,6 +129,7 @@ func testHost(c *config.Config) Host {
 		},
 		Import:        func(workspace.Task) error { return errors.New("no import in this test") },
 		Sleep:         time.Sleep,
+		Notify:        func(string, string) error { return nil },
 		Handoff:       func(workspace.Task) ([]byte, error) { return nil, nil },
 		SessionImages: func() error { return nil },
 	}

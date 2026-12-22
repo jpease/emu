@@ -8,8 +8,9 @@ func StdAgents() (Agents, error) {
 	return nil, sys.Errorf("emu schedule needs macOS: schedules are launchd LaunchAgents, and this host runs linux")
 }
 
-// osascript refuses: ticks run only under the scheduler, which refuses first.
-func osascript(string, string) error {
+// Notify refuses: notifications are macOS's. Ticks never reach it (the scheduler refuses first); a task runner with
+// task_notify on logs this.
+func Notify(string, string) error {
 	return sys.Errorf("notifications need macOS (osascript), and this host runs linux")
 }
 

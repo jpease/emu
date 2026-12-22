@@ -8,6 +8,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- The policy key `task_notify` (global, or per repo, which wins; default off) shows a macOS notification when a task's
+  runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
+  A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours
+  do not apply, and on Linux the key is reported as unsupported. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#notifications) (#259).
 - `emu run claude|codex|gemini|omp` compares the host's `<tool> --version` with the version the session would run.
   When they differ, at a terminal it offers to keep the version, match the host's, or keep it and stop asking for that
   host version; without a terminal, with `--no-input` or with `--golden` it only warns. A match is a per-host override

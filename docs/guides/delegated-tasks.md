@@ -13,6 +13,7 @@ Contents:
 - [Listing tasks and waiting on them](#listing-tasks-and-waiting-on-them)
 - [Imported branches and conflicts](#imported-branches-and-conflicts)
 - [Status, result and the handoff note](#status-result-and-the-handoff-note)
+- [Notifications](#notifications)
 - [Machine cap, disk and cleanup](#machine-cap-disk-and-cleanup)
 
 ```sh
@@ -565,6 +566,32 @@ no conflicts
   import (`==> the agent's handoff note (its words, not emu's; ~/emu-handoff.md):`). With stdout piped it prints
   none of it; a program reads it with `emu task result`. A note that could not be read is reported as such, never
   shown as empty.
+
+## Notifications
+
+`emu task` returns at once, so nothing tells you when a task stops. The policy key `task_notify = true`, global or in a
+`[repo]` table (which wins, either way), shows a macOS notification when the task's runner records:
+
+- `waiting`: until what time it waits for an answer, naming `emu task send NAME`;
+- `imported`;
+- `refused`: naming `emu import --task NAME`;
+- `ended`: without an import.
+
+- The title is `emu task NAME` and the text starts with the repo directory's name. The rest is emu's own words: no
+  handoff note, question, branch name, output or error text reaches a notification.
+- Only you turn it on. No caller of `emu task start` or `emu task send`, a lead agent included, can set it. A task a
+  lead agent started notifies like any other.
+- `quiet` hours do not apply to it.
+- A task you cancelled does not notify. Nor does a runner that dies, or a waiting task that passes its cap: neither
+  records anything.
+- A notification that fails is written to the runner's log and changes nothing about the task.
+- macOS may not show it, without emu learning of it: the notification comes from `osascript` (Script Editor), which
+  needs notifications allowed in System Settings, and a runner whose `emu lead` or `emu host serve` was started
+  outside your desktop session (over SSH) has no desktop to show it on.
+- Linux has no notifications: `emu policy show` marks the key as unsupported there, and the runner's log says each one
+  failed.
+
+Design: D-561 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Machine cap, disk and cleanup
 

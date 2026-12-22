@@ -99,7 +99,7 @@ func StdHost(c *config.Config) (Host, error) {
 			}
 			return p.Quiet, nil
 		},
-		Load: sysctlLoad, Cores: runtime.NumCPU(), RunCmd: runCmd, Notify: osascript, Refs: gitRefs,
+		Load: sysctlLoad, Cores: runtime.NumCPU(), RunCmd: runCmd, Notify: Notify, Refs: gitRefs,
 		Sessions: func(root string) (int, error) { return liveSession(c, root) },
 		Stop:     func(root string, pid int) error { return stopSession(c, root, pid) },
 		Quarantined: func(root string) (string, error) {

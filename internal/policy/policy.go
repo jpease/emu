@@ -50,7 +50,9 @@ type policySettings struct {
 	// HomeExclude: HOME-relative directories the macOS VM route leaves out of the stored home.tar (driver.ParseHomeExclude).
 	HomeExclude []string `toml:"home_exclude"`
 	Tool        *string  `toml:"tool"`
-	Shm         *string  `toml:"shm"`
+	// TaskNotify: notify the owner when a task's runner records a new state (policy_notify.go).
+	TaskNotify *bool   `toml:"task_notify"`
+	Shm        *string `toml:"shm"`
 	// AllowDev and AllowLLM: extra allowlist hosts. Global ones reach every session of the profile; a repo table's reach
 	// that repo's sessions alone (D-182, D-188).
 	AllowDev []string `toml:"allow_dev"`
@@ -240,6 +242,7 @@ type settings struct {
 	credPaths     map[string][]string            // credential_paths
 	taskNet       *proxy.NetProfile              // task_net; nil: llm
 	taskYolo      *bool                          // task_yolo; nil: true
+	taskNotify    *bool                          // task_notify; nil: not set at this level
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
 	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
@@ -491,6 +494,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	resolveCredentialRepo(s, r, check)
 	r.taskNet = resolveTaskNet(s.TaskNet, check)
 	r.taskYolo = s.TaskYolo
+	r.taskNotify = s.TaskNotify
 	r.taskTools = resolveTaskTools(s.TaskTools, check)
 	resolvePush(s, r, check)
 }
