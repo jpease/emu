@@ -53,9 +53,15 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 - `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
   Like `task_result`, it lists a branch still at the commit the task started from in `unchanged`, not `branches`.
 - `task_send` (`name`, `text`, optional `base`) answers a `waiting` task's questions, gives an `imported` one a
-  follow-up, or continues an `ended` one whose session exited non-zero (a `cause` of `rate-limit` with `retry_at` says
-  when to); `allowed_actions` lists `send` when it applies. `base` is refused for any task that is not `imported`.
-- `task_cancel` (`name`) stops a task, or takes a queued one off the queue.
+  follow-up, or continues an `ended` one that you cancelled or whose session exited non-zero (a `cause` of `rate-limit`
+  with `retry_at` says when to); `allowed_actions` lists `send` exactly when it applies. `base` is refused for any task
+  that is not `imported`.
+- `task_cancel` (`name`) stops a task, or takes a queued one off the queue. To redirect a running task that is on the
+  wrong path, cancel it, then `task_send` what to do instead: it goes on in the same conversation and workspace, with
+  its uncommitted work. If `allowed_actions` does not list `send` after the cancel, the session had no conversation yet:
+  start a task with a new name.
+- A task the owner cancelled stays stopped. `task_send` refuses it, and only the owner continues it. Do not start
+  another task for the same work unless the owner asks.
 - Only one task per name; a start for a name that exists reports that task and starts nothing (its output says "no new
   session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again
   later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when a slot frees.
@@ -95,7 +101,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   and `end_reason`). `refused` means the session finished but emu's import refused its work: `detail` says why.
 - The `import` in `allowed_actions` has `"owner_step": true`. It is the owner's step at a terminal, and no tool of
   yours runs it. Show the owner the command and what `detail` says; never run it or add a flag to it.
-- To retry, call `task_start` with a new name and a prompt that accounts for what went wrong. Starting the same name
+- To retry, call `task_send` when `allowed_actions` lists `send`. Otherwise, unless the owner cancelled the task, call
+  `task_start` with a new name and a prompt that accounts for what went wrong. Starting the same name
   again does nothing. For a failed or refused task you can still read `task_result`.
 
 ## What a task can run and reach

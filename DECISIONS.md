@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-564
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562
@@ -4063,6 +4063,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#75):** `allowed_actions` list `send` for an `ended` task whose session ran, exited non-zero and can be
   resumed (D-280; with D-231's start or send, at most one of the two is listed), and the documents carry `cause` and
   `retry_at`, the provider error the session ended on (D-281).
+- **Amended (#257):** `allowed_actions` list `send` exactly when a send would be accepted from the surface that reads
+  them, so for an `imported` task and a cancelled one too (D-563).
 
 ### The handoff note is `~/emu-handoff.md`, read through a helper as the outbox is, at most 16 KiB (#259, #265) {#D-141}
 
@@ -6608,6 +6610,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** resuming only tasks with a recorded provider error (the cause is session text, D-281, and other
   failures, such as a deadline reached mid-work, are worth continuing too); refusing a send before the recorded retry
   time (session text would then gate an action, R5); resuming cancelled tasks (the owner's cancel would not hold).
+- **Amended (#257):** a cancelled task with a conversation is resumed too, by the owner alone when the owner cancelled
+  it (D-563).
 
 ### A session's last provider error is recorded as the task's cause, with the retry time its output gave (#75) {#D-281}
 
@@ -6709,6 +6713,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     own work, as D-280 and D-231 say; the owner's import first, then `--base`, moves it to the host's version.
     `allowed_actions` are unchanged: no entry carries `--base`, a `send` listed for a waiting or `ended` task is the
     one `checkSendable` accepts (D-280) without it, and an `imported` task, the only one `--base` takes, lists none.
+    Amended (#257): an `imported` task lists `send` too, without `--base` (D-563).
   - **Record.** The task record keeps `reset_base` and `reset_seed` (the branch and the commit); `workspace.Task.AtSeed`
     counts `reset_seed` beside `seed` and `trunk_seed`, so a branch still at it is listed `unchanged` (D-220). The
     session record's `send` line keeps `base`; `emu log` shows `--base BRANCH`.
@@ -9414,6 +9419,35 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Evicting the oldest snapshot when full: a session that writes a lot could push out the record of an earlier one.
   - Failing the session or the export when the copy fails: the work matters more than its transcript.
   - Opening the files by path on the host, as sand does: `os.Open` follows a link the session planted.
+
+### `emu task send` resumes a cancelled task, and the owner's cancel holds against a lead (#257) {#D-563}
+
+- **Decision:** a send is accepted for an `ended` task that a cancel ended, when it has a conversation id, whatever its
+  exit status. It resumes that conversation on the task's workspace, as D-280's send does.
+  - **The owner's cancel.** The task's record keeps which surface cancelled it (`cancel_by`: `terminal` or `control`).
+    `task_send` refuses a task cancelled at a terminal; `emu task send` at a terminal takes it, and that send ends the
+    hold. The mark is the task's and not its status's, so the owner's `emu import --task` does not lift it.
+  - When both cancelled a task, in either order, the cancel is the owner's. `emu task cancel` at a terminal on a task
+    the lead has already cancelled stops nothing, makes the cancel the owner's and says so.
+  - A cancelled task whose record names no surface, from an emu before this one, counts as the owner's.
+  - **Actions.** `allowed_actions` list `send` exactly when a send from the surface that reads them would be accepted
+    (`checkSendable`). So `task_status` and `emu task status` differ for a task the owner cancelled, and an `imported`
+    task now lists `send`.
+  - A cancelled task is still never started again under its name, and `--base` is refused for it (D-300). gemini and
+    `shell` are refused as before.
+- **Reason:** a lead could stop a worker on the wrong path only by losing its conversation and uncommitted work.
+  D-280 left cancelled tasks out so that the owner's cancel would hold. Knowing whose cancel it was keeps that and
+  lets the lead take back its own.
+- **Consequence:**
+  - A task cancelled before its first session printed its id cannot be resumed: it takes a task of another name.
+  - A lead's cancel of a `waiting` task takes it off the waiting cap, and a send continues it at any later time. It
+    holds no session, key or machine slot meanwhile.
+  - The surface is the one emu was called through. A host agent that can run `emu` in a shell acts as the terminal, as
+    for every verb; the lock-down profile prevents that (docs/design/host-tasks.md section 6.2).
+- **Rejected:**
+  - Accepting a send from either surface whoever cancelled: a lead would undo the owner's stop.
+  - Letting the owner's import lift the hold: an import takes the work, and does not say that the task may go on.
+  - Reading who cancelled from the session record: it is a log, and a line missing from it would lift the hold.
 
 ### A lead reads a running task's latest messages and tool calls, and claude tasks stream their events (#258) {#D-564}
 

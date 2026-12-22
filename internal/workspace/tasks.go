@@ -51,6 +51,9 @@ type Task struct {
 	// ResetSeed the commit it named then (#71, D-300); both "" for a task never reset. A branch at ResetSeed holds none
 	// of the task's work either: AtSeed.
 	ResetBase, ResetSeed string
+	// CancelBy is which surface's emu task cancel last stopped the task, "" for none since the latest send. It lives
+	// here, not in Status, so that it outlasts every later status, the owner's import included: OwnerCancelled.
+	CancelBy Surface
 	// Issues are the numbers of the repo's issues_repo issues the caller named at start (emu task start --issue,
 	// task_start issues, D-522): never their text. Every session of the task stages them afresh as $EMU_CONTEXT/issue-N.md.
 	Issues []int
@@ -61,6 +64,23 @@ type Task struct {
 // and no commit is at it.
 func (t Task) AtSeed(commit string) bool {
 	return commit != "" && (commit == t.Seed || commit == t.TrunkSeed || commit == t.ResetSeed)
+}
+
+// NoteCancel sets CancelBy for a cancel from surface by (the zero value is the terminal). The owner's cancel stays the
+// owner's when the control surface cancels too.
+func (t *Task) NoteCancel(by Surface) {
+	if by != SurfaceControl {
+		t.CancelBy = SurfaceTerminal
+	} else if t.CancelBy == "" {
+		t.CancelBy = SurfaceControl
+	}
+}
+
+// OwnerCancelled reports whether the owner's own cancel, at a terminal, stopped t and no send has resumed it since: the
+// control surface must not resume it (D-563). A cancelled task whose record does not say who cancelled it (one from
+// before emu recorded it) counts as the owner's.
+func (t Task) OwnerCancelled() bool {
+	return t.CancelBy != SurfaceControl && (t.CancelBy != "" || t.Status.Cancel)
 }
 
 // RefPrefix is where emu import writes the task's branches: refs/agent/<Slug>/. Two tasks, a task and its repo's own
@@ -85,7 +105,7 @@ type TaskStatus struct {
 	PID      int           `json:"pid,omitempty"` // the runner, while queued or running
 	PIDStart sys.ProcStart `json:"pid_start,omitempty"`
 	// Cancel is set while emu task cancel asks the runner to stop (it imports nothing), and stays set on the ended
-	// status of a task a cancel ended, which emu task send does not resume (D-280).
+	// status of a task a cancel ended. Task.CancelBy says who may resume it (D-563).
 	Cancel bool `json:"cancel,omitempty"`
 	// Exit is the tool's exit status once its session ran; nil while it runs and for a session that never started.
 	Exit *int `json:"exit,omitempty"`
@@ -125,12 +145,13 @@ func (s TaskStatus) Live() bool {
 	return (s.State == TaskQueued || s.State == TaskRunning) && s.PID > 0 && runnerAlive(s.PID, s.PIDStart)
 }
 
-// Resumable reports whether s, as a reader takes it, is a session that ran and exited non-zero by itself or by a limit
-// of emu's, not by a cancel and not a session that never started (StartFailed, D-231): emu task send resumes its
-// conversation on the same workspace, as it does a waiting task's, once the task has a conversation id (D-280). A task
-// whose runner died without recording an end has no exit status and is not resumable.
+// Resumable reports whether s, as a reader takes it, is a task that a cancel ended (D-563), whatever its exit status, or
+// one whose session ran and exited non-zero by itself or by a limit of emu's (D-280), and not a session that never
+// started (StartFailed, D-231): emu task send resumes its conversation on the same workspace, as it does a waiting
+// task's, once the task has a conversation id. A task whose runner died without recording an end, with no cancel, has
+// no exit status and is not resumable.
 func (s TaskStatus) Resumable() bool {
-	return s.State == TaskEnded && s.Exit != nil && *s.Exit != 0 && !s.Cancel && !s.StartFailed
+	return s.State == TaskEnded && !s.StartFailed && (s.Cancel || s.Exit != nil && *s.Exit != 0)
 }
 
 // WaitingCap is how long a task waits for an answer: a waiting task whose last word is older than this reads as ended
@@ -172,16 +193,18 @@ type taskRecord struct {
 	Base    string      `json:"base"`
 	Created time.Time   `json:"created"`
 	Status  *TaskStatus `json:"status,omitempty"`
-	// Tool, Session, StaleNote, Model, Seed, TrunkSeed, ResetBase, ResetSeed and Issues are Task's fields of the same names.
-	Tool      string `json:"tool,omitempty"`
-	Session   string `json:"session,omitempty"`
-	StaleNote string `json:"stale_note,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Seed      string `json:"seed,omitempty"`
-	TrunkSeed string `json:"trunk_seed,omitempty"`
-	ResetBase string `json:"reset_base,omitempty"`
-	ResetSeed string `json:"reset_seed,omitempty"`
-	Issues    []int  `json:"issues,omitempty"`
+	// Tool, Session, StaleNote, Model, Seed, TrunkSeed, ResetBase, ResetSeed, Issues and CancelBy are Task's fields of the
+	// same names.
+	Tool      string  `json:"tool,omitempty"`
+	Session   string  `json:"session,omitempty"`
+	StaleNote string  `json:"stale_note,omitempty"`
+	Model     string  `json:"model,omitempty"`
+	Seed      string  `json:"seed,omitempty"`
+	TrunkSeed string  `json:"trunk_seed,omitempty"`
+	ResetBase string  `json:"reset_base,omitempty"`
+	ResetSeed string  `json:"reset_seed,omitempty"`
+	Issues    []int   `json:"issues,omitempty"`
+	CancelBy  Surface `json:"cancel_by,omitempty"`
 }
 
 func tasksDir(c *config.Config) string { return filepath.Join(c.StateDir, "tasks") }
@@ -207,7 +230,7 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 	}
 	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created, Tool: r.Tool, Session: r.Session,
 		StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed, TrunkSeed: r.TrunkSeed, ResetBase: r.ResetBase, ResetSeed: r.ResetSeed,
-		Issues: r.Issues}
+		Issues: r.Issues, CancelBy: r.CancelBy}
 	if r.Status != nil {
 		switch r.Status.State {
 		case "", TaskQueued, TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
@@ -239,7 +262,7 @@ func validRecordRefs(r taskRecord) bool {
 func writeTask(c *config.Config, t Task) error {
 	rec := taskRecord{Name: t.Name.String(), Repo: t.Repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Base: t.Base,
 		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed, TrunkSeed: t.TrunkSeed,
-		ResetBase: t.ResetBase, ResetSeed: t.ResetSeed, Issues: t.Issues}
+		ResetBase: t.ResetBase, ResetSeed: t.ResetSeed, Issues: t.Issues, CancelBy: t.CancelBy}
 	if t.Status != (TaskStatus{}) {
 		rec.Status = &t.Status
 	}

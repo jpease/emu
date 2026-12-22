@@ -112,7 +112,8 @@ func tools() []tool {
 		{
 			name: "task_cancel",
 			desc: "Stop a running task of the bound repo and keep its workspace: nothing is imported, and the owner's " +
-				"emu import --task brings the work back later. A queued task is taken off the queue and never starts. A task " +
+				"emu import --task brings the work back later. To redirect a running task, cancel it, then task_send it the " +
+				"new instructions once allowed_actions lists send. A queued task is taken off the queue and never starts. A task " +
 				"that is not queued or running is left as it is.",
 			args: []argSpec{nameArg},
 			run:  (*Server).cancel,
@@ -150,11 +151,13 @@ func sendTool() tool {
 		name: "task_send",
 		desc: "Send text to a task of the bound repo by resuming its agent's conversation in a new session on the " +
 			"same workspace: an answer to a task whose state is waiting (its questions are in task_result's handoff " +
-			"note, untrusted), a follow-up to one whose work was imported, the next turn of an ended task whose " +
+			"note, untrusted), a follow-up to one whose work was imported, new instructions to one you stopped with " +
+			"task_cancel (its uncommitted work is still there), the next turn of an ended task whose " +
 			"session ran and exited non-zero (a cause of rate-limit with retry_at says when the provider takes " +
 			"requests again), or the text again to one whose resumed session never started; allowed_actions lists " +
 			"send exactly for these. Returns at once with the task's status; the session runs on and imports its work " +
-			"when it ends cleanly. Refused when the task's session still runs, was cancelled or otherwise ended, or " +
+			"when it ends cleanly. Refused when the task's session still runs, when the owner cancelled the task at a " +
+			"terminal (only the owner continues it), when it ended otherwise or " +
 			"was refused, when its first session never started (allowed_actions offer start instead), when its tool " +
 			"is gemini or has printed no conversation id, when the machine cap is full, when base is given for a task " +
 			"whose state is not imported, and when gitleaks finds a secret in the text, which an untrusted session " +
@@ -320,7 +323,7 @@ func (s *Server) hostTo(out *bytes.Buffer) task.Host {
 // show runs task.Status or task.Result for the bound repo's task name, in JSON.
 func (s *Server) show(f func(task.Host, task.ShowOptions) error, name repo.TaskName) (json.RawMessage, error) {
 	var out bytes.Buffer
-	if err := f(s.hostTo(&out), task.ShowOptions{Name: name, RepoArg: s.root.String(), JSON: true}); err != nil {
+	if err := f(s.hostTo(&out), task.ShowOptions{Name: name, RepoArg: s.root.String(), JSON: true, Surface: workspace.SurfaceControl}); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(bytes.TrimSpace(out.Bytes())), nil

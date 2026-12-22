@@ -126,8 +126,10 @@ emu host serve ~/src/app
   - `task_result` (`name`, optional `wait_seconds`);
   - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;
   - `task_send` (`name`, `text`, optional `base`), which is `emu task send`: it answers a waiting task, follows up an
-    imported one or continues one whose session exited non-zero, `base` being `--base` (an imported task only);
-  - `task_cancel` (`name`), which also takes a queued task off the queue;
+    imported one or continues one whose session exited non-zero or that the lead cancelled, `base` being `--base` (an
+    imported task only). It is refused for a task the owner cancelled at a terminal;
+  - `task_cancel` (`name`), which also takes a queued task off the queue. With `task_send` after it, it redirects a
+    running task;
   - `task_review` (`name`, optional `branch`);
   - `task_land_request` (`name`, `branch`);
   - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call;

@@ -152,21 +152,6 @@ func TestStatusShowsARunningTasksActivity(t *testing.T) {
 	}
 }
 
-// A session cancelled mid-turn leaves its conversation id on the record (#257 resumes it) and is still not offered send.
-func TestACancelledTaskKeepsItsConversationID(t *testing.T) {
-	f := newFlow(t, tool.ToolClaude)
-	f.h.Session = func(_ context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
-		_, _ = o.Stdout.Write([]byte(`{"type":"system","subtype":"init","session_id":"` + convoID + `"}` + "\n"))
-		_, err := workspace.UpdateTaskStatus(f.c, tk, func(s *workspace.TaskStatus) { s.Cancel = true })
-		return 143, "", err
-	}
-	f.start(t)
-	d, _ := f.statusOf(t, true)
-	if tk := f.task(t, "fix-login"); tk.Session != convoID || !tk.Status.Cancel || len(d.AllowedActions) != 1 || d.AllowedActions[0].Action != "import" {
-		t.Errorf("a cancelled task holds conversation %q, actions %+v; want the id, and the import alone", tk.Session, d.AllowedActions)
-	}
-}
-
 // What a killed runner left behind is not shown as a later session's activity.
 func TestActivityOfAnotherRunnerIsNotShown(t *testing.T) {
 	f := newFlow(t, tool.ToolOmp)
