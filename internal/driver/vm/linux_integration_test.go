@@ -202,8 +202,10 @@ echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x co
 echo kept > "$HOME/marker"; echo dirty > wip.txt
 lib="Pictures/Photos Library.photoslibrary"
 mkdir -p "$HOME/$lib" "$HOME/deep/$lib"
-echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pictures/p"`))
+echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pictures/p"
+`+writeTranscripts))
 	x.noVMLeft(slug)
+	x.checkTranscripts(slug, 1)
 	// GNU tar's --anchored excludes (homeTarScriptGNU) leave out the built-in exclude at HOME's top only: a directory
 	// of the same name deeper down, and its siblings, are kept.
 	out, err := exec.Command("/usr/bin/tar", "-tf", x.d.ws(slug).path(homeTar)).CombinedOutput()
@@ -397,7 +399,7 @@ func TestLinuxVMChildSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := shell(proxy.NetLLM, "echo work > left.txt; sync; sleep 600")
+	o := shell(proxy.NetLLM, "echo work > left.txt; "+writeTranscripts+"sync; sleep 600")
 	if os.Getenv(childDockerEnv) == "1" {
 		// A nested container leaves a directory only one of the engine's subordinate ids can read (D-475).
 		x.docker = map[string]bool{root.String(): true}
@@ -510,6 +512,7 @@ func TestLinuxVMKilledMidSessionRecovered(t *testing.T) {
 		t.Errorf("recovered work: %q", got)
 	}
 	x.noVMLeft(slug)
+	x.checkTranscripts(slug, 1)
 }
 
 // The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory and the proxy VM's 2 GiB (D-464), a

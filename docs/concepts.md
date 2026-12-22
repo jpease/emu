@@ -95,6 +95,8 @@ What the cleanup commands delete:
 - `--fresh` re-clones the workspace and keeps HOME. The exception: if the workspace was made for another repository
   that once sat at the same path, it deletes that HOME too.
 - `emu clean --home` deletes HOME and keeps the workspace.
+- None of them deletes the agent transcripts emu copied to the host at each session's end
+  ([Transcripts](reference/session-record.md#transcripts)); `emu transcripts rm` does.
 
 ### Egress
 

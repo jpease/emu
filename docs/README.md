@@ -51,6 +51,7 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Give a session GitHub issues, and file the drafts it writes | [reference/github-outbox.md](reference/github-outbox.md) | [Sending drafts](reference/github-outbox.md#sending-drafts-emu-outbox---file) |
 | List, import or remove workspaces | [reference/workspaces.md](reference/workspaces.md) | [Listing workspaces](reference/workspaces.md#listing-workspaces), [Removing workspaces](reference/workspaces.md#removing-workspaces) |
 | Find out what ran in a repo, or freeze a suspect one | [reference/session-record.md](reference/session-record.md) | [Quarantine](reference/session-record.md#quarantine) |
+| Read what an agent did in an ended session | [reference/session-record.md](reference/session-record.md) | [Transcripts](reference/session-record.md#transcripts) |
 | Control which build output and caches a session keeps | [reference/build-output.md](reference/build-output.md) | [Cleaning build output and HOME](reference/build-output.md#cleaning-build-output-and-home) |
 | Give a session MCP servers | [reference/mcp-servers.md](reference/mcp-servers.md) | [Remote servers through the MCP gateway](reference/mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | Check the host | [reference/doctor.md](reference/doctor.md) | |

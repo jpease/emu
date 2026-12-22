@@ -1,11 +1,13 @@
-# Session record and quarantine
+# Session record, transcripts and quarantine
 
-emu records what ran in each repo's workspaces and what came out. `emu quarantine` stops a suspect repo's sessions and
+emu records what ran in each repo's workspaces and what came out, and keeps a copy of each session's agent transcripts. `emu quarantine` stops a suspect repo's sessions and
 freezes its workspaces without deleting anything. [incident-response.md](../incident-response.md) puts these commands in
 the order to use them.
 
 ```sh
 emu log [--json] [repo]              # what ran in the repo's workspace and its task workspaces, and what came out of it
+emu transcripts ls [--json] [repo]   # the repos with archived transcripts, or one repo's snapshots and their files
+emu transcripts rm [--force] REPO    # delete a repo's archived transcripts, after asking
 emu quarantine [repo]                # stop its sessions and freeze its workspaces; deletes nothing
 emu quarantine --lift [repo]         # after asking, at a terminal only
 ```
@@ -74,6 +76,51 @@ are none).
 VM's egress network. While a macOS session's `start` and `end` lines cover the time, those requests are that
 session's. Otherwise they are the guest's own background traffic (see [Customising the
 allowlist](allowlist.md)).
+
+## Transcripts
+
+When a session ends, emu copies the agent CLIs' transcripts out of its HOME into `$EMU_STATE/transcripts/<repo slug>/`,
+on the container route and both VM routes. HOME persists, so a later session can rewrite or delete the ones there. No
+session reaches the copy.
+
+What is copied, whichever tool the session ran:
+
+| Tool | Files in HOME |
+| --- | --- |
+| claude | `.claude/projects/`, `.claude/history.jsonl` |
+| codex | `.codex/sessions/`, `.codex/archived_sessions/`, `.codex/history.jsonl` |
+| gemini | `.gemini/tmp/<project>/chats/`, `.gemini/tmp/<project>/logs.json` |
+| omp | `.omp/agent/sessions/` |
+
+Each session gets a directory `<UTC time>-<session id>` (the id `emu log` shows) with the files under `home/`, at the
+paths they had, and a `manifest.json` that lists them with their sizes and SHA-256. Files have mode 0600, directories
+0700. A task's snapshots are in its repo's archive.
+
+- **A snapshot never changes.** emu writes each one once. A transcript that an earlier snapshot holds with the same
+  content is not stored again (`unchanged` counts them), so a path listed twice changed in between. A session that
+  changed no transcript gets no snapshot.
+- **The files are untrusted.** Only regular files at the paths above are copied. A symbolic or hard link, a path that
+  leads out of HOME, a sparse file and a name the host cannot store are left out. emu warns and names them in the
+  manifest (`left_out`, the first 100). Empty files are passed over. Names print sanitized, and emu never prints content.
+- **Limits.** A snapshot takes at most 256 MiB and 10,000 files and directories, and never more than half the state
+  volume's free space above 10 GiB; what does not fit is left out and named. A repo's archive takes at most 2 GiB and
+  100,000 files and directories. When it is full, emu keeps every old snapshot, archives no new one and warns at each
+  session's end until you run `emu transcripts rm REPO`.
+- **Killed sessions.** A VM session killed before its export gets its snapshot when `emu import` or the next `emu run`
+  recovers its clone; discarding the clone first (`emu run --fresh --force`, `emu rm --force`) loses its transcripts. On
+  the container route the next `emu run`, `emu import`, `emu rm` or `emu clean --home` takes it before anything else.
+- **What you leave out of HOME is not archived**: on the macOS VM route a `home_exclude` entry that covers one of these
+  directories keeps it out of the archive too.
+
+A failure to archive is a warning. It never changes the session's exit status or stops an export.
+
+`emu rm`, `emu gc --delete`, `emu clean --home` and `emu task forget` delete no archived transcript. `emu rm` says what it
+keeps. `emu transcripts rm REPO` deletes a repo's whole archive after asking (`--force` without a terminal). Both
+commands take a repo path, a workspace name or a repo's basename, and work after the repo or its workspaces are gone.
+
+Transcripts hold prompts, and whatever the agent read or a command printed, secrets included.
+
+Design: D-562 ([DECISIONS.md](../../DECISIONS.md)).
 
 ## Quarantine
 

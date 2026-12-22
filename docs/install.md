@@ -179,7 +179,7 @@ binary, and the work in workspaces is deleted for good.
 
    `~/.config/emu` holds your env file of provider keys, `policy.toml` and any image extensions under `images/`. Delete
    the Keychain item after the env file, which it decrypts. `~/.local/state/emu` holds the records of workspaces,
-   shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
+   the sessions' archived transcripts, shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
    every instance shares, on macOS the image cache (`images/`) among it. The branches `emu import` made live in your
    repos under `refs/agent/`: `git for-each-ref refs/agent` lists them and `git update-ref -d REF` deletes one.
 

@@ -172,7 +172,9 @@ func TestVMSessionStartAndSelfCheck(t *testing.T) {
 func TestVMImportRoundTrip(t *testing.T) {
 	x := newVMIT(t)
 	root, slug := x.appleRepo("roundtrip")
-	x.mustRun(root, shell(proxy.NetLLM, `set -e; echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two; echo dirty > wip.txt`))
+	x.mustRun(root, shell(proxy.NetLLM, `set -e; echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two; echo dirty > wip.txt
+`+writeTranscripts))
+	x.checkTranscripts(slug, 1)
 	if err := x.importWork(root); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +268,7 @@ func TestVMChildSession(t *testing.T) {
 	if h := os.Getenv("EMU_VM_IT_CHILD_HOST"); h != "" {
 		x.hosts = map[string][]proxy.Host{root.String(): {proxy.Host(h)}}
 	}
-	o := shell(proxy.NetLLM, "echo work > left.txt; sleep 600")
+	o := shell(proxy.NetLLM, "echo work > left.txt; "+writeTranscripts+"sleep 600")
 	o.Timeout = sys.Timeout(2 * time.Minute)
 	_, _ = x.run(root, o)
 }
@@ -344,9 +346,11 @@ func TestVMLeftoverCloneRecoveredByImport(t *testing.T) {
 	x := newVMIT(t)
 	root, slug := x.appleRepo("leftover")
 	clone := x.killedSession(root, slug)
+	x.checkTranscripts(slug, 0)
 	if err := x.importWork(root); err != nil {
 		t.Fatal(err)
 	}
+	x.checkTranscripts(slug, 1)
 	if exists(clone) {
 		t.Error("recovered clone not deleted")
 	}

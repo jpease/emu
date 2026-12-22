@@ -48,6 +48,8 @@ Contents:
 | `rm [--force] [--archive DIR] [repo\|workspace]` | Deletes a repo's workspaces and HOMEs after asking; refused while a session is live or work is unimported, unless `--force`. | [Removing workspaces](workspaces.md#removing-workspaces) |
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle workspaces that match every criterion and hold no unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
 | `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning build output and HOME](build-output.md#cleaning-build-output-and-home) |
+| `transcripts ls [--json] [repo\|workspace]` | Lists the repos with archived agent transcripts, or one repo's snapshots, one per session, with the files each holds. | [Transcripts](session-record.md#transcripts) |
+| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Nothing else deletes them, `emu rm` included. | [Transcripts](session-record.md#transcripts) |
 | `quarantine [--lift] [repo]` | Stops the repo's sessions and freezes its workspaces for inspection: run, import, sync, clean and schedules refuse them. | [Quarantine](session-record.md#quarantine) |
 
 ## Network and allowlist

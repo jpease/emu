@@ -50,6 +50,8 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
                    on both routes after asking (--force: without asking); --caches also its HOME dependency caches; refused while a session is live
   log [--json] [repo]   print the repo's session record: each session's tool, profile, flags, start, end and why, imports, filed drafts
   quarantine [--lift] [repo]   stop the repo's sessions and freeze its workspaces for inspection: run, import, sync, clean and schedules refuse them
+  transcripts ls [--json] [repo|workspace]   list the repos with archived agent transcripts, or one repo's snapshots and the files each holds
+  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
   mcp login [--new-issuer] NAME   log in to a policy.toml MCP server with OAuth in the host's browser; the tokens stay on the host
@@ -191,6 +193,8 @@ Refused while a session is live, and while they hold unimported work unless --fo
   repo|workspace  a repo path, a workspace name from emu ls, or a repo's basename
   --force         skip the question and delete unimported work too (never a task's)
   --archive DIR   first save each workspace's branches as a git bundle in DIR, then delete them as --force does
+
+The archived transcripts of its sessions stay, and it says so: emu transcripts rm deletes them.
 
 Docs: {docs}/reference/workspaces.md#removing-workspaces
 `
