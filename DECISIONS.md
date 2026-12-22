@@ -44,7 +44,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560
@@ -9377,3 +9377,41 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** only the owner's policy decides, read when the state is recorded; no flag or control-surface
   argument exists. A runner that dies and a waiting cap that passes record nothing, so neither notifies. macOS can drop
   a notification without `osascript` failing.
+
+### A lead reads a running task's latest messages and tool calls, and claude tasks stream their events (#258) {#D-564}
+
+- **Decision:** `emu task status --json` and `task_status` have `activity`, `{"events", "untrusted": true}`, while the
+  task is `running`, and `null` otherwise. The text form prints it as a fenced `TASK ACTIVITY` block.
+  - **What a lead now reads mid-run:** the messages the agent wrote, and the name and arguments of each tool call it
+    started. A call's output, the agent's thinking and the prompt are left out. gemini's output is not read, so its
+    `events` stay empty.
+  - **Bounds:** the latest 20 events, 500 bytes of text and 64 of a tool's name each, cut before and after sanitizing
+    (`sys.SanitizeLine`: the handoff note's rules, on one line). An event line over 4 MiB is skipped.
+  - It decides nothing: `allowed_actions` come from the recorded state alone, as before.
+  - The runner keeps the events in memory and writes them to `$EMU_STATE/activity/<task slug>.json`, at most twice a
+    second, with its pid and start time, and deletes the file when the session ends. A reader takes only the file of the
+    runner the task's record names, so what a killed runner left is never shown as another session's.
+  - claude tasks run with `--output-format stream-json --verbose` instead of `json`. The stream ends with the same
+    `result` object, so the cause (D-281) is read as before.
+  - The conversation id is recorded from the first event that carries it, for claude, codex and omp, while the session
+    runs. `emu task send` accepts the same states as before.
+  - claude tasks still get no default `idle_timeout`, though they now stream (owner, 2026-12-22). A policy
+    `idle_timeout` applies to them as before.
+- **Reason:** a lead could not tell a worker on the wrong path from one doing well until its session ended. The
+  events come from the session's stdout, which the runner already reads on every route, so no route needs a reader of
+  its own.
+- **Consequence:**
+  - Session text reaches a lead earlier and more often than the handoff note did. A hostile session can write its
+    messages to steer the lead, as it can its note: the text is marked, the guide says to read it as data, and no tool
+    of the surface takes an action from it. Arguments can quote file content or a secret the session holds, cut at
+    500 bytes.
+  - A claude session a limit of emu's ended has a conversation id, which the `json` format printed only at the end, so
+    `send` continues it as it does a codex or omp one (D-280).
+  - A claude task's log holds every event, tool output included, as a codex or omp task's does.
+- **Rejected:**
+  - Reading the tail of the runner's log: one large event would push out the rest, and each reader would parse
+    unbounded session text.
+  - The events in the task's record: the runner would take the repo's tasks lock and rewrite the record for each write.
+  - Tool output in the events: it is the largest part, the most likely to quote third-party text, and not needed to see
+    what the agent is doing.
+  - `--session-id` to choose claude's id: the first event gives it, as codex's and omp's do.

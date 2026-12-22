@@ -63,7 +63,8 @@ Docs: {docs}/guides/delegated-tasks.md#starting-a-task
 `
 	taskStatusUsage = `usage: emu task status [--json] NAME [repo]
 
-Say where task NAME stands: its state, its session's exit status, each imported branch's state and the next steps.
+Say where task NAME stands: its state, its session's exit status, a running session's latest messages and tool calls,
+each imported branch's state and the next steps.
 
   --json    print one JSON object; the session's text in it is marked "untrusted": true
   repo      the git repository (default: the one containing the current directory)

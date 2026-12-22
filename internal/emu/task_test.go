@@ -37,7 +37,7 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 	}
 	if o.Net != proxy.NetLLM || !o.Given["--net"] || o.Tool != "claude" || !o.Yolo || o.Fresh || o.ForceLinux ||
 		len(o.Issues)+len(o.PRs)+len(o.Include)+len(o.Publish) > 0 || o.IssueList ||
-		!slices.Equal(o.Extra, []string{"-p", "fix the login", "--output-format", "json"}) || o.RepoArg != root || o.IdleTimeout != 0 {
+		!slices.Equal(o.Extra, []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose"}) || o.RepoArg != root || o.IdleTimeout != 0 {
 		t.Fatalf("task options %+v", o)
 	}
 	if args := driver.ToolArgs(o); !slices.Contains(args, "--dangerously-skip-permissions") {
@@ -155,7 +155,7 @@ func TestResumeOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if o.Tool != tool.ToolClaude || !o.Given["tool"] || o.Net != proxy.NetLLM || o.Yolo || o.Fresh || o.RepoArg != root ||
-		o.IdleTimeout != 0 || !slices.Equal(o.Extra, []string{"-p", "--resume", id, "use postgres", "--output-format", "json"}) {
+		o.IdleTimeout != 0 || !slices.Equal(o.Extra, []string{"-p", "--resume", id, "use postgres", "--output-format", "stream-json", "--verbose"}) {
 		t.Fatalf("resume options %+v", o)
 	}
 	for _, tc := range []struct {
@@ -189,10 +189,10 @@ func TestTaskOptionsPick(t *testing.T) {
 		model string
 		want  []string
 	}{
-		{"", "opus", []string{"-p", "p", "--output-format", "json", "--model", "opus"}},
+		{"", "opus", []string{"-p", "p", "--output-format", "stream-json", "--verbose", "--model", "opus"}},
 		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "p"}},
 		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "p"}},
-		{tool.ToolClaude, "", []string{"-p", "p", "--output-format", "json"}},
+		{tool.ToolClaude, "", []string{"-p", "p", "--output-format", "stream-json", "--verbose"}},
 	} {
 		o, err := TaskOptions(list, root, "p", tc.tool, tc.model, nil)
 		want := tc.tool
@@ -223,7 +223,7 @@ func TestTaskOptionsPick(t *testing.T) {
 		}
 	}
 	o, err := ResumeOptions(list, root, tool.ToolClaude, "opus", id, "more", nil)
-	if err != nil || !slices.Equal(o.Extra, []string{"-p", "--resume", id, "more", "--output-format", "json", "--model", "opus"}) {
+	if err != nil || !slices.Equal(o.Extra, []string{"-p", "--resume", id, "more", "--output-format", "stream-json", "--verbose", "--model", "opus"}) {
 		t.Errorf("resume on opus: %v, %v", o, err)
 	}
 	if _, err := ResumeOptions(list, root, tool.ToolClaude, "haiku", id, "more", nil); err == nil || !strings.Contains(err.Error(), "not in task_tools") {

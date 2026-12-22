@@ -733,15 +733,24 @@ func Runner(h Host, o RunnerOptions) error {
 	}
 	capture := tool.NewCapture(opts.Tool, h.Out)
 	opts.Stdout = capture
+	// The id is recorded while the session runs, so a session that is stopped has it too.
+	kept := false
+	capture.OnID = func(id string) { kept = h.keepConversation(t, opts.Tool, id) }
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		s.Deadline = time.Now().UTC().Add(time.Duration(opts.Timeout)).Truncate(time.Second)
 	}); err != nil {
 		h.log(t, "could not record the session's deadline: "+err.Error())
 	}
+	stopActivity := h.followActivity(t, capture)
 	rc, reason, err := h.Session(ctx, t, opts)
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
-	h.keepConversation(t, opts.Tool, capture.ID())
+	if err := stopActivity(); err != nil {
+		h.log(t, "could not keep the session's recent activity for emu task status: "+err.Error())
+	}
+	if id := capture.ID(); !kept {
+		h.keepConversation(t, opts.Tool, id)
+	}
 	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
 }
 
@@ -808,16 +817,18 @@ func branchCommit(root repo.Path, branch string) string {
 	return ""
 }
 
-// keepConversation records the conversation id the session's output carried (id, "" for none, as tool.IDCapture
-// reads it) in the task's record, with the tool, for the next resume. A failure to record is logged: the session
-// already ran, and a task without an id only cannot be sent text.
-func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) {
+// keepConversation records the conversation id the session's output carried (id, "" for none, as tool.Capture
+// reads it) in the task's record, with the tool, for the next resume, and reports whether it did. A failure to record
+// is logged and ends nothing: a task without an id only cannot be sent text.
+func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) bool {
 	if id == "" || !tool.CanResume(tl) {
-		return
+		return false
 	}
 	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Tool, cur.Session = string(tl), id }); err != nil {
 		h.log(t, "cannot record the session's conversation id: "+err.Error())
+		return false
 	}
+	return true
 }
 
 // runnerSlot is the machine slot the runner holds: the one at o.SlotFD, which start handed down, or a new one.

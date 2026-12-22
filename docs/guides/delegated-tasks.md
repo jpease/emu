@@ -124,14 +124,15 @@ emu land ~/src/app                                      # every finished task's 
 - **Nothing else a caller can widen:** `start` takes only `--prompt`, `--base`, `--issue`, and `--tool` and `--model`,
   which must come from the owner's `task_tools` (see above). No `--include`, `--publish`, `--fresh` or `--force-linux`.
   - The session runs the repo's policy `tool` (claude, codex, gemini or omp; no tool, or `shell`, is refused) once,
-    without a terminal, on the prompt: `claude -p ... --output-format json`, `codex exec --json`, `gemini -p`,
-    `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes.
+    without a terminal, on the prompt: `claude -p ... --output-format stream-json --verbose`, `codex exec --json`,
+    `gemini -p`, `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes, in
+    its first event, and emu records it then, while the session still runs.
   - It runs in the tool's no-prompt mode (what `--yolo` maps to) unless the repo's policy sets
     `task_yolo = false`. The key defaults to true and no caller can set it. With `task_yolo = false` the
     tool's own settings decide what it does without asking, such as a settings file `home_seed` copies in.
   - It runs on `--net llm`, whatever the repo's `net` key says, unless the repo's policy sets `task_net = "dev"`.
   - It uses the repo's caps (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, as in a tick,
-    but stays off for claude, which prints only at the end of its turn.
+    but stays off for claude.
   - It stages GitHub text only for the issues `start` named (above). Since a task has no terminal,
     `emu run`'s own public-tracker check refuses that text outside `--net llm` unless the repo's policy sets
     `allow_public_tracker` or an owner, member or collaborator wrote every issue and comment; `start` and `send`
@@ -241,8 +242,8 @@ emu land ~/src/app                                      # every finished task's 
     (`emu task runner --resume`) and returns at once with `task NAME: running`.
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
-  - The resume forms are `claude -p --resume ID TEXT --output-format json`, `codex exec resume ID --json TEXT` and
-    `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
+  - The resume forms are `claude -p --resume ID TEXT --output-format stream-json --verbose`, `codex exec resume ID
+    --json TEXT` and `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
   - When the session exits 0 its work is imported again (the branch tip moves, so the branch state drops back to
     `imported`), or the task waits again if it asked more.
   - A send to a task whose `retry_at` has not come is accepted, with a line saying until when the provider's limit
@@ -464,7 +465,7 @@ no conflicts
 ## Status, result and the handoff note
 
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
-  `{"name", "repo", "state", "detail", "tool", "model", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
+  `{"name", "repo", "state", "detail", "tool", "model", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "activity", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
     session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
     A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
@@ -494,6 +495,18 @@ no conflicts
   - `started_at` is when emu opened the task. `updated_at` is when emu last recorded a change of its state (`null`
     for a task never started). `deadline_at` is when the running session's `--timeout` ends it (`null` unless the
     task is running and its session has started). All are RFC 3339 in UTC.
+  - `activity` is what the agent did last while the task is `running`, `null` in any other state:
+    `{"events": [{"at", "kind", "tool", "text", "truncated"}], "untrusted": true}`, oldest first. `events` is empty
+    until the session's first message or tool call, and stays empty for gemini, whose output emu does not read.
+    - `kind` is `message` (`text` is what the agent wrote) or `tool` (`tool` names the tool it called and `text` holds
+      the call's arguments). A call's output, the agent's thinking and the prompt are never in it. `at` is when emu
+      read the event.
+    - It holds the latest 20 events, each `text` at most 500 bytes and each `tool` 64. `truncated` says a `text` was
+      cut. An event printed as one line of over 4 MiB is left out.
+    - It is session text, sanitized as the handoff note is, with line breaks shown as `\n`. It decides no action: an
+      event can say anything, true or not. Without `--json` it is the `TASK ACTIVITY` block.
+    - The runner writes it to `$EMU_STATE/activity/<task workspace>.json` (mode 600) at most twice a second, and
+      deletes the file when the session ends. `emu task result` and `emu task ls` do not carry it.
   - `branches` is the `emu ls --json` list
     (`{"branch", "commit", "state", "verify", "verify_state", "allowed_actions", "untrusted"}`): where each branch
     imported from the task's workspace stands, computed from refs and emu's own records. A branch still at a commit

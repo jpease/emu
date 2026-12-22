@@ -148,8 +148,8 @@ func TestQuestionWaitingSendAndTheConversationContinues(t *testing.T) {
 		tool        tool.Tool
 		first, next []string
 	}{
-		{tool.ToolClaude, []string{"-p", "add the table", "--output-format", "json"},
-			[]string{"-p", "--resume", convoID, "use postgres", "--output-format", "json"}},
+		{tool.ToolClaude, []string{"-p", "add the table", "--output-format", "stream-json", "--verbose"},
+			[]string{"-p", "--resume", convoID, "use postgres", "--output-format", "stream-json", "--verbose"}},
 		{tool.ToolCodex, []string{"exec", "--json", "add the table"},
 			[]string{"exec", "resume", convoID, "--json", "use postgres"}},
 		{tool.ToolOmp, []string{"-p", "--mode", "json", "add the table"},

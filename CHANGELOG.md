@@ -8,6 +8,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu task status` and the lead agent's `task_status` show what a running claude, codex or omp task did last: `activity`
+  holds its agent's latest 20 messages and tool calls, each cut at 500 bytes, sanitized and marked untrusted. A call's
+  output is never in it, and it changes no `allowed_actions`. claude tasks now run with `--output-format stream-json
+  --verbose`; `emu task result` is unchanged, and claude tasks still get no default `idle_timeout`. The conversation id
+  is recorded from the session's first event, so a claude task a limit of emu's stopped can now be continued with
+  `emu task send`. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#status-result-and-the-handoff-note) (#258).
 - The lead agent's tool `issue_read` shows it one issue of the repo's `issues_repo`, with its comments, marked
   untrusted, so it can plan from the text instead of the title. An issue is refused when any part of it is by someone
   other than an owner, member or collaborator, or when it has sub-issues, on a private tracker too and whatever

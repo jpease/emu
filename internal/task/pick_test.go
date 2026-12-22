@@ -134,8 +134,8 @@ func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
 		model string
 		want  []string
 	}{
-		{"", "", []string{"-p", "fix the login", "--output-format", "json"}},
-		{"", "sonnet", []string{"-p", "fix the login", "--output-format", "json", "--model", "sonnet"}},
+		{"", "", []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose"}},
+		{"", "sonnet", []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose", "--model", "sonnet"}},
 		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "fix the login"}},
 		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "fix the login"}},
 	} {
@@ -237,7 +237,7 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 	if err := Runner(f.h, o); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-p", "--resume", convoID, "and the tests", "--output-format", "json", "--model", "opus"}
+	want := []string{"-p", "--resume", convoID, "and the tests", "--output-format", "stream-json", "--verbose", "--model", "opus"}
 	if len(f.ran) != 2 || !slices.Equal(f.ran[1].Extra, want) {
 		t.Fatalf("resumed session ran %+v; want %q", f.ran, want)
 	}

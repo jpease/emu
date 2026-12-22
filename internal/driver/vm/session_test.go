@@ -2,6 +2,7 @@ package vm
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1378,5 +1379,25 @@ func TestQueuedSyncCarriesItsReset(t *testing.T) {
 	}
 	if _, err := w.syncs(); err == nil || !strings.Contains(err.Error(), "want the commit to reset to") {
 		t.Errorf("a reset file naming no commit: %v", err)
+	}
+}
+
+// A task's runner reads what the tool prints while the tool still runs (emu task status's activity), not at its end.
+func TestToolOutputReachesTheCallerWhileTheToolRuns(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	o := r.opts()
+	var out bytes.Buffer
+	o.Stdout = &out
+	during := ""
+	r.onTool = func(*fakeProc) {
+		r.mu.Lock()
+		spec := r.starts[len(r.starts)-1]
+		r.mu.Unlock()
+		_, _ = io.WriteString(spec.io.stdout, "an event\n")
+		during = out.String()
+	}
+	if rc, err := r.runSession(o); err != nil || rc != 0 || during != "an event\n" {
+		t.Errorf("rc %d, err %v; the caller read %q while the tool ran", rc, err, during)
 	}
 }
