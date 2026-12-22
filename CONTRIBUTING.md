@@ -19,6 +19,7 @@ just vm-check      # print bin/emu-vm's signature; fails without com.apple.secur
 ```
 
 `just build` starts with `scripts/preflight.sh`, which exits on any system but macOS, so the build runs on macOS only.
+The checkout's path must not contain a single quote: `just build` refuses it before it builds anything, because the path goes into `bin/emu`'s `-ldflags` value (#230). Clone the repo to a path without one.
 It makes:
 
 - `bin/emu`;

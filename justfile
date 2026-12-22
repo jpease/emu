@@ -23,11 +23,20 @@ build: preflight (bins justfile_directory())
 # into a session (#281): one static binary per session platform (linux containers on either architecture, the macOS VM
 # guest), each bound to bin/emu by its SHA-256, which emu checks before it mounts one. So bin/emu is signed before the
 # pre-checks are built: signing it later would change that hash.
+# Refuses a CHECKOUT that contains a single quote (#230): bins puts the path inside single quotes in its -ldflags value,
+# and go's -ldflags parser splits on them, so the build would fail. A dependency of bins, so it runs before any build.
+check-checkout checkout:
+    #!/usr/bin/env bash
+    case {{quote(checkout)}} in
+      *"'"*) echo "bins: the checkout path contains a single quote, which go's -ldflags parser cannot read; build from a checkout whose path has none (#230)" >&2; exit 1 ;;
+    esac
+
 # Build all the binaries without the tool check (the release workflow runs this). With CHECKOUT, the path of this
 # source checkout, bin/emu records it (-ldflags -X, before it is signed and hashed into the pre-checks), so `emu doctor`
 # can say when it is behind that checkout (D-550). `build` passes it; a bare `just bins`, which is what the release
-# workflow runs, records none, so a release binary never names a CI runner's directory.
-bins checkout="": emu-vm emu-confirm
+# workflow runs, records none, so a release binary never names a CI runner's directory. A CHECKOUT with a single quote is
+# refused first (check-checkout), so `build` fails there too.
+bins checkout="": (check-checkout checkout) emu-vm emu-confirm
     checkout={{quote(checkout)}}; ld=""; [ -z "$checkout" ] || ld="-X 'github.com/jpease/emu/internal/cli.sourceCheckout=$checkout'"; go build -ldflags "$ld" -o bin/emu ./cmd/emu
     [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
