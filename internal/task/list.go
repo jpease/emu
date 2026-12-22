@@ -79,6 +79,10 @@ type ListEntry struct {
 	Branches   *int `json:"branches"`
 	Unchanged  *int `json:"unchanged"`
 	Superseded *int `json:"superseded"`
+	// Landed counts the branches of Branches whose work the checked-out branch or its upstream holds (state landed or
+	// pushed), as emu task forget --landed counts them (#248); null as Branches is. A task whose Landed equals its
+	// Branches, at least one, is fully landed.
+	Landed *int `json:"landed"`
 	// Verify is the verify result of the task's branches taken together: flagged when any branch's tip is flagged,
 	// passed when every branch's tip passed, not_run otherwise. null when the task has no branch or its branches
 	// could not be read.
@@ -173,6 +177,7 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 			finished = finished || !Active(st)
 		}
 	}
+	var landed []string // the listed tasks that are fully landed
 	branches := h.branchReader()
 	var scan conflictScan
 	if finished {
@@ -187,18 +192,7 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		if st == workspace.TaskRunning {
 			e.DeadlineAt = utcOrNil(t.Status.Deadline)
 		}
-		if bs, err := branches(t); err != nil {
-			e.Notes = append(e.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
-		} else {
-			work, unchanged := splitSeeded(t, bs, statusBranch)
-			if sup := scan.supersededOf(e.Name); sup != nil {
-				work = splitSuperseded(work, sup, statusBranch)
-				s := len(sup)
-				e.Superseded = &s
-			}
-			n, u := len(work), len(unchanged)
-			e.Branches, e.Unchanged, e.Verify, e.Flagged = &n, &u, verifyOf(work), flaggedOf(work)
-		}
+		fillBranches(&e, t, scan, branches)
 		cs := scan.of(e.Name)
 		if cs != nil {
 			n := len(cs)
@@ -210,8 +204,59 @@ func (h Host) Listing(root repo.Path, parent repo.Slug, ts []workspace.Task, sta
 		}
 		e.Notes = append(e.Notes, scan.notes[e.Name]...)
 		d.Tasks = append(d.Tasks, e)
+		if !Active(st) && e.fullyLanded() {
+			landed = append(landed, e.Name)
+		}
+	}
+	if len(landed) > 0 {
+		d.Notes = append(d.Notes, landedNote(landed, root))
 	}
 	return d
+}
+
+// fillBranches sets e's branch counts, verify result and landed count from the branches of task t, or a note saying
+// they could not be read; scan is the conflict check's, for the superseded ones.
+func fillBranches(e *ListEntry, t workspace.Task, scan conflictScan, branches func(workspace.Task) ([]importer.BranchStatus, error)) {
+	bs, err := branches(t)
+	if err != nil {
+		e.Notes = append(e.Notes, "the task's branches could not be read: "+sys.SanitizeLine(err.Error()))
+		return
+	}
+	work, unchanged := splitSeeded(t, bs, statusBranch)
+	if sup := scan.supersededOf(e.Name); sup != nil {
+		work = splitSuperseded(work, sup, statusBranch)
+		s := len(sup)
+		e.Superseded = &s
+	}
+	n, u, l := len(work), len(unchanged), landedIn(work)
+	e.Branches, e.Unchanged, e.Verify, e.Flagged, e.Landed = &n, &u, verifyOf(work), flaggedOf(work), &l
+}
+
+// landedIn is how many of bs hold work the checked-out branch or its upstream holds.
+func landedIn(bs []importer.BranchStatus) int {
+	n := 0
+	for _, b := range bs {
+		if b.State == importer.StateLanded || b.State == importer.StatePushed {
+			n++
+		}
+	}
+	return n
+}
+
+// fullyLanded reports whether every branch of the task's work is landed, and there is one: what emu task forget
+// --landed forgets.
+func (e ListEntry) fullyLanded() bool {
+	return e.Branches != nil && e.Landed != nil && *e.Landed > 0 && *e.Landed == *e.Branches
+}
+
+// landedNote tells a reader that the tasks named are finished history, and whose step retiring them is (#248).
+func landedNote(names []string, root repo.Path) string {
+	what := fmt.Sprintf("%d tasks are", len(names))
+	if len(names) == 1 {
+		what = "1 task is"
+	}
+	return fmt.Sprintf("%s fully landed (every branch of its work is in the checked-out branch or its upstream): finished history, nothing pending; "+
+		"the owner retires them with emu task forget --landed %s", what, sys.ShellQuote(root.String()))
 }
 
 // unplaced reports whether task t, in state st at now with conflicts cs (scanConflicts' of; nil when not known), is
@@ -306,6 +351,9 @@ func (e ListEntry) line() string {
 	}
 	if e.Superseded != nil && *e.Superseded > 0 {
 		fmt.Fprintf(&out, ", %d superseded", *e.Superseded)
+	}
+	if e.Landed != nil && *e.Landed > 0 {
+		fmt.Fprintf(&out, ", %d landed", *e.Landed)
 	}
 	if e.Conflicts != nil && *e.Conflicts > 0 {
 		fmt.Fprintf(&out, ", %s", conflictCount(*e.Conflicts))

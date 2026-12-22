@@ -237,5 +237,56 @@ func touchesAll(touched, paths []string) bool {
 // reference (D-440), the name form left out for the checked-out branch's and its upstream's names. The conflict
 // check asks it of a pushed branch, whose state says only that the upstream holds it.
 func Landed(repo, branch, sha, tip string) bool {
-	return PatchesHeld(repo, sha, tip) || closedIn(repo, nameForm(branch, hostNames(repo)), sha, tip)
+	return landedNamed(repo, nameForm(branch, hostNames(repo)), sha, tip)
+}
+
+// landedNamed is Landed with the branch's name for the closing-reference rule already worked out (nameForm).
+func landedNamed(repo, name, sha, tip string) bool {
+	return PatchesHeld(repo, sha, tip) || closedIn(repo, name, sha, tip)
+}
+
+// heldVersion is the version of the rule Landed answers by and of its cache's layout.
+const heldVersion = 1
+
+// LandedCache keeps Landed's answers by the pair (branch tip, checked tip) and the name the closing-reference rule
+// matched by in a file, as the landed check's are (D-158): the answer is a function of those under a fixed rule, so a
+// hit is never stale. Without it every listing runs the patch-id and closing-reference rules again for each pushed
+// branch the checked-out branch does not hold by merge, a dozen git processes each (#248). The checked-out branch's
+// and its upstream's names are read once per cache. The zero value keeps nothing and reads them for each answer.
+type LandedCache struct {
+	c    *pairCache[bool]
+	host *[]string
+}
+
+// LoadLandedCache reads the cache at path; "" keeps none.
+func LoadLandedCache(path string) LandedCache {
+	return LandedCache{c: loadPairs[bool](path, heldVersion, "the landed check of pushed task branches"), host: new([]string)}
+}
+
+// Landed is Landed answered from the cache when it holds the pair.
+func (lc LandedCache) Landed(repo, branch, sha, tip string) bool {
+	if lc.host == nil {
+		return Landed(repo, branch, sha, tip)
+	}
+	if *lc.host == nil {
+		*lc.host = append([]string{}, hostNames(repo)...)
+	}
+	name := nameForm(branch, *lc.host)
+	key := landedKey(tip, name)
+	if held, ok := lc.c.get(sha, key); ok {
+		return held
+	}
+	held := landedNamed(repo, name, sha, tip)
+	lc.c.put(sha, key, held)
+	return held
+}
+
+// Save writes the pairs asked about since LoadLandedCache. With prune the others are dropped, which bounds the file by
+// the pairs in use; a run that asked about only some of them keeps the rest.
+func (lc LandedCache) Save(prune bool) {
+	if prune {
+		lc.c.save()
+	} else {
+		lc.c.keep()
+	}
 }
