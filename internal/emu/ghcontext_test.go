@@ -40,7 +40,7 @@ func TestStageGitHubContextRefusals(t *testing.T) {
 	}
 	cleanup()
 	if _, _, err := stageGitHubContext(context.Background(), c, &driver.RunOptions{Issues: []int{1}}, nil, false); err == nil ||
-		!strings.Contains(err.Error(), `set issues_repo = "owner/name"`) {
+		!strings.Contains(err.Error(), `issues_repo = "owner/name"`) {
 		t.Errorf("without issues_repo: %v", err)
 	}
 }

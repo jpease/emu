@@ -20,7 +20,7 @@ goes through these steps:
    extension also needs `emu build NAME`; a macOS VM repo needs `emu vm doctor` and a golden.
 2. **Tool.** Set `tool` in the repo's table (or at the top of the file). Every task runs it unless the start names
    another. `shell` runs no task. To let a caller pick with `--tool` and `--model` (the control surface's `tool` and
-   `model`), list the choices in `task_tools`. Without that key every pick is refused. The lead agent cannot read the
+   `model`), list the choices in `task_tools`. Without that key every pick is refused, and the refusal prints the line the owner writes. The lead agent cannot read the
    policy file, so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools.
 3. **Network.** Set `task_net = "dev"` when the worker must fetch dependencies or reach GitHub. The repo's `net` key
    does not apply to tasks. The default `llm` leaves a worker the model API and the `allow_llm` hosts. See the table

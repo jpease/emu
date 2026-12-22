@@ -641,8 +641,8 @@ func (ob outbox) refuseFiling() error {
 		return ob.quarantined
 	}
 	if ob.target.IsZero() {
-		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs issues_repo = \"owner/name\" in its [repo] table of policy.toml", ob.root),
-			"${EDITOR:-vi} ~/.config/emu/policy.toml")
+		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs it; %s", ob.root, policy.IssuesRepoFix(ob.root.Root)),
+			policy.EditPolicyTry)
 	}
 	return nil
 }
