@@ -52,7 +52,7 @@ func runTrial(t *testing.T, cmds map[string]string) (string, string) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("bash", "-c", HookTrialScript, "emu-doctor-hooks", strings.Join(want, " "), ".raven")
+	cmd := exec.Command("bash", "-c", HookTrialScript, "emu-doctor-hooks", strings.Join(want, " "), "120", ".raven")
 	cmd.Dir = ws
 	cmd.Env = append(os.Environ(), "WS="+ws)
 	if len(want) > 0 { // emu points core.hooksPath at its hooks only when the policy sets a key

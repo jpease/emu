@@ -103,35 +103,55 @@ func scanLegacy(ctx context.Context, h legacyHost, image string, each func(Legac
 	return nil
 }
 
-// fill reads the container's output into v and asks the host repo which commits it lacks.
-func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
-	type ref struct{ sha, name string }
-	var refs []ref
-	var commits []string
+type legacyRef struct{ sha, name string }
+
+// legacyScan is what legacyScript printed: the facts it lists, and a problem when the clone could not be read, or the
+// script did not reach its last line.
+type legacyScan struct {
+	dirty   int
+	refs    []legacyRef
+	commits []string
+	problem string
+}
+
+// parseLegacy reads legacyScript's output.
+func parseLegacy(out []byte) legacyScan {
+	var s legacyScan
 	finished := false
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		switch {
 		case len(f) > 0 && f[0] == "fail":
-			v.Problem = "cannot read the clone: " + strings.Join(f[1:], " ") + " failed in the volume"
-			return
+			s.problem = "cannot read the clone: " + strings.Join(f[1:], " ") + " failed in the volume"
+			return s
 		case line == "end":
 			finished = true
 		case line == "nogit":
-			v.Problem = "no git clone at " + legacyClone
-			return
+			s.problem = "no git clone at " + legacyClone
+			return s
 		case len(f) == 2 && f[0] == "dirty":
-			v.Uncommitted, _ = strconv.Atoi(f[1])
+			s.dirty, _ = strconv.Atoi(f[1])
 		case len(f) == 3 && f[0] == "ref":
-			refs = append(refs, ref{f[1], f[2]})
+			s.refs = append(s.refs, legacyRef{f[1], f[2]})
 		case len(f) == 2 && f[0] == "commit":
-			commits = append(commits, f[1])
+			s.commits = append(s.commits, f[1])
 		}
 	}
 	if !finished {
-		v.Problem = "the scan of the clone did not finish, so its commits and files are unknown"
+		s.problem = "the scan of the clone did not finish, so its commits and files are unknown"
+	}
+	return s
+}
+
+// fill reads the container's output into v and asks the host repo which commits it lacks.
+func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
+	scan := parseLegacy(out)
+	if scan.problem != "" {
+		v.Problem = scan.problem
 		return
 	}
+	v.Uncommitted = scan.dirty
+	refs, commits := scan.refs, scan.commits
 	if v.Repo == "" {
 		v.Problem = "the volume names no host repo, so its commits cannot be compared"
 		return

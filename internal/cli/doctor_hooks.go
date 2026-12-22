@@ -386,13 +386,7 @@ func (t *hookTrial) take(rest string) (*[]string, error) {
 		t.runs = append(t.runs, r)
 		return &t.runs[len(t.runs)-1].tail, nil
 	case "timeout":
-		if len(f) == 3 {
-			for i := range t.runs {
-				if t.runs[i].hook == f[1] {
-					t.runs[i].timedOut, t.runs[i].limit = true, f[2]
-				}
-			}
-		}
+		t.markTimeout(f)
 	case "missing":
 		if len(f) == 2 {
 			t.runs = append(t.runs, hookRun{hook: f[1], missing: true})
@@ -410,6 +404,18 @@ func (t *hookTrial) take(rest string) (*[]string, error) {
 		t.done = true
 	}
 	return nil, nil
+}
+
+// markTimeout reads a `timeout NAME SECONDS` line: the script stopped that hook.
+func (t *hookTrial) markTimeout(f []string) {
+	if len(f) != 3 {
+		return
+	}
+	for i := range t.runs {
+		if t.runs[i].hook == f[1] {
+			t.runs[i].timedOut, t.runs[i].limit = true, f[2]
+		}
+	}
 }
 
 // parseHookRun reads a `hook NAME RC START END` line.
