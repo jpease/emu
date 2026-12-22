@@ -1,9 +1,11 @@
 package importer
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	repopkg "github.com/jpease/emu/internal/repo"
 )
@@ -11,9 +13,9 @@ import (
 // combinedBranch is the name the combined tree's checkout gets in its verify run.
 const combinedBranch = "emu-combined"
 
-// combinedRefs is where VerifyCombined points a ref at a series' stand-in while its run reads it: a backend sends a
-// run its commits as a bundle of the job's ref (git bundle records refs, never a bare commit), and the stand-in has
-// no ref of its own (D-532). The ref is deleted once the run ends.
+// combinedRefs is the ref that names a series' stand-in in its throwaway repo (combinedRepo) while its run reads it: a
+// backend sends a run its commits as a bundle of the job's ref (git bundle records refs, never a bare commit), and the
+// stand-in has no ref of its own (D-532). The ref is in the throwaway repo, never the owner's (#234).
 const combinedRefs = "refs/emu/verify/"
 
 // VerifyCombinedStore is where emu land keeps the verify results of the trees its series leave, by tree and
@@ -70,22 +72,21 @@ func combinedResult(p LandPlan, slug repopkg.Slug, v Verification) VerifyResult 
 	return r
 }
 
-// runCombined runs v's command on p.Combined, or takes kept for it when set, and the base beside it, with
-// combinedRefs naming p.Combined while they run (D-532).
+// runCombined runs v's command on p.Combined, or takes kept for it when set, and the base beside it. The run's bundle
+// is made in a throwaway repo (combinedRepo) that names p.Combined under combinedRefs, so the owner's repo never holds
+// the ref, and a run killed partway leaves nothing in it (#234).
 func (v Verification) runCombined(p LandPlan, slug repopkg.Slug, kept *VerifyResult) VerifyResult {
-	repo, ref := p.Steps[0].Target.Root, combinedRefs+p.Combined
-	if err := updateRefs(repo, "create "+ref+" "+p.Combined+"\n"); err != nil {
+	repo := p.Steps[0].Target.Root
+	scratch, err := newCombinedRepo(repo, v.ScratchRepo, p.Combined)
+	if err != nil {
 		return VerifyResult{Commit: p.Combined, Tree: p.Confirmation.Tree, Command: v.Command, Key: v.Key(),
-			Reason: "cannot point " + ref + " at the combined tree's stand-in for the run: " + err.Error()}
+			Reason: "cannot make the throwaway repo the combined tree's stand-in is bundled from: " + err.Error()}
 	}
-	defer func() {
-		if err := updateRefs(repo, "delete "+ref+" "+p.Combined+"\n"); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: %s was not removed (%v); git update-ref -d %s removes it\n", ref, err, ref)
-		}
-	}()
+	defer scratch.remove()
 	v.seed = newVerifySeed(v.SeedDir)
 	defer v.seed.remove()
-	job := v.job(repo, slug, ref, combinedBranch, p.Combined)
+	job := v.job(repo, slug, combinedRefs+p.Combined, combinedBranch, p.Combined)
+	job.BundleRepo = scratch.dir
 	var r VerifyResult
 	if kept != nil {
 		r = asCombined(*kept, p.Combined)
@@ -96,6 +97,52 @@ func (v Verification) runCombined(p LandPlan, slug repopkg.Slug, kept *VerifyRes
 		r.Base = v.baseOf(job, headBase)
 	}
 	return r
+}
+
+// combinedRepo is the throwaway repo a combined verify run bundles its stand-in from: a bare repo whose object store
+// borrows the host repo's through an alternate, with combinedRefs naming the stand-in (#234). It is made per run in a
+// directory from mkdir and removed when the run ends; a killed run leaves it in that directory, where emu's temp sweep
+// removes it once the process is gone (config.SweepTemp, run by emu run and emu import).
+type combinedRepo struct{ dir string }
+
+// newCombinedRepo makes the throwaway repo for commit, a commit of host's object store, in mkdir's directory (nil is a
+// directory in os.TempDir). On an error nothing is left behind.
+func newCombinedRepo(host string, mkdir func() (string, error), commit string) (combinedRepo, error) {
+	if mkdir == nil {
+		mkdir = func() (string, error) { return os.MkdirTemp("", "emu-verify-repo-") }
+	}
+	dir, err := mkdir()
+	if err != nil {
+		return combinedRepo{}, err
+	}
+	r := combinedRepo{dir: dir}
+	ctx := context.Background()
+	objects, err := repopkg.Git(ctx, host, "rev-parse", "--git-path", "objects")
+	if err == nil {
+		_, err = repopkg.Git(ctx, dir, "init", "-q", "--bare")
+	}
+	if err == nil {
+		objects = strings.TrimSpace(objects)
+		if !filepath.IsAbs(objects) {
+			objects = filepath.Join(host, objects)
+		}
+		err = os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
+	}
+	if err == nil {
+		err = updateRefs(dir, "create "+combinedRefs+commit+" "+commit+"\n")
+	}
+	if err != nil {
+		r.remove()
+		return combinedRepo{}, err
+	}
+	return r, nil
+}
+
+// remove deletes the throwaway repo.
+func (r combinedRepo) remove() {
+	if r.dir != "" {
+		_ = os.RemoveAll(r.dir)
+	}
 }
 
 // asCombined is a kept result r as the result of stand-in, which has its tree: From names the commit it ran on, as

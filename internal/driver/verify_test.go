@@ -470,3 +470,40 @@ func TestStatusBufferReport(t *testing.T) {
 		t.Errorf("kept %d bytes of the report, want %d", len(data), importer.ReportMax+1)
 	}
 }
+
+// A combined verify run's bundle is made in its throwaway repo (job.BundleRepo), which names the stand-in under the
+// job's ref and borrows the host's objects through alternates, and nothing is written to the host repo. The run is
+// VerifyScript itself: it fetches that bundle, checks out the stand-in and runs the command there (#234).
+func TestRunVerifyBundlesFromTheThrowawayRepo(t *testing.T) {
+	host := t.TempDir()
+	gitIn(t, host, "init", "-q")
+	commitBlob(t, host, "a.txt", 10)
+	tip := gitIn(t, host, "rev-parse", "HEAD")
+	tree := gitIn(t, host, "rev-parse", "HEAD^{tree}")
+	// The stand-in is a commit no branch names: it exists only in the host's object store.
+	stand := gitIn(t, host, "commit-tree", tree, "-p", tip, "-m", "stand-in")
+
+	scratch := t.TempDir()
+	gitIn(t, scratch, "init", "-q", "--bare")
+	objects := gitIn(t, host, "rev-parse", "--git-path", "objects")
+	if !filepath.IsAbs(objects) {
+		objects = filepath.Join(host, objects)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "objects", "info", "alternates"), []byte(objects+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/emu/verify/" + stand
+	gitIn(t, scratch, "update-ref", ref, stand)
+
+	job := verifyJob()
+	job.Repo, job.BundleRepo = host, scratch
+	job.Ref, job.Branch, job.Commit = ref, "combined", stand
+	job.Command = `test "$(git rev-parse HEAD)" = ` + stand + ` && echo checked-out-stand-in`
+	r := localVerify(t, job)
+	if !r.Executed() || r.NotStarted || r.Exit != 0 || !strings.Contains(r.Output, "checked-out-stand-in") {
+		t.Errorf("result = %+v; want the stand-in bundled from the throwaway repo, checked out and run", r)
+	}
+	if refs := gitIn(t, host, "for-each-ref", "refs/emu"); refs != "" {
+		t.Errorf("the host repo names %q after the run", refs)
+	}
+}
