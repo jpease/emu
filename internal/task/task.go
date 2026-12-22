@@ -159,18 +159,14 @@ func Start(h Host, o StartOptions) error {
 		return err
 	}
 	defer slot.Release()
-	t, made, err := workspace.OpenTask(h.C, r.root, o.Name, base)
+	// One write makes the record with its issues: a second write that failed would leave a task nothing runs.
+	t, made, err := workspace.OpenTaskWithIssues(h.C, r.root, o.Name, base, o.Issues)
 	if err != nil {
 		return err
 	}
 	if !made {
 		h.reportExisting(t)
 		return nil
-	}
-	if len(o.Issues) > 0 {
-		if t, err = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Issues = slices.Clone(o.Issues) }); err != nil {
-			return err
-		}
 	}
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
 	return h.launch(t, r.here, r.root, o, slot, full)
@@ -888,30 +884,33 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 // D-231) and records no cause; one that ran and exited non-zero records the provider's cause, and send may continue it
 // (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark and is neither.
 func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
-	err = h.settleSession(t, root, opts, rc, reason, failure, err)
-	if opts != nil && opts.GuestOOM != "" {
-		_, uerr := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) { s.GuestOOM = opts.GuestOOM })
-		if uerr != nil {
-			h.log(t, "cannot record the guest's memory kill: "+uerr.Error())
-		}
-	}
-	return err
+	return h.settleSession(t, root, opts, rc, reason, failure, err)
 }
 
 // settleSession is afterSession's recording of the task's end.
+// The guest's memory kill (opts.GuestOOM) goes in the same write as the settled state, so a reader never sees the
+// task ended without it.
 func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
+	oom := ""
+	if opts != nil {
+		oom = opts.GuestOOM
+	}
+	record := func(s workspace.TaskStatus) {
+		s.GuestOOM = oom
+		h.record(t, s)
+	}
 	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 	switch {
 	case !ok || cur.Slug != t.Slug:
 		return sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
 	case cur.Status.Cancel:
-		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: exitOf(rc, err), Cancel: true})
+		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: exitOf(rc, err), Cancel: true})
 		return nil
 	case err != nil:
-		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
+		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
 		return err
 	case driver.SessionStartFailed(rc):
-		h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: fmt.Sprintf("the session did not start (exit status %d)", rc), Exit: &rc, StartFailed: true})
+		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: fmt.Sprintf("the session did not start (exit status %d)", rc), Exit: &rc, StartFailed: true})
 		return sys.ExitError{Code: rc}
 	case rc != 0:
 		end := workspace.TaskStatus{State: workspace.TaskEnded, Exit: &rc, EndReason: reason}
@@ -919,20 +918,20 @@ func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOp
 			end.Cause, end.RetryAt = failure.Cause, failure.RetryAt
 		}
 		end.Detail = exitedDetail(rc, reason, opts, end)
-		h.record(t, end)
+		record(end)
 		return sys.ExitError{Code: rc}
 	}
 	if h.waits(cur) {
-		h.wait(cur, rc)
+		h.wait(cur, rc, oom)
 		return nil
 	}
 	h.log(t, "the session exited 0; importing")
 	if err := h.Import(t); err != nil {
-		h.finish(t, workspace.TaskRefused, err.Error(), &rc)
+		record(workspace.TaskStatus{State: workspace.TaskRefused, Detail: err.Error(), Exit: &rc})
 		h.log(t, "the task is paused until the owner imports it: emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 		return err
 	}
-	h.finish(t, workspace.TaskImported, "", &rc)
+	record(workspace.TaskStatus{State: workspace.TaskImported, Exit: &rc})
 	return nil
 }
 
@@ -960,8 +959,8 @@ func (h Host) waits(t workspace.Task) bool {
 // wait records that task t's session ended its turn with questions: it holds no runner, no session and no machine
 // slot, and the work is not imported until the session's end settles it, by emu task send, the waiting cap or the
 // owner's emu import --task.
-func (h Host) wait(t workspace.Task, rc int) {
-	h.finish(t, workspace.TaskWaiting, "the agent's handoff note asks questions: emu task result shows them, emu task send answers", &rc)
+func (h Host) wait(t workspace.Task, rc int, guestOOM string) {
+	h.record(t, workspace.TaskStatus{State: workspace.TaskWaiting, Detail: "the agent's handoff note asks questions: emu task result shows them, emu task send answers", Exit: &rc, GuestOOM: guestOOM})
 }
 
 // exitedDetail is the detail of a task whose session exited rc, naming the reason the backend ended it (a driver.End*
@@ -1030,11 +1029,6 @@ func exitOf(rc int, err error) *int {
 		return nil
 	}
 	return &rc
-}
-
-// finish records the task's end state with detail and the session's exit status (nil: it never ran), and logs it.
-func (h Host) finish(t workspace.Task, state, detail string, exit *int) {
-	h.record(t, workspace.TaskStatus{State: state, Detail: detail, Exit: exit})
 }
 
 // record writes s as the task's status, replacing what it held, and logs its state and detail.
