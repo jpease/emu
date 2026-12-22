@@ -14,12 +14,14 @@ emu task result fix-login ~/src/app             # its branches, review flags and
 emu review --task fix-login --branch fix-login ~/src/app   # read the diff yourself
 emu land --task fix-login --branch fix-login ~/src/app      # confirm in emu's window
 emu land ~/src/app                              # or every branch that is ready, as one series behind one window
+emu outbox --lead ~/src/app                     # issues the agent drafted for you; --lead --file asks before sending each
 git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
 ```
 
 `emu lead` writes the profile with default options on first use; run `emu host setup` only to set options (`--web`, `--domain`, `--mcp-config`). It prints the login command for codex and omp at every launch. The agent calls `task_start`, `task_result`,
-`task_send` and `task_land_request`. Only a tool started with `emu lead` is confined; one you start any other way
-is not.
+`task_send` and `task_land_request`. It can read an issue of the repo's `issues_repo` (`issue_read`) when an owner,
+member or collaborator wrote every part of it, and draft new ones (`outbox_draft`), which only you file. Only a tool
+started with `emu lead` is confined; one you start any other way is not.
 
 Without an agent, the same verbs work from your terminal: `emu task start fix-login --prompt "Fix the login redirect"
 ~/src/app`, then `emu task send fix-login --text "Use postgres" ~/src/app` to answer a question it left. A task starts

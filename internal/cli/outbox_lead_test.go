@@ -95,6 +95,34 @@ func TestOutboxLeadListsAndFilesTheLeadAgentsDrafts(t *testing.T) {
 	if !strings.Contains(out.String(), "filed    lead.md") {
 		t.Errorf("after filing:\n%s", out.String())
 	}
+	note.Reset()
+	noteLeadDrafts(f.c, f.root, nil, &note)
+	if note.Len() != 0 {
+		t.Errorf("a note with every lead draft filed: %q", note.String())
+	}
+	writeLeadDraft(t, f, "next.md", "---\ntitle: Next\n---\nb\n")
+	noteLeadDrafts(f.c, f.root, nil, &note)
+	if !strings.Contains(note.String(), "left 1 draft(s)") {
+		t.Errorf("the note with one draft filed and one waiting: %q", note.String())
+	}
+}
+
+// A lead draft that changed since the owner read it is not sent, and the error names the lead's outbox: the plain
+// emu outbox lists other drafts.
+func TestOutboxLeadChangedDraftNamesTheLeadOutbox(t *testing.T) {
+	f := newTaskOutbox(t)
+	d := writeLeadDraft(t, f, "lead.md", "---\ntitle: t\n---\nb\n")
+	obs, err := loadLeadOutbox(f.c, f.root)
+	if err != nil || len(obs) != 1 {
+		t.Fatalf("loadLeadOutbox: %d, %v", len(obs), err)
+	}
+	ob, gh := obs[0], &recordingGH{}
+	ob.gh, ob.scan = gh, func(string) ghctx.ScanResult { return ghctx.ScanResult{} }
+	err = ob.file(true, reviewedSet{sums: map[string]string{d.File: strings.Repeat("0", 64)}}, quietConsole())
+	if err == nil || len(gh.created) != 0 || !strings.Contains(err.Error(), "changed since review") ||
+		!strings.Contains(err.Error(), "emu outbox --lead "+f.root) || !strings.Contains(err.Error(), "emu outbox --show NAME --lead "+f.root) {
+		t.Errorf("--file --yes with another checksum: %v, %d sent; want nothing sent and the --lead commands", err, len(gh.created))
+	}
 }
 
 // A quarantined repo's lead drafts are listed but not filed, and --json offers no file action; --lead and --task do

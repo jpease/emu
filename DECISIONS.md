@@ -9318,7 +9318,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     secret scan again, visibility, the confirmation of each draft, `--yes` only with `--sum` or `--reviewed` and the
     repo's `unattended_overrides`, and `--file` refused while the repo is quarantined. Its header says
     `outbox of the lead agent of REPO`, its commands carry `--lead`, and `--json` has `"lead": true`. A plain
-    `emu outbox REPO` prints a note on stderr when the lead's outbox holds drafts.
+    `emu outbox REPO` prints a note on stderr while the lead's outbox holds drafts not filed yet.
 - **Reason:** the owner asked a lead to open issues for the friction it hit. It had no way to file or draft one, so a
   finding survived only if a task was spent writing it down. A draft is the outbox's existing shape: the owner reads
   it and files it under their login after emu's confirmation, which is where the tracker's gate already is.

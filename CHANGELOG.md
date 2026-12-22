@@ -8,6 +8,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- The lead agent's tool `issue_read` shows it one issue of the repo's `issues_repo`, with its comments, marked
+  untrusted, so it can plan from the text instead of the title. An issue is refused when any part of it is by someone
+  other than an owner, member or collaborator, or when it has sub-issues, on a private tracker too and whatever
+  `allow_public_tracker` says; the refusal names the parts and never their text. Each read is in the session record.
+  See [docs/reference/host-agents.md](docs/reference/host-agents.md#the-task-control-surface-emu-host-serve) (#251).
+- The lead agent's tool `outbox_draft` writes a new issue for the repo's `issues_repo` as a draft on your host, and
+  `emu outbox --lead` lists, shows and files those drafts. Nothing reaches the tracker until you confirm it. A draft is
+  refused for a repo with no `issues_repo` or a quarantined one, when gitleaks finds a secret in it, and while 20 wait
+  unfiled. A plain `emu outbox` says when the lead left drafts, and `emu outbox --json` adds `lead`. See
+  [docs/reference/github-outbox.md](docs/reference/github-outbox.md#the-lead-agents-drafts-emu-outbox---lead) (#252).
 - The policy key `task_notify` (global, or per repo, which wins; default off) shows a macOS notification when a task's
   runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
   A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours
@@ -67,8 +77,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   REPO`, which lands every ready branch as one series; a session's guide says to write an outbox draft for anything
   it found and did not do.
 - `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
-  `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
-  sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
+  `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input, under the existing
+  public-tracker rule. A start returns only the numbers to the lead agent. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
 - A public `issues_repo` no longer blocks `--issue N` (and a task's `issues`) on `--net dev` for a `--yolo` or unattended
   session when an owner, member or collaborator wrote the issue and every comment: emu reads their author associations
   and stages the issues, so `allow_public_tracker` is not needed for your own issues. Any other author, or an issue with
