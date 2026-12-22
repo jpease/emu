@@ -241,43 +241,72 @@ func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
 	}
 }
 
-// A tool that ignores SIGTERM and has started a child of its own: the third Ctrl-C within three seconds must leave no
-// process of the tool's tree running, not only the wrapper.
+// A tool that ignores SIGTERM, with a child that ignores it and has forked a child of its own: the third Ctrl-C within
+// three seconds must leave no process of the tool's tree running, not only the wrapper. That holds too for a grandchild
+// whose parent exits after the first press, which nothing then links to the tool.
 func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	script := "trap '' INT TERM; sleep 60 & echo $! > " + pidFile + "; wait"
-	p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
-	done := make(chan error, 1)
-	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
-	var child int
-	for i := 0; i < 100 && child == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		if b, err := os.ReadFile(pidFile); err == nil {
-			child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		}
+	for _, tc := range []struct {
+		name        string
+		parentExits bool
+	}{{"child running", false}, {"child exits after the first press", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			childFile, grandFile, leave := filepath.Join(dir, "child.pid"), filepath.Join(dir, "grandchild.pid"), filepath.Join(dir, "leave")
+			// The bounded loop and sleeps limit what a failed run leaves behind.
+			script := "trap '' INT TERM; sh -c 'sleep 60 & echo $! > " + grandFile +
+				"; n=0; while [ ! -e " + leave + " ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done' & echo $! > " + childFile + "; wait; sleep 60"
+			p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
+			done := make(chan error, 1)
+			go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
+			var pids [2]int
+			for i, f := range []string{childFile, grandFile} {
+				for n := 0; n < 100 && pids[i] == 0; n++ {
+					time.Sleep(50 * time.Millisecond)
+					if b, err := os.ReadFile(f); err == nil {
+						pids[i], _ = strconv.Atoi(strings.TrimSpace(string(b)))
+					}
+				}
+				if pids[i] == 0 {
+					t.Fatalf("the tool never wrote %s", filepath.Base(f))
+				}
+				pid := pids[i]
+				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			}
+			gone := func(pid int) bool {
+				for n := 0; n < 50 && pidAlive(pid); n++ {
+					time.Sleep(100 * time.Millisecond)
+				}
+				return !pidAlive(pid)
+			}
+			self := syscall.Getpid()
+			press := func() {
+				_ = syscall.Kill(self, syscall.SIGINT)
+				time.Sleep(300 * time.Millisecond)
+			}
+			press()
+			if tc.parentExits {
+				if err := os.WriteFile(leave, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if !gone(pids[0]) {
+					t.Fatal("the child did not exit")
+				}
+			}
+			press()
+			press()
+			select {
+			case err := <-done:
+				_ = err // the killed tool's exit status
+			case <-time.After(10 * time.Second):
+				t.Fatal("three Ctrl-Cs did not end the tool")
+			}
+			for _, pid := range pids {
+				if !gone(pid) {
+					t.Errorf("process %d of the tool's tree survived the third Ctrl-C", pid)
+				}
+			}
+		})
 	}
-	if child == 0 {
-		t.Fatal("the tool never started its child")
-	}
-	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
-	self := syscall.Getpid()
-	for i := 0; i < 3; i++ {
-		_ = syscall.Kill(self, syscall.SIGINT)
-		time.Sleep(200 * time.Millisecond)
-	}
-	select {
-	case err := <-done:
-		_ = err // the killed tool's exit status
-	case <-time.After(10 * time.Second):
-		t.Fatal("three Ctrl-Cs did not end the tool")
-	}
-	for i := 0; i < 50; i++ {
-		if !pidAlive(child) {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Errorf("the tool's child %d survived the third Ctrl-C", child)
 }
 
 // pidAlive is whether pid is a running process; a zombie that nothing has reaped yet is not.
