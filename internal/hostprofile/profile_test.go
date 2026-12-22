@@ -211,11 +211,11 @@ func TestEnvironPassesOnlyWhatTheToolNeeds(t *testing.T) {
 func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 	p, _ := Generate(Claude, envFor(Claude), Options{})
 	cmd := strings.Join(p.Argv, " ")
-	if !strings.Contains(cmd, "--tools Read,Grep,Glob") || !strings.Contains(cmd, "--setting-sources  --strict-mcp-config") {
+	if !strings.HasSuffix(cmd, "--tools Read,Grep,Glob,AskUserQuestion") || !strings.Contains(cmd, "--setting-sources  --strict-mcp-config") {
 		t.Errorf("claude command: %s", cmd)
 	}
 	pw, _ := Generate(Claude, envFor(Claude), Options{Web: true})
-	if !strings.Contains(strings.Join(pw.Argv, " "), "--tools Read,Grep,Glob,WebSearch") {
+	if !strings.Contains(strings.Join(pw.Argv, " "), "--tools Read,Grep,Glob,AskUserQuestion,WebSearch") {
 		t.Errorf("claude with --web: %v", pw.Argv)
 	}
 	for _, f := range pw.Files {
@@ -230,6 +230,10 @@ func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 		}
 		if !slices.Contains(s.Permissions.Allow, "WebSearch") || slices.Contains(s.Permissions.Deny, "WebSearch") || !slices.Contains(s.Permissions.Deny, "WebFetch") {
 			t.Errorf("--web must allow WebSearch and keep WebFetch denied: %+v", s.Permissions)
+		}
+		// An allow rule would pre-approve the question the owner is there to answer.
+		if slices.Contains(s.Permissions.Allow, "AskUserQuestion") {
+			t.Errorf("AskUserQuestion must not be pre-approved: %+v", s.Permissions)
 		}
 	}
 	po, _ := Generate(OMP, envFor(OMP), Options{})

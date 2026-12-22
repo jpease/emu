@@ -16,6 +16,10 @@ const claudeProvider = "api.anthropic.com"
 // among them, and WebSearch only with Options.Web.
 var claudeBuiltin = []string{"Read", "Grep", "Glob"}
 
+// claudeAsk puts a structured choice to the owner and reads and writes nothing. It is in --tools but not in
+// permissions.allow: it needs no permission, and the answer is the owner's to give.
+const claudeAsk = "AskUserQuestion"
+
 // claudeDenied are the tools settings.json denies in addition to leaving them out of --tools.
 var claudeDenied = []string{"Bash", "Edit", "Write", "NotebookEdit", "WebFetch"}
 
@@ -150,14 +154,14 @@ func claudeProfile(e Env, o Options) (Profile, error) {
 	dir, run := e.Dir(Claude), e.RunDir(Claude)
 	names, servers := mcpServers(e, o)
 
-	tools := append([]string{}, claudeBuiltin...)
+	tools := append(append([]string{}, claudeBuiltin...), claudeAsk)
 	deny := append([]string{}, claudeDenied...)
 	if o.Web {
 		tools = append(tools, "WebSearch")
 	} else {
 		deny = append(deny, "WebSearch")
 	}
-	allow := append([]string{}, tools...)
+	allow := slices.DeleteFunc(slices.Clone(tools), func(t string) bool { return t == claudeAsk })
 	mcp := map[string]any{}
 	for _, n := range names {
 		allow = append(allow, "mcp__"+n)

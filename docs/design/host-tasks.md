@@ -681,7 +681,8 @@ Per tool:
   commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory). The same goes
   for each file `CLAUDE.md` imports with `@path`, up to Claude Code's five hops. These are resolved at each launch,
   missing files and symbolic-link targets included.
-- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --settings --tools Read,Grep,Glob`. The
+- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --settings --tools
+  Read,Grep,Glob,AskUserQuestion`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
   profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.
 
 **codex.**
