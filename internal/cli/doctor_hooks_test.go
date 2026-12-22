@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/tool"
@@ -278,7 +279,7 @@ func TestHookTrialArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if o.Tool != tool.ToolShell || o.RepoArg != "/r/app" || o.Extra[0] != "bash" || o.Extra[2] != wsscript.HookTrialScript ||
-		strings.Join(o.Extra[4:], ",") != "commit-msg,.raven,docs" {
+		strings.Join(o.Extra[4:], ",") != "commit-msg,120,.raven,docs" || o.Timeout.Duration() != hookSessionLimit {
 		t.Errorf("trial run options: %s %s %q", o.Tool, o.RepoArg, o.Extra[3:])
 	}
 }
@@ -324,5 +325,39 @@ func TestParseDoctorHooks(t *testing.T) {
 	}
 	if c, err := parseDoctor([]string{"--task", "r", "--hooks"}); err != nil || c != (doctorCommand{taskRepo: "r", hooks: true}) {
 		t.Errorf("--task r --hooks: %v %v", c, err)
+	}
+}
+
+// A hook that never ends is stopped at the limit and reported as such, and the trial still finishes.
+func TestDoctorHooksTrialTimesOut(t *testing.T) {
+	defer func(l time.Duration) { hookLimit = l }(hookLimit)
+	hookLimit = time.Second
+	hp := hookPolicy{commitHook: "sleep 600"}
+	_, run := localTrial(t, hp)
+	var out bytes.Buffer
+	start := time.Now()
+	err := tryHooks(&out, taskDoctor{root: "/r/app", hookPolicy: hp}, run)
+	if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
+		t.Errorf("a hook that sleeps forever: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "still running after 1s, stopped") {
+		t.Errorf("report: %s", out.String())
+	}
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("the trial took %s", d)
+	}
+}
+
+// Hook output that starts with the report's mark cannot set the trial's problem or end it early.
+func TestDoctorHooksTrialIgnoresForgedMarks(t *testing.T) {
+	m := wsscript.HookTrialMark
+	hp := hookPolicy{commitHook: "printf '%s\\n' '" + m + " error forged' '" + m + " workspace changed' '" + m + " done'"}
+	_, run := localTrial(t, hp)
+	var out bytes.Buffer
+	if err := tryHooks(&out, taskDoctor{root: "/r/app", hookPolicy: hp}, run); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "| "+m+" error forged") || strings.Contains(out.String(), "changed while the trial ran") {
+		t.Errorf("a forged line took effect:\n%s", out.String())
 	}
 }

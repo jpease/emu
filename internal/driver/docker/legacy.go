@@ -32,13 +32,19 @@ type LegacyVolume struct {
 const legacyClone = "/work/repo"
 
 // legacyScript prints what the report needs of the clone at legacyClone, one fact per line: "dirty N", "ref SHA NAME" and
-// "commit SHA". It only reads: GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index, and the volume is
+// "commit SHA". A git command that fails prints "fail WHAT" and ends the scan, so a failed read never passes for an
+// empty one. It only reads: GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index, and the volume is
 // mounted read-only anyway.
 const legacyScript = `export GIT_OPTIONAL_LOCKS=0
 git rev-parse --git-dir >/dev/null 2>&1 || { echo nogit; exit 0; }
-echo "dirty $(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
-git for-each-ref --format='ref %(objectname) %(refname)'
-git rev-list --all 2>/dev/null | sed 's/^/commit /'`
+st=$(git status --porcelain 2>/dev/null) || { echo "fail git status"; exit 0; }
+refs=$(git for-each-ref --format='ref %(objectname) %(refname)' 2>/dev/null) || { echo "fail git for-each-ref"; exit 0; }
+revs=$(git rev-list --all 2>/dev/null) || { echo "fail git rev-list"; exit 0; }
+if [ -n "$st" ]; then n=$(printf '%s\n' "$st" | wc -l | tr -d ' '); else n=0; fi
+echo "dirty $n"
+[ -z "$refs" ] || printf '%s\n' "$refs"
+[ -z "$revs" ] || printf '%s\n' "$revs" | sed 's/^/commit /'
+echo end`
 
 // legacyArgs is the `docker run` that reads volume: a helper (no network, hardened, capped, removed on exit) with the
 // volume mounted read-only at /work and the old route's clone at /work/repo as the working directory.
@@ -102,9 +108,15 @@ func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
 	type ref struct{ sha, name string }
 	var refs []ref
 	var commits []string
+	finished := false
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		switch {
+		case len(f) > 0 && f[0] == "fail":
+			v.Problem = "cannot read the clone: " + strings.Join(f[1:], " ") + " failed in the volume"
+			return
+		case line == "end":
+			finished = true
 		case line == "nogit":
 			v.Problem = "no git clone at " + legacyClone
 			return
@@ -115,6 +127,10 @@ func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
 		case len(f) == 2 && f[0] == "commit":
 			commits = append(commits, f[1])
 		}
+	}
+	if !finished {
+		v.Problem = "the scan of the clone did not finish, so its commits and files are unknown"
+		return
 	}
 	if v.Repo == "" {
 		v.Problem = "the volume names no host repo, so its commits cannot be compared"

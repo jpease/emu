@@ -280,6 +280,9 @@ func readHead(path string, limit int64) string {
 // hookTrialArgs are the emu run arguments of `emu doctor --task REPO --hooks` (D-546): a shell session of the repo
 // at root that runs wsscript.HookTrialScript on the hooks the policy sets, with its include paths. A policy that sets
 // neither key has nothing to try.
+//
+// Each hook may run hookLimit before the script stops it; the session itself is stopped at hookSessionLimit, so a
+// trial that hangs somewhere else cannot hang emu doctor.
 func hookTrialArgs(root string, hp hookPolicy) ([]string, error) {
 	var want []string
 	if hp.commitHook != "" {
@@ -292,21 +295,31 @@ func hookTrialArgs(root string, hp hookPolicy) ([]string, error) {
 		return nil, sys.Refuse("the policy of "+root+" sets neither commit_hook nor commit_msg_hook, so a session runs no commit hook to try; emu doctor --task names the lines to set",
 			"emu doctor --task "+root)
 	}
-	args := []string{string(tool.ToolShell), root, "--", "bash", "-c", wsscript.HookTrialScript, "emu-doctor-hooks", strings.Join(want, " ")}
+	args := []string{"--timeout", "10m", string(tool.ToolShell), root, "--", "bash", "-c", wsscript.HookTrialScript,
+		"emu-doctor-hooks", strings.Join(want, " "), strconv.Itoa(max(1, int(hookLimit/time.Second)))}
 	for _, p := range hp.include {
 		args = append(args, filepath.ToSlash(filepath.Clean(p)))
 	}
 	return args, nil
 }
 
+// hookLimit is how long the trial lets one hook run (a variable so a test need not wait for it).
+var hookLimit = 2 * time.Minute
+
+// hookSessionLimit ends the whole trial session: the clone, both hooks at their limit and the commit.
+const hookSessionLimit = 10 * time.Minute // passed to emu run as "10m"
+
 // hookRun is one hook the trial ran: its exit status, how long it took and the last lines of its output. missing is
 // a hook emu did not install in the session.
 type hookRun struct {
 	hook    string
 	missing bool
-	exit    int
-	took    time.Duration
-	tail    []string
+	// timedOut says the script stopped the hook after limit.
+	timedOut bool
+	limit    string
+	exit     int
+	took     time.Duration
+	tail     []string
 }
 
 // hookTrial is what HookTrialScript reported.
@@ -372,6 +385,14 @@ func (t *hookTrial) take(rest string) (*[]string, error) {
 		}
 		t.runs = append(t.runs, r)
 		return &t.runs[len(t.runs)-1].tail, nil
+	case "timeout":
+		if len(f) == 3 {
+			for i := range t.runs {
+				if t.runs[i].hook == f[1] {
+					t.runs[i].timedOut, t.runs[i].limit = true, f[2]
+				}
+			}
+		}
 	case "missing":
 		if len(f) == 2 {
 			t.runs = append(t.runs, hookRun{hook: f[1], missing: true})
@@ -415,7 +436,11 @@ func writeHookTrial(w io.Writer, hp hookPolicy, t hookTrial) {
 			_, _ = fmt.Fprintf(w, "  %s (%s %s): not installed in the session\n", r.hook, key, hp.command(key))
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "  %s (%s %s): exit %d after %s\n", r.hook, key, hp.command(key), r.exit, r.took.Round(100*time.Millisecond))
+		if r.timedOut {
+			_, _ = fmt.Fprintf(w, "  %s (%s %s): still running after %ss, stopped\n", r.hook, key, hp.command(key), r.limit)
+		} else {
+			_, _ = fmt.Fprintf(w, "  %s (%s %s): exit %d after %s\n", r.hook, key, hp.command(key), r.exit, r.took.Round(100*time.Millisecond))
+		}
 		for _, l := range r.tail {
 			_, _ = fmt.Fprintf(w, "    | %s\n", l)
 		}
@@ -446,6 +471,10 @@ func trialError(root string, t hookTrial) error {
 		switch {
 		case r.missing:
 			return sys.Errorf("the session has no %s hook although the policy sets %s", r.hook, key)
+		case r.timedOut:
+			return sys.Refuse(fmt.Sprintf("the repo's %s did not finish within %ss in the session and was stopped, so a commit a worker makes there would hang (its output so far is above); "+
+				"fix the command and try again", key, r.limit),
+				"emu doctor --task "+root+" --hooks")
 		case r.exit != 0:
 			return sys.Refuse(fmt.Sprintf("the repo's %s exited %d in the session, so git refuses every commit a worker makes there (its output is above); "+
 				"fix the command, installing first any tool it needs that the session image lacks, and try again", key, r.exit),
@@ -479,7 +508,7 @@ func tryHooks(w io.Writer, td taskDoctor, run func(args []string, out io.Writer)
 	case err != nil && driver.SessionStartFailed(rc):
 		return sys.Errorf("the hooks trial's session did not start (exit %d)", rc)
 	case err != nil:
-		return sys.Errorf("%v (exit %d)", err, rc)
+		return sys.Errorf("%v (exit %d); the trial session is stopped after %s", err, rc, hookSessionLimit)
 	case t.problem != "":
 		return sys.Errorf("the hooks trial could not run: %s", t.problem)
 	}

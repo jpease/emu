@@ -5,13 +5,17 @@ const HookTrialMark = "@@emu-hooks@@"
 
 // HookTrialScript is `emu doctor --task REPO --hooks` in a shell session of the repo (DECISIONS D-546): it tries the
 // commit hooks emu installed for the repo's policy (CommitHookScript under core.hooksPath) on a commit that never
-// reaches the workspace. $1 names the hooks to run (pre-commit, commit-msg, space-separated); the rest are the
-// policy's include paths. It clones the workspace into a scratch directory, removes the clone's origin so nothing
+// reaches the workspace. $1 names the hooks to run (pre-commit, commit-msg, space-separated), $2 is the seconds each
+// hook may run before it is stopped; the rest are the policy's include paths. It clones the workspace into a scratch directory, removes the clone's origin so nothing
 // it runs can write back, copies the include paths in, sets a test identity, stages a one-line file and writes a
 // message carrying an AI attribution trailer to .git/COMMIT_EDITMSG. It runs each hook as git would (from the work
 // tree's top, commit-msg with the message file as $1, stdin closed), the commit-msg hook even after a pre-commit
 // refusal, and commits with --no-verify only when every hook passed. It compares the workspace's refs, HEAD and
-// status before and after, and deletes the scratch directory on exit.
+// status before and after, and deletes the scratch directory on exit. A hook still running after $2 seconds is
+// killed (a watchdog in plain bash, as macOS has no timeout(1)); its report is followed by `timeout NAME`.
+//
+// Everything the hooks wrote (their output, the message they leave) is repo code's text: a line of it that starts with
+// HookTrialMark gets "| " in front, so it cannot pass for a report line.
 //
 // The report, on stdout, is lines starting with HookTrialMark: `hook NAME RC START END` (the times as $EPOCHREALTIME,
 // or whole seconds where bash lacks it) followed by the last 20 lines of the hook's output and `end`; `missing NAME`
@@ -21,7 +25,9 @@ const HookTrialMark = "@@emu-hooks@@"
 const HookTrialScript = `set -u
 mark='` + HookTrialMark + `'
 want=$1
-shift
+limit=$2
+shift 2
+esc() { awk -v m="$mark" '{ if (index($0, m) == 1) print "| " $0; else print }'; }
 ws=$(git rev-parse --show-toplevel) || { echo "$mark error the session's working directory is not a git work tree"; exit 0; }
 dir=$(git config --get core.hooksPath) || dir=
 if [ -z "$dir" ]; then
@@ -68,24 +74,31 @@ for h in $want; do
     continue
   fi
   start=$(now)
-  "$dir/$h" "$@" </dev/null >"$t/$h.out" 2>&1
+  "$dir/$h" "$@" </dev/null >"$t/$h.out" 2>&1 &
+  pid=$!
+  ( sleep "$limit"; : >"$t/$h.timeout"; kill -TERM "$pid"; sleep 2; kill -KILL "$pid" ) >/dev/null 2>&1 &
+  dog=$!
+  wait "$pid"
   rc=$?
+  kill "$dog" >/dev/null 2>&1
+  wait "$dog" >/dev/null 2>&1
   end=$(now)
   echo "$mark hook $h $rc $start $end"
-  tail -n 20 "$t/$h.out" | awk '{ print }'
+  tail -n 20 "$t/$h.out" | esc
   echo "$mark end"
+  if [ -e "$t/$h.timeout" ]; then echo "$mark timeout $h $limit"; fi
   [ "$rc" -eq 0 ] || failed=1
 done
 cp .git/COMMIT_EDITMSG "$t/msg"
 if [ "$failed" -ne 0 ]; then
   echo "$mark message refused"
-  awk '{ print }' "$t/msg"
+  esc <"$t/msg"
 elif git commit -q --no-verify -F "$t/msg" >"$t/commit.out" 2>&1; then
   echo "$mark message committed"
-  git log -1 --format=%B
+  git log -1 --format=%B | esc
 else
   echo "$mark message failed"
-  tail -n 20 "$t/commit.out" | awk '{ print }'
+  tail -n 20 "$t/commit.out" | esc
 fi
 echo "$mark end"
 cd "$ws" || exit 0
