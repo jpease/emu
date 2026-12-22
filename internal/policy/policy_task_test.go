@@ -120,23 +120,30 @@ func TestTaskTools(t *testing.T) {
 	}
 }
 
-// A refusal names the one line the owner writes, and applying it to a policy that lists task_tools inline, as a
-// sub-table, or not at all loads and allows the pick; a second definition of the key (the mistake of adding a
-// sub-table beside an inline key) does not load (#247).
+// A refusal names the one line the owner writes and where it goes, and doing that to the text of a policy that lists
+// task_tools inline, as a sub-table (after another sub-table, or with no [repo."PATH"] header) or not at all loads and
+// allows the pick; a second definition of the key does not load (#247).
 func TestTaskPickRefusalNamesTheLine(t *testing.T) {
 	const root = "/r/app"
+	const head = "[repo.\"" + root + "\"]"
+	const sub = "[repo.\"" + root + "\".task_tools]\n"
+	const env = "[repo.\"" + root + "\".env]\nA = \"1\"\n"
+	const other = "[repo.\"/r/lib\"]\ntool = \"claude\"\n"
 	for _, tc := range []struct {
-		name, repoText, want string
-		tool                 tool.Tool
-		model                string
+		name, text, old, want string // old: the existing task_tools text the owner removes
+		tool                  tool.Tool
+		model                 string
 	}{
-		{"inline", "task_tools = { omp = [], codex = [] }\n", `task_tools = { codex = [], omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
-		{"sub-table", "[repo.\"/r/app\".task_tools]\nomp = []\ncodex = [\"gpt-5.2\"]\n", `task_tools = { codex = ["gpt-5.2"], omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
-		{"none", "tool = \"claude\"\n", `task_tools = { gemini = [] }`, tool.ToolGemini, ""},
-		{"new tool", "task_tools = { omp = [\"a\"] }\n", `task_tools = { claude = [], omp = ["a"] }`, tool.ToolClaude, ""},
+		{"inline", head + "\ntask_tools = { omp = [], codex = [] }\n" + env, "task_tools = { omp = [], codex = [] }\n",
+			`task_tools = { codex = [], omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
+		{"sub-table after .env", head + "\n" + env + sub + "omp = []\n", sub + "omp = []\n",
+			`task_tools = { omp = ["haiku"] }`, tool.ToolOmp, "haiku"},
+		{"sub-table with no repo header", other + sub + "codex = [\"gpt-5.2\"]\n", sub + "codex = [\"gpt-5.2\"]\n",
+			`task_tools = { codex = ["gpt-5.2"], omp = [] }`, tool.ToolOmp, ""},
+		{"none", head + "\ntool = \"claude\"\n" + env, "", `task_tools = { gemini = [] }`, tool.ToolGemini, ""},
+		{"no repo table", other, "", `task_tools = { claude = [] }`, tool.ToolClaude, ""},
 	} {
-		text := "[repo.\"" + root + "\"]\n" + tc.repoText
-		p, err := ParsePolicy("p.toml", text)
+		p, err := ParsePolicy("p.toml", tc.text)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -144,26 +151,57 @@ func TestTaskPickRefusalNamesTheLine(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: %v; want a refusal containing %q", tc.name, err, tc.want)
 		}
-		if tc.name == "inline" || tc.name == "sub-table" {
-			if !strings.Contains(err.Error(), "replace the repo's existing task_tools") {
-				t.Errorf("%s: the refusal does not say it replaces the key: %v", tc.name, err)
+		says := []string{"under " + head, "add that header at the end of the file"}
+		if tc.old != "" {
+			says = append(says, "delete the whole "+strings.TrimSuffix(sub, "\n")+" table")
+		}
+		for _, say := range says {
+			if !strings.Contains(err.Error(), say) {
+				t.Errorf("%s: the refusal does not say %q: %v", tc.name, say, err)
 			}
 		}
-		// Apply the printed line: replace the existing key (either form), or add it among the repo's keys.
-		fixed := "[repo.\"" + root + "\"]\n" + tc.want + "\n"
-		if tc.name == "none" {
-			fixed += "tool = \"claude\"\n"
+		// Do as told: remove the existing task_tools, then put the line under the repo's header, added if absent.
+		fixed := strings.Replace(tc.text, tc.old, "", 1)
+		if !strings.Contains(fixed, head+"\n") {
+			fixed += head + "\n"
 		}
+		fixed = strings.Replace(fixed, head+"\n", head+"\n"+tc.want+"\n", 1)
 		q, err := ParsePolicy("p.toml", fixed)
 		if err != nil {
-			t.Fatalf("%s: the printed line does not load: %v", tc.name, err)
+			t.Fatalf("%s: the edited policy does not load: %v\n%s", tc.name, err, fixed)
 		}
 		if err := q.CheckTaskPick(root, tc.tool, tc.model); err != nil {
-			t.Errorf("%s: after the printed line: %v", tc.name, err)
+			t.Errorf("%s: after the edit: %v", tc.name, err)
 		}
 	}
-	if _, err := ParsePolicy("p.toml", "[repo.\""+root+"\"]\ntask_tools = { omp = [] }\n[repo.\""+root+"\".task_tools]\nomp = []\n"); err == nil {
+	if _, err := ParsePolicy("p.toml", head+"\ntask_tools = { omp = [] }\n"+sub+"omp = []\n"); err == nil {
 		t.Errorf("both forms of task_tools loaded; the refusal's warning would be wrong")
+	}
+}
+
+// A model for a tool emu passes none to cannot be listed, so the refusal says so and prints no line that lists it; an
+// unlisted such tool still gets the line that allows it on its default model (#247).
+func TestTaskPickRefusalForAToolThatTakesNoModel(t *testing.T) {
+	const root = "/r/app"
+	for _, tc := range []struct{ name, repoText, line string }{
+		{"no list", "tool = \"claude\"\n", `task_tools = { gemini = [] }`},
+		{"unlisted", "task_tools = { omp = [] }\n", `task_tools = { gemini = [], omp = [] }`},
+		{"listed", "task_tools = { gemini = [] }\n", ""},
+	} {
+		p, err := ParsePolicy("p.toml", "[repo.\""+root+"\"]\n"+tc.repoText)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		err = p.CheckTaskPick(root, tool.ToolGemini, "pro")
+		if err == nil || !strings.Contains(err.Error(), "emu passes no model to the gemini tool") {
+			t.Fatalf("%s: %v; want a refusal saying gemini takes no model", tc.name, err)
+		}
+		if strings.Contains(err.Error(), `"pro"`) {
+			t.Errorf("%s: the refusal prints a line that cannot load: %v", tc.name, err)
+		}
+		if got := strings.Contains(err.Error(), "task_tools = {"); got != (tc.line != "") || !strings.Contains(err.Error(), tc.line) {
+			t.Errorf("%s: %v; want the line %q", tc.name, err, tc.line)
+		}
 	}
 }
 

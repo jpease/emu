@@ -138,6 +138,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- The refusal of a `--tool` or `--model` pick that `task_tools` does not allow no longer prints a policy line that stops
+  the policy loading: for a model on gemini it says emu passes gemini no model, and it says to delete a
+  `[repo."PATH".task_tools]` sub-table and put the line under `[repo."PATH"]` (#247).
 - `emu lead omp` turns off omp's `goal` tool (`goal.enabled: false`), which omp 19.8.9 offered the model whatever
   `--tools` said, and `emu host check` fails on an omp profile that leaves it on. omp 19.8.9 is now the tested version,
   so a launch with it no longer warns that it is newer. (#241)
