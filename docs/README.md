@@ -90,5 +90,5 @@ status (built, proposed or shipped) near the top.
 | Learn why omp is a session tool and how one login serves every session | [design/omp-and-shared-logins.md](design/omp-and-shared-logins.md) | [The omp tool](design/omp-and-shared-logins.md#4-design-the-omp-tool) |
 | Learn how a reviewed branch is pushed for review on the remote (`emu land --push`) | [design/pr-landing.md](design/pr-landing.md) | [Options](design/pr-landing.md#4-options) |
 | Learn how Docker-backed tests run in a session | [design/docker-tests.md](design/docker-tests.md) | [Options](design/docker-tests.md#5-options) |
-| Learn how a macOS GitHub Actions runner would run one job per emu VM (proposal) | [design/macos-runner.md](design/macos-runner.md) | [Threat model](design/macos-runner.md#3-threat-model) |
+| Learn how a macOS GitHub Actions runner would run one job per emu VM (declined) | [design/macos-runner.md](design/macos-runner.md) | [Threat model](design/macos-runner.md#3-threat-model) |
 | See where `emu run` spends its start-up time, and how HOME size changes it | [measurements/session-start-baseline.md](measurements/session-start-baseline.md) | [Totals](measurements/session-start-baseline.md#totals) |
