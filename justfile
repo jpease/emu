@@ -139,7 +139,7 @@ uninstall mode="":
     for f in ${found[@]+"${found[@]}"}; do echo "  $f"; done
     if [ -x /usr/local/libexec/emu-vm/vm-pf ]; then
       echo
-      echo "The VM route's pf helper is installed and stays; remove it with sudo emu vm uninstall, before this recipe deletes emu."
+      echo "The VM route's pf helper is installed and stays; remove it with emu vm uninstall, before this recipe deletes emu."
     fi
     [ "{{mode}}" != dry-run ] || exit 0
     if [ "{{mode}}" != yes ]; then

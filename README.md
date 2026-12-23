@@ -94,7 +94,7 @@ has what two clones share, upgrading, uninstalling and troubleshooting.
 ```sh
 just install                              # from source; from a tarball, ./emu install instead (macOS)
 emu doctor                                # what each route needs on this machine, and the fix for each gap
-sudo emu vm install                       # once, for macOS VM sessions (Apple-platform repos): their network filter
+emu vm install                            # once, for macOS VM sessions (Apple-platform repos): their network filter; asks for sudo
 emu vm golden linux                       # macOS: the Linux VM image that sessions clone, with the session image in it
 emu build refresh                         # both: the session image and the helper images (on macOS the proxy VM's too)
 ```
