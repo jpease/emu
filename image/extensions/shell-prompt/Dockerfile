@@ -4,7 +4,7 @@
 # x86_64-pc-windows-gnu Rust target with the mingw-w64 C toolchain for Windows cargo checks. shellcheck, cargo-audit,
 # cargo-machete, lsof, cargo-nextest, cargo-deny, just and gitleaks come from the base image. Every release download
 # is pinned in `pins` by version and sha256; the Rust target is the base image's toolchain's, verified by rustup
-# against the channel manifest. Build: emu build --image <name>.
+# against the channel manifest. Build: emu build <name>.
 ARG BASE
 FROM ${BASE}
 USER root
