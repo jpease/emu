@@ -1115,6 +1115,10 @@ sections 2 to 5.
      `admin-user` sit beside it. `golden create` also records the guest's `sw_vers` version and build in
      `guest-macos`.
 
+     On a macOS 27 host and guest this step can run with no window and no typing: Apple's guest provisioning makes the
+     account, and emu reads the host key from the VM's disk. DECISIONS D-566 adopts that; `golden create` does not do
+     it yet.
+
      A new base replaces the pin, so goldens of the old base fail it. The pinned key line and the guest's macOS
      version and build are inputs of the golden's digest, so `golden provision` after a new base builds a new
      golden. For a base made before `guest-macos` existed, it asks the guest once, while it is booted. The manifest's
