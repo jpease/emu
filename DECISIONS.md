@@ -9552,6 +9552,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `vm-pf` itself is unchanged, so an installed copy needs no reinstall.
   - **Slots have no MACs** for Linux and proxy VMs; the start line has none for a Linux bundle, and its format is
     `emu-vm-start-line/4`.
+  - **Verified** (2026-12-22, macOS 27.3.1, an image built with `just linux-image`): `emu build base` in a build VM; an
+    `emu run shell` session that got 200 from `github.com` through the proxy VM, had no network device and was
+    imported; the image's `guest.sh check`; the integration tests for a session, verify, Docker, a killed session's
+    recovery, a held key, an MCP gateway, the memory cap, and the proxy VM's egress, crash, hang and idle stop. An older
+    image and a golden without `SSHOverVsock` were refused.
+  - **Not verified:** a proxy VM or a killed session's clone left by an older emu (unit tests only), and a pull of a
+    published image with these sources, as none is released yet.
 
 ### Adopt Apple's guest provisioning for the base image's Setup Assistant step (#254) {#D-566}
 

@@ -257,8 +257,9 @@ for it (`emu vm golden linux`).
   connections fail meanwhile and work again once it is back), and stopped once no session has used it for 10 minutes.
   Its supervisor gives up after three failed boots in a row, or three crashes within 30 minutes; `emu vm proxy status`
   and the sessions say why, and the next `emu run` tries again. It takes one of four
-  proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`), 2 vCPUs and 2 GB, which `machine_cap` does not count. Each Linux VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size
-  and the proxy VM's together exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
+  proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`), 2 vCPUs and 2 GB, which `machine_cap` does not count. Each Linux
+  VM session counts those 2 GB under `linux_vm_mem` beside its own size (one whose size and the proxy VM's together
+  exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
   VM session does not count it. Measured, it held 1.2 to 1.5 GiB of the host's memory and, with no session, a median
   of 0.3 % of one core ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)).
 - **Commands.** `emu vm proxy status` shows whether it runs (its boot and slot), why its last boot ended, its
@@ -280,9 +281,8 @@ proxy VM: not running (the first VM session starts it)
 
 Paths shortened: `~/.local/state/emu` stands for the state directory.
 
-**`emu vm doctor`** checks this route too, on macOS: vm_dir is set
-and holds a Linux golden whose guest answers ssh over vsock, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was
-made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
+**`emu vm doctor`** checks this route too, on macOS: vm_dir is set and holds a Linux golden whose guest answers ssh
+over vsock, its `.known_hosts` pins a host key, its `.assets` (the asset digest of the image it was made from, written by `emu vm golden linux`; with `--file`, from the `assets` file beside the archive) matches this
 emu's image sources, its `.images` holds a session image built from this emu's sources, and the admin's and agent's
 keys exist. It prints `Linux golden: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before
 emu recorded its image sources or loaded the session image fails the check; make a new one.
@@ -297,9 +297,7 @@ the start and during the tool, the memory cap with `--wait`, a full slot pool, a
 (`-run '^TestLinuxVMProxyVM'`): a session's egress only through it (direct egress fails, a fetch from an allowlisted
 host passes through Squid's parent, the host's forward, and a CONNECT to another host or to an IP address gets 403, all
 in the proxy VM's Squid log; inside the proxy VM, a direct connection to a public HTTPS port fails, its filter removed
-too), a held key's
-forwarder in it, a
-recovery after its emu-vm is killed mid-session, and its stop once idle. `TestLinuxVMDocker` and
+too), a held key's forwarder in it, a recovery after its emu-vm is killed mid-session, and its stop once idle. `TestLinuxVMDocker` and
 `TestLinuxVMDockerVerify` run Docker sessions and a `verify_docker` run (compose with a bind mount and a mapped port, a
 BuildKit build, the Testcontainers reaper, nested egress, pulls through the image route); they pull public images, so
 the host needs the internet, and the golden must come from an image with port 3132 in its sshd. Their proxy VM's
