@@ -1179,3 +1179,120 @@ func TestLandRefusesAReplacedDirectoryWithUntrackedFiles(t *testing.T) {
 		})
 	}
 }
+
+// submoduleSeries is a series fixture whose host has the submodule lib checked out at its first commit, and whose
+// imported branch bump moves lib's pointer to its second. one is that first commit, two the second.
+func submoduleSeries(t *testing.T) (s *seriesFixture, one, two string) {
+	t.Helper()
+	s = newSeriesFixture(t, true)
+	lib := t.TempDir()
+	gitT(t, lib, "init", "-q", "-b", "main")
+	gitT(t, lib, "commit", "-q", "--allow-empty", "-m", "one")
+	one = gitT(t, lib, "rev-parse", "HEAD")
+	gitT(t, lib, "commit", "-q", "--allow-empty", "-m", "two")
+	two = gitT(t, lib, "rev-parse", "HEAD")
+	gitT(t, s.host, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib")
+	gitT(t, filepath.Join(s.host, "lib"), "checkout", "-q", one)
+	gitT(t, s.host, "add", "-A")
+	gitT(t, s.host, "commit", "-qm", "submodule at one")
+	s.head = gitT(t, s.host, "rev-parse", "HEAD")
+	gitT(t, s.agent, "fetch", "-q", s.host, "main")
+	gitT(t, s.agent, "checkout", "-q", "-b", "bump", "FETCH_HEAD")
+	gitT(t, s.agent, "update-index", "--cacheinfo", "160000,"+two+",lib")
+	gitT(t, s.agent, "commit", "-qm", "submodule to two")
+	gitT(t, s.host, "fetch", "-q", s.agent, "+HEAD:refs/agent/"+s.slug.String()+"/bump")
+	return s, one, two
+}
+
+// killAtApplied makes the landing stop, as a kill would, once git applied its nth commit.
+func killAtApplied(t *testing.T, n int) {
+	t.Helper()
+	old := landInterrupt
+	t.Cleanup(func() { landInterrupt = old })
+	seen := 0
+	landInterrupt = func(at string) error {
+		if at != "applied" {
+			return nil
+		}
+		if seen++; seen == n {
+			return errKilled
+		}
+		return nil
+	}
+}
+
+// A commit that moves a checked-out submodule leaves its checkout behind, and emu neither takes that for the owner's
+// change between commits, at an undo or at a rerun, nor moves the checkout.
+func TestLandMovesASubmodulePointer(t *testing.T) {
+	checkout := func(t *testing.T, s *seriesFixture, one string) {
+		t.Helper()
+		if got := gitT(t, filepath.Join(s.host, "lib"), "rev-parse", "HEAD"); got != one {
+			t.Errorf("lib is at %s, want %s: emu moved a submodule's checkout", got, one)
+		}
+	}
+	t.Run("series", func(t *testing.T) {
+		s, one, _ := submoduleSeries(t)
+		if err := s.land(s.plan(t, "bump", "a")); err != nil || len(s.recorded) != 2 {
+			t.Fatalf("err %v, recorded %d", err, len(s.recorded))
+		}
+		checkout(t, s, one)
+	})
+	t.Run("modified before planning", func(t *testing.T) {
+		s, _, two := submoduleSeries(t)
+		gitT(t, filepath.Join(s.host, "lib"), "checkout", "-q", two)
+		ts := []LandTarget{{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: "a", RepoArg: s.host}}
+		if _, err := PrepareLand(ts, Acceptance{}, s.verification); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+			t.Errorf("err = %v, want the uncommitted change refused", err)
+		}
+	})
+	t.Run("another file changed between commits", func(t *testing.T) {
+		s, _, _ := submoduleSeries(t)
+		p := s.plan(t, "bump", "a")
+		recorded := 0
+		err := Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, s.journal, noCheck, func(LandJournal) {
+			recorded++
+			writeContent(t, s.host, "f.txt", "the owner's\n")
+		})
+		if err == nil || !strings.Contains(err.Error(), "uncommitted changes") || recorded != 1 {
+			t.Errorf("err = %v, recorded %d; want the series stopped at a", err, recorded)
+		}
+	})
+	t.Run("killed and recorded", func(t *testing.T) {
+		s, one, _ := submoduleSeries(t)
+		killAtApplied(t, 2)
+		if err := s.land(s.plan(t, "bump", "a")); !errors.Is(err, errKilled) {
+			t.Fatalf("err = %v, want the kill", err)
+		}
+		done, err := ResumeLand(s.journal, s.host, false, func(j LandJournal) { s.recorded = append(s.recorded, j) })
+		if err != nil || !done || len(s.recorded) != 2 || exists(s.journal) || !exists(filepath.Join(s.host, "a.txt")) {
+			t.Fatalf("rerun: done %v, err %v, recorded %d", done, err, len(s.recorded))
+		}
+		checkout(t, s, one)
+	})
+	t.Run("killed and aborted", func(t *testing.T) {
+		s, one, _ := submoduleSeries(t)
+		killAtApplied(t, 2)
+		if err := s.land(s.plan(t, "bump", "a")); !errors.Is(err, errKilled) {
+			t.Fatalf("err = %v, want the kill", err)
+		}
+		if done, err := ResumeLand(s.journal, s.host, true, func(LandJournal) { t.Error("an abort recorded a landing") }); err != nil || !done {
+			t.Fatalf("abort = %v, %v", done, err)
+		}
+		if h := gitT(t, s.host, "rev-parse", "HEAD"); h != s.recorded[0].Result || exists(s.journal) || exists(filepath.Join(s.host, "a.txt")) {
+			t.Errorf("after the abort: HEAD %s, journal left %v", h, exists(s.journal))
+		}
+		checkout(t, s, one)
+	})
+	t.Run("single landing killed", func(t *testing.T) {
+		s, one, _ := submoduleSeries(t)
+		killAtApplied(t, 1)
+		if err := s.land(s.plan(t, "bump")); !errors.Is(err, errKilled) {
+			t.Fatalf("err = %v, want the kill", err)
+		}
+		done, err := ResumeLand(s.journal, s.host, false, func(j LandJournal) { s.recorded = append(s.recorded, j) })
+		if err != nil || !done || len(s.recorded) != 1 || exists(s.journal) {
+			t.Fatalf("rerun: done %v, err %v, recorded %d", done, err, len(s.recorded))
+		}
+		checkout(t, s, one)
+	})
+}

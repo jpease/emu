@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -45,25 +46,36 @@ func TestOrderLand(t *testing.T) {
 }
 
 // Only an imported or reviewed branch is taken, and a flagged one only while its base did not pass: a base that
-// failed too or has no result leaves the branch in, still flagged.
+// failed too or has no result leaves the branch in, still flagged. The export's snapshots of uncommitted and stashed
+// changes are never taken; its branches that hold the session's commits are.
 func TestLandablesTake(t *testing.T) {
+	imported := BranchStatus{State: StateImported}
 	for _, tc := range []struct {
-		s    BranchStatus
-		left string
+		s      BranchStatus
+		left   string
+		branch string // "" is feat
 	}{
-		{BranchStatus{State: StateImported, Verify: VerifyPassed}, ""},
-		{BranchStatus{State: StateReviewed, Verify: VerifyNotRun}, ""},
-		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: "failed"}, ""},
-		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: VerifyNotRun}, ""},
-		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: "timed_out"}, ""},
-		{BranchStatus{State: StateReviewed, Verify: VerifyFlagged, VerifyBase: "passed"}, LeftBasePassed},
-		{BranchStatus{State: StateLanded, Verify: VerifyPassed}, LeftLanded},
-		{BranchStatus{State: StatePushed}, LeftPushed},
-		{BranchStatus{State: StatePublished}, LeftPublished},
+		{BranchStatus{State: StateImported, Verify: VerifyPassed}, "", ""},
+		{BranchStatus{State: StateReviewed, Verify: VerifyNotRun}, "", ""},
+		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: "failed"}, "", ""},
+		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: VerifyNotRun}, "", ""},
+		{BranchStatus{State: StateImported, Verify: VerifyFlagged, VerifyBase: "timed_out"}, "", ""},
+		{BranchStatus{State: StateReviewed, Verify: VerifyFlagged, VerifyBase: "passed"}, LeftBasePassed, ""},
+		{BranchStatus{State: StateLanded, Verify: VerifyPassed}, LeftLanded, ""},
+		{BranchStatus{State: StatePushed}, LeftPushed, ""},
+		{BranchStatus{State: StatePublished}, LeftPublished, ""},
+		{imported, LeftSnapshot, "emu-wip-export"},
+		{imported, LeftSnapshot, "emu-wip-worktree/side"},
+		{imported, LeftSnapshot, "emu-stash/0"},
+		{BranchStatus{State: StateLanded}, LeftLanded, "emu-wip-export"},
+		{imported, "", "emu-detached-head"},
+		{imported, "", "emu-tag/v1"},
+		{imported, "", "emu-wip-exports"},
 	} {
 		var l Landables
-		tc.s.Branch, tc.s.Ref, tc.s.Commit = "feat", "feat", "abc"
-		l.Take(LandCandidate{Task: "t", Branch: "feat", Commit: "abc"}, tc.s)
+		branch := cmp.Or(tc.branch, "feat")
+		tc.s.Branch, tc.s.Ref, tc.s.Commit = branch, branch, "abc"
+		l.Take(LandCandidate{Task: "t", Branch: branch, Commit: "abc"}, tc.s)
 		switch {
 		case tc.left == "" && (len(l.Candidates) != 1 || len(l.LeftOut) != 0):
 			t.Errorf("%+v: candidates %+v, left out %+v; want it taken", tc.s, l.Candidates, l.LeftOut)
@@ -187,6 +199,13 @@ func TestLeftOutText(t *testing.T) {
 	if got := NothingToLandText("/r", routine); got != "Nothing to land in /r: 1 pushed, 2 unchanged.\n" {
 		t.Errorf("nothing to land: text = %q", got)
 	}
+	snapshot := LeftOutDoc{Branch: "emu-wip-export", Commit: strings.Repeat("6", 40), Reason: LeftSnapshot, Detail: "it is emu's snapshot"}
+	landed := LeftOutDoc{Branch: "x", Reason: LeftLanded}
+	if got := LeftOutText([]LeftOutDoc{landed, snapshot, landed}); got != "Left out of the series:\n"+
+		"  the repo's own workspace branch emu-wip-export (666666666666): it is emu's snapshot\n"+
+		"Also left out: 2 landed.\n" {
+		t.Errorf("a snapshot: text = %q", got)
+	}
 	if got := NothingToLandText("/r", left[:2]); got != "Left out of the series:\n"+
 		"  task b branch y (222222222222): verify flagged it and its base passed: the failure is its own\n"+
 		"Nothing to land in /r: 1 pushed, 1 flagged (base passed).\n" {
@@ -227,6 +246,50 @@ func TestNewBranchName(t *testing.T) {
 	}
 }
 
+// A series that stopped with nothing landed had its new branch removed, so its retry command makes it again; one that
+// stopped later left the branch checked out.
+func TestSeriesStoppedKeepsNewBranch(t *testing.T) {
+	s := newSeriesFixture(t, true)
+	p := s.plan(t, "a", "b")
+	for i := range p.Steps {
+		if got := seriesStopped(p, i); strings.Contains(got, "--new-branch") {
+			t.Errorf("not switched, step %d: %q", i, got)
+		}
+	}
+	if _, err := SwitchNewBranch(&p, "land/x", s.journal); err != nil {
+		t.Fatal(err)
+	}
+	if got := seriesStopped(p, 0); !strings.Contains(got, "emu land --new-branch --branch a --branch b ") {
+		t.Errorf("first step: %q", got)
+	}
+	if got := seriesStopped(p, 1); !strings.Contains(got, "emu land --branch b ") || strings.Contains(got, "--new-branch") {
+		t.Errorf("second step: %q", got)
+	}
+}
+
+// git cannot hold a branch beside one above or below it, so either refuses the name; a branch that only shares a
+// prefix of its spelling does not.
+func TestCheckNewBranchFindsAClash(t *testing.T) {
+	for _, tc := range []struct{ branch, named string }{
+		{"land", "land"},
+		{"land/x/y", "land/x/y"},
+		{"landing", ""},
+		{"land/xy", ""},
+	} {
+		f := newStateFixture(t)
+		gitT(t, f.host, "branch", tc.branch)
+		err := CheckNewBranch(f.host, "land/x")
+		var r sys.Refusal
+		switch {
+		case tc.named == "" && err != nil:
+			t.Errorf("branch %s: %v", tc.branch, err)
+		case tc.named != "" && (!errors.As(err, &r) || !strings.Contains(r.What, "has a branch "+tc.named+",") ||
+			!strings.HasSuffix(r.Try, " branch -m "+tc.named+" NEW-NAME")):
+			t.Errorf("branch %s: err = %v; want a refusal naming %s", tc.branch, err, tc.named)
+		}
+	}
+}
+
 // The checked-out branch's upstream is fetched: behind it, emu land with no --branch refuses and names git pull
 // --ff-only; level with it, or with no upstream, it goes ahead.
 func TestCheckUpstream(t *testing.T) {
@@ -245,6 +308,26 @@ func TestCheckUpstream(t *testing.T) {
 	if !errors.As(err, &r) || !strings.Contains(r.What, "1 commit(s) behind its upstream origin/main") || !strings.HasSuffix(r.Try, " pull --ff-only") {
 		t.Errorf("behind: err = %v; want a refusal naming git pull --ff-only", err)
 	}
+	// The same remote given as a path has no tracking ref, and behaves as the named one.
+	gitT(t, s.host, "config", "branch.main.remote", s.remote)
+	err = CheckUpstream(s.host)
+	if !errors.As(err, &r) || !strings.Contains(r.What, "1 commit(s) behind its upstream "+s.remote+" main") || !strings.HasSuffix(r.Try, " pull --ff-only") {
+		t.Errorf("path, behind: err = %v; want a refusal naming git pull --ff-only", err)
+	}
+	gitT(t, s.host, "pull", "-q", "--ff-only")
+	if err := CheckUpstream(s.host); err != nil {
+		t.Errorf("path, level: %v", err)
+	}
+	gitT(t, s.host, "config", "branch.main.merge", "refs/heads/gone")
+	if err := CheckUpstream(s.host); err == nil || !strings.Contains(err.Error(), "has no branch gone; nothing planned") {
+		t.Errorf("a branch the remote lacks: %v", err)
+	}
+	gitT(t, s.host, "config", "branch.main.merge", "refs/heads/main")
+	gitT(t, s.host, "config", "branch.main.remote", "https://user:secret@localhost:1/x.git")
+	if err := CheckUpstream(s.host); err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "nothing planned") {
+		t.Errorf("unreachable URL: err = %v; want it refused without the password", err)
+	}
+
 	gitT(t, s.host, "branch", "--unset-upstream")
 	if err := CheckUpstream(s.host); err != nil {
 		t.Errorf("no upstream: %v", err)

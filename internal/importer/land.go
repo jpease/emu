@@ -345,6 +345,7 @@ func (t LandTarget) landArgs() string {
 // Land checks again for each step once the owner has confirmed.
 type LandPlan struct {
 	Ref          string     // the checked-out branch, refs/heads/<name>
+	NewBranch    bool       // Ref was made for this plan (SwitchNewBranch)
 	Head         string     // its commit before the first step
 	Steps        []LandStep // in the order they land
 	Confirmation Confirmation
@@ -397,7 +398,7 @@ func PrepareLandable(ts []LandTarget, a Acceptance, verification func(repopkg.Sl
 func prepareSeries(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification, leave bool) (LandPlan, []LeftOutDoc, error) {
 	left := []LeftOutDoc{}
 	repo := ts[0].Root
-	ref, cur, err := checkHostTree(repo)
+	ref, cur, err := checkHostTree(repo, false)
 	if err != nil {
 		return LandPlan{}, nil, err
 	}
@@ -530,9 +531,11 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 }
 
 // checkHostTree is the checked-out branch of repo and its commit, once the host tree is known to be clean: HEAD on a
-// branch with a commit, no staged or unstaged change to a tracked file, no operation in progress. Its git status runs
-// the host's own filters over the files the session chose: an accepted read-only limit (D-175).
-func checkHostTree(repo string) (ref, cur string, err error) {
+// branch with a commit, no staged or unstaged change to a tracked file, no operation in progress. With later, a
+// commit of the same landing came before, so submodules are left out: a landing moves a submodule's pointer and never
+// its checkout. Its git status runs the host's own filters over the files the session chose: an accepted read-only
+// limit (D-175).
+func checkHostTree(repo string, later bool) (ref, cur string, err error) {
 	out, err := reviewOutput(repo, "symbolic-ref", "-q", "HEAD")
 	ref = strings.TrimSpace(string(out))
 	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
@@ -548,7 +551,11 @@ func checkHostTree(repo string) (ref, cur string, err error) {
 				"git -C "+sys.ShellQuote(repo)+" status")
 		}
 	}
-	st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	status := []string{"status", "--porcelain=v1", "-z", "--untracked-files=no"}
+	if later {
+		status = append(status, ignoreSubmodules)
+	}
+	st, err := reviewOutput(repo, status...)
 	if err != nil {
 		return "", "", sys.Errorf("git status %s: %v", repo, err)
 	}
@@ -557,6 +564,9 @@ func checkHostTree(repo string) (ref, cur string, err error) {
 	}
 	return ref, cur, nil
 }
+
+// ignoreSubmodules leaves submodules out of a comparison of the work tree: a landing writes nothing inside one.
+const ignoreSubmodules = "--ignore-submodules=all"
 
 // gitPath is the absolute path of name in repo's git directory.
 func gitPath(repo, name string) (string, error) {

@@ -401,3 +401,26 @@ func TestGitTimesOut(t *testing.T) {
 		t.Errorf("Git on a hung git: err = %v, want a timeout", err)
 	}
 }
+
+// The borrowing repo takes the host's object format, whatever git's default is, and reads the host's objects.
+func TestInitBorrowing(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		for _, byDefault := range []string{"", "sha256"} {
+			t.Run(format+" default "+byDefault, func(t *testing.T) {
+				host, dir := t.TempDir(), t.TempDir()
+				gitT(t, host, "init", "-q", "--object-format="+format)
+				gitT(t, host, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "one")
+				head := gitT(t, host, "rev-parse", "HEAD")
+				if byDefault != "" {
+					t.Setenv("GIT_DEFAULT_HASH", byDefault)
+				}
+				if err := InitBorrowing(context.Background(), host, dir); err != nil {
+					t.Fatal(err)
+				}
+				if got := gitT(t, dir, "cat-file", "-t", head); got != "commit" {
+					t.Errorf("cat-file -t %s = %q", head, got)
+				}
+			})
+		}
+	}
+}

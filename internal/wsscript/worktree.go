@@ -5,6 +5,9 @@ package wsscript
 // git refuses a ref that is also a directory of refs, and the main work tree keeps emu-wip-export.
 const WorktreeBranchPrefix = "emu-wip-worktree/"
 
+// StashBranchPrefix is where export puts the stash entries: branch emu-stash/<n>, n counting from the newest.
+const StashBranchPrefix = "emu-stash/"
+
 // worktreeFuncs are the shell functions export, status, clean and size share, so all see the same trees. They run
 // under the macOS guest's bash 3.2 too, with /work/ moved by the VM driver.
 //

@@ -139,7 +139,7 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	if err := l.check(t); err != nil {
 		return LandJournal{}, err
 	}
-	if err := checkStep(l.plan.Ref, s, head, l.journal); err != nil {
+	if err := checkStep(l.plan.Ref, s, head, l.journal, head != l.plan.Head); err != nil {
 		return LandJournal{}, err
 	}
 	drivers, err := hostDrivers(repo)
@@ -200,7 +200,8 @@ func (l lander) failed(j LandJournal, repoArg string, err error) error {
 
 // gitWroteNothing reports whether err, from applyLanding of j, is git exiting with its own refusal (not a timeout or
 // a signal, which can stop it mid-write) with the branch, the merge state, the index and every tracked file as they
-// were. Only the landing that ran git may ask: after a kill the work tree can be half written with the index still old.
+// were; submodules are left out, as a commit of the series before j's may have moved one. Only the landing that ran git
+// may ask: after a kill the work tree can be half written with the index still old.
 func gitWroteNothing(j LandJournal, err error) bool {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() <= 0 || resolve(j.Root, "HEAD") != j.Head {
@@ -209,7 +210,7 @@ func gitWroteNothing(j LandJournal, err error) bool {
 	if p, err := gitPath(j.Root, "MERGE_HEAD"); err != nil || exists(p) {
 		return false
 	}
-	st, err := reviewOutput(j.Root, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	st, err := reviewOutput(j.Root, "status", "--porcelain=v1", "-z", "--untracked-files=no", ignoreSubmodules)
 	return err == nil && len(st) == 0
 }
 
@@ -276,14 +277,14 @@ func shortList(commits []string) string {
 }
 
 // checkStep refuses s unless, now, the imported tip is still s's commit, the checked-out branch ref is at head and
-// clean, no earlier landing is unfinished, and the work tree can take s (checkWorkTree).
-func checkStep(ref string, s LandStep, head, journal string) error {
+// clean (later as in checkHostTree), no earlier landing is unfinished, and the work tree can take s (checkWorkTree).
+func checkStep(ref string, s LandStep, head, journal string, later bool) error {
 	t, repo := s.Target, s.Target.Root
 	if tip := resolve(repo, t.ref()); tip != s.Commit {
 		return sys.Refuse(fmt.Sprintf("%s moved to %s after the confirmation, which showed %s; nothing landed",
 			sys.SanitizeLine(t.Branch), short12(tip), short12(s.Commit)), t.reviewTry())
 	}
-	curRef, cur, err := checkHostTree(repo)
+	curRef, cur, err := checkHostTree(repo, later)
 	if err != nil {
 		return err
 	}
@@ -331,7 +332,13 @@ func seriesStopped(p LandPlan, i int) string {
 	for _, r := range p.Steps[i:] {
 		args = append(args, r.Target.landArgs())
 	}
-	b += "To land the rest behind a new confirmation once the stop is dealt with: emu land " + strings.Join(args, " ") + repoSuffix(s.Target.RepoArg) + "\n"
+	// With nothing landed, the new branch is removed again, and the retry has to make it.
+	newBranch := ""
+	if p.NewBranch && i == 0 {
+		newBranch = "--new-branch "
+	}
+	b += "To land the rest behind a new confirmation once the stop is dealt with: emu land " + newBranch + strings.Join(args, " ") +
+		repoSuffix(s.Target.RepoArg) + "\n"
 	if i > 0 {
 		b += notPushed
 	}
@@ -402,17 +409,21 @@ func landedOn(j LandJournal, cur string) bool {
 }
 
 // landComplete reports whether j's landing is wholly in place: the branch at the merge with a clean tree, or (apply)
-// HEAD where it was, the index holding j.Tree and the work tree matching the index.
+// HEAD where it was, the index holding j.Tree and the work tree matching the index. Submodule checkouts, which no
+// landing writes, are not compared.
 func landComplete(j LandJournal) bool {
 	ref, err := reviewOutput(j.Root, "symbolic-ref", "-q", "HEAD")
 	if err != nil || strings.TrimSpace(string(ref)) != j.Ref {
 		return false
 	}
 	cur := resolve(j.Root, "HEAD")
-	if _, err := reviewOutput(j.Root, "diff", "--quiet", "--no-ext-diff", "--no-textconv"); err != nil {
+	if _, err := reviewOutput(j.Root, "diff", "--quiet", "--no-ext-diff", "--no-textconv", ignoreSubmodules); err != nil {
 		return false
 	}
 	if j.Mode == workspace.LandApply {
+		if checkOwnOperation(j) != nil { // the staged tree is the owner's merge, cherry-pick or revert
+			return false
+		}
 		idx, err := reviewOutput(j.Root, "write-tree")
 		return cur == j.Head && err == nil && strings.TrimSpace(string(idx)) == j.Tree && landedBytesHeld(j)
 	}
@@ -507,8 +518,9 @@ func removeJournal(path string) error {
 // any, and reports whether that was all there was to do. With abort it puts the landing back (and refuses when there
 // is none). Otherwise a landing that is wholly in place, or in place with the branch moved on past it, is passed to
 // record, and one that is not is put back so a new one can start. Where the branch is neither where the landing
-// began nor where it ended nothing can be put back: a rerun refuses, and abort drops the journal and changes nothing
-// else. A journal file that holds no landing is removed either way.
+// began nor where it ended, or the owner has a merge, cherry-pick or revert of their own in progress, nothing can be
+// put back: a rerun refuses, and abort drops the journal and changes nothing else. A journal file that holds no
+// landing is removed either way.
 func ResumeLand(path, repo string, abort bool, record func(LandJournal)) (bool, error) {
 	done, _, err := ResumeLandTo(os.Stdout, path, repo, abort, record)
 	return done, err
@@ -642,8 +654,8 @@ func builtOn(j LandJournal) (tip string, ok bool) {
 	return tip, isAncestor(j.Root, j.Commit, tip) && !landedOn(j, tip)
 }
 
-// branchMoved is rollBack's refusal when the branch is neither where the landing began nor, merging, where it ended;
-// what says where it is.
+// branchMoved is rollBack's refusal when the branch is neither where the landing began nor, merging, where it ended,
+// or an operation other than the landing's is in progress; what says which.
 type branchMoved struct{ what string }
 
 func (e branchMoved) Error() string { return e.what + "; nothing undone" }
@@ -651,7 +663,8 @@ func (e branchMoved) Error() string { return e.what + "; nothing undone" }
 // rollBack puts back what j's landing changed, however far it got: the branch moves back to j.Head when it is at the
 // landing's merge, a merge in progress is forgotten, the index is reset to j.Head and every path the landing changes
 // is written from j.Head, or removed when j.Head lacks it. Nothing else in the work tree is touched. It refuses with
-// a branchMoved when the branch has moved on from the landing, so a commit made since is never thrown away.
+// a branchMoved when the branch has moved on from the landing, so a commit made since is never thrown away, and when
+// a merge, cherry-pick or revert that is not the landing's is in progress, so its state and staged work stay.
 func rollBack(j LandJournal) error {
 	repo := j.Root
 	drivers, err := hostDrivers(repo)
@@ -678,19 +691,23 @@ func rollBack(j LandJournal) error {
 	if err := restorePaths(j, drivers); err != nil {
 		return err
 	}
-	if st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no"); err != nil || len(st) > 0 {
+	if st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no", ignoreSubmodules); err != nil || len(st) > 0 {
 		return sys.Errorf("%s still differs from %s after the undo; see git -C %s status", repo, short12(j.Head), sys.ShellQuote(repo))
 	}
 	return nil
 }
 
-// landingHead is the commit j's branch is at, refusing with a branchMoved unless HEAD is on that branch and the
-// branch is at j.Head or, merging, at the landing.
+// landingHead is the commit j's branch is at, refusing with a branchMoved unless HEAD is on that branch, no
+// operation other than the landing's own merge is in progress (checkOwnOperation), and the branch is at j.Head or,
+// merging, at the landing.
 func landingHead(j LandJournal) (string, error) {
 	repo := j.Root
 	ref, err := reviewOutput(repo, "symbolic-ref", "-q", "HEAD")
 	if err != nil || strings.TrimSpace(string(ref)) != j.Ref {
 		return "", branchMoved{fmt.Sprintf("HEAD of %s is no longer on %s, where the landing was", repo, strings.TrimPrefix(j.Ref, "refs/heads/"))}
+	}
+	if err := checkOwnOperation(j); err != nil {
+		return "", err
 	}
 	cur := resolve(repo, "HEAD")
 	if cur != j.Head && (j.Mode != workspace.LandMerge || !landedOn(j, cur)) {
@@ -698,6 +715,28 @@ func landingHead(j LandJournal) (string, error) {
 			short12(cur), short12(j.Commit))}
 	}
 	return cur, nil
+}
+
+// checkOwnOperation refuses with a branchMoved while a merge, cherry-pick or revert is in progress in j.Root that is
+// not j's own: only a merging landing's MERGE_HEAD, holding j.Commit and nothing else, is the landing's.
+func checkOwnOperation(j LandJournal) error {
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"} {
+		p, err := gitPath(j.Root, name)
+		if err != nil {
+			return sys.Errorf("git rev-parse --git-path %s: %v", name, err)
+		}
+		b, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if name != "MERGE_HEAD" || j.Mode != workspace.LandMerge || strings.TrimSpace(string(b)) != j.Commit {
+			return branchMoved{fmt.Sprintf("%s has a merge, cherry-pick or revert of its own in progress (%s)", j.Root, name)}
+		}
+	}
+	return nil
 }
 
 // restorePaths writes each of j's paths that j.Head has from the index (already reset to j.Head), with drivers

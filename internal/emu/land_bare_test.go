@@ -435,6 +435,14 @@ func TestLandBareNewBranchRefusesAnExistingNameBeforeTheVerify(t *testing.T) {
 	if h := gitT(t, s.host, "symbolic-ref", "HEAD"); h != "refs/heads/main" {
 		t.Errorf("HEAD %s; want main", h)
 	}
+
+	// A branch land keeps git from creating any land/..., and is refused at the same point.
+	gitT(t, s.host, "branch", "-D", "land/205-210")
+	gitT(t, s.host, "branch", "land")
+	_, err = s.bare(t, at("a", "b"), "--new-branch")
+	if !errors.As(err, &r) || !strings.Contains(r.What, "has a branch land,") || asked || len(f.shown) != 0 {
+		t.Errorf("err %v, backend asked %v, shown %d; want the refusal before the combined verify and the window", err, asked, len(f.shown))
+	}
 }
 
 // With nothing ready, emu land with no --branch says so with a count per reason and exits 0; --json prints the
@@ -471,6 +479,50 @@ func TestLandBareNothingToLand(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Landed) != 0 || len(doc.LeftOut) != 1 || doc.LeftOut[0].Reason != importer.LeftLanded {
 			t.Errorf("doc = %+v, %v\n%s", doc, err, out)
 		}
+	}
+}
+
+// The export's snapshot of uncommitted work is imported like any branch, and emu land with no --branch leaves it out;
+// naming it with --branch lands it.
+func TestLandBareLeavesOutASnapshot(t *testing.T) {
+	r := newLandRepo(t)
+	slug, err := repopkg.SlugOf(repopkg.Path{Root: r.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(t.TempDir(), "wip")
+	gitT(t, r.host, "clone", "-q", r.host, agent)
+	writeFile(t, agent, "debug.txt")
+	gitT(t, agent, "add", "-A")
+	gitT(t, agent, "commit", "-qm", "WIP: uncommitted changes at export")
+	gitT(t, r.host, "fetch", "-q", agent, "+HEAD:refs/agent/"+slug.String()+"/"+workspace.WipBranch)
+	wip := gitT(t, agent, "rev-parse", "HEAD")
+	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
+	useConfirmer(t, f)
+	o, err := importer.ParseLand([]string{"--json", r.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	out := stdoutOf(t, func() { lerr = Land(r.c, o, nil) })
+	var doc importer.LandDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || lerr != nil {
+		t.Fatalf("%v, %v\n%s", lerr, err, out)
+	}
+	if len(f.shown) != 1 || len(f.shown[0].Landings) != 1 || f.shown[0].Landings[0].Commit != r.tip {
+		t.Fatalf("shown %+v; want feat alone", f.shown)
+	}
+	if len(doc.LeftOut) != 1 || doc.LeftOut[0].Branch != workspace.WipBranch || doc.LeftOut[0].Reason != importer.LeftSnapshot {
+		t.Errorf("left out = %+v; want the snapshot", doc.LeftOut)
+	}
+
+	o, err = importer.ParseLand([]string{"--branch", workspace.WipBranch, r.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{wip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	if err := Land(r.c, o, nil); err != nil || gitT(t, r.host, "ls-files", "debug.txt") != "debug.txt" {
+		t.Errorf("--branch %s: %v; want it landed", workspace.WipBranch, err)
 	}
 }
 

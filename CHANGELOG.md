@@ -291,6 +291,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `--wait` or spent on a leftover clone no longer shortens the session. `emu run --wait` now queues for a leftover
   clone's export too, and only `emu run` suggests `--wait`. A run warns when the shared login ends before the deadline.
   ^C while a leftover's export is queued or running now exits 130 without advising to discard the clone. (#296)
+- `emu land` no longer drops a merge, cherry-pick or revert of your own when an old landing journal is left: it refuses,
+  and `emu land --abort` drops the journal and leaves your work as it is (#330).
+- An `emu land` series no longer stops after a commit that moves a checked-out submodule, and a landing that moved one
+  is recorded or undone as any other. Run `git submodule update` afterwards (#329).
+- `emu land --new-branch`: the retry command of a series that stopped at its first commit keeps `--new-branch`, and a
+  branch such as `land` that keeps git from creating `land/...` is refused before the verify and the window (#327).
+- The combined verify of an `emu land` series runs, and `emu rm --archive` completes a bundle, in a SHA-256 repo and
+  when git's default object format differs from the repo's (#328).
+- `emu land` without `--branch` works when the checked-out branch's upstream remote is a URL or a path (#328).
+- `emu land` without `--branch` no longer offers emu's snapshots of uncommitted or stashed work (`emu-wip-export`,
+  `emu-wip-worktree/*`, `emu-stash/*`): it lists them as left out, and `--branch` still lands one (#340).
 
 ## [0.5.0] - 2026-12-16
 

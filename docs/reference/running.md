@@ -277,8 +277,9 @@ The shapes:
   - `left_out` is `[]` unless `emu land` ran with no `--branch`. Then it lists each branch it left out of the series
     it planned: `{"task", "branch", "commit", "reason", "detail", "paths", "fix", "untrusted"}`. `reason` is
     `landed`, `pushed`, `published`, `unchanged`, `superseded`, `task_queued`, `task_running`,
-    `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing` or `unreadable`; `paths` are a conflict's
-    paths, and `fix` its `emu task send ... --base` action for a task's branch, else `null`
+    `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing`, `uncommitted_snapshot` or
+    `unreadable`; `paths` are a conflict's paths, and `fix` its `emu task send ... --base` action for a task's branch,
+    else `null`
     ([Landing what is ready](landing.md#landing-what-is-ready)).
   - `pr_draft` is `null` unless a series of two or more commits landed whole. Then it is the pull request draft emu
     wrote, with its `path`, the `push` and `pr_create` commands emu printed and did not run, and what the draft holds,

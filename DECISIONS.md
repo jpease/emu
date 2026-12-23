@@ -4477,6 +4477,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#43):** `emu land --push` uses the same journal path, one pending landing of either kind per work tree,
   with mode `push`, the steps `started` and `pushed`, and a publish block validated on read like the other fields. A
   rerun asks the remote instead of the work tree; `--abort` drops a push's journal and changes nothing (D-194).
+- **Amended (#330):** the "Branch elsewhere" case of the note `Amended (#362)` also covers an operation of the owner's
+  in progress: a cherry-pick, a revert, or a merge other than the landing's own (a merging landing's `MERGE_HEAD`
+  holding its commit alone). A rerun refuses and names `--abort`, which drops the journal and leaves the operation and
+  its staged work as they are.
 - **Amended (#287):** after the window closes, each step checks again, under the lock, that the paths it adds are free
   and that no changed file marked assume-unchanged or skip-worktree differs from HEAD (also checked before the
   window). A landing git itself refused is not rolled back: when git exited above 0 with HEAD, the index, every tracked
@@ -4757,6 +4761,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   usually one branch per task, and a sticky flag would land a branch from the wrong workspace when one is left out);
   a series in apply mode (each landing needs a clean tree); a list argument on `task_land_request` (its arguments
   are strings by D-146).
+- **Amended (#329):** from the second commit of a series on, the clean-tree check leaves submodules out
+  (`--ignore-submodules=all`): the landing moved the pointer and never touches the checkout. The first commit still
+  needs a clean tree, submodules included. The checks that decide whether a landing is complete, undone or unwritten
+  leave the checkouts out too.
 
 ### The landed check of a branch tip is cached under `$EMU_STATE` (#259, #290) {#D-158}
 
@@ -8914,6 +8922,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Leaving out every flagged branch: see the reason.
   - Unflagging a branch whose base fails too: D-148 and D-530 keep the flag.
+- **Amended (#340):** the export's snapshots of uncommitted or stashed changes (`emu-wip-export`,
+  `emu-wip-worktree/*`, `emu-stash/*`) are not candidates: they are left out as `uncommitted_snapshot`, one line each,
+  and an explicit `--branch` lands one. A session may have dropped those changes since, so merging them is the owner's
+  choice. The branches stay: the commit may be the last copy. `emu-detached-head`, `emu-rebasing-head` and
+  `emu-tag/*` hold the session's commits and stay candidates.
 
 ### A planned series lands the repo's own branches first, then each task's in the order the tasks finished, a stacked branch after its base (#215) {#D-536}
 
@@ -8956,6 +8969,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   base, work the upstream already holds reads as landable or conflicting.
 - **Consequence:** the planned series needs the remote reachable when an upstream is set; a failed fetch refuses
   with git's error. An explicit `--branch` series does not fetch: the owner named it.
+- **Amended (#328):** a `branch.<name>.remote` that `git remote` does not list is a URL or a path, with no tracking
+  ref. emu reads the branch with `git ls-remote` and fetches it with `--no-write-fetch-head`, so it writes no ref and
+  leaves the owner's `FETCH_HEAD` alone. Credentials in the URL are left out of every message.
 
 ### `--new-branch` creates `land/<issues>` and switches to it under the lock, after the confirmation (#215) {#D-539}
 
@@ -8984,6 +9000,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   only after the confirmation means a cancelled window, a refusal before it, or a landing of nothing changes nothing.
 - **Rejected:**
   - `git switch -c` before the window: it runs the post-checkout hook, and a cancelled window would leave a branch.
+- **Amended (#327):** "Existing name" covers a branch above or below the new name too (`land` or `land/x/y` for
+  `land/x`), which git's file ref store cannot hold beside it: planning refuses and names that branch.
 
 ### Once a series lands whole, `emu land` drafts the pull request body and prints the push and `gh pr create`, and runs neither (#219) {#D-540}
 

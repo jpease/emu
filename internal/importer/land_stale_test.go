@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -315,4 +317,98 @@ func TestLandInProgressJournalStillBlocksAndResumes(t *testing.T) {
 		}
 		f.untouched(t)
 	})
+}
+
+// An operation of the owner's own in progress while a journal is left is not the landing's to undo: a rerun refuses
+// and changes nothing, and --abort drops the journal and leaves the operation and what is staged as they are.
+func TestLandLeavesTheOwnersOperationAlone(t *testing.T) {
+	// topic commits text to f.txt on a branch off main's parent, which conflicts with a change of f.txt on main.
+	topic := func(t *testing.T, f *landFixture, text string) {
+		t.Helper()
+		gitT(t, f.host, "switch", "-q", "-c", "topic", "HEAD~1")
+		writeContent(t, f.host, "f.txt", text)
+		gitT(t, f.host, "commit", "-qam", "topic")
+		gitT(t, f.host, "switch", "-q", "main")
+	}
+	// stops runs a git command that must stop on a conflict.
+	stops := func(t *testing.T, f *landFixture, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", f.host}, args...)...).CombinedOutput(); err == nil {
+			t.Fatalf("git %q did not conflict: %s", args, out)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		apply bool
+		head  string // the file that marks the operation
+		start func(t *testing.T, f *landFixture)
+	}{
+		{"merge with a staged resolution", false, "MERGE_HEAD", func(t *testing.T, f *landFixture) {
+			topic(t, f, "topic\n")
+			writeContent(t, f.host, "f.txt", "main\n")
+			gitT(t, f.host, "commit", "-qam", "main")
+			// The journal must hold the branch as it is now, so that the operation alone tells it apart.
+			editJournal(t, f.journal, func(j *LandJournal) { j.Head = gitT(t, f.host, "rev-parse", "HEAD") })
+			stops(t, f, "merge", "-q", "topic")
+			writeContent(t, f.host, "f.txt", "resolved\n")
+			gitT(t, f.host, "add", "f.txt")
+		}},
+		{"cherry-pick on a conflict", false, "CHERRY_PICK_HEAD", func(t *testing.T, f *landFixture) {
+			topic(t, f, "topic\n")
+			writeContent(t, f.host, "f.txt", "main\n")
+			gitT(t, f.host, "commit", "-qam", "main")
+			editJournal(t, f.journal, func(j *LandJournal) { j.Head = gitT(t, f.host, "rev-parse", "HEAD") })
+			stops(t, f, "cherry-pick", "topic")
+		}},
+		{"revert on a conflict", false, "REVERT_HEAD", func(t *testing.T, f *landFixture) {
+			writeContent(t, f.host, "f.txt", "one\n")
+			gitT(t, f.host, "commit", "-qam", "one")
+			writeContent(t, f.host, "f.txt", "two\n")
+			gitT(t, f.host, "commit", "-qam", "two")
+			editJournal(t, f.journal, func(j *LandJournal) { j.Head = gitT(t, f.host, "rev-parse", "HEAD") })
+			stops(t, f, "revert", "--no-edit", "HEAD~1")
+		}},
+		{"merge during an apply landing", true, "MERGE_HEAD", func(t *testing.T, f *landFixture) {
+			gitT(t, f.host, "merge", "-q", "--no-commit", "--no-ff", f.tip)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLandFixture(t)
+			killAt(t, f, landStarted)
+			if err := f.land(f.plan(t, tc.apply)); !errors.Is(err, errKilled) {
+				t.Fatalf("err = %v, want the kill", err)
+			}
+			tc.start(t, f)
+			state := func() string {
+				t.Helper()
+				op, err := os.ReadFile(filepath.Join(f.host, ".git", tc.head))
+				if err != nil {
+					t.Fatalf("the owner's operation is gone: %v", err)
+				}
+				return string(op) + gitT(t, f.host, "status", "--porcelain") + "\n" + gitT(t, f.host, "ls-files", "-s")
+			}
+			before := state()
+			journal, err := os.ReadFile(f.journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			done, err := ResumeLand(f.journal, f.host, false, func(LandJournal) { t.Error("recorded") })
+			var r sys.Refusal
+			if !done || !errors.As(err, &r) || !strings.Contains(r.Try, "emu land --abort") || !strings.Contains(r.What, tc.head) {
+				t.Fatalf("rerun: done %v, err %v; want a refusal that names --abort", done, err)
+			}
+			if kept, err := os.ReadFile(f.journal); err != nil || string(kept) != string(journal) || state() != before {
+				t.Errorf("the rerun changed the journal (%v) or the host:\n%s\nwant\n%s", err, state(), before)
+			}
+
+			captureStdout(t, func() { done, err = ResumeLand(f.journal, f.host, true, func(LandJournal) { t.Error("recorded") }) })
+			if err != nil || !done || exists(f.journal) {
+				t.Fatalf("abort: done %v, err %v, journal kept %v", done, err, exists(f.journal))
+			}
+			if got := state(); got != before {
+				t.Errorf("the abort changed the host:\n%s\nwant\n%s", got, before)
+			}
+		})
+	}
 }
