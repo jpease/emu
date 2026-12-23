@@ -153,9 +153,10 @@ emu land ~/src/app                                      # every finished task's 
   - records itself in the task's record `$EMU_STATE/tasks/<repo slug>/<name>.json` (0600, written by emu only:
     state, detail, the runner's pid);
   - runs the session, and logs it with the session's output (text the session wrote) to
-    `~/Library/Logs/emu-task-<task workspace>.log`. As in a [schedule's log](scheduled-runs.md), session lines are
-    sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
-    next runner writes to it.
+    `~/Library/Logs/emu-task-<task workspace>.log`. As in a [schedule's log](scheduled-runs.md), what the session and
+    the import print is sanitized, prefixed `  | ` and capped at 4 MiB a runner, so a long session can push the import
+    report out of the log (`emu task result` still has it). A log above 64 MiB is moved to `<log>.1` before the next
+    runner writes to it. `emu task forget` removes both; `emu rm` keeps them.
 - **Queue:** `emu task start --wait` (the control surface's `task_start` with `wait` `"true"`) queues a start that
   finds the machine cap full, instead of refusing it.
   - It records the task `queued`, starts the task's runner holding no slot, prints `task NAME: queued` and a line
@@ -212,7 +213,7 @@ emu land ~/src/app                                      # every finished task's 
 - **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
   [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check.
   - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](../reference/workspaces.md#removing-workspaces)): its clone
-    and HOME on every backend, then its record, which frees the name. It must not be queued, running or waiting for
+    and HOME on every backend, then its record, which frees the name, and its runner log. It must not be queued, running or waiting for
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
     (`try: emu import --task NAME REPO`).
   - When every branch of its work (not at a seed, not superseded) is `landed` or `pushed`, its imported refs under

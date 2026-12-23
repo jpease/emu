@@ -95,7 +95,7 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	}
 	cmd := reapable(dockercli.Docker(p.args...))
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(o.StderrOr(os.Stderr))
+	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
 	onStop := stopOnSignal(cname, stopContainer)
 	runCtx := ctx
 	rc := sys.Passthrough(cmd, func() { runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
