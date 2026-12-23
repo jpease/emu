@@ -269,6 +269,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu vm install` run as root refuses before it writes anything under your state directory, and a permission error on
   emu's assets lock names the owner and the `chown` that fixes it.
 - An import refuses a file over 256 MiB by name and size, with the fix, instead of failing with an unrelated message.
+- On the macOS VM and Linux VM routes, `emu reap` no longer deletes a clone that was never exported because an earlier,
+  exported session of the repo had the same pid. (#299)
+- On the macOS VM and Linux VM routes, recovering the clone of a session that ended without an export no longer drops
+  the sync, `--include` paths, context, `home_seed` files and siblings queued for the next session. (#282)
 
 ## [0.5.0] - 2026-12-16
 

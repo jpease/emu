@@ -22,11 +22,13 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/siblings"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -556,6 +558,150 @@ func TestNextRunRefusesWhenTheLeftoverDoesNotExport(t *testing.T) {
 		if slices.Contains(r.log(), bad) {
 			t.Errorf("ran %q after a failed recovery: %q", bad, r.log())
 		}
+	}
+}
+
+// A clone recorded as exported and still on disk (emu run killed between export and delete) is deleted by the next run
+// before it makes its own, and is not booted.
+func TestNextRunDeletesAnExportedClone(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	exported := r.clonePath(999)
+	writeFile(t, filepath.Join(exported, "MACAddress.txt"), macSlots.mac(0))
+	w := r.d.ws(r.slug)
+	m, err := w.readMeta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Exported = filepath.Base(exported)
+	if err := w.writeMeta(m); err != nil {
+		t.Fatal(err)
+	}
+	var rc int
+	out := stderrOf(t, func() { rc, err = r.runSession(r.opts()) })
+	if err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	if want := "deleted " + exported + ": its workspace was exported"; !strings.Contains(out, want) {
+		t.Errorf("stderr %q; want %q", out, want)
+	}
+	got := r.log()
+	if len(got) < 2 || got[0] != "remove "+filepath.Base(exported) || got[1] != "emu-vm clone --mac 02:65:6d:75:00:01" {
+		t.Errorf("events %q; want the exported clone deleted, then the session's own, nothing booted for it", got)
+	}
+}
+
+// syncHost queues the host's HEAD as emu sync does, resetting to reset when it is not "".
+func (r *rig) syncHost(reset string) {
+	r.t.Helper()
+	src, err := repo.ResolveSeedSource(context.Background(), r.root, nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src, reset); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// What is queued after a session was killed goes to the next session, not away with the killed session's recovery.
+func TestNextRunAppliesWhatWasQueuedAfterACrash(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.guestSeeded = true
+	r.leftoverClone(999) // a session was killed after its workspace went in
+	r.syncHost("")       // emu sync
+	root := repo.Path{Root: r.root}
+	paths := func(name string) []repo.IncludePath {
+		writeFile(t, filepath.Join(r.root, name), "x\n")
+		p, err := repo.ParseIncludePaths(root, "--include", []string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	host := t.TempDir()
+	writeFile(t, filepath.Join(host, ".claude/CLAUDE.md"), "owner rules\n")
+	entry, err := homeseed.ParseEntry("~/.claude/CLAUDE.md", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := homeseed.Check(host, nil, []homeseed.Entry{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(filepath.Dir(r.root), "scripts", "gate.sh"), "x")
+	sib, err := siblings.Check(r.root, t.TempDir(), nil, []string{"../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dests, err := macLayout.siblingPaths(sib.Rels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.d.fx.r = &homeSeedGuest{rig: r, out: ".claude/CLAUDE.md\n"}
+	r.labels[macLayout.refreshExtract(macLayout.in)] = "receive home"
+	r.labels[macLayout.homeSeedCommand()] = "home seed"
+	r.labels[macLayout.siblingsCommand(dests, nil)] = "siblings"
+	spec := driver.SeedSpec{Root: root, Slug: r.slug, Include: paths("fix.env"), Context: paths("NOTES.md"), HomeSeed: home, Siblings: sib}
+	if err := r.d.Seed(context.Background(), r.idle(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v; events %q", rc, err, r.log())
+	}
+	for _, want := range []string{"ssh sync", "ssh extract include", "ssh context", "ssh home seed", "ssh siblings"} {
+		got := r.log()
+		if n := len(got) - len(slices.DeleteFunc(slices.Clone(got), func(e string) bool { return e == want })); n != 1 {
+			t.Errorf("the session ran %q %d times, want once; events %q", want, n, got)
+		}
+	}
+}
+
+func TestImportKeepsASyncQueuedAfterACrash(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.guestSeeded = true
+	r.leftoverClone(999)
+	r.syncHost("")
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+	if err := r.d.Export(context.Background(), r.idle(), job); err != nil {
+		t.Fatal(err)
+	}
+	if ss, err := r.d.ws(r.slug).syncs(); err != nil || len(ss) != 1 {
+		t.Errorf("syncs after the recovery %+v, %v; want the queued one", ss, err)
+	}
+}
+
+// What the killed session had applied is not applied again after its recovery, a reset above all.
+func TestRecoveryDoesNotReapplyAReset(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	r.syncHost(strings.Repeat("ab", 20))
+	r.events, r.toolHangs = nil, true
+	r.onTool = func(*fakeProc) { // the disk floor keeps the clone, unexported
+		r.mu.Lock()
+		r.vmFree = sys.GiB
+		r.mu.Unlock()
+	}
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.log(), "ssh sync") || !exists(r.clonePath(4242)) {
+		t.Fatalf("events %q; want the sync applied and the clone kept", r.log())
+	}
+
+	r.mu.Lock()
+	r.vmFree = 500 * sys.GiB
+	r.mu.Unlock()
+	r.toolHangs, r.onTool, r.events, r.d.pid = false, nil, nil, 4343
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v; events %q", rc, err, r.log())
+	}
+	if exists(r.clonePath(4242)) || slices.Contains(r.log(), "ssh sync") {
+		t.Errorf("events %q; want the clone recovered and the sync not applied again", r.log())
 	}
 }
 

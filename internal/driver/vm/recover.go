@@ -205,6 +205,9 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	if err := d.removeUnstarted(sc.discard); err != nil {
 		return err
 	}
+	if err := d.removeExported(sc.exported); err != nil {
+		return err
+	}
 	if len(sc.leftover) == 0 {
 		return nil
 	}
@@ -223,10 +226,21 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	return nil
 }
 
+// removeExported deletes clones whose export the store recorded (emu run killed between export and delete).
+func (d *Driver) removeExported(clones []string) error {
+	for _, b := range clones {
+		if err := d.fx.removeAll(b); err != nil {
+			return err
+		}
+		sys.Info("deleted %s: its workspace was exported", b)
+	}
+	return nil
+}
+
 // removeUnstarted deletes clones a session was killed in before its workspace went in, with a note. The store holds
-// everything they had: the stored tars and export, and the pending seed, syncs and include tar its start had not
-// applied. What the guest's disk held, a half-extracted tree and a host key nobody pinned, is no work and not worth
-// a recovery boot, which would export it over the store's last good copy.
+// everything they had: the stored tars and export, and the queued seed, syncs and include tar, which settle puts back
+// into the queue if the start had taken them out. What the guest's disk held, a half-extracted tree and a host key
+// nobody pinned, is no work and not worth a recovery boot, which would export it over the store's last good copy.
 func (d *Driver) removeUnstarted(clones []string) error {
 	for _, b := range clones {
 		if err := d.fx.removeAll(b); err != nil {
@@ -259,11 +273,8 @@ func (d *Driver) Reap(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, b := range sc.exported {
-			if err := d.fx.removeAll(b); err != nil {
-				return err
-			}
-			sys.Info("deleted %s: its workspace was exported", b)
+		if err := d.removeExported(sc.exported); err != nil {
+			return err
 		}
 		unstarted = append(unstarted, sc.discard...)
 	}

@@ -412,6 +412,9 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 		return err
 	}
 	w := d.ws(s.Slug)
+	if err := d.settle(s.Slug); err != nil {
+		return err
+	}
 	if err := w.ensure(); err != nil {
 		return err
 	}
@@ -550,6 +553,9 @@ func (d *Driver) queueContext(ctx context.Context, w wsDir, root repo.Path, path
 // 4.4): the clone does not exist between sessions. With reset (a commit src's bundle holds, "" for none) that session
 // also resets the clone's checked-out branch to it (wsscript.SyncScript).
 func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, src repo.SeedSource, reset string) error {
+	if err := d.settle(idle.Slug); err != nil {
+		return err
+	}
 	w := d.ws(idle.Slug)
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
@@ -612,6 +618,9 @@ func (d *Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (i
 // behind is booted and exported into the store first (design 4.7); a clone killed before its workspace was in is not
 // booted, and the store's export is read as it is. ErrNoClone when the store holds no export.
 func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.ExportJob) error {
+	if err := d.settle(idle.Slug); err != nil {
+		return err
+	}
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
 		return err
@@ -760,6 +769,11 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 	}
 	if len(sc.live) > 0 {
 		return workspace.LiveError{Slug: idle.Slug, Sessions: sc.live}
+	}
+	if scope == driver.ScopeHome { // the other scopes drop the queue
+		if err := d.settle(idle.Slug); err != nil {
+			return err
+		}
 	}
 	// A leftover clone holds a newer HOME and unimported work; the next import or run recovers both into the store.
 	if scope == driver.ScopeHome && len(sc.leftover) > 0 {

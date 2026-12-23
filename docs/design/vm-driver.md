@@ -456,7 +456,8 @@ without running a session. With a VM per session there are three models, and the
   `~/.local/state/emu/vm/ws/<slug>/`, holds:
   - `repo.tar`, `home.tar` and `export.bundle`;
   - `status`, the probe output with the host's haves at export time;
-  - `pending/` (seed bundle, sync bundles, include tar) and `meta.json`.
+  - `pending/` (seed bundle, sync bundles, include tar), `applied/` (what the started clone took from `pending/`) and
+    `meta.json`.
 
   The outbox of #84 (`emu-outbox/` in the agent's home) is part of `home.tar`. `emu outbox` reads it from there on
   the host with Go's `archive/tar`, as tar data only. It takes the regular `*.md` entries directly under
@@ -568,10 +569,21 @@ This section covers what happens to a VM session that ends without a clean stop.
   So a stopped clone with no record is not a leftover. The next `emu run` on the slug, `emu rm`, `--fresh`,
   `clean --home` and `emu reap` delete it with a note. `emu reap` does so only while no slot is held, since a
   starting session creates its clone before `emu-vm` holds its lock. `emu import` boots nothing for it and exports
-  from the store. `Status` and `Inventory` ignore it. The record is cleared when the next session starts, so a later
-  clone with the same pid-based name is not mistaken for it.
-- **Killed between export and delete.** `meta.json` records the export, and `emu reap` deletes clones whose lock is
-  free and whose export is recorded.
+  from the store. `Status` and `Inventory` ignore it. The records of the started and of the exported clone are cleared
+  when the next session starts, so a later clone with the same pid-based name is not mistaken for either.
+- **Killed between export and delete.** `meta.json` records the export, and `emu reap` or the next `emu run` deletes
+  clones whose lock is free and whose export is recorded.
+- **What was queued** (sync, `--include`, context, `home_seed`, siblings). `pending/` holds what the next session
+  applies, `applied/` what the started clone already holds. The rename comes before the `started` record: the other
+  order would leave a started clone beside a full `pending/`, which cannot be told from newly queued work. Recovering
+  a leftover drops `applied/` and leaves `pending/` for the next session. Before it reads or writes the queue, emu
+  settles `applied/`:
+  - the export of the started clone is recorded: it is removed;
+  - the started clone exists, or `vm_dir` is missing (an unmounted volume, the clone may come back): it is kept;
+  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins.
+
+  A leftover of an emu without `applied/` has its whole `pending/` counted as applied. `emu run --fresh` and `emu rm`
+  drop both directories.
 - **pf rules left loaded.** When `emu reap` can take the pf `flock` without waiting and no macOS slot lock is held, it runs
   `sudo -n vm-pf check`, then `down` unless nothing is loaded.
 
@@ -1287,8 +1299,11 @@ sections 2 to 5.
      taken after the clean script has removed the guest's build output, which is deleted with the clone anyway.
    - **The store** is `<StateDir>/vm/ws/<slug>/` with `meta.json` (repo, the clone whose export it holds), `status`
      (probe output and exit status as JSON), and `pending/` (`seed.bundle` with `seed.json`, `sync-<ns>.bundle` with
-     its refspec, `include.tar`). `pending/` is cleared only when an export is committed, so a session that fails
-     before its tool reapplies it next time; the seed is applied only to a guest without a finished clone. The export
+     its refspec, `include.tar`). Once the workspace is in the guest, `pending/` is renamed to `applied/` and then the
+     clone is recorded as started, so what is queued later is kept apart. `applied/` is removed only when an export is
+     committed, and its contents are queued again when the recorded clone is gone without one (4.7). A session that
+     fails before the rename reapplies `pending/` next time; the seed is applied only to a guest without a finished
+     clone. The export
      is staged and renamed into place; until `meta.json` names the clone, the clone counts as unexported. All four
      export files share one cap: half the state volume's free space above 10 GiB.
    - **Leftover clones** are `vm_dir/sessions/<slug>-<pid>.bundle` with a free lock that `meta.json` names as
