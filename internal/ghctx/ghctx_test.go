@@ -926,6 +926,22 @@ func TestShowDraftSummarisesLinksMentionsAndHiddenHTML(t *testing.T) {
 	}
 }
 
+// Schemes, tag names and attribute names are case-insensitive; an image is not listed again as a link.
+func TestShowDraftSummarisesUpperCaseLinksAndImages(t *testing.T) {
+	for body, want := range map[string]string{
+		"[x](HTTPS://evil.example/a)":            "links:  evil.example\n",
+		`<IMG SRC="HTTPS://evil.example/p.png">`: "images: 1 (evil.example)\n",
+		"![x](HTTPS://IMG.evil.example/p)":       "images: 1 (img.evil.example)\n",
+		"<Img Src='http://evil.example/p'>":      "images: 1 (evil.example)\n",
+	} {
+		var b bytes.Buffer
+		ShowDraft(&b, Draft{File: "a.md", Op: Create, Title: "t", Body: body + "\n"}, "acme/tracker", nil)
+		if got := b.String(); !strings.Contains(got, want) || strings.HasPrefix(want, "images:") && strings.Contains(got, "links:") {
+			t.Errorf("%s: want %q and no link for an image:\n%s", body, want, got)
+		}
+	}
+}
+
 func TestShowDraftStatesVisibility(t *testing.T) {
 	for out, want := range map[string]string{
 		`{"visibility":"PUBLIC"}`:  "acme/tracker (PUBLIC)",

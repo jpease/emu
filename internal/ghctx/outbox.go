@@ -538,8 +538,8 @@ func readyDetail(d Draft) string {
 }
 
 var (
-	imageRe   = regexp.MustCompile(`!\[[^\]]*\]\(\s*<?([^)\s>]*)|<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]*)`)
-	urlRe     = regexp.MustCompile(`https?://[^\s)>\]"'<]+`)
+	imageRe   = regexp.MustCompile(`(?i)!\[[^\]]*\]\(\s*<?([^)\s>]*)|<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]*)`)
+	urlRe     = regexp.MustCompile(`(?i)https?://[^\s)>\]"'<]+`)
 	mentionRe = regexp.MustCompile("(?:^|[^\\w`/@])@([A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_-]+)?)")
 )
 

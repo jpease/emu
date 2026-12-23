@@ -307,3 +307,28 @@ func TestBranchStatusSanitizesBranchAndKeepsRef(t *testing.T) {
 		t.Errorf("shown name found the branch: %+v", s)
 	}
 }
+
+// A submodule pointer git is set to ignore is in the branch's files and its review list all the same.
+func TestReviewJSONListsAnIgnoredSubmodule(t *testing.T) {
+	for _, ig := range submoduleIgnores {
+		t.Run(ig.name, func(t *testing.T) {
+			useScanner(t, &fakeScanner{missing: true})
+			host, agent := agentClone(t)
+			ignoredSubmodule(t, host, agent, ig.gitmodules, ig.config)
+			bumpSubmodule(t, agent, "2")
+			gitT(t, host, "fetch", "-q", agent, "main:refs/agent/s/feat")
+			heads, err := importedHeads(host, "refs/agent/s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := reviewJSON(&out, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+				t.Fatal(err)
+			}
+			b := decodeReview(t, out.Bytes()).Branches[0]
+			if len(b.Files) != 1 || b.Files[0].Path != "lib" || len(b.Review) != 1 || b.Review[0].Path != "lib" {
+				t.Errorf("files %+v, review %+v, want lib in both", b.Files, b.Review)
+			}
+		})
+	}
+}

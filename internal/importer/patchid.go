@@ -17,7 +17,8 @@ import (
 // binary changes in full: a change keeps its id when it is rebased past nearby edits, and the id depends on the
 // commits alone. An id says which lines changed in which file and nothing of where, so a match counts only once a
 // merge at the matching commit confirms the place (PatchesIn).
-var patchDiffArgs = []string{"-p", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--binary", "--no-color"}
+var patchDiffArgs = []string{"-p", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--binary", "--no-color",
+	allSubmodules, "--submodule=short"} // diff.submodule=log prints a pointer change as text patch-id does not read
 
 // maxPatchPaths is how many paths a patch id check limits the other side's commits to (PatchesHeld); a branch that
 // changes more is checked against every commit of the other side, whole.
@@ -103,7 +104,7 @@ func BranchPatches(repo, other, tip string) (Patches, error) {
 }
 
 // patchesVersion is the version of the rule BranchPatches answers by and of its cache's layout.
-const patchesVersion = 2
+const patchesVersion = 3
 
 // PatchCache keeps BranchPatches' answers by the pair (other, tip) in a file, as the landed check's are (D-158): an
 // answer is a function of the two commits under a fixed rule. A failure is not kept. The zero value keeps nothing.
@@ -169,7 +170,7 @@ func PatchesHeld(repo, sha, tip string) bool {
 	if err != nil || base == "" {
 		return false
 	}
-	out, err := gitOutput(repo, nil, []string{"diff", "--name-only", "-z", "--no-renames", base, sha}, "diff")
+	out, err := gitOutput(repo, nil, []string{"diff", "--name-only", "-z", "--no-renames", allSubmodules, base, sha}, "diff")
 	if err != nil {
 		return false
 	}
@@ -191,7 +192,7 @@ func PatchesHeld(repo, sha, tip string) bool {
 // patchIDs is the patch id of each non-merge commit revs name (git log's revisions), limited to paths (nil: every
 // path), newest first; a commit with no change in them has none.
 func patchIDs(repo string, paths []string, revs ...string) ([]PatchCommit, error) {
-	args := append(append([]string{"log", "--no-merges", "--format=commit %H"}, patchDiffArgs...), revs...)
+	args := append(append([]string{"log", "--root", "--no-merges", "--format=commit %H"}, patchDiffArgs...), revs...)
 	log, err := gitOutput(repo, nil, pathArgs(args, paths), "log")
 	if err != nil {
 		return nil, err

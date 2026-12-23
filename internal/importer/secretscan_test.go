@@ -93,6 +93,20 @@ func TestGitleaksArgsIgnoreRepoControls(t *testing.T) {
 		!strings.Contains(opts, "--text") || !strings.Contains(opts, "--no-textconv") || !strings.Contains(opts, "--no-ext-diff") {
 		t.Errorf("log opts = %q", opts)
 	}
+	opts := strings.Fields(args[slices.Index(args, "--log-opts")+1])
+	for _, want := range []string{"--no-color", "--no-renames", "--no-show-signature", "--no-decorate", "--no-abbrev-commit",
+		"--date=default", "--format=medium", "--submodule=short", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
+		"--diff-merges=first-parent"} {
+		if !slices.Contains(opts, want) {
+			t.Errorf("log opts %q lack %q", opts, want)
+		}
+	}
+	for _, want := range []string{"GIT_CONFIG_COUNT=4", "GIT_CONFIG_KEY_2=log.showRoot", "GIT_CONFIG_VALUE_2=true",
+		"GIT_CONFIG_KEY_3=core.quotePath", "GIT_CONFIG_VALUE_3=true"} {
+		if !slices.Contains(f.env, want) {
+			t.Errorf("git env %q lacks %q", f.env, want)
+		}
+	}
 	gitDir := gitT(t, r, "rev-parse", "--absolute-git-dir")
 	if !slices.Contains(f.env, "GIT_DIR="+gitDir) || !slices.Contains(f.env, "GIT_CONFIG_VALUE_0=/dev/null") {
 		t.Errorf("git env %q does not point at %s with hooks off", f.env, gitDir)
@@ -356,5 +370,101 @@ func TestScanTextUsesEmuConfigAndReportsRuleAndLine(t *testing.T) {
 	}
 	if got := scanText(&fakeScanner{missing: true}, "x"); !got.Skipped {
 		t.Errorf("missing scanner: %+v", got)
+	}
+}
+
+// With the real gitleaks: a secret is found under every name it has, whatever the host's git config, and the finding
+// names the whole path and the commit.
+func TestScanCannotBeSidestepped(t *testing.T) {
+	if _, err := exec.LookPath("gitleaks"); err != nil {
+		t.Skip("gitleaks is not installed")
+	}
+	secret := "token = \"ghp_" + "x7Kq2LmN9pRsT4vWyZ1aB3cD5eF6gH8jK0Lm\"\n"
+	plain := func(file string, config ...string) func(t *testing.T, host, agent string) {
+		return func(t *testing.T, host, agent string) {
+			for _, kv := range config {
+				k, v, _ := strings.Cut(kv, "=")
+				gitT(t, host, "config", k, v)
+			}
+			commitFile(t, agent, file, secret)
+		}
+	}
+	for name, tc := range map[string]struct {
+		setup func(t *testing.T, host, agent string)
+		file  string // named in the report with the commit that added it; "" when only the block is checked
+	}{
+		"renamed": {setup: func(t *testing.T, _, agent string) {
+			commitFile(t, agent, "logo.svg", secret)
+			gitT(t, agent, "mv", "logo.svg", "conf.py")
+			gitT(t, agent, "commit", "-qm", "rename")
+		}},
+		"backslash":     {setup: plain(`conf\`)},
+		"color.ui":      {setup: plain("conf.py", "color.ui=always"), file: "conf.py"},
+		"color.diff":    {setup: plain("conf.py", "color.diff=always"), file: "conf.py"},
+		"format.pretty": {setup: plain("src/conf.py", "format.pretty=oneline"), file: "src/conf.py"},
+		"diff.noprefix": {setup: plain("src/conf.py", "diff.noprefix=true"), file: "src/conf.py"},
+		"log.date":      {setup: plain("conf.py", "log.date=relative"), file: "conf.py"},
+		"log.abbrev":    {setup: plain("conf.py", "log.abbrevCommit=true"), file: "conf.py"},
+		"root commit": {setup: func(t *testing.T, host, agent string) {
+			gitT(t, host, "config", "log.showRoot", "false")
+			gitT(t, agent, "checkout", "-q", "--orphan", "fresh")
+			gitT(t, agent, "rm", "-rqf", ".")
+			commitFile(t, agent, "conf.py", secret)
+		}, file: "conf.py"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, agent := agentClone(t)
+			useScanner(t, execRunner{name: "gitleaks"})
+			tc.setup(t, host, agent)
+			sha := gitT(t, agent, "rev-parse", "HEAD")
+			bundle := filepath.Join(t.TempDir(), "export.bundle")
+			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+			out, err := importInto(t, host, bundle, Acceptance{})
+			if err == nil {
+				t.Fatalf("imported:\n%s", out)
+			}
+			if tc.file != "" && (!strings.Contains(out, " "+tc.file+":1  ") || !strings.Contains(out, "commit "+sha[:12])) {
+				t.Errorf("report does not name %s and commit %s:\n%s", tc.file, sha[:12], out)
+			}
+		})
+	}
+}
+
+// A deleted file named with a trailing backslash makes gitleaks give a later finding another commit's name. A merge
+// that took the file from the host must not take such a finding with it.
+func TestMisnamedFindingIsNotDroppedAsTaken(t *testing.T) {
+	report := `[{"RuleID":"r","StartLine":1,"File":"z","Commit":"c1"}]`
+	useScanner(t, &fakeScanner{out: report})
+	r := initRepo(t)
+	taken := map[commitPath]bool{{"c1", "z"}: true}
+	if s := scanBranch(r, "a..b", nil, taken); len(s.findings) != 0 {
+		t.Errorf("taken finding kept: %+v", s)
+	}
+	deleted := []commitChange{{"c2", change{path: `x\`, oldMode: 0o100644}}}
+	if s := scanBranch(r, "a..b", deleted, taken); len(s.findings) != 1 || s.state != scanDone {
+		t.Errorf("scan = %+v, want the finding kept", s)
+	}
+	added := []commitChange{{"c2", change{path: `y\`, newMode: 0o100644}}}
+	s := scanBranch(r, "a..b", added, taken)
+	if s.state != scanFailed || len(s.findings) != 1 || !strings.Contains(s.String(), `ends in a backslash: y\`) ||
+		!strings.Contains(s.String(), "z:1  r  commit c1") {
+		t.Errorf("scan = %+v\n%s", s, s)
+	}
+}
+
+func TestUnscannedPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		c    change
+		want string
+	}{
+		{"added", change{path: `a/conf\`, newMode: 0o100644}, `a/conf\`},
+		{"changed", change{path: `conf\`, oldMode: 0o100644, newMode: 0o100755}, `conf\`},
+		{"deleted", change{path: `conf\`, oldMode: 0o100644}, ""},
+		{"inside the name", change{path: `co\nf`, newMode: 0o100644}, ""},
+	} {
+		if got := unscannedPath([]commitChange{{"c", tc.c}}); got != tc.want {
+			t.Errorf("%s: unscannedPath = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

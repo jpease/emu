@@ -209,3 +209,31 @@ func TestPatchesWithAMergeNeedTheSquash(t *testing.T) {
 		t.Error("a squash of feat's whole change does not hold it")
 	}
 }
+
+// A branch whose file main took, but not its submodule pointer, is not held.
+func TestPatchesHeldCountsAnIgnoredSubmodule(t *testing.T) {
+	for _, ig := range append(submoduleIgnores, struct{ name, gitmodules, config string }{name: "diff.submodule=log"}) {
+		t.Run(ig.name, func(t *testing.T) {
+			r := initRepo(t)
+			gitT(t, r, "checkout", "-q", "-b", "main")
+			commitFile(t, r, ".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n"+ig.gitmodules)
+			bumpSubmodule(t, r, "1")
+			gitT(t, r, "checkout", "-q", "-b", "feat")
+			commitFile(t, r, "f", "change\n")
+			bumpSubmodule(t, r, "2")
+			feat := gitT(t, r, "rev-parse", "HEAD")
+			gitT(t, r, "checkout", "-q", "main")
+			commitFile(t, r, "g", "own\n") // main takes f as a commit of its own
+			commitFile(t, r, "f", "change\n")
+			switch {
+			case ig.config != "":
+				gitT(t, r, "config", ig.config, "all")
+			case ig.name == "diff.submodule=log":
+				gitT(t, r, "config", "diff.submodule", "log")
+			}
+			if PatchesHeld(r, feat, gitT(t, r, "rev-parse", "HEAD")) {
+				t.Error("held, though main lacks the pointer change")
+			}
+		})
+	}
+}

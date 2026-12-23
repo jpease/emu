@@ -182,7 +182,7 @@ func undoneLater(repo, commit, tip string, paths []string) bool {
 	if err != nil || len(undo) == 0 {
 		return err != nil
 	}
-	args := append(append([]string{"log", "--no-merges", "--format=commit %H"}, patchDiffArgs...), tip, "^"+commit)
+	args := append(append([]string{"log", "--root", "--no-merges", "--format=commit %H"}, patchDiffArgs...), tip, "^"+commit)
 	later, err := gitOutput(repo, nil, pathArgs(args, paths), "log")
 	if err != nil {
 		return true
@@ -218,7 +218,7 @@ func filePatches(diff []byte, commit string) []byte {
 
 // changedPaths is the paths the diff from a to b changes, renames off.
 func changedPaths(repo, a, b string) ([]string, error) {
-	out, err := gitOutput(repo, nil, []string{"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", a, b}, "diff")
+	out, err := gitOutput(repo, nil, []string{"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", allSubmodules, a, b}, "diff")
 	if err != nil || len(out) == 0 {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func landedNamed(repo, name, sha, tip string) bool {
 }
 
 // heldVersion is the version of the rule Landed answers by and of its cache's layout.
-const heldVersion = 2
+const heldVersion = 3
 
 // LandedCache keeps Landed's answers by the pair (branch tip, checked tip) and the name the closing-reference rule
 // matched by in a file, as the landed check's are (D-158): the answer is a function of those under a fixed rule, so a

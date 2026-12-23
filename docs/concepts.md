@@ -383,6 +383,9 @@ The repo key `block_paths` adds the owner's own paths. Entries are literal root-
 `accept_risky_paths`, and are reported as `block_paths <entry>`. Only a strictly deeper `accept_risky_paths` entry
 accepts a path below one.
 
+Paths are matched in any case, and `block_paths`, `context` and the built-in lists also match other Unicode spellings
+that macOS opens as the same file, such as a ligature for two letters.
+
 ## What persists in HOME
 
 A repo's HOME (`emu-home-<slug>`, or `home.tar` in the macOS VM store) is not reset between sessions. Whatever one

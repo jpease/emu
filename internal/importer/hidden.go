@@ -79,8 +79,8 @@ func refuseUnscannable(branch string, large []largeFile) error {
 func scanHidden(repo, revs string) ([]hiddenFile, error) {
 	ctx, cancel := repoContext()
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, "-c", "core.quotePath=false", "log", "--src-prefix=a/", "--dst-prefix=b/", "-p", "-m", "--text", "--no-ext-diff", "--no-textconv", "--no-color",
-		"--no-show-signature", "--format=", revs)...)
+	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, "-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--src-prefix=a/", "--dst-prefix=b/", "-p",
+		"--diff-merges=separate", "--no-renames", "--submodule=short", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature", "--format=", revs)...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.StdoutPipe()
 	if err != nil {

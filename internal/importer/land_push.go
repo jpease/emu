@@ -270,7 +270,7 @@ func pushCIChanges(t LandTarget, commit, from, track string, extra []string, all
 	if err != nil {
 		return nil, err
 	}
-	out, err := reviewOutput(repo, "log", "--no-merges", "--format=", "--name-only", "-z", "--no-renames", commit, "^"+track)
+	out, err := reviewOutput(repo, "log", "--root", "--no-merges", "--format=", "--name-only", "-z", "--no-renames", allSubmodules, commit, "^"+track)
 	if err != nil {
 		return nil, sys.Errorf("git log %s: %v", short12(commit), err)
 	}

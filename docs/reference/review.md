@@ -32,7 +32,7 @@ Paths shortened: `/path/to/repo` stands for the repo's real path. The command ex
 
 ## The branch view
 
-- After the commit list, `--branch` names every path some commit changed that the final diff does not show (added and removed, or changed and reverted). For each path it gives the commits and the `git -C <repo> log -p --no-ext-diff --no-textconv <revs> -- <path>` that shows it.
+- After the commit list, `--branch` names every path some commit changed that the final diff does not show (added and removed, or changed and reverted). For each path it gives the commits and the `git -C <repo> log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv <revs> -- <path>` that shows it.
 - The diff header names the full tip commit.
 - Under each branch's heading, the `state:` line gives its state and verify class. A flagged branch has its base's result beside the flag, as `emu task ls` words it: `state: imported; verify flagged (base fails too)`, or `flagged (base passed)`, `flagged (base timed out)`, `flagged (base could not start)`, `flagged (base not run)`. The base's own result is on a separate line further down, and never unflags the branch.
 - The last lines are two commands:
@@ -49,7 +49,7 @@ An import report lists three groups of changes per branch:
 
 - `HOOKS AND AGENT CONFIG`: changes that block the import. These are changes to hooks, git checkout config, and agent or editor config. Git checkout config is `.gitattributes`, `.lfsconfig` and `.gitmodules`, which pick the filters and merge drivers git runs on a merge or checkout.
 - `ACCEPTED BY HOST POLICY`: changes the repo's `accept_risky_paths` lets through, each naming the entry that accepted it. A path declared as context is never in this section. A committed change to one blocks with the reason `context <entry>: committed in the session`, whatever else it matches, and only `--accept-risky` imports it.
-- `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. `container build` covers `Dockerfile` and `Containerfile` at any depth (also `Dockerfile.<name>`, `Dockerfile-<name>`, `Dockerfile_<name>` and `<name>.Dockerfile`), `compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml` and their variants such as `compose.override.yaml` or `docker-compose-dev.yml`, and `docker-bake.hcl` or `docker-bake.json` with their variants such as `docker-bake.override.hcl`. Names match in any case. A container build file under `.devcontainer/` blocks as editor config, and one under `.github/` is listed as `build, CI or toolchain`.
+- `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. `container build` covers `Dockerfile` and `Containerfile` at any depth (also `Dockerfile.<name>`, `Dockerfile-<name>`, `Dockerfile_<name>` and `<name>.Dockerfile`), `compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml` and their variants such as `compose.override.yaml` or `docker-compose-dev.yml`, and `docker-bake.hcl` or `docker-bake.json` with their variants such as `docker-bake.override.hcl`. Names match in any case. A container build file under `.devcontainer/` blocks as editor config, and one under `.github/` is listed as `build, CI or toolchain`. A changed submodule pointer is listed even when `.gitmodules` or git config says to ignore the submodule.
 
 One blocking change stops the whole import (exit 1, no refs written), even when others are accepted. The refusal's `try:` line is the `git log -p` review of the first blocked branch.
 
@@ -64,7 +64,7 @@ One blocking change stops the whole import (exit 1, no refs written), even when 
      AGENTS.md  (agent config; accept_risky_paths AGENTS.md)
 ```
 
-The assessment reads every commit of the imported range with one `git log --raw -m`, not only the diff from where the branch left `HEAD`. A path that blocks or needs review in any commit is listed even if a later commit undoes it. When the final diff does not show that flag, the entry adds `; only in commit <sha12>` (the oldest commit carrying it). A blocking one blocks the import. Merge commits are read against each parent. A path a merge takes unchanged (content and mode, or absence) from a parent the host's own history holds is left out, with its secret findings: merging the host's branch does not flag the owner's changes. The branch's final state is compared with every merge base it has with `HEAD`.
+The assessment reads every commit of the imported range with one `git log --raw`, not only the diff from where the branch left `HEAD`. A path that blocks or needs review in any commit is listed even if a later commit undoes it. When the final diff does not show that flag, the entry adds `; only in commit <sha12>` (the oldest commit carrying it). A blocking one blocks the import. Merge commits are read against each parent. A path a merge takes unchanged (content and mode, or absence) from a parent the host's own history holds is left out, with its secret findings: merging the host's branch does not flag the owner's changes. The branch's final state is compared with every merge base it has with `HEAD`.
 
 Between the flags and the secret scan, the report lists each file whose added lines carry hidden or bidi characters anywhere in the imported range (`git log -p`, streamed). Each file appears once, with the number of such characters. This flags the branch for review and never blocks the import:
 
@@ -86,7 +86,9 @@ An import report ends with the secret scan of the branch's commits since it left
 ```
 
 - The scan runs `gitleaks git` from `PATH` (`brew install gitleaks`) in a temporary directory of emu's, on the repo's git directory.
-- It uses gitleaks' default rules and `--ignore-gitleaks-allow`. The repo's `.gitleaks.toml` and `.gitleaksignore` are not read. git runs with hooks, `fsmonitor`, `textconv` and external diff drivers off.
+- It uses gitleaks' default rules and `--ignore-gitleaks-allow`. The repo's `.gitleaks.toml` and `.gitleaksignore` are not read. git runs with hooks, `fsmonitor`, `textconv` and external diff drivers off, and your `color.*`, `log.*`, `diff.*` and `format.pretty` settings do not change what is scanned.
+- A renamed file is scanned as a new file under its new name, so moving a file that holds a finding blocks again.
+- A file whose name ends in a backslash cannot be read by gitleaks: adding or changing one is a failed scan.
 - `emu import` treats a finding or a failed scan like a hook change: nothing is imported (exit 1) unless `--accept-risky`. A missing `gitleaks` does not block.
 - The `--branch` diff shows the secret like any other line.
 

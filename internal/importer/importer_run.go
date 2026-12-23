@@ -360,11 +360,11 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	if err := scanAdditions(repo, revs, h.branch, &r); err != nil {
 		return branchReport{}, err
 	}
-	r.secrets = scanSecrets(secretScanner, repo, revs).without(taken)
+	r.secrets = scanBranch(repo, revs, hist, taken)
 	if r.count, err = repopkg.Git(context.Background(), repo, "rev-list", "--count", revs); err != nil {
 		r.count = "?"
 	}
-	r.stat, err = repopkg.Git(context.Background(), repo, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--stat-count=100", base, h.sha)
+	r.stat, err = repopkg.Git(context.Background(), repo, "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--stat", "--stat-count=100", base, h.sha)
 	r.hasStat = err == nil
 	a.analyses.put(key, r)
 	return r, nil
@@ -375,7 +375,7 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 // in the history the owner merges and is checked out when they rebase, bisect or cherry-pick.
 func branchHistory(repo, branch, revs string) ([]commitChange, map[commitPath]bool, error) {
 	logOut, err := repopkg.GitCapped(context.Background(), repo, maxRawLen, "the commits' changed paths", "log", "--no-ext-diff", "--no-textconv",
-		"--no-show-signature", logRawFormat, "--raw", "-z", "--no-renames", "-m", revs)
+		"--no-show-signature", logRawFormat, "--raw", "-z", "--no-renames", "--diff-merges=separate", "--root", allSubmodules, revs)
 	var trunk trunkMerges
 	if err == nil {
 		trunk, err = readTrunkMerges(repo, revs)
@@ -394,9 +394,14 @@ func branchHistory(repo, branch, revs string) ([]commitChange, map[commitPath]bo
 	return hist, taken, nil
 }
 
+// allSubmodules goes on every diff and log that compares commits or trees. git leaves a changed submodule pointer out
+// of them when .gitmodules or git config says to ignore the submodule, and the change would be imported or landed
+// unseen. The option overrides both; `-c diff.ignoreSubmodules` does not override .gitmodules.
+const allSubmodules = "--ignore-submodules=none"
+
 // rawDiff is `git diff --raw -z` from base to sha, refused when it prints more than maxRawLen bytes.
 func rawDiff(repo, base, sha string) (string, error) {
-	return repopkg.GitCapped(context.Background(), repo, maxRawLen, "the changed paths", "diff", "--no-ext-diff", "--no-textconv", "--raw", "-z",
+	return repopkg.GitCapped(context.Background(), repo, maxRawLen, "the changed paths", "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--raw", "-z",
 		"--no-renames", base, sha)
 }
 

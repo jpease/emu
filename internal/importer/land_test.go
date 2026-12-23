@@ -1296,3 +1296,52 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		checkout(t, s, one)
 	})
 }
+
+func TestLandShowsAnIgnoredSubmodule(t *testing.T) {
+	for _, ig := range submoduleIgnores {
+		t.Run(ig.name, func(t *testing.T) {
+			f := newLandFixture(t)
+			// bump commits lib, with file when it is named, in the agent's clone and imports the branch.
+			bump := func(digit, file string) {
+				if file != "" {
+					writeFile(t, f.agent, file)
+					gitT(t, f.agent, "add", file)
+				}
+				bumpSubmodule(t, f.agent, digit)
+				gitT(t, f.host, "fetch", "-q", f.agent, "+HEAD:refs/agent/"+f.slug.String()+"/feat")
+			}
+			writeFile(t, f.agent, ".gitmodules")
+			if err := os.WriteFile(filepath.Join(f.agent, ".gitmodules"),
+				[]byte("[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n"+ig.gitmodules), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, f.agent, "add", ".gitmodules")
+			bump("1", "")
+			gitT(t, f.host, "merge", "-q", "--no-edit", "refs/agent/"+f.slug.String()+"/feat")
+			if ig.config != "" {
+				gitT(t, f.host, "config", ig.config, "all")
+			}
+
+			bump("2", "other.txt")
+			p := f.plan(t, false)
+			if !slices.Contains(p.Steps[0].Paths, "lib") || !strings.Contains(p.Confirmation.Untrusted.DiffStat, "lib") {
+				t.Errorf("paths %q, stat %q: the submodule change is hidden", p.Steps[0].Paths, p.Confirmation.Untrusted.DiffStat)
+			}
+			i := slices.IndexFunc(p.Confirmation.Landings[0].Untrusted.Lists, func(l ConfirmList) bool { return l.ID == ListReviewBeforeBuild })
+			if i < 0 || !slices.Contains(p.Confirmation.Landings[0].Untrusted.Lists[i].Entries, "lib  (submodule)") {
+				t.Errorf("lists = %+v, want lib  (submodule)", p.Confirmation.Landings[0].Untrusted.Lists)
+			}
+			if err := f.land(p); err != nil {
+				t.Fatal(err)
+			}
+
+			bump("3", "") // only the pointer changes
+			if err := f.land(f.plan(t, false)); err != nil {
+				t.Fatal(err)
+			}
+			if got := gitT(t, f.host, "ls-tree", "HEAD", "lib"); !strings.Contains(got, strings.Repeat("3", 40)) {
+				t.Errorf("lib = %q, want the pointer landed", got)
+			}
+		})
+	}
+}

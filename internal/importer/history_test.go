@@ -2,6 +2,7 @@ package importer
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -168,7 +169,7 @@ func TestReadBranchListsBuildScriptAddedThenRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"== changed in a commit, absent from the diff below", "build.rs  (commit ", "log -p --text --no-ext-diff --no-textconv", "-- build.rs"} {
+	for _, want := range []string{"== changed in a commit, absent from the diff below", "build.rs  (commit ", "log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv", "-- build.rs"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("review text lacks %q:\n%s", want, text)
 		}
@@ -267,5 +268,134 @@ func TestReviewJSONReverted(t *testing.T) {
 	}
 	if len(d.Files) != 1 || d.Files[0].Path != "keep.txt" || len(d.Files[0].Commits) != 1 || d.Files[0].Commits[0] != keep {
 		t.Errorf("files = %+v", d.Files)
+	}
+}
+
+// The host's log settings can hide neither a merge's nor a root commit's changes from the path checks.
+func TestHistoryChecksIgnoreLogConfig(t *testing.T) {
+	hookMerge := func(t *testing.T, agent string) {
+		gitT(t, agent, "checkout", "-qb", "side")
+		commitFile(t, agent, "side.txt", "s\n")
+		gitT(t, agent, "checkout", "-q", "main")
+		commitFile(t, agent, "main.txt", "m\n")
+		gitT(t, agent, "merge", "-q", "--no-commit", "--no-ff", "side")
+		commitFile(t, agent, ".husky/pre-commit", "#!/bin/sh\n")
+		removeCommit(t, agent, ".husky/pre-commit")
+	}
+	for _, tc := range []struct {
+		config, value string
+		build         func(t *testing.T, agent string)
+	}{
+		{"log.diffMerges", "off", hookMerge},
+		{"log.diffMerges", "cc", hookMerge},
+		{"log.showRoot", "false", func(t *testing.T, agent string) {
+			gitT(t, agent, "checkout", "-q", "--orphan", "fresh")
+			gitT(t, agent, "rm", "-rqf", ".")
+			commitFile(t, agent, ".husky/pre-commit", "#!/bin/sh\n")
+			removeCommit(t, agent, ".husky/pre-commit")
+		}},
+	} {
+		t.Run(tc.config+"="+tc.value, func(t *testing.T) {
+			host, agent := agentClone(t)
+			gitT(t, host, "config", tc.config, tc.value)
+			tc.build(t, agent)
+			_, r := agentBranchReport(t, host, agent)
+			if _, ok := flagFor(r.v.block, ".husky/pre-commit"); !ok {
+				t.Errorf("block = %+v, want .husky/pre-commit", r.v.block)
+			}
+		})
+	}
+}
+
+// The printed review commands show a change made only in a merge, also with the host's log.diffMerges off.
+func TestBlockedLogShowsMergeChanges(t *testing.T) {
+	for _, diffMerges := range []string{"", "off"} {
+		host, agent := agentClone(t)
+		if diffMerges != "" {
+			gitT(t, host, "config", "log.diffMerges", diffMerges)
+		}
+		gitT(t, agent, "checkout", "-qb", "one")
+		commitFile(t, agent, "b", "b\n")
+		gitT(t, agent, "checkout", "-qb", "two", "main")
+		commitFile(t, agent, "c", "c\n")
+		gitT(t, agent, "merge", "-q", "--no-commit", "one")
+		commitFile(t, agent, ".husky/pre-commit", "echo from-the-merge\n")
+		gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/s/feat")
+		sha := gitT(t, agent, "rev-parse", "HEAD")
+		shows := func(command string) {
+			t.Helper()
+			out, err := exec.Command("sh", "-c", command).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "+echo from-the-merge") {
+				t.Errorf("log.diffMerges=%q: %s: %v\n%s", diffMerges, command, err, out)
+			}
+		}
+		shows(blockedLog(host, head{sha: sha}, ""))
+
+		removeCommit(t, agent, ".husky/pre-commit")
+		_, r := agentBranchReport(t, host, agent)
+		text := revertedText(host, "HEAD.."+gitT(t, agent, "rev-parse", "HEAD"), reverted(r.touched))
+		_, command, ok := strings.Cut(text, "\n    ")
+		if !ok {
+			t.Fatalf("no per-path command in %q", text)
+		}
+		command, _, _ = strings.Cut(command, "\n")
+		shows(command)
+	}
+}
+
+// submoduleIgnores are the ways git is told to leave the submodule lib out of a comparison: the line its .gitmodules
+// entry gets, and the host setting.
+var submoduleIgnores = []struct{ name, gitmodules, config string }{
+	{".gitmodules ignore=all", "\tignore = all\n", ""},
+	{"submodule.lib.ignore=all", "", "submodule.lib.ignore"},
+	{"diff.ignoreSubmodules=all", "", "diff.ignoreSubmodules"},
+}
+
+// ignoredSubmodule commits the submodule lib on host and in agent's clone of it, ignored as ignore says.
+func ignoredSubmodule(t *testing.T, host, agent, gitmodules, config string) {
+	t.Helper()
+	commitFile(t, host, ".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n"+gitmodules)
+	bumpSubmodule(t, host, "1")
+	gitT(t, agent, "pull", "-q", "--ff-only")
+	if err := os.MkdirAll(filepath.Join(agent, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if config != "" {
+		gitT(t, host, "config", config, "all")
+	}
+}
+
+// bumpSubmodule commits lib pointing at the commit named by digit repeated.
+func bumpSubmodule(t *testing.T, dir, digit string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat(digit, 40)+",lib")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "lib "+digit)
+}
+
+func TestImportChecksAnIgnoredSubmodule(t *testing.T) {
+	for _, ig := range submoduleIgnores {
+		t.Run(ig.name, func(t *testing.T) {
+			useScanner(t, &fakeScanner{missing: true})
+			host, agent := agentClone(t)
+			ignoredSubmodule(t, host, agent, ig.gitmodules, ig.config)
+			bumpSubmodule(t, agent, "2")
+			bundle := filepath.Join(t.TempDir(), "export.bundle")
+			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+			if out, err := importInto(t, host, bundle, Acceptance{Block: []string{"lib"}}); err == nil || agentRefs(t, host) != "" {
+				t.Errorf("block_paths lib: err %v, refs %q\n%s", err, agentRefs(t, host), out)
+			}
+			if out, err := importInto(t, host, bundle, Acceptance{}); err != nil || !strings.Contains(out, "lib  (submodule)") {
+				t.Errorf("import: %v\n%s", err, out)
+			}
+
+			bumpSubmodule(t, agent, "1") // the final diff no longer shows lib
+			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+			if out, err := importInto(t, host, bundle, Acceptance{}); err != nil || !strings.Contains(out, "lib  (submodule; only in commit ") {
+				t.Errorf("undone bump: %v\n%s", err, out)
+			}
+		})
 	}
 }

@@ -81,12 +81,26 @@ func prefixLen(p, prefix []string) int {
 	return len(prefix)
 }
 
+// blockLen is prefixLen for what blocks: components are compared by foldPath, so other spellings of a name match too.
+// Never for accepting a path.
+func blockLen(p, prefix []string) int {
+	if len(prefix) == 0 || len(prefix) > len(p) {
+		return 0
+	}
+	for i, c := range prefix {
+		if foldPath(p[i]) != foldPath(c) {
+			return 0
+		}
+	}
+	return len(prefix)
+}
+
 // executableDepth is the number of leading components of p up to the end of its deepest executablePaths match, or 0.
 func executableDepth(p []string) int {
 	depth := 0
 	for start := range p {
 		for _, x := range executablePaths {
-			if n := prefixLen(p[start:], x); n > 0 {
+			if n := blockLen(p[start:], x); n > 0 {
 				depth = max(depth, start+n)
 			}
 		}
@@ -94,11 +108,12 @@ func executableDepth(p []string) int {
 	return depth
 }
 
-// longestEntry is the entry of entries covering p (p itself or a path below it) with the most components.
-func longestEntry(p []string, entries []string) (string, int) {
+// longestEntry is the entry of entries covering p (p itself or a path below it) with the most components, matched by
+// match (prefixLen or blockLen).
+func longestEntry(p []string, entries []string, match func(p, prefix []string) int) (string, int) {
 	best, bestLen := "", 0
 	for _, e := range entries {
-		if n := prefixLen(p, components(e)); n > bestLen {
+		if n := match(p, components(e)); n > bestLen {
 			best, bestLen = e, n
 		}
 	}
@@ -110,7 +125,7 @@ func longestEntry(p []string, entries []string) (string, int) {
 // at least as long as path's deepest executablePaths match.
 func (a Acceptance) accepts(path string) string {
 	p := components(path)
-	e, n := longestEntry(p, a.Paths)
+	e, n := longestEntry(p, a.Paths, prefixLen)
 	if n == 0 || n < executableDepth(p) {
 		return ""
 	}
@@ -119,7 +134,7 @@ func (a Acceptance) accepts(path string) string {
 
 // blockEntry is the block_paths entry covering path (path itself or a path below it), or "".
 func (a Acceptance) blockEntry(path string) string {
-	e, _ := longestEntry(components(path), a.Block)
+	e, _ := longestEntry(components(path), a.Block, blockLen)
 	return e
 }
 
@@ -127,7 +142,7 @@ func (a Acceptance) blockEntry(path string) string {
 // be deeper than block (naming the same path or a parent does not undo the owner's own block).
 func (a Acceptance) acceptsBelow(path, block string) string {
 	p := components(path)
-	e, n := longestEntry(p, a.Paths)
+	e, n := longestEntry(p, a.Paths, prefixLen)
 	if n <= len(components(block)) || n < executableDepth(p) {
 		return ""
 	}
@@ -136,6 +151,6 @@ func (a Acceptance) acceptsBelow(path, block string) string {
 
 // contextEntry is the context entry covering path (path itself or a path below it), or "".
 func (a Acceptance) contextEntry(path string) string {
-	e, _ := longestEntry(components(path), a.Context)
+	e, _ := longestEntry(components(path), a.Context, blockLen)
 	return e
 }

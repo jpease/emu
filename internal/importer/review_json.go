@@ -286,7 +286,7 @@ func branchDoc(repo string, h head, cur string, a Acceptance, rec *reviewedRecor
 	if err != nil {
 		return BranchDoc{}, sys.Errorf("cannot find a diff base for %s", sys.SanitizeLine(h.branch))
 	}
-	nums, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", base, h.sha)
+	nums, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--numstat", "-z", "--no-renames", base, h.sha)
 	if err != nil {
 		return BranchDoc{}, sys.Errorf("git diff %s: %v", sys.SanitizeLine(h.branch), err)
 	}

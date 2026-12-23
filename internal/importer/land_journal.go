@@ -430,7 +430,7 @@ func landComplete(j LandJournal) bool {
 	if p, err := gitPath(j.Root, "MERGE_HEAD"); err != nil || exists(p) {
 		return false
 	}
-	_, staged := reviewOutput(j.Root, "diff", "--quiet", "--cached", "--no-ext-diff", "--no-textconv")
+	_, staged := reviewOutput(j.Root, "diff", "--quiet", "--cached", "--no-ext-diff", "--no-textconv", allSubmodules)
 	if cur == j.Head || !landedOn(j, cur) || treeOf(j.Root, cur) != j.Tree || staged != nil {
 		return false
 	}

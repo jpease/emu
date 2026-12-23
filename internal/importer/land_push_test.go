@@ -111,11 +111,33 @@ func TestPushRangeOnlyTheSessionsCommits(t *testing.T) {
 	})
 }
 
+// A root commit's files count under a host's log.showRoot=false: here a workflow an unrelated history added and its merge removed.
+func TestPushCIChangesReadsRootCommits(t *testing.T) {
+	f := newStateFixture(t)
+	gitT(t, f.host, "config", "log.showRoot", "false")
+	gitT(t, f.host, "update-ref", "refs/remotes/origin/main", "HEAD")
+	work := gitT(t, f.agent, "branch", "--show-current")
+	gitT(t, f.agent, "checkout", "-q", "--orphan", "side")
+	gitT(t, f.agent, "rm", "-rqf", ".")
+	commitFile(t, f.agent, ".github/workflows/x.yml", "on: push\n")
+	gitT(t, f.agent, "checkout", "-q", work)
+	gitT(t, f.agent, "merge", "-q", "--no-commit", "--allow-unrelated-histories", "side")
+	gitT(t, f.agent, "rm", "-qf", ".github/workflows/x.yml") // in the merge, so only the root commit's own diff names it
+	gitT(t, f.agent, "commit", "-qm", "merge")
+	gitT(t, f.host, "fetch", "-q", f.agent, "+HEAD:refs/agent/"+f.slug.String()+"/feat")
+	ci, err := pushCIChanges(pushTarget(f), gitT(t, f.agent, "rev-parse", "HEAD"), "refs/remotes/origin/main", "refs/remotes/origin/main", nil, true)
+	if want := []string{".github/workflows/x.yml  (CI configuration)"}; err != nil || !slices.Equal(ci, want) {
+		t.Errorf("pushCIChanges = %q, %v; want %q", ci, err, want)
+	}
+}
+
 // A path is CI configuration under .github/workflows, .github/actions or a ci_paths entry, not beside them.
 func TestIsCIConfig(t *testing.T) {
 	for p, want := range map[string]bool{
 		".github/workflows/ci.yml": true, ".github/actions/setup/action.yml": true, ".github/workflows": true, ".gitlab-ci.yml": true,
 		"ci/jobs/a.yml": true, ".github/CODEOWNERS": false, ".github/workflows-old/x": false, "src/.github/workflows/x": false, "ci2/x": false,
+		// Spellings macOS opens as the same file.
+		".GitHub/Workflows/ci.yml": true, ".github/work\ufb02ows/ci.yml": true, "CI/a.yml": true,
 	} {
 		if got := isCIConfig(p, []string{".gitlab-ci.yml", "ci"}); got != want {
 			t.Errorf("isCIConfig(%q) = %v; want %v", p, got, want)

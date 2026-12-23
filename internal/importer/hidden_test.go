@@ -215,3 +215,24 @@ func TestScanAdditionsKeepsTheScanError(t *testing.T) {
 		t.Errorf("err = %v does not wrap the git error", err)
 	}
 }
+
+// A character added only by a merge is listed under a host's log.diffMerges=off.
+func TestScanHiddenReadsMergesWhateverTheConfig(t *testing.T) {
+	r := initRepo(t)
+	gitT(t, r, "config", "log.diffMerges", "off")
+	commitFile(t, r, "base.txt", "x\n")
+	base := gitT(t, r, "rev-parse", "HEAD")
+	gitT(t, r, "checkout", "-qb", "side")
+	commitFile(t, r, "side.txt", "s\n")
+	gitT(t, r, "checkout", "-q", "-")
+	commitFile(t, r, "main.txt", "m\n")
+	gitT(t, r, "merge", "-q", "--no-commit", "--no-ff", "side")
+	commitFile(t, r, "merged.txt", "a\u202eb\n")
+	got, err := scanHidden(r, base+"..HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(got, func(f hiddenFile) bool { return f.path == "merged.txt" }) {
+		t.Errorf("hidden = %+v, want merged.txt", got)
+	}
+}

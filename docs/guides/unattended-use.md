@@ -26,8 +26,8 @@ At the three security gates, the `try:` command shows what is refused and is nev
 
 - `emu policy check HOST --net NET` for `denied --allow`;
 - `emu outbox --show NAME REPO` for `outbox --file`;
-- for a blocked import, the `git -C REPO log -p --no-ext-diff --no-textconv HEAD..SHA` line the report prints. The
-  blocked branch is not written, so `emu review` cannot show it.
+- for a blocked import, the `git -C REPO log -p ... HEAD..SHA` line the report prints. The blocked branch is not
+  written, so `emu review` cannot show it.
 
 A usage error prints the error, the command's synopsis and `see emu <command> --help` instead, and exits 2.
 

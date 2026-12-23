@@ -420,6 +420,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - The session entrypoint no longer joins its guide block to the last line of a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
   without a final newline, and repairs files where it did. A Rust toolchain whose copy into HOME failed is discarded
   and seeded again at the next start (#354).
+- A secret can no longer slip past the import's secret scan by being renamed, by a file name ending in a backslash
+  (now a failed scan) or through your git config, and the path and hidden-character checks read merges and root
+  commits whatever your `log.*` settings are. Renamed files are now scanned under their new name, so moving a file
+  that holds a known finding blocks.
+- On macOS, other Unicode spellings of a blocked path, such as `.lfsconﬁg`, no longer get past the import's path
+  checks, and `ci_paths` and the workflow directories are matched the same way when `emu land` lists or refuses CI
+  changes.
+- A changed submodule pointer is listed at import, in `emu review` and in the `emu land` window, and blocks under
+  `block_paths`, even when git is set to ignore the submodule.
+- The review commands emu prints for blocked or reverted changes now show changes made in merge commits, and the
+  outbox draft preview lists the hosts of upper-case links and images.
 
 ## [0.5.0] - 2026-12-16
 

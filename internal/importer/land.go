@@ -606,7 +606,7 @@ func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, 
 // landedPaths is every path whose content differs between cur and tree, those of them cur does not have (added) and
 // those tree does not have (removed). cur may be a commit or a tree.
 func landedPaths(repo, cur, tree string) (paths, added, removed []string, err error) {
-	out, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--no-renames", cur, tree)
+	out, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--name-status", "-z", "--no-renames", cur, tree)
 	if err != nil {
 		return nil, nil, nil, sys.Errorf("git diff %s: %v", short12(cur), err)
 	}
@@ -721,7 +721,7 @@ func confirmationText(repo string, h head, r branchReport, from, statFrom, tree 
 
 // diffStat is the diff stat from cur to tree, sanitized.
 func diffStat(repo, cur, tree string) (string, error) {
-	stat, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--stat=120", "--stat-count=1000", cur, tree)
+	stat, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--stat=120", "--stat-count=1000", cur, tree)
 	if err != nil {
 		return "", sys.Errorf("git diff --stat %s: %v", short12(tree), err)
 	}
@@ -761,14 +761,11 @@ func confirmLists(r branchReport, ci, closes []string) []ConfirmList {
 var ciConfigPaths = []string{".github/workflows", ".github/actions"}
 
 // isCIConfig reports whether path is CI configuration: one of ciConfigPaths or extra (the repo's ci_paths, literal
-// paths without a trailing slash), or below one.
+// paths without a trailing slash), or below one. Names are compared as blocked paths are (blockLen): it decides what a
+// push refuses.
 func isCIConfig(path string, extra []string) bool {
-	for _, p := range slices.Concat(ciConfigPaths, extra) {
-		if path == p || strings.HasPrefix(path, p+"/") {
-			return true
-		}
-	}
-	return false
+	parts := components(path)
+	return slices.ContainsFunc(slices.Concat(ciConfigPaths, extra), func(p string) bool { return blockLen(parts, components(p)) > 0 })
 }
 
 // ciEntries is the ListCIConfig entries of paths, once each, in order.
