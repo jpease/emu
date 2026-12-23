@@ -89,7 +89,7 @@ func TestBaseSeededAndSynced(t *testing.T) {
 	}
 	base := &repo.BranchName{Name: "trunk"}
 	root := repo.Path{Root: r.root}
-	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: root, Slug: r.slug, Base: base}); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: root, Slug: r.slug, Base: base}); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := r.d.ws(r.slug).readSeed(); err != nil || s.Base != "trunk" {
@@ -137,7 +137,7 @@ func TestContextRefreshedEverySessionAndNeverExported(t *testing.T) {
 	}
 	session := func(ctxPaths []repo.IncludePath, raw []string) {
 		t.Helper()
-		if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: root, Slug: r.slug, Context: ctxPaths}); err != nil {
+		if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: root, Slug: r.slug, Context: ctxPaths}); err != nil {
 			t.Fatal(err)
 		}
 		o := r.opts()

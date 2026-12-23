@@ -523,7 +523,8 @@ func GC(c *config.Config, o workspace.GCOptions) error {
 		if !o.Policy.Selects(w, now) {
 			continue
 		}
-		kept, err := collect(c, w, o.Delete)
+		// Dropping the records with the slug's last workspace happens inside collect, under its locks.
+		kept, err := collect(c, w, o, now, left[w.Slug] == 1 && inv.Complete)
 		line, took := workspace.GCLine(w, kept, err, o.Delete, now)
 		if o.JSON {
 			doc.Add(w, kept, err, took)
@@ -537,9 +538,7 @@ func GC(c *config.Config, o workspace.GCOptions) error {
 			continue
 		}
 		taken = append(taken, w)
-		if left[w.Slug]--; o.Delete && left[w.Slug] == 0 && inv.Complete {
-			workspace.DropRecords(c, w.Slug)
-		}
+		left[w.Slug]--
 	}
 	if !o.JSON {
 		fmt.Print(workspace.GCSummary(taken, o.Delete))
@@ -598,8 +597,10 @@ func confirmGC(all []workspace.Info, o workspace.GCOptions, now time.Time) error
 		"emu gc --delete deletes "+workspaceNames(picked)+" if idle")
 }
 
-// collect is gc for one workspace: the reason it is kept, or "" once it is removed (only reported unless del).
-func collect(c *config.Config, w workspace.Info, del bool) (kept string, err error) {
+// collect is gc for one workspace: the reason it is kept, or "" once it is removed (only reported without --delete).
+// w is as gc listed it, so its record is read again with the lock held. drop says w is its slug's last workspace, whose
+// records go with it.
+func collect(c *config.Config, w workspace.Info, o workspace.GCOptions, now time.Time, drop bool) (kept string, err error) {
 	lock, err := workspace.LockWorkspace(c, w.Slug)
 	var live workspace.LiveError
 	if errors.As(err, &live) {
@@ -616,11 +617,22 @@ func collect(c *config.Config, w workspace.Info, del bool) (kept string, err err
 	if err != nil {
 		return "", err
 	}
+	w = workspace.Refresh(c, w)
+	switch {
+	case w.Quarantined:
+		return "quarantined", nil
+	case !o.Policy.Selects(w, now):
+		return "used since it was listed", nil
+	}
 	if st := workOf(context.Background(), c, w, nil); !st.Clean() {
 		return "unimported work: " + st.String(), nil
 	}
-	if !del {
+	if !o.Delete {
 		return "", nil
 	}
-	return "", deleteWorkspace(c, w, idle)
+	quarantined, err := workspace.RemoveUnquarantined(c, w, func() error { return deleteWorkspace(c, w, idle) }, drop)
+	if quarantined {
+		return "quarantined", nil
+	}
+	return "", err
 }

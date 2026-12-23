@@ -548,6 +548,30 @@ func QuarantineRepo(c *config.Config, parent repo.Slug, root repo.Path) (Quarant
 	return q, tasks, errors.Join(errs...)
 }
 
+// RemoveUnquarantined runs destroy on w unless w is quarantined, and with drop then drops its records. It holds the
+// tasks lock of w's repo, under which QuarantineRepo marks, so no mark is set between the check and the deletion.
+func RemoveUnquarantined(c *config.Config, w Info, destroy func() error, drop bool) (quarantined bool, err error) {
+	parent := w.Slug
+	if w.Task != "" {
+		parent = w.Parent
+	}
+	l, err := lockTasks(c, parent)
+	if err != nil {
+		return false, err
+	}
+	defer l.release()
+	if _, q := Quarantined(c, w.Slug); q {
+		return true, nil
+	}
+	if err := destroy(); err != nil {
+		return false, err
+	}
+	if drop {
+		DropRecords(c, w.Slug)
+	}
+	return false, nil
+}
+
 // LiftRepoQuarantine removes the marks QuarantineRepo set: the repo's, refused as LiftQuarantine refuses when there is
 // none, then each task workspace's.
 func LiftRepoQuarantine(c *config.Config, parent repo.Slug) error {

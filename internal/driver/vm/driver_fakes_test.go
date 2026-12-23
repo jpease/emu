@@ -649,7 +649,7 @@ func (r *rig) opts() *driver.RunOptions {
 // seed is the workflow's Seed before a session.
 func (r *rig) seed() {
 	r.t.Helper()
-	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug}); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug}); err != nil {
 		r.t.Fatal(err)
 	}
 }

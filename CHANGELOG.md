@@ -326,6 +326,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   with `has no branch "heads/main"`, and `verify`, `import` and `review` name the branch without `heads/` (#310).
 - emu started from a git alias or hook no longer reads the repository in `GIT_DIR` in place of the one it was given,
   and no longer sets `core.bare` in yours. It ignores `GIT_DIR` and the related variables (#311).
+- `emu gc --delete` no longer deletes a workspace that was quarantined or used while `gc` ran, and `emu run`,
+  `emu import` and `emu sync` no longer erase a quarantine set while they start (#312).
+- A schedule that takes its tool from `policy.toml` now gets that tool's idle default, so `claude -p` is no longer
+  stopped after 20 quiet minutes (#313).
+- `emu run` no longer says the session sees an old clone when it has just made one, after a start that failed before
+  the clone existed or after `--fresh --branch` (#339).
+- `try:` lines now name `emu import --task` for a task's workspace, repeat a task start's `--issue` numbers and the
+  work tree it ran in, and quote the repo path after `emu doctor --task` (#341).
 
 ## [0.5.0] - 2026-12-16
 

@@ -30,26 +30,28 @@ func seededFromStatus(code int) (bool, error) {
 
 // ensureSeeded leaves ws holding a complete clone of repo. An existing volume is trusted only if the probe
 // finds the finished clone; otherwise it is seeded in place. base (the policy's base key, or a task's trunk; baseFrom
-// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace.
-func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) error {
+// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace. seeded says this
+// call made the clone.
+func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) (seeded bool, err error) {
 	exists := dockercli.VolumeExists(ctx, ws)
 	if exists {
 		if err := checkVolumeRepo(ctx, repo, slug, ws); err != nil {
-			return err
+			return false, err
 		}
-		seeded, err := workspaceSeeded(c, ctx, ws)
+		complete, err := workspaceSeeded(c, ctx, ws)
 		if err != nil {
-			return sys.InterruptOr(ctx, err)
+			return false, sys.InterruptOr(ctx, err)
 		}
-		if seeded {
+		if complete {
 			if branch != nil {
 				sys.Info("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", branch, ws)
 			}
-			return nil
+			return false, nil
 		}
 		sys.Info("workspace %s was not fully seeded; seeding again", ws)
 	}
-	return sys.InterruptOr(ctx, seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists))
+	err = seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists)
+	return err == nil, sys.InterruptOr(ctx, err)
 }
 
 // checkVolumeRepo refuses a workspace volume that was seeded from another repository than the one at repo. The label

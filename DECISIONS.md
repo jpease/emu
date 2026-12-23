@@ -3026,6 +3026,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A separate quarantine file beside the workspace record: the record already gates run, import and sync through
     `Admit`.
   - Letting `unattended_overrides` cover `--lift`: a host agent may quarantine, never lift.
+- **Amended (#312):** every change to a workspace record reads and writes it under `workspaces/<slug>.lock`, so no
+  command erases a mark. `emu gc` reads the record again with the workspace lock held, and checks the mark and deletes
+  under the repo's tasks lock, which `emu quarantine` holds while it marks. Lock order: workspace, tasks, record.
 
 ### Host secrets encrypted at rest with dotenvx, key in the login Keychain (#173) {#D-105}
 

@@ -406,28 +406,29 @@ func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 
 // Seed writes, host side only, what the next session needs that the store does not hold (design 4.3 step 3): the
 // seed bundle (with the policy's base) when the store has no workspace for the slug, and each time the include tar,
-// the context refresh and the home_seed refresh. The guest applies them at the session's start.
-func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpec) error {
+// the context refresh and the home_seed refresh. The guest applies them at the session's start. seeded says this call
+// queued the clone's making.
+func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpec) (seeded bool, err error) {
 	if _, err := d.plat.lay.siblingPaths(s.Siblings.Rels); err != nil {
-		return err
+		return seeded, err
 	}
 	w := d.ws(s.Slug)
 	if err := d.settle(s.Slug); err != nil {
-		return err
+		return seeded, err
 	}
 	if err := w.ensure(); err != nil {
-		return err
+		return seeded, err
 	}
 	m, err := w.readMeta()
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	if err := sys.InSpan(ctx, "identity", func(ctx context.Context) error { return d.recordIdentity(ctx, w, &m, s, len(sc.leftover) > 0) }); err != nil {
-		return err
+		return seeded, err
 	}
 	switch {
 	case w.seeded() || len(sc.leftover) > 0:
@@ -438,23 +439,24 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error {
 			return d.queueSeed(ctx, w, s.Root.String(), s.Branch, s.Base, s.BaseFrom)
 		}); err != nil {
-			return sys.InterruptOr(ctx, err)
+			return false, sys.InterruptOr(ctx, err)
 		}
+		seeded = true
 	}
 	if len(s.Include) > 0 {
 		sys.Info("copying into the workspace at the session's start: %s", strings.Join(repo.IncludeArgs(s.Include), " "))
 		if err := sys.InSpan(ctx, "queue.include", func(ctx context.Context) error { return d.queueTar(ctx, w, s.Root, s.Include, includeTar) }); err != nil {
-			return sys.Errorf("include failed: %v", err)
+			return seeded, sys.Errorf("include failed: %v", err)
 		}
 	}
 	if err := sys.InSpan(ctx, "queue.context", func(ctx context.Context) error { return d.queueContext(ctx, w, s.Root, s.Context) }); err != nil {
-		return err
+		return seeded, err
 	}
 	if err := sys.InSpan(ctx, "queue.home-seed", func(context.Context) error { return queueHomeSeed(w, s.HomeSeed) }); err != nil {
-		return err
+		return seeded, err
 	}
 	_ = sys.InSpan(ctx, "watch-home", func(context.Context) error { d.watchHome(w, s.Slug); return nil })
-	return sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
+	return seeded, sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
 }
 
 // recordIdentity refuses a store whose clone came from another repository than s.Root, then writes the meta with

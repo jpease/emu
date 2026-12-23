@@ -356,9 +356,9 @@ type seedSpecDriver struct {
 	spec driver.SeedSpec
 }
 
-func (d *seedSpecDriver) Seed(_ context.Context, _ workspace.Idle, s driver.SeedSpec) error {
+func (d *seedSpecDriver) Seed(_ context.Context, _ workspace.Idle, s driver.SeedSpec) (bool, error) {
 	d.spec = s
-	return nil
+	return true, nil
 }
 
 // A task's seed bundles its default trunk (D-330) when the policy sets no base, so a session seeded from a task branch
@@ -383,11 +383,11 @@ func TestTaskSeedCarriesTheTrunkForARebase(t *testing.T) {
 	if o.Trunk == nil || o.Trunk.Name != "main" {
 		t.Fatalf("default trunk %v, want main", o.Trunk)
 	}
-	if _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != &release || d.spec.BaseFrom != "" {
+	if _, _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != &release || d.spec.BaseFrom != "" {
 		t.Fatalf("with a policy base the seed bundles %v from %q (%v), want the policy base", d.spec.Base, d.spec.BaseFrom, err)
 	}
 	o.Base = nil
-	if _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != o.Trunk || d.spec.BaseFrom != repo.BaseFromOriginHead {
+	if _, _, err := seedSession(ctx, d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.Base != o.Trunk || d.spec.BaseFrom != repo.BaseFromOriginHead {
 		t.Fatalf("a task's seed bundles %v from %q (%v), want its trunk from origin/HEAD", d.spec.Base, d.spec.BaseFrom, err)
 	}
 	src, err := repo.ResolveSeedSource(ctx, host, d.spec.Branch)

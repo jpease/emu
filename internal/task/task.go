@@ -192,7 +192,7 @@ func Start(h Host, o StartOptions) error {
 	if err != nil {
 		return err
 	}
-	slot, full, err := h.startSlot(o, r.root, r.policy)
+	slot, full, err := h.startSlot(o, r.here, r.policy)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 	if o.Base != nil && o.Base.String() != t.Base {
 		return sys.RefuseNoTry(fmt.Sprintf("task %s was opened on branch %s and starts again from it; nothing started (another base takes a task of another name)", t.Name, t.Base))
 	}
-	slot, full, err := h.startSlot(o, r.root, r.policy)
+	slot, full, err := h.startSlot(o, r.here, r.policy)
 	if err != nil {
 		return err
 	}
@@ -371,15 +371,16 @@ func startBase(o StartOptions, here, root repo.Path) (*repo.BranchName, error) {
 }
 
 // startSlot takes the slot of the machine cap the new task's runner will hold. A full machine refuses the start, or
-// with o.Wait queues it: full is the cap's refusal and no slot is held.
-func (h Host) startSlot(o StartOptions, root repo.Path, p *policy.Policy) (machinecap.Slot, *machinecap.Full, error) {
+// with o.Wait queues it: full is the cap's refusal and no slot is held. here is the work tree the start ran in, which
+// the refusal's command names: its branch is the new task's default base (startBase).
+func (h Host) startSlot(o StartOptions, here repo.Path, p *policy.Policy) (machinecap.Slot, *machinecap.Full, error) {
 	slot, err := h.take("task "+o.Name.String(), p)
 	full := machinecap.Full{}
 	switch {
 	case errors.As(err, &full) && o.Wait:
 		return machinecap.Slot{}, &full, nil
 	case errors.As(err, &full):
-		return machinecap.Slot{}, nil, sys.Refuse(full.Error()+"; the start is refused (emu task start --wait queues it instead)", startTry(o, root))
+		return machinecap.Slot{}, nil, sys.Refuse(full.Error()+"; the start is refused (emu task start --wait queues it instead)", startTry(o, here))
 	}
 	return slot, nil, err
 }
@@ -473,6 +474,15 @@ func queuedDetail(limit int) string {
 	return fmt.Sprintf("queued: the machine cap of %d is full; the session starts when a slot frees", limit)
 }
 
+// issueArgs is --issue N for each of ns: a start that repeats another's request has to name them again.
+func issueArgs(ns []int) []string {
+	args := make([]string, 0, 2*len(ns))
+	for _, n := range ns {
+		args = append(args, "--issue", strconv.Itoa(n))
+	}
+	return args
+}
+
 // startTry is the command that starts the task again.
 func startTry(o StartOptions, root repo.Path) string {
 	words := []string{"emu", "task", "start", o.Name.String()}
@@ -485,6 +495,7 @@ func startTry(o StartOptions, root repo.Path) string {
 	if o.Model != "" {
 		words = append(words, "--model", o.Model)
 	}
+	words = append(words, issueArgs(o.Issues)...)
 	words = append(words, "--prompt", "'<prompt>'", sys.ShellQuote(root.String()))
 	return strings.Join(words, " ")
 }

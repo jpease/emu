@@ -10,24 +10,32 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// noteHostHead keeps the record of the host commit slug's clone holds, and prints one note when the host's HEAD has
-// moved beyond it. prev is the record before this run and existing says the run resumes a clone: a run that seeds
-// (the first, or --fresh) records the current HEAD instead. It reads the host's own repo only (rev-parse and one
-// merge-base), no session or workspace. A seed from --branch is not HEAD's, so it records nothing and notes nothing.
-func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, prev string, existing bool) {
-	if o.Branch != nil {
-		return
-	}
+// hostHeads are the host commits a run's note compares: now is the host's HEAD as read before seeding, prev the one the
+// record held then. "" is unknown.
+type hostHeads struct{ now, prev string }
+
+// hostHead is the commit the host repo at root is on, "" when it cannot be read.
+func hostHead(ctx context.Context, root repopkg.Path) string {
 	out, err := repopkg.Git(ctx, root.String(), "rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
-		return
+		return ""
 	}
-	head := trimNL(out)
-	if !existing {
+	return trimNL(out)
+}
+
+// noteHostHead keeps the record of the host commit slug's clone holds, after the backend's Seed. seeded says the run
+// made the clone: head is then recorded, or nothing for a seed from --branch, which is not HEAD's, and nothing is
+// printed. A run that resumes a clone leaves the record alone and prints one note when the host's HEAD has moved beyond
+// prev; with --branch it notes nothing. It reads the host's own repo only (one merge-base), no session or workspace.
+func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
+	if seeded {
+		if o.Branch != nil {
+			head = ""
+		}
 		recordHostHead(c, slug, head)
 		return
 	}
-	if prev == "" || prev == head {
+	if o.Branch != nil || head == "" || prev == "" || prev == head {
 		return
 	}
 	// A HEAD the clone already holds (the host went back to an older commit) is not news.

@@ -157,47 +157,47 @@ func InspectCommand(image string, slug repo.Slug) string {
 }
 
 // Seed seeds the workspace volume, creates HOME, copies the include paths and refreshes the context paths and the
-// home_seed copies in HOME. ctx is the trace parent of its steps.
-func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) error {
+// home_seed copies in HOME. seeded says this call made the clone. ctx is the trace parent of its steps.
+func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (seeded bool, err error) {
 	repo, ws, home := s.Root.String(), workspaceVolume(s.Slug), homeVolume(s.Slug)
 	// Cover only the steps that write temp files and workspace state. The session itself handles signals in passthrough.
 	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
 	if _, err := siblingPaths(s.Siblings.Rels); err != nil {
-		return err
+		return false, err
 	}
 	archiveTranscripts(ctx, d.Config, s.Slug) // a killed session's, before this one writes to its HOME
 	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
-	err := ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
+	seeded, err = ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
 	span.End(err)
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	sctx, span = sys.StartSpan(ctx, spanVolumeCreate)
 	err = ensureHome(sctx, d.Config, home, s)
 	span.End(err)
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	if len(s.Include) > 0 {
 		sctx, span = sys.StartSpan(ctx, spanInclude)
 		err = includeVolume(d.Config, sctx, s.Root, ws, s.Include)
 		span.End(err)
 		if err != nil {
-			return sys.InterruptOr(ctx, err)
+			return seeded, sys.InterruptOr(ctx, err)
 		}
 	}
 	sctx, span = sys.StartSpan(ctx, spanContext)
 	err = refreshContext(d.Config, sctx, s.Root, s.Slug, s.Context)
 	span.End(err)
 	if err != nil {
-		return sys.InterruptOr(ctx, err)
+		return seeded, sys.InterruptOr(ctx, err)
 	}
 	sctx, span = sys.StartSpan(ctx, spanHomeSeed)
 	err = refreshHomeSeed(d.Config, sctx, s.Slug, s.HomeSeed)
 	span.End(err)
 	if err != nil {
-		return sys.InterruptOr(ctx, err)
+		return seeded, sys.InterruptOr(ctx, err)
 	}
 	sctx, span = sys.StartSpan(ctx, spanWatchHome)
 	watchHome(d.Config, sctx, s.Slug)
@@ -205,7 +205,7 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) e
 	sctx, span = sys.StartSpan(ctx, spanSiblings)
 	err = refreshSiblings(d.Config, sctx, s.Slug, s.Siblings)
 	span.End(err)
-	return sys.InterruptOr(ctx, err)
+	return seeded, sys.InterruptOr(ctx, err)
 }
 
 // ensureHome creates slug's HOME volume when it is missing, with no home_seed record: a new HOME holds nothing an

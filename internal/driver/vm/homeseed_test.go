@@ -73,7 +73,7 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	}
 	session := func(s homeseed.Seed) {
 		t.Helper()
-		if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, HomeSeed: s}); err != nil {
+		if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, HomeSeed: s}); err != nil {
 			t.Fatal(err)
 		}
 		if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
@@ -112,7 +112,7 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	r.events, r.remotes, r.guestSeeded = nil, nil, false
 	r.d.pid = 4242
 	g.out = ""
-	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, HomeSeed: seed}); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, HomeSeed: seed}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.runSession(r.opts()); err == nil || !strings.Contains(err.Error(), "~/.claude/CLAUDE.md") {

@@ -45,13 +45,10 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model stri
 		}
 	}
 	if tl == "" {
-		probe := driver.RunOptions{Given: map[string]bool{}}
-		p.Apply(&probe, root, driver.Defaults{})
-		if probe.Tool == "" {
+		if tl = toolOf(p, root); tl == "" {
 			return nil, sys.Refuse("policy.toml sets no tool for "+root+"; a task runs the tool the repo's policy names",
 				"emu policy show "+sys.ShellQuote(root))
 		}
-		tl = probe.Tool
 	} else if _, err := tool.ParseTool(string(tl)); err != nil {
 		return nil, err
 	}
@@ -99,7 +96,7 @@ func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text s
 // streams (DECISIONS D-564). The policy's idle_timeout still applies to every tool.
 func taskIdleDefault(o *driver.RunOptions) {
 	if o.Tool != tool.ToolClaude {
-		idleDefault(o, true, false)
+		idleDefault(o, o.Tool, true, false)
 	}
 }
 

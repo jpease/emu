@@ -136,7 +136,7 @@ func TestSeedQueuesOnceAndBranchIsIgnoredAfter(t *testing.T) {
 	}
 	st, _ := os.Stat(w.pending(seedBundle))
 	b := repo.BranchName{Name: "main"}
-	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, Branch: &b}); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, Branch: &b}); err != nil {
 		t.Fatal(err)
 	}
 	if st2, _ := os.Stat(w.pending(seedBundle)); !st2.ModTime().Equal(st.ModTime()) {
@@ -146,11 +146,26 @@ func TestSeedQueuesOnceAndBranchIsIgnoredAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, Include: []repo.IncludePath{inc}}); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, Include: []repo.IncludePath{inc}}); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(w.pending(includeTar)) {
 		t.Error("no include tar queued")
+	}
+}
+
+// Seed says whether it queued the clone's making: for an empty store, not for one a session has finished in.
+func TestSeedSaysWhetherItMadeTheClone(t *testing.T) {
+	r := newRig(t)
+	spec := driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug}
+	if seeded, err := r.d.Seed(context.Background(), r.idle(), spec); err != nil || !seeded {
+		t.Fatalf("empty store: seeded %v, %v", seeded, err)
+	}
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	if seeded, err := r.d.Seed(context.Background(), r.idle(), spec); err != nil || seeded {
+		t.Errorf("after a finished session: seeded %v, %v", seeded, err)
 	}
 }
 
@@ -581,7 +596,7 @@ func TestSeedRefusesAnotherRepoAndAdoptsALegacyStore(t *testing.T) {
 		}
 	}
 	spec := driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug}
-	err = r.d.Seed(context.Background(), r.idle(), spec)
+	_, err = r.d.Seed(context.Background(), r.idle(), spec)
 	if err == nil || !strings.Contains(err.Error(), "different repository") {
 		t.Fatalf("Seed of another repo = %v", err)
 	}
@@ -592,7 +607,7 @@ func TestSeedRefusesAnotherRepoAndAdoptsALegacyStore(t *testing.T) {
 	if err := w.writeMeta(meta{Repo: m.Repo}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.d.Seed(context.Background(), r.idle(), spec); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), spec); err != nil {
 		t.Fatalf("legacy store refused: %v", err)
 	}
 	if after, _ := w.readMeta(); after.Roots == "" || after.Roots == m.Roots {

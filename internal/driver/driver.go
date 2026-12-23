@@ -129,7 +129,7 @@ type Driver interface {
 	// Live names what is still using slug's workspace beyond the per-repo lock (running containers).
 	Live(ctx context.Context, slug repo.Slug) ([]string, error)
 
-	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) error
+	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) (seeded bool, err error)
 	// Sync fetches src into the workspace's clone under refs/host/ (emu sync), or queues it for the next session.
 	// With reset, a commit src holds ("" for none), the clone's checked-out branch is then reset to it (emu task send
 	// --base, D-300).
