@@ -1,0 +1,17 @@
+# written by emu's Linux image build (vm/host/guest/linux); do not edit. The guest's only sshd (DECISIONS D-565):
+# vsock port 22, which only the host reaches, through emu-vm's socket for this VM. The VM has no network device. No ssh
+# without the guest filter: a guest whose filter failed to load is unreachable, so no session starts in it.
+[Unit]
+Description=emu ssh over vsock
+Requires=emu-guest-filter.service
+After=emu-guest-filter.service
+
+[Socket]
+ListenStream=vsock::22
+Accept=yes
+MaxConnections=256
+# A burst of connections is slowed down (PollLimit), never a reason to stop listening for good.
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

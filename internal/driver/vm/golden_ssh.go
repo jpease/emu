@@ -13,7 +13,7 @@ import (
 )
 
 // hostKeyAlias is the name the pinned host key carries in known_hosts. Every clone of the base image has the base's
-// host key, and a clone's address is whatever DHCP lease its MAC gets, so the pin names the image, not an address.
+// host key, and a macOS clone's address is whatever DHCP lease its MAC gets, so the pin names the image, not an address.
 const hostKeyAlias = "emu-vm-golden"
 
 // sshPath is the system client: a PATH lookup could pick up another build or a wrapper.
@@ -42,6 +42,7 @@ type sshMode struct {
 	remote  []string
 	mux     string // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
 	muxExit bool   // with mux: ask that connection to exit (-O exit) instead of running a command
+	via     string // the ProxyCommand that hands ssh a connection to a Linux guest (sshVia); "" for a guest at an address
 }
 
 // sshArgs is the argument list of every ssh emu runs to a guest (docs/design/vm-driver.md 5.8): the owner's
@@ -85,6 +86,9 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 		a = append(a, "-O", "exit")
 	}
 	a = append(a, m.forwardArgs(remote)...)
+	if m.via != "" {
+		a = append(a, "-o", "ProxyUseFdpass=yes", "-o", "ProxyCommand="+m.via)
+	}
 	a = append(a, "-l", l.user, "--", host)
 	if m.forward != "" || m.muxExit || (len(m.local) > 0 && remote == "") {
 		return a
@@ -151,6 +155,9 @@ type execRunner struct{}
 
 func (execRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if name == sshPath {
+		cmd.Env = sshEnv()
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.stdin, c.stdout, c.stderr
 	// Output goes above a status line when one is showing (sys.Stderr), not through it.
 	if cmd.Stdout == nil {
@@ -162,10 +169,12 @@ func (execRunner) run(ctx context.Context, name string, args []string, c cmdIO) 
 	return sys.RunCmd(ctx, cmd)
 }
 
-// guest is one booted VM, reached over ssh at its lease address with the pinned host key.
+// guest is one booted VM, reached over ssh with the pinned host key: a macOS guest at host, its lease address, a Linux
+// guest through via (sshVia), where host only names it in messages.
 type guest struct {
 	r     runner
 	host  string
+	via   string
 	known string
 	mux   *sshMux // the shared connections of the steps that run on it; nil: every call opens its own
 }
@@ -191,6 +200,7 @@ func (g guest) ssh(ctx context.Context, l login, remote string, c cmdIO) error {
 
 // args is the ssh argument list for one connection to the guest.
 func (g guest) args(l login, m sshMode, remote string) []string {
+	m.via = g.via
 	return sshArgs(l, g.known, g.host, m, remote)
 }
 

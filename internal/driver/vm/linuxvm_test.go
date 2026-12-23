@@ -13,23 +13,10 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// The Linux VM slots are a pool of their own (D-402): MACs apart from the macOS slots', the proxy's slots after the
-// macOS ones, and the vm-pf rules' idle check counts both pools.
+// The Linux VM slots are a pool of their own (D-402): the proxy's slots after the macOS ones, and the vm-pf rules' idle
+// check counts the macOS pool alone, as a Linux VM has no network device (D-565).
 func TestLinuxSlotsApartFromMacOS(t *testing.T) {
 	host := t.TempDir()
-	seen := map[string]bool{}
-	for _, p := range pools {
-		for n := range p.count {
-			m := p.mac(n)
-			if seen[m] || normMAC(m) != m {
-				t.Errorf("%s slot %d: MAC %s repeated or not normal", p.what, n, m)
-			}
-			seen[m] = true
-		}
-	}
-	if linuxSlots.mac(0) != "02:65:6d:75:02:01" {
-		t.Errorf("Linux slot 0's MAC %s", linuxSlots.mac(0))
-	}
 	s, err := linuxSlots.take(host, "app session")
 	if err != nil {
 		t.Fatal(err)
@@ -37,11 +24,8 @@ func TestLinuxSlotsApartFromMacOS(t *testing.T) {
 	if s.proxySlot() != proxy.MacVMSlots || proxySlotPath(host, s.proxySlot()) != s.path(host) {
 		t.Errorf("Linux slot 0 is proxy slot %d at %s", s.proxySlot(), proxySlotPath(host, s.proxySlot()))
 	}
-	if idle, err := othersIdle(host, ""); err != nil || idle {
-		t.Errorf("othersIdle with a Linux VM running: %v, %v; want busy, so vm-pf stays up", idle, err)
-	}
-	if idle, err := othersIdle(host, s.path(host)); err != nil || !idle {
-		t.Errorf("othersIdle for the Linux VM itself: %v, %v", idle, err)
+	if idle, err := othersIdle(host, ""); err != nil || !idle {
+		t.Errorf("othersIdle with a Linux VM running: %v, %v; want idle, so vm-pf goes down", idle, err)
 	}
 	if held, err := HeldSlots(host); err != nil || len(held) != 1 || !strings.HasPrefix(held[0], "app session") {
 		t.Errorf("HeldSlots %q, %v; want the Linux slot for the machine cap", held, err)
@@ -132,6 +116,9 @@ func TestLinuxDoctor(t *testing.T) {
 			if err := os.Mkdir(g, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if err := markSSHOverVsock(g); err != nil {
+				t.Fatal(err)
+			}
 			writeFile(t, linuxKnownHosts(g), pin)
 			if assets != "" {
 				writeFile(t, linuxGoldenAssets(g), assets+"\n")
@@ -153,6 +140,12 @@ func TestLinuxDoctor(t *testing.T) {
 	k, vmDir := setup(t, good, want, true, wantImage)
 	if p := linuxRouteProblems(k, vmDir, want, wantImage); len(p) != 0 {
 		t.Errorf("a good golden: problems %q", p)
+	}
+	if err := os.Remove(filepath.Join(vmDir, linuxGoldenPrefix+"abcdef012345.bundle", vsockFile)); err != nil {
+		t.Fatal(err)
+	}
+	if p := linuxRouteProblems(k, vmDir, want, wantImage); len(p) != 1 || !strings.Contains(p[0], "only over a network device") || !strings.Contains(p[0], "(run: emu vm golden linux)") {
+		t.Errorf("a golden without ssh over vsock: problems %q", p)
 	}
 	k, vmDir = setup(t, "", "", true, "")
 	if err := os.Mkdir(filepath.Join(vmDir, testGolden), 0o700); err != nil {

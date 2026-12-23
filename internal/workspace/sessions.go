@@ -47,8 +47,8 @@ type SessionEvent struct {
 	PRs       []int  `json:"prs,omitempty"`
 	IssueList bool   `json:"issue_list,omitempty"`
 	Publish   []int  `json:"publish,omitempty"`
-	// Addr is the session's subnet (container route) or guest address (macOS VM route); the proxy log's clients are
-	// joined on it.
+	// Addr is the session's subnet (container route) or guest address (macOS VM route; a Linux VM has none); the proxy
+	// log's clients are joined on it.
 	Addr string `json:"addr,omitempty"`
 	// VMSlot is a macOS VM session's slot, whose proxy listeners its tunnel reached (D-188): the proxy log's VM
 	// requests are joined on it, as they all come from one address.

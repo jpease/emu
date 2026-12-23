@@ -27,8 +27,7 @@ func (ProxyStatusCommand) Exec(c *config.Config) error {
 	return nil
 }
 
-// statusLines describe the proxy VM: running or not, its address and boot, the last failure, the bundle and its
-// record.
+// statusLines describe the proxy VM: running or not, its boot, the last failure, the bundle and its record.
 func (p proxyVM) statusLines() []string {
 	st, up, err := p.status()
 	if err != nil {
@@ -37,8 +36,8 @@ func (p proxyVM) statusLines() []string {
 	var out []string
 	switch {
 	case up && st.Ready:
-		out = append(out, fmt.Sprintf("proxy VM: ready at %s (supervisor pid %d, boot %d, proxy VM slot %d, since %s)",
-			st.Host, st.PID, st.Boot, st.Slot, st.Since.Local().Format(time.DateTime)))
+		out = append(out, fmt.Sprintf("proxy VM: ready (supervisor pid %d, boot %d, proxy VM slot %d, since %s)",
+			st.PID, st.Boot, st.Slot, st.Since.Local().Format(time.DateTime)))
 	case up:
 		out = append(out, fmt.Sprintf("proxy VM: starting (supervisor pid %d, boot %d)", st.PID, st.Boot))
 	default:
@@ -102,11 +101,15 @@ type ProxyServeCommand struct{ Idle time.Duration }
 func (o ProxyServeCommand) Exec(c *config.Config) error { return ServeProxyVM(c, o.Idle) }
 
 // reapProxyVM is emu reap's part for the instance's proxy VM: a supervisor that died without clearing its state
-// (killed) left its sockets and its ready state. The host's pf holds nothing of the proxy VM's (D-466).
+// (killed) left its sockets and its ready state.
 func (d *Driver) reapProxyVM() error {
 	p := d.proxyVM()
-	st, up, err := p.status()
+	up, err := p.running()
 	if err != nil || up {
+		return err
+	}
+	st, err := p.readState()
+	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(p.sockDir()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -114,7 +117,7 @@ func (d *Driver) reapProxyVM() error {
 	} else if err == nil {
 		_ = os.RemoveAll(p.sockDir())
 	}
-	if st.Host == "" {
+	if !st.Ready {
 		return nil
 	}
 	sys.Info("the proxy VM's supervisor (pid %d) ended without stopping cleanly; clearing what it left", st.PID)
@@ -136,7 +139,7 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 	if err != nil || !up || !st.Ready {
 		return proxy.LogSource{}, false
 	}
-	g, admin, err := pv.guest(st)
+	g, admin, err := pv.guest()
 	if err != nil {
 		return proxy.LogSource{}, false
 	}

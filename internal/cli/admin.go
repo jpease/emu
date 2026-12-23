@@ -274,7 +274,7 @@ Docs: {docs}/reference/doctor.md
 
 	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
 
-The VMs' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
+The VMs' host setup: the macOS VMs' root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
 session clones (the macOS golden for Apple-platform repos, the Linux golden for the others), and the proxy VM. 'emu vm
 <command> --help' describes one.
 `
@@ -306,7 +306,8 @@ long it runs without a session before it stops the proxy VM (default 10m).
 	vmInstallUsage = `usage: emu vm install
 
 Install the root-owned pf helper vm-pf and the sudoers rule that lets you run its four commands as root without a
-password (needs sudo; run once, and again after an emu update changes vm-pf).
+password (needs sudo; run once, and again after an emu update changes vm-pf). macOS VM sessions need it; Linux VMs
+have no network device and do not.
 
 Docs: {docs}/apple.md#setup
 `

@@ -24,9 +24,9 @@ public extension Platform {
     }
 }
 
-/// The files of a VM bundle. Both platforms have a disk, a machine identifier, a MAC and the lock. A macOS bundle adds
-/// its hardware model and auxiliary storage; a Linux bundle its EFI variable store, and a NoCloud seed until the
-/// guest first shuts down.
+/// The files of a VM bundle. Both platforms have a disk, a machine identifier and the lock. A macOS bundle adds its MAC,
+/// hardware model and auxiliary storage; a Linux bundle, whose VM has no network device, its EFI variable store, and a
+/// NoCloud seed until the guest first shuts down.
 public struct VMBundle {
     public let url: URL
     public init(_ path: String) { url = URL(fileURLWithPath: path) }
@@ -61,35 +61,36 @@ public struct VMBundle {
         try Data("\(p.rawValue)\n".utf8).write(to: platformFile)
     }
 
-    /// Writes a machine identifier (made for the bundle's platform by the caller) and the MAC.
-    public func writeIdentity(machineID id: Data, mac m: String) throws {
+    /// Writes a machine identifier (made for the bundle's platform by the caller) and a macOS bundle's MAC.
+    public func writeIdentity(machineID id: Data, mac m: String?) throws {
         try id.write(to: machineID)
-        try Data(m.utf8).write(to: mac)
+        if let m { try Data(m.utf8).write(to: mac) }
     }
 }
 
 /// `clone`: copies golden to session as an APFS clone (copyItem clones on APFS, so this costs metadata only until the
 /// session writes), without the golden's seed, then gives the copy a fresh identity: `newMachineID` makes one for the
-/// golden's platform, and `mac` is the session's MAC. Returns the stage durations.
-public func cloneBundle(_ golden: VMBundle, to session: VMBundle, mac: String,
+/// golden's platform, and a macOS clone gets the MAC `mac`, or `randomMAC`'s without one; a Linux golden takes none.
+/// Returns the stage durations.
+public func cloneBundle(_ golden: VMBundle, to session: VMBundle, mac: String?, randomMAC: () -> String,
                         newMachineID: (Platform) -> Data) throws -> CloneStages {
     let platform = try golden.platform()
+    guard mac == nil || platform == .macOS else { throw UsageError("a Linux bundle takes no --mac: its VM has no network device") }
     let fm = FileManager.default
     let t0 = monotonicNS()
     try fm.copyItem(at: golden.url, to: session.url)
     if fm.fileExists(atPath: session.seed.path) { try fm.removeItem(at: session.seed) }
     let t1 = monotonicNS()
-    try session.writeIdentity(machineID: newMachineID(platform), mac: mac)
+    try session.writeIdentity(machineID: newMachineID(platform), mac: platform == .macOS ? mac ?? randomMAC() : nil)
     let t2 = monotonicNS()
     try restrictBundle(session.url)
     return CloneStages(copy: t1 - t0, identity: t2 - t1, restrict: monotonicNS() - t2)
 }
 
-/// `linux-create`'s work without Virtualization.framework: the caller passes the identity and a function that creates
-/// the EFI variable store at a URL. The raw image is cloned in as the disk and grown sparsely to `o.diskGB`; the seed,
-/// when given, is copied in. A failure removes the partial bundle.
-public func createLinuxBundle(_ o: LinuxCreateOptions, machineID: Data, mac: String,
-                              createEFIStore: (URL) throws -> Void) throws {
+/// `linux-create`'s work without Virtualization.framework: the caller passes the machine identifier and a function that
+/// creates the EFI variable store at a URL. The raw image is cloned in as the disk and grown sparsely to `o.diskGB`; the
+/// seed, when given, is copied in. A failure removes the partial bundle.
+public func createLinuxBundle(_ o: LinuxCreateOptions, machineID: Data, createEFIStore: (URL) throws -> Void) throws {
     let fm = FileManager.default
     let b = VMBundle(o.bundle)
     if fm.fileExists(atPath: b.url.path) { throw HostError("\(b.url.path) exists") }
@@ -107,7 +108,7 @@ public func createLinuxBundle(_ o: LinuxCreateOptions, machineID: Data, mac: Str
         try disk.truncate(atOffset: want)
         try createEFIStore(b.efiStore)
         try b.writePlatform(.linux)
-        try b.writeIdentity(machineID: machineID, mac: mac)
+        try b.writeIdentity(machineID: machineID, mac: nil)
         if let seed = o.seed { try fm.copyItem(at: URL(fileURLWithPath: seed), to: b.seed) }
         try restrictBundle(b.url)
     } catch {

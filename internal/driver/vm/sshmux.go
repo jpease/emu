@@ -91,7 +91,7 @@ func (m *sshMux) close(ctx context.Context, g guest) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = g.r.run(ctx, sshPath, sshArgs(l, g.known, g.host, sshMode{mux: s, muxExit: true}, ""), cmdIO{stdout: io.Discard, stderr: io.Discard})
+			_ = g.r.run(ctx, sshPath, g.args(l, sshMode{mux: s, muxExit: true}, ""), cmdIO{stdout: io.Discard, stderr: io.Discard})
 		}()
 	}
 	wg.Wait()

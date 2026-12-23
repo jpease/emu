@@ -153,10 +153,8 @@ var linuxSessionID = remoteCommand("/usr/bin/sudo", "-n", guestLinuxTool, "sessi
 // giveSessionID gives the Linux guest g this boot's identity token over l's login (the admin's: it needs root) and pins
 // in known the host key the guest made for it, returning g with that pin (D-393). It retries for up to limit while ssh
 // itself fails (status 255): the guest may still be finishing its boot. Any other failure refuses at once: guest.sh
-// refuses an identity when the guest already holds another one, which means another VM answers at the address. A
-// guest that takes the address over afterwards presents another key and fails host-key verification, as on macOS
-// (#344). Over ssh the identity alone proves nothing about which VM answered; the neighbour check (waitGuest) and the
-// pinned fresh key do.
+// refuses an identity when the guest already holds another one. That it is this VM's guest is known from the socket the
+// connection came through (D-565); the fresh key, which no other clone has, pins the rest of the boot to it (#344).
 func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc, token, known string, limit time.Duration) (_ guest, err error) {
 	ctx, poll := sys.StartPoll(ctx, "session.id.give")
 	defer func() { poll.End(err) }()
@@ -183,7 +181,7 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 		case ctx.Err() != nil:
 			return guest{}, ctx.Err()
 		case rc != 255:
-			return guest{}, sys.Errorf("the guest at %s refused this boot's session identity (exit status %d: %s): another VM may answer for this slot's address; nothing was sent to it and the session is refused",
+			return guest{}, sys.Errorf("the guest at %s refused this boot's session identity (exit status %d: %s): nothing was sent to it and the session is refused",
 				g.host, rc, why)
 		default:
 			last = why

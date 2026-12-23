@@ -256,7 +256,7 @@ func (p proxyVM) proxyBundle(ctx context.Context, golden, bundle string, want pr
 	if err := restrictBundle(golden); err != nil {
 		return rec, false, err
 	}
-	if err := runClone(ctx, p.d.fx.r, p.d.exe(), []string{"clone", golden, bundle, "--mac", proxySlots.mac(0)}); err != nil {
+	if err := runClone(ctx, p.d.fx.r, p.d.exe(), []string{"clone", golden, bundle}); err != nil {
 		return rec, false, fmt.Errorf("emu-vm clone: %w", err)
 	}
 	return proxyRecord{Golden: filepath.Base(golden)}, true, restrictBundle(bundle)

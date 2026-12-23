@@ -152,7 +152,7 @@ func TestPfVerdict(t *testing.T) {
 		ok   bool
 	}{
 		{0, "vm-pf rules: loaded (an emu VM is running)", true},
-		{3, "vm-pf rules: not loaded (no emu VM is running)", true},
+		{3, "vm-pf rules: not loaded (no macOS VM of emu's is running)", true},
 		{1, "", false}, // sudo refused (a password is required) or vm-pf died
 		{2, "", false},
 		{4, "", false},

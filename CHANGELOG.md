@@ -137,6 +137,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking:** Linux VMs (sessions, `emu verify`, `emu build` and the proxy VM) run without a network device. emu
+  reaches each one over a socket between the host and that VM alone, and the tunnel to the proxy is its only way out,
+  even for root in the guest. The Linux route needs no `sudo emu vm install` any more, and `emu doctor` lists `vm-pf`
+  as needed for macOS VM sessions only. A Linux golden made by v0.5.0 or before is refused until you run
+  `emu vm golden linux`. Upgrade steps: [docs/reference/upgrading.md](docs/reference/upgrading.md) (#266).
 - `emu doctor` reports Xcode and Swift 6 as optional: when absent or too old they are `skipped` with no fix, since they
   only build emu from source. `scripts/preflight.sh` no longer warns that macOS needs Docker, as sessions run in Linux
   VMs. See [docs/reference/doctor.md](docs/reference/doctor.md).

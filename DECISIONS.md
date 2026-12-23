@@ -7137,6 +7137,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** an `emu-vm` built before this change is reported stale by `emu vm doctor` and a session's doctor,
   and `just install` rebuilds it. The Go driver reads only the stage durations, so the macOS route is otherwise
   unchanged.
+- **Amended (#266, D-565):** the format is `emu-vm-start-line/4`; a Linux bundle's line has no `mac`.
 
 ### A Linux bundle's seed lasts until its guest powers off by itself; busy platform storage is retried (#107) {#D-384}
 
@@ -7253,6 +7254,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#110):** the proxy VM replaces this table at each of its boots with one that also lets its Squid
   container, and nothing else, reach the relay's egress forward (D-462, D-466); it lets nothing out of the uplink
   either. The image's table loads again at the next boot.
+- **Amended (#266, D-565):** the guest has no uplink. The filter stays as a second layer and lets nothing over a network
+  device, the host's ssh and DHCP included; the image configures no network.
 
 ### The host gives a Linux session VM its session identity over ssh, into /run/emu (#108) {#D-393}
 
@@ -7266,6 +7269,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   route (#344).
 - **Consequence:** over ssh the identity proves nothing about which VM answered; the lease and ARP tie and the
   rotated host key do that (#109). The driver (#109) calls it before the agent starts.
+- **Amended (#266, D-565):** the VM's own ssh socket says which VM answers, in place of the lease and the ARP tie.
 
 ### Docker Engine is in the Linux image, off at boot, proxied through the session's tunnel (#108) {#D-394}
 
@@ -7358,6 +7362,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** host memory, not the VZ limit, bounds Linux VMs (about 0.4-0.5 GB of host memory per idle 2 GB guest,
   more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
 - **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
+- **Amended (#266, D-565):** these slots have no MACs, and Linux VMs neither load the vm-pf rules nor keep them loaded.
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -7391,6 +7396,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** a Linux guest has no shares (D-380). Over ssh the identity proves nothing about which VM answered;
   the neighbour check ties the address to the slot's MAC, and the rotated key ties every later connection to the
   guest that took the identity, as on macOS (#344).
+- **Amended (#266, D-565):** the VM's own ssh socket takes the place of the neighbour check.
 
 ### `emu vm doctor` checks the Linux VM route, and a Linux golden records its image sources (#109) {#D-406}
 
@@ -7950,6 +7956,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   it (parent-death stop), and a running session's watch, or the next session, starts another.
 - **Rejected:** the first session as the proxy VM's parent (its end would cut the others); a LaunchAgent (it would run
   while no Linux VM session does, and adds to the install).
+- **Amended (#266, D-565):** proxy VMs' slots have no MACs, and a proxy VM neither loads the vm-pf rules nor keeps them
+  loaded.
 
 ### Per-session hosts reach the proxy VM's Squid by copying the files in, then parse and reconfigure (#110) {#D-465}
 
@@ -9554,6 +9562,28 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Not verified:** the comparison runs had no vm-pf rules loaded, as the spike used no sudo. A guest newer than macOS
   27.2.1 was not tried.
 - **Rejected:** copying the bytes through `emu-vm`, as #253 proposed: handing over the descriptor needs no copy.
+- **Amended (#266):** built for the Linux guests (docs/design/vm-driver.md 5.9). `emu-vm run --ssh-socket` serves the
+  socket, and `emu-vm ssh-connect` is ssh's ProxyCommand, so both ends of the handover are in one binary.
+  - **Old bundles are refused.** An image from before answers ssh only on a NIC, so keeping it would
+    keep the NIC, its pf rules and its lease as a second route. `emu vm golden linux` writes the file `SSHOverVsock`
+    into a bundle whose image has the vsock unit; clones carry it, and emu boots no Linux bundle without it. The
+    refusal names `emu vm golden linux`, or `emu vm proxy stop` for a proxy VM left running. The proxy VM's bundle is
+    made again from the new golden. A killed session's clone from before is kept, and only the older emu can export it.
+  - **The filter is tighter.** It lets nothing over a network device, where it allowed the host's ssh and DHCP. The
+    self-check, and the proxy VM's setup, fail on any interface with a device behind it or a default route.
+  - **`ssh.service` and `ssh.socket` are masked**, so nothing in the guest's image listens for ssh on TCP, its loopback
+    included.
+  - **vm-pf is loaded and unloaded by macOS VMs alone**, and a host that runs only Linux VMs needs no `emu vm install`.
+    `vm-pf` itself is unchanged, so an installed copy needs no reinstall.
+  - **Slots have no MACs** for Linux and proxy VMs; the start line has none for a Linux bundle, and its format is
+    `emu-vm-start-line/4`.
+  - **Verified** (2026-12-22, macOS 27.3.1, an image built with `just linux-image`): `emu build base` in a build VM; an
+    `emu run shell` session that got 200 from `github.com` through the proxy VM, had no network device and was
+    imported; the image's `guest.sh check`; the integration tests for a session, verify, Docker, a killed session's
+    recovery, a held key, an MCP gateway, the memory cap, and the proxy VM's egress, crash, hang and idle stop. An older
+    image and a golden without `SSHOverVsock` were refused.
+  - **Not verified:** a proxy VM or a killed session's clone left by an older emu (unit tests only), and a pull of a
+    published image with these sources, as none is released yet.
 
 ### Adopt Apple's guest provisioning for the base image's Setup Assistant step (#254) {#D-566}
 

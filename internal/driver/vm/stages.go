@@ -16,8 +16,9 @@ import (
 // startLineProtocol is the format of emu-vm's start line that this emu reads, the string vm/Sources/EmuVMCore
 // Host.swift calls startProtocol. emu-vm carries it whole in its binary, so the drift check can name an emu-vm built
 // for another format without running it. Format 3 added the guest platform ("platform": "macos" or "linux",
-// DECISIONS D-383); this emu reads only the stage durations, so a line of format 2 still starts a macOS session.
-const startLineProtocol = "emu-vm-start-line/3"
+// DECISIONS D-383); format 4 has no "mac" for a Linux guest, whose VM has no network device and gets --ssh-socket
+// (D-565). This emu reads only the stage durations.
+const startLineProtocol = "emu-vm-start-line/4"
 
 // emuVMStale says why the emu-vm at path is not the one this emu was built with, "" when it is.
 func emuVMStale(path string) string {

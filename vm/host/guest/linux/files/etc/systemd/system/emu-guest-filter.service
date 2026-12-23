@@ -1,6 +1,6 @@
 # written by emu's Linux image build (vm/host/guest/linux); do not edit.
 [Unit]
-Description=emu guest filter (inbound from the host only, outbound only to the host)
+Description=emu guest filter (nothing in or out over a network device)
 DefaultDependencies=no
 Wants=network-pre.target
 Before=network-pre.target shutdown.target

@@ -39,11 +39,12 @@ final class ArgumentsTests: XCTestCase {
 
     func testRunLinuxFlags() throws {
         let c = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "/l/console.log",
-                           "--console-max", "65536", "--balloon", "/l/balloon"])
+                           "--console-max", "65536", "--balloon", "/l/balloon", "--ssh-socket", "/t/ssh.sock"])
         var want = RunOptions(bundle: "b", cpus: 2, memGB: 2)
         want.console = "/l/console.log"
         want.consoleMax = 65536
         want.balloon = "/l/balloon"
+        want.sshSocket = "/t/ssh.sock"
         XCTAssertEqual(c, .run(want))
         guard case .run(let o) = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "c"]) else {
             return XCTFail()
@@ -68,9 +69,10 @@ final class ArgumentsTests: XCTestCase {
         var linux = RunOptions(bundle: "b", cpus: 1, memGB: 1)
         linux.console = "c"
         linux.balloon = "f"
+        linux.sshSocket = "s"
         XCTAssertNoThrow(try checkPlatformFlags(linux, .linux))
         XCTAssertThrowsError(try checkPlatformFlags(linux, .macOS)) {
-            XCTAssertEqual("\($0)", "a macOS bundle takes no --console, --balloon")
+            XCTAssertEqual("\($0)", "a macOS bundle takes no --console, --balloon, --ssh-socket")
         }
         // The flags both platforms take.
         var both = RunOptions(bundle: "b", cpus: 1, memGB: 1)
@@ -85,15 +87,12 @@ final class ArgumentsTests: XCTestCase {
     func testLinuxCreate() throws {
         XCTAssertEqual(try parse(["linux-create", "b", "disk.raw"]),
                        .linuxCreate(LinuxCreateOptions(bundle: "b", raw: "disk.raw")))
-        XCTAssertEqual(try parse(["linux-create", "b", "disk.raw", "--disk-gb", "20", "--mac", "02:AB:00:00:00:01",
-                                  "--seed", "seed.iso"]),
-                       .linuxCreate(LinuxCreateOptions(bundle: "b", raw: "disk.raw", diskGB: 20,
-                                                       mac: "02:ab:00:00:00:01", seed: "seed.iso")))
+        XCTAssertEqual(try parse(["linux-create", "b", "disk.raw", "--disk-gb", "20", "--seed", "seed.iso"]),
+                       .linuxCreate(LinuxCreateOptions(bundle: "b", raw: "disk.raw", diskGB: 20, seed: "seed.iso")))
         XCTAssertEqual(usageError(["linux-create", "b"]),
-                       "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]")
+                       "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--seed ISO]")
         XCTAssertEqual(usageError(["linux-create", "b", "r", "--disk-gb", "0"]), "--disk-gb needs a positive integer, got 0")
-        XCTAssertEqual(usageError(["linux-create", "b", "r", "--mac", "01:00:00:00:00:01"]),
-                       "--mac 01:00:00:00:00:01 is a multicast address")
+        XCTAssertEqual(usageError(["linux-create", "b", "r", "--mac", "02:00:00:00:00:01"]), "linux-create: unknown flag --mac")
         XCTAssertEqual(usageError(["linux-create", "b", "r", "--cpus", "1"]), "linux-create: unknown flag --cpus")
     }
 
@@ -142,6 +141,9 @@ final class ArgumentsTests: XCTestCase {
         XCTAssertTrue(usageError(["install", "b"]).hasPrefix("usage: emu-vm install"))
         XCTAssertTrue(usageError(["clone", "g"]).hasPrefix("usage: emu-vm clone"))
         XCTAssertEqual(usageError(["clone", "g", "s", "--cpus", "1"]), "clone: unknown flag --cpus")
+        XCTAssertEqual(try parse(["ssh-connect", "/t/ssh.sock"]), .sshConnect("/t/ssh.sock"))
+        XCTAssertEqual(usageError(["ssh-connect"]), "usage: emu-vm ssh-connect PATH")
+        XCTAssertEqual(usageError(["clone", "g", "s", "--mac", "01:00:00:00:00:01"]), "--mac 01:00:00:00:00:01 is a multicast address")
     }
 
     func testSessionMAC() throws {

@@ -169,13 +169,13 @@ func grantProblems(l sudoList) []string {
 	return out
 }
 
-// pfVerdict reads the exit status of `sudo -n vm-pf check`: 0 rules loaded, 3 nothing loaded (no emu VM running).
+// pfVerdict reads the exit status of `sudo -n vm-pf check`: 0 rules loaded, 3 nothing loaded (no macOS VM of emu's runs).
 func pfVerdict(rc int, out string) (string, error) {
 	switch rc {
 	case 0:
 		return "vm-pf rules: loaded (an emu VM is running)", nil
 	case 3:
-		return "vm-pf rules: not loaded (no emu VM is running)", nil
+		return "vm-pf rules: not loaded (no macOS VM of emu's is running)", nil
 	}
 	return "", fmt.Errorf("sudo -n %s check exited %d:\n%s", helperPath, rc, strings.TrimRight(out, "\n"))
 }

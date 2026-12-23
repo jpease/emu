@@ -1,8 +1,8 @@
 # VM guests without a network device: ssh over vsock (2026-12-22, #253)
 
 This file records what happened when emu's VM guests ran with no network card (NIC) and emu's ssh reached them over a
-virtio socket (vsock) instead. The decision is DECISIONS D-565. The scripts, the guest files and the patch to emu are in
-`spike/253-vsock/`.
+virtio socket (vsock) instead. The decision is DECISIONS D-565. The scripts, the macOS guest's files and the patch to emu
+are in `spike/253-vsock/`; emu's Linux guests now run this way (`docs/design/vm-driver.md` 5.9).
 
 ## Conditions
 

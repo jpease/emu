@@ -1,0 +1,14 @@
+# written by emu's Linux image build (vm/host/guest/linux); do not edit. One connection of emu-sshd-vsock.socket, as
+# Debian's ssh@.service runs one. Each reads sshd's configuration and the host key afresh.
+[Unit]
+Description=emu ssh over vsock, one connection
+After=nss-user-lookup.target systemd-user-sessions.service
+
+[Service]
+ExecStart=-/usr/sbin/sshd -i
+StandardInput=socket
+StandardError=journal
+KillMode=process
+RuntimeDirectory=sshd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes

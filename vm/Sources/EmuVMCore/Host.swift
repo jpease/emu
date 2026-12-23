@@ -89,7 +89,7 @@ public func volumeFree(_ path: String) -> UInt64? {
 /// Names the start line's format. It is written into every line and sits whole in the binary, so emu's drift check
 /// can read it from the file and detect an emu-vm built with another format. Bump it with the line's fields,
 /// together with `startLineProtocol` in internal/driver/vm/stages.go.
-public let startProtocol = "emu-vm-start-line/3"
+public let startProtocol = "emu-vm-start-line/4"
 
 /// The monotonic clock stage durations are taken from, in nanoseconds. Unlike Date it does not step with the wall
 /// clock, and it is the only reading: emu places the durations on its own clock.
@@ -104,11 +104,12 @@ public struct RunStages: Equatable {
     }
 }
 
-/// The line `run` prints on stdout once the VM runs; `platform` is the bundle's guest platform.
-public func startLine(pid: Int32, mac: String, bundle: String, platform: Platform, stages: RunStages? = nil) -> String {
+/// The line `run` prints on stdout once the VM runs; `platform` is the bundle's guest platform, and `mac` a macOS
+/// guest's (a Linux guest has no network device).
+public func startLine(pid: Int32, mac: String?, bundle: String, platform: Platform, stages: RunStages? = nil) -> String {
     struct Stages: Encodable { let callbackNS: UInt64, callNS: UInt64, configNS: UInt64 }
     struct Start: Encodable {
-        let bundle: String, mac: String, pid: Int32, platform: String, proto: String, stages: Stages?
+        let bundle: String, mac: String?, pid: Int32, platform: String, proto: String, stages: Stages?
     }
     let enc = JSONEncoder()
     enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

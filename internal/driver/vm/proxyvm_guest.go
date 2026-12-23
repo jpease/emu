@@ -13,11 +13,11 @@ import (
 
 // What the proxy VM's guest is given at each boot (D-462): the compose project's files under proxyGuestDir, copied in
 // as one tar on the admin's ssh (never a share or an argument), the DNS relay, and a filter that replaces the image's
-// (D-392) for the boot. The image's filter, loaded again at every boot, lets nothing out of the uplink, and neither
-// does this one: the guest has no way out but the relay's ssh (D-466). It lets exactly the Squid container reach the
-// relay's forward to the host's egress forward (proxyvm_egress.go), and sends that container's DNS to the DNS relay,
-// which asks the host's DNS answers (proxyvm_dns.go) over the same ssh. Everything else stays as the image has it:
-// inbound only the host's ssh and DHCP.
+// (D-392) for the boot. The VM has no network device (D-565), and the image's filter, loaded again at every boot, would
+// let nothing over one, nor does this one: the guest has no way out but the relay's ssh (D-466). It lets exactly the
+// Squid container reach the relay's forward to the host's egress forward (proxyvm_egress.go), and sends that
+// container's DNS to the DNS relay, which asks the host's DNS answers (proxyvm_dns.go) over the same ssh. Everything
+// else stays as the image has it.
 
 // proxyGuestDir is the proxy VM's compose project: compose.yaml, the override, the variables, the rendered files and
 // the Go module cache.
@@ -95,14 +95,14 @@ func nextSlash(name string, i int) int {
 	return i + 1 + j
 }
 
-// proxyFilter is the boot's guest filter: the image's table inet emu_guest (D-392), whose forward chain lets no
-// container out of the uplink, with the relay's egress forward (proxy.VMEgressPort) open to the Squid container
+// proxyFilter is the boot's guest filter: the image's table inet emu_guest (D-392), which lets nothing over a network
+// device, with the relay's egress forward (proxy.VMEgressPort) open to the Squid container
 // (proxy.VMSquidAddress) alone, ahead of every other input rule: not to another container, nor to a process of the
 // guest's own (the key forwarders and MCP gateways run in its network namespace, D-463), which reach it over the
 // loopback. A NAT table sends Squid's DNS (to the egress network's gateway, port 53, as the override's dns names it)
 // to the DNS relay on proxyDNSRelayPort. Both tables are replaced whole, in one transaction.
 func proxyFilter() string {
-	squid, gw, host := proxy.VMSquidAddress.String(), proxy.VMEgressGateway.String(), vmnetHost.String()
+	squid, gw := proxy.VMSquidAddress.String(), proxy.VMEgressGateway.String()
 	return `# written by emu for its proxy VM (DECISIONS D-462, D-466): the image's guest filter, and only Squid reaches the way out.
 destroy table inet emu_guest
 destroy table ip emu_proxy_nat
@@ -112,21 +112,15 @@ table inet emu_guest {
 		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` ip saddr != ` + squid + ` drop
 		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` meta nfproto ipv6 drop
 		iifname "lo" accept
-		ct state established,related accept
 		iifname != "en*" accept
-		ip saddr ` + host + ` tcp dport 22 accept
-		ip saddr ` + host + ` udp sport 67 udp dport 68 accept
 	}
 	chain output {
 		type filter hook output priority filter - 10; policy drop;
 		oifname "lo" accept
-		ct state established,related accept
 		oifname != "en*" accept
-		ip daddr { ` + host + `, 255.255.255.255 } udp sport 68 udp dport 67 accept
 	}
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
-		ct state established,related accept
 		iifname "en*" drop
 		oifname "en*" drop
 	}
@@ -199,12 +193,16 @@ while True:
         threading.Thread(target=answer, args=(u, q, peer), daemon=True).start()
 `
 
-// proxySetupScript runs as root (the admin's sudo) with the boot's tar on stdin (proxyConfig.tar): it unpacks it into
-// a fresh directory, loads the boot's filter, puts the files in place under proxyGuestDir (the Go module cache, owned
-// by the module proxy's user, stays), removes any sidecar an earlier run left, starts the DNS relay, and brings the
-// compose project down and up again, healthy.
+// proxySetupScript runs as root (the admin's sudo) with the boot's tar on stdin (proxyConfig.tar): it refuses a guest
+// with a way out of its own (linuxUplinks), as a session's self-check does, unpacks the tar into a fresh directory,
+// loads the boot's filter, puts the files in place under proxyGuestDir (the Go module cache, owned by the module
+// proxy's user, stays), removes any sidecar an earlier run left, starts the DNS relay, and brings the compose project
+// down and up again, healthy.
 const proxySetupScript = `set -euo pipefail
 umask 022
+` + linuxUplinks + `
+u=$(uplinks "")
+if [ -n "$u" ]; then echo "the proxy VM has an interface that leads out: ${u//$'\n'/; }" >&2; exit 1; fi
 D=` + proxyGuestDir + `
 install -d -o root -g root -m 755 "$D"
 rm -rf "$D/in"
@@ -217,10 +215,9 @@ tar -x -C "$D/in" --no-same-owner --no-same-permissions -f -
 /usr/sbin/nft -f "$D/in/proxy.nft"
 # The image's sshd lets local forwards reach only the loopback's TCP ports (PermitOpen 127.0.0.1:*, which refuses every
 # Unix socket); the sidecars' sockets need the admin's forwards to reach them (D-463). sshd keeps the first value it
-# reads, and this file sorts before the image's 000-emu.conf.
+# reads, and this file sorts before the image's 000-emu.conf. Each connection's sshd reads it, from the next one on.
 install -m 644 "$D/in/sshd.conf" /etc/ssh/sshd_config.d/00-emu-proxy.conf
 /usr/sbin/sshd -t
-systemctl reload ssh.service
 install -d -o 65532 -g 65532 -m 700 "$D/gomod"
 install -d -o root -g root -m 755 ` + proxyGuestRun + `
 ids=$(/usr/bin/docker ps -aq --filter label=emu.proxyvm.sidecar)

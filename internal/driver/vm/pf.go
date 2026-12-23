@@ -14,8 +14,9 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// pfCtl runs the installed vm-pf for a session, a provisioning or a doctor guest: the same lock and the same slot
-// accounting for all of them. Its run is the only place that builds `sudo -n vm-pf VERB`.
+// pfCtl runs the installed vm-pf for a macOS session, a provisioning or a doctor guest: the same lock and the same slot
+// accounting for all of them. Its run is the only place that builds `sudo -n vm-pf VERB`. A Linux VM, which has no
+// network device, needs none of it (D-565).
 type pfCtl struct {
 	c      *config.Config
 	r      runner
@@ -86,8 +87,8 @@ func (p pfCtl) up(ctx context.Context) (err error) {
 	return nil
 }
 
-// end unloads the anchor when no other emu VM, of either OS, holds a slot (mine is the caller's slot's lock file),
-// else checks that it is still loaded for that one. Failures are reported, not returned: the VM's run is over either
+// end unloads the anchor when no other macOS VM holds a slot (mine is the caller's slot's lock file), else checks that
+// it is still loaded for that one. Failures are reported, not returned: the VM's run is over either
 // way, so a cancelled ctx does not stop it either.
 func (p pfCtl) end(ctx context.Context, mine string) {
 	ctx = context.WithoutCancel(ctx)

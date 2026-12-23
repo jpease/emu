@@ -76,9 +76,9 @@ type sidecarStart struct {
 	stderr   io.Writer
 }
 
-// start starts the sidecar on the proxy VM the state st describes.
-func (p proxyVM) startSidecar(ctx context.Context, st proxyState, sc sidecarStart) (proc, error) {
-	g, admin, err := p.guest(st)
+// startSidecar starts the sidecar on the running proxy VM.
+func (p proxyVM) startSidecar(ctx context.Context, sc sidecarStart) (proc, error) {
+	g, admin, err := p.guest()
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (s *session) runKeysVM(ctx context.Context, kp *keyProc) error {
 		return err
 	}
 	started, stderr := make(chan struct{}), &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "keys", image: proxyGuestTag(roleKeyProxy), egress: proxy.SquidPortKeys,
+	p, err := s.d.proxyVM().startSidecar(ctx, sidecarStart{kind: "keys", image: proxyGuestTag(roleKeyProxy), egress: proxy.SquidPortKeys,
 		sockName: keySocketName, hostSock: kp.sock, args: func(sock string) []string { return keyArgs(ks, creds, sock) },
 		stdin: r, stdout: &startLine{ch: started}, stderr: stderr})
 	_ = r.Close()
@@ -149,7 +149,7 @@ func (s *session) runMCPVM(ctx context.Context, mp *mcpProc) error {
 		return err
 	}
 	stderr := &tailWriter{w: io.Discard}
-	p, err := s.d.proxyVM().startSidecar(ctx, st, sidecarStart{kind: "mcp", image: gatewayImage(), egress: proxy.SquidPortMCP,
+	p, err := s.d.proxyVM().startSidecar(ctx, sidecarStart{kind: "mcp", image: gatewayImage(), egress: proxy.SquidPortMCP,
 		sockName: mcpSocketName, hostSock: mp.sock, args: mcpArgs, stdin: inR, stdout: outW, stderr: stderr})
 	_, _ = inR.Close(), outW.Close()
 	if err != nil {

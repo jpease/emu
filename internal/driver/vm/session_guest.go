@@ -466,12 +466,17 @@ const (
 	linuxFilterTable = "inet emu_guest"
 )
 
-// selfCheckNFT is the self-check's guest filter step on Linux (D-401): over the admin's login, root lists the guest's
-// nftables table, whose input and output chains must both drop by default. The unit loads it before the network and
-// sshd requires it, so a guest that answers has it unless something unloaded it since.
-const selfCheckNFT = `if t=$(/usr/bin/sudo -n /usr/sbin/nft list table ` + linuxFilterTable + ` 2>/dev/null) &&
+// selfCheckNFT is the self-check's guest filter step on Linux: nothing in the guest leads out of it (linuxUplinks,
+// D-565), and as the second layer (D-401) root lists, over the admin's login, the guest's nftables table, whose input
+// and output chains must both drop by default. The unit loads it at boot and sshd requires it, so a guest that answers
+// has it unless something unloaded it since.
+const selfCheckNFT = linuxUplinks + `
+u=$(uplinks "")
+if [ -z "$u" ]; then ok "the guest has no interface that leads out"
+else no "the guest has an interface that leads out, which no Linux VM of emu's may have: ${u//$'\n'/; }"; fi
+if t=$(/usr/bin/sudo -n /usr/sbin/nft list table ` + linuxFilterTable + ` 2>/dev/null) &&
   [ "$(printf '%s\n' "$t" | grep -c 'priority filter - 10; policy drop;')" = 2 ]; then
-  ok "the guest's nftables filter is loaded: inbound only from the host, outbound only the tunnel's replies"
+  ok "the guest's nftables filter is loaded: nothing in or out over a network device"
 else
   no "the guest's nftables filter (table ` + linuxFilterTable + `) is not loaded with its drop policies, so the guest may reach the network or another guest; make a new golden: emu vm golden linux"
 fi`

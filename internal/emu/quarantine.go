@@ -300,7 +300,10 @@ func startFields(e workspace.SessionEvent) []string {
 	for _, p := range e.Publish {
 		f = append(f, "--publish "+strconv.Itoa(p))
 	}
-	return append(f, "addr "+e.Addr, "image "+e.Image)
+	if e.Addr != "" { // a Linux VM has no address
+		f = append(f, "addr "+e.Addr)
+	}
+	return append(f, "image "+e.Image)
 }
 
 // namedFields are what a task action or call named: a branch and its commit, and an outbox_draft's draft and its
