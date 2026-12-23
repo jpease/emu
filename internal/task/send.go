@@ -131,6 +131,7 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string, surfac
 // resume starts the runner of task t, which beginResume moved to running (prev: where it stood), handing it slot, and
 // records the send. A runner that cannot start leaves the task as it was, with the time it had.
 func (h Host) resume(t, prev workspace.Task, root repo.Path, o SendOptions, slot machinecap.Slot) error {
+	h.rotateLog(t)
 	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Text, Resume: true, Base: o.Base}), Log: h.logPath(t), LogStdout: true,
 		Extra: []*os.File{slot.File()}})
 	if err != nil {

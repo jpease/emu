@@ -93,6 +93,7 @@ type sessionPlan struct {
 	timeout     sys.Timeout
 	idle        sys.Timeout // --idle-timeout; 0 is off
 	stdout      io.Writer   // where the tool's standard output goes; nil is emu's own
+	stderr      io.Writer   // likewise its standard error
 	deadline    time.Time
 	floor       sys.Size
 	patterns    []string   // build output and context copies, left out of the export
@@ -237,7 +238,7 @@ func (p *sessionPlan) planDocker(mem *sys.Mem, mirror bool) {
 func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOptions, root string) {
 	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
 	p.idle = o.IdleTimeout
-	p.stdout = o.Stdout
+	p.stdout, p.stderr = o.Stdout, o.Stderr
 	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
 	p.homeExclude = o.HomeExclude
 	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
@@ -1180,7 +1181,7 @@ func (s *session) runTool(ctx context.Context) int {
 		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
 	}
 	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
-		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
+		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(s.p.stderrOr(os.Stderr))}})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)
 		s.setPhase(phaseEnd, nil)
@@ -1509,6 +1510,14 @@ func (e *exporter) toFile(ctx context.Context, name, remote string) error {
 		return err
 	}
 	return cerr
+}
+
+// stderrOr is stdoutOr for the tool's standard error.
+func (p *sessionPlan) stderrOr(def io.Writer) io.Writer {
+	if p.stderr == nil {
+		return def
+	}
+	return p.stderr
 }
 
 // stdoutOr is the writer for the tool's standard output: the one the run options gave, or def.

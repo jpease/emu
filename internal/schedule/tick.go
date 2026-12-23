@@ -482,7 +482,7 @@ func runCmd(argv []string, out io.Writer) (int, error) {
 // rotated rotates name's log when it is large and returns h writing to the fresh file, with the func closing it.
 // launchd holds the renamed file open as stdout, so the tick must not keep writing there.
 func (h Host) rotated(name string) (Host, func()) {
-	did, err := rotateLog(h.logPath(name))
+	did, err := RotateLog(h.logPath(name))
 	if err != nil {
 		h.logLine(name, "cannot rotate the log: "+err.Error())
 	}
@@ -499,7 +499,7 @@ func (h Host) rotated(name string) (Host, func()) {
 
 // sessionRunner runs commands with their output sanitized, prefixed and capped (one cap for the whole tick).
 func (h Host) sessionRunner() func([]string) (int, error) {
-	session := &sessionWriter{out: h.Out}
+	session := NewSessionWriter(h.Out)
 	return func(argv []string) (int, error) {
 		rc, err := h.RunCmd(argv, session)
 		session.Flush()

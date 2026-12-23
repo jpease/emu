@@ -3981,6 +3981,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Superseded in part:** a task runs in the tool's no-prompt mode unless the repo's `task_yolo` is false (D-139).
 - **Amended (#40):** a start may queue on a full cap (D-192). There is still no daemon: the queue is the task records
   and each queued task's own detached runner, which waits for a slot instead of being handed one.
+- **Amended (#263):** the runner's log is bounded as a schedule's is (#196). The session's standard output and error
+  are copied to it sanitized, prefixed `  | ` and capped at 4 MiB a session, with the same writer; the conversation
+  id, cause and activity are still read from all of it. A log above 64 MiB is moved to `<log>.1` before a new runner
+  is started on it.
 
 ### Task actions are recorded; `send` text as its length and SHA-256 only (#259, #266) {#D-138}
 
@@ -9430,6 +9434,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - When both cancelled a task, in either order, the cancel is the owner's. `emu task cancel` at a terminal on a task
     the lead has already cancelled stops nothing, makes the cancel the owner's and says so.
   - A cancelled task whose record names no surface, from an emu before this one, counts as the owner's.
+  - Amended (#265): a cancel between a send and the record of its runner marks the task cancelled like any other, under
+    the tasks lock, and that runner starts nothing. It used to end the task unmarked, which no send takes.
   - **Actions.** `allowed_actions` list `send` exactly when a send from the surface that reads them would be accepted
     (`checkSendable`). So `task_status` and `emu task status` differ for a task the owner cancelled, and an `imported`
     task now lists `send`.
