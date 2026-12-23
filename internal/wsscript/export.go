@@ -41,7 +41,7 @@ if [ -n "$t" ]; then
   c=$(emu_commit "$t" "WIP: uncommitted changes at export")
   git update-ref refs/heads/emu-wip-export "$c"
 fi
-git for-each-ref --format='delete %(refname)' refs/heads/` + WorktreeBranchPrefix + ` refs/heads/emu-stash/ refs/heads/emu-tag/ | git update-ref --stdin
+git for-each-ref --format='delete %(refname)' refs/heads/` + WorktreeBranchPrefix + ` refs/heads/` + StashBranchPrefix + ` refs/heads/emu-tag/ | git update-ref --stdin
 missing=
 while IFS=$'\t' read -r id wt; do
   if [ -z "$wt" ] || [ ! -d "$wt" ]; then
@@ -83,7 +83,7 @@ if ! git symbolic-ref -q HEAD >/dev/null; then
 fi
 n=0
 for h in $(git reflog show --format=%H refs/stash 2>/dev/null || :); do
-  git update-ref "refs/heads/emu-stash/$n" "$h"
+  git update-ref "refs/heads/` + StashBranchPrefix + `$n" "$h"
   n=$((n+1))
 done
 git for-each-ref --format='%(refname:lstrip=2)' refs/tags | while IFS= read -r name; do
@@ -105,7 +105,7 @@ emu_bundle() {
 }
 rc=0
 emu_bundle || rc=$?
-git for-each-ref --format='delete %(refname)' refs/heads/emu-stash/ refs/heads/emu-tag/ | git update-ref --stdin
+git for-each-ref --format='delete %(refname)' refs/heads/` + StashBranchPrefix + ` refs/heads/emu-tag/ | git update-ref --stdin
 if [ -n "$headref" ]; then git update-ref -d "$headref"; fi
 exit $rc
 `

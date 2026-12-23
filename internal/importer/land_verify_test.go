@@ -224,3 +224,21 @@ func TestKilledCombinedRunLeavesNoRefInTheRepo(t *testing.T) {
 		t.Errorf("a killed combined run left %v in the temp directory, want one verify-repo-* throwaway repo (%v)", left, err)
 	}
 }
+
+// The throwaway repo of a combined verify takes the host's object format, so a SHA-256 stand-in can be named in it.
+func TestCombinedRepoSHA256(t *testing.T) {
+	host := t.TempDir()
+	gitT(t, host, "init", "-q", "--object-format=sha256", "-b", "main")
+	writeFile(t, host, "a")
+	gitT(t, host, "add", "-A")
+	gitT(t, host, "commit", "-qm", "a")
+	commit := gitT(t, host, "rev-parse", "HEAD")
+	r, err := newCombinedRepo(host, nil, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.remove()
+	if got := resolve(r.dir, combinedRefs+commit); got != commit {
+		t.Errorf("%s resolves to %q, want %s", combinedRefs+commit, got, commit)
+	}
+}

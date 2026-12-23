@@ -82,6 +82,24 @@ func GitBounded(repo string, args ...string) (cmd *exec.Cmd, ctx context.Context
 	return cmd, ctx, cancel
 }
 
+// InitBorrowing makes dir a bare repository in host's object format that borrows host's objects through an
+// alternate. The format is always named, so git's default (GIT_DEFAULT_HASH) does not decide it.
+func InitBorrowing(ctx context.Context, host, dir string) error {
+	format, err := Git(ctx, host, "rev-parse", "--show-object-format")
+	if err != nil {
+		return fmt.Errorf("git rev-parse --show-object-format in %s: %w", host, err)
+	}
+	// --git-path gives the shared object directory in a linked worktree too.
+	objects, err := Git(ctx, host, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return fmt.Errorf("git rev-parse --git-path objects in %s: %w", host, err)
+	}
+	if _, err := Git(ctx, dir, "init", "-q", "--bare", "--object-format="+strings.TrimSpace(format)); err != nil {
+		return fmt.Errorf("git init %s: %w", dir, err)
+	}
+	return os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(strings.TrimSuffix(objects, "\n")+"\n"), 0o600)
+}
+
 // Path is the top-level directory of a git work tree: absolute, as git reports it. A linked worktree or
 // a submodule is its own work tree and so its own RepoPath (and workspace).
 type Path struct{ Root string }
