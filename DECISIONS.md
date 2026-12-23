@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -9662,3 +9662,32 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Pinning the key `ssh-keyscan` prints: that is trust on first use over the network.
   - Calling the API by name through the Objective-C runtime, so that a build with an older SDK has it (#268): the compiler
     would check none of it.
+
+### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
+
+- **Decision (owner):** `EMU_INSTANCE=NAME emu down --purge` lists the instance's containers, networks, volumes and
+  images and asks. It refuses the default instance and a live session, and keeps volumes holding unimported work.
+  - **Reason:** nothing removed what a named instance (D-187) left on the Docker daemon.
+- **Decision (implementer):** a container, network or volume is the instance's when its compose project is `emu-NAME` and
+  its name starts with `emu-NAME-`, or, with no compose project, when its label `emu.instance.name` is `NAME`. Both are
+  compared whole, so `w11` never matches `w110`. An image is the instance's by its name, `emu-NAME.*`, or the label.
+  - **Reason:** compose's objects lack emu's label. A container inherits its image's labels, and instances share images,
+    so a proxy of `w110` can carry `w11`'s label: the project decides first. Pulled images have no instance label.
+  - **Rejected:** the name prefix alone for containers, networks and volumes. `emu-ws-<slug>` is the default instance's
+    workspace and also starts like an object of an instance called `ws`; `emu-linux-runner-work` is nobody's of emu's.
+- **Decision (implementer):** images are removed by name, never by id, and nothing but the proxy stack is forced.
+  - **Reason:** instances share image ids. Docker's own refusal to remove what is in use then covers a session that
+    starts in the last moment.
+  - **Consequence:** an image with the label under another instance's name, the default's included, stays and is named.
+- **Decision (implementer):** live means a container of the instance outside the proxy stack that has not ended, a session
+  network `CountLive` counts, a VM, or a held workspace lock. Purge holds the proxy lock and every workspace lock while
+  it asks, and looks for live sessions again after the answer.
+  - **Consequence:** a killed session's network refuses the purge until `emu reap` would remove it.
+- **Decision (implementer):** work that cannot be measured counts as unimported, and a quarantined workspace stays too. A
+  kept workspace keeps its HOME and the session image, without which its work can never be measured again. Work is
+  measured on the container route's driver on macOS as well, where that route no longer runs (D-512).
+- **Decision (implementer):** no `--force`. The refusal without a terminal names the same command, to run at one.
+  - **Rejected:** `--force` as `emu rm` has it: a script or a lead agent could then delete an instance unseen.
+- **Decision (implementer):** the instance's directories are named, never deleted: they hold VM workspaces, transcripts
+  and records, and `EMU_STATE` may point anywhere. Purge does not ask for the instance's ports and pools
+  (`proxy.CheckInstance`), which it does not use and which may no longer be known.

@@ -174,6 +174,9 @@ builder with a CPU cap to keep the session image's build from taking the whole m
 `image/`: with `emu-it.emu:latest` missing or built from other assets, the docker package fails before any test and
 names this command.
 
+To delete everything the tests' instance has in Docker, those images included, run `EMU_INSTANCE=it bin/emu down --purge`
+([Deleting an instance](docs/reference/environment.md#deleting-an-instance-emu-down---purge)).
+
 The docker package stops its instance's proxy stack when it ends. After a full passing run on a Linux host it writes
 `verified.json` into your default instance's state directory (`~/.local/state/emu`), the only file a test run writes
 outside its instance, so your `emu run` knows this Docker engine passed.

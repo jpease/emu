@@ -60,6 +60,27 @@ func lockPath(c *config.Config, slug repo.Slug) string {
 	return filepath.Join(c.TmpDir, "locks", slug.String()+".lock")
 }
 
+// LockedSlugs are the slugs with a lock file, held or not: every workspace an emu command of this instance has locked
+// since TmpDir was last cleared.
+func LockedSlugs(c *config.Config) ([]repo.Slug, error) {
+	entries, err := os.ReadDir(filepath.Join(c.TmpDir, "locks"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var slugs []repo.Slug
+	for _, e := range entries {
+		if name, ok := strings.CutSuffix(e.Name(), ".lock"); ok {
+			if s, err := repo.ParseSlug(name); err == nil {
+				slugs = append(slugs, s)
+			}
+		}
+	}
+	return slugs, nil
+}
+
 // LockWorkspace takes slug's lock without waiting, and writes the holder's pid into the lock file for LockHolder.
 func LockWorkspace(c *config.Config, slug repo.Slug) (*Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(lockPath(c, slug)), 0o700); err != nil {

@@ -70,6 +70,10 @@ type standalone interface{ standalone() }
 // The reaper is one, and a LaunchAgent starts it every 10 s.
 type noAssets interface{ noAssets() }
 
+// anyPorts marks a Command that uses neither the proxy's ports nor the network pools: Execute runs it for a named
+// instance whose settings for them are missing (proxy.CheckInstance).
+type anyPorts interface{ anyPorts() }
+
 // userOnly marks a Command that must not run as root: Execute refuses with RootRefusal before it loads the config, so
 // a root run writes nothing under the invoking user's state directory.
 type userOnly interface{ RootRefusal() string }
@@ -111,7 +115,7 @@ func Execute(ctx context.Context, cmd Command) error {
 		load = config.LoadLocations
 	}
 	cfg, err := load()
-	if err == nil {
+	if _, ok := cmd.(anyPorts); err == nil && !ok {
 		err = proxy.CheckInstance(os.Getenv) // a named instance's own ports and pools, before anything uses them
 	}
 	span.End(err)
@@ -297,6 +301,24 @@ type buildCommand struct {
 type upCommand struct{}
 
 type downCommand struct{}
+
+// purgeCommand is emu down --purge.
+type purgeCommand struct{}
+
+func (purgeCommand) anyPorts() {}
+
+func (purgeCommand) Exec(c *config.Config) error { return emu.Purge(c) }
+
+func parseDown(args []string) (Command, error) {
+	rest, purge := sys.TakeFlag(args, "--purge")
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	if purge {
+		return purgeCommand{}, nil
+	}
+	return downCommand{}, nil
+}
 
 type reloadCommand struct{}
 

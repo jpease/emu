@@ -169,7 +169,8 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	}},
 	{name: "up", summary: "start the egress proxy", usage: upUsage, parse: bare(upCommand{})},
-	{name: "down", summary: "stop the egress proxy", usage: downUsage, parse: bare(downCommand{})},
+	{name: "down", summary: "stop the egress proxy", usage: downUsage, parse: parseDown,
+		flags: []flagSpec{{"--purge", valueHint{}, "also delete the named instance's (EMU_INSTANCE) Docker objects, after asking (needs a terminal)"}}},
 	{name: "reload", summary: "restart the proxy after editing the allowlists", usage: reloadUsage, parse: bare(reloadCommand{})},
 	{
 		name: "denied", summary: "show the last denied proxy requests", usage: deniedUsage, parse: parseDenied,
