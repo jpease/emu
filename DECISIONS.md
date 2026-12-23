@@ -9834,4 +9834,3 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     owner's. emu names several repositories in one command, so it cannot honour them.
   - **Consequence:** a user with a separate git directory passes a path git can resolve by itself.
   - **Rejected:** a note: it would appear on every run from an alias.
-
