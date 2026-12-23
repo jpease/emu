@@ -187,6 +187,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   next runner writes to it. It grew without limit before (#263).
 - `emu task cancel` right after `emu task send`, before the new session's runner was recorded, now marks the task
   cancelled and no session starts. The task ended without the mark, so no later `send` took it (#265).
+- `emu task cancel` right after `emu task start`, before the runner was recorded, now stops the task. It printed
+  `not started; nothing to stop`, and the task then ran (#271).
 - A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
   names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
   (#261).

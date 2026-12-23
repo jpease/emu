@@ -1158,9 +1158,9 @@ func (h Host) cancelTask(t workspace.Task, by workspace.Surface, f func(*workspa
 // Cancel stops task o.Name's session and keeps its workspace, which stays importable with emu import --task. It asks
 // the runner to stop (SIGTERM, which emu run turns into the session's end) after marking the task cancelled, so the
 // runner imports nothing, and waits for it to exit. A queued task is taken off the queue (cancelQueued), and a waiting
-// one, or a running one whose runner is not recorded yet, is ended at once (cancelUnheld). A task that is not queued,
-// running or waiting is left as it is, but the owner's cancel of one the lead agent cancelled makes that cancel the
-// owner's, so that the lead cannot continue it (D-563).
+// one, or one that is starting or running with no runner recorded yet, is ended at once (cancelUnheld). Any other task
+// is left as it is, but the owner's cancel of one the lead agent cancelled makes that cancel the owner's, so that the
+// lead cannot continue it (D-563).
 func Cancel(h Host, o CancelOptions) error {
 	root, t, err := h.findTask(o.RepoArg, o.Name)
 	if err != nil {
@@ -1168,16 +1168,12 @@ func Cancel(h Host, o CancelOptions) error {
 	}
 	parent := t.Parent
 	importTry := "emu import --task " + t.Name.String() + " " + sys.ShellQuote(root.String())
-	switch t.Status.CurrentAt(time.Now()).State {
-	case workspace.TaskWaiting:
-		return h.cancelUnheld(t, o, root, importTry)
-	case workspace.TaskQueued:
+	now := time.Now()
+	switch state := t.Status.CurrentAt(now).State; {
+	case state == workspace.TaskQueued:
 		return h.cancelQueued(t, o, root)
-	case workspace.TaskRunning:
-		// A send or a restart moved the task to running and has not recorded its runner: there is no process to signal.
-		if t.Status.PID == 0 {
-			return h.cancelUnheld(t, o, root, importTry)
-		}
+	case state == workspace.TaskWaiting || unrecorded(t, now):
+		return h.cancelUnheld(t, o, root, importTry)
 	}
 	if !t.Status.Live() {
 		if t.Status.State == workspace.TaskRunning || t.Status.State == workspace.TaskQueued {
@@ -1206,6 +1202,19 @@ func Cancel(h Host, o CancelOptions) error {
 	t, _ = workspace.FindTask(h.C, parent, o.Name)
 	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept: %s\n", t.Name, stateWord(t.Status.Current()), importTry)
 	return nil
+}
+
+// unrecorded reports whether task t, at now, is starting or running with no runner recorded that a cancel could signal:
+// a start opened it and has not recorded its runner (past startingGrace it left none, retryOf), or a send or a restart
+// moved it to running and has not.
+func unrecorded(t workspace.Task, now time.Time) bool {
+	switch t.Status.CurrentAt(now).State {
+	case "":
+		return retryOf(t, now) != retryStart
+	case workspace.TaskRunning:
+		return t.Status.PID == 0
+	}
+	return false
 }
 
 // cancelStopped reports that task t has nothing to stop. The owner's cancel of a task the lead agent cancelled is
@@ -1264,8 +1273,8 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 }
 
 // cancelUnheld ends task t, which has no runner to signal, and keeps its workspace: a waiting one, which holds no
-// session, or a running one whose runner is not recorded yet, which that runner then does not claim (claim). A task
-// that moved on in the meantime is cancelled as it then stands.
+// session, or one that is starting or running with no runner recorded yet, which that runner then does not claim
+// (claim). A task that moved on in the meantime is cancelled as it then stands.
 func (h Host) cancelUnheld(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
 	moved := false
 	if _, err := h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool {
@@ -1273,7 +1282,7 @@ func (h Host) cancelUnheld(t workspace.Task, o CancelOptions, root repo.Path, im
 		switch {
 		case s.State == workspace.TaskWaiting:
 			why = "while waiting for an answer"
-		case s.State == workspace.TaskRunning && s.PID == 0:
+		case s.State == "" || s.State == workspace.TaskRunning && s.PID == 0:
 			why = "before its session started"
 		default:
 			return false
