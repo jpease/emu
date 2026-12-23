@@ -1,28 +1,31 @@
 package docker
 
 import (
+	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 )
 
-// TestStopAtDeadlineRetriesUntilStopped checks that the deadline stop keeps calling the stop function, which is
-// stopContainer in production (stop, then rm -f), until one of them succeeds.
-func TestStopAtDeadlineRetriesUntilStopped(t *testing.T) {
+// TestStopAtDeadlineRepeatsUntilTheSessionEnds checks that a stop which reports success is repeated: it may have come
+// before docker made the container.
+func TestStopAtDeadlineRepeatsUntilTheSessionEnds(t *testing.T) {
 	var calls []string
-	fails := 1
-	stopFn := func(name string) error {
-		calls = append(calls, name)
-		if fails > 0 {
-			fails--
-			return errors.New("not created yet")
+	done := make(chan struct{})
+	stopAtDeadline("emu-s", done, func(name string) error {
+		if calls = append(calls, name); len(calls) == 2 {
+			close(done)
 		}
 		return nil
-	}
-	done := make(chan struct{})
-	defer close(done)
-	stopAtDeadline("emu-s", done, stopFn)
-	if len(calls) != 2 || calls[0] != "emu-s" || calls[1] != "emu-s" {
+	})
+	if !slices.Equal(calls, []string{"emu-s", "emu-s"}) {
 		t.Errorf("stop calls = %v, want the container name twice", calls)
 	}
 }
@@ -62,6 +65,55 @@ func TestParseStateInspect(t *testing.T) {
 	for _, out := range []string{"false 0001-01-01T00:00:00Z\n", "", "false"} {
 		if oom, at := parseStateInspect(out); memKilled(137, oom) || !at.IsZero() {
 			t.Errorf("%q: got %q, %v; want no OOM and no start", out, oom, at)
+		}
+	}
+}
+
+// The timer runs to the deadline the container is labelled with, not for a --timeout of its own. The first stop is
+// refused, as for a container docker has not made yet.
+func TestSuperviseStopsAtTheLabelledDeadline(t *testing.T) {
+	_, child := inFakeDocker(t, `case "$1" in
+run) i=0; while [ ! -e "$dir/stopped" ]; do i=$((i+1)); [ $i -gt 80 ] && exit 9; sleep 0.1; done; exit 143 ;;
+stop) [ -e "$dir/early" ] || { : > "$dir/early"; exit 1; }; : > "$dir/stopped" ;;
+esac
+`)
+	if !child {
+		return
+	}
+	o := &driver.RunOptions{Tool: tool.ToolClaude, Timeout: sys.Timeout(time.Hour)}
+	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline(time.Now().Unix() + 1)}
+	notes := &driver.SessionNotes{}
+	rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, notes)
+	if rc != 143 || notes.Reason() != driver.EndDeadline {
+		t.Errorf("status %d, end reason %q; want 143 and %q", rc, notes.Reason(), driver.EndDeadline)
+	}
+}
+
+func TestRemoveSessionContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		gone         bool
+	}{
+		{"removed", "exit 0\n", true},
+		{"the daemon is away", "exit 1\n", false},
+		{"rm fails and ps lists none", "[ \"$1\" = rm ] && exit 1\nexit 0\n", true},
+		{"rm fails and ps lists it", "[ \"$1\" = rm ] && exit 1\nprintf 'emu-claude-r-1a2b3c-7\\trunning\\n'\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, child := inFakeDocker(t, tc.script); child {
+				if got := removeSessionContainer(context.Background(), SessionID{s: "emu-claude-r-1a2b3c-7"}); got != tc.gone {
+					t.Errorf("gone = %v, want %v", got, tc.gone)
+				}
+			}
+		})
+	}
+}
+
+func TestLeftBehind(t *testing.T) {
+	got := leftBehind(SessionID{s: "emu-claude-r-1a2b3c-7"})
+	for _, want := range []string{"emu-claude-r-1a2b3c-7", "emu watch"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("leftBehind = %q, want it to name %q", got, want)
 		}
 	}
 }

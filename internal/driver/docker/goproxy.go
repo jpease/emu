@@ -3,13 +3,10 @@ package docker
 import (
 	"context"
 	"os"
-	"strings"
 
 	"github.com/jpease/emu/internal/config"
-	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
-	"github.com/jpease/emu/internal/sys"
 )
 
 // SetGoProxyImage builds the Go module proxy's image unless the local store holds it and names it to compose.yaml
@@ -46,10 +43,7 @@ func EnsureProxy(ctx context.Context, c *config.Config, live func(context.Contex
 // joinGoProxy joins the Go module proxy to a dev session's network, where the session reaches it as
 // proxy.GoProxyURL. An llm session's network never gets it.
 func joinGoProxy(ctx context.Context, network string) error {
-	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(network, proxy.GoProxyContainer(), "")...)); err != nil {
-		return sys.Errorf("joining %s to %s: %s", proxy.GoProxyContainer(), network, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return joinNet(ctx, network, proxy.GoProxyContainer(), "")
 }
 
 // sharedContainer reports whether c is one of the proxy project's containers, which emu joins to session networks

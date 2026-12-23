@@ -201,20 +201,37 @@ func parseSubnets(out string) ([]netip.Prefix, error) {
 // subnetsFormat makes `docker network inspect` print each network's subnets, space-separated.
 const subnetsFormat = `{{range .IPAM.Config}}{{.Subnet}} {{end}}`
 
+// networkReads bounds how often InspectNetworks lists again after a failed inspect.
+const networkReads = 5
+
+// InspectNetworks prints format for each network that the docker listing list names, "" when it names none. A network
+// removed between the two calls fails the inspect, so it lists again; it never returns part of an inspect. ctx is the
+// trace parent of its docker runs.
+func InspectNetworks(ctx context.Context, format string, list ...string) (string, error) {
+	var err error
+	for range networkReads {
+		var out []byte
+		if out, err = sys.OutputCmd(ctx, docker.Docker(list...)); err != nil {
+			return "", sys.Errorf("docker network ls: %v", err)
+		}
+		names := strings.Fields(string(out))
+		if len(names) == 0 {
+			return "", nil
+		}
+		inspect := append([]string{"network", "inspect", "--format", format}, names...)
+		if out, err = sys.OutputCmd(ctx, docker.Docker(inspect...)); err == nil {
+			return string(out), nil
+		}
+	}
+	return "", sys.Errorf("docker network inspect: %v", err)
+}
+
 // UsedSubnets is every subnet of every existing Docker network, ours and others'. ctx is the trace parent of its
 // docker runs.
 func UsedSubnets(ctx context.Context) ([]netip.Prefix, error) {
-	out, err := sys.OutputCmd(ctx, docker.Docker("network", "ls", "-q"))
+	out, err := InspectNetworks(ctx, subnetsFormat, "network", "ls", "-q")
 	if err != nil {
-		return nil, sys.Errorf("docker network ls: %v", err)
+		return nil, err
 	}
-	ids := strings.Fields(string(out))
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	out, err = sys.OutputCmd(ctx, docker.Docker(append([]string{"network", "inspect", "--format", subnetsFormat}, ids...)...))
-	if err != nil {
-		return nil, sys.Errorf("docker network inspect: %v", err)
-	}
-	return parseSubnets(string(out))
+	return parseSubnets(out)
 }

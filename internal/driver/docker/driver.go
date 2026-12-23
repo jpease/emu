@@ -211,8 +211,9 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 // ensureHome creates slug's HOME volume when it is missing, with no home_seed record: a new HOME holds nothing an
 // earlier refresh placed.
 func ensureHome(ctx context.Context, c *config.Config, home string, s driver.SeedSpec) error {
-	if dockercli.VolumeExists(ctx, home) {
-		return nil
+	exists, err := dockercli.VolumeExists(ctx, home)
+	if err != nil || exists {
+		return err
 	}
 	if err := sys.RunCmd(ctx, dockercli.Docker(volumeCreateArgs(home, s.Root, s.Slug)...)); err != nil {
 		return err
@@ -229,8 +230,8 @@ func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, s
 // Run starts the session's container on its own network, stopping it at --timeout and killing it when Docker's
 // disk drops below --min-free. When the env file holds a key the forwarder takes, or the tool's shared login is one
 // the forwarder holds, the forwarder starts first and holds them outside the session; when emu run planned an MCP
-// gateway, the gateway starts first too. ctx is the trace parent of its steps; it marks the session phases
-// (driver.ToolSpawned, driver.ToolExited).
+// gateway, the gateway starts first too. A session container that cannot be shown to be removed is left to the
+// watcher. ctx is the trace parent of its steps; it marks the session phases (driver.ToolSpawned, driver.ToolExited).
 func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (int, error) {
 	o := s.Opts
 	if o.Golden != "" {
@@ -244,8 +245,15 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 		return 0, err
 	}
 	// Ended last, after the defers below have removed the network and key forwarder: only a normal return reaches it,
-	// so a SIGKILLed emu run leaves the watcher to take over.
-	defer startWatcher(ctx, p, o, os.Stderr)()
+	// so a SIGKILLed emu run leaves the watcher to take over, as does one that cannot remove the session container.
+	endWatch, gone := startWatcher(ctx, p, o, os.Stderr), true
+	defer func() {
+		if gone {
+			endWatch()
+		} else {
+			fmt.Fprintln(os.Stderr, leftBehind(p.id))
+		}
+	}()
 	_, span = sys.StartSpan(ctx, spanPublishStart)
 	pub, err := startPublish(ctx, s.Publish, execRelay(p.id.String()))
 	span.End(err)
@@ -253,7 +261,8 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 		return 0, err
 	}
 	defer pub.Close()
-	rc, err := d.runOnNetwork(ctx, p, h, s)
+	var rc int
+	rc, gone, err = d.runOnNetwork(ctx, p, h, s)
 	if err == nil {
 		end, span := sys.StartSpan(driver.ToolExited(ctx), spanTranscripts)
 		archiveTranscripts(end, d.Config, s.Slug)
@@ -263,25 +272,25 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 }
 
 // runOnNetwork creates the session's networks, starts its key forwarder and MCP gateway when it has them, checks its
-// egress and runs its container. ctx is Run's.
-func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHost, s driver.Session) (int, error) {
+// egress and runs its container. gone is false only when that container was made and may still be there. ctx is Run's.
+func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHost, s driver.Session) (rc int, gone bool, err error) {
 	o := s.Opts
 	sctx, span := sys.StartSpan(ctx, spanNetCreate)
 	subnet, err := createSessionNet(sctx, o.Net, p.class, p.id, s.Slug, p.deadline, h.pid)
 	span.End(err)
 	if err != nil {
-		return 0, err
+		return 0, true, err
 	}
 	defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.Network()) }()
 	endHosts, err := d.startSessionHosts(ctx, p.id.Network(), subnet, o.RepoHosts())
 	if err != nil {
-		return 0, err
+		return 0, true, err
 	}
 	defer endHosts() // runs before the network's removal above (defers run last in, first out)
 	if p.keys != nil {
 		stopKeys, err := startKeysOnNet(ctx, p, h, s)
 		if err != nil {
-			return 0, err
+			return 0, true, err
 		}
 		defer stopKeys()
 	}
@@ -290,14 +299,14 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		stop, err := runMCP(sctx, p, s.Slug, h.pid)
 		span.End(err)
 		if err != nil {
-			return 0, err
+			return 0, true, err
 		}
 		defer func() { stop(driver.ToolExited(ctx)) }()
 	}
 	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
 		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, p.class)
 	}); err != nil {
-		return 0, err
+		return 0, true, err
 	}
 	sys.Info("%s", p.banner)
 	if b := s.Publish.Banner(); b != "" {
@@ -310,7 +319,8 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 	// superviseContainer creates it, and emu reap removes a sidecar in that state after startGrace.
 	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id})
 	markTranscripts(d.Config, transcripts.SourceOf(d.Config, p.id.String(), s.Slug, d.Kind()))
-	return superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes), nil
+	rc, gone = superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes)
+	return rc, gone, nil
 }
 
 // startSessionHosts allows the repo's own hosts (D-182) from the session's subnet before anything runs on it, and drops
@@ -366,7 +376,7 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 	if err != nil {
 		return containerHost{}, err
 	}
-	h := containerHost{env: env, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid(), now: time.Now()}
+	h := containerHost{env: env, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid()}
 	h.ghContext, h.login, h.loginKey = s.GitHubContext, s.Login, s.LoginKey
 	_, span = sys.StartSpan(ctx, spanPlanSiblings)
 	h.siblings, err = siblingArgsFor(d.Config, s.Slug, o.Siblings)
@@ -427,6 +437,8 @@ func (d Driver) planRun(ctx context.Context, s driver.Session) (containerPlan, c
 		return containerPlan{}, h, release, err
 	}
 	_, span = sys.StartSpan(ctx, spanPlanContainer)
+	// Read now: every image is built, and time spent building one does not count against --timeout.
+	h.now = time.Now()
 	p, err := planContainer(o, s.Slug, image, h)
 	if err == nil && p.keys != nil {
 		err = driver.StageKeyFiles(s.Login, p.keys.keys, p.keys.url)

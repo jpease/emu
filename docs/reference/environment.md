@@ -38,7 +38,8 @@ Different repos run at the same time on the container route.
 
 `emu run` starts a detached `emu watch` process for each container session. The watcher waits for `emu run` to exit
 and runs no docker command meanwhile. If `emu run` exits before the container ends, the watcher enforces the
-session's deadline and `--min-free` floor until the container ends, then removes its sidecars and network.
+session's deadline and `--min-free` floor until the container ends, then removes its sidecars and network. It also
+takes over when `emu run` could not remove the container, as after a Docker restart.
 
 Its stderr is appended to `~/Library/Logs/emu-watch.log`. A watcher exits when its session ends. To list the running
 ones:

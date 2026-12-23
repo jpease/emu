@@ -83,9 +83,7 @@ func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline, 
 	}
 	err = joinGoProxy(ctx, network)
 	if err == nil && hosts {
-		if out, cerr := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(network, proxy.ProxyContainer(), "")...)); cerr != nil {
-			err = sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer(), network, strings.TrimSpace(string(out)))
-		}
+		err = joinNet(ctx, network, proxy.ProxyContainer(), "")
 	}
 	if err != nil {
 		_ = removeSessionNet(context.WithoutCancel(ctx), network)

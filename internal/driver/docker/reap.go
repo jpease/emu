@@ -49,6 +49,9 @@ func (d Deadline) String() string { return strconv.FormatInt(int64(d), 10) }
 // passed reports whether now is at or after the deadline.
 func (d Deadline) passed(now time.Time) bool { return now.Unix() >= int64(d) }
 
+// until is how long after now the deadline is; not positive once it has passed.
+func (d Deadline) until(now time.Time) time.Duration { return time.Unix(int64(d), 0).Sub(now) }
+
 // minFreeLabel records a container session's --min-free floor in bytes, so `emu reap` can enforce it after emu run
 // is gone. A container without it (started by an older emu) has no floor.
 const minFreeLabel = "emu.minfree"

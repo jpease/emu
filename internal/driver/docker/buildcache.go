@@ -16,7 +16,11 @@ func cleanContainer(c *config.Config, idle workspace.Idle, b repo.Build, caches 
 	args := helperArgs()
 	mounted := 0
 	for _, m := range [...][2]string{{workspaceVolume(idle.Slug), "/work"}, {homeVolume(idle.Slug), "/home/agent"}} {
-		if dockercli.VolumeExists(context.Background(), m[0]) {
+		exists, err := dockercli.VolumeExists(context.Background(), m[0])
+		if err != nil {
+			return err
+		}
+		if exists {
 			args = append(args, "-v", m[0]+":"+m[1])
 			mounted++
 		}

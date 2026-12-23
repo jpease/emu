@@ -17,7 +17,11 @@ func buildSizeContainer(ctx context.Context, c *config.Config, slug repo.Slug, b
 	args := helperArgs()
 	mounted := 0
 	for _, m := range [...][2]string{{workspaceVolume(slug), "/work"}, {homeVolume(slug), "/home/agent"}} {
-		if dockercli.VolumeExists(ctx, m[0]) {
+		exists, err := dockercli.VolumeExists(ctx, m[0])
+		if err != nil {
+			return 0, err
+		}
+		if exists {
 			args = append(args, "-v", m[0]+":"+m[1])
 			mounted++
 		}

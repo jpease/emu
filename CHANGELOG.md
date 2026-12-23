@@ -348,6 +348,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - A failed `emu login add omp` no longer leaves a ChatGPT refresh token that `emu login ls` and `emu login rm` cannot
   see (#348).
 - The log of MCP logins and token refreshes is now deleted after 90 days, like the rest of the MCP audit log (#349).
+- `emu run` no longer deletes or re-clones an existing workspace when Docker fails, or you press Ctrl-C, while it
+  checks for the workspace's volume. `emu rm`, `emu clean`, `emu import` and `emu sync` report such a failure instead
+  of taking the volume for missing (#281).
+- On a Linux host, `emu reap` no longer ends a session before `emu run`'s own `--timeout`, which left the session
+  record and `emu task status` without the reason `deadline` (#308).
+- When Docker restarts during a session on a Linux host, `emu run` says that the container is still there and leaves
+  its watcher to enforce the limits and remove it (#336).
+- On a Linux host, a session no longer fails to start when another session, a verify run or `emu reload` removes or
+  joins a Docker network at the same moment (#337).
 
 ## [0.5.0] - 2026-12-16
 

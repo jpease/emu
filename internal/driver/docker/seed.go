@@ -33,7 +33,10 @@ func seededFromStatus(code int) (bool, error) {
 // names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace. seeded says this
 // call made the clone.
 func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) (seeded bool, err error) {
-	exists := dockercli.VolumeExists(ctx, ws)
+	exists, err := dockercli.VolumeExists(ctx, ws)
+	if err != nil {
+		return false, sys.InterruptOr(ctx, err)
+	}
 	if exists {
 		if err := checkVolumeRepo(ctx, repo, slug, ws); err != nil {
 			return false, err
@@ -93,9 +96,9 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 	return seededFromStatus(sys.StatusOf(newHelper(ctx, dargs).Run()))
 }
 
-// seedVolume clones repo's commits into ws. created reports that this call made the volume, which is
-// then removed again on failure; a pre-existing volume is left for the next attempt.
-func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, created bool) (err error) {
+// seedVolume clones repo's commits into ws; with create it makes the volume first. A volume this call made is
+// removed again on failure; a pre-existing one is left for the next attempt.
+func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, create bool) (err error) {
 	if repopkg.HasUncommitted(ctx, repo) {
 		sys.Info("note: %s has uncommitted changes; only commits are cloned", repo)
 	}
@@ -111,6 +114,7 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 		return err
 	}
 	defer func() { _ = os.RemoveAll(seed) }()
+	created := false
 	defer func() {
 		if err != nil && created {
 			_ = dockercli.DockerQuiet(ctx, "volume", "rm", ws)
@@ -130,11 +134,12 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 	if err != nil {
 		return err
 	}
-	if created {
-		create := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
-		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(create, ws)...)); err != nil {
+	if create {
+		args := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
+		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(args, ws)...)); err != nil {
 			return err
 		}
+		created = true
 	}
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp",

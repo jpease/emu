@@ -218,7 +218,8 @@ have no network and the same hardening. They run with `--init`, `--memory/--memo
   limit.
 
 **Timeout.** `emu run` stops the container at `--timeout` and records the deadline as label `emu.deadline` (Unix
-seconds).
+seconds). The limit counts from the end of planning, after any image build, so it includes the few seconds that set up
+the session's networks.
 
 `emu run` also starts a detached `emu watch` per session. It waits for `emu run` to exit (kqueue `NOTE_EXIT`, checked
 against the pid's start time). Once `emu run` exits, the watcher enforces the deadline and the `--min-free` floor (1 s
