@@ -110,14 +110,16 @@ func golden(vmDir, trial string) (string, error) {
 }
 
 // sessionGolden is golden for a session's fresh clone: the newest golden, a macOS one refused when it lacks the
-// identity daemon (#187). A Linux guest's identity comes over ssh (guest.sh session-id, D-393), which every Linux
-// golden has.
+// identity daemon (#187), a Linux one when its guest does not answer ssh over vsock (D-565).
 func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 	g, err := d.golden(vmDir, trial)
 	if err != nil {
 		return g, err
 	}
 	if d.plat.linux {
+		if err := checkVsock(g); err != nil {
+			return g, err
+		}
 		return g, checkGoldenImages(d.c, g)
 	}
 	return g, checkSessionIDGolden(g)
@@ -125,8 +127,8 @@ func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 
 // Doctor refuses unless a session can start now (design 4.3 step 2): the proxy is up, emu-vm is installed and
 // entitled, vm_dir holds a golden image (on macOS with the identity daemon, #187), the agent key and the host key pin
-// exist, vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state directory's (the last is
-// checked before the proxy VM starts, so a refused session boots nothing).
+// exist, for a macOS session vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state
+// directory's (the last is checked before the proxy VM starts, so a refused session boots nothing).
 func (d *Driver) Doctor(ctx context.Context, p repo.Path, minFree sys.Size) error {
 	if err := hostSupport(d.plat.linux); err != nil {
 		return err
@@ -160,8 +162,10 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 			problems = append(problems, f+" is missing (run: "+d.plat.setUp+")")
 		}
 	}
-	if rc, out := d.pfc().run(ctx, "check"); rc != 0 && rc != 3 {
-		problems = append(problems, fmt.Sprintf("sudo -n %s check exited %d: %s (run: emu vm doctor)", d.pfHelper, rc, strings.TrimSpace(out)))
+	if !d.plat.linux {
+		if rc, out := d.pfc().run(ctx, "check"); rc != 0 && rc != 3 {
+			problems = append(problems, fmt.Sprintf("sudo -n %s check exited %d: %s (run: emu vm doctor)", d.pfHelper, rc, strings.TrimSpace(out)))
+		}
 	}
 	if len(problems) > 0 {
 		return sys.Refuse("the "+d.plat.name+" VM route cannot start a session:\n  "+strings.Join(problems, "\n  "), "emu vm doctor")
@@ -171,7 +175,7 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 
 // beforeProxy refuses before the proxy VM starts, which both VM routes' sessions leave through (D-511): a route that is
 // not set up (vm_dir or its golden missing), so a repo that only needs another route waits for nothing first; then
-// what the proxy VM's boot needs (proxyVMSetUp).
+// what the start behind it needs (proxyVMSetUp).
 func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 	if why := d.notSetUp(vmDir); why != "" {
 		if d.plat.linux {
@@ -182,10 +186,11 @@ func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 	return d.proxyVMSetUp(ctx, vmDir)
 }
 
-// proxyVMSetUp refuses at once what would otherwise fail the proxy VM's boot only after its supervisor's retries: no
-// Linux golden in vmDir for it to clone, or an outdated vm-pf or sudoers rule (pfSetUp), whose rules its boot loads.
+// proxyVMSetUp refuses at once what would otherwise fail only later: no Linux golden in vmDir for the proxy VM to clone,
+// which its supervisor would retry, and, before a macOS session or provision, an outdated vm-pf or sudoers rule
+// (pfSetUp).
 func (d *Driver) proxyVMSetUp(ctx context.Context, vmDir string) error {
-	if err := d.proxyVM().noGolden(vmDir); err != nil {
+	if err := d.proxyVM().noGolden(vmDir); err != nil || d.plat.linux {
 		return err
 	}
 	return d.pfSetUp(ctx)
@@ -251,7 +256,7 @@ func (d *Driver) helperDrift(ctx context.Context) (_ []string, err error) {
 }
 
 // pfSetUp refuses, naming emu vm install, when the installed vm-pf is not this emu's or sudo does not grant exactly its
-// commands: the Linux VM route's doctor checks it before it boots the proxy VM, whose boot loads the rules.
+// commands: every macOS VM boots under its rules.
 func (d *Driver) pfSetUp(ctx context.Context) error {
 	problems, err := d.helperDrift(ctx)
 	if err != nil {

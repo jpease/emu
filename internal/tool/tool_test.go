@@ -196,17 +196,9 @@ func TestSandboxEnv(t *testing.T) {
 	}
 }
 
-// A claude task's PromptArgs buffer its output, so no idle limit may apply; a streaming claude and the other tools
-// still write as they go.
+// The forms a task runs claude, codex and omp in write as they go; claude's plain and json output buffers.
 func TestBuffersOutput(t *testing.T) {
-	args, err := PromptArgs(ToolClaude, "refactor", "")
-	if err != nil || !BuffersOutput(ToolClaude, args) {
-		t.Errorf("claude PromptArgs %v (%v) should buffer", args, err)
-	}
-	if res, err := ResumeArgs(ToolClaude, "0b6f6e2a-8c1d-4e0a-9f3b-1a2b3c4d5e6f", "go on", ""); err != nil || !BuffersOutput(ToolClaude, res) {
-		t.Errorf("claude ResumeArgs %v (%v) should buffer", res, err)
-	}
-	for _, streaming := range []Tool{ToolCodex, ToolOmp} {
+	for _, streaming := range []Tool{ToolClaude, ToolCodex, ToolOmp} {
 		if args, err := PromptArgs(streaming, "refactor", ""); err != nil || BuffersOutput(streaming, args) {
 			t.Errorf("%s PromptArgs %v (%v) streams events and must not count as buffering", streaming, args, err)
 		}
@@ -217,6 +209,7 @@ func TestBuffersOutput(t *testing.T) {
 		args []string
 		want bool
 	}{
+		{"claude json", ToolClaude, []string{"-p", "x", "--output-format", "json"}, true},
 		{"claude --print", ToolClaude, []string{"--print", "x"}, true},
 		{"claude streaming", ToolClaude, []string{"-p", "x", "--output-format", "stream-json", "--verbose"}, false},
 		{"claude interactive", ToolClaude, nil, false},

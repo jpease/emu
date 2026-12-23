@@ -87,6 +87,6 @@ func testLiveWorkspaceProtected(t *testing.T, repo string) {
 }
 
 func TestContainerLiveWorkspaceProtected(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	testLiveWorkspaceProtected(t, newRepo(t, "go.mod"))
 }

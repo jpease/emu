@@ -443,8 +443,8 @@ func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
 	}
 }
 
-// A proxy VM counts against the Linux VMs' memory cap but not the machine cap, and holds the vm-pf rules up but no
-// session clone back from the reaper (D-464).
+// A proxy VM counts against the Linux VMs' memory cap but not the machine cap, and holds neither the vm-pf rules up nor
+// a session clone back from the reaper (D-464, D-565).
 func TestProxySlotsAccounting(t *testing.T) {
 	host := t.TempDir()
 	s, why, err := proxySlots.tryMem(host, "proxy VM of instance t", memCap{limit: 8, mine: 2})
@@ -458,8 +458,8 @@ func TestProxySlotsAccounting(t *testing.T) {
 	if held, err := HeldSlots(host); err != nil || len(held) != 0 {
 		t.Errorf("the machine cap counts the proxy VM: %q, %v", held, err)
 	}
-	if idle, err := othersIdle(host, ""); err != nil || idle {
-		t.Errorf("vm-pf down while the proxy VM runs: idle %v, %v", idle, err)
+	if idle, err := othersIdle(host, ""); err != nil || !idle {
+		t.Errorf("vm-pf held up by the proxy VM, which has no network device: idle %v, %v", idle, err)
 	}
 	if idle, err := sessionsIdle(host); err != nil || !idle {
 		t.Errorf("the reaper's clone check with only the proxy VM: idle %v, %v", idle, err)
@@ -542,13 +542,13 @@ func TestProxyStopForDown(t *testing.T) {
 	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.writeState(proxyState{Boot: 2, Ready: true, Host: "192.168.64.9"}); err != nil {
+	if err := p.writeState(proxyState{Boot: 2, Ready: true}); err != nil {
 		t.Fatal(err)
 	}
 	if ran, err := p.stop(context.Background(), time.Second, true); err != nil || ran {
 		t.Fatalf("a dead supervisor's state: %v, %v", ran, err)
 	}
-	if st, _ := p.readState(); !st.Down || st.Ready || st.Host != "" || st.respawnable(time.Now()) {
+	if st, _ := p.readState(); !st.Down || st.Ready || st.respawnable(time.Now()) {
 		t.Errorf("after emu down: %+v", st)
 	}
 }

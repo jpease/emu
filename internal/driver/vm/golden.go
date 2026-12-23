@@ -22,15 +22,15 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// images is the layout of vm_dir (docs/design/vm-driver.md 4.2). The base image is the installed macOS after the
-// owner's Setup Assistant step; goldens are provisioned clones of it, named by when they were made and by the
+// images is the layout of vm_dir (docs/design/vm-driver.md 4.2). The base image is the installed macOS once its
+// admin account is set up; goldens are provisioned clones of it, named by when they were made and by the
 // digest of what provisioning put in them. The base and the goldens are never booted again once made: provisioning
 // and doctor boot clones.
 type images struct{ dir string }
 
 const (
 	baseBundle      = "base.bundle"
-	partialBundle   = "base.partial.bundle" // the base until the owner's setup step has finished
+	partialBundle   = "base.partial.bundle" // the installed macOS until the base is made of it
 	installedMarker = "emu-installed"       // in partialBundle once `emu-vm install` has succeeded
 	ipswDir         = "ipsw"
 )

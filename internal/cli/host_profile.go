@@ -685,7 +685,9 @@ func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) f
 // that takes Ctrl-C as input) must not trap the owner: a second Ctrl-C within three seconds ends it with SIGTERM, a
 // third kills it and everything it started with SIGKILL. SIGTERM and SIGHUP are relayed. The tool's descendants are
 // listed at the first press, and once a second one escalates, those and the ones alive then go into rec, for the sweep
-// after the tool exits: a process whose parent has exited in between no longer leads back to the tool.
+// after the tool exits: a process whose parent has exited in between no longer leads back to the tool. The three seconds
+// run from when a press has been handled: listing the processes can take longer than that on a loaded host, and the
+// presses that waited behind it still count with it.
 func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, rec *treeRecord) {
 	var last time.Time
 	presses := 0
@@ -705,7 +707,6 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, re
 			presses = 0
 		}
 		presses++
-		last = time.Now()
 		switch presses {
 		case 1:
 			first = treeBelow(cmd.Process.Pid, rec.rows())
@@ -717,6 +718,7 @@ func relaySignals(cmd *exec.Cmd, sigs <-chan os.Signal, done <-chan struct{}, re
 			rec.record(cmd.Process.Pid)
 			killTree(cmd.Process, rec)
 		}
+		last = time.Now()
 	}
 }
 

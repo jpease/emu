@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,6 +77,9 @@ type Host struct {
 	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
 	// public tracker the task's network profile and policy do not allow.
 	CheckIssues func(p *policy.Policy, root string, issues []int) error
+	// Relay runs f with what emu itself prints meanwhile copied to w (relayStdio), so that the runner's log bounds it
+	// as it does the session's output.
+	Relay func(w io.Writer, f func()) error
 	// SessionImages refuses, before a runner exists, a host whose sessions cannot start for want of an image: on
 	// macOS a proxy VM helper image neither pinned nor built (vm.CheckProxyHelpers, #212).
 	SessionImages func() error
@@ -121,6 +125,7 @@ func StdHost(c *config.Config) (Host, error) {
 		Reset:  func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
 		Sleep:  time.Sleep,
 		Notify: schedule.Notify,
+		Relay:  relayStdio,
 		Branches: func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
 			return emu.TaskBranches(c, t, reads)
 		},
@@ -198,7 +203,7 @@ func Start(h Host, o StartOptions) error {
 		return err
 	}
 	if !made {
-		h.reportExisting(t)
+		h.reportExisting(t, o.Surface)
 		return nil
 	}
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
@@ -207,7 +212,8 @@ func Start(h Host, o StartOptions) error {
 
 // retry is how a task that ended is tried again under its name: retryStart starts again a task whose session never
 // started and that has no conversation yet, retrySend sends again to one whose resumed session never started (both
-// D-231), and retryResume continues the conversation of one whose session ran and exited non-zero (D-280).
+// D-231), and retryResume continues the conversation of one that was cancelled (D-563) or whose session ran and exited
+// non-zero (D-280).
 type retry int
 
 const (
@@ -220,8 +226,8 @@ const (
 // retryOf is how task t is tried again at now, the one gate start (restart) and send (checkSendable) take an ended task
 // through. A task that ended with TaskStatus.StartFailed (its runner recorded a start that failed, or its queued runner
 // died) is started again when it has no conversation and sent text when it has one, and a task that start opened and
-// never left a runner for (no state past startingGrace) is started again. A task whose session ran and exited
-// non-zero, not by a cancel (TaskStatus.Resumable), is sent text when it has a conversation id. Any other task is not
+// never left a runner for (no state past startingGrace) is started again. A task that was cancelled or whose session ran
+// and exited non-zero (TaskStatus.Resumable) is sent text when it has a conversation id. Any other task is not
 // tried again under its name. StartFailed and Resumable exclude each other, so a task takes one way at most.
 func retryOf(t workspace.Task, now time.Time) retry {
 	if t.Status.State == "" {
@@ -250,7 +256,7 @@ func retryOf(t workspace.Task, now time.Time) retry {
 // (reportExisting); a --base other than the task's is refused.
 func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.RunOptions) error {
 	if retryOf(t, time.Now()) != retryStart {
-		h.reportExisting(t)
+		h.reportExisting(t, o.Surface)
 		return nil
 	}
 	if o.Base != nil && o.Base.String() != t.Base {
@@ -277,7 +283,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 		return err
 	}
 	if !moved {
-		h.reportExisting(t)
+		h.reportExisting(t, o.Surface)
 		return nil
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s: its last start's session never started; starting it again under its name\n", t.Name)
@@ -419,6 +425,7 @@ func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slo
 		}
 	}
 	h.noteStart(t, here, root)
+	h.rotateLog(t)
 	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, ro), Log: h.logPath(t), LogStdout: true, Extra: extra})
 	if err != nil {
 		h.settle(t, "cannot start the task's runner: "+err.Error(), true)
@@ -515,30 +522,33 @@ func (h Host) report(t workspace.Task) {
 
 // reportExisting is what start prints for a name the repo already has: the task as it stands, and that no session was
 // started, with what to do instead. A start does not retry a task, except one whose session never started (restart):
-// a new attempt takes a new name, or a send to a task retryOf lets send take.
-func (h Host) reportExisting(t workspace.Task) {
+// a new attempt takes a new name, or a send to a task retryOf lets send take. A caller on the control surface is not
+// told to send to a task the owner cancelled (D-563).
+func (h Host) reportExisting(t workspace.Task, surface workspace.Surface) {
 	h.report(t)
 	now := time.Now()
 	cur := t.Status.CurrentAt(now)
+	again := retryOf(t, now)
 	var next string
-	switch cur.State {
-	case workspace.TaskRunning, "":
+	switch {
+	case cur.State == workspace.TaskRunning || cur.State == "":
 		next = "it is still running; wait for it instead"
-	case workspace.TaskQueued:
+	case cur.State == workspace.TaskQueued:
 		next = "it is queued for a slot of the machine cap; wait for it instead"
-	case workspace.TaskWaiting:
+	case surface == workspace.SurfaceControl && t.OwnerCancelled():
+		next = "the owner cancelled it at a terminal, so only the owner continues it; ask before you start a task of another name for its work"
+	case cur.State == workspace.TaskWaiting:
 		next = "it waits for an answer: send it text instead"
-	case workspace.TaskImported:
+	case cur.State == workspace.TaskImported:
 		next = "its work is imported; send it a follow-up, or start a task of another name for new work"
+	case again == retrySend:
+		next = "its last resumed session never started: send it the text again instead"
+	case again == retryResume && cur.Cancel:
+		next = "it was cancelled: send it text to continue its conversation on the same workspace, or start a task of another name"
+	case again == retryResume:
+		next = fmt.Sprintf("its session exited %d: send it text to continue its conversation on the same workspace, or start a task of another name", *cur.Exit)
 	default:
-		switch retryOf(t, now) {
-		case retrySend:
-			next = "its last resumed session never started: send it the text again instead"
-		case retryResume:
-			next = fmt.Sprintf("its session exited %d: send it text to continue its conversation on the same workspace, or start a task of another name", *cur.Exit)
-		default:
-			next = "to try again, start a task of another name"
-		}
+		next = "to try again, start a task of another name"
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, stateWord(cur), next)
 }
@@ -552,7 +562,7 @@ func stateWord(s workspace.TaskStatus) string {
 
 // settle records that task t ended with detail, unless its record already says it did. startFailed marks an end before
 // the session started that a start or send may try again (TaskStatus.StartFailed, D-231); a cancel's mark stays and
-// wins over it, so a cancelled task is neither started nor sent again (D-280).
+// wins over it, so a cancelled task is never started again.
 func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
 	ended := false
 	cur, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
@@ -574,6 +584,14 @@ func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
 // schedule and watch logs.
 func (h Host) logPath(t workspace.Task) string {
 	return filepath.Join(h.LogDir, "emu-task-"+t.Slug.String()+".log")
+}
+
+// rotateLog rotates task t's log as a schedule tick rotates its own, before a new runner appends to it. A log that
+// cannot be rotated stops nothing.
+func (h Host) rotateLog(t workspace.Task) {
+	if _, err := schedule.RotateLog(h.logPath(t)); err != nil {
+		h.log(t, "cannot rotate the log: "+err.Error())
+	}
 }
 
 // slotFD is the descriptor the runner finds its machine slot on: the first of exec.Cmd.ExtraFiles.
@@ -731,18 +749,97 @@ func Runner(h Host, o RunnerOptions) error {
 	if err := h.resetFor(t, o); err != nil {
 		return err
 	}
-	capture := tool.NewCapture(opts.Tool, h.Out)
+	return h.runAndImport(ctx, t, root, opts)
+}
+
+// runAndImport runs task t's session on opts and settles the task, importing a clean run (afterSession).
+func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path, opts *driver.RunOptions) error {
+	// The log sits on the host volume, so it gets one bounded copy of all the session and the import print, as a
+	// schedule tick's does. The runner's own lines go to h.Out beside it, from this goroutine and the capture's.
+	h.Out = &lockedWriter{w: h.Out}
+	logged := schedule.NewSessionWriter(h.Out)
+	capture := tool.NewCapture(opts.Tool, logged)
 	opts.Stdout = capture
+	// The id is recorded while the session runs, so a session that is stopped has it too.
+	kept := false
+	capture.OnID = func(id string) { kept = h.keepConversation(t, opts.Tool, id) }
 	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 		s.Deadline = time.Now().UTC().Add(time.Duration(opts.Timeout)).Truncate(time.Second)
 	}); err != nil {
 		h.log(t, "could not record the session's deadline: "+err.Error())
 	}
-	rc, reason, err := h.Session(ctx, t, opts)
+	stopActivity := h.followActivity(t, capture)
+	var rc int
+	var reason string
+	var err error
+	if relayErr := h.relay(logged, func() { rc, reason, err = h.Session(ctx, t, opts) }); relayErr != nil {
+		err = relayErr
+	}
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
-	h.keepConversation(t, opts.Tool, capture.ID())
+	if err := stopActivity(); err != nil {
+		h.log(t, "could not keep the session's recent activity for emu task status: "+err.Error())
+	}
+	if id := capture.ID(); !kept {
+		h.keepConversation(t, opts.Tool, id)
+	}
+	imported := h.Import
+	h.Import = func(t workspace.Task) (err error) {
+		if relayErr := h.relay(logged, func() { err = imported(t) }); relayErr != nil {
+			return relayErr
+		}
+		return err
+	}
 	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
+}
+
+// relay is h.Relay into logged, which it then flushes.
+func (h Host) relay(logged *schedule.SessionWriter, f func()) error {
+	defer logged.Flush()
+	return h.Relay(logged, f)
+}
+
+// relayWait is how long relayStdio waits, once f returned, for a process f left holding the pipe.
+const relayWait = 5 * time.Second
+
+// relayStdio runs f with os.Stdout and os.Stderr replaced by a pipe copied to w, so that what this process prints, and
+// what a child given either of them writes, reaches w. Only a runner, a process of its own, may use it: both are the
+// whole process's.
+func relayStdio(w io.Writer, f func()) error {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = r.Close() }()
+		_, _ = io.Copy(w, r)
+	}()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = pw, pw
+	defer func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		_ = pw.Close()
+		select {
+		case <-done:
+		case <-time.After(relayWait):
+		}
+	}()
+	f()
+	return nil
+}
+
+// lockedWriter is a log more than one goroutine writes lines to.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // sessionOptions are the options of the session the runner runs under ctx: the start prompt on the policy's tool, or
@@ -808,16 +905,18 @@ func branchCommit(root repo.Path, branch string) string {
 	return ""
 }
 
-// keepConversation records the conversation id the session's output carried (id, "" for none, as tool.IDCapture
-// reads it) in the task's record, with the tool, for the next resume. A failure to record is logged: the session
-// already ran, and a task without an id only cannot be sent text.
-func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) {
+// keepConversation records the conversation id the session's output carried (id, "" for none, as tool.Capture
+// reads it) in the task's record, with the tool, for the next resume, and reports whether it did. A failure to record
+// is logged and ends nothing: a task without an id only cannot be sent text.
+func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) bool {
 	if id == "" || !tool.CanResume(tl) {
-		return
+		return false
 	}
 	if _, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) { cur.Tool, cur.Session = string(tl), id }); err != nil {
 		h.log(t, "cannot record the session's conversation id: "+err.Error())
+		return false
 	}
+	return true
 }
 
 // runnerSlot is the machine slot the runner holds: the one at o.SlotFD, which start handed down, or a new one.
@@ -923,7 +1022,8 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 // never ran); failure is the provider's error the tool's output ended on. A session that never started (err, or
 // driver.SessionStartFailed) is marked so that the task can be tried again under its name (TaskStatus.StartFailed,
 // D-231) and records no cause; one that ran and exited non-zero records the provider's cause, and send may continue it
-// (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark and is neither.
+// (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark, whatever the exit status, and send may continue
+// it too (D-563).
 func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
 	return h.settleSession(t, root, opts, rc, reason, failure, err)
 }
@@ -1073,12 +1173,16 @@ func exitOf(rc int, err error) *int {
 }
 
 // record writes s as the task's status, replacing what it held, logs its state and detail, and notifies the owner
-// (notify). A cancel the record already held keeps the task from notifying.
+// (notify). A cancel the record already held keeps the task from notifying, and an ended task stays cancelled, never
+// StartFailed, when the cancel came after the caller read the record.
 func (h Host) record(t workspace.Task, s workspace.TaskStatus) {
 	h.log(t, strings.TrimSpace(s.State+": "+s.Detail))
 	cancelled := false
 	recorded, err := workspace.UpdateTaskStatus(h.C, t, func(cur *workspace.TaskStatus) {
 		cancelled = cur.Cancel
+		if cancelled && s.State == workspace.TaskEnded {
+			s.Cancel, s.StartFailed = true, false
+		}
 		*cur = s
 	})
 	if err != nil {
@@ -1106,10 +1210,23 @@ type CancelOptions struct {
 	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
 }
 
+// cancelTask applies f to the status of task t under the repo's tasks lock and, when f reports that it cancelled the
+// task, records which surface's cancel it was (Task.NoteCancel, D-563) and the time.
+func (h Host) cancelTask(t workspace.Task, by workspace.Surface, f func(*workspace.TaskStatus) bool) (workspace.Task, error) {
+	return workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+		if f(&cur.Status) {
+			cur.NoteCancel(by)
+			cur.Status.Updated = time.Now().UTC().Truncate(time.Second)
+		}
+	})
+}
+
 // Cancel stops task o.Name's session and keeps its workspace, which stays importable with emu import --task. It asks
 // the runner to stop (SIGTERM, which emu run turns into the session's end) after marking the task cancelled, so the
-// runner imports nothing, and waits for it to exit. A queued task is taken off the queue (cancelQueued). A task that is
-// not queued or running is left as it is.
+// runner imports nothing, and waits for it to exit. A queued task is taken off the queue (cancelQueued), and a waiting
+// one, or one that is starting or running with no runner recorded yet, is ended at once (cancelUnheld). Any other task
+// is left as it is, but the owner's cancel of one the lead agent cancelled makes that cancel the owner's, so that the
+// lead cannot continue it (D-563).
 func Cancel(h Host, o CancelOptions) error {
 	root, t, err := h.findTask(o.RepoArg, o.Name)
 	if err != nil {
@@ -1117,22 +1234,22 @@ func Cancel(h Host, o CancelOptions) error {
 	}
 	parent := t.Parent
 	importTry := "emu import --task " + t.Name.String() + " " + sys.ShellQuote(root.String())
-	switch t.Status.CurrentAt(time.Now()).State {
-	case workspace.TaskWaiting:
-		return h.cancelWaiting(t, o, root, importTry)
-	case workspace.TaskQueued:
+	now := time.Now()
+	switch state := t.Status.CurrentAt(now).State; {
+	case state == workspace.TaskQueued:
 		return h.cancelQueued(t, o, root)
+	case state == workspace.TaskWaiting || unrecorded(t, now):
+		return h.cancelUnheld(t, o, root, importTry)
 	}
 	if !t.Status.Live() {
 		if t.Status.State == workspace.TaskRunning || t.Status.State == workspace.TaskQueued {
 			h.settle(t, t.Status.Current().Detail, t.Status.Current().StartFailed)
 		}
 		t, _ = workspace.FindTask(h.C, parent, o.Name)
-		_, _ = fmt.Fprintf(h.Out, "task %s: %s; nothing to stop\n", t.Name, stateWord(t.Status.Current()))
-		return nil
+		return h.cancelStopped(t, o, root)
 	}
 	run := t.Status
-	if t, err = workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) { s.Cancel = true }); err != nil {
+	if t, err = h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool { s.Cancel, s.StartFailed = true, false; return true }); err != nil {
 		return err
 	}
 	workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
@@ -1153,6 +1270,37 @@ func Cancel(h Host, o CancelOptions) error {
 	return nil
 }
 
+// unrecorded reports whether task t, at now, is starting or running with no runner recorded that a cancel could signal:
+// a start opened it and has not recorded its runner (past startingGrace it left none, retryOf), or a send or a restart
+// moved it to running and has not.
+func unrecorded(t workspace.Task, now time.Time) bool {
+	switch t.Status.CurrentAt(now).State {
+	case "":
+		return retryOf(t, now) != retryStart
+	case workspace.TaskRunning:
+		return t.Status.PID == 0
+	}
+	return false
+}
+
+// cancelStopped reports that task t has nothing to stop. The owner's cancel of a task the lead agent cancelled is
+// recorded all the same: the cancel is then the owner's, and the lead cannot continue the task (D-563).
+func (h Host) cancelStopped(t workspace.Task, o CancelOptions, root repo.Path) error {
+	held := ""
+	if o.Surface != workspace.SurfaceControl && t.Status.Cancel && !t.OwnerCancelled() {
+		var err error
+		if t, err = h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool { return s.Cancel }); err != nil {
+			return err
+		}
+		if t.OwnerCancelled() {
+			workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
+			held = "; the lead agent had cancelled it, and now only you can continue it"
+		}
+	}
+	_, _ = fmt.Fprintf(h.Out, "task %s: %s; nothing to stop%s\n", t.Name, stateWord(t.Status.Current()), held)
+	return nil
+}
+
 // cancelQueued takes queued task t off the queue (D-192). It records the task ended under the repo's tasks lock, so its
 // runner, which holds no slot while queued, can no longer claim it, then stops that runner with SIGTERM and waits for
 // it to exit. Nothing ran, so no slot is freed and there is no work to import. A task whose runner took a slot in the
@@ -1160,11 +1308,12 @@ func Cancel(h Host, o CancelOptions) error {
 func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) error {
 	var run workspace.TaskStatus
 	moved := false
-	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
+	if _, err := h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool {
 		if s.State == workspace.TaskQueued {
 			run, moved = *s, true
 			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued for a machine slot; its session never started", Cancel: true}
 		}
+		return moved
 	}); err != nil {
 		return err
 	}
@@ -1189,14 +1338,29 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 	return nil
 }
 
-// cancelWaiting ends waiting task t, which holds no session to stop, and keeps its workspace.
-func (h Host) cancelWaiting(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
-	if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
-		if s.State == workspace.TaskWaiting {
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while waiting for an answer", Exit: s.Exit, Cancel: true}
+// cancelUnheld ends task t, which has no runner to signal, and keeps its workspace: a waiting one, which holds no
+// session, or one that is starting or running with no runner recorded yet, which that runner then does not claim
+// (claim). A task that moved on in the meantime is cancelled as it then stands.
+func (h Host) cancelUnheld(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
+	moved := false
+	if _, err := h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool {
+		why := ""
+		switch {
+		case s.State == workspace.TaskWaiting:
+			why = "while waiting for an answer"
+		case s.State == "" || s.State == workspace.TaskRunning && s.PID == 0:
+			why = "before its session started"
+		default:
+			return false
 		}
+		*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) " + why, Exit: s.Exit, Cancel: true}
+		moved = true
+		return true
 	}); err != nil {
 		return err
+	}
+	if !moved {
+		return Cancel(h, o)
 	}
 	workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
 	_, _ = fmt.Fprintf(h.Out, "task %s: ended; its workspace is kept: %s\n", t.Name, importTry)

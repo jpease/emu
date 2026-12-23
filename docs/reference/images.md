@@ -181,7 +181,7 @@ With an agent CLI override (a version `emu run` matched from the host, see
 base locally while one is active, and says so. `emu run` at a terminal offers the rebuild of an image that is behind
 the pins in use; the refusal names it otherwise.
 
-On the VM routes a session refuses when the installed `vm-pf` differs from the copy this binary ships (`emu vm
+On the macOS VM route a session refuses when the installed `vm-pf` differs from the copy this binary ships (`emu vm
 install`). The key forwarder and the MCP gateway are the proxy VM's images, checked by their layers when it boots.
 
 ## Reclaiming disk space

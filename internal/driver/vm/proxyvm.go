@@ -81,6 +81,18 @@ func (p proxyVM) sock(port int) string {
 	return filepath.Join(p.sockDir(), "l-"+strconv.Itoa(port)+".sock")
 }
 
+// sshSock is the proxy VM's ssh socket, through which every emu process of the instance reaches its admin.
+func (p proxyVM) sshSock() string { return filepath.Join(p.sockDir(), sshSocketName) }
+
+// checkSSH refuses a ready proxy VM without its ssh socket: one an emu from before D-565 booted, with a network device,
+// which this emu does not reach. Its supervisor stops it as any other.
+func (p proxyVM) checkSSH() error {
+	if exists(p.sshSock()) {
+		return nil
+	}
+	return sys.Refuse("the running proxy VM was started by an emu that reached its Linux VMs over a network device", "emu vm proxy stop")
+}
+
 // bundle is the instance's proxy VM bundle in vm_dir: kept between boots (the Go module cache lives on its disk) and
 // made again from the newest Linux golden when that or a service image changes (proxyvm_images.go).
 func (p proxyVM) bundle(vmDir string) string {
@@ -95,7 +107,6 @@ type proxyState struct {
 	PID   int    `json:"pid"`             // the supervisor's
 	Boot  int    `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
 	Ready bool   `json:"ready"`           // the relay and the services answer
-	Host  string `json:"host,omitempty"`  // the guest's address, while ready
 	Slot  int    `json:"slot"`            // the proxy VM slot it holds, while ready
 	Error string `json:"error,omitempty"` // why the last boot failed
 	Ended string `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
@@ -256,7 +267,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 		}
 		switch {
 		case up && st.Ready:
-			return st, nil
+			return st, p.checkSSH()
 		case !up && (spawned == 0 || clk.now().Sub(spawnedAt) > 10*time.Second):
 			if spawned >= 2 {
 				return st, sys.Errorf("the proxy VM did not start: %s", p.whyNotStarted(st))
@@ -373,7 +384,7 @@ func (p proxyVM) markDown() error {
 	if err != nil {
 		return err
 	}
-	st.Ready, st.Host, st.Down = false, "", true
+	st.Ready, st.Down = false, true
 	return p.writeState(st)
 }
 
@@ -480,8 +491,8 @@ func (sv *supervision) run(ctx context.Context, n int) (again bool, err error) {
 		return sv.failed(ctx, n, b, err)
 	}
 	sv.failures = 0
-	_ = p.writeState(proxyState{Boot: n, Ready: true, Host: b.g.host, Slot: b.slot.n})
-	sys.Info("proxy VM ready at %s (boot %d)", b.g.host, n)
+	_ = p.writeState(proxyState{Boot: n, Ready: true, Slot: b.slot.n})
+	sys.Info("proxy VM ready (boot %d)", n)
 	why, hold := p.watch(ctx, b, sv.idle)
 	_ = p.writeState(proxyState{Boot: n, Ended: why})
 	b.stop(context.WithoutCancel(ctx), why)
@@ -638,7 +649,7 @@ func squidAnswers(sock string) bool {
 // clearRun removes what a supervisor publishes, as it exits: its state becomes not ready, and the relay's sockets go.
 func (p proxyVM) clearRun() {
 	st, _ := p.readState()
-	st.Ready, st.Host = false, ""
+	st.Ready = false
 	_ = p.writeState(st)
 	_ = os.RemoveAll(p.sockDir())
 }

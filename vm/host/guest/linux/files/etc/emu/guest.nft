@@ -1,27 +1,21 @@
 #!/usr/sbin/nft -f
-# written by emu's Linux image build (vm/host/guest/linux); do not edit. The guest's own filter (DECISIONS D-392),
-# loaded at every boot before the network is up (emu-guest-filter.service); sshd does not start without it.
-# The uplink is the VM's NIC (en*); the host is 192.168.64.1, the vmnet bridge's address. Inbound, only the host's
-# ssh and DHCP replies pass, so no other guest on the bridge can connect. Outbound, only replies (the host's ssh
-# sessions, which carry the session's tunnel to emu's proxy) and DHCP leave: everything the guest reaches goes
-# through that tunnel on its loopback. Docker's bridges and veths (#111) are not the uplink, and nothing is
-# forwarded between them and the uplink. IPv6 never passes the uplink.
+# written by emu's Linux image build (vm/host/guest/linux); do not edit. The guest's own filter (DECISIONS D-392,
+# D-565), loaded at every boot before the network is up (emu-guest-filter.service); sshd does not start without it.
+# emu's VMs have no network device: this is the second layer, for one that has. Its NIC (en*) would carry nothing: no
+# connection in, none out, no DHCP, nothing forwarded to or from Docker's bridges and veths (#111), which are not the
+# uplink. The host's ssh comes over vsock, which netfilter does not see, and everything the guest reaches goes
+# through that ssh's tunnel on its loopback.
 destroy table inet emu_guest
 table inet emu_guest {
 	chain input {
 		type filter hook input priority filter - 10; policy drop;
 		iifname "lo" accept
-		ct state established,related accept
 		iifname != "en*" accept
-		ip saddr 192.168.64.1 tcp dport 22 accept
-		ip saddr 192.168.64.1 udp sport 67 udp dport 68 accept
 	}
 	chain output {
 		type filter hook output priority filter - 10; policy drop;
 		oifname "lo" accept
-		ct state established,related accept
 		oifname != "en*" accept
-		ip daddr { 192.168.64.1, 255.255.255.255 } udp sport 68 udp dport 67 accept
 	}
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;

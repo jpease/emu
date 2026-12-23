@@ -95,6 +95,8 @@ What the cleanup commands delete:
 - `--fresh` re-clones the workspace and keeps HOME. The exception: if the workspace was made for another repository
   that once sat at the same path, it deletes that HOME too.
 - `emu clean --home` deletes HOME and keeps the workspace.
+- None of them deletes the agent transcripts emu copied to the host at each session's end
+  ([Transcripts](reference/session-record.md#transcripts)); `emu transcripts rm` does.
 
 ### Egress
 
@@ -105,9 +107,10 @@ hostnames on an allowlist.
 its class's slice of a per-profile pool. `emu run` creates it, joins the proxy to it and removes it at the end. `emu
 reap` removes any that a killed `emu run` left. Sessions therefore cannot reach each other's listening services.
 
-On macOS each session runs in a VM of its own (the Linux route in a Linux VM). The guest's own filter and the
-host's pf allow it nothing but its ssh tunnel to the session's slot of listeners in the proxy VM, so sessions cannot
-reach each other there either ([Linux VM route](reference/linux-vm-route.md#linux-vm-route)).
+On macOS each session runs in a VM of its own (the Linux route in a Linux VM), whose only way out is its ssh tunnel to
+the session's slot of listeners in the proxy VM, so sessions cannot reach each other there either. A Linux VM has no
+network device at all ([Linux VM route](reference/linux-vm-route.md#linux-vm-route)); a macOS VM has one, which the
+guest's own filter and the host's pf confine.
 
 **Proxy.** The only route out is the Squid proxy: CONNECT to port 443, to allowlisted hostnames only. It is the
 `emu-proxy` container on a Linux host and runs in the proxy VM on macOS. Squid serves each listener
@@ -171,8 +174,8 @@ a confinement failure: check the host's network connection and start the session
 same when an allowed host's CONNECT gets 503 within the helper's 8 s wait (the proxy has no route out, so the lookup
 fails at once); a lookup or connection that takes longer than the wait shows as no answer, which stays a confinement
 failure. `emu run` notes when the running engine's version differs from the one in `$EMU_STATE/verified.json`.
-`just integration`, which runs as its own emu instance, records the version it passed on in the default instance's
-`verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
+On a Linux host `just integration`, which runs as its own emu instance, records the version it passed on in the default
+instance's `verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
 
 Design: D-460 to D-467, D-512 ([DECISIONS.md](../DECISIONS.md)).
 
@@ -721,8 +724,8 @@ does not hold:
 - **Not root.** The engine is rootless and runs as the agent's uid. `docker run --privileged` gives the root of the
   engine's user namespace, which is that uid, never root in the guest; the guest's filter stays loaded.
 - **The VM is the boundary.** Nested containers share the session VM's kernel and nothing else: no other session, no
-  host Docker. A kernel escape from one reaches only its own VM, which the guest's filter, the host's pf, the tunnel and
-  Squid's lists still confine.
+  host Docker. A kernel escape from one reaches only its own VM, which has no network device: the tunnel and Squid's
+  lists still confine it.
 - **Egress is the session's.** Nested containers have no direct connection and no DNS; they reach the session's proxy
   and its lists, as the agent does. On `dev`, public images of the default registry come through emu's read-only image
   route and no registry host is on any session's list; on `llm` a pull fails unless `allow_llm` names the hosts.

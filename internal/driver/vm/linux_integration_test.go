@@ -13,10 +13,7 @@
 // `just build`. Without a Linux golden they skip. They start the instance's proxy VM and boot at most two 2 GB Linux
 // VMs at once.
 //
-// They load the vm-pf rules with sudo as a session does, and read the neighbour table through vm-pf. On a host where
-// the runner may not run sudo, EMU_VM_IT_NO_ROOT=1 answers vm-pf in the test instead and takes a lease's address
-// without the neighbour check: the guest is then confined by its own filter and the tunnel alone. The root checks the
-// owner runs before turning the route on are in docs/reference/linux-vm-route.md (Linux VM route).
+// They need no sudo and no vm-pf: a Linux VM has no network device (D-565).
 //
 //	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVM'
 package vm
@@ -25,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,9 +44,6 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// noRootEnv turns the test's own answers to vm-pf on (see the package comment).
-const noRootEnv = "EMU_VM_IT_NO_ROOT"
-
 // newLinuxIT is the Linux VM driver of the instance "it" on this host, with emu-vm taken from the checkout's bin/. It
 // skips unless the instance's vm_dir holds a Linux golden.
 func newLinuxIT(t *testing.T) *vmIT {
@@ -60,50 +53,10 @@ func newLinuxIT(t *testing.T) *vmIT {
 		t.Skipf("no Linux golden in vm_dir %q (%v): run emu vm golden linux as the instance %q", p.VMDir, err, testinstance.Name)
 	}
 	d := NewLinux(c)
-	if os.Getenv(noRootEnv) == "1" {
-		withoutRoot(d)
-	}
 	if err := d.Doctor(context.Background(), repo.Path{}, sys.DefaultMinFree); err != nil {
 		t.Fatalf("the host cannot run Linux VM sessions: %v", err)
 	}
 	return &vmIT{t: t, c: c, d: d}
-}
-
-// withoutRoot makes d answer vm-pf itself: up, check and down succeed, the installed helper is the shipped copy (no
-// drift), and the neighbour check takes the newest lease's MAC for the address.
-func withoutRoot(d *Driver) {
-	d.fx.r = noRootRunner{d.fx.r}
-	d.pfHelper = filepath.Join(d.c.Root, shippedDir, helperName)
-	d.fx.neighbour = func(_ context.Context, ip string) (string, error) {
-		text, err := os.ReadFile(leasesFile)
-		if err != nil {
-			return "", err
-		}
-		var mac string
-		var at int64
-		for _, l := range parseLeases(string(text)) {
-			if l.ip == ip && l.expiry >= at {
-				mac, at = l.mac, l.expiry
-			}
-		}
-		return mac, nil
-	}
-}
-
-// noRootRunner answers `sudo -n vm-pf VERB` with success, `sudo -n -l` with the grant emu vm install writes, and runs
-// everything else.
-type noRootRunner struct{ runner }
-
-func (r noRootRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
-	if name == "/usr/bin/sudo" {
-		if len(args) == 2 && args[0] == "-n" && args[1] == "-l" && c.stdout != nil {
-			_, err := io.WriteString(c.stdout, "User emu may run the following commands on this host:\n    (root) NOPASSWD: "+
-				strings.Join(grantedCommands(), ", ")+"\n")
-			return err
-		}
-		return nil
-	}
-	return r.runner.run(ctx, name, args, c)
 }
 
 // linuxRepo is a committed repo that is no Apple-platform repo, deleted with its workspace at the end of the test.
@@ -202,8 +155,10 @@ echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x co
 echo kept > "$HOME/marker"; echo dirty > wip.txt
 lib="Pictures/Photos Library.photoslibrary"
 mkdir -p "$HOME/$lib" "$HOME/deep/$lib"
-echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pictures/p"`))
+echo top > "$HOME/$lib/x"; echo deep > "$HOME/deep/$lib/y"; echo p > "$HOME/Pictures/p"
+`+writeTranscripts))
 	x.noVMLeft(slug)
+	x.checkTranscripts(slug, 1)
 	// GNU tar's --anchored excludes (homeTarScriptGNU) leave out the built-in exclude at HOME's top only: a directory
 	// of the same name deeper down, and its siblings, are kept.
 	out, err := exec.Command("/usr/bin/tar", "-tf", x.d.ws(slug).path(homeTar)).CombinedOutput()
@@ -397,7 +352,7 @@ func TestLinuxVMChildSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := shell(proxy.NetLLM, "echo work > left.txt; sync; sleep 600")
+	o := shell(proxy.NetLLM, "echo work > left.txt; "+writeTranscripts+"sync; sleep 600")
 	if os.Getenv(childDockerEnv) == "1" {
 		// A nested container leaves a directory only one of the engine's subordinate ids can read (D-475).
 		x.docker = map[string]bool{root.String(): true}
@@ -510,6 +465,7 @@ func TestLinuxVMKilledMidSessionRecovered(t *testing.T) {
 		t.Errorf("recovered work: %q", got)
 	}
 	x.noVMLeft(slug)
+	x.checkTranscripts(slug, 1)
 }
 
 // The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory and the proxy VM's 2 GiB (D-464), a

@@ -16,7 +16,7 @@ func TestResumeArgsPerTool(t *testing.T) {
 		tool Tool
 		want []string
 	}{
-		{ToolClaude, []string{"-p", "--resume", testID, "use postgres", "--output-format", "json"}},
+		{ToolClaude, []string{"-p", "--resume", testID, "use postgres", "--output-format", "stream-json", "--verbose"}},
 		{ToolCodex, []string{"exec", "resume", testID, "--json", "use postgres"}},
 		{ToolOmp, []string{"-p", "--mode", "json", "-r", testID, "use postgres"}},
 	} {
@@ -54,7 +54,7 @@ func TestPromptArgsAskForStructuredOutput(t *testing.T) {
 		tool Tool
 		want []string
 	}{
-		{ToolClaude, []string{"-p", "fix it", "--output-format", "json"}},
+		{ToolClaude, []string{"-p", "fix it", "--output-format", "stream-json", "--verbose"}},
 		{ToolCodex, []string{"exec", "--json", "fix it"}},
 		{ToolOmp, []string{"-p", "--mode", "json", "fix it"}},
 		{ToolGemini, []string{"-p", "fix it"}},
@@ -134,8 +134,8 @@ func TestModelArgsPerTool(t *testing.T) {
 		tool           Tool
 		prompt, resume []string
 	}{
-		{ToolClaude, []string{"-p", "fix it", "--output-format", "json", "--model", "opus"},
-			[]string{"-p", "--resume", testID, "fix it", "--output-format", "json", "--model", "opus"}},
+		{ToolClaude, []string{"-p", "fix it", "--output-format", "stream-json", "--verbose", "--model", "opus"},
+			[]string{"-p", "--resume", testID, "fix it", "--output-format", "stream-json", "--verbose", "--model", "opus"}},
 		{ToolCodex, []string{"exec", "--json", "--model", "opus", "fix it"},
 			[]string{"exec", "resume", testID, "--json", "--model", "opus", "fix it"}},
 		{ToolOmp, []string{"-p", "--mode", "json", "--model", "opus", "fix it"},

@@ -16,7 +16,7 @@ import (
 // A clean filter the session configured in the clone that never returns must not hold `emu import` (here, its
 // export helper) past the helper bound, and no container may be left running afterwards.
 func TestHelperHangingCleanFilterIsStopped(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	if r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c", "echo w > work.txt"); r.rc != 0 {
 		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)

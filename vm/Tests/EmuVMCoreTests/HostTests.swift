@@ -92,8 +92,8 @@ final class HostTests: XCTestCase {
     }
 
     func testStartLine() throws {
-        let line = startLine(pid: 42, mac: "02:00:00:00:00:01", bundle: "/v/s \"x\".bundle", platform: .linux)
-        XCTAssertEqual(line, #"{"bundle":"/v/s \"x\".bundle","mac":"02:00:00:00:00:01","pid":42,"platform":"linux","proto":"\#(startProtocol)"}"#)
+        let line = startLine(pid: 42, mac: nil, bundle: "/v/s \"x\".bundle", platform: .linux)
+        XCTAssertEqual(line, #"{"bundle":"/v/s \"x\".bundle","pid":42,"platform":"linux","proto":"\#(startProtocol)"}"#)
         XCTAssertFalse(line.contains("\n"))
     }
 

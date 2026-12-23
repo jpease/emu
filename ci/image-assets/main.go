@@ -7,6 +7,10 @@
 // With -check-pins it prints nothing and exits 1, naming each image, when image.pin or linux-image.pin pins no
 // published image for this tree's sources: a binary built from the tree would build that image itself, or, for the
 // Linux guest image, refuse to make a golden. The release workflow runs it on the tag before building (D-528).
+//
+// With -build it builds the session image in the host's Docker, as emu build --local does on a Linux host: with this
+// host's agent CLI override, if one is active, and labelled to match. On macOS, where emu build keeps images out of
+// Docker, just integration-images runs it for the tests' image.
 package main
 
 import (
@@ -15,6 +19,7 @@ import (
 	"strings"
 
 	shipped "github.com/jpease/emu"
+	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/linuximage"
 )
@@ -22,7 +27,7 @@ import (
 func main() {
 	name := dockerdriver.SessionImageName
 	if len(os.Args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: image-assets [IMAGE | -check-pins]")
+		fmt.Fprintln(os.Stderr, "usage: image-assets [IMAGE | -check-pins | -build]")
 		os.Exit(2)
 	}
 	if len(os.Args) == 2 {
@@ -30,6 +35,12 @@ func main() {
 	}
 	if name == "-check-pins" {
 		checkPins()
+		return
+	}
+	if name == "-build" {
+		if err := build(); err != nil {
+			fail(err)
+		}
 		return
 	}
 	var sum string
@@ -43,6 +54,20 @@ func main() {
 		fail(err)
 	}
 	fmt.Println(sum)
+}
+
+// build builds the session image of this instance (EMU_INSTANCE, EMU_IMAGE) in the host's Docker from the image/ tree
+// and under the asset digest its sessions require (EffectiveImageAssets).
+func build() error {
+	c, err := config.LoadConfig()
+	if err != nil {
+		return err
+	}
+	assets, a, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
+	if err != nil {
+		return err
+	}
+	return dockerdriver.BuildBase(c, c.Image, a, assets)
 }
 
 // checkPins exits 1 naming the images the pin files do not pin for this tree's sources (unpinned).

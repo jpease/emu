@@ -17,6 +17,7 @@ import (
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/transcripts"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -369,20 +370,30 @@ func Remove(c *config.Config, o workspace.RmOptions) error {
 			return err
 		}
 	}
+	archive := transcripts.OwnerOf(c, slug) // before a task's record, which names its repo, goes
 	if err := removeTasks(plan); err != nil {
 		return err
 	}
+	if err := removeWorkspaces(c, mine, idle); err != nil {
+		return err
+	}
+	if inv.Complete {
+		workspace.DropRecords(c, slug)
+	}
+	fmt.Printf("reclaimed %s\n", workspace.Reclaimed(mine))
+	fmt.Print(keptTranscripts(c, archive))
+	return archiveIncomplete(incomplete)
+}
+
+// removeWorkspaces deletes each of mine, idle as idle says, and says so.
+func removeWorkspaces(c *config.Config, mine []workspace.Info, idle []workspace.Idle) error {
 	for i, w := range mine {
 		if err := deleteWorkspace(c, w, idle[i]); err != nil {
 			return sys.Errorf("cannot remove %s: %v", w, err)
 		}
 		fmt.Printf("removed %s (%s)\n", w, w.SizeText())
 	}
-	if inv.Complete {
-		workspace.DropRecords(c, slug)
-	}
-	fmt.Printf("reclaimed %s\n", workspace.Reclaimed(mine))
-	return archiveIncomplete(incomplete)
+	return nil
 }
 
 // removableIdle proves each of mine idle under lock and, without force, holding no work the host lacks (rmRemovable).

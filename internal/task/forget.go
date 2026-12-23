@@ -38,7 +38,7 @@ func (c forgetCheck) dropsRefs() bool { return c.unlanded == 0 }
 // task's (it must be idle and hold no work emu import has not brought back), with its record, which frees the name,
 // and its imported refs under refs/agent/<workspace>/ when every branch of its work is landed (or pushed), so the task
 // leaves emu task ls and every conflict check. A task with a branch of work not landed is forgotten with its refs
-// kept, as emu rm keeps them.
+// kept, as emu rm keeps them. Its runner log goes too, with the rotated copy.
 //
 // A first check picks the tasks to plan. The plan holds the repo's tasks lock and each planned workspace's lock, so no
 // import writes their refs and no task changes state; the check runs again there, on the records and refs as they are
@@ -111,6 +111,7 @@ func (h Host) removeChecked(plan *workspace.TaskRemoval, checks map[repo.TaskNam
 			failed = errors.Join(failed, sys.Errorf("cannot forget task %s (workspace %s): %v; nothing of it was removed", t.Name, t.Slug, res.Err))
 		default:
 			workspace.NoteTaskForget(h.C, workspace.TaskAction{Root: root, Task: t, Surface: surface}, dropped[t.Name])
+			removeFiles(h.logPath(t), h.logPath(t)+".1")
 			_, _ = fmt.Fprint(h.Out, forgotLine(t, c, dropped[t.Name]))
 		}
 	}
@@ -228,11 +229,15 @@ func isAre(n int) string {
 }
 
 // dropRefRecords deletes what the host keeps about task t's imported refs once they are gone: the reviewed and
-// published records and the verify results, which describe nothing any more. A missing file is fine; any other
-// failure warns.
+// published records and the verify results, which describe nothing any more.
 func dropRefRecords(h Host, t workspace.Task) {
-	for _, p := range []string{workspace.ReviewedRecordPath(h.C, t.Slug), workspace.PublishedRecordPath(h.C, t.Slug),
-		importer.VerifyStore(h.C.StateDir, t.Slug), importer.VerifyBaseStore(h.C.StateDir, t.Slug)} {
+	removeFiles(workspace.ReviewedRecordPath(h.C, t.Slug), workspace.PublishedRecordPath(h.C, t.Slug),
+		importer.VerifyStore(h.C.StateDir, t.Slug), importer.VerifyBaseStore(h.C.StateDir, t.Slug))
+}
+
+// removeFiles deletes what a forgotten task leaves behind. A missing file is fine; any other failure warns.
+func removeFiles(paths ...string) {
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 		}

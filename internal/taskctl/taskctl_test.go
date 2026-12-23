@@ -163,6 +163,7 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
 		},
 		SessionImages: func() error { return nil },
+		Relay:         func(_ io.Writer, f func()) error { f(); return nil },
 		Sleep:         time.Sleep,
 		Branches:      f.branches,
 		Report:        f.report,
@@ -575,6 +576,71 @@ func TestTaskSendResumesAWaitingTask(t *testing.T) {
 	}
 	if bytes.Contains(raw, []byte("SEND-MARKER")) {
 		t.Error("the session record holds the sent text")
+	}
+}
+
+// The lead agent redirects a task it cancelled with task_send. One the owner cancelled at a terminal it cannot: not
+// after the owner's import either, nor by a start of the name, and send is not offered to it, until the owner's own send.
+func TestALeadResumesItsOwnCancelAndNeverTheOwners(t *testing.T) {
+	f := newFixture(t, true)
+	cl := f.dial(t)
+	cl.initialize()
+	cl.ok("task_start", `{"name":"fix-login","prompt":"p"}`)
+	tk, ok := workspace.FindTask(f.c, f.parent, mustName(t, "fix-login"))
+	if !ok {
+		t.Fatal("no task fix-login")
+	}
+	if _, err := workspace.UpdateTask(f.c, tk, func(cur *workspace.Task) {
+		cur.Tool, cur.Session = "claude", "2140b94c-cdeb-4805-ad12-f078fd3a5b52"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offered := func(status any) bool {
+		acts, _ := at(status, "allowed_actions").([]any)
+		return slices.ContainsFunc(acts, func(a any) bool { return at(a, "action") == "send" })
+	}
+
+	doc := cl.ok("task_cancel", `{"name":"fix-login"}`)
+	if at(doc, "status", "state") != "ended" || !offered(doc["status"]) {
+		t.Fatalf("task_cancel = %v; want the task ended and send offered", doc)
+	}
+	if doc := cl.ok("task_send", `{"name":"fix-login","text":"use the blue one"}`); at(doc, "status", "state") != "running" || offered(doc["status"]) {
+		t.Fatalf("task_send = %v; want the task running, send not offered", doc)
+	}
+
+	owner := f.h
+	if err := task.Cancel(owner, task.CancelOptions{Name: tk.Name, RepoArg: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(when string) {
+		t.Helper()
+		for _, verb := range []string{"task_status", "task_result"} {
+			if doc := cl.ok(verb, `{"name":"fix-login"}`); offered(doc) {
+				t.Errorf("%s: %s offers send: %v", when, verb, doc["allowed_actions"])
+			}
+		}
+		runners := len(f.runners())
+		if r := cl.call("task_send", `{"name":"fix-login","text":"go on"}`); !r.isError || !strings.Contains(fmt.Sprint(r.doc["error"]), "the owner cancelled task fix-login") {
+			t.Errorf("%s: task_send = %+v; want a refusal naming the owner's cancel", when, r)
+		}
+		if doc := cl.ok("task_start", `{"name":"fix-login","prompt":"p"}`); !strings.Contains(fmt.Sprint(doc["output"]), "the owner cancelled it") {
+			t.Errorf("%s: task_start of the name printed %v", when, doc["output"])
+		}
+		if got := len(f.runners()); got != runners {
+			t.Errorf("%s: %d runners started", when, got-runners)
+		}
+	}
+	refused("after the owner's cancel")
+	cl.ok("task_cancel", `{"name":"fix-login"}`)
+	refused("after a cancel of the lead's on top")
+	f.setState(t, "fix-login", workspace.TaskStatus{State: workspace.TaskImported})
+	refused("after the owner's import")
+
+	if err := task.Send(owner, task.SendOptions{Name: tk.Name, RepoArg: f.root, Text: "go on"}); err != nil {
+		t.Fatalf("the owner's own send: %v", err)
+	}
+	if doc := cl.ok("task_cancel", `{"name":"fix-login"}`); !offered(doc["status"]) {
+		t.Errorf("a cancel of the lead's after the owner's send = %v; want send offered", doc)
 	}
 }
 

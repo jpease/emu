@@ -255,9 +255,10 @@ func TestOfflineBuildCommand(t *testing.T) {
 }
 
 // A checkout's first emu build base runs with a build bundle and no Linux golden (CONTRIBUTING's flow, D-512): the
-// build VM's plan takes the build bundle, checking vm-pf and emu-vm rather than a golden, and the proxy VM it goes
-// online through clones the build bundle. A golden, once there, is the proxy VM's base again; with neither, the
-// proxy VM refuses naming emu vm golden linux.
+// build VM's plan takes the build bundle, checking emu-vm rather than a golden, and the proxy VM it goes online through
+// clones the build bundle. A golden, once there, is the proxy VM's base again, but one from before ssh over vsock is
+// passed over for the build bundle (D-565); with nothing the proxy VM can clone, it refuses naming emu vm golden linux,
+// and so does a build VM's plan.
 func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	r := newRig(t)
 	d := *r.d
@@ -267,9 +268,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	}
 	build := filepath.Join(r.vmDir, linuxBuildName("sha256:0123456789abcdef"))
 	writeFile(t, linuxKnownHosts(build), "PIN")
-	if err := os.MkdirAll(build, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(build, vsockFile), "")
 	p, err := d.buildPlan(context.Background())
 	if err != nil || p.golden != build || p.net != proxy.NetDev || len(p.hosts) != 0 {
 		t.Fatalf("buildPlan: %+v, %v; want the build bundle, dev, no hosts before Online", p, err)
@@ -286,6 +285,12 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	if err := os.MkdirAll(golden, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if b, err := pv.base(r.vmDir); err != nil || b != build {
+		t.Errorf("proxy VM base %q, %v; want the build bundle beside a golden without ssh over vsock", b, err)
+	}
+	if err := markSSHOverVsock(golden); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := pv.base(r.vmDir); err != nil || b != golden {
 		t.Errorf("proxy VM base %q, %v; want the golden once there is one", b, err)
 	}
@@ -298,13 +303,20 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	if err := pv.noGolden(r.vmDir); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
 		t.Errorf("neither a golden nor a build bundle: %v", err)
 	}
-	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
-	writeFile(t, linuxKnownHosts(build), "PIN")
-	if err := os.MkdirAll(build, 0o700); err != nil {
-		t.Fatal(err)
+	for _, b := range []string{golden, build} { // both from before ssh over vsock
+		writeFile(t, linuxKnownHosts(b), "PIN")
+		if err := os.MkdirAll(b, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := d.buildPlan(context.Background()); !errors.As(err, &ref) || ref.Try != "emu vm install" {
-		t.Errorf("a build VM with a drifted vm-pf: %v; want a refusal naming emu vm install", err)
+	if err := pv.noGolden(r.vmDir); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, testLinuxGolden+" was made from a Linux image") {
+		t.Errorf("a golden and a build bundle without ssh over vsock: %v", err)
+	}
+	if _, err := d.buildPlan(context.Background()); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+		t.Errorf("a build VM of a build bundle without ssh over vsock: %v", err)
+	}
+	if _, err := d.sessionGolden(r.vmDir, ""); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, "only over a network device") {
+		t.Errorf("a session of a golden without ssh over vsock: %v", err)
 	}
 }
 

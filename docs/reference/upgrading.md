@@ -21,6 +21,15 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 - **Proxy.** An upgrade that changes the shipped allowlists leaves the running proxy on the older ones. The next
   session start replaces it when no session runs, and is refused, naming `emu reload`, while one does. Run
   `emu reload` when no session needs its connections. `emu doctor --task REPO` reports it as `proxy`.
+- **Linux VMs without a network device.** A golden or build bundle made by v0.5.0 or before answers ssh only over a
+  network device, which Linux VMs no longer have, so every VM session is refused with `emu vm golden linux` until you
+  run it once. The proxy VM is then made again from the new golden, and its Go module cache starts empty. Before you
+  upgrade, with the old build still installed:
+  - end your sessions and run `emu vm proxy stop`. A proxy VM the old build left running is refused, naming that
+    command;
+  - run `emu import` in each repo whose Linux VM session was killed before it exported (its clone is in
+    `vm_dir/linux-sessions/`). The new build keeps such a clone but cannot reach its guest: only the old build can
+    export the work in it. `emu run --fresh --force` discards it.
 - **macOS VM route, host helper.** `emu vm install` grants four commands (`vm-pf up`, `down`, `check` and
   `neighbours`). Run `sudo emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
   installed helper or the sudoers rule no longer matches the binary.
@@ -30,8 +39,9 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
   `just install` first.
 - **macOS VM route, base image.** A base image that still keeps the admin password typed in Setup Assistant fails `emu
   vm golden provision` and `emu vm doctor`, which name the marker `/etc/emu/admin-password-kept`. Delete `base.bundle`
-  in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This repeats the manual Setup
-  Assistant step ([apple.md](../apple.md)).
+  in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This needs the
+  manual Setup Assistant step only where emu cannot set the image up by itself
+  ([apple.md](../apple.md#setting-up-the-base-image)).
 - **`emu host run` is now `emu lead`.** Change scripts, notes and shell history: `emu lead claude|codex|omp REPO`. Profiles
   you already wrote stay valid and are rewritten at each launch; with none, `emu lead` writes the default.
 - **`emu policy show --json` path lists.** `settings[].value` is an array of paths for `include`, `context`, `siblings`

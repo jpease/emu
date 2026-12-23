@@ -8,6 +8,41 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu vm golden create` makes the macOS base image with no window and nothing to type when the host and the restore
+  image are macOS 27 or newer and `emu-vm` was built with Xcode 27: macOS makes the admin account itself, and emu pins
+  the guest's host key from the VM's own disk. Otherwise it says why and keeps the manual Setup Assistant step, which
+  `--manual` also chooses. The release tarball's `emu-vm` is built without the macOS 27 SDK, so it takes the manual step;
+  build from source to skip it. See [docs/apple.md](docs/apple.md#setting-up-the-base-image) (#268).
+- `emu task send` and the lead agent's `task_send` continue a cancelled claude, codex or omp task: the text resumes its
+  conversation on the same workspace, uncommitted work included, so a lead can stop a worker and redirect it. A task you
+  cancelled at a terminal only you can continue there: a lead's send is refused, also after your import, and so is one
+  for a task cancelled before this version. Running `emu task cancel` on a task the lead cancelled makes that stop
+  yours. `allowed_actions` now list `send` whenever a send would be accepted, for an `imported` task too. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#answering-a-waiting-task) (#257).
+- `emu task status` and the lead agent's `task_status` show what a running claude, codex or omp task did last: `activity`
+  holds its agent's latest 20 messages and tool calls, each cut at 500 bytes, sanitized and marked untrusted. A call's
+  output is never in it, and it changes no `allowed_actions`. claude tasks now run with `--output-format stream-json
+  --verbose`; `emu task result` is unchanged, and claude tasks still get no default `idle_timeout`. The conversation id
+  is recorded from the session's first event, so a claude task a limit of emu's stopped can now be continued with
+  `emu task send`. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#status-result-and-the-handoff-note) (#258).
+- The lead agent's tool `issue_read` shows it one issue of the repo's `issues_repo`, with its comments, marked
+  untrusted, so it can plan from the text instead of the title. An issue is refused when any part of it is by someone
+  other than an owner, member or collaborator, or when it has sub-issues, on a private tracker too and whatever
+  `allow_public_tracker` says; the refusal names the parts and never their text. Each read is in the session record.
+  See [docs/reference/host-agents.md](docs/reference/host-agents.md#the-task-control-surface-emu-host-serve) (#251).
+- The lead agent's tool `outbox_draft` writes a new issue for the repo's `issues_repo` as a draft on your host, and
+  `emu outbox --lead` lists, shows and files those drafts. Nothing reaches the tracker until you confirm it. A draft is
+  refused for a repo with no `issues_repo` or a quarantined one, when gitleaks finds a secret in it, and while 20 wait
+  unfiled. A plain `emu outbox` says when the lead left drafts, and `emu outbox --json` adds `lead`. See
+  [docs/reference/github-outbox.md](docs/reference/github-outbox.md#the-lead-agents-drafts-emu-outbox---lead) (#252).
+- When a session ends, emu copies the transcripts of claude, codex, gemini and omp from its HOME into
+  `$EMU_STATE/transcripts` (mode 0600), on the container route and both VM routes, so a later session cannot rewrite
+  the record of an earlier one and `emu rm` does not delete it. A killed session gets its copy when its workspace is
+  next exported. Links and anything but regular files are left out, with a warning. A snapshot takes at most 256 MiB
+  and a repo 2 GiB; a full archive keeps what it has and takes no more. `emu transcripts ls [REPO]` lists the snapshots
+  and `emu transcripts rm REPO` deletes them. See
+  [docs/reference/session-record.md](docs/reference/session-record.md#transcripts) (#256).
 - The policy key `task_notify` (global, or per repo, which wins; default off) shows a macOS notification when a task's
   runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
   A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours
@@ -67,8 +102,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   REPO`, which lands every ready branch as one series; a session's guide says to write an outbox draft for anything
   it found and did not do.
 - `emu task start --issue N` and the control surface's `task_start` argument `issues` stage issues of the repo's
-  `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input the lead agent never
-  sees, under the existing public-tracker rule. See [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
+  `issues_repo` in every session of the task as `$EMU_CONTEXT/issue-N.md`, untrusted input, under the existing
+  public-tracker rule. A start returns only the numbers to the lead agent. See
+  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md).
 - A public `issues_repo` no longer blocks `--issue N` (and a task's `issues`) on `--net dev` for a `--yolo` or unattended
   session when an owner, member or collaborator wrote the issue and every comment: emu reads their author associations
   and stages the issues, so `allow_public_tracker` is not needed for your own issues. Any other author, or an issue with
@@ -106,6 +142,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking:** Linux VMs (sessions, `emu verify`, `emu build` and the proxy VM) run without a network device. emu
+  reaches each one over a socket between the host and that VM alone, and the tunnel to the proxy is its only way out,
+  even for root in the guest. The Linux route needs no `sudo emu vm install` any more, and `emu doctor` lists `vm-pf`
+  as needed for macOS VM sessions only. A Linux golden made by v0.5.0 or before is refused until you run
+  `emu vm golden linux`. Upgrade steps: [docs/reference/upgrading.md](docs/reference/upgrading.md) (#266).
 - `emu doctor` reports Xcode and Swift 6 as optional: when absent or too old they are `skipped` with no fix, since they
   only build emu from source. `scripts/preflight.sh` no longer warns that macOS needs Docker, as sessions run in Linux
   VMs. See [docs/reference/doctor.md](docs/reference/doctor.md).
@@ -151,6 +192,20 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- In a macOS VM, `URLSession` sent requests for `localhost` to emu's proxy, which answered 403, so an app test that
+  reaches a local server by name failed (`127.0.0.1` worked). The guest's system proxy settings now bypass
+  `localhost`, `127.0.0.1` and `::1`. The fix is in the golden: run `emu vm golden provision` to get it (#267).
+- On a loaded host, where listing processes is slow, the second and third Ctrl-C in `emu lead` could be counted as
+  first presses, leaving a tool that ignores Ctrl-C running (#274).
+- A task's log, `~/Library/Logs/emu-task-<task workspace>.log`, is bounded as a schedule's is: a session's output is
+  sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
+  next runner writes to it. It grew without limit before (#263).
+- `emu task cancel` right after `emu task send`, before the new session's runner was recorded, now marks the task
+  cancelled and no session starts. The task ended without the mark, so no later `send` took it (#265).
+- `emu task cancel` right after `emu task start`, before the runner was recorded, now stops the task. It printed
+  `not started; nothing to stop`, and the task then ran (#271).
+- `emu task forget` now removes the task's log and its `.1`, which stayed behind. What emu prints while a task's
+  session runs and is imported, the import report included, now falls under the log's 4 MiB cap (#272).
 - A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
   names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
   (#261).

@@ -3,7 +3,7 @@
 # Adds poetry, ruff, ty, basedpyright, pyright and pytest; shellcheck comes from the base image. The base image's
 # Python (3.13) and uv are used; the repo's own dependencies still come from `poetry install` or `uv sync` in the
 # session (PyPI is allowed). The Python tools go into /opt/python-dev from requirements.txt, whose wheels are all
-# checked by sha256. Build: emu build --image <name>.
+# checked by sha256. Build: emu build <name>.
 ARG BASE
 FROM ${BASE}
 USER root

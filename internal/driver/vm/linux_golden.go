@@ -37,13 +37,16 @@ import (
 const (
 	linuxGoldenPrefix = "linux-golden-"
 	linuxDefaultDisk  = 32 // GB: the golden's disk, sparse; every clone has the same size
-	linuxGoldenMAC    = "02:65:6d:75:01:00"
 	linuxFirstBoot    = 10 * time.Minute
 	linuxFirstCPUs    = 2
 	linuxFirstMemGB   = 2
 	linuxMaxRaw       = 64 << 30
 	linuxSealedNote   = "the guest did not power itself off with its seed used"
 	guestLinuxTool    = "/usr/local/libexec/emu-guest/guest.sh"
+	// linuxVsockUnit is the image's unit that serves ssh over vsock; an image without it is from before D-565, which the
+	// first boot says on its console with linuxNoVsockNote.
+	linuxVsockUnit   = "/etc/systemd/system/emu-sshd-vsock.socket"
+	linuxNoVsockNote = "emu: this image has no ssh over vsock"
 )
 
 // GoldenLinuxCommand is `emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.
@@ -92,7 +95,7 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 		return err
 	}
 	g := linuxGolden{img: images{dir: p.VMDir}, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
-		r: execRunner{}, fx: hostEffects(), hostState: c.HostStateDir, mem: mem, assets: want, diskGB: disk, images: gi, store: st,
+		r: execRunner{}, fx: hostEffects(), c: c, mem: mem, assets: want, diskGB: disk, images: gi, store: st,
 		buildOnly: buildOnly}
 	if o.File != "" {
 		err = g.fromFile(ctx, o.File)
@@ -135,17 +138,17 @@ func (k linuxKeys) agent() string { return filepath.Join(k.dir, "agent_ed25519")
 
 // linuxGolden makes one Linux golden in img's vm_dir.
 type linuxGolden struct {
-	img       images
-	keys      linuxKeys
-	exe       string
-	r         runner
-	fx        effects // the load boot's (loadImages)
-	hostState string  // the host state directory, whose Linux slots the load boot takes one of
-	mem       *memCap // the Linux VMs' memory cap, for the load boot's 2 GB
-	assets    string  // the binary's asset digest for the image
-	diskGB    int
-	images    goldenImages   // the session images to load (sessionImages); the guest IDs come from the load
-	store     registry.Store // the image cache they are in
+	img    images
+	keys   linuxKeys
+	exe    string
+	r      runner
+	fx     effects        // the load boot's (loadImages)
+	c      *config.Config // whose host state the load boot takes a Linux slot in, and whose TmpDir its ssh socket
+	mem    *memCap        // the Linux VMs' memory cap, for the load boot's 2 GB
+	assets string         // the binary's asset digest for the image
+	diskGB int
+	images goldenImages   // the session images to load (sessionImages); the guest IDs come from the load
+	store  registry.Store // the image cache they are in
 	// buildOnly makes the build bundle alone (linuxBuildName), with no session image to load: emu build makes the
 	// base in a build VM, which clones it, before a golden can hold it.
 	buildOnly bool
@@ -269,7 +272,7 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 	}
 	defer func() { _ = os.RemoveAll(partial) }()
 	if err := g.r.run(ctx, g.exe, []string{"linux-create", partial, raw, "--disk-gb", strconv.Itoa(g.diskGB),
-		"--mac", linuxGoldenMAC, "--seed", seed}, cmdIO{}); err != nil {
+		"--seed", seed}, cmdIO{}); err != nil {
 		return fmt.Errorf("emu-vm linux-create: %w", err)
 	}
 	// The seed's private host key is in the bundle's copy now, and the bundle's own disk after the first boot.
@@ -277,6 +280,9 @@ func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets s
 		_ = os.Remove(f)
 	}
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
+		return err
+	}
+	if err := markSSHOverVsock(partial); err != nil {
 		return err
 	}
 	if exists(linuxKnownHosts(build)) {
@@ -338,7 +344,7 @@ func (g linuxGolden) keepBuildBundle(ctx context.Context, partial, build, known 
 	if err := errors.Join(os.RemoveAll(tmp), os.RemoveAll(build), os.Remove(linuxKnownHosts(build))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := runClone(ctx, g.r, g.exe, []string{"clone", partial, tmp, "--mac", linuxGoldenMAC}); err != nil {
+	if err := runClone(ctx, g.r, g.exe, []string{"clone", partial, tmp}); err != nil {
 		return fmt.Errorf("emu-vm clone of the build bundle: %w", err)
 	}
 	if err := restrictBundle(tmp); err != nil {
@@ -415,8 +421,9 @@ func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) 
 }
 
 // firstBoot boots bundle once with its seed and waits for the guest to power itself off, which proves cloud-init ran
-// the seed to its end (guest.sh seal): emu-vm then exits 0 and has deleted the seed. The guest needs no network; its
-// own filter is up from the start. A stop for any other reason fails, with the end of the console.
+// the seed to its end (guest.sh seal): emu-vm then exits 0 and has deleted the seed. The guest needs no network. An
+// image without ssh over vsock powers itself off unsealed and is refused (userData). A stop for any other reason fails,
+// with the end of the console.
 func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) error {
 	sys.Info("first boot of the Linux golden (cloud-init installs the keys, then the guest powers off; up to %s)", linuxFirstBoot)
 	deadline := time.Now().Add(linuxFirstBoot)
@@ -429,7 +436,12 @@ func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) erro
 	cmd.WaitDelay = time.Minute
 	err := cmd.Run()
 	if err == nil && !exists(filepath.Join(bundle, "Seed.iso")) {
-		return nil
+		b, err := os.ReadFile(console)
+		if err == nil && bytes.Contains(b, []byte(linuxNoVsockNote)) {
+			return sys.Refuse("this Linux image answers ssh only over a network device, which emu's Linux VMs no longer have: it was built from older image sources than this emu's",
+				"emu vm golden linux --file OUT/disk.tar.xz, with OUT from just linux-image OUT")
+		}
+		return err
 	}
 	tail := consoleTail(console, 40)
 	if err == nil {
@@ -605,7 +617,8 @@ func readSeedKeys(hostKey string, k linuxKeys) (seedKeys, error) {
 
 // userData is the seed's cloud-config: the host key (no other is generated: the image's cloud-init settings say so),
 // the accounts' keys into the root-owned files sshd reads, then guest.sh seal and a power-off once seal has disabled
-// cloud-init (a failed seal leaves the guest running, and the first boot fails at its deadline with the seed kept).
+// cloud-init (a failed seal leaves the guest running, and the first boot fails at its deadline with the seed kept). An
+// image without ssh over vsock says so on the console and powers off unsealed.
 func userData(s seedKeys) string {
 	var b strings.Builder
 	b.WriteString("#cloud-config\n")
@@ -619,7 +632,8 @@ func userData(s seedKeys) string {
 		b.WriteString("  - path: /etc/ssh/emu-keys/" + k.user + "\n    owner: 'root:root'\n    permissions: '0644'\n")
 		b.WriteString("    content: |\n      " + k.pub + "\n")
 	}
-	b.WriteString("runcmd:\n  - [" + guestLinuxTool + ", seal]\n")
+	b.WriteString("runcmd:\n  - |\n    if [ -e " + linuxVsockUnit + " ]; then " + guestLinuxTool + " seal\n" +
+		"    else echo '" + linuxNoVsockNote + "' >/dev/hvc0; systemctl poweroff --no-block; fi\n")
 	b.WriteString("power_state:\n  mode: poweroff\n  message: emu golden sealed\n  timeout: 60\n")
 	b.WriteString("  condition: [test, -e, /etc/cloud/cloud-init.disabled]\n")
 	return b.String()
@@ -631,7 +645,7 @@ func metaData(s seedKeys) string {
 }
 
 // writeSeed writes user-data and meta-data into work and makes the NoCloud seed ISO of them, volume cidata. The seed
-// has no network-config: the image's cloud-init renders none, and its own netplan file applies.
+// has no network-config: the VM has no network device.
 func (g linuxGolden) writeSeed(ctx context.Context, work string, s seedKeys) (string, error) {
 	dir := filepath.Join(work, "seed")
 	if err := os.Mkdir(dir, 0o700); err != nil {

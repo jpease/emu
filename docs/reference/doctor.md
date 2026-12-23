@@ -8,7 +8,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `docker build` needs), `docker compose` (which starts the proxy), and the image built from this binary's assets
   (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin`
   packages.
-- **Linux VM route, on macOS (no Docker):** `emu-vm`, `vm-pf` and its sudoers rule, the Linux golden
+- **Linux VM route, on macOS (no Docker):** `emu-vm`, the Linux golden
   (`emu vm golden linux`), and the proxy VM's helper images (`emu-goproxy`, `emu-keyproxy`, `emu-mcpgw`), all
   required. A helper image is missing when `image.pin` pins none for this binary's sources and `emu build` has not
   built one into the image cache; the fix is `emu build base`, then `emu vm golden linux`. The proxy VM's state is
@@ -19,7 +19,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `docker volume rm` command for them.
 - **macOS also:** Xcode and Swift 6 only build emu from source, so absent or too old they are `skipped` with no fix,
   never missing; `emu-vm` beside `emu` and signed; `vm-pf` and its
-  sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first); `srt` for `emu host`;
+  sudoers rule against the copy this binary ships (the checks `emu vm doctor` makes first), missing but not required,
+  as only macOS VM sessions need them; `srt` for `emu host`;
   the `com.emu.reap` LaunchAgent; and `binary of com.emu.reap`, the program its plist runs, whose `emu version` must
   be this binary's (`just install` replaces it); and `program of loaded com.emu.reap`, shown only when the program
   launchd runs for the loaded agent (`launchctl print`) differs from the `~/.local/bin/emu` that `emu install` puts in

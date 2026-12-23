@@ -45,5 +45,6 @@ cannot close the block. The wrapped text is:
 - a verify output tail (`VERIFY OUTPUT`) in `emu import` and `emu review`;
 - an outbox draft's body (`DRAFT BODY`);
 - the agent's handoff note (`HANDOFF NOTE`);
+- in `emu task status`, a running task's latest messages and tool calls (`TASK ACTIVITY`);
 - in `emu task status` and `emu task result`, a task's refusal detail, branch names and commit subjects
   (`TASK DETAIL`, `TASK BRANCHES`).

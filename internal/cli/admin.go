@@ -50,6 +50,8 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
                    on both routes after asking (--force: without asking); --caches also its HOME dependency caches; refused while a session is live
   log [--json] [repo]   print the repo's session record: each session's tool, profile, flags, start, end and why, imports, filed drafts
   quarantine [--lift] [repo]   stop the repo's sessions and freeze its workspaces for inspection: run, import, sync, clean and schedules refuse them
+  transcripts ls [--json] [repo|workspace]   list the repos with archived agent transcripts, or one repo's snapshots and the files each holds
+  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
   mcp login [--new-issuer] NAME   log in to a policy.toml MCP server with OAuth in the host's browser; the tokens stay on the host
@@ -114,7 +116,7 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm install                          install the root-owned pf helper vm-pf and the sudoers rule that runs it (needs sudo; run once)
   vm uninstall                        remove them (refused while vm-pf's pf rules are loaded)
   vm doctor                           verify vm-pf and its sudoers rule match this emu binary, show the pf state, check emu-vm's entitlement, then check the golden image (boots a throwaway clone)
-  vm golden create [IPSW]             install macOS into vm_dir/base.bundle and boot it for the manual Setup Assistant step
+  vm golden create [--manual] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window)
   vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
@@ -191,6 +193,8 @@ Refused while a session is live, and while they hold unimported work unless --fo
   repo|workspace  a repo path, a workspace name from emu ls, or a repo's basename
   --force         skip the question and delete unimported work too (never a task's)
   --archive DIR   first save each workspace's branches as a git bundle in DIR, then delete them as --force does
+
+The archived transcripts of its sessions stay, and it says so: emu transcripts rm deletes them.
 
 Docs: {docs}/reference/workspaces.md#removing-workspaces
 `
@@ -270,7 +274,7 @@ Docs: {docs}/reference/doctor.md
 
 	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
 
-The VMs' host setup: the root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
+The VMs' host setup: the macOS VMs' root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
 session clones (the macOS golden for Apple-platform repos, the Linux golden for the others), and the proxy VM. 'emu vm
 <command> --help' describes one.
 `
@@ -302,7 +306,8 @@ long it runs without a session before it stops the proxy VM (default 10m).
 	vmInstallUsage = `usage: emu vm install
 
 Install the root-owned pf helper vm-pf and the sudoers rule that lets you run its four commands as root without a
-password (needs sudo; run once, and again after an emu update changes vm-pf).
+password (needs sudo; run once, and again after an emu update changes vm-pf). macOS VM sessions need it; Linux VMs
+have no network device and do not.
 
 Docs: {docs}/apple.md#setup
 `
@@ -325,13 +330,16 @@ The golden image every macOS VM session clones, under vm_dir in policy.toml (an 
 The global mem and cpus in policy.toml size the VMs create and provision boot. 'emu vm golden <command> --help'
 describes one.
 `
-	vmGoldenCreateUsage = `usage: emu vm golden create [IPSW]
+	vmGoldenCreateUsage = `usage: emu vm golden create [--manual] [IPSW]
 
-Install macOS into the base image vm_dir/base.bundle and boot it in a window for the one manual Setup Assistant
-step. Takes a VM slot.
+Install macOS into the base image vm_dir/base.bundle and set up its admin account with emu's key. With macOS 27 on the
+host and in IPSW, and an emu-vm built with the macOS 27 SDK, no window opens and nothing is typed. Otherwise emu says
+why, and boots the image in a window for the one manual Setup Assistant step. Takes a VM slot.
 
   IPSW  a restore image file, or an https URL to download ('emu-vm ipsw-url' prints the newest); a run that stopped
         after the install resumes without it
+
+  --manual  do the Setup Assistant step by hand where emu could do it
 
 Docs: {docs}/apple.md#setup
 `

@@ -200,6 +200,9 @@ the task's own workspace, discards it. When the task's record names another repo
 `emu task forget` removes chosen finished tasks under the same rules, and their imported refs too once their work
 landed (see **forget** under [Delegated tasks](../guides/delegated-tasks.md)).
 
+`emu rm` keeps the transcripts emu archived from the repo's sessions and ends with a line giving their number and size.
+`emu transcripts rm REPO` deletes them ([Transcripts](session-record.md#transcripts)).
+
 ### Archiving before removal (`--archive`)
 
 `emu rm --archive DIR [repo|workspace]` saves the commits of every workspace the removal takes, then removes them as

@@ -63,7 +63,8 @@ Docs: {docs}/guides/delegated-tasks.md#starting-a-task
 `
 	taskStatusUsage = `usage: emu task status [--json] NAME [repo]
 
-Say where task NAME stands: its state, its session's exit status, each imported branch's state and the next steps.
+Say where task NAME stands: its state, its session's exit status, a running session's latest messages and tool calls,
+each imported branch's state and the next steps.
 
   --json    print one JSON object; the session's text in it is marked "untrusted": true
   repo      the git repository (default: the one containing the current directory)
@@ -82,8 +83,9 @@ Docs: {docs}/guides/delegated-tasks.md#status-result-and-the-handoff-note
 `
 	taskSendUsage = `usage: emu task send NAME --text TEXT [--base BRANCH] [repo]
 
-Send TEXT to task NAME: answer a waiting task, follow up an imported one, or continue one whose session exited
-non-zero. It resumes the tool's conversation in a new detached session on the task's workspace and returns at once.
+Send TEXT to task NAME: answer a waiting task, follow up an imported one, or continue one that was cancelled or whose
+session exited non-zero. It resumes the tool's conversation in a new detached session on the task's workspace and
+returns at once.
 
   NAME           the task; its first session must have ended with a conversation id (not gemini or shell)
   --text TEXT    what to say: at most 64 KiB, not starting with "-", refused on a secret
@@ -96,6 +98,7 @@ Docs: {docs}/guides/delegated-tasks.md#answering-a-waiting-task
 	taskCancelUsage = `usage: emu task cancel NAME [repo]
 
 Stop task NAME's session, or end it while it is queued or waiting, and keep its workspace; nothing is imported.
+'emu task send' continues it. A lead agent cannot continue a task you cancelled here.
 
   NAME   the task
   repo   the git repository (default: the one containing the current directory)

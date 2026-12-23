@@ -35,7 +35,7 @@ struct Failure: Error, CustomStringConvertible {
     init(_ d: String) { description = d }
 }
 
-/// NAT with the bundle's fixed MAC, for both platforms.
+/// A macOS guest's network: NAT with the bundle's fixed MAC.
 func network(_ b: VMBundle) throws -> VZVirtioNetworkDeviceConfiguration {
     let net = VZVirtioNetworkDeviceConfiguration()
     net.attachment = VZNATNetworkDeviceAttachment()
@@ -95,9 +95,10 @@ func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] =
 }
 
 /// An arm64 Linux guest on the generic platform: EFI boot with the bundle's variable store from its raw disk, the
-/// NoCloud seed read-only when `seed` is set, NAT with the bundle's MAC, entropy, a memory balloon, and the virtio
-/// console written to `console` when given (output only). No shares, graphics, keyboard or pointer.
-func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, console: FileHandle?,
+/// NoCloud seed read-only when `seed` is set, entropy, a memory balloon, a virtio socket device when `vsock` is set
+/// (ssh's only way in, D-565), and the virtio console written to `console` when given (output only). No network device,
+/// so the guest has no route out whatever runs in it; no shares, graphics, keyboard or pointer.
+func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vsock: Bool, console: FileHandle?,
                         saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
     let platform = VZGenericPlatformConfiguration()
     guard let id = VZGenericMachineIdentifier(dataRepresentation: try Data(contentsOf: b.machineID)) else {
@@ -114,7 +115,7 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, con
     c.memorySize = memGB << 30
     c.storageDevices = [try disk(b.disk, platform: .linux)]
         + (seed ? [try disk(b.seed, readOnly: true, platform: .linux)] : [])
-    c.networkDevices = [try network(b)]
+    if vsock { c.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     if let console {
@@ -125,6 +126,48 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, con
     try c.validate()
     if saveRestore { try c.validateSaveRestoreSupport() }
     return c
+}
+
+// The guest provisioning API came with the macOS 27 SDK. Virtualization is version 308 in the 27.3 SDK and 259 in the
+// 26.5 one. The compiler's version would not do: a new compiler can build against an older SDK.
+#if canImport(Virtualization, _version: 260)
+let builtWithProvisioning = true
+
+/// Start options that have the guest's Setup Assistant make the administrator `user`, with Remote Login on.
+func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+    guard #available(macOS 27, *) else { throw Failure("--provision needs macOS 27 on the host") }
+    let account = VZMacGuestProvisioningOptions()
+    account.fullName = user
+    account.username = user
+    account.password = password
+    account.logsInAutomatically = false
+    account.enablesRemoteLogin = true
+    let options = VZMacOSVirtualMachineStartOptions()
+    try options.setGuestProvisioning(account)
+    return options
+}
+#else
+let builtWithProvisioning = false
+
+func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+    throw Failure("--provision: this emu-vm was built without the macOS 27 SDK")
+}
+#endif
+
+/// Why `run --provision` cannot set up the bundle at `path` (without one: any bundle), or nil when it can.
+func provisioningProblem(_ path: String?) throws -> String? {
+    let host = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    guard let path else { return EmuVMCore.provisioningProblem(built: builtWithProvisioning, host: host) }
+    return try VMBundle(path).provisioningProblem(built: builtWithProvisioning, host: host)
+}
+
+func canProvision(_ path: String?) -> Never {
+    do {
+        print(try provisioningProblem(path).map { "no: \($0)" } ?? "yes")
+    } catch {
+        die("\(error)")
+    }
+    exit(0)
 }
 
 func ipswURL() -> Never {
@@ -155,6 +198,9 @@ func install(_ o: InstallOptions) -> Never {
                 try FileManager.default.createDirectory(at: b.url, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
                 try b.writePlatform(.macOS)
+                let os = image.operatingSystemVersion
+                let version = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+                try Data("\(version) \(image.buildVersion)\n".utf8).write(to: b.installedOS)
                 try req.hardwareModel.dataRepresentation.write(to: b.hardwareModel)
                 try b.writeIdentity(machineID: newMachineID(.macOS), mac: randomMAC())
                 _ = try VZMacAuxiliaryStorage(creatingStorageAt: b.aux, hardwareModel: req.hardwareModel, options: [])
@@ -177,7 +223,7 @@ func install(_ o: InstallOptions) -> Never {
                     }
                 }
                 keepAlive = [vm, installer, observer]
-                log("installing macOS \(image.operatingSystemVersion.majorVersion).\(image.operatingSystemVersion.minorVersion) build \(image.buildVersion) into \(b.url.path) (\(cpus) vCPU, \(memGB) GB, \(o.diskGB) GB disk)")
+                log("installing macOS \(version) build \(image.buildVersion) into \(b.url.path) (\(cpus) vCPU, \(memGB) GB, \(o.diskGB) GB disk)")
                 installer.install { r in
                     if case .failure(let e) = r { die("install failed after \(elapsed(start)): \(e)") }
                     log("installed in \(elapsed(start))")
@@ -214,7 +260,7 @@ func install(_ o: InstallOptions) -> Never {
 func linuxCreate(_ o: LinuxCreateOptions) -> Never {
     let start = Date()
     do {
-        try createLinuxBundle(o, machineID: newMachineID(.linux), mac: o.mac ?? randomMAC()) { url in
+        try createLinuxBundle(o, machineID: newMachineID(.linux)) { url in
             _ = try VZEFIVariableStore(creatingVariableStoreAt: url, options: [])
         }
     } catch {
@@ -229,7 +275,9 @@ func clone(_ o: CloneOptions) -> Never {
     let start = Date()
     let stages: CloneStages
     do {
-        stages = try cloneBundle(src, to: dst, mac: o.mac ?? randomMAC(), newMachineID: newMachineID)
+        stages = try cloneBundle(src, to: dst, mac: o.mac, randomMAC: randomMAC, newMachineID: newMachineID)
+    } catch let e as UsageError {
+        die("\(e)", ExitCode.usage)
     } catch {
         die("\(error)")
     }
@@ -282,6 +330,18 @@ func consolePipe(_ path: String, cap: UInt64) throws -> FileHandle {
     return pipe.fileHandleForWriting
 }
 
+/// Serves `path` with connections to the sshd of vm's guest.
+func serveSSH(_ vm: VZVirtualMachine, at path: String) throws -> SSHSocket {
+    try SSHSocket(path: path) { done in
+        guard vm.state == .running, let device = vm.socketDevices.first as? VZVirtioSocketDevice else {
+            return done(.failure(Failure("the VM is not running")))
+        }
+        device.connect(toPort: guestSSHPort) { r in
+            done(r.map { c in GuestConnection(fd: c.fileDescriptor, close: c.close) })
+        }
+    }
+}
+
 func run(_ o: RunOptions) -> Never {
     // The checks that need no VM come first, so a refused run never touches the framework. The slot descriptor is
     // checked before emu-vm opens a file of its own, which could otherwise take its number.
@@ -303,6 +363,18 @@ func run(_ o: RunOptions) -> Never {
     } catch {
         die("\(error)")
     }
+    var provisioning: VZMacOSVirtualMachineStartOptions?
+    if let user = o.provision {
+        do {
+            if let problem = try provisioningProblem(o.bundle) { die("--provision: \(problem)") }
+            guard let password = readLine(strippingNewline: true), !password.isEmpty else {
+                die("--provision needs the account's password on standard input", ExitCode.usage)
+            }
+            provisioning = try provisioningOptions(user: user, password: password)
+        } catch {
+            die("--provision: \(error)")
+        }
+    }
     do { _ = try lockFile(b.lock.path) } catch { die("\(error)") }
     if let trip = check(o.limits, now: Date().timeIntervalSince1970, free: volumeFree(b.url.path)) {
         die("not starting: \(trip.message(o.limits))", trip.exitCode)
@@ -310,7 +382,7 @@ func run(_ o: RunOptions) -> Never {
 
     let configStart = monotonicNS()
     let vm: VZVirtualMachine
-    let mac: String
+    let mac: String?
     let seeded = platform == .linux && FileManager.default.fileExists(atPath: b.seed.path)
     do {
         let saveRestore = o.save != nil || o.restore != nil
@@ -318,12 +390,15 @@ func run(_ o: RunOptions) -> Never {
         case .macOS:
             vm = VZVirtualMachine(configuration: try macConfiguration(b, cpus: o.cpus, memGB: o.memGB, shares: o.shares,
                                                                       saveRestore: saveRestore))
+            mac = try b.macAddress().string
         case .linux:
             let console = try o.console.map { try consolePipe($0, cap: o.consoleMax) }
             vm = VZVirtualMachine(configuration: try linuxConfiguration(b, cpus: o.cpus, memGB: o.memGB, seed: seeded,
-                                                                        console: console, saveRestore: saveRestore))
+                                                                        vsock: o.sshSocket != nil, console: console,
+                                                                        saveRestore: saveRestore))
+            mac = nil
         }
-        mac = try b.macAddress().string
+        if let path = o.sshSocket { keepAlive.append(try serveSSH(vm, at: path)) }
     } catch {
         die("\(error)")
     }
@@ -405,6 +480,7 @@ func run(_ o: RunOptions) -> Never {
         })
     } else {
         retryWhileBusy("start", after: after, log: log, attempt: { done in
+            if let provisioning { return vm.start(options: provisioning, completionHandler: done) }
             vm.start { r in
                 if case .failure(let e) = r { done(e) } else { done(nil) }
             }
@@ -449,4 +525,8 @@ case .install(let o): install(o)
 case .linuxCreate(let o): linuxCreate(o)
 case .clone(let o): clone(o)
 case .run(let o): run(o)
+case .canProvision(let path): canProvision(path)
+case .sshConnect(let path):
+    do { try sshConnect(path) } catch { die("ssh-connect: \(error)") }
+    exit(0)
 }

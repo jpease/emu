@@ -22,8 +22,8 @@ import (
 
 // The build VM (D-512): on macOS, `emu build` runs Docker's builder in a throwaway clone of the build bundle, the Linux
 // golden's disk before its session images were loaded (linux-build-<digest>.bundle, kept by emu vm golden linux). The
-// clone boots as a session's does: a Linux slot under linux_vm_mem, the vm-pf rules, the neighbour check, its own host
-// key. Every image a build's FROM or --from names is pulled on the host into its cache by emu's registry client and
+// clone boots as a session's does: a Linux slot under linux_vm_mem, ssh over vsock (D-565), its own host key. Every
+// image a build's FROM or --from names is pulled on the host into its cache by emu's registry client and
 // loaded in under a local tag (BuildKit's registry resolver in the guest's Docker does not take a proxy), so the guest
 // never pulls. It boots with no network at all, as a session before its tunnel: an offline build (the helper images)
 // runs then, with `--network none`. Online gives it its only network, the tunnel to the instance's proxy VM: the dev
@@ -123,7 +123,7 @@ func (d *Driver) buildPlan(ctx context.Context) (sessionPlan, error) {
 	if bundle == "" {
 		return sessionPlan{}, sys.Refuse("vm_dir holds no build bundle, the Linux golden's disk build VMs clone", "emu vm golden linux")
 	}
-	if err := d.pfSetUp(ctx); err != nil {
+	if err := checkVsock(bundle); err != nil {
 		return sessionPlan{}, err
 	}
 	if problems := d.vmTool(ctx, d.exe()); len(problems) > 0 {

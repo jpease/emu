@@ -231,6 +231,18 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		parse: parseQuarantineCommand, operands: []valueHint{dir("repo")},
 		flags: []flagSpec{{"--lift", valueHint{}, "remove the quarantine, after asking (needs a terminal)"}},
 	},
+	{name: "transcripts", summary: "the transcripts of ended sessions emu copied out of their HOMEs", usage: transcriptsUsage, sub: []commandSpec{
+		{
+			name: "ls", summary: "list the archived repos, or one repo's snapshots and their files", usage: transcriptsLsUsage,
+			parse: parseTranscriptsLs, operands: []valueHint{dir("repo|workspace")},
+			flags: []flagSpec{{"--json", valueHint{}, "print a JSON array"}},
+		},
+		{
+			name: "rm", summary: "delete a repo's archived transcripts", usage: transcriptsRmUsage, parse: parseTranscriptsRm,
+			operands: []valueHint{dir("repo|workspace")},
+			flags:    []flagSpec{{"--force", valueHint{}, "do not ask (required without a terminal)"}},
+		},
+	}},
 	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
 	{name: "install", summary: "copy emu and its binaries into ~/.local/bin and load the reap LaunchAgent (macOS)", usage: installUsage, parse: parseInstall,
 		flags: []flagSpec{{"--dry-run", valueHint{}, "print what would be copied and the LaunchAgent, and change nothing"}}},
@@ -448,8 +460,9 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		}},
 		{name: "golden", summary: "the golden image sessions clone", usage: vmGoldenUsage, sub: []commandSpec{
 			{
-				name: "create", summary: "install macOS into the base image and boot it for Setup Assistant", usage: vmGoldenCreateUsage,
+				name: "create", summary: "install macOS into the base image and set up its admin account", usage: vmGoldenCreateUsage,
 				parse: parseGoldenCreate, operands: []valueHint{file("IPSW")},
+				flags: []flagSpec{{"--manual", valueHint{}, "do the Setup Assistant step by hand in a window"}},
 			},
 			{
 				name: "provision", summary: "provision a clone of the base and publish it as the newest golden (--trial NAME: build a trial golden instead)",
@@ -555,11 +568,12 @@ func parseGoldenRm(args []string) (Command, error) {
 }
 
 func parseGoldenCreate(args []string) (Command, error) {
-	pos, err := operands(args, 1)
+	rest := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--manual" })
+	pos, err := operands(rest, 1)
 	if err != nil {
 		return nil, err
 	}
-	return vm.GoldenCreateCommand{IPSW: first(pos)}, nil
+	return vm.GoldenCreateCommand{IPSW: first(pos), Manual: len(rest) < len(args)}, nil
 }
 
 // find is the entry of g's sub commands, shown or hidden, called name, if any.

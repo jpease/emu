@@ -109,7 +109,7 @@ func taskChecks(t taskDoctor) []doctorCheck {
 	if e, ok := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap"); ok {
 		caps = append(caps, fmt.Sprintf("machine_cap %s (%s)", e.Value, e.Source))
 	}
-	out = append(out, check("caps", checkOK, strings.Join(caps, ", ")+"; idle_timeout 20m (off for claude, which prints only at the end of its turn)", ""))
+	out = append(out, check("caps", checkOK, strings.Join(caps, ", ")+"; idle_timeout 20m (off for claude)", ""))
 	out = append(out, memoryCheck(t)...)
 
 	if v := t.policy.VerifySetting(t.root); len(v) > 0 {

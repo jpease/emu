@@ -4,16 +4,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/sys"
 )
 
 const (
-	// sessionCap is how many bytes of session output one tick copies into the log; the rest is counted and dropped.
-	// The log sits on the host volume, which the disk floor does not watch, so a session must not fill it.
+	// sessionCap is how many bytes of session output one tick, or one task runner, copies into its log; the rest is
+	// counted and dropped. The log sits on the host volume, which the disk floor does not watch, so a session must not
+	// fill it.
 	sessionCap = 4 << 20
-	// logRotateSize is the log size above which a tick moves the log to <log>.1 before it starts.
+	// logRotateSize is the log size above which the log is moved to <log>.1 before a tick or a task runner writes to
+	// it.
 	logRotateSize = 64 << 20
 	// sessionPrefix starts every session line, so no session line can start with a timestamp and forge a result line.
 	sessionPrefix = "  | "
@@ -21,16 +24,23 @@ const (
 	maxPending = 64 << 10
 )
 
-// sessionWriter copies a child's output to out: sanitized, one prefixed line at a time, and only up to sessionCap
-// written bytes. It never buffers more than one pending line.
-type sessionWriter struct {
+// SessionWriter copies a session's output to a log: sanitized, one prefixed line at a time, and only up to sessionCap
+// written bytes. It never buffers more than one pending line. A session's standard output and standard error may write
+// to one at once.
+type SessionWriter struct {
+	mu      sync.Mutex
 	out     io.Writer
 	pending []byte
 	written int
 	dropped int
 }
 
-func (w *sessionWriter) Write(p []byte) (int, error) {
+// NewSessionWriter is the writer of one session's output to the log out; Flush it when the session ends.
+func NewSessionWriter(out io.Writer) *SessionWriter { return &SessionWriter{out: out} }
+
+func (w *SessionWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n := len(p)
 	for len(p) > 0 {
 		if i := indexNewline(p); i >= 0 {
@@ -68,7 +78,7 @@ func indexNewline(p []byte) int {
 }
 
 // line writes the pending bytes as one prefixed, sanitized line, or counts them as dropped past the cap.
-func (w *sessionWriter) line() {
+func (w *SessionWriter) line() {
 	raw := w.pending
 	w.pending = w.pending[:0]
 	text := sessionPrefix + sys.Sanitize(string(raw)) + "\n"
@@ -81,7 +91,9 @@ func (w *sessionWriter) line() {
 }
 
 // Flush writes an unterminated last line and, when output was dropped since the last flush, one line saying how much.
-func (w *sessionWriter) Flush() {
+func (w *SessionWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(w.pending) > 0 {
 		w.line()
 	}
@@ -91,8 +103,8 @@ func (w *sessionWriter) Flush() {
 	}
 }
 
-// rotateLog moves log to log.1, replacing an earlier one, when it is above logRotateSize. It reports whether it did.
-func rotateLog(log string) (bool, error) {
+// RotateLog moves log to log.1, replacing an earlier one, when it is above logRotateSize. It reports whether it did.
+func RotateLog(log string) (bool, error) {
 	st, err := os.Stat(log)
 	if err != nil || st.Size() <= logRotateSize {
 		return false, nil

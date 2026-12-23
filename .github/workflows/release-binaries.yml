@@ -100,6 +100,14 @@ jobs:
           if [ -n "${EMU_SIGN_IDENTITY:-}" ]; then
             codesign -dv --verbose=2 bin/emu 2>&1 | grep -E 'Authority=Developer ID Application|flags=.*runtime'
           fi
+      - name: Say whether emu-vm can set up a macOS base image by itself
+        run: |
+          # The runner's own macOS may be too old while the build is fine; only a build without the SDK is announced.
+          answer="$(bin/emu-vm can-provision)"
+          echo "$answer"
+          case "$answer" in
+            *"built without"*) echo "::warning::emu-vm was built without the macOS 27 SDK, so this release's 'emu vm golden create' needs the manual Setup Assistant step (docs/install.md, DECISIONS D-566)." ;;
+          esac
       - name: Notarize
         if: env.NOTARY_KEY_BASE64 != '' && env.EMU_SIGN_IDENTITY != ''
         run: |

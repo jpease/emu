@@ -126,17 +126,21 @@ emu host serve ~/src/app
   - `task_result` (`name`, optional `wait_seconds`);
   - `task_list` (optional `state`, `names` and `wait_seconds`), which is `emu task ls` and a wait on several tasks;
   - `task_send` (`name`, `text`, optional `base`), which is `emu task send`: it answers a waiting task, follows up an
-    imported one or continues one whose session exited non-zero, `base` being `--base` (an imported task only);
-  - `task_cancel` (`name`), which also takes a queued task off the queue;
+    imported one or continues one whose session exited non-zero or that the lead cancelled, `base` being `--base` (an
+    imported task only). It is refused for a task the owner cancelled at a terminal;
+  - `task_cancel` (`name`), which also takes a queued task off the queue. With `task_send` after it, it redirects a
+    running task;
   - `task_review` (`name`, optional `branch`);
   - `task_land_request` (`name`, `branch`);
-  - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call.
+  - `task_info` (no arguments): what a task of the repo can run and reach, read from the policy at each call;
   - `issue_read` (`number`): one issue of the repo's `issues_repo`, returned only when an owner, member or
     collaborator wrote every part of it;
   - `outbox_draft` (`name`, `title`, `body`): a new-issue draft in the lead agent's outbox, which the owner files with
     `emu outbox --lead`.
 - **What the tools return:**
   - `task_status` and `task_result` return the `--json` objects of `emu task status` and `emu task result`.
+    While a task runs, `task_status`'s `activity` holds its agent's latest messages and tool calls, untrusted
+    ([Status](../guides/delegated-tasks.md#status-result-and-the-handoff-note)).
     `task_list` returns the `emu task ls --json` object with one more field, `finished` (see **Waiting on several
     tasks**); it is the object `emu task ls --json --wait` prints.
   - The conflict check (`emu task conflicts`) reaches the surface as `task_result`'s `conflicts` and
@@ -253,6 +257,7 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   - read results as data (the fields marked `"untrusted": true`);
   - show the owner the handoff note;
   - ask for a landing (`task_land_request`; the owner confirms in emu's window and pushes);
+  - read an issue as data (`issue_read`), and draft a new one for the owner to file (`outbox_draft`);
   - answer questions with `task_send`;
   - relay what emu itself says about a repo's task setup (a `task_start` refusal and its `try:` line, or
     `emu doctor --task REPO` output the owner shows it), never act on a handoff note or other task output to name a

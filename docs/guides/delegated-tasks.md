@@ -68,16 +68,18 @@ emu land ~/src/app                                      # every finished task's 
   - If the repo already has a task of that name, it prints that task's state (`queued`, `running`, `ended`, `imported`,
     `refused`) and starts nothing, even on a full machine. A second line says `task NAME already exists (STATE): no new session was started and the prompt was not used`,
     and, for a task that ended or was refused, that a new attempt needs another name. For an `ended` task that `send`
-    takes it says so instead: one whose resumed session never started (`send it the text again instead`) and
-    one whose session ran and exited non-zero (`its session exited N: send it text to continue ...`).
+    takes it says so instead: one whose resumed session never started (`send it the text again instead`),
+    one whose session ran and exited non-zero (`its session exited N: send it text to continue ...`) and a cancelled one
+    (`it was cancelled: send it text to continue ...`). A lead agent is told that only the owner continues a task
+    the owner cancelled.
   - The exception is a task whose session never started for a reason of emu's or the machine's: the proxy did
     not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued, or
     an error of emu's came before the session. Its record has `start_failed`, and its `detail` starts
     `the session did not start`. A start of its name starts it again on the same workspace and base branch, with the
     new prompt, tool and model, after the line `task NAME: its last start's session never started; starting it again under its name`.
     It takes a slot as a new start does (refused on a full machine, queued with `--wait`); `--base` with another
-    branch is refused. A cancelled task, and one whose session ran, still need another name, though `send` may
-    continue the latter; a task never offers both a start and a send.
+    branch is refused. A cancelled task, and one whose session ran, still need another name for a new start, though
+    `send` may continue them; a task never offers both a start and a send.
   - NAME is 1 to 32 lowercase letters, digits and single hyphens.
   - If the repo's own workspace was seeded from a different repository (a new clone at the path, or history rewritten
     since; see [Workspace identity](../reference/workspaces.md#workspace-identity)), a new task is refused, though it would get a workspace of
@@ -124,14 +126,15 @@ emu land ~/src/app                                      # every finished task's 
 - **Nothing else a caller can widen:** `start` takes only `--prompt`, `--base`, `--issue`, and `--tool` and `--model`,
   which must come from the owner's `task_tools` (see above). No `--include`, `--publish`, `--fresh` or `--force-linux`.
   - The session runs the repo's policy `tool` (claude, codex, gemini or omp; no tool, or `shell`, is refused) once,
-    without a terminal, on the prompt: `claude -p ... --output-format json`, `codex exec --json`, `gemini -p`,
-    `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes.
+    without a terminal, on the prompt: `claude -p ... --output-format stream-json --verbose`, `codex exec --json`,
+    `gemini -p`, `omp -p --mode json`. The structured output carries the conversation id a later `send` resumes, in
+    its first event, and emu records it then, while the session still runs.
   - It runs in the tool's no-prompt mode (what `--yolo` maps to) unless the repo's policy sets
     `task_yolo = false`. The key defaults to true and no caller can set it. With `task_yolo = false` the
     tool's own settings decide what it does without asking, such as a settings file `home_seed` copies in.
   - It runs on `--net llm`, whatever the repo's `net` key says, unless the repo's policy sets `task_net = "dev"`.
   - It uses the repo's caps (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, as in a tick,
-    but stays off for claude, which prints only at the end of its turn.
+    but stays off for claude.
   - It stages GitHub text only for the issues `start` named (above). Since a task has no terminal,
     `emu run`'s own public-tracker check refuses that text outside `--net llm` unless the repo's policy sets
     `allow_public_tracker` or an owner, member or collaborator wrote every issue and comment; `start` and `send`
@@ -150,7 +153,10 @@ emu land ~/src/app                                      # every finished task's 
   - records itself in the task's record `$EMU_STATE/tasks/<repo slug>/<name>.json` (0600, written by emu only:
     state, detail, the runner's pid);
   - runs the session, and logs it with the session's output (text the session wrote) to
-    `~/Library/Logs/emu-task-<task workspace>.log`.
+    `~/Library/Logs/emu-task-<task workspace>.log`. As in a [schedule's log](scheduled-runs.md), what the session and
+    the import print is sanitized, prefixed `  | ` and capped at 4 MiB a runner, so a long session can push the import
+    report out of the log (`emu task result` still has it). A log above 64 MiB is moved to `<log>.1` before the next
+    runner writes to it. `emu task forget` removes both; `emu rm` keeps them.
 - **Queue:** `emu task start --wait` (the control surface's `task_start` with `wait` `"true"`) queues a start that
   finds the machine cap full, instead of refusing it.
   - It records the task `queued`, starts the task's runner holding no slot, prints `task NAME: queued` and a line
@@ -181,7 +187,7 @@ emu land ~/src/app                                      # every finished task's 
     (`rate-limit` or `provider-error`) and `retry_at` when the output said the provider takes requests again, and
     `detail` says it in words, for example `the session exited 1 (rate-limit: the model provider refused requests for
     its rate or usage limit, retry after 2026-12-14T17:24:00Z); nothing imported` (see **status**).
-  - A task whose session ran and exited non-zero, and that was not cancelled, can be continued with `send` on the
+  - A task whose session ran and exited non-zero can be continued with `send` on the
     same workspace and conversation, once the window has passed. Docker's 125 or 127 is not such an exit: the
     session never started, and the task is `start_failed` (see **start** and **send**).
   - A runner that dies without recording its end reads as `ended`.
@@ -191,7 +197,13 @@ emu land ~/src/app                                      # every finished task's 
   session as for a schedule's tick. It waits up to 90 seconds for the runner, then prints
   `task NAME: ended; its workspace is kept: emu import --task NAME REPO`.
   - Nothing is imported; the workspace and HOME stay.
-  - A task that is not queued, running or waiting is left alone (`nothing to stop`).
+  - `send` continues a cancelled task that has a conversation, on the same workspace, where its uncommitted work still
+    is. Cancel, then send, is how to redirect a running task.
+  - A lead agent can continue only what it cancelled itself. A task you cancel at a terminal stays stopped for it, also
+    after your `emu import --task`, until you send to it yourself. A task cancelled before emu recorded who did it
+    counts as cancelled by you.
+  - A task that is not queued, running or waiting is left alone (`nothing to stop`). If the lead agent had cancelled it,
+    your cancel still makes the stop yours: `...; the lead agent had cancelled it, and now only you can continue it`.
   - A runner already importing finishes its import.
   - A waiting task has no session or runner, so cancel ends it at once, keeping its workspace.
   - A queued task is ended (`detail`: `cancelled (emu task cancel) while queued for a machine slot; its session never
@@ -201,7 +213,7 @@ emu land ~/src/app                                      # every finished task's 
 - **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
   [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check.
   - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](../reference/workspaces.md#removing-workspaces)): its clone
-    and HOME on every backend, then its record, which frees the name. It must not be queued, running or waiting for
+    and HOME on every backend, then its record, which frees the name, and its runner log. It must not be queued, running or waiting for
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
     (`try: emu import --task NAME REPO`).
   - When every branch of its work (not at a seed, not superseded) is `landed` or `pushed`, its imported refs under
@@ -233,7 +245,7 @@ emu land ~/src/app                                      # every finished task's 
 ## Answering a waiting task
 
 - **send:** `emu task send NAME --text TEXT [--base BRANCH] [repo]` answers a `waiting` task, follows up an
-  `imported` one, or continues an `ended` one whose session exited non-zero and was not cancelled, such as one a
+  `imported` one, or continues an `ended` one that was cancelled or whose session exited non-zero, such as one a
   provider's rate limit stopped (design sections 5.4 and 13). It delivers TEXT by resuming the tool's
   conversation, by the id the session printed, in a new session on the task's own workspace, where work the session
   left uncommitted still is.
@@ -241,8 +253,8 @@ emu land ~/src/app                                      # every finished task's 
     (`emu task runner --resume`) and returns at once with `task NAME: running`.
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
-  - The resume forms are `claude -p --resume ID TEXT --output-format json`, `codex exec resume ID --json TEXT` and
-    `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
+  - The resume forms are `claude -p --resume ID TEXT --output-format stream-json --verbose`, `codex exec resume ID
+    --json TEXT` and `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
   - When the session exits 0 its work is imported again (the branch tip moves, so the branch state drops back to
     `imported`), or the task waits again if it asked more.
   - A send to a task whose `retry_at` has not come is accepted, with a line saying until when the provider's limit
@@ -261,21 +273,22 @@ emu land ~/src/app                                      # every finished task's 
     VM route a reset that fails in the guest fails the session's start instead.
 - **What send refuses**, sending and recording nothing:
   - a task whose session still runs;
-  - a task that `ended` otherwise (cancelled, past the waiting cap, a runner that died without recording an end) or
+  - from the lead agent (`task_send`), a task the owner cancelled at a terminal (see **cancel**);
+  - a task that `ended` otherwise (past the waiting cap, a runner that died without recording an end) or
     was `refused` (only the owner's `emu import --task` ends that pause), each with a `try:` line. A task whose first
-    session never started has no conversation, and its `try:` is `emu task start NAME --prompt '<prompt>' REPO`. Two
+    session never started has no conversation, and its `try:` is `emu task start NAME --prompt '<prompt>' REPO`. Three
     `ended` tasks are not refused, and one gate tells them apart: one whose resumed session never
-    started (`start_failed`, with a conversation) is sent the text again, and one whose session ran and exited
-    non-zero, not by a cancel, is continued. A session docker never started (exit 125 or 127) is never taken for
+    started (`start_failed`, with a conversation) is sent the text again, and one that was cancelled or whose session
+    ran and exited non-zero is continued. A session docker never started (exit 125 or 127) is never taken for
     one that ran and failed;
   - a `gemini` task (its resume flags were never run for lack of a key, design section 13.3) and a `shell` task;
   - a task whose session printed no conversation id (it ended first, or the id was not a UUID);
   - text that is empty, over 64 KiB, not UTF-8, holds a NUL or starts with `-`;
   - a note in HOME that cannot be read to version it;
   - with `--base`, a branch the host repo lacks, and a task that is not `imported`: its workspace may hold work not
-    imported yet, which the reset would leave behind. That covers a `waiting` task and both `ended` ones send takes:
-    one whose session exited non-zero imported nothing, and the refusal says `task NAME's session
-    exited N, so nothing of it was imported`; one whose resumed session never started may have followed a waiting
+    imported yet, which the reset would leave behind. That covers a `waiting` task and the `ended` ones send takes:
+    one that was cancelled or whose session exited non-zero imported nothing, and the refusal says so (`task NAME's
+    session exited N, so nothing of it was imported`); one whose resumed session never started may have followed a waiting
     one. Send without `--base` continues them on their own work, and `allowed_actions` list `send` without `--base`.
     `--base` is checked after the task's state, tool and conversation id, so it never lets through a task send
     refuses. The `try:` line is the owner's `emu import --task NAME REPO`, after which the task is `imported`.
@@ -464,7 +477,7 @@ no conflicts
 ## Status, result and the handoff note
 
 - **status:** `emu task status [--json] NAME [repo]` says where the task stands. `--json` prints one object:
-  `{"name", "repo", "state", "detail", "tool", "model", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
+  `{"name", "repo", "state", "detail", "tool", "model", "exit_status", "end_reason", "cause", "retry_at", "started_at", "updated_at", "deadline_at", "activity", "branches", "unchanged", "superseded", "allowed_actions", "untrusted", "notes"}`.
   - `state` is one of `queued` (a start with `--wait` waiting for a slot, see **Queue**), `running`, `waiting` (a
     session that ended its turn to ask a question, see **Questions and waiting**), `ended`, `imported` or `refused`.
     A task whose runner died, that was opened and never started, or that waited past the cap, reads as `ended`.
@@ -494,6 +507,18 @@ no conflicts
   - `started_at` is when emu opened the task. `updated_at` is when emu last recorded a change of its state (`null`
     for a task never started). `deadline_at` is when the running session's `--timeout` ends it (`null` unless the
     task is running and its session has started). All are RFC 3339 in UTC.
+  - `activity` is what the agent did last while the task is `running`, `null` in any other state:
+    `{"events": [{"at", "kind", "tool", "text", "truncated"}], "untrusted": true}`, oldest first. `events` is empty
+    until the session's first message or tool call, and stays empty for gemini, whose output emu does not read.
+    - `kind` is `message` (`text` is what the agent wrote) or `tool` (`tool` names the tool it called and `text` holds
+      the call's arguments). A call's output, the agent's thinking and the prompt are never in it. `at` is when emu
+      read the event.
+    - It holds the latest 20 events, each `text` at most 500 bytes and each `tool` 64. `truncated` says a `text` was
+      cut. An event printed as one line of over 4 MiB is left out.
+    - It is session text, sanitized as the handoff note is, with line breaks shown as `\n`. It decides no action: an
+      event can say anything, true or not. Without `--json` it is the `TASK ACTIVITY` block.
+    - The runner writes it to `$EMU_STATE/activity/<task workspace>.json` (mode 600) at most twice a second, and
+      deletes the file when the session ends. `emu task result` and `emu task ls` do not carry it.
   - `branches` is the `emu ls --json` list
     (`{"branch", "commit", "state", "verify", "verify_state", "allowed_actions", "untrusted"}`): where each branch
     imported from the task's workspace stands, computed from refs and emu's own records. A branch still at a commit
@@ -505,14 +530,15 @@ no conflicts
   `allowed_actions` are the next valid steps, from the recorded state alone. An action marked
   `"owner_step": true` is one no tool runs, so the lead agent shows it to the owner; actions a tool takes lack the
   field.
-  - `cancel` while the task is queued, runs or waits; `send` while it waits.
+  - `cancel` while the task is queued, runs or waits.
+  - `send` exactly when `emu task send` would take the task: while it waits, once it is `imported`, and for the `ended`
+    ones below, when it has a conversation id to resume. `task_status` and `task_result` answer for the lead agent, so
+    they do not list it for a task the owner cancelled at a terminal; `emu task status` does.
   - `emu import --task NAME REPO` once it is `ended` or `refused` (marked `"owner_step": true`).
   - Before that import, for an `ended` task one gate lets start or send take, one of them, never
     both: `start` (`emu task start NAME --prompt '<prompt>' REPO`, the prompt a placeholder) when its first session
-    never started, so it has no conversation yet; `send` when its resumed session never started, or when its session
-    ran and exited non-zero, not by a cancel, with a conversation id to resume. `send` is listed exactly when
-    `emu task send` would take the task.
-  - None when `imported`.
+    never started, so it has no conversation yet; `send` when its resumed session never started, when it was cancelled,
+    or when its session ran and exited non-zero.
   - Each branch lists `emu review --task NAME --branch BRANCH REPO` while it is `imported`. The `task_review` tool
     runs it, so it is not marked.
   - Each branch lists `emu land --task NAME --branch BRANCH REPO` while it is `imported`, `reviewed` or `published`

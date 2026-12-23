@@ -346,7 +346,8 @@ type session struct {
 	leased  bool // the session wrote its slot's repo-hosts lease (slotHosts, proxy.SlotLease): teardown drops it
 	clone   string
 	vm      *vmProc
-	pfUp    bool
+	sock    string // a Linux VM's ssh socket (newSSHSocket); teardown removes its directory
+	pfUp    bool   // a macOS VM's session uses the vm-pf rules
 	g       guest
 	// push is g as workspaceIn's steps reach it: the same guest with the calls of each login on one shared ssh
 	// connection (sshMux). Only workspaceIn sets it, and only its steps use it, so the concurrent xcrun warm-up keeps g.
@@ -453,14 +454,16 @@ func (s *session) handleSignals() {
 
 // runSession is one emu run session (design 4.3 step 4), in this order: export a clone an earlier session left
 // unexported (recoverClone, as emu import does) or refuse; take a slot (or refuse, or queue with --wait); clone the
-// golden with the slot's MAC; start emu-vm run (own process group, the slot's descriptor, --deadline at the timeout
-// plus exportGrace, --min-free, the session identity's share); once it runs, vm-pf up; wait for the lease and ssh as
-// agent; check the session identity (#187); the repo's hosts on the slot's listeners (D-188); open the tunnel; the
-// self-check; push the workspace in; run the tool. Then close the tunnel, end the agent's processes, export into the
-// store, drop the slot's hosts, stop the VM (SIGTERM twice, expecting status 5), vm-pf down (or check while another
-// emu VM runs), delete the clone and release the slot. A clone whose export did not finish is kept for recovery,
-// unless it never got its workspace (see start). The tool never starts in a guest an earlier session ran in (#202):
-// that session's agent left its files and processes there.
+// golden; start emu-vm run (own process group, the slot's descriptor, --deadline at the timeout plus exportGrace,
+// --min-free); wait for ssh as agent; give or check the session identity (#187); the repo's hosts on the slot's
+// listeners (D-188); open the tunnel; the self-check; push the workspace in; run the tool. Then close the tunnel, end
+// the agent's processes, export into the store, drop the slot's hosts, stop the VM (SIGTERM twice, expecting status 5),
+// delete the clone and release the slot.
+// A macOS clone has the slot's MAC and its emu-vm the session identity's share; vm-pf up runs once the VM runs and
+// before the wait for its lease and ssh, and vm-pf down (or check while another macOS VM runs) after the stop. A Linux
+// VM has no network device, and ssh reaches it over its emu-vm's socket (D-565). A clone whose export did not finish is
+// kept for recovery, unless it never got its workspace (see start). The tool never starts in a guest an earlier session
+// ran in (#202): that session's agent left its files and processes there.
 func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
@@ -483,7 +486,11 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 		sys.Info("%s", b)
 	}
 	slotN := s.slot.proxySlot()
-	p.notes.Started(driver.SessionStart{ID: filepath.Base(s.clone), Addr: s.g.host, Image: filepath.Base(p.golden), VMSlot: &slotN})
+	start := driver.SessionStart{ID: filepath.Base(s.clone), Image: filepath.Base(p.golden), VMSlot: &slotN}
+	if !d.plat.linux {
+		start.Addr = s.g.host
+	}
+	p.notes.Started(start)
 	rc := s.runTool(s.ctx)
 	// session.end's span, with the session's cancellation.
 	end := sys.WithSpanOf(s.ctx, driver.ToolExited(s.ctx))
@@ -540,13 +547,13 @@ func (s *session) start(ctx context.Context) error {
 
 // boot takes a slot of the platform's pool (unless the caller took one: a verify run; a Linux VM's only under the
 // memory cap, D-402), makes a fresh clone of the golden, or with leftover set boots that clone for its recovery, starts
-// emu-vm, loads the pf rules and waits for ssh and then for the guest's own filter (waitBooted). A fresh macOS clone
-// gets this boot's session identity as its emu-id share, and boot returns only once the guest has reported it (#187)
-// and the fresh host key every later ssh of the session pins (#344), so nothing reaches another VM; the host's copy of
-// the identity is deleted when boot returns. A fresh Linux clone is given its identity over the admin's ssh and answers
-// with its fresh host key (giveSessionID, D-393). A recovery boot sends the guest no workspace, environment or key, and
-// its clone may predate the identity daemon, so it gets none; it pins the host key its clone's session pinned, when
-// that session got as far.
+// emu-vm, for a macOS VM loads the pf rules (confine), and waits for ssh and then for the guest's own filter
+// (waitBooted). A fresh macOS clone gets this boot's session identity as its emu-id share, and boot returns only once
+// the guest has reported it (#187) and the fresh host key every later ssh of the session pins (#344), so nothing
+// reaches another VM; the host's copy of the identity is deleted when boot returns. A fresh Linux clone is given its
+// identity over the admin's ssh and answers with its fresh host key (giveSessionID, D-393). A recovery boot sends the
+// guest no workspace, environment or key, and its clone may predate the identity daemon, so it gets none; it pins the
+// host key its clone's session pinned, when that session got as far.
 func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool) (err error) {
 	ctx, span := sys.StartSpan(ctx, "boot")
 	defer func() { span.End(err) }()
@@ -563,21 +570,20 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 		s.slot, s.hasSlot = sl, true
 	}
 	sl := s.slot
-	mac := sl.pool.mac(sl.n)
 	var id sessionID
 	if leftover != "" {
 		s.clone = leftover
-		if err := setBundleMAC(leftover, mac); err != nil {
-			return err
-		}
 	} else {
-		if id, err = s.freshClone(ctx, mac); err != nil {
+		if id, err = s.freshClone(ctx); err != nil {
 			return err
 		}
 		defer id.remove()
 	}
-	extra := s.vmArgs(id)
-	vm, err := startVM(ctx, d.fx, d.exe(), s.clone, s.p.size, sl, extra...)
+	at, err := s.endpoint(leftover != "")
+	if err != nil {
+		return err
+	}
+	vm, err := startVM(ctx, d.fx, d.exe(), s.clone, s.p.size, sl, s.vmArgs(id)...)
 	if err != nil {
 		return err
 	}
@@ -586,12 +592,10 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	if err := vm.waitStarted(ctx); err != nil {
 		return err
 	}
-	if err := waitBridge(ctx, d.fx, vm, bridgeTimeout); err != nil {
-		return err
-	}
-	s.pfUp = true // from here on the session ends with down or check, also when up fails half way
-	if err := d.pfc().up(ctx); err != nil {
-		return blocked(err)
+	if !d.plat.linux {
+		if err := s.confine(ctx); err != nil {
+			return err
+		}
 	}
 	// A recovery boot pins what its clone's session pinned: a Linux guest keeps the host key its identity made across
 	// the reboot, so the golden's pin would fail it.
@@ -600,12 +604,40 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 		known = cloneKnown(leftover)
 	}
 	// A recovery boot of a clone of a golden before the filter goes on without it: it only exports from the clone.
-	g, err := waitBooted(ctx, d.fx, vm, s.lay(), mac, known, d.agent(), leftover == "")
+	g, err := waitBooted(ctx, d.fx, vm, s.lay(), at, known, d.agent(), leftover == "")
 	if err != nil {
 		return err
 	}
 	s.g, err = s.identify(ctx, g, id)
 	return err
+}
+
+// endpoint is where the clone's guest will be reached: a macOS guest by its slot's MAC, which a leftover clone, made on
+// another slot perhaps, is given here; a Linux guest over a socket that emu-vm run makes in a directory of this boot's.
+func (s *session) endpoint(leftover bool) (endpoint, error) {
+	if s.d.plat.linux {
+		var err error
+		if s.sock, err = newSSHSocket(s.d.c); err != nil {
+			return endpoint{}, err
+		}
+		return linuxEndpoint(s.d.exe(), s.sock, s.clone), nil
+	}
+	mac := s.slot.pool.mac(s.slot.n)
+	if leftover {
+		if err := setBundleMAC(s.clone, mac); err != nil {
+			return endpoint{}, err
+		}
+	}
+	return endpoint{mac: mac}, nil
+}
+
+// confine loads the vm-pf rules for a macOS VM that runs, once vmnet's bridge is up.
+func (s *session) confine(ctx context.Context) error {
+	if err := waitBridge(ctx, s.d.fx, s.vm, bridgeTimeout); err != nil {
+		return err
+	}
+	s.pfUp = true // from here on the session ends with down or check, also when up fails half way
+	return blocked(s.d.pfc().up(ctx))
 }
 
 // identify gives or checks a fresh clone's identity over the admin's login, never the agent's (#202), though no file
@@ -623,8 +655,8 @@ func (s *session) identify(ctx context.Context, g guest, id sessionID) (guest, e
 }
 
 // vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, the share
-// that carries id into a fresh macOS clone, and a Linux guest's console, written into its bundle (D-382), which goes
-// with the clone.
+// that carries id into a fresh macOS clone, and a Linux VM's ssh socket and its console, written into its bundle
+// (D-382), which goes with the clone.
 func (s *session) vmArgs(id sessionID) []string {
 	extra := []string{"--deadline", strconv.FormatInt(s.p.deadline.Add(exportGrace).Unix(), 10)}
 	if s.p.floor > 0 {
@@ -634,7 +666,7 @@ func (s *session) vmArgs(id sessionID) []string {
 		extra = append(extra, id.share()...)
 	}
 	if s.d.plat.linux {
-		extra = append(extra, "--console", filepath.Join(s.clone, linuxConsole))
+		extra = append(append(extra, sshSocketArgs(s.sock)...), "--console", filepath.Join(s.clone, linuxConsole))
 	}
 	return extra
 }
@@ -642,10 +674,10 @@ func (s *session) vmArgs(id sessionID) []string {
 // linuxConsole is a Linux clone's console file in its bundle.
 const linuxConsole = "console.log"
 
-// freshClone makes the session's fresh clone of the golden with mac, and this boot's session identity: for a macOS
-// guest with the host directory of its share, which the caller removes; for a Linux guest the token alone.
-func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error) {
-	if err := s.cloneGolden(ctx, mac); err != nil {
+// freshClone makes the session's fresh clone of the golden, and this boot's session identity: for a macOS guest with
+// the host directory of its share, which the caller removes; for a Linux guest the token alone.
+func (s *session) freshClone(ctx context.Context) (sessionID, error) {
+	if err := s.cloneGolden(ctx); err != nil {
 		return sessionID{}, err
 	}
 	_, span := sys.StartSpan(ctx, "session.id")
@@ -660,9 +692,9 @@ func (s *session) freshClone(ctx context.Context, mac string) (sessionID, error)
 	return id, err
 }
 
-// cloneGolden makes the session's fresh clone of the golden, owner-only, with mac: the workspace's clone under
-// vm_dir/sessions, or the path the caller set in s.clone (a verify run's scratch bundle).
-func (s *session) cloneGolden(ctx context.Context, mac string) error {
+// cloneGolden makes the session's fresh clone of the golden, owner-only, a macOS one with the slot's MAC: the
+// workspace's clone under vm_dir/sessions, or the path the caller set in s.clone (a verify run's scratch bundle).
+func (s *session) cloneGolden(ctx context.Context) error {
 	d := s.d
 	if s.clone == "" {
 		cl := d.clones(s.p.vmDir)
@@ -674,8 +706,12 @@ func (s *session) cloneGolden(ctx context.Context, mac string) error {
 	if err := sys.InSpan(ctx, "bundle.restrict", func(context.Context) error { return restrictBundle(s.p.golden) }); err != nil {
 		return err
 	}
+	args := []string{"clone", s.p.golden, s.clone}
+	if !d.plat.linux {
+		args = append(args, "--mac", s.slot.pool.mac(s.slot.n))
+	}
 	if err := sys.InSpan(ctx, "vm.clone", func(ctx context.Context) error {
-		return runClone(ctx, d.fx.r, d.exe(), []string{"clone", s.p.golden, s.clone, "--mac", mac})
+		return runClone(ctx, d.fx.r, d.exe(), args)
 	}); err != nil {
 		return fmt.Errorf("emu-vm clone: %w", err)
 	}
@@ -720,10 +756,11 @@ func (s *session) stopFloorWatch() {
 	}
 }
 
-// watchEgress keeps checking, from the tunnel's start until the tool ends, that the two things confining the guest
-// still hold: the vm-pf rules (sudo -n vm-pf check, every pfPollEvery) and the tunnel's ssh process. The pf rules
-// are loaded once, after the VM boots, and survive another tool's release but not pfctl -d, a flush of the anchor
-// or a main ruleset without the com.apple anchor point; the tunnel's ssh may die or lose its forward. Either ends
+// watchEgress keeps checking, from the tunnel's start until the tool ends, that what confines the guest still holds: the
+// tunnel's ssh process and, for a macOS VM, the vm-pf rules (sudo -n vm-pf check, every pfPollEvery; a Linux VM has no
+// network device, so nothing has to be checked again). The pf rules are loaded once, after the VM boots, and survive
+// another tool's release but not pfctl -d, a flush of the anchor or a main ruleset without the com.apple anchor point;
+// the tunnel's ssh may die or lose its forward. Either ends
 // the session as a floor breach does (the tool is ended, no export, the clone kept) and the exit status is
 // exitEgressLost. The rules are not reloaded: a guest may hold open connections. A check that does not answer 0
 // counts, a transient sudo failure included: an unverified confinement is not a confinement. The poll lives here,
@@ -744,12 +781,16 @@ func (s *session) watchEgress() {
 		}()
 		for {
 			var why string
+			var recheck <-chan time.Time
+			if s.pfUp {
+				recheck = s.d.fx.clk.after(every)
+			}
 			select {
 			case <-s.stopEgress:
 				return
 			case <-tunnel.done():
 				why = fmt.Sprintf("the ssh tunnel to the proxy exited (status %d)", tunnel.status())
-			case <-s.d.fx.clk.after(every):
+			case <-recheck:
 				checks++
 				rc, out := s.d.pfc().run(ctx, "check")
 				if rc == 0 {
@@ -1311,6 +1352,9 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 			fmt.Fprintf(os.Stderr, "emu: emu-vm exited with status %d\n", rc)
 		}
 	}
+	if s.sock != "" {
+		_ = os.RemoveAll(filepath.Dir(s.sock))
+	}
 	if s.pfUp {
 		s.d.pfc().end(ctx, s.slot.path(s.d.c.HostStateDir))
 	}
@@ -1411,6 +1455,7 @@ func (s *session) export(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", step.what, err)
 		}
 	}
+	_ = sys.InSpan(ctx, spanTranscripts, func(context.Context) error { return s.archiveTranscripts(filepath.Join(staging, homeTar)) })
 	if err := s.w.commitExport(staging, filepath.Base(s.clone)); err != nil {
 		return err
 	}

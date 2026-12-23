@@ -14,7 +14,7 @@ const (
 	EndDiskFloor  = "disk-floor"   // free space below --min-free
 	EndOOM        = "oom"          // the container's memory cap
 	EndSignal     = "signal"       // emu run got SIGTERM or SIGHUP (emu quarantine, a removed schedule, a logout)
-	EndEgressLost = "egress-lost"  // macOS VM route: the pf rules or the tunnel went away
+	EndEgressLost = "egress-lost"  // VM routes: the tunnel, or a macOS VM's pf rules, went away
 	EndVMExited   = "vm-exited"    // macOS VM route: emu-vm ended during the session
 )
 
@@ -31,7 +31,7 @@ type MemCap struct {
 // SessionStart is what a backend knows about a session once it is about to start the tool.
 type SessionStart struct {
 	ID    string // the container's or VM clone's name
-	Addr  string // the session's subnet (container route) or the guest's address (macOS VM route)
+	Addr  string // the session's subnet (container route) or the guest's address (macOS VM route); "" for a Linux VM, which has none
 	Image string // the image id (container route) or the golden (macOS VM route)
 	// VMSlot is the macOS VM's slot, whose proxy listeners the session's tunnel reaches (D-188); nil on the container
 	// route.

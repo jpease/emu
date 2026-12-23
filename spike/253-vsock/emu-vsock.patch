@@ -1,0 +1,381 @@
+diff --git a/internal/driver/vm/golden_boot.go b/internal/driver/vm/golden_boot.go
+index 987bc8c..49a88b0 100644
+--- a/internal/driver/vm/golden_boot.go
++++ b/internal/driver/vm/golden_boot.go
+@@ -294,6 +294,9 @@ func setBundleMAC(bundle, mac string) error {
+ // waitBridge waits up to limit for vmnet's bridge, which vm-pf up needs and which vmnet creates some time after the
+ // VM has started. It fails at once when the VM exits.
+ func waitBridge(ctx context.Context, fx effects, p *vmProc, limit time.Duration) (err error) {
++	if spikeVsockDir != "" {
++		return nil
++	}
+ 	_, poll := sys.StartPoll(ctx, "bridge.wait")
+ 	defer func() { poll.End(err) }()
+ 	deadline := fx.clk.now().Add(limit)
+@@ -459,6 +462,9 @@ func waitGuest(ctx context.Context, fx effects, p *vmProc, mac, known string, l
+ // accepted when the host's neighbour table maps it to mac, and out is what the probe printed. last says why the latest
+ // candidate was not.
+ func probeSSH(ctx context.Context, fx effects, mac, known string, l login, probe string, last *string) (_ guest, out string, _ bool) {
++	if spikeVsockDir != "" {
++		return spikeProbe(ctx, fx, mac, known, l, probe, last)
++	}
+ 	text, err := fx.leases()
+ 	if err != nil {
+ 		return guest{}, "", false
+diff --git a/internal/driver/vm/golden_ssh.go b/internal/driver/vm/golden_ssh.go
+index 6bbddc7..f678daa 100644
+--- a/internal/driver/vm/golden_ssh.go
++++ b/internal/driver/vm/golden_ssh.go
+@@ -85,6 +85,7 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
+ 		a = append(a, "-O", "exit")
+ 	}
+ 	a = append(a, m.forwardArgs(remote)...)
++	a = append(a, spikeArgs(host)...)
+ 	a = append(a, "-l", l.user, "--", host)
+ 	if m.forward != "" || m.muxExit || (len(m.local) > 0 && remote == "") {
+ 		return a
+diff --git a/internal/driver/vm/proxyvm_images.go b/internal/driver/vm/proxyvm_images.go
+index abc2614..52ef83e 100644
+--- a/internal/driver/vm/proxyvm_images.go
++++ b/internal/driver/vm/proxyvm_images.go
+@@ -121,6 +121,7 @@ func wantProxyImages(ctx context.Context, c *config.Config, st registry.Store) (
+ 		if err != nil {
+ 			return nil, err
+ 		}
++		ref = strings.TrimPrefix(ref, "emu-"+os.Getenv("EMU_INSTANCE")+".") // SPIKE #253: the default instance built them
+ 		im, err := st.Local(ref)
+ 		if errors.Is(err, fs.ErrNotExist) {
+ 			return nil, sys.Refuse(helperMissing(h.role, ref), "emu build base")
+diff --git a/internal/driver/vm/spike253.go b/internal/driver/vm/spike253.go
+new file mode 100644
+index 0000000..26e98d2
+--- /dev/null
++++ b/internal/driver/vm/spike253.go
+@@ -0,0 +1,40 @@
++package vm
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"strings"
++)
++
++// SPIKE #253, not production. With EMU_SPIKE_VSOCK_DIR set, every ssh to a VM goes over the VM's vsock port through the
++// Unix socket emu-vm makes there, named by the VM's MAC: no lease, no neighbour check, no vmnet bridge.
++// EMU_SPIKE_VSOCK_CONNECT is the ProxyCommand helper; EMU_SPIKE_VSOCK_COPY=1 has it relay instead of passing the
++// descriptor.
++var spikeVsockDir = os.Getenv("EMU_SPIKE_VSOCK_DIR")
++
++const spikeHostPrefix = "vsock-"
++
++func spikeHost(mac string) string {
++	return spikeHostPrefix + strings.ReplaceAll(normMAC(mac), ":", "-")
++}
++
++// spikeArgs are the ssh options that carry a connection to host over vsock; none for an address.
++func spikeArgs(host string) []string {
++	mac, ok := strings.CutPrefix(host, spikeHostPrefix)
++	if !ok {
++		return nil
++	}
++	cmd, pass := os.Getenv("EMU_SPIKE_VSOCK_CONNECT"), "yes"
++	if os.Getenv("EMU_SPIKE_VSOCK_COPY") == "1" {
++		cmd, pass = cmd+" --copy", "no"
++	}
++	return []string{"-o", "ProxyUseFdpass=" + pass, "-o", "ProxyCommand=" + cmd + " " + filepath.Join(spikeVsockDir, mac+".sock")}
++}
++
++func spikeProbe(ctx context.Context, fx effects, mac, known string, l login, probe string, last *string) (guest, string, bool) {
++	g := guest{r: fx.r, host: spikeHost(mac), known: known}
++	out, ok, why := sshProbe(ctx, g, l, probe)
++	*last = why
++	return g, out, ok
++}
+diff --git a/internal/driver/vm/spike253_test.go b/internal/driver/vm/spike253_test.go
+new file mode 100644
+index 0000000..5686940
+--- /dev/null
++++ b/internal/driver/vm/spike253_test.go
+@@ -0,0 +1,145 @@
++//go:build vm
++
++// SPIKE #253, not production. Run by spike/253-vsock/run.sh with the settings of spike/253-vsock/env.sh.
++package vm
++
++import (
++	"context"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/jpease/emu/internal/proxy"
++	"github.com/jpease/emu/internal/repo"
++	"github.com/jpease/emu/internal/sys"
++)
++
++func spikeFile(t *testing.T, name string) string {
++	t.Helper()
++	b, err := os.ReadFile(filepath.Join("..", "..", "..", "spike", "253-vsock", name))
++	if err != nil {
++		t.Fatal(err)
++	}
++	return string(b)
++}
++
++func spikeLoad(t *testing.T, what string) {
++	out, _ := exec.Command("/usr/sbin/sysctl", "-n", "vm.loadavg").Output()
++	t.Logf("SPIKE %s: load %s", what, strings.TrimSpace(string(out)))
++}
++
++func spikeMode() string {
++	if spikeVsockDir != "" {
++		return "vsock"
++	}
++	return "nat"
++}
++
++// What the session sees of the network, with an allowlisted fetch, a commit and its import; then the same guest view
++// of the proxy VM.
++func TestSpike253Linux(t *testing.T) {
++	x := newLinuxIT(t)
++	t.Cleanup(func() { stopSupervisor(t) })
++	spikeLoad(t, "linux "+spikeMode())
++	root, slug := x.linuxRepo("spike")
++	x.mustRun(root, shell(proxy.NetDev, spikeFile(t, "probe-linux.sh")+`
++set -e
++c=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 https://github.com); echo "GET https://github.com $c"; test "$c" = 200
++echo two > two.txt; git add two.txt; git -c user.name=agent -c user.email=a@x commit -qm two`))
++	if err := x.importWork(root); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("SPIKE imported %q", x.git(root.String(), "log", "-1", "--format=%s", "refs/agent/"+slug.String()+"/main"))
++	g, admin := x.proxyGuest()
++	out, err := g.output(context.Background(), admin, "ls /sys/class/net; ip -br addr; ip route; systemd-analyze; systemctl --failed --no-pager; systemctl list-units --no-pager 'emu-sshd-vsock*'; journalctl -b -p warning --no-pager | tail -40; echo sessions $(ps -C sshd -o pid= | wc -l)")
++	t.Logf("SPIKE proxy VM (%v):\n%s", err, out)
++}
++
++const (
++	spikeURL    = "https://static.rust-lang.org/dist/rust-1.83.0-aarch64-unknown-linux-gnu.tar.xz"
++	spikeModule = "/github.com/aws/aws-sdk-go/@v/v1.55.5.zip"
++)
++
++// The timings: one ssh stream each way to the proxy VM, then from a dev session a module zip the proxy VM has cached
++// (tunnel and relay, no internet) and a large file through Squid.
++func TestSpike253Speed(t *testing.T) {
++	x := newLinuxIT(t)
++	t.Cleanup(func() { stopSupervisor(t) })
++	mode, n := spikeMode(), os.Getenv("EMU_SPIKE_ROUNDS")
++	if n == "" {
++		n = "3"
++	}
++	rounds, _ := strconv.Atoi(n)
++	spikeLoad(t, "speed "+mode)
++	null, err := os.OpenFile("/dev/null", os.O_WRONLY, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer null.Close()
++	zero, err := os.Open(os.Getenv("EMU_SPIKE_FILE"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer zero.Close()
++	fi, _ := zero.Stat()
++	g, admin := x.proxyGuest()
++	for range rounds {
++		s := time.Now()
++		if err := g.ssh(context.Background(), admin, "true", cmdIO{stdout: null}); err != nil {
++			t.Fatal(err)
++		}
++		connect := time.Since(s)
++		s = time.Now()
++		if err := g.ssh(context.Background(), admin, "head -c 4294967296 /dev/zero", cmdIO{stdout: null}); err != nil {
++			t.Fatal(err)
++		}
++		out := time.Since(s)
++		_, _ = zero.Seek(0, 0)
++		s = time.Now()
++		if err := g.ssh(context.Background(), admin, "cat >/dev/null", cmdIO{stdin: zero, stdout: null}); err != nil {
++			t.Fatal(err)
++		}
++		in := time.Since(s)
++		t.Logf("SPIKE ssh %s: true %.3fs; out 4096 MiB %.2fs %.0f MiB/s; in %d MiB %.2fs %.0f MiB/s", mode, connect.Seconds(),
++			out.Seconds(), 4096/out.Seconds(), fi.Size()>>20, in.Seconds(), float64(fi.Size()>>20)/in.Seconds())
++	}
++	root, _ := x.linuxRepo("speed")
++	x.mustRun(root, shell(proxy.NetDev, `w='%{http_code} %{size_download} bytes %{time_total} s %{speed_download} B/s\n'
++curl -sS -o /dev/null -w "SPIKE module `+mode+` warm-up $w" http://`+guestGoProxy+spikeModule+`
++for i in $(seq `+strconv.Itoa(rounds*2)+`); do curl -sS -o /dev/null -w "SPIKE module `+mode+` $w" http://`+guestGoProxy+spikeModule+`; done
++s=$(date +%s.%N); for i in 1 2 3 4 5 6 7 8; do curl -sS -o /dev/null http://`+guestGoProxy+spikeModule+` & done; wait; echo "SPIKE module `+mode+` 8 at once $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}') s"
++for i in $(seq `+strconv.Itoa(rounds)+`); do curl -sS --max-time 900 -o /dev/null -w "SPIKE squid `+mode+` $w" `+spikeURL+`; done`))
++	spikeLoad(t, "speed end "+mode)
++}
++
++// The macOS session: the probe, then an app's build and its unit and UI tests in the simulator.
++func TestSpike253Mac(t *testing.T) {
++	x := newVMIT(t)
++	t.Cleanup(func() { stopSupervisor(t) })
++	mode := spikeMode()
++	spikeLoad(t, "mac "+mode)
++	dir := filepath.Join(t.TempDir(), "app")
++	if out, err := exec.Command("/bin/cp", "-R", filepath.Join("..", "..", "..", "spike", "253-vsock", "app"), dir).CombinedOutput(); err != nil {
++		t.Fatalf("%v %s", err, out)
++	}
++	x.git(dir, "init", "-q", "-b", "main")
++	x.git(dir, "add", ".")
++	x.git(dir, "commit", "-q", "-m", "app")
++	root, err := repo.ResolveRepo(context.Background(), dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	o := shell(proxy.NetDev, spikeFile(t, "probe-macos.sh")+"\n"+spikeFile(t, "build-macos.sh"))
++	o.Extra = []string{"/bin/bash", "-c", o.Extra[2]}
++	o.Timeout = sys.Timeout(40 * time.Minute)
++	rc, err := x.run(root, o)
++	t.Logf("SPIKE mac %s: session rc %d, %v", mode, rc, err)
++	spikeLoad(t, "mac end "+mode)
++	if rc != 0 || err != nil {
++		t.Fail()
++	}
++}
+diff --git a/internal/driver/vm/vm_integration_test.go b/internal/driver/vm/vm_integration_test.go
+index ad7a30c..8258684 100644
+--- a/internal/driver/vm/vm_integration_test.go
++++ b/internal/driver/vm/vm_integration_test.go
+@@ -120,6 +120,9 @@ func newVMIT(t *testing.T) *vmIT {
+ 		}
+ 	}
+ 	d := New(c)
++	if os.Getenv("EMU_VM_IT_NO_ROOT") == "1" {
++		withoutRoot(d)
++	}
+ 	if err := d.Doctor(context.Background(), repo.Path{}, sys.DefaultMinFree); err != nil {
+ 		t.Fatalf("the host cannot run VM sessions: %v", err)
+ 	}
+diff --git a/vm/Sources/emu-vm/main.swift b/vm/Sources/emu-vm/main.swift
+index e3c4881..02d8dd1 100644
+--- a/vm/Sources/emu-vm/main.swift
++++ b/vm/Sources/emu-vm/main.swift
+@@ -89,6 +89,7 @@ func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] =
+         fs.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: s.path), readOnly: s.readOnly))
+         return fs
+     }
++    spikeDevices(c)
+     try c.validate()
+     if saveRestore { try c.validateSaveRestoreSupport() }
+     return c
+@@ -122,6 +123,7 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, con
+         serial.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: console)
+         c.serialPorts = [serial]
+     }
++    spikeDevices(c)
+     try c.validate()
+     if saveRestore { try c.validateSaveRestoreSupport() }
+     return c
+@@ -383,6 +385,7 @@ func run(_ o: RunOptions) -> Never {
+         } as AnyObject)
+     }
+ 
++    do { try serveVsock(vm, mac: mac) } catch { die("\(error)") }
+     let start = Date()
+     // Set once the start (or restore) call has returned; the callback runs on the main queue, after run's setup.
+     var callEnd: UInt64 = 0, callNS: UInt64 = 0
+diff --git a/vm/Sources/emu-vm/spike253.swift b/vm/Sources/emu-vm/spike253.swift
+new file mode 100644
+index 0000000..c9188ae
+--- /dev/null
++++ b/vm/Sources/emu-vm/spike253.swift
+@@ -0,0 +1,88 @@
++// SPIKE #253, not production: a VM's vsock port as an owner-only Unix socket on the host.
++//   EMU_SPIKE_VSOCK_DIR=DIR   attach a virtio socket device; DIR/<mac, dashes>.sock hands out connections to guest port 22
++//   EMU_SPIKE_NO_NIC=1        attach no network device
++//   EMU_SPIKE_NO_NIC=dead     attach one whose other end is a socket in this process that nothing answers: a link that is
++//                             up and leads nowhere, without vmnet
++// A client of the socket gets one connected descriptor over SCM_RIGHTS and closes when it has
++// passed it on. emu-vm carries none of the bytes.
++import EmuVMCore
++import Foundation
++import Virtualization
++
++let spikeVsockDir = ProcessInfo.processInfo.environment["EMU_SPIKE_VSOCK_DIR"] ?? ""
++let spikeNIC = ProcessInfo.processInfo.environment["EMU_SPIKE_NO_NIC"] ?? ""
++let spikeSSHPort: UInt32 = 22
++
++func spikeDevices(_ c: VZVirtualMachineConfiguration) {
++    if spikeNIC == "1" { c.networkDevices = [] }
++    if spikeNIC == "dead" {
++        var fds: [Int32] = [0, 0]
++        guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &fds) == 0 else { die("socketpair: \(errno)") }
++        let ours = FileHandle(fileDescriptor: fds[1])
++        ours.readabilityHandler = { h in
++            var frame = [UInt8](repeating: 0, count: 65536)
++            _ = read(h.fileDescriptor, &frame, frame.count) // dropped
++        }
++        let theirs = FileHandle(fileDescriptor: fds[0])
++        keepAlive += [ours, theirs]
++        c.networkDevices.first?.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: theirs)
++    }
++    if !spikeVsockDir.isEmpty { c.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
++}
++
++/// Sends `fd` over the connected Unix socket `sock`.
++func sendDescriptor(_ fd: Int32, over sock: Int32) -> Bool {
++    var byte: UInt8 = 0
++    return withUnsafeMutablePointer(to: &byte) { p in
++        var iov = iovec(iov_base: p, iov_len: 1)
++        let space = 16 // CMSG_SPACE(4): a 12-byte header and the descriptor
++        let control = UnsafeMutableRawPointer.allocate(byteCount: space, alignment: 8)
++        defer { control.deallocate() }
++        control.initializeMemory(as: UInt8.self, repeating: 0, count: space)
++        control.assumingMemoryBound(to: cmsghdr.self).pointee =
++            cmsghdr(cmsg_len: 16, cmsg_level: SOL_SOCKET, cmsg_type: SCM_RIGHTS)
++        control.storeBytes(of: fd, toByteOffset: 12, as: Int32.self)
++        return withUnsafeMutablePointer(to: &iov) { iovp in
++            var m = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: iovp, msg_iovlen: 1, msg_control: control,
++                           msg_controllen: socklen_t(space), msg_flags: 0)
++            return sendmsg(sock, &m, 0) == 1
++        }
++    }
++}
++
++/// Listens on the VM's socket and answers each client with a fresh connection to the guest's sshd, or closes it.
++func serveVsock(_ vm: VZVirtualMachine, mac: String) throws {
++    guard !spikeVsockDir.isEmpty else { return }
++    let path = spikeVsockDir + "/" + mac.replacingOccurrences(of: ":", with: "-") + ".sock"
++    var addr = sockaddr_un()
++    guard path.utf8.count < MemoryLayout.size(ofValue: addr.sun_path) else { throw Failure("socket path too long: \(path)") }
++    addr.sun_family = sa_family_t(AF_UNIX)
++    withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path.utf8) }
++    unlink(path)
++    let l = socket(AF_UNIX, SOCK_STREAM, 0)
++    let old = umask(0o177)
++    let rc = withUnsafePointer(to: &addr) {
++        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(l, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
++    }
++    umask(old)
++    guard l >= 0, rc == 0, listen(l, 64) == 0 else { throw Failure("\(path): \(String(cString: strerror(errno)))") }
++    _ = fcntl(l, F_SETFD, FD_CLOEXEC)
++    let src = DispatchSource.makeReadSource(fileDescriptor: l, queue: .main) // the VM's queue, as the framework asks
++    src.setEventHandler {
++        let c = accept(l, nil, nil)
++        guard c >= 0 else { return }
++        guard vm.state == .running, let dev = vm.socketDevices.first as? VZVirtioSocketDevice else { close(c); return }
++        dev.connect(toPort: spikeSSHPort) { r in
++            guard case .success(let conn) = r, sendDescriptor(conn.fileDescriptor, over: c) else { close(c); return }
++            // Held until the client closes, which it does once ssh has the descriptor: macOS can tear down a socket whose
++            // only references are descriptors in flight, and ssh then reads EOF ("Connection closed by UNKNOWN").
++            let held = DispatchSource.makeReadSource(fileDescriptor: c, queue: .main)
++            held.setEventHandler { held.cancel() }
++            held.setCancelHandler { conn.close(); close(c) }
++            held.resume()
++        }
++    }
++    src.resume()
++    keepAlive.append(src as AnyObject)
++    log("vsock: \(path) reaches the guest's port \(spikeSSHPort); network: \(spikeNIC == "1" ? "none" : spikeNIC == "dead" ? "dead" : "NAT")")
++}

@@ -5,7 +5,7 @@
 # just, gitleaks, golangci-lint and lsof come from the base image.
 # Every download happens here, at build time, pinned in `pins`; set the versions there to the repo's own pins
 # (mise.toml, packageManager, @playwright/test, the compose file's postgres tag) before building.
-# Build: emu build --image <name>. Runtime user, read-only root and HOME volume are the base image's.
+# Build: emu build <name>. Runtime user, read-only root and HOME volume are the base image's.
 ARG BASE
 ARG PLAYWRIGHT_NODE_IMAGE
 

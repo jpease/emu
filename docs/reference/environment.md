@@ -65,7 +65,7 @@ leave behind:
   `emu verify` leaves. A stage under ten minutes old, or whose container exists, is kept.
 - On the macOS VM route it deletes a stray scratch bundle in `vm_dir` (`verify-PID.bundle`, `provision-PID.bundle`,
   `doctor-PID.bundle`, and `linux-PID.bundle` from `emu vm golden linux`) once the process named in it is gone and
-  its VM's lock is free. It also deletes clones whose export was recorded, and unloads the vm-pf rules when no emu VM
+  its VM's lock is free. It also deletes clones whose export was recorded, and unloads the vm-pf rules when no macOS VM
   of any instance runs ([Listing and cleanup](../apple.md#listing-and-cleanup)).
 - It touches only the containers and networks of its own emu instance (a hash of `$EMU_STATE` in their `emu.instance`
   label) and those with no such label.
@@ -104,7 +104,7 @@ them as instance `it`). With it unset, every name and default below stays what i
 - `EMU_HOST_STATE` (default `~/.local/state/emu-host-shared`) is the same for every instance. It holds the two macOS VM
   slots, the four Linux VM slots (`vm/linux-slots/`), the vm-pf lock and the marker that the vm-pf rules may be loaded
   (`vm/`), and the machine cap's slots
-  (`machine/slots/`), because the two-VM limit, the slots' MACs, the pf anchor and the machine are the host's. A named
+  (`machine/slots/`), because the two-VM limit, the macOS slots' MACs, the pf anchor and the machine are the host's. A named
   instance's VM takes one of the host's two slots, its tasks and ticks count against every instance's machine cap, and
   no instance unloads the rules while any instance's VM runs.
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP`

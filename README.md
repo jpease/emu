@@ -94,14 +94,14 @@ has what two clones share, upgrading, uninstalling and troubleshooting.
 ```sh
 just install                              # from source; from a tarball, ./emu install instead (macOS)
 emu doctor                                # what each route needs on this machine, and the fix for each gap
-sudo emu vm install                       # once (macOS): the VMs' network filter
+sudo emu vm install                       # once, for macOS VM sessions (Apple-platform repos): their network filter
 emu vm golden linux                       # macOS: the Linux VM image that sessions clone, with the session image in it
 emu build refresh                         # both: the session image and the helper images (on macOS the proxy VM's too)
 ```
 
 `just install` builds the binaries, then runs `emu install`, which copies them into `~/.local/bin` and loads the
 reaper. On a new machine run `emu doctor` first. For each route it lists what is missing and the command that fixes
-it: on macOS emu-vm, vm-pf, the Linux VM image and the helper images the proxy VM needs; on Linux Docker with buildx
+it: on macOS emu-vm, the Linux VM image, the helper images the proxy VM needs and, for macOS VM sessions, vm-pf; on Linux Docker with buildx
 and compose and the image; Xcode, srt. On macOS, skipping `emu build refresh` leaves the proxy VM unable to boot
 whenever `image.pin` doesn't pin a helper image for this build. Where the images come from, and when to refresh
 them, is in [docs/install.md](docs/install.md#images).

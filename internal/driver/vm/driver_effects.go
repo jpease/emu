@@ -17,8 +17,9 @@ import (
 
 // effects are the driver's ways into the host besides its own store: the programs it runs to completion, the
 // processes it keeps running (emu-vm, the tunnel, the key forwarder, the tool), the clock, the DHCP leases file, the
-// neighbour table, vmnet's bridge, free space, deletion of a clone, whether emu runs on a terminal, and the signals
-// sent to emu. The tests replace each, so nothing in them boots a VM, opens a connection or waits in real time.
+// neighbour table and vmnet's bridge (a macOS guest's, D-565), free space, deletion of a clone, whether emu runs on a
+// terminal, and the signals sent to emu. The tests replace each, so nothing in them boots a VM, opens a connection or
+// waits in real time.
 type effects struct {
 	r         runner
 	start     starter
@@ -107,7 +108,7 @@ type procSpec struct {
 	ctx     context.Context
 	name    string
 	args    []string
-	env     []string   // the child's whole environment; nil inherits emu's
+	env     []string   // the child's whole environment; nil inherits emu's, an ssh's as sshEnv has it
 	io      cmdIO      // as runner takes it: nil stdout or stderr is emu's stderr, nil stdin is empty
 	extra   []*os.File // the child's descriptors 3 on
 	setpgid bool       // its own process group, so a terminal's ^C to emu's group does not reach it
@@ -130,6 +131,9 @@ type execStarter struct{}
 func (execStarter) start(s procSpec) (proc, error) {
 	cmd := exec.Command(s.name, s.args...)
 	cmd.Env = s.env
+	if s.env == nil && s.name == sshPath {
+		cmd.Env = sshEnv()
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.io.stdin, s.io.stdout, s.io.stderr
 	if cmd.Stdout == nil {
 		cmd.Stdout = sys.Stderr()

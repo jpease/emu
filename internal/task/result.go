@@ -19,6 +19,9 @@ type ShowOptions struct {
 	Name    repo.TaskName
 	RepoArg string
 	JSON    bool
+	// Surface is what reads: the control surface is not offered a send of a task the owner cancelled (D-563). The zero
+	// value is the terminal.
+	Surface workspace.Surface
 }
 
 // startingGrace is how long a task whose record has no state yet counts as starting: start records the runner
@@ -27,8 +30,8 @@ const startingGrace = time.Minute
 
 // StatusDoc is `emu task status --json` (docs/design/host-tasks.md section 5.2): where the task stands and what
 // emu offers next. Everything in it is emu's own record or computed from refs, except Detail, which can quote an
-// import refusal (paths and branch names the session wrote) and the branch names: Untrusted is always true, and
-// each branch carries its own. Nothing the session wrote decides AllowedActions (rule R5).
+// import refusal (paths and branch names the session wrote), the branch names and Activity: Untrusted is always true,
+// and each branch and Activity carry their own. Nothing the session wrote decides AllowedActions (rule R5).
 type StatusDoc struct {
 	Name  string `json:"name"`
 	Repo  string `json:"repo"`
@@ -61,6 +64,9 @@ type StatusDoc struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  *time.Time `json:"updated_at"`
 	DeadlineAt *time.Time `json:"deadline_at"`
+	// Activity is what the session did last while the task is running (D-564); null in any other state, and when it
+	// could not be read. It is session text and decides nothing.
+	Activity *Activity `json:"activity"`
 	// Branches is where each branch imported from the task's workspace stands (importer.BranchStates), but those in
 	// Unchanged and Superseded.
 	Branches []importer.BranchStatus `json:"branches"`
@@ -71,8 +77,9 @@ type StatusDoc struct {
 	// as emu task conflicts leaves them out (#71, D-301); null while the task is queued or running, and when its
 	// branches could not be read.
 	Superseded []Superseded `json:"superseded"`
-	// AllowedActions are the commands next valid for the task: cancel while it is queued, runs or waits, import once it ended
-	// or was refused; never an override. The branch entries carry their own.
+	// AllowedActions are the commands next valid for the task, for the surface that asked: cancel while it is queued, runs
+	// or waits, send exactly when a send would be accepted, import once it ended or was refused; never an override. The
+	// branch entries carry their own.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 	Untrusted      bool         `json:"untrusted"`
 	// Notes say, in emu's words, what could not be read.
@@ -160,31 +167,33 @@ func orNil(s string) *string {
 	return &s
 }
 
-// actions are the commands next valid for task t in s, as view reads it at now: cancel while it is queued, runs or
-// waits, send to answer a waiting task (the text is a placeholder), import of its workspace once it ended or the
-// automatic import refused. They come from the state emu recorded and nothing else; none carries an override (rule
-// R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked OwnerStep: no tool
+// actions are the commands next valid for task t in s, as view reads it at now, for a reader on surface: cancel while
+// it is queued, runs or waits, send whenever checkSendable takes a send from surface (the text is a placeholder),
+// import of its workspace once it ended or the automatic import refused. They come from what emu recorded and nothing
+// else; none carries an override (rule R8), and the owner's import of a blocked branch stays a step at a terminal. The import is marked OwnerStep: no tool
 // runs it, so the lead agent shows it to the owner and, to try again, starts a task of another name. An ended task
 // retryOf lets start or send take lists that one first, never both: start for a task whose first session never
-// started (D-231), send for one send accepts (checkSendable: a resumed session that never started, D-231, or a session
-// that exited non-zero, D-280).
-func actions(t workspace.Task, s workspace.TaskStatus, root string, now time.Time) []sys.Action {
+// started (D-231), send for one send accepts (a resumed session that never started, D-231, a session that exited
+// non-zero, D-280, or a cancelled task, D-563).
+func actions(t workspace.Task, s workspace.TaskStatus, root string, surface workspace.Surface, now time.Time) []sys.Action {
 	name := t.Name.String()
-	send := sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root)
+	var send []sys.Action
+	if checkSendable(t, repo.Path{Root: root}, surface, now) == nil {
+		send = []sys.Action{sys.NewAction("send", "emu", "task", "send", name, "--text", "<text>", root)}
+	}
 	switch s.State {
 	case workspace.TaskQueued, workspace.TaskRunning:
 		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root)}
 	case workspace.TaskWaiting:
-		return []sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root), send}
+		return append([]sys.Action{sys.NewAction("cancel", "emu", "task", "cancel", name, root)}, send...)
 	case workspace.TaskEnded, workspace.TaskRefused:
 		imp := sys.NewOwnerAction("import", "emu", "import", "--task", name, root)
-		switch {
-		case s.State == workspace.TaskEnded && retryOf(t, now) == retryStart:
+		if s.State == workspace.TaskEnded && retryOf(t, now) == retryStart {
 			return []sys.Action{sys.NewAction("start", "emu", "task", "start", name, "--prompt", "<prompt>", root), imp}
-		case checkSendable(t, repo.Path{Root: root}, now) == nil:
-			return []sys.Action{send, imp}
 		}
-		return []sys.Action{imp}
+		return append(send, imp)
+	case workspace.TaskImported:
+		return append([]sys.Action{}, send...)
 	}
 	return []sys.Action{}
 }
@@ -201,9 +210,12 @@ func Status(h Host, o ShowOptions) error {
 		Tool: orNil(t.Tool), Model: orNil(t.Model), ExitStatus: s.Exit,
 		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt),
 		StartedAt: t.Created.UTC(), UpdatedAt: utcOrNil(t.Status.Updated), Branches: []importer.BranchStatus{}, Unchanged: []UnchangedBranch{},
-		AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
+		AllowedActions: actions(t, s, root.String(), o.Surface, now), Untrusted: true, Notes: []string{}}
 	if s.State == workspace.TaskRunning {
 		d.DeadlineAt = utcOrNil(t.Status.Deadline)
+		if d.Activity, err = readActivity(h.C, t); err != nil {
+			d.Notes = append(d.Notes, "the session's recent activity could not be read: "+sys.SanitizeLine(err.Error()))
+		}
 	}
 	branches := h.branchReader()
 	bs, err := branches(t)
@@ -252,7 +264,7 @@ func Result(h Host, o ShowOptions) error {
 	d := ResultDoc{Name: t.Name.String(), Repo: root.String(), State: state, Detail: sys.SanitizeLine(s.Detail),
 		Tool: orNil(t.Tool), Model: orNil(t.Model), ExitStatus: s.Exit,
 		EndReason: orNil(s.EndReason), Cause: orNil(s.Cause), RetryAt: utcOrNil(s.RetryAt), GuestOOM: orNil(s.GuestOOM),
-		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(t, s, root.String(), now), Untrusted: true, Notes: []string{}}
+		Branches: []importer.BranchDoc{}, Unchanged: []UnchangedBranch{}, AllowedActions: actions(t, s, root.String(), o.Surface, now), Untrusted: true, Notes: []string{}}
 	note := func(what string, err error) {
 		d.Notes = append(d.Notes, what+" could not be read: "+sys.SanitizeLine(err.Error()))
 	}
@@ -376,6 +388,7 @@ func (d StatusDoc) text() string {
 	var out strings.Builder
 	out.WriteString(head(d.Name, d.State, d.ExitStatus, d.EndReason, d.Cause, d.RetryAt, d.Repo))
 	out.WriteString(sessionText("TASK DETAIL", detail.String()))
+	out.WriteString(d.Activity.text())
 	out.WriteString(sessionText("TASK BRANCHES", branches.String()))
 	for _, b := range d.Branches {
 		out.WriteString(nextLines(b.AllowedActions))

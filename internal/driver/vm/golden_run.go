@@ -86,9 +86,11 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// create is `emu vm golden create`: install macOS into the partial base, boot it for the owner's Setup Assistant
-// step, pin its host key, wait for ssh as the admin, shut it down cleanly and make it the base.
-func (e *env) create(ctx context.Context, ipsw string) error {
+// create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the
+// pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
+// the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
+func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
+	e.img.sweepScratch(pidAlive, lockHeld)
 	if exists(e.img.base()) {
 		return sys.Errorf("%s exists; run: emu vm golden provision (delete it first to make a new base image)", e.img.base())
 	}
@@ -106,10 +108,21 @@ func (e *env) create(ctx context.Context, ipsw string) error {
 	if err := e.install(ctx, ipsw); err != nil {
 		return err
 	}
-	if err := e.firstBoot(ctx, s); err != nil {
-		return err
+	if !manual {
+		why, err := e.noAutoSetup(ctx)
+		if err != nil {
+			return err
+		}
+		if manual = why != ""; manual {
+			sys.Info("the base image needs the manual Setup Assistant step: %s", why)
+		}
 	}
-	if err := os.Rename(e.img.partial(), e.img.base()); err != nil {
+	if manual {
+		err = e.manualSetup(ctx, s)
+	} else {
+		err = e.autoSetup(ctx, s)
+	}
+	if err != nil {
 		return err
 	}
 	sys.Info("base image ready: %s; next: emu vm golden provision", e.img.base())
@@ -148,9 +161,11 @@ func (e *env) install(ctx context.Context, ipsw string) error {
 var ipswName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ipsw$`)
 
 // fetchIPSW returns arg when it is a file, else downloads the https URL into vm_dir/ipsw, resuming a partial download.
-// Like fetchFile it follows redirects over https only. It checks no digest: Apple publishes none for a restore image
-// (the URL comes from its software-update catalog), so the transport and the vendor's host are the trust; emu-vm
-// install refuses a file that is not a restore image.
+// Like fetchFile it follows redirects over https only. It checks no digest. Apple's CDN sends an
+// x-amz-meta-digest-sha256 header for a restore image. That header comes from the same server as the file, so it can
+// detect a corrupted download and cannot detect a compromised server. The URL comes from Apple's software-update
+// catalog, so the transport and the vendor's host are the trust; emu-vm install refuses a file that is not a restore
+// image.
 func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 	if !strings.HasPrefix(arg, "https://") {
 		st, err := os.Stat(arg)
@@ -195,6 +210,21 @@ emu waits for admin-setup.sh, pins the host key it reports, then shuts the VM do
 run emu vm golden create again: it reuses the installed image.
 
 `
+
+// manualMarker is in partialBundle once it has booted for the owner's step: its Setup Assistant may be done, and macOS
+// takes an account from the host only before that.
+const manualMarker = "emu-manual-setup"
+
+// manualSetup makes the partial base the base through the owner's Setup Assistant step.
+func (e *env) manualSetup(ctx context.Context, s slot) error {
+	if err := os.WriteFile(filepath.Join(e.img.partial(), manualMarker), nil, 0o600); err != nil {
+		return err
+	}
+	if err := e.firstBoot(ctx, s); err != nil {
+		return err
+	}
+	return os.Rename(e.img.partial(), e.img.base())
+}
 
 // firstBoot boots the partial base with a window and a share holding admin-setup.sh and the admin public key, waits
 // for the owner's step, pins the host key admin-setup.sh wrote back, and shuts the guest down cleanly over ssh.
@@ -716,7 +746,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	}
 	agent := login{user: agentUser, key: e.keys.agent()}
 	// A golden without the filter goes on to the checks below, which report it, rather than ending the run here.
-	g, err := waitBooted(ctx, e.fx, p, &macLayout, macSlots.mac(s.n), e.keys.known(), agent, false)
+	g, err := waitBooted(ctx, e.fx, p, &macLayout, endpoint{mac: macSlots.mac(s.n)}, e.keys.known(), agent, false)
 	if err != nil {
 		return err
 	}

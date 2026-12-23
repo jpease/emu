@@ -1,0 +1,28 @@
+name: Spike
+options: {bundleIdPrefix: dev.emu.spike}
+packages:
+  Collections: {url: "https://github.com/apple/swift-collections", from: 1.1.0}
+targets:
+  Spike:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [App]
+    settings: {GENERATE_INFOPLIST_FILE: YES}
+    dependencies: [{package: Collections, product: OrderedCollections}]
+  SpikeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings: {GENERATE_INFOPLIST_FILE: YES}
+    dependencies: [{target: Spike}]
+  SpikeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings: {GENERATE_INFOPLIST_FILE: YES}
+    dependencies: [{target: Spike}]
+schemes:
+  Spike:
+    build: {targets: {Spike: all}}
+    test: {targets: [SpikeTests, SpikeUITests]}

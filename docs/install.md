@@ -16,6 +16,9 @@ a build from source. A few needs belong to a route or command whichever way you 
 - Nothing else to install. `emu install` only copies the binaries into `~/.local/bin` and loads the reaper
   LaunchAgent, so Go, `just` and Xcode are not needed, and neither is Docker: sessions, the proxy and `emu build` all
   run in Linux VMs.
+- The tarball's `emu-vm` is built without the macOS 27 SDK, so `emu vm golden create` needs its manual Setup Assistant
+  step, and says so. A build from source with Xcode 27 does without it
+  ([Setting up the base image](apple.md#setting-up-the-base-image)).
 - `emu doctor` reports Xcode and Swift 6 as `skipped` (optional) on a machine without them: they only build emu from
   source.
 
@@ -36,7 +39,8 @@ to build it there (CI builds it on Linux with `go build ./...`).
 ### For a route or command, however you installed emu
 
 - **Docker** with buildx and compose, on a Linux host only, for the container route. macOS needs none.
-- **`sudo`**, only for `emu vm install` and `emu vm uninstall`, which set up the VM routes' network filter.
+- **`sudo`**, only for `emu vm install` and `emu vm uninstall`, which set up the macOS VM route's network filter. The
+  Linux route needs none.
 - **[`srt`](https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime)** (`npm install -g
   @anthropic-ai/sandbox-runtime`, version 0.0.79 or newer), only for `emu lead` and `emu host`, where a lead agent's tool runs under
   it.
@@ -68,7 +72,7 @@ Two things are shared by the whole machine, so two clones of emu share them:
 - `emu build refresh` works on the shared image cache (macOS) or Docker daemon (Linux). It can replace an image another
   install still uses, which that install then rebuilds on its next session.
 
-On macOS the VM routes need `sudo emu vm install` once, and the Linux route a Linux golden (`emu vm golden linux`).
+On macOS both VM routes need a Linux golden (`emu vm golden linux`), and the macOS VM route `sudo emu vm install` once.
 
 ### Images
 
@@ -101,7 +105,8 @@ migrate or import workspaces kept in Docker volumes. **Before upgrading, bring y
 run `emu import` (or `emu import --all`) in every repo with a container session, and land or push what you need.
 Then upgrade and:
 
-1. Run `sudo emu vm install` (once) and `emu vm golden linux`, then `emu build refresh` if you use image extensions.
+1. Run `emu vm golden linux`, then `emu build refresh` if you use image extensions. For the macOS VM route, also run
+   `sudo emu vm install` once.
 2. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
    removes them once their work is back.
 
@@ -119,7 +124,7 @@ one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when
 asking; `just install` fixes it. `emu build refresh` brings the container image up to date, because sessions refuse an
 image built from other assets than the binary's.
 
-After some upgrades you also need to run `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again (if you set options).
+After some upgrades you also need to run `emu vm golden linux`, `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again (if you set options).
 [reference/upgrading.md](reference/upgrading.md) lists which, and how to recover a VM session that was killed before it
 exported. `emu vm doctor` and `emu host check` tell you when they apply.
 
@@ -140,8 +145,8 @@ binary, and the work in workspaces is deleted for good.
    emu down                                  # stop the egress proxy and remove its container and networks
    ```
 
-2. If you set up the VM routes, run `sudo emu vm uninstall`. It removes `/etc/sudoers.d/emu-vm` and
-   `/usr/local/libexec/emu-vm/vm-pf`, and is refused while vm-pf's pf rules are loaded (an emu VM runs). Then delete
+2. If you ran `emu vm install`, run `sudo emu vm uninstall`. It removes `/etc/sudoers.d/emu-vm` and
+   `/usr/local/libexec/emu-vm/vm-pf`, and is refused while vm-pf's pf rules are loaded (a macOS VM of emu's runs). Then delete
    the directory that `vm_dir` names in `~/.config/emu/policy.toml`. It holds `base.bundle`, the goldens, the Linux
    build bundle and any trial.
    `emu vm golden rm` never deletes the newest golden, so remove the directory itself.
@@ -155,7 +160,7 @@ binary, and the work in workspaces is deleted for good.
    ```
 
    The logs in `~/Library/Logs` stay (`emu-reap.log`, `emu-watch.log`, `emu-schedule-*.log`, `emu-task-*.log`):
-   `rm ~/Library/Logs/emu-*.log`.
+   `rm ~/Library/Logs/emu-*.log*`.
 
 4. On a Linux host, or a Mac where an earlier emu used Docker, remove emu's Docker objects. The volumes `emu-ws-*` and
    `emu-home-*` are labelled `emu=1`. A second emu state directory on the same daemon has its own volumes, and this
@@ -179,7 +184,7 @@ binary, and the work in workspaces is deleted for good.
 
    `~/.config/emu` holds your env file of provider keys, `policy.toml` and any image extensions under `images/`. Delete
    the Keychain item after the env file, which it decrypts. `~/.local/state/emu` holds the records of workspaces,
-   shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
+   the sessions' archived transcripts, shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
    every instance shares, on macOS the image cache (`images/`) among it. The branches `emu import` made live in your
    repos under `refs/agent/`: `git for-each-ref refs/agent` lists them and `git update-ref -d REF` deletes one.
 

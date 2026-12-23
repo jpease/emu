@@ -2,8 +2,8 @@
 
 // The proxy VM (D-460 to D-467) against real VMs, as the Linux VM route's other tests run (linux_integration_test.go):
 // the instance's policy must turn the route on and its vm_dir hold a Linux golden, or they skip. The proxy VM's
-// supervisor runs in the test process (itSpawn), with the test driver's answers to vm-pf when EMU_VM_IT_NO_ROOT=1;
-// every Linux VM test of the binary uses it. Each test boots the proxy VM and one 2 GB session VM at most.
+// supervisor runs in the test process (itSpawn); every Linux VM test of the binary uses it. Each test boots the proxy VM
+// and one 2 GB session VM at most.
 //
 //	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVMProxyVM'
 package vm
@@ -14,7 +14,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -37,9 +36,9 @@ var itSupervisor struct {
 
 func init() { spawnProxyVM = itSpawn }
 
-// itSpawn runs the supervisor in this process with p's driver's effects (its vm-pf answers and neighbour check), unless
-// one runs already. One that runs for another state directory is an error, not a supervisor for p: a test that moves
-// the state directory stops it first (stopSupervisor).
+// itSpawn runs the supervisor in this process with p's driver's effects, unless one runs already. One that runs for
+// another state directory is an error, not a supervisor for p: a test that moves the state directory stops it first
+// (stopSupervisor).
 func itSpawn(p proxyVM) error {
 	itSupervisor.Lock()
 	defer itSupervisor.Unlock()
@@ -51,7 +50,7 @@ func itSpawn(p proxyVM) error {
 	}
 	itSupervisor.dir = p.dir()
 	d := NewLinux(p.d.c)
-	d.fx, d.pfHelper = p.d.fx, p.d.pfHelper
+	d.fx = p.d.fx
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	itSupervisor.stop, itSupervisor.done = cancel, done
@@ -83,6 +82,18 @@ func stopSupervisor(t *testing.T) {
 	}
 }
 
+// ownSupervisor stops every supervisor of the instance, so the test's own serves its sessions. A detached one (emu up,
+// emu vm proxy serve, an earlier emu command) would serve them instead, with its own 10 minute idle time, and the
+// test's supervisor would never start (#273).
+func ownSupervisor(t *testing.T, x *vmIT) {
+	t.Helper()
+	stopSupervisor(t)
+	releaseUse()
+	if _, err := StopProxyVM(x.c, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // releaseUse drops this process's hold on the proxy VM's use lock, as the end of an emu run does.
 func releaseUse() {
 	useHold.Lock()
@@ -100,7 +111,7 @@ func (x *vmIT) proxyGuest() (guest, login) {
 	if err != nil || !up || !st.Ready {
 		x.t.Fatalf("the proxy VM is not ready: %+v, %v, %v", st, up, err)
 	}
-	g, admin, err := x.d.proxyVM().guest(st)
+	g, admin, err := x.d.proxyVM().guest()
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -126,6 +137,7 @@ func (x *vmIT) squidLog(host string) string {
 // nothing connects to a public HTTPS port directly (proxyVMNoDirectEgress).
 func TestLinuxVMProxyVMEgress(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, _ := x.linuxRepo("proxyvm-egress")
 	x.mustRun(root, shell(proxy.NetDev, `bad=0
@@ -157,26 +169,21 @@ exit $bad`))
 
 // proxyVMNoDirectEgress checks, inside the running proxy VM, that a TCP connection to a public HTTPS port (1.1.1.1:443)
 // that bypasses Squid fails (D-466): from the Squid container's network namespace, the one address the guest's filter
-// ever let out; and, with the host's pf loaded (not EMU_VM_IT_NO_ROOT, which loads none), from the guest itself with
-// its filter removed, as root in the proxy VM could, which only the host's pf then stops. The filter is put back.
+// ever let out; and from the guest itself with its filter removed, as root in the proxy VM could, which then only the
+// missing network device stops (D-565). The filter is put back.
 func (x *vmIT) proxyVMNoDirectEgress() {
 	x.t.Helper()
 	g, admin := x.proxyGuest()
 	script := `try() { if timeout 5 "$@" bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then echo connected; else echo failed; fi; }
 echo "squid: $(try nsenter -t "$(docker inspect -f '{{.State.Pid}}' emu-proxy)" -n)"
-`
-	rootCheck := os.Getenv(noRootEnv) != "1"
-	if rootCheck {
-		script += `nft list table inet emu_guest >/run/emu-guest.nft
+nft list table inet emu_guest >/run/emu-guest.nft
 nft delete table inet emu_guest
 r=$(try)
 nft -f /run/emu-guest.nft
 rm -f /run/emu-guest.nft
 echo "guest without its filter: $r"
+echo "network devices: $(ls -d /sys/class/net/*/device 2>/dev/null | wc -l)"
 `
-	} else {
-		x.t.Logf("%s=1: the host's pf is not loaded, so the guest without its filter is not tried", noRootEnv)
-	}
 	out, err := g.output(context.Background(), admin, remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", script))
 	x.t.Logf("direct egress from the proxy VM:\n%s", out)
 	if err != nil {
@@ -185,8 +192,11 @@ echo "guest without its filter: $r"
 	if !strings.Contains(out, "squid: failed") {
 		x.t.Error("the Squid container connected to 1.1.1.1:443 directly")
 	}
-	if rootCheck && !strings.Contains(out, "guest without its filter: failed") {
-		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly past the host's pf")
+	if !strings.Contains(out, "guest without its filter: failed") {
+		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly")
+	}
+	if !strings.Contains(out, "network devices: 0\n") {
+		x.t.Error("the proxy VM has a network device")
 	}
 }
 
@@ -194,6 +204,7 @@ echo "guest without its filter: $r"
 // the session's CONNECTs work again through the same tunnel, with nothing restarted in the session VM.
 func TestLinuxVMProxyVMRecovers(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, slug := x.linuxRepo("proxyvm-recover")
 	vmDir, err := x.d.vmDir()
@@ -236,6 +247,7 @@ echo "state $s"; exit 1`))
 // the supervisor's health check stops it and boots it again (D-464), and the session's CONNECTs work again.
 func TestLinuxVMProxyVMHung(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, slug := x.linuxRepo("proxyvm-hung")
 	paused := make(chan error, 1)
@@ -246,12 +258,7 @@ func TestLinuxVMProxyVMHung(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 		time.Sleep(40 * time.Second)
-		st, _, err := x.d.proxyVM().status()
-		if err != nil {
-			paused <- err
-			return
-		}
-		g, admin, err := x.d.proxyVM().guest(st)
+		g, admin, err := x.d.proxyVM().guest()
 		if err != nil {
 			paused <- err
 			return
@@ -281,8 +288,7 @@ echo "state $s"; exit 1`))
 // A proxy VM nobody uses stops after its idle time, and its slot and VM go with it (D-464).
 func TestLinuxVMProxyVMIdleStop(t *testing.T) {
 	x := newLinuxIT(t)
-	stopSupervisor(t)
-	releaseUse()
+	ownSupervisor(t, x)
 	itSupervisor.Lock()
 	itSupervisor.idle = 20 * time.Second
 	itSupervisor.Unlock()

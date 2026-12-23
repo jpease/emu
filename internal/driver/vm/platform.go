@@ -17,8 +17,9 @@ import (
 
 // platform is what the guest OS changes in the VM driver (D-400). New's driver runs the macOS VM route's sessions in
 // clones of the macOS golden; NewLinux's runs the Linux VM route's in clones of emu's Linux golden (emu vm golden
-// linux). Both boot with emu-vm, confine the guest with the vm-pf rules, its own filter and the session's ssh tunnel to
-// the proxy, and keep the workspace in a store of their own between sessions.
+// linux). Both boot with emu-vm, give the guest the session's ssh tunnel to the proxy as its only way out, and keep the
+// workspace in a store of their own between sessions. A macOS guest has a NIC, which the vm-pf rules and its own filter
+// confine; a Linux guest has none (linux_vsock.go).
 type platform struct {
 	kind      workspace.Kind
 	name      string // "macOS", "Linux": in messages

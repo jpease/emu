@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +24,6 @@ type proxyBoot struct {
 	slot   slot
 	held   bool
 	vm     *vmProc
-	pfUp   bool
 	g      guest
 	admin  login
 	dns    *dnsServer
@@ -32,9 +33,9 @@ type proxyBoot struct {
 }
 
 // boot boots the proxy VM (boot n of this supervisor) and makes it ready: the bundle made or checked (prepare), the
-// VM started in a proxy VM slot with the vm-pf rules (start), the admin's ssh with a fresh identity and host key
-// (identify), and its services: the service images, the guest's setup (proxyvm_guest.go) and the relay with the host's
-// DNS answers and egress forward (serveIn). The returned boot is never nil: stop undoes what it got to.
+// VM started in a proxy VM slot (start), the admin's ssh with a fresh identity and host key (identify), and its
+// services: the service images, the guest's setup (proxyvm_guest.go) and the relay with the host's DNS answers and
+// egress forward (serveIn). The returned boot is never nil: stop undoes what it got to.
 func (p proxyVM) boot(ctx context.Context, n int) (*proxyBoot, error) {
 	b := &proxyBoot{p: p}
 	pb, err := p.prepare(ctx, b)
@@ -50,7 +51,7 @@ func (p proxyVM) boot(ctx context.Context, n int) (*proxyBoot, error) {
 	if err != nil {
 		return b, err
 	}
-	sys.Info("proxy VM boot %d: %s at %s, slot %d", n, filepath.Base(b.bundle), b.g.host, b.slot.n)
+	sys.Info("proxy VM boot %d: %s, slot %d", n, filepath.Base(b.bundle), b.slot.n)
 	return b, nil
 }
 
@@ -63,8 +64,8 @@ type preparedBundle struct {
 	fresh  bool
 }
 
-// noGolden refuses, naming emu vm golden linux, when vmDir holds neither a Linux golden nor a build bundle for the
-// proxy VM to clone (base).
+// noGolden refuses, naming emu vm golden linux, when vmDir holds neither a Linux golden nor a build bundle that the
+// proxy VM can clone (base).
 func (p proxyVM) noGolden(vmDir string) error {
 	var b string
 	if vmDir != "" {
@@ -74,21 +75,37 @@ func (p proxyVM) noGolden(vmDir string) error {
 		}
 	}
 	if b == "" {
-		return sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none: "+p.d.notSetUp(vmDir), p.d.plat.setUp)
+		why := p.d.notSetUp(vmDir)
+		if why == "" { // a golden this emu cannot reach
+			g, err := newestLinuxGolden(images{dir: vmDir})
+			if err != nil {
+				return err
+			}
+			why = noVsockWhy(g)
+		}
+		return sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none it can use: "+why, p.d.plat.setUp)
 	}
 	return nil
 }
 
 // base is the bundle the proxy VM clones: the newest Linux golden, else the newest build bundle, which holds the same
 // disk without the session images (D-512: a checkout's emu build base runs before any golden can hold its images, and
-// the proxy VM needs only the disk and its service images); "" for neither.
+// the proxy VM needs only the disk and its service images); "" for neither. One without ssh over vsock (D-565) is
+// passed over, so that the first build after an update runs beside the old golden.
 func (p proxyVM) base(vmDir string) (string, error) {
 	m := images{dir: vmDir}
 	g, err := newestLinuxGolden(m)
-	if err != nil || g != "" {
-		return m.golden(g), err
+	if err != nil {
+		return "", err
 	}
-	return newestBuildBundle(m)
+	if g != "" && sshOverVsock(m.golden(g)) {
+		return m.golden(g), nil
+	}
+	b, err := newestBuildBundle(m)
+	if err != nil || b == "" || !sshOverVsock(b) {
+		return "", err
+	}
+	return b, nil
 }
 
 // prepare checks the route is set up and makes or keeps the bundle (proxyBundle) for the newest golden and the service
@@ -113,10 +130,10 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 	return pb, err
 }
 
-// start takes a proxy VM slot, boots the bundle with its MAC, waits for vmnet's bridge and loads the vm-pf rules. The
-// slot is taken outside the Linux VMs' memory cap (D-464): the sessions that need this proxy VM reserved its memory when
-// they started (memCap), so a session that starts meanwhile never keeps it from booting, or booting again. The slot's
-// holder line still records its GiB, which every later start counts.
+// start takes a proxy VM slot and boots the bundle with its ssh socket in the sockets directory. The slot is taken
+// outside the Linux VMs' memory cap (D-464): the sessions that need this proxy VM reserved its memory when they started
+// (memCap), so a session that starts meanwhile never keeps it from booting, or booting again. The slot's holder line
+// still records its GiB, which every later start counts.
 func (b *proxyBoot) start(ctx context.Context) (err error) {
 	d := b.p.d
 	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
@@ -125,23 +142,38 @@ func (b *proxyBoot) start(ctx context.Context) (err error) {
 		return err
 	}
 	b.held = true
-	if err := setBundleMAC(b.bundle, b.slot.pool.mac(b.slot.n)); err != nil {
+	if err := b.p.makeSockDir(); err != nil {
 		return err
 	}
 	deadline := d.fx.clk.now().Add(proxyVMLife)
-	if b.vm, err = startVM(ctx, d.fx, d.exe(), b.bundle, size, b.slot, append(floorArgs(), "--deadline", strconv.FormatInt(deadline.Unix(), 10),
-		"--console", filepath.Join(b.bundle, linuxConsole))...); err != nil {
+	args := slices.Concat(floorArgs(), sshSocketArgs(b.p.sshSock()), []string{"--deadline", strconv.FormatInt(deadline.Unix(), 10),
+		"--console", filepath.Join(b.bundle, linuxConsole)})
+	if b.vm, err = startVM(ctx, d.fx, d.exe(), b.bundle, size, b.slot, args...); err != nil {
 		return err
 	}
-	if err := b.vm.waitStarted(ctx); err != nil {
-		return err
-	}
-	if err := waitBridge(ctx, d.fx, b.vm, bridgeTimeout); err != nil {
-		return err
-	}
-	b.pfUp = true
-	return d.pfc().up(ctx)
+	return b.vm.waitStarted(ctx)
 }
+
+// makeSockDir makes the sockets directory, 0700 in emu's TMP, without the ssh socket a killed supervisor left, which
+// emu-vm would refuse to replace.
+func (p proxyVM) makeSockDir() error {
+	if _, err := helperSocket(p.sockDir(), sshSocketName, "proxy VM"); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(p.sockDir(), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(p.sockDir(), 0o700); err != nil {
+		return err
+	}
+	if err := os.Remove(p.sshSock()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// at is where the running proxy VM of bundle is reached.
+func (p proxyVM) at(bundle string) endpoint { return linuxEndpoint(p.d.exe(), p.sshSock(), bundle) }
 
 // identify waits for the guest as its admin, with the bundle's own pin once it has booted before (the guest keeps the
 // host key its last identity made, D-405) or the golden's for a fresh bundle, then gives it this boot's identity and
@@ -156,7 +188,7 @@ func (b *proxyBoot) identify(ctx context.Context, pb preparedBundle) (err error)
 	if b.admin, err = d.admin(); err != nil {
 		return err
 	}
-	g, err := waitBooted(ctx, d.fx, b.vm, &linuxLayout, b.slot.pool.mac(b.slot.n), known, b.admin, true)
+	g, err := waitBooted(ctx, d.fx, b.vm, &linuxLayout, b.p.at(b.bundle), known, b.admin, true)
 	if err != nil {
 		if !pb.fresh && strings.Contains(err.Error(), "Host key verification failed") {
 			_ = os.Remove(proxyRecordPath(b.bundle))
@@ -185,8 +217,7 @@ func (b *proxyBoot) serveIn(ctx context.Context, pb preparedBundle) error {
 }
 
 // stop ends the boot: the relay, the guest (a clean shutdown when it answers, else forced), the DNS answers, the egress
-// forward with its open connections, the slot and the vm-pf rules' use. why is the reason it stops, "" for a failed
-// boot.
+// forward with its open connections, the slot and the sockets. why is the reason it stops, "" for a failed boot.
 func (b *proxyBoot) stop(ctx context.Context, why string) {
 	if b == nil {
 		return
@@ -199,7 +230,6 @@ func (b *proxyBoot) stop(ctx context.Context, why string) {
 	if b.egress != nil {
 		b.egress.close()
 	}
-	b.endPF(ctx)
 	if b.held {
 		b.slot.release()
 	}
@@ -230,15 +260,6 @@ func (b *proxyBoot) stopVM(ctx context.Context, why string) {
 	if err := shutdown(ctx, b.g, b.admin, b.vm); err != nil {
 		sys.Info("the proxy VM's shutdown: %v", err)
 	}
-}
-
-// endPF ends the proxy VM's use of the guests' vm-pf rules.
-func (b *proxyBoot) endPF(ctx context.Context) {
-	if !b.pfUp {
-		return
-	}
-	d := b.p.d
-	d.pfc().end(ctx, b.slot.path(d.c.HostStateDir))
 }
 
 // setUp copies the proxy's configuration into the guest over the admin's ssh, as one tar on the command's stdin
@@ -314,17 +335,11 @@ const proxyDNSGuest = "127.0.0.1:3129"
 // one parent (proxy.VMSquidConf), on the egress network's gateway, where the Squid container reaches it.
 var proxyEgressGuest = proxy.VMEgressGateway.String() + ":" + strconv.Itoa(proxy.VMEgressPort)
 
-// startRelay starts the relay, the admin's ssh that forwards every socket of the sockets directory (0700, emu's
-// TMP) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest and proxyEgressGuest to the host's
+// startRelay starts the relay, the admin's ssh that forwards every listener's socket of the sockets directory
+// (makeSockDir) to its port on the guest's loopback (D-463), and the guest's proxyDNSGuest and proxyEgressGuest to the host's
 // DNS answers and egress forward, which start with a boot's first relay, and waits until each socket exists.
 func (b *proxyBoot) startRelay(ctx context.Context) error {
 	p, d := b.p, b.p.d
-	if err := os.MkdirAll(p.sockDir(), 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(p.sockDir(), 0o700); err != nil {
-		return err
-	}
 	fw, err := p.relayForwards()
 	if err != nil {
 		return err
@@ -395,7 +410,7 @@ func (p proxyVM) reconfigure(ctx context.Context, files map[string]string) error
 	if err != nil || !up || !st.Ready {
 		return err
 	}
-	g, admin, err := p.guest(st)
+	g, admin, err := p.guest()
 	if err != nil {
 		return err
 	}
@@ -411,7 +426,10 @@ func (p proxyVM) reconfigure(ctx context.Context, files map[string]string) error
 }
 
 // guest is the running proxy VM as its admin reaches it, pinned to the host key its boot made.
-func (p proxyVM) guest(st proxyState) (guest, login, error) {
+func (p proxyVM) guest() (guest, login, error) {
+	if err := p.checkSSH(); err != nil {
+		return guest{}, login{}, err
+	}
 	vmDir, err := p.d.vmDir()
 	if err != nil {
 		return guest{}, login{}, err
@@ -420,8 +438,7 @@ func (p proxyVM) guest(st proxyState) (guest, login, error) {
 	if err != nil {
 		return guest{}, login{}, err
 	}
-	if st.Host == "" {
-		return guest{}, login{}, errors.New("the proxy VM's state names no address")
-	}
-	return guest{r: p.d.fx.r, host: st.Host, known: cloneKnown(p.bundle(vmDir))}, admin, nil
+	bundle := p.bundle(vmDir)
+	at := p.at(bundle)
+	return guest{r: p.d.fx.r, host: at.name, via: at.via, known: cloneKnown(bundle)}, admin, nil
 }

@@ -2,6 +2,7 @@ package vm
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -945,7 +946,7 @@ func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 
 // A macOS session leaves through the proxy VM, a clone of the Linux golden (D-511): with none, the session check refuses
 // at once, naming emu vm golden linux, rather than after the proxy VM's supervisor gives up; and so does golden
-// provisioning's package tunnel. An outdated vm-pf is refused before the proxy VM starts too, its boot loading the rules.
+// provisioning's package tunnel. An outdated vm-pf is refused before the proxy VM starts too.
 func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Doctor refuses a non-macOS host first (TestDoctorRefusesFirstOnLinux); the checks after it need a macOS host")
@@ -966,9 +967,7 @@ func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
 	if _, err := e.packageForwards(context.Background(), []policy.VMTool{npm}, 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
 		t.Errorf("provisioning without a Linux golden: %v; want a refusal naming emu vm golden linux", err)
 	}
-	if err := os.Mkdir(filepath.Join(r.vmDir, testLinuxGolden), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")
 	writeFile(t, filepath.Join(r.c.Root, shippedDir, helperName), "#!/bin/sh\n# newer\n")
 	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); !errors.As(err, &ref) || ref.Try != "emu vm install" {
 		t.Errorf("drifted vm-pf: %v; want a refusal naming emu vm install", err)
@@ -1378,5 +1377,25 @@ func TestQueuedSyncCarriesItsReset(t *testing.T) {
 	}
 	if _, err := w.syncs(); err == nil || !strings.Contains(err.Error(), "want the commit to reset to") {
 		t.Errorf("a reset file naming no commit: %v", err)
+	}
+}
+
+// A task's runner reads what the tool prints while the tool still runs (emu task status's activity), not at its end.
+func TestToolOutputReachesTheCallerWhileTheToolRuns(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	o := r.opts()
+	var out bytes.Buffer
+	o.Stdout = &out
+	during := ""
+	r.onTool = func(*fakeProc) {
+		r.mu.Lock()
+		spec := r.starts[len(r.starts)-1]
+		r.mu.Unlock()
+		_, _ = io.WriteString(spec.io.stdout, "an event\n")
+		during = out.String()
+	}
+	if rc, err := r.runSession(o); err != nil || rc != 0 || during != "an event\n" {
+		t.Errorf("rc %d, err %v; the caller read %q while the tool ran", rc, err, during)
 	}
 }

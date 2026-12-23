@@ -60,7 +60,8 @@ func PromptArgs(t Tool, prompt, model string) ([]string, error) {
 	}
 	switch t {
 	case ToolClaude:
-		return append([]string{"-p", prompt, "--output-format", "json"}, m...), nil
+		// stream-json with -p needs --verbose (claude 2.1.352 refuses it otherwise).
+		return append([]string{"-p", prompt, "--output-format", "stream-json", "--verbose"}, m...), nil
 	case ToolGemini:
 		return []string{"-p", prompt}, nil
 	case ToolOmp:
@@ -76,7 +77,8 @@ func PromptArgs(t Tool, prompt, model string) ([]string, error) {
 // asked to stream, and gemini with a prompt (-p, --prompt) and --output-format json (-o json) collects the reply and
 // prints one document at the end (gemini-cli 0.71.1, runNonInteractive). gemini's default text and stream-json formats
 // write the model's text and tool events as they arrive. Interactive claude and gemini, codex and omp write as they go,
-// and so do the forms PromptArgs runs: codex exec --json prints one JSONL event per server notification as the turn
+// and so do the forms PromptArgs runs: claude -p --output-format stream-json prints one event per message and tool
+// result (a claude task still gets no idle default, DECISIONS D-564), codex exec --json prints one JSONL event per server notification as the turn
 // proceeds (codex 0.172.0, codex-rs/exec event_processor_with_jsonl_output.rs emit), and omp -p --mode json writes one
 // JSON line per session event as it happens (omp 19.3.0, src/modes/print-mode.ts session.subscribe); neither buffers.
 func BuffersOutput(t Tool, args []string) bool {

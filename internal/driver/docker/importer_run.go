@@ -23,6 +23,7 @@ func containerExport(c *config.Config, job importer.ExportJob) error {
 	if err := ensureImage(context.Background(), c); err != nil {
 		return err
 	}
+	archiveTranscripts(context.Background(), c, job.Slug) // a killed session's; no mark, no work
 	sys.Info("exporting from %s (no network)", ws)
 	h := newHelper(context.Background(), dockerArgs(job, ws, c.Image))
 	h.Cmd.Stdin = strings.NewReader(strings.Join(job.Haves, "\n") + "\n")

@@ -26,6 +26,7 @@ const (
 	TempVMSetup    TempKind = "vm-setup"
 	TempVMID       TempKind = "vm-id"       // a macOS VM boot's session identity, the VM's emu-id share
 	TempVMSSH      TempKind = "vm-ssh"      // a macOS VM session's shared ssh connections (control sockets), for the workspace push
+	TempVMSock     TempKind = "vm-sock"     // a Linux VM's ssh socket (emu-vm run --ssh-socket, D-565)
 	TempLogin      TempKind = "login"       // a session's private login files (#181), delivered read-only
 	TempMCP        TempKind = "mcp"         // a session's MCP gateway: the VM route's socket, the docker route's gemini settings
 	TempHooks      TempKind = "hooks"       // a container session's git hooks (#251), mounted read-only
@@ -36,7 +37,7 @@ const (
 )
 
 // tempKinds is every kind MkTemp is called with; the sweep recognises exactly these.
-var tempKinds = []TempKind{TempSeed, TempExport, TempInclude, TempContext, TempGhctx, TempKeys, TempHomeSeed, TempSync, TempVMSetup, TempVMID, TempVMSSH, TempLogin, TempMCP, TempHooks, TempPrecheck, TempVerifySeed, TempVerifyRepo, TempCLIs}
+var tempKinds = []TempKind{TempSeed, TempExport, TempInclude, TempContext, TempGhctx, TempKeys, TempHomeSeed, TempSync, TempVMSetup, TempVMID, TempVMSSH, TempVMSock, TempLogin, TempMCP, TempHooks, TempPrecheck, TempVerifySeed, TempVerifyRepo, TempCLIs}
 
 func tempPrefix(kind TempKind, pid int) string { return string(kind) + "-" + strconv.Itoa(pid) + "." }
 

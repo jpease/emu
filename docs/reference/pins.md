@@ -34,4 +34,4 @@ Nothing changes on a rebuild or `up` until you edit a pin. The exceptions are ap
    - A changed Squid pin or `squid.conf.in` recreates the proxy on the next `emu run`/`emu up` when no sessions are live (`emu reload` otherwise).
    - For the macOS VM route, `agentCLIs` in `internal/driver/vm/golden_tools.go` carries the same versions. A test checks them against `image/clis`, and checks that every locked package has an integrity value. Run `emu vm golden provision` to publish a golden with them.
 
-On a Linux host, after each Docker Engine update, also run `just integration`. An update can change how `--internal` networks, the isolated gateway mode (`gateway_mode_ipv4=isolated`) or `docker exec` behave, and the session isolation depends on all three.
+On a Linux host, after each Docker Engine update, also run `just integration-images` and `just integration`. An update can change how `--internal` networks, the isolated gateway mode (`gateway_mode_ipv4=isolated`) or `docker exec` behave, and the session isolation depends on all three.

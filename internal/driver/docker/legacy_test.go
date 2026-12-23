@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func gitIn(t *testing.T, dir string, args ...string) string {
+func legacyGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
 	if err != nil {
@@ -22,9 +22,9 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // uncommitted files, and its container has no network and a read-only mount of the volume.
 func TestScanLegacyFindsBranchAbsentFromHost(t *testing.T) {
 	host := t.TempDir()
-	gitIn(t, host, "init", "-q", "-b", "main")
-	gitIn(t, host, "commit", "-q", "--allow-empty", "-m", "base")
-	base := gitIn(t, host, "rev-parse", "HEAD")
+	legacyGit(t, host, "init", "-q", "-b", "main")
+	legacyGit(t, host, "commit", "-q", "--allow-empty", "-m", "base")
+	base := legacyGit(t, host, "rev-parse", "HEAD")
 	const lost = "1111111111111111111111111111111111111111"
 	const lost2 = "2222222222222222222222222222222222222222"
 
@@ -72,7 +72,7 @@ func TestScanLegacyFindsBranchAbsentFromHost(t *testing.T) {
 // used to print nothing and read as 0 uncommitted files and 0 commits.
 func TestScanLegacyGitFailureIsAProblem(t *testing.T) {
 	host := t.TempDir()
-	gitIn(t, host, "init", "-q", "-b", "main")
+	legacyGit(t, host, "init", "-q", "-b", "main")
 	for name, out := range map[string]string{
 		"status":   "fail git status\n",
 		"rev-list": "dirty 0\nfail git rev-list\n",
@@ -105,13 +105,13 @@ func TestLegacyScriptReportsGitFailure(t *testing.T) {
 		return string(out)
 	}
 	repo := t.TempDir()
-	gitIn(t, repo, "init", "-q", "-b", "main")
-	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	legacyGit(t, repo, "init", "-q", "-b", "main")
+	legacyGit(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
 	if out := run(repo); !strings.Contains(out, "dirty 0\n") || !strings.Contains(out, "commit ") || !strings.HasSuffix(out, "end\n") {
 		t.Errorf("good clone: %q", out)
 	}
 	// Corrupt the branch's commit object: rev-list fails, and so must the report.
-	head := gitIn(t, repo, "rev-parse", "HEAD")
+	head := legacyGit(t, repo, "rev-parse", "HEAD")
 	obj := repo + "/.git/objects/" + head[:2] + "/" + head[2:]
 	if err := os.Chmod(obj, 0o644); err != nil {
 		t.Fatal(err)

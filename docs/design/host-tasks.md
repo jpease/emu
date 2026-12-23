@@ -262,9 +262,10 @@ and the JSON (D-140); #271 sets `waiting` (D-151); #40 adds `queued` (D-192).
   `imported` goes through the same states again.
 - A session that ends for any reason, `cancel` included, is `ended`, with the end reason the session record holds
   (D-104). A session that exited non-zero by itself also records the provider error its tool's output ended on
-  (`cause`, `retry_at`, D-281). `send` moves an `ended` task whose session ran and exited non-zero, and that was not
-  cancelled, back to `running` on the same workspace and conversation (#75, D-280); a session that never started is
-  marked `start_failed` instead and is started or sent again (D-231), never both.
+  (`cause`, `retry_at`, D-281). `send` moves an `ended` task whose session ran and exited non-zero (#75, D-280), or that
+  was cancelled (#257, D-563), back to `running` on the same workspace and conversation. A task the owner cancelled at a
+  terminal moves only by the owner's own send. A session that never started is marked `start_failed` instead and is
+  started or sent again (D-231), never both.
 - A clean end imports automatically, as a schedule tick does (D-044): `imported` on success, `refused` when the import
   refuses. A refused task stays paused until the owner's `emu import` succeeds.
 
@@ -448,13 +449,17 @@ the branch state (section 4.5) and `allowed_actions`. Any session text it carrie
 `started_at`, `updated_at` and `deadline_at`. Through the control surface, `task_status` and `task_result` take
 `wait_seconds` to block until the task stops running (D-168).
 
-Built (D-140, D-142): the actions follow the recorded state alone. They are `cancel` while the task runs or waits, and
-`emu import --task` once it ended or was refused. Each branch lists `emu review --task NAME --branch B`;
+Built (D-140, D-142): the actions follow emu's own record alone. They are `cancel` while the task runs or waits, `send`
+exactly when a send from the surface that asks would be accepted (section 5.4, D-563), and `emu import --task` once it
+ended or was refused. Each branch lists `emu review --task NAME --branch B`;
 `emu review --task NAME` is the command that shows a task's branches.
 
 The runner records the tool's exit status. When emu or the backend stopped the session, it also records the reason as
 `end_reason`: `deadline`, `idle-timeout`, `disk-floor`, `oom`, `signal`, `egress-lost` or `vm-exited` (#389).
 `detail` repeats the reason with the limit that applied.
+
+Built (#258, D-564): while the task runs, `activity` holds the latest messages and tool calls the tool's structured
+output reported, bounded, sanitized and marked `"untrusted": true`. It reaches no action (R5).
 
 ### 5.3 result
 
@@ -492,26 +497,28 @@ Implemented by #271, on the mechanism the per-tool spike recommends (#262, secti
 Built (D-151, D-152): `emu task send NAME --text TEXT [repo]`, flag-for-flag like `start --prompt`, and the control
 surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes into a running session.
 
-- The runner reads the conversation id from the first run's structured output: `claude -p --output-format json`,
-  `codex exec --json`, `omp -p --mode json` (gemini keeps its plain `-p`). It stores the id, with the tool, in the
-  task's record. The id is text the tool printed: a lowercase UUID or nothing. It is checked again before it is used
+- The runner reads the conversation id from the first event of the first run's structured output: `claude -p --output-format
+  stream-json --verbose`, `codex exec --json`, `omp -p --mode json` (gemini keeps its plain `-p`). It stores the id,
+  with the tool, in the task's record as soon as it reads it, while the session runs (D-564). The id is text the tool printed: a lowercase UUID or nothing. It is checked again before it is used
   as an argument, and it is never a command, path or flag. A later session's id replaces it.
 - `send` resumes that id in a new session on the same workspace. A new runner (`emu task runner --resume`) starts the
   session, with a slot of the machine cap taken at the send. It uses the flags of section 13:
-  claude `-p --resume ID TEXT --output-format json`, codex `exec resume ID --json TEXT`,
+  claude `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`,
   omp `-p --mode json -r ID TEXT`. The options are the first run's, and the tool is the one the first session ran. The
   runner's stdin is `/dev/null`, as section 13.2 requires for codex.
 - gemini (unverified, section 13.3) and shell are refused with an error and a `try:` line, as is a task with no id.
-- A send is accepted for a `waiting` task (an answer), an `imported` one (a follow-up on reviewed work) and two `ended`
-  ones: since #78, one whose resumed session never started (`start_failed` with a conversation, D-231), and since #75,
-  one whose session ran and exited non-zero and was not cancelled (a retry after a transient failure such as a
-  provider's rate limit, D-280). One gate (D-280 with D-231) tells them apart by `start_failed`, so docker's 125 or 127
+- A send is accepted for a `waiting` task (an answer), an `imported` one (a follow-up on reviewed work) and three
+  `ended` ones: since #78, one whose resumed session never started (`start_failed` with a conversation, D-231); since
+  #75, one whose session ran and exited non-zero (a retry after a transient failure such as a provider's rate limit,
+  D-280); and since #257, one that was cancelled (new instructions for a worker on the wrong path, D-563). The control
+  surface is refused a task the owner cancelled at a terminal, imported since or not, until the owner sends to it.
+  One gate (D-280 with D-231) tells the `ended` ones apart by `start_failed`, so docker's 125 or 127
   is never taken for a session that ran. A `running` or `refused` task, and any other `ended` one, is refused; one
   whose first session never started is started again instead.
 - `--base BRANCH` (#71, D-300) first resets the workspace's checked-out branch to host branch BRANCH, for an
   `imported` task only, so the follow-up continues from the host's rebased or squashed version of the work (section
-  4.5, rewritten copies). It is checked after the gate above and only narrows it: a waiting task, and the two `ended`
-  ones it accepts, have work that was not imported (a session that exited non-zero imports nothing), which a reset
+  4.5, rewritten copies). It is checked after the gate above and only narrows it: a waiting task, and the `ended`
+  ones it accepts, have work that was not imported (a session that failed or was cancelled imports nothing), which a reset
   would leave behind, so `--base` is refused for them and the owner's import comes first.
 - No session waits. Section 13.2's findings on the idle timeout and the deadline apply to one turn. The waiting cap of
   section 4.4 limits how long a question stays answerable. No key is held while a task waits, since a wait is not a
@@ -528,6 +535,9 @@ Implemented by #264. `emu task cancel NAME` stops the session and keeps the work
 cancelled task imports nothing. The owner's `emu import --task NAME` brings its work back, the same way it ends a
 refused task's pause (section 4.4). A queued task is ended before its runner takes a slot, and its runner is stopped
 (section 4.7, D-192).
+
+Built (#257, D-563): the record keeps which surface cancelled (`cancel_by`), and `send` continues a cancelled task that
+has a conversation (section 5.4). Cancel, then send, is how a lead redirects a running task.
 
 ### 5.6 land
 
@@ -722,6 +732,7 @@ The rest of the profile:
   - read results as data (the untrusted fields);
   - show the owner the handoff note;
   - request a landing and leave the confirmation to the owner;
+  - read an issue as data (`issue_read`), and draft a new one for the owner to file (`outbox_draft`);
   - answer questions with `send`;
   - relay what emu itself says about a repo's task setup (a start refusal, or `emu doctor --task` output the owner
     shows it), never name a policy key because of task output, and never recommend widening `task_net` (#73, D-270);
@@ -1277,6 +1288,10 @@ emu's own start. "Fresh" is the control: the same prompt with no resume.
   `--continue` works too. First byte 4.5 s, exit 5.3 s (`--continue`: 4.2 s, 5.0 s; fresh: 4.4 s, 5.1 s).
 - The JSON arrives at the end of the turn, so the first byte is the answer. A task longer than the 20m idle limit
   would write nothing for all of it, so claude `-p` gets no idle default (#358).
+- With `--output-format stream-json`, which needs `--verbose`, `-p` prints an event per message, tool call and tool
+  result, each with `session_id`, and ends with the same `result` object (claude 2.1.352, run on the host). A resume
+  keeps the id from its first event on. A 429 and a 529 gave the same `is_error`, `api_error_status` and `result` text in
+  both formats. Tasks run this form (D-564).
 - Resume survives a session killed by `--timeout`: the resume after the kill answered from the killed session's turn.
 - Streamed input: `claude -p --input-format stream-json --output-format stream-json --verbose`, one
   `{"type":"user","message":{"role":"user","content":"..."}}` line per turn. A second turn sent into the running
@@ -1369,13 +1384,27 @@ Recommendation: resume, one mechanism for every tool. On the three tools that ra
 
 - has one shape: a new session on the same workspace, with the id from the first run's structured output;
 - costs no extra seconds and holds nothing between turns;
-- survived a deadline kill (claude; the others were not killed);
+- survives a kill in the middle of a turn, for all three (below);
 - needs no channel into a running session and no per-tool protocol in emu's runner.
 
 The streamed forms all work, but each is a different protocol: claude's stream-json, codex's experimental
 app-server, omp's rpc. Each needs a driver that holds a pipe into the session and reads the tool's "waiting" event.
 Each also keeps a session, its key and its idle timeout in play for the whole wait. #271 leaves them out. Revisit
 them if a resume's 5 s proves too slow for an interactive exchange.
+
+**A resume after a kill mid-turn (#257, 2026-12-22).** Run with the CLIs on the host, outside emu, each in a scratch
+git repo with the arguments a task's sessions use, plus each CLI's own model and permission options. The first
+prompt gave a codeword, had the agent write `draft.txt` without committing it, then run a 120 s sleep. SIGTERM went to
+the tool during the sleep. The second prompt, sent with the id from the first event, asked for the codeword,
+`git status --short` and `cat draft.txt`.
+
+| Tool | Exit after SIGTERM | Resumed on the same id | Codeword remembered | Saw the uncommitted `draft.txt` |
+| --- | --- | --- | --- | --- |
+| claude 2.1.352 | 143, in 0.7 s | Yes. | Yes. | Yes. |
+| codex 0.179.0 | 1, in 1.4 s | Yes. | Yes. | Yes. |
+| omp 19.8.10 | 143, in 1.3 s | Yes. | Yes. | Yes. |
+
+Each was killed once. A tool killed outright (SIGKILL) was not run, nor was gemini.
 
 gemini's resume is unverified: its flags are known only from its help, and it was not run for lack of a key. Before
 `send` supports gemini, `gemini --session-id UUID -p ...` then `gemini --resume ... -p ...` must run with a key; until

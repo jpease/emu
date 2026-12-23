@@ -48,6 +48,8 @@ Contents:
 | `rm [--force] [--archive DIR] [repo\|workspace]` | Deletes a repo's workspaces and HOMEs after asking; refused while a session is live or work is unimported, unless `--force`. | [Removing workspaces](workspaces.md#removing-workspaces) |
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle workspaces that match every criterion and hold no unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
 | `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning build output and HOME](build-output.md#cleaning-build-output-and-home) |
+| `transcripts ls [--json] [repo\|workspace]` | Lists the repos with archived agent transcripts, or one repo's snapshots, one per session, with the files each holds. | [Transcripts](session-record.md#transcripts) |
+| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Nothing else deletes them, `emu rm` included. | [Transcripts](session-record.md#transcripts) |
 | `quarantine [--lift] [repo]` | Stops the repo's sessions and freezes its workspaces for inspection: run, import, sync, clean and schedules refuse them. | [Quarantine](session-record.md#quarantine) |
 
 ## Network and allowlist
@@ -87,10 +89,10 @@ Contents:
 | --- | --- | --- |
 | `build [--local] refresh \| all \| base [NAME ...] \| NAME ...` | Rebuilds what is out of date, or builds the agent image (`emu:latest`) and its image extensions. | [Building images](images.md#building-images-emu-build) |
 | `pins reset [TOOL ...]` | Removes the agent CLI overrides a match on `emu run` wrote, of the tools named or every tool, and says what to rebuild. | [Undoing a match](cli-match.md#undoing-a-match-emu-pins-reset) |
-| `vm install` | Installs the root-owned pf helper `vm-pf` and the sudoers rule that runs it (needs sudo; run once). | [Setup](../apple.md#setup) |
+| `vm install` | Installs the macOS VMs' root-owned pf helper `vm-pf` and the sudoers rule that runs it (needs sudo; run once; the Linux route needs neither). | [Setup](../apple.md#setup) |
 | `vm uninstall` | Removes them; refused while `vm-pf`'s pf rules are loaded. | [Uninstalling](../install.md#uninstalling) |
 | `vm doctor` | Verifies `vm-pf` and its sudoers rule against this binary, shows the pf state, checks `emu-vm`'s entitlement, then checks the golden image. | [Setup](../apple.md#setup) |
-| `vm golden create [IPSW]` | Installs macOS into `vm_dir/base.bundle` and boots it for the manual Setup Assistant step. | [Setup](../apple.md#setup) |
+| `vm golden create [--manual] [IPSW]` | Installs macOS into `vm_dir/base.bundle` and sets up its admin account; `--manual` does the Setup Assistant step by hand. | [Setting up the base image](../apple.md#setting-up-the-base-image) |
 | `vm golden provision [--trial NAME]` | Provisions a clone of the base over ssh and publishes it as the newest golden (`--trial`: builds a trial golden instead). | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |
 | `vm golden rm NAME` | Deletes a trial golden, or an older golden. | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |
 | `vm golden ls` | Lists the golden images in `vm_dir` and marks the one sessions clone. | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |
@@ -109,9 +111,9 @@ Contents:
 | `task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]... [--wait] [repo]` | Starts task NAME detached in a workspace of its own on the repo's policy tool and caps; returns at once with its state. | [Starting a task](../guides/delegated-tasks.md#starting-a-task) |
 | `task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]` | Lists every task of the repo: state, start, deadline, branch count, verify result and conflicts; `--wait` blocks until a listed task stops running. | [Listing tasks and waiting on them](../guides/delegated-tasks.md#listing-tasks-and-waiting-on-them) |
 | `task conflicts [--json] [repo]` | Says which finished tasks' branches conflict with the checked-out branch or each other, and on which paths. | [Imported branches and conflicts](../guides/delegated-tasks.md#imported-branches-and-conflicts) |
-| `task status [--json] NAME [repo]` | Shows where the task stands: state, exit status, each imported branch's state and the next steps. | [Status, result and the handoff note](../guides/delegated-tasks.md#status-result-and-the-handoff-note) |
+| `task status [--json] NAME [repo]` | Shows where the task stands: state, exit status, a running task's latest messages and tool calls, each imported branch's state and the next steps. | [Status, result and the handoff note](../guides/delegated-tasks.md#status-result-and-the-handoff-note) |
 | `task result [--json] NAME [repo]` | Shows what the task produced: branches, commits, import report flags, verify state, outbox drafts and the agent's handoff note. | [Status, result and the handoff note](../guides/delegated-tasks.md#status-result-and-the-handoff-note) |
-| `task send NAME --text TEXT [repo]` | Answers a waiting task, or follows up on an imported one, by resuming its conversation in a new session. | [Answering a waiting task](../guides/delegated-tasks.md#answering-a-waiting-task) |
+| `task send NAME --text TEXT [repo]` | Answers a waiting task, follows up on an imported one, or continues a cancelled or failed one, by resuming its conversation in a new session. | [Answering a waiting task](../guides/delegated-tasks.md#answering-a-waiting-task) |
 | `task cancel NAME [repo]` | Stops the task's session (or ends a waiting task) and keeps its workspace. | [Ending, cancelling and forgetting a task](../guides/delegated-tasks.md#ending-cancelling-and-forgetting-a-task) |
 | `task forget (NAME \| --names NAMES \| --landed) [repo]` | Retires finished tasks: their workspace and record go, and their imported refs too once their work landed. | [Ending, cancelling and forgetting a task](../guides/delegated-tasks.md#ending-cancelling-and-forgetting-a-task) |
 

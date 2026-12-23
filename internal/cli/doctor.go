@@ -279,13 +279,24 @@ func linuxReaperCheck(scheduled bool) doctorCheck {
 			"give the job the same DOCKER_HOST, DOCKER_CONTEXT and EMU_* environment as your shell"}
 }
 
-// macosChecks are a macOS host's: the VMs' tool and pf helper, the Linux golden and the proxy VM, which every session
-// needs (required), the macOS VM route's build tools, the container route's leftovers, srt, and the reaper's
-// LaunchAgent. No check asks for Docker (D-512). Xcode and Swift are needed only to build emu from source, so an
-// installed emu runs without them.
+// macosChecks are a macOS host's: the VMs' tool, the Linux golden and the proxy VM, which every session needs
+// (required), the macOS VM route's pf helper, which a host that runs only Linux VMs does without (D-565), and build
+// tools, the container route's leftovers, srt, and the reaper's LaunchAgent. No check asks for Docker (D-512). Xcode
+// and Swift are needed only to build emu from source, so an installed emu runs without them.
 func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	out := linuxVMChecks(ctx, env)
 	add := func(c doctorCheck) { out = append(out, c) }
+
+	pf, state, err := env.PFHelper(ctx)
+	if err != nil {
+		pf = append(pf, err.Error())
+	}
+	helper := doctorCheck{Route: doctorVM, Name: "pf helper vm-pf and its sudoers rule", Detail: state}
+	if len(pf) > 0 {
+		helper.State, helper.Detail = checkMissing, strings.Join(pf, "; ")
+		helper.Fix = "emu vm install (needs sudo; again after every emu update that changes it); only macOS VM sessions need it"
+	}
+	add(helper)
 
 	// Xcode and Swift build emu-vm and emu-confirm (`just build`); an installed emu does not run them, so an absent or
 	// old one is skipped (optional), never missing.
@@ -328,9 +339,9 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	return out
 }
 
-// linuxVMChecks are what every session of a macOS host needs (required): emu-vm and vm-pf, which run the VMs of both
-// routes, the Linux golden, the helper images the proxy VM loads, and the proxy VM every session leaves through (a
-// stopped one is no problem: the next session boots it).
+// linuxVMChecks are what every session of a macOS host needs (required): emu-vm, which runs the VMs of both routes, the
+// Linux golden, the helper images the proxy VM loads, and the proxy VM every session leaves through (a stopped one is no
+// problem: the next session boots it).
 func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	var out []doctorCheck
 	check := func(name string, p []string, fix string) {
@@ -341,14 +352,6 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		out = append(out, c)
 	}
 	check("emu-vm", env.EmuVM(ctx), "just install (builds, signs and links emu-vm beside emu)")
-	pf, state, err := env.PFHelper(ctx)
-	if err != nil {
-		pf = append(pf, err.Error())
-	}
-	check("pf helper vm-pf and its sudoers rule", pf, "emu vm install (needs sudo; again after every emu update that changes it)")
-	if len(pf) == 0 {
-		out[len(out)-1].Detail = state
-	}
 	check("Linux golden", env.LinuxGolden(), "emu vm golden linux")
 	check("proxy VM helper images", env.ProxyHelpers(), "emu build base, then emu vm golden linux")
 	detail, problem := env.ProxyVM()

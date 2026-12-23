@@ -130,9 +130,9 @@ func TestSendBaseRefusals(t *testing.T) {
 }
 
 // --base goes through send's own gate first and then narrows it to an imported task (D-280, D-300): a task send
-// refuses keeps that refusal, an ended task send continues (a session that exited non-zero, a resumed session that
-// never started) is refused with the owner's import as the way on, while allowed_actions still offer the send, which
-// goes through without --base.
+// refuses keeps that refusal, an ended task send continues (a session that exited non-zero or was cancelled, a resumed
+// session that never started) is refused with the owner's import as the way on, while allowed_actions still offer the
+// send, which goes through without --base.
 func TestSendBaseNarrowsTheSendGateToAnImportedTask(t *testing.T) {
 	exit1, exit143 := 1, 143
 	for _, tc := range []struct {
@@ -148,6 +148,8 @@ func TestSendBaseNarrowsTheSendGateToAnImportedTask(t *testing.T) {
 		{"a resumed session that never started", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start", Exit: &exit1, StartFailed: true},
 			retrySend, []string{"send", "import"}, "task fix-login is ended: --base resets", true},
 		{"a session cancelled after it exited non-zero", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: &exit143, Cancel: true},
+			retryResume, []string{"send", "import"}, "task fix-login was cancelled, so its session's work was not imported: --base resets", true},
+		{"a runner that died", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the task's runner exited without recording an end"},
 			retryNone, []string{"import"}, "a send resumes a waiting task", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

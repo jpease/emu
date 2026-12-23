@@ -32,9 +32,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
@@ -43,13 +43,13 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
-- **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566
+- **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
 ## Platform routing
@@ -2329,9 +2329,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A last step (`admin-lock`) replaces the admin's password with 128 random bits nobody keeps.
   - Root cannot reset an admin that holds the guest's SecureToken without the old password (`dscl . -passwd` fails
     with `eDSAuthFailed`, -14090). The Setup Assistant's first account holds one. So `admin-setup.sh`, which the owner
-    runs with sudo at `emu vm golden create`, asks once for the password typed in Setup Assistant. It replaces it with
-    128 random bits through `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the
-    old password. It then names the admin in `/etc/emu/admin-password-replaced`.
+    runs with sudo at `emu vm golden create`, asks once for the password typed in Setup Assistant (on macOS 27 emu
+    runs it and gives it the password, D-566). It replaces it with 128 random bits through
+    `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the old password. It then
+    names the admin in `/etc/emu/admin-password-replaced`.
   - `admin-lock` asks `sysadminctl -secureTokenStatus ADMIN` and skips the reset of a SecureToken holder that record
     names. Without the record, it keeps the password and writes `/etc/emu/admin-password-kept` (root-owned, 644). Any
     other admin is reset, and a failed reset fails the step.
@@ -2482,8 +2483,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `macos VERSION BUILD` line.
   - Each golden has a `.macos` sidecar in `vm_dir`. `golden ls` and `emu vm doctor` print it with the golden's age.
   - Doctor warns, without failing, past 60 days or when the host's macOS is newer than the guest's.
-  - The IPSW download follows redirects over https only, like `fetchFile`. No digest is checked, because Apple
-    publishes none for a restore image.
+  - The IPSW download follows redirects over https only, like `fetchFile`. No digest is checked. Apple's CDN sends an
+    `x-amz-meta-digest-sha256` header for a restore image (seen for 27.3.1). That header comes from the same server as
+    the file, so it can detect a corrupted download and cannot detect a compromised server.
 - **Reason:** After a new base, provisioning reported "nothing to provision" and every session failed the host-key
   pin. Nothing showed how old the guest's OS was, though a guest privilege escalation is the route's stated
   precondition.
@@ -3981,6 +3983,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Superseded in part:** a task runs in the tool's no-prompt mode unless the repo's `task_yolo` is false (D-139).
 - **Amended (#40):** a start may queue on a full cap (D-192). There is still no daemon: the queue is the task records
   and each queued task's own detached runner, which waits for a slot instead of being handed one.
+- **Amended (#263):** the runner's log is bounded as a schedule's is (#196). The session's standard output and error
+  are copied to it sanitized, prefixed `  | ` and capped at 4 MiB a session, with the same writer; the conversation
+  id, cause and activity are still read from all of it. A log above 64 MiB is moved to `<log>.1` before a new runner
+  is started on it.
+- **Amended (#272):** what emu itself prints while the session runs and while it is imported goes through the same
+  writer and cap, as a tick's `emu run` and `emu import` do; only the runner's own lines are outside it. The runner,
+  a process of its own, replaces `os.Stdout` and `os.Stderr` with a pipe for those two steps, so no backend and no
+  importer has to be handed a writer. A report pushed out of the log by the cap is still in `emu task result`.
 
 ### Task actions are recorded; `send` text as its length and SHA-256 only (#259, #266) {#D-138}
 
@@ -4063,6 +4073,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#75):** `allowed_actions` list `send` for an `ended` task whose session ran, exited non-zero and can be
   resumed (D-280; with D-231's start or send, at most one of the two is listed), and the documents carry `cause` and
   `retry_at`, the provider error the session ended on (D-281).
+- **Amended (#257):** `allowed_actions` list `send` exactly when a send would be accepted from the surface that reads
+  them, so for an `imported` task and a cancelled one too (D-563).
 
 ### The handoff note is `~/emu-handoff.md`, read through a helper as the outbox is, at most 16 KiB (#259, #265) {#D-141}
 
@@ -5886,6 +5898,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** the file records that this Docker engine passed `just integration` for these assets, and the default
     instance's `emu run` reads it to note an engine that has not; written into the scratch state it would be lost.
   - **Rejected:** the instance's own state (deleted with the run, so the note would show forever).
+- **Amended (#270):** `just integration-images` builds the instance's images in the host's Docker, since `emu build` on
+  macOS does not (D-512), and the docker package also fails before any test when the image was built from other assets.
+  It stops the instance's proxy stack itself, because `emu down` on macOS stops a proxy VM. `verified.json` is written
+  only after a run on a Linux host: the run on macOS leaves out the container route's tests, and no `emu run` reads the
+  file there.
 
 ### A repo's own hosts reach its macOS VM sessions on their VM slot's listeners (#25) {#D-188}
 
@@ -6608,6 +6625,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** resuming only tasks with a recorded provider error (the cause is session text, D-281, and other
   failures, such as a deadline reached mid-work, are worth continuing too); refusing a send before the recorded retry
   time (session text would then gate an action, R5); resuming cancelled tasks (the owner's cancel would not hold).
+- **Amended (#257):** a cancelled task with a conversation is resumed too, by the owner alone when the owner cancelled
+  it (D-563).
 
 ### A session's last provider error is recorded as the task's cause, with the retry time its output gave (#75) {#D-281}
 
@@ -6709,6 +6728,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     own work, as D-280 and D-231 say; the owner's import first, then `--base`, moves it to the host's version.
     `allowed_actions` are unchanged: no entry carries `--base`, a `send` listed for a waiting or `ended` task is the
     one `checkSendable` accepts (D-280) without it, and an `imported` task, the only one `--base` takes, lists none.
+    Amended (#257): an `imported` task lists `send` too, without `--base` (D-563).
   - **Record.** The task record keeps `reset_base` and `reset_seed` (the branch and the commit); `workspace.Task.AtSeed`
     counts `reset_seed` beside `seed` and `trunk_seed`, so a branch still at it is listed `unchanged` (D-220). The
     session record's `send` line keeps `base`; `emu log` shows `--base BRANCH`.
@@ -7118,6 +7138,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** an `emu-vm` built before this change is reported stale by `emu vm doctor` and a session's doctor,
   and `just install` rebuilds it. The Go driver reads only the stage durations, so the macOS route is otherwise
   unchanged.
+- **Amended (#266, D-565):** the format is `emu-vm-start-line/4`; a Linux bundle's line has no `mac`.
 
 ### A Linux bundle's seed lasts until its guest powers off by itself; busy platform storage is retried (#107) {#D-384}
 
@@ -7234,6 +7255,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#110):** the proxy VM replaces this table at each of its boots with one that also lets its Squid
   container, and nothing else, reach the relay's egress forward (D-462, D-466); it lets nothing out of the uplink
   either. The image's table loads again at the next boot.
+- **Amended (#266, D-565):** the guest has no uplink. The filter stays as a second layer and lets nothing over a network
+  device, the host's ssh and DHCP included; the image configures no network.
 
 ### The host gives a Linux session VM its session identity over ssh, into /run/emu (#108) {#D-393}
 
@@ -7247,6 +7270,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   route (#344).
 - **Consequence:** over ssh the identity proves nothing about which VM answered; the lease and ARP tie and the
   rotated host key do that (#109). The driver (#109) calls it before the agent starts.
+- **Amended (#266, D-565):** the VM's own ssh socket says which VM answers, in place of the lease and the ARP tie.
 
 ### Docker Engine is in the Linux image, off at boot, proxied through the session's tunnel (#108) {#D-394}
 
@@ -7339,6 +7363,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** host memory, not the VZ limit, bounds Linux VMs (about 0.4-0.5 GB of host memory per idle 2 GB guest,
   more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
 - **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
+- **Amended (#266, D-565):** these slots have no MACs, and Linux VMs neither load the vm-pf rules nor keep them loaded.
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -7372,6 +7397,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** a Linux guest has no shares (D-380). Over ssh the identity proves nothing about which VM answered;
   the neighbour check ties the address to the slot's MAC, and the rotated key ties every later connection to the
   guest that took the identity, as on macOS (#344).
+- **Amended (#266, D-565):** the VM's own ssh socket takes the place of the neighbour check.
 
 ### `emu vm doctor` checks the Linux VM route, and a Linux golden records its image sources (#109) {#D-406}
 
@@ -7729,6 +7755,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     went); `emu log` shows `refs deleted`.
   - **Surfaces.** The terminal only: no tool of the control surface runs it, so a host agent without a shell cannot
     remove a task's workspace or refs.
+  - **Amended (#272):** the task's runner log and its rotated copy go too, once the workspace and record are removed; a
+    log that cannot be removed warns. `emu rm` keeps a task's log, as `emu schedule rm` keeps a schedule's and as
+    transcripts are kept.
 - **Reason:** a finished task's record and branches stayed in `emu task ls` and in every conflict check until `emu rm`
   of its workspace, one task at a time, and `emu rm` keeps the refs, so the task's branches stayed as orphans.
 - **Consequence:**
@@ -7928,6 +7957,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   it (parent-death stop), and a running session's watch, or the next session, starts another.
 - **Rejected:** the first session as the proxy VM's parent (its end would cut the others); a LaunchAgent (it would run
   while no Linux VM session does, and adds to the install).
+- **Amended (#266, D-565):** proxy VMs' slots have no MACs, and a proxy VM neither loads the vm-pf rules nor keeps them
+  loaded.
 
 ### Per-session hosts reach the proxy VM's Squid by copying the files in, then parse and reconfigure (#110) {#D-465}
 
@@ -8464,6 +8495,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     with the earlier emu before upgrading (README), and `emu doctor` names what is left.
   - A macOS host needs a Linux golden for any non-Apple repo, and every session's egress goes through the proxy VM.
   - The macOS VM route's tests and the Linux route's run on the same host setup (vm-pf, emu-vm, the goldens).
+  - The container route's integration tests need a Linux host (#270). The linux workflow's `integration` job builds the
+    image and runs them on a GitHub-hosted runner. On macOS `just integration` still runs the docker package's tests
+    that call the driver directly, and lists the others as not run; selecting only such tests fails.
+    - **Rejected:** building those tests on Linux only (a Mac would not say what it left out, nor vet them); a switch
+      that gives macOS its container route back for the tests (it would test a route no macOS user has).
 - **Rejected:** a flag to keep the container route for one release (the owner chose a clean break); migrating Docker
   volume workspaces into Linux VM stores (their HOME and clone layouts differ, and the owner chose an import with the
   earlier emu instead); refusing each run on a host with leftover volumes (the doctor's report is enough).
@@ -9318,7 +9354,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     secret scan again, visibility, the confirmation of each draft, `--yes` only with `--sum` or `--reviewed` and the
     repo's `unattended_overrides`, and `--file` refused while the repo is quarantined. Its header says
     `outbox of the lead agent of REPO`, its commands carry `--lead`, and `--json` has `"lead": true`. A plain
-    `emu outbox REPO` prints a note on stderr when the lead's outbox holds drafts.
+    `emu outbox REPO` prints a note on stderr while the lead's outbox holds drafts not filed yet.
 - **Reason:** the owner asked a lead to open issues for the friction it hit. It had no way to file or draft one, so a
   finding survived only if a task was spent writing it down. A draft is the outbox's existing shape: the owner reads
   it and files it under their login after emu's confirmation, which is where the tracker's gate already is.
@@ -9377,3 +9413,243 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** only the owner's policy decides, read when the state is recorded; no flag or control-surface
   argument exists. A runner that dies and a waiting cap that passes record nothing, so neither notifies. macOS can drop
   a notification without `osascript` failing.
+
+### The host keeps a copy of each session's agent transcripts, up to a limit, until the owner deletes it (#256) {#D-562}
+
+- **Decision:** at the end of each session emu copies the transcript files of claude, codex, gemini and omp from the
+  session's HOME to `$EMU_STATE/transcripts/<repo slug>/<time>-<session>/`, files 0600 and directories 0700.
+  - **Source.** The VM routes read the exported `home.tar`, before the export is committed. The container route reads the
+    HOME volume through a network-less helper with the volume mounted read-only.
+  - **Checks.** Only regular files at the CLIs' own transcript paths are copied. Links, sparse files, absolute paths,
+    `..`, repeated names and names the host cannot store are left out, named in the manifest and warned about.
+    Files are made through an `os.Root` in a staging directory, which is renamed into place whole.
+  - **Snapshots are written once.** A file an earlier snapshot holds at the same path with the same SHA-256 is only
+    counted.
+  - **Limits (owner).** 256 MiB and 10,000 files and directories a snapshot, 2 GiB and 100,000 a repo, its tasks
+    included. A full archive keeps its snapshots, takes no new one, and warns at each session's end.
+  - **Deletion (owner).** Only `emu transcripts rm REPO` deletes; `emu rm` says what it keeps. `emu transcripts ls`
+    inspects.
+  - **Killed sessions.** A VM clone's recovery is an export, so it archives. The container route marks a session before
+    its tool starts (`$EMU_STATE/transcripts-pending/`). The next seed, export or HOME deletion finds the mark and
+    archives first.
+- **Reason:** the session record (D-104) holds no prompts. The transcripts lie in a HOME that every later session can
+  write and that `emu rm --force`, the last step after a quarantine, deletes. So the account of what an agent read and
+  did could be altered or lost when it was needed.
+- **How this differs from D-044:** D-044 rejected full transcripts in a schedule's log. That was the terminal output of
+  each tick, appended without a bound to one log the owner reads for results, where session text could pass for emu's own
+  lines. These are the CLIs' own files, for sessions of every kind, in a directory of their own with a size limit. emu
+  prints their names only, sanitized. A schedule's log keeps its 4 MiB a tick.
+- **Consequence:**
+  - Prompts, and secrets an agent read, now outlive the HOME, on a disk the owner may back up.
+  - A session can delete or falsify its own transcripts before it ends; the copy shows what it left.
+  - A process running as the owner can change the archive, as it can the session record.
+  - A VM clone discarded before its export takes its transcripts with it, and a macOS VM `home_exclude` that covers a
+    transcript directory keeps it out of the archive.
+  - A CLI that moves its transcripts needs a new path in `internal/transcripts`.
+- **Rejected:**
+  - Evicting the oldest snapshot when full: a session that writes a lot could push out the record of an earlier one.
+  - Failing the session or the export when the copy fails: the work matters more than its transcript.
+  - Opening the files by path on the host, as sand does: `os.Open` follows a link the session planted.
+
+### `emu task send` resumes a cancelled task, and the owner's cancel holds against a lead (#257) {#D-563}
+
+- **Decision:** a send is accepted for an `ended` task that a cancel ended, when it has a conversation id, whatever its
+  exit status. It resumes that conversation on the task's workspace, as D-280's send does.
+  - **The owner's cancel.** The task's record keeps which surface cancelled it (`cancel_by`: `terminal` or `control`).
+    `task_send` refuses a task cancelled at a terminal; `emu task send` at a terminal takes it, and that send ends the
+    hold. The mark is the task's and not its status's, so the owner's `emu import --task` does not lift it.
+  - When both cancelled a task, in either order, the cancel is the owner's. `emu task cancel` at a terminal on a task
+    the lead has already cancelled stops nothing, makes the cancel the owner's and says so.
+  - A cancelled task whose record names no surface, from an emu before this one, counts as the owner's.
+  - Amended (#265, #271): a cancel between a send, or a start, and the record of its runner marks the task cancelled
+    like any other, under the tasks lock, and that runner starts nothing. After a send it used to end the task unmarked,
+    which no send takes; after a start it did nothing and the task ran.
+  - **Actions.** `allowed_actions` list `send` exactly when a send from the surface that reads them would be accepted
+    (`checkSendable`). So `task_status` and `emu task status` differ for a task the owner cancelled, and an `imported`
+    task now lists `send`.
+  - A cancelled task is still never started again under its name, and `--base` is refused for it (D-300). gemini and
+    `shell` are refused as before.
+- **Reason:** a lead could stop a worker on the wrong path only by losing its conversation and uncommitted work.
+  D-280 left cancelled tasks out so that the owner's cancel would hold. Knowing whose cancel it was keeps that and
+  lets the lead take back its own.
+- **Consequence:**
+  - A task cancelled before its first session printed its id cannot be resumed: it takes a task of another name.
+  - A lead's cancel of a `waiting` task takes it off the waiting cap, and a send continues it at any later time. It
+    holds no session, key or machine slot meanwhile.
+  - The surface is the one emu was called through. A host agent that can run `emu` in a shell acts as the terminal, as
+    for every verb; the lock-down profile prevents that (docs/design/host-tasks.md section 6.2).
+- **Rejected:**
+  - Accepting a send from either surface whoever cancelled: a lead would undo the owner's stop.
+  - Letting the owner's import lift the hold: an import takes the work, and does not say that the task may go on.
+  - Reading who cancelled from the session record: it is a log, and a line missing from it would lift the hold.
+
+### A lead reads a running task's latest messages and tool calls, and claude tasks stream their events (#258) {#D-564}
+
+- **Decision:** `emu task status --json` and `task_status` have `activity`, `{"events", "untrusted": true}`, while the
+  task is `running`, and `null` otherwise. The text form prints it as a fenced `TASK ACTIVITY` block.
+  - **What a lead now reads mid-run:** the messages the agent wrote, and the name and arguments of each tool call it
+    started. A call's output, the agent's thinking and the prompt are left out. gemini's output is not read, so its
+    `events` stay empty.
+  - **Bounds:** the latest 20 events, 500 bytes of text and 64 of a tool's name each, cut before and after sanitizing
+    (`sys.SanitizeLine`: the handoff note's rules, on one line). An event line over 4 MiB is skipped.
+  - It decides nothing: `allowed_actions` come from the recorded state alone, as before.
+  - The runner keeps the events in memory and writes them to `$EMU_STATE/activity/<task slug>.json`, at most twice a
+    second, with its pid and start time, and deletes the file when the session ends. A reader takes only the file of the
+    runner the task's record names, so what a killed runner left is never shown as another session's.
+  - claude tasks run with `--output-format stream-json --verbose` instead of `json`. The stream ends with the same
+    `result` object, so the cause (D-281) is read as before.
+  - The conversation id is recorded from the first event that carries it, for claude, codex and omp, while the session
+    runs. `emu task send` accepts the same states as before.
+  - claude tasks still get no default `idle_timeout`, though they now stream (owner, 2026-12-22). A policy
+    `idle_timeout` applies to them as before.
+- **Reason:** a lead could not tell a worker on the wrong path from one doing well until its session ended. The
+  events come from the session's stdout, which the runner already reads on every route, so no route needs a reader of
+  its own.
+- **Consequence:**
+  - Session text reaches a lead earlier and more often than the handoff note did. A hostile session can write its
+    messages to steer the lead, as it can its note: the text is marked, the guide says to read it as data, and no tool
+    of the surface takes an action from it. Arguments can quote file content or a secret the session holds, cut at
+    500 bytes.
+  - A claude session a limit of emu's ended has a conversation id, which the `json` format printed only at the end, so
+    `send` continues it as it does a codex or omp one (D-280).
+  - A claude task's log holds every event, tool output included, as a codex or omp task's does.
+- **Rejected:**
+  - Reading the tail of the runner's log: one large event would push out the rest, and each reader would parse
+    unbounded session text.
+  - The events in the task's record: the runner would take the repo's tasks lock and rewrite the record for each write.
+  - Tool output in the events: it is the largest part, the most likely to quote third-party text, and not needed to see
+    what the agent is doing.
+  - `--session-id` to choose claude's id: the first event gives it, as codex's and omp's do.
+
+### Linux VM guests are to lose their network device, with ssh over vsock; the macOS guest keeps its own for now (#253) {#D-565}
+
+- **Decision:**
+  - **Linux guests (session, proxy and build VMs): adopt.** They are to run without a network device. emu's ssh reaches
+    them through an owner-only Unix socket of `emu-vm`, which connects it to the guest's vsock port 22. Nothing of it is
+    in emu yet: the spike's patch and scripts are in `spike/253-vsock/`, and the change is a follow-up.
+  - **macOS guest: reject for now.** It keeps its NIC, the vm-pf rules, the lease and the neighbour check.
+- **Reason:**
+  - **Linux.** A session and its proxy VM, both without a NIC, ran a tool, reached `github.com` through the proxy and
+    were imported. The Docker, verify, killed-session and proxy VM recovery tests passed too. The guest has no route
+    out, which no longer depends on rules that must be loaded and watched. Neither the agent nor root in the guest
+    reached the host or another VM over vsock.
+  - **macOS.** The build and the simulator's unit tests passed without a NIC, but:
+    - the guest's kernel (27.2.1) faulted through the vsock device. A guest without the device cannot reach that
+      fault. Details are withheld until reported to Apple;
+    - macOS drops its proxy settings without a primary network, so `URLSession` reports the guest as offline. A fake
+      network inside the guest repaired that, but it is an undocumented setup that every macOS update could break;
+    - launchd cannot listen on vsock, so the guest needs a relay daemon of emu's own;
+    - no UI test completed, with a NIC or without, so nothing is known about them.
+- **Cost (measured, `docs/measurements/vsock-transport.md`):** one ssh stream carried 385 MiB/s out of a guest and 357
+  MiB/s in, against 597 and 480 with a NIC. A 36 MB cached download took 0.127 s against 0.157 s. A 237 MB internet
+  download showed no difference, as the internet connection set its pace.
+- **What the Linux change has to hold:**
+  - `emu-vm` hands ssh the connected descriptor (`ProxyUseFdpass`) and keeps its own copy until ssh has it. Closing it
+    earlier lost connections. The dial is retried: the framework refused one connection in 600 to a macOS guest.
+  - The guest's sshd listens through a unit of emu's own, which needs the guest filter's unit, as `ssh.service` does.
+    `systemd-ssh-generator` stays masked. That changes the Linux image, so it needs a release of the image and a new
+    golden.
+  - The socket names the VM, so the lease, the neighbour check and the wait for vmnet's bridge go for these guests. The
+    session identity and the per-boot host key stay.
+  - The self-check has to fail when a Linux guest has an interface that leads out.
+  - The image's filter stays as a second layer until the change has run for a while.
+- **Consequence:**
+  - `emu vm install`, `vm-pf` and its sudoers rule stay while the macOS route needs them. A host that runs only Linux
+    VMs will not need them once the change is built.
+  - Linux guests will no longer share a bridge with other guests, and vm-pf will not be loaded for them, so it will
+    not affect other vmnet guests while only Linux VMs run.
+- **Revisit macOS when** a guest macOS no longer has that kernel fault, and a real app's UI tests have run in a guest
+  without a NIC.
+- **Not verified:** the comparison runs had no vm-pf rules loaded, as the spike used no sudo. A guest newer than macOS
+  27.2.1 was not tried.
+- **Rejected:** copying the bytes through `emu-vm`, as #253 proposed: handing over the descriptor needs no copy.
+- **Amended (#266):** built for the Linux guests (docs/design/vm-driver.md 5.9). `emu-vm run --ssh-socket` serves the
+  socket, and `emu-vm ssh-connect` is ssh's ProxyCommand, so both ends of the handover are in one binary.
+  - **Old bundles are refused.** An image from before answers ssh only on a NIC, so keeping it would
+    keep the NIC, its pf rules and its lease as a second route. `emu vm golden linux` writes the file `SSHOverVsock`
+    into a bundle whose image has the vsock unit; clones carry it, and emu boots no Linux bundle without it. The
+    refusal names `emu vm golden linux`, or `emu vm proxy stop` for a proxy VM left running. The proxy VM's bundle is
+    made again from the new golden. A killed session's clone from before is kept, and only the older emu can export it.
+  - **The filter is tighter.** It lets nothing over a network device, where it allowed the host's ssh and DHCP. The
+    self-check, and the proxy VM's setup, fail on any interface with a device behind it or a default route.
+  - **`ssh.service` and `ssh.socket` are masked**, so nothing in the guest's image listens for ssh on TCP, its loopback
+    included.
+  - **vm-pf is loaded and unloaded by macOS VMs alone**, and a host that runs only Linux VMs needs no `emu vm install`.
+    `vm-pf` itself is unchanged, so an installed copy needs no reinstall.
+  - **Slots have no MACs** for Linux and proxy VMs; the start line has none for a Linux bundle, and its format is
+    `emu-vm-start-line/4`.
+  - **Verified** (2026-12-22, macOS 27.3.1, an image built with `just linux-image`): `emu build base` in a build VM; an
+    `emu run shell` session that got 200 from `github.com` through the proxy VM, had no network device and was
+    imported; the image's `guest.sh check`; the integration tests for a session, verify, Docker, a killed session's
+    recovery, a held key, an MCP gateway, the memory cap, and the proxy VM's egress, crash, hang and idle stop. An older
+    image and a golden without `SSHOverVsock` were refused.
+  - **Not verified:** a proxy VM or a killed session's clone left by an older emu (unit tests only), and a pull of a
+    published image with these sources, as none is released yet.
+
+### Adopt Apple's guest provisioning for the base image's Setup Assistant step (#254) {#D-566}
+
+- **Decision:** `emu vm golden create` runs with no window and no typing on a macOS 27 host with a macOS 27 guest.
+  - **The account.** The first boot after the install starts with `VZMacGuestProvisioningOptions` (macOS 27): account
+    `admin`, a random 128-bit password, Remote Login on, no automatic login. Setup Assistant makes the account itself.
+  - **The host key.** One connection to port 22, whose answer is not trusted, makes sshd create its keys. emu then
+    makes an APFS clone of the running VM's `Disk.img`, attaches it read-only as the user, reads
+    `/private/etc/ssh/ssh_host_ed25519_key.pub` from the Data volume and pins it. The password is sent only after that.
+  - **The rest.** `admin-setup.sh` runs over ssh, with `sudo` and the password. It installs emu's key and the
+    sudoers rule and replaces the password with one nobody keeps.
+- **Observed** (the spike's scripts, `spike/254-guest-provisioning` in the git history before #268;
+  host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB, 1-minute load 2 to 6):
+  - Two runs from a pristine install passed, 38 s and 40 s from first boot to clean shutdown. The install took 192 s.
+  - The key on the disk was the one the guest reported from `/etc/ssh`. No host step used root.
+  - `/etc/sudoers.d/emu-admin` and the host key are owned by 0:0, as is `.AppleSetupDone`. Nothing is written offline,
+    so no file has a wrong owner.
+  - `admin` holds the SecureToken, as the account made by hand does, and the first password no longer logs in.
+  - A clone answered ssh to the admin key under the pin and passed the account, sshd, login, pf and `admin-lock` steps
+    of `provision.sh`. After a reboot `agent` was on the desktop with `testmanagerd` and no Setup Assistant.
+- **Not checked:** `emu vm golden provision` of such a base under the vm-pf rules, another
+  27.x release, and the disk attach from a process with other privacy (TCC) grants than the spike's terminal.
+- **What a new macOS release would break:**
+  - The provisioning options are a public API, so a new Setup Assistant screen should be Apple's to handle
+    [INFERENCE]. Apple says a guest before macOS 27 ignores them, as does one already set up. The sign is that ssh
+    never answers: the boot needs a time limit and an error that names the manual step.
+  - The host key step depends on undocumented layout: sshd's key path, its creation at the first connection, a Data
+    volume the host can mount without a password, and the output of `hdiutil` (whose `attach` options already print a
+    deprecation warning on 27.3.1) and `diskutil`. A host older than the guest may not mount its APFS volume. Each
+    of these fails with no key and so no pin; none falls back to trusting the network.
+  - `admin-setup.sh` depends on `dscl . -passwd`, as before.
+- **Amended (#268):** `golden create` uses it.
+  - **When.** `emu-vm can-provision BUNDLE` answers `yes` or `no: REASON` from its own build, the host's macOS and the
+    guest's, which `emu-vm install` records in the bundle. After a no, emu prints the reason and takes the manual step.
+    `--manual` chooses that step.
+  - **A failure does not fall back by itself.** It is an error that names `--manual`. The setup runs on a clone of the
+    installed macOS, because macOS takes the account on its first boot only: the unbooted install stays for the next
+    try. The boot has 10 minutes to answer ssh, and the key 2 more to reach the disk.
+  - **The build.** The code is compiled only when the SDK's Virtualization module has version 260 or higher (308 in the
+    27.3 SDK, 259 in 26.5). The Swift version does not say which SDK is used. On 2026-12-22 GitHub's image manifests
+    gave `macos-latest`, which CI and the release workflow use, macOS 26.7.3 with SDKs up to 26.5. So a release's
+    `emu-vm` cannot do this. It says so when `golden create` runs, the release workflow prints a warning, and
+    docs/install.md states it. The runner label `xcode-27` (macOS 27.0.1, SDKs 27.0 to 27.3) would build it; moving the
+    release there is the owner's decision.
+  - **The password.** emu makes it, and gives it to `emu-vm` and to `admin-setup.sh --password-stdin` on standard input.
+    ssh gets it from an `SSH_ASKPASS` program that reads a named pipe. On the host it is in no argument, environment
+    variable, file or log. In the guest `dscl` still takes it as an argument, as in the manual step.
+  - **The pins of the goldens in use** (`known_hosts`, `admin-user`, `guest-macos`) are replaced only once the new guest
+    has shut down cleanly.
+  - **Observed** (2026-12-22, host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB):
+    - `golden create IPSW` made a base from nothing in 247 s: install 212 s, then 32 s from first boot to clean
+      shutdown, with standard input closed. A listing of the host's windows, taken throughout, showed none of `emu-vm`'s.
+    - No 32-digit hex string was in the arguments or environment of emu's processes in that run, sampled every 0.3 s.
+    - An earlier run read the wrong field of `ssh-keyscan`'s output, matched no key and stopped before sending the
+      password. The next run used the kept install.
+    - All 22 steps of `golden provision` passed on that base, the golden checks included: Xcode 27C47, the iOS 27.2
+      runtime, bash and git-lfs. That build had vm-pf's rules and the neighbour check taken out, because the run could
+      not use sudo. The unchanged build got as far as its first `sudo -n vm-pf up`.
+    - `emu-vm`'s sources, compiled against the macOS 26.5 SDK, answer `no`. Without the version check they do not
+      compile.
+- **Rejected:**
+  - Lume's offline patch (`MacOSOfflineSetupPatcher.swift`). It writes the account record, group membership, launchd's
+    override list and preferences into the Data volume, all private formats, and its preset is for macOS 26. It sets no
+    owner offline; it runs `chown` on two marker files later, over ssh. Its account is `lume` with password `lume`.
+  - Writing a host key made on the host into the guest's disk: it needs a writable mount and a root-owned file.
+  - Pinning the key `ssh-keyscan` prints: that is trust on first use over the network.
+  - Calling the API by name through the Objective-C runtime, so that a build with an older SDK has it (#268): the compiler
+    would check none of it.

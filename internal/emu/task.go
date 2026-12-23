@@ -24,7 +24,7 @@ const MaxPromptBytes = 64 << 10
 // TaskOptions are the emu run options of a session of a task of the repo at root (docs/design/host-tasks.md section
 // 5.1, D-127): --net llm unless the owner's task_net for the repo gives dev, the repo's policy tool (or tl, "" for
 // none), its no-prompt mode (--yolo) unless the owner's task_yolo for the repo is false (D-139), the repo's policy
-// caps (resolveRun applies them, as for every run), a schedule tick's --idle-timeout default, and prompt as the tool's
+// caps (resolveRun applies them, as for every run), taskIdleDefault, and prompt as the tool's
 // one non-interactive argument. tl and model are a caller's choice and must be on the owner's task_tools for the repo
 // (Policy.CheckTaskPick, D-154); model reaches the tool through its own flag (tool.ModelArgs). issues are numbers
 // of the repo's issues_repo the session stages as --issue does (D-522); they are the only GitHub context a task asks
@@ -64,7 +64,7 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model stri
 	if o.Extra, err = tool.PromptArgs(o.Tool, prompt, model); err != nil {
 		return nil, err
 	}
-	idleDefault(o, true, false)
+	taskIdleDefault(o)
 	return o, nil
 }
 
@@ -91,8 +91,16 @@ func ResumeOptions(p *policy.Policy, root string, t tool.Tool, model, id, text s
 		return nil, err
 	}
 	o.Tool, o.Given["tool"], o.Extra = t, true, args
-	idleDefault(o, true, false)
+	taskIdleDefault(o)
 	return o, nil
+}
+
+// taskIdleDefault gives a task's session a schedule tick's --idle-timeout default, but none to claude, though it
+// streams (DECISIONS D-564). The policy's idle_timeout still applies to every tool.
+func taskIdleDefault(o *driver.RunOptions) {
+	if o.Tool != tool.ToolClaude {
+		idleDefault(o, true, false)
+	}
 }
 
 // taskRun is the options every task session shares, before its tool and arguments.

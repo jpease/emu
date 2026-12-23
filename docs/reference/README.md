@@ -23,7 +23,8 @@ to do.
 ## Workspaces and review
 
 - [Workspaces](workspaces.md): listing, removing, archiving and importing workspaces, worktrees, Git LFS and `emu gc`.
-- [Session record and quarantine](session-record.md): what ran in each workspace, and `emu quarantine`.
+- [Session record, transcripts and quarantine](session-record.md): what ran in each workspace, the archived agent
+  transcripts, and `emu quarantine`.
 - [Build output and caches](build-output.md): what a session keeps, `emu clean`, size warnings, `include`, `context`
   and `siblings`.
 - [Reviewing imported work](review.md): `emu review`, the import report, limits on imported data, the import pre-check

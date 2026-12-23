@@ -431,8 +431,8 @@ func loadLeadOutbox(c *config.Config, arg string) ([]outbox, error) {
 }
 
 // noteLeadDrafts says on w, before the repo's own outbox is read (which can fail for a repo that never ran a session
-// of its own), that the repo's lead agent left drafts, and the command that lists them. Nothing for a task's outbox,
-// or when there are none or the repo cannot be resolved.
+// of its own), that the repo's lead agent left drafts not filed yet, and the command that lists them. Nothing for a
+// task's outbox, or when there are none or the repo cannot be resolved.
 func noteLeadDrafts(c *config.Config, arg string, task *repo.TaskName, w io.Writer) {
 	if task != nil {
 		return
@@ -441,8 +441,12 @@ func noteLeadDrafts(c *config.Config, arg string, task *repo.TaskName, w io.Writ
 	if err != nil {
 		return
 	}
-	if names, err := workspace.LeadDrafts(c, slug); err == nil && len(names) > 0 {
-		_, _ = fmt.Fprintf(w, "note: the lead agent left %d draft(s) for %s; list them with: %s\n", len(names), root,
+	names, err := workspace.LeadDrafts(c, slug)
+	if err != nil {
+		return
+	}
+	if n, err := workspace.PendingLeadDrafts(c, slug, names); err == nil && n > 0 {
+		_, _ = fmt.Fprintf(w, "note: the lead agent left %d draft(s) for %s; list them with: %s\n", n, root,
 			sys.NewAction("", "emu", "outbox", "--lead", root.String()).Command)
 	}
 }
@@ -687,7 +691,8 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 		err = ob.heldError(out)
 	}
 	if err == nil && len(changed) > 0 {
-		err = sys.Errorf("%d draft(s) not sent: changed since review (list them with emu outbox, read them with emu outbox --show)", len(changed))
+		err = sys.Errorf("%d draft(s) not sent: changed since review (list them with %s, read one with %s)", len(changed),
+			ob.command("").Command, ob.command("", "--show", "NAME").Command)
 	}
 	return err
 }

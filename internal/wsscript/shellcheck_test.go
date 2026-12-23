@@ -17,7 +17,7 @@ func TestScriptsPassShellcheck(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"clean": CleanScript, "context": ContextScript, "export": ExportScript, "homeseed": HomeSeedScript, "homewatch": HomeWatchScript,
-		"login": LoginLinkScript, "outbox": OutboxScript(), "handoff": HandoffScript(), "seed": SeedScript, "size": SizeScript, "status": StatusScript, "sync": SyncScript,
+		"login": LoginLinkScript, "outbox": OutboxScript(), "handoff": HandoffScript(), "transcripts": TranscriptsScript, "seed": SeedScript, "size": SizeScript, "status": StatusScript, "sync": SyncScript,
 		"lfsexport": LFSExportScript, "hooktrial": HookTrialScript,
 		"commithook": strings.TrimPrefix(CommitHookScript, "#!/bin/bash\n"), // a hook file: its own shebang
 		"verify":     strings.TrimPrefix(VerifySessionScript, "#!/bin/bash -p\n"),
