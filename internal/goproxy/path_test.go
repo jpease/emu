@@ -28,6 +28,18 @@ func TestParseModPath(t *testing.T) {
 	}
 }
 
+func TestCacheable(t *testing.T) {
+	for v, want := range map[string]bool{
+		"v1.2.3": true, "v0.0.0-20240101000000-abcdefabcdef": true, "v2.1.0+incompatible": true, "v1.0.0-!r!c1": true,
+		"v0.0.1-go1.21.0.linux-arm64": true,
+		"v1":                          false, "v1.2": false, "v1-maint": false, "vnext": false, "v1.2.3.4": false,
+	} {
+		if got := (modRequest{module: "example.com/m", version: v, kind: kindInfo}).cacheable(); got != want {
+			t.Errorf("cacheable(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
 // Every accepted request's cache file stays under the cache directory.
 func FuzzCachePathStaysInside(f *testing.F) {
 	for _, s := range []string{"/example.com/m/@v/v1.0.0.zip", "/a.b/../../@v/v1.mod", "/a.b/c/@v/v1/../../x.info"} {

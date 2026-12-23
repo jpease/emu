@@ -419,7 +419,8 @@ emu narrows this three ways. None of them refuses a session:
   read from `home.tar` on the macOS VM route. It is agent-written data and is only printed.
 - **It restores Rust links.** The image's Rust toolchain links in `~/.rustup/toolchains/<image toolchain>/bin` are
   restored at every container start, so `cargo` and `rustc` stay the image's. A `rust-toolchain.toml` or
-  `rustup default` can still select another toolchain installed in HOME, which runs as installed.
+  `rustup default` can still select another toolchain installed in HOME, which runs as installed. A toolchain an
+  earlier image seeded is removed, and a default that names it moves to the current image's.
 
 On the macOS VM route, what emu trusts does not pass through these files:
 
@@ -901,6 +902,7 @@ nightly (`rustup toolchain install nightly-YYYY-MM-DD --profile minimal --compon
 installs into that state through the proxy (`static.rust-lang.org`) on first use.
 
 - A pin equal to the image's toolchain downloads nothing.
+- A pin equal to an earlier image's toolchain is downloaded on first use once the image has moved on.
 - The first session with a new pin pays the download. A toolchain is roughly 0.5-1 GB on disk; a minimal nightly with
   miri takes more.
 - It then persists in that repo's HOME, is not shared with other repos, and goes with `emu rm`.
