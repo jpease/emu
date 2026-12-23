@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,23 @@ func TestPrepareLandableLeavesOutWhatCannotLand(t *testing.T) {
 	var r sys.Refusal
 	if !errors.As(err, &r) || !strings.Contains(r.What, "conflicts with the checked-out branch") {
 		t.Errorf("explicit series: err = %v; want the conflict refusal", err)
+	}
+}
+
+// A branch that turns a file into a directory does not refuse the series emu land plans: it is planned with the rest.
+func TestPrepareLandablePlansAFileThatBecomesADirectory(t *testing.T) {
+	s := newSeriesFixture(t, true)
+	gitT(t, s.agent, "checkout", "-q", "-b", "d", gitT(t, s.agent, "rev-parse", "a^"))
+	gitT(t, s.agent, "rm", "-q", "f.txt")
+	writeFile(t, s.agent, "f.txt/inner.txt")
+	d := s.agentCommit(t, "d")
+	var ts []LandTarget
+	for _, n := range []string{"d", "a"} {
+		ts = append(ts, LandTarget{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: n, RepoArg: s.host})
+	}
+	p, left, err := PrepareLandable(ts, Acceptance{}, s.verification)
+	if err != nil || len(left) != 0 || !slices.Equal(p.commits(), []string{d, s.tips[0]}) {
+		t.Fatalf("planned %q, left out %+v, %v; want d and a", p.commits(), left, err)
 	}
 }
 

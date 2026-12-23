@@ -52,10 +52,11 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - HEAD is not on a branch;
   - the host tree has a staged or unstaged change, or a merge, rebase, cherry-pick or revert in progress;
   - the work tree already holds a file (untracked or ignored) at a path the landing adds;
+  - a file the landing changes is marked `assume-unchanged` or `skip-worktree` (`git update-index`) and differs from the checked-out commit, an edit `git status` does not show;
   - the commit conflicts with the branch (`git merge-tree`, which writes nothing; a file one of your merge drivers would merge counts as a conflict);
   - the repo or the task's workspace is quarantined.
 
-  After the window closes, emu checks again, under the lock, that the imported tip is still the commit the window showed (`error: feat moved to <sha12> after the confirmation, which showed <sha12>; nothing landed`), that the checked-out branch has not moved, and that the tree is still clean.
+  After the window closes, emu checks again, under the lock, that the imported tip is still the commit the window showed (`error: feat moved to <sha12> after the confirmation, which showed <sha12>; nothing landed`), that the checked-out branch has not moved, that the tree is still clean, that the paths the landing adds are still free, and that no marked file it changes holds local edits.
 - **Merge and apply.**
   - Merge runs `git merge --no-edit --no-verify <commit>` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`. It fast-forwards or makes a merge commit as the repo's git configuration says, and signs it if that configuration signs commits.
   - `--apply` runs `git read-tree -m -u HEAD <tree>`: HEAD stays, and the index and work tree hold the result, staged.
@@ -63,7 +64,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **Filters and merge drivers.** The landed `.gitattributes` is the session's. It picks which of your filters and merge drivers git runs on the landed files, git-lfs's smudge included (which fetches from the URL the landed `.lfsconfig` names).
   - So every git command of a landing that merges, writes or hashes files (`merge`, `merge-tree`, `read-tree -u`, and the `checkout-index` of `--abort`) runs with each filter and merge driver your git config defines, in any scope, turned off: `filter.<name>.smudge=`, `.clean=`, `.process=` and `.required=false`, and `merge.<name>.driver=false`. The last makes a file that driver would merge a conflict.
   - Each landed file is written as committed, and a git-lfs file as its pointer. `git lfs checkout` writes its content from `.git/lfs/objects`, where `emu import` copied the objects the session added ([Git LFS in a session](workspaces.md#git-lfs-in-a-session)), and fetches only an object that is not there.
-  - After the merge or apply, emu hashes every landed regular file as `git add` would with those drivers off. It refuses, putting the landing back, unless each is its blob.
+  - After the merge or apply, emu hashes every landed regular file with those drivers off. It refuses, putting the landing back, unless each is its blob, byte for byte or once git's own conversions are taken back. A file the sparse checkout leaves out is not written and not hashed.
   - A driver whose name holds `=` can't be named by `git -c`, so `emu land`, `emu import` and `emu review --branch` refuse while one is defined.
   - The merge command that `emu import` and `emu review --branch` print carries the same settings.
   - The status checks around a landing keep your filters on: the clean-tree check before it, the completeness check of a rerun and the final check of an undo. They read the landed files through your `clean` filters, as your next `git status` does; turning them off would show git-lfs files as modified.

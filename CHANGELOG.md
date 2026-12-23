@@ -269,6 +269,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu vm install` run as root refuses before it writes anything under your state directory, and a permission error on
   emu's assets lock names the owner and the `chown` that fixes it.
 - An import refuses a file over 256 MiB by name and size, with the fix, instead of failing with an unrelated message.
+- `emu land` no longer deletes or overwrites a file you created at a path the landing adds while its window was open, or
+  local edits in a file marked `assume-unchanged` or `skip-worktree`: it refuses the landing. A landing git itself
+  refused without writing anything is no longer undone, so no file is touched (#287).
+- `emu land` works in a sparse checkout when the commit changes files outside it, and leaves them out of the work tree.
+  Before, the landing failed and left a journal that `emu land --abort` could not clear (#289).
+- `emu land` no longer refuses a commit that turns a file or symlink into a directory or a directory into a file, or
+  that renames a path only by letter case (#290).
+- `emu land` no longer refuses a file stored with CRLF line endings, as "a git filter rewrote them", when git is set to
+  convert line endings (`text=auto`, `core.autocrlf`) (#292).
 
 ## [0.5.0] - 2026-12-16
 

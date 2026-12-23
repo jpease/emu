@@ -459,7 +459,7 @@ func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into str
 	if err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
-	paths, _, err := landedPaths(repo, base, tree)
+	paths, _, _, err := landedPaths(repo, base, tree)
 	if err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
@@ -467,12 +467,8 @@ func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into str
 		return LandStep{}, ConfirmLanding{}, &stepLeftOut{reason: LeftNothing, commit: h.sha, err: sys.RefuseNoTry(fmt.Sprintf(
 			"%s (%s) changes nothing in the checked-out branch of %s%s; nothing to land", sys.SanitizeLine(t.Branch), short12(h.sha), repo, after))}
 	}
-	// The work tree is still cur's: a path is free for this step when nothing is there now that cur does not track.
-	_, added, err := landedPaths(repo, cur, tree)
-	if err != nil {
-		return LandStep{}, ConfirmLanding{}, err
-	}
-	if err := checkAddedFree(repo, added); err != nil {
+	// The work tree is still cur's, so the step is checked against cur.
+	if err := checkWorkTree(repo, cur, tree, paths); err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
 	r, err := readBranch(repo, h, into, a)
@@ -597,34 +593,90 @@ func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, 
 		strings.Join(paths, ", ")))}
 }
 
-// landedPaths is every path whose content differs between cur and tree, and those of them cur does not have. cur may
-// be a commit or a tree.
-func landedPaths(repo, cur, tree string) (paths, added []string, err error) {
+// landedPaths is every path whose content differs between cur and tree, those of them cur does not have (added) and
+// those tree does not have (removed). cur may be a commit or a tree.
+func landedPaths(repo, cur, tree string) (paths, added, removed []string, err error) {
 	out, err := reviewOutput(repo, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--no-renames", cur, tree)
 	if err != nil {
-		return nil, nil, sys.Errorf("git diff %s: %v", short12(cur), err)
+		return nil, nil, nil, sys.Errorf("git diff %s: %v", short12(cur), err)
 	}
 	f := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	for i := 0; i+1 < len(f); i += 2 {
 		paths = append(paths, f[i+1])
-		if f[i] == "A" {
+		switch f[i] {
+		case "A":
 			added = append(added, f[i+1])
+		case "D":
+			removed = append(removed, f[i+1])
 		}
 	}
-	return paths, added, nil
+	return paths, added, removed, nil
+}
+
+// checkWorkTree refuses unless the work tree of repo, at the commit head, can take the landing of tree, which changes
+// paths: every path it adds is free (checkAddedFree) and no changed path hides a local edit (checkFlagged).
+func checkWorkTree(repo, head, tree string, paths []string) error {
+	_, added, removed, err := landedPaths(repo, head, tree)
+	if err != nil {
+		return err
+	}
+	if err := checkAddedFree(repo, added, removed); err != nil {
+		return err
+	}
+	return checkFlagged(repo, head, paths)
 }
 
 // checkAddedFree refuses when the work tree already holds something (an untracked or ignored file, or a file where
 // the path needs a directory) at a path the landing adds: the merge would refuse or overwrite it, and an abort would
-// remove it.
-func checkAddedFree(repo string, added []string) error {
+// remove it. A tracked file or directory the landing itself removes (removed) does not count (freeFor).
+func checkAddedFree(repo string, added, removed []string) error {
 	for _, p := range added {
-		if _, err := os.Lstat(filepath.Join(repo, p)); !errors.Is(err, os.ErrNotExist) {
+		free, err := freeFor(repo, p, removed)
+		if err != nil {
+			return err
+		}
+		if !free {
 			return sys.Refuse(fmt.Sprintf("the work tree of %s already holds %s, which the landing adds; move it away first", repo, sys.SanitizeLine(p)),
 				"git -C "+sys.ShellQuote(repo)+" status --ignored")
 		}
 	}
 	return nil
+}
+
+// freeFor reports whether the landing can create the file p in repo: walking p from the top, nothing is there, or
+// what is there goes in the same landing. A file or symlink goes when it is one of removed, compared as files and not
+// by name, so a rename of letter case alone on a case-insensitive volume is free. A directory at p goes when it holds
+// no untracked or ignored file.
+func freeFor(repo, p string, removed []string) (bool, error) {
+	parts := strings.Split(p, "/")
+	full := repo
+	for i, part := range parts {
+		full = filepath.Join(full, part)
+		st, err := os.Lstat(full)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return true, nil
+		case err != nil:
+			return false, sys.Errorf("cannot check %s, which the landing adds: %v", sys.SanitizeLine(p), err)
+		case !st.IsDir():
+			return isOneOf(repo, st, removed), nil
+		case i == len(parts)-1:
+			out, err := reviewOutput(repo, "ls-files", "--others", "-z", "--", ":(literal)"+p)
+			if err != nil {
+				return false, sys.Errorf("git ls-files %s: %v", sys.SanitizeLine(p), err)
+			}
+			return len(out) == 0, nil
+		}
+	}
+	return true, nil
+}
+
+// isOneOf reports whether st, from os.Lstat, is the file at one of paths in repo.
+func isOneOf(repo string, st os.FileInfo, paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool {
+		other, err := os.Lstat(filepath.Join(repo, p))
+		return err == nil && os.SameFile(st, other)
+	})
 }
 
 // confirmationText is the session's text the confirmation shows for h, whose import report r already is: the full

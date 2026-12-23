@@ -4464,6 +4464,18 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#43):** `emu land --push` uses the same journal path, one pending landing of either kind per work tree,
   with mode `push`, the steps `started` and `pushed`, and a publish block validated on read like the other fields. A
   rerun asks the remote instead of the work tree; `--abort` drops a push's journal and changes nothing (D-194).
+- **Amended (#287):** after the window closes, each step checks again, under the lock, that the paths it adds are free
+  and that no changed file marked assume-unchanged or skip-worktree differs from HEAD (also checked before the
+  window). A landing git itself refused is not rolled back: when git exited above 0 with HEAD, the index, every tracked
+  file and the merge state as they were, only the journal is removed, so an undo cannot delete or overwrite a file the
+  landing never wrote. A rerun or `--abort` after a kill still undoes in full.
+- **Amended (#289):** a path the sparse checkout leaves out is neither hashed after the landing nor written by an undo.
+  The journal records which landed paths were marked skip-worktree and whether each had a file, so an undo marks them
+  again and writes only those that had one. Without this, a landing in a sparse checkout left a journal that neither
+  command could clear.
+- **Amended (#290):** a tracked file, symlink or directory that the landing itself removes does not count as the work
+  tree already holding something at an added path. A directory counts only when it holds an untracked or ignored file.
+  `os.SameFile` decides what is the same file, so case-only renames land on case-insensitive volumes.
 
 ### `emu task send` resumes the tool's conversation by id; a question leaves the task waiting, holding nothing (#259, #262, #271) {#D-151}
 
