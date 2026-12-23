@@ -10,7 +10,7 @@ set -e
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
        GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
-` + worktreeFuncs + `
+` + removeFunc + worktreeFuncs + `
 patterns=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do patterns+=("$1"); shift; done
 [ $# -eq 0 ] || shift
@@ -21,10 +21,10 @@ if [ -d /work/repo/.git ] && [ ${#patterns[@]} -gt 0 ]; then
   trap 'rm -rf "$tmp"' EXIT
   printf '%s\n' "${patterns[@]}" > "$tmp/excludes"
   emu_worktrees "$root" "${root%/*}" > "$tmp/worktrees"
-  while IFS= read -r -d '' p; do rm -rf -- "$p"; done < <(emu_buildout "$tmp/worktrees" "$tmp/excludes" "$tmp/list" "$root")
+  while IFS= read -r -d '' p; do emu_rm "$p"; done < <(emu_buildout "$tmp/worktrees" "$tmp/excludes" "$tmp/list" "$root")
 fi
 for d in "$@"; do
   case "$d" in ''|/*|*..*) echo "bad directory: $d" >&2; exit 2 ;; esac
-  if [ -e "$HOME/$d" ]; then chmod -R u+w "$HOME/$d"; rm -rf -- "$HOME/$d"; fi
+  emu_rm "$HOME/$d"
 done
 `

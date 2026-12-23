@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -6781,6 +6781,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `detail` saying the text was not delivered and why, so a send with `--base` can try again. On the macOS VM route a
     reset that fails in the guest fails the session's start, which a send may retry (D-231); `--base` then needs the
     owner's import first.
+    **Amended (#309):** a reset records unmerged files with `git add -u` first, so the stash takes them. A queued sync
+    without a reset that fails in the guest only warns, and the session starts.
   - **Surfaces.** The control surface's `task_send` takes `base`; the host-agent guide tells the agent to send with
     `base` to continue from a host branch that holds the task's work, and to say so in the text.
 - **Reason:** dogfooding #38, an orchestrator rebased task branches on the host to stack pull requests; the next send
@@ -8284,6 +8286,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Measured (#111):** a compose service's 0700 directory owned by its uid 1234 (subordinate id 101233) came back
   through `emu import`, from a session's end and from a killed session's recovered clone.
 - **Consequence:** the step costs one ssh call per export; it is not a boundary (the files were the agent's work).
+- **Amended (#285):** on both VM routes, before the export the agent also gets read access to its own files back; the
+  status probe does it, so it takes no extra ssh call.
 
 ### The sidecar's R1 to R6 are not needed in a Docker session's VM, and nothing replaces them: the VM is the boundary (#111) {#D-476}
 
@@ -9747,4 +9751,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     only copy of its files could be deleted. Refusing the deletion loses nothing.
   - **Rejected:** importing it as plain files or bundling its history: a feature that needs its own import checks.
   - **Rejected:** an exclude-file pattern: a `!` rule of the repo's `.gitignore` outranks it.
+
+### emu ignores the variables that tie git to one repository (#311) {#D-569}
+
+- **Decision (implementer):** `emu` unsets `GIT_DIR`, `GIT_WORK_TREE` and the other repository variables of `git
+  rev-parse --local-env-vars` but its `GIT_CONFIG*` ones, and `GIT_NAMESPACE`, before it runs any git, without a
+  message. git's configuration variables and `GIT_SSH_COMMAND` stay.
+  - **Reason:** they outrank `-C`, so emu read the wrong repository, and `git init --bare` set `core.bare` in the
+    owner's. emu names several repositories in one command, so it cannot honour them.
+  - **Consequence:** a user with a separate git directory passes a path git can resolve by itself.
+  - **Rejected:** a note: it would appear on every run from an alias.
 

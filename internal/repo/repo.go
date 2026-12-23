@@ -37,6 +37,22 @@ func Bounded(ctx context.Context, err error, what string) error {
 	return err
 }
 
+// repoEnv are the variables that tie git to one repository. git sets them for a hook, a ! alias or rebase -x, and they
+// outrank the -C that emu names every repository with.
+var repoEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+	"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+	"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE"}
+
+// DropGitEnv unsets repoEnv in this process, once, before it runs any git. git's configuration variables stay, and so
+// does what emu sets for itself afterwards.
+func DropGitEnv() error {
+	var errs []error
+	for _, name := range repoEnv {
+		errs = append(errs, os.Unsetenv(name))
+	}
+	return errors.Join(errs...)
+}
+
 // Git runs git in repo and returns its stdout. ctx is the trace parent of its span; the command is bounded by
 // GitTimeout, not by ctx's cancellation.
 func Git(ctx context.Context, repo string, args ...string) (string, error) {

@@ -259,10 +259,7 @@ func refuseThinPack(repo, bundle, retry string) error {
 
 // reportBranches prints each branch's report and returns the branches whose verdict blocks the import and why.
 func reportBranches(out io.Writer, repo string, heads []head, a Acceptance) ([]head, blockCause, []branchReport, error) {
-	cur := "HEAD"
-	if out, err := repopkg.Git(context.Background(), repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		cur = strings.TrimSpace(out)
-	}
+	cur := currentBranch(repo)
 	var blocked []head
 	var cause blockCause
 	var reports []branchReport

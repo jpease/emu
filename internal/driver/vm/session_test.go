@@ -247,6 +247,57 @@ func TestSessionFromStoreAppliesQueuedSync(t *testing.T) {
 	}
 }
 
+// A queued sync that fails in the guest costs the session only its refs; a reset that fails, or a broken connection,
+// stops the start and keeps the queue.
+func TestSessionWithAQueuedSyncThatFails(t *testing.T) {
+	for _, tc := range []struct {
+		name, reset string
+		rc          int
+		starts      bool
+	}{
+		{name: "plain sync", rc: 1, starts: true},
+		{name: "reset", reset: "head", rc: 1},
+		{name: "ssh failure", rc: 255},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			if _, err := r.runSession(r.opts()); err != nil {
+				t.Fatal(err)
+			}
+			src, err := repo.ResolveSeedSource(context.Background(), r.root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit := tc.reset
+			if commit != "" {
+				out, err := repo.Git(context.Background(), r.root, "rev-parse", "HEAD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				commit = strings.TrimSpace(out)
+			}
+			if err := r.d.Sync(context.Background(), r.idle(), repo.Path{Root: r.root}, src, commit); err != nil {
+				t.Fatal(err)
+			}
+			r.events, r.guestSeeded = nil, false
+			r.d.pid = 4343
+			r.fails = map[string]int{"sync": tc.rc}
+			_, err = r.runSession(r.opts())
+			if (err == nil) != tc.starts || slices.Contains(r.log(), "start ssh tool") != tc.starts {
+				t.Errorf("err %v, events %q; want the tool started: %t", err, r.log(), tc.starts)
+			}
+			queued := 1
+			if tc.starts {
+				queued = 0
+			}
+			if ss, _ := r.d.ws(r.slug).syncs(); len(ss) != queued {
+				t.Errorf("queued syncs %+v, want %d", ss, queued)
+			}
+		})
+	}
+}
+
 func TestExitStatusPropagates(t *testing.T) {
 	for _, rc := range []int{0, 1, 42, 127} {
 		r := newRig(t)

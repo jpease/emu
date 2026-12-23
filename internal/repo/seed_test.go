@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,4 +174,34 @@ func TestWithBaseFromNamesTheSource(t *testing.T) {
 	if src, err := (SeedSource{branch: "main"}).WithBaseFrom(context.Background(), dir, &BranchName{Name: "main"}, BaseFromOriginHead); err != nil || src.Base() != "main" {
 		t.Errorf("an existing base: %+v, %v", src, err)
 	}
+}
+
+// A tag with the branch's name does not change which branch is checked out or what it is called.
+func TestSeedSourceWithATagOfTheSameName(t *testing.T) {
+	d := t.TempDir()
+	run := func(a ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", d}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v\n%s", a, err, out)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := CurrentBranch(context.Background(), d); got != want {
+			t.Errorf("CurrentBranch = %q, want %q", got, want)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	check("main") // unborn
+	run("commit", "-q", "--allow-empty", "-m", "i")
+	run("tag", "main")
+	src, err := ResolveSeedSource(context.Background(), d, nil)
+	if err != nil || src.Branch() != "main" {
+		t.Fatalf("source %q, %v; want main", src.Branch(), err)
+	}
+	run("checkout", "-qb", "rel/v2")
+	run("tag", "rel/v2")
+	check("rel/v2")
+	run("checkout", "-q", "--detach")
+	check("")
 }

@@ -309,6 +309,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   only the leftover `emu-detached-head` or `emu-rebasing-head` holds arrive on `emu-earlier-head/<commit>` (#284).
 - New files are exported and counted as unimported work when the clone sets `status.showUntrackedFiles=no`, and a
   workspace on a branch without a commit is measured again (#314).
+- A file or directory whose mode denies its owner no longer fails a VM session's export or the recovery of its clone,
+  `emu clean` of read-only build output, or the refresh of a read-only `context` or `home_seed` copy (#285).
+- A queued `emu sync` that fails in a VM no longer blocks every later session: the session starts with a warning. A
+  renamed branch such as `rel` to `rel/1.0` syncs, and `emu task send --base` resets over an unfinished merge (#309).
+- A tag with the same name as the checked-out branch no longer makes `emu run`, `emu sync` and `emu task start` fail
+  with `has no branch "heads/main"`, and `verify`, `import` and `review` name the branch without `heads/` (#310).
+- emu started from a git alias or hook no longer reads the repository in `GIT_DIR` in place of the one it was given,
+  and no longer sets `core.bare` in yours. It ignores `GIT_DIR` and the related variables (#311).
 
 ## [0.5.0] - 2026-12-16
 

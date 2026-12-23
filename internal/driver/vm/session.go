@@ -1215,7 +1215,13 @@ func (s *session) applySyncs(ctx context.Context) error {
 			return err
 		}
 		if err := s.push.ssh(ctx, s.d.agent(), s.lay().syncCommand(ps), cmdIO{}); err != nil {
-			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
+			// A plain sync only adds refs the agent may merge, so the session starts without it. A reset that is skipped
+			// would resume the work on the wrong commit, and a broken connection or a cancel ends the start anyway.
+			if ps.reset != "" || statusOf(err) == 255 || ctx.Err() != nil {
+				return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
+			}
+			fmt.Fprintf(os.Stderr, "warning: the queued sync %s failed in the guest and was not applied: %v\n", ps.refspec, err)
+			continue
 		}
 		sys.Info("applied the queued sync %s", ps.refspec)
 	}

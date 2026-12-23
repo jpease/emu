@@ -424,3 +424,45 @@ func TestInitBorrowing(t *testing.T) {
 		}
 	}
 }
+
+// DropGitEnv unsets what ties git to one repository and keeps git's configuration, so a repo named by its path is the
+// one read.
+func TestDropGitEnv(t *testing.T) {
+	for _, name := range repoEnv {
+		t.Setenv(name, "x")
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	if err := DropGitEnv(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range repoEnv {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s = %q, want it unset", name, v)
+		}
+	}
+	if _, ok := os.LookupEnv("GIT_CONFIG_COUNT"); !ok {
+		t.Error("GIT_CONFIG_COUNT was unset")
+	}
+
+	ctx := context.Background()
+	a, b := realpath(t, t.TempDir()), realpath(t, t.TempDir())
+	for dir, msg := range map[string]string{a: "a", b: "b"} {
+		gitT(t, dir, "init", "-q")
+		gitT(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+	}
+	want, err := RootCommits(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(a, ".git"))
+	if err := DropGitEnv(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ResolveRepo(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RootCommits(ctx, p.String()); err != nil || got != want {
+		t.Errorf("RootCommits = %q, %v; want %q", got, err, want)
+	}
+}

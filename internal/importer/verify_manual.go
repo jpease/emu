@@ -129,9 +129,8 @@ func manualJob(repo string, slug repopkg.Slug, task *repopkg.TaskName, branch *r
 		return VerifyJob{}, baseRef{}, sys.Refuse(fmt.Sprintf("%s has no commit to verify", repo), "git -C "+sys.ShellQuote(repo)+" log")
 	}
 	name, ref := "detached", "HEAD"
-	if b, err := repopkg.Git(context.Background(), repo, "symbolic-ref", "--short", "-q", "HEAD"); err == nil && strings.TrimSpace(b) != "" {
-		name = strings.TrimSpace(b)
-		ref = "refs/heads/" + name
+	if b := repopkg.CurrentBranch(context.Background(), repo); b != "" {
+		name, ref = b, "refs/heads/"+b
 	}
 	return v.job(repo, slug, ref, name, strings.TrimSpace(out)), trunkBase(repo, v.Trunk), nil
 }
