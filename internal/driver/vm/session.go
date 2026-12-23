@@ -465,12 +465,15 @@ func (s *session) handleSignals() {
 // kept for recovery, unless it never got its workspace (see start). The tool never starts in a guest an earlier session
 // ran in (#202): that session's agent left its files and processes there.
 func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
+	if err := d.settle(p.slug); err != nil {
+		return 0, err
+	}
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
 	}
-	// Every clone of the slug is recovered, deleted or refused by now: a record of the last session's clone says
-	// nothing about the one this session makes, which may take the same name (a pid comes round again).
-	if err := d.ws(p.slug).setStarted(""); err != nil {
+	// Every clone of the slug is recovered, deleted or refused by now: the records of the earlier clones say nothing
+	// about the one this session makes, which may take the same name.
+	if err := d.ws(p.slug).begin(); err != nil {
 		return 0, err
 	}
 	s := d.newSession(ctx, p)
@@ -503,10 +506,10 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 }
 
 // start brings the session up to the point its tool may run. Once the workspace is in the guest, the store records
-// the clone as started (#371): from then on a kill leaves a clone that holds the session's work, which recovery
-// exports. A clone killed before holds nothing the store lacks, and recovery deletes it instead of booting it: its
-// guest may have no repo yet, a half-extracted one, or a host key nobody pinned (the clone's known_hosts is written
-// after the guest swaps its key).
+// the clone as started, with the queue it applied (#371): from then on a kill leaves a clone that holds the session's
+// work, which recovery exports. A clone killed before holds nothing the store lacks, and recovery deletes it instead of
+// booting it: its guest may have no repo yet, a half-extracted one, or a host key nobody pinned (the clone's
+// known_hosts is written after the guest swaps its key).
 func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "keys.start", s.startKeys); err != nil {
 		return err
@@ -539,7 +542,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "workspace.in", s.workspaceIn); err != nil {
 		return err
 	}
-	if err := s.w.setStarted(filepath.Base(s.clone)); err != nil {
+	if err := s.w.started(filepath.Base(s.clone)); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
 	return nil

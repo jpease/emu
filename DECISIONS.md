@@ -2954,6 +2954,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rejected: a durable lost-work record. Only a person's own `--fresh --force` or `rm --force` discards a leftover,
     schedules refuse `--fresh`, and a record needs a state file, a reader and an expiry. Also rejected: a new flag,
     which would duplicate `--fresh --force`.
+- **Amended (#282):** Recovering a leftover keeps what was queued after its workspace went in.
+  - The store renames `pending/` to `applied/` and only then records the clone as started. An export drops
+    `applied/`; if the clone is gone without one, its contents are queued again.
+  - Reason for the order: an interruption between the two leaves `applied/` with no record, which is queued again. The
+    other order would leave a started clone beside a full `pending/`, which cannot be told from newly queued work, so
+    a queued reset could run twice.
 - **Output (#346):** The host keeps at most 1 MiB of a guest command's stdout and 16 MiB of the status probe's. It
   stops a command that prints more and fails the step. Unrouted guest stdout and stderr reach the terminal through
   `sys.Sanitize`, a line at a time, after a `guest: ` prefix; a line over 8 KiB is cut with `[cut by emu]`. A

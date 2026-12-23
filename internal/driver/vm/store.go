@@ -62,6 +62,7 @@ const (
 	statusFile   = "status"        // the status probe's output and exit status, with the host's haves at export
 	metaFile     = "meta.json"
 	pendingDir   = "pending" // what the next session applies at its start
+	appliedDir   = "applied" // what the started clone holds, taken out of pending/ and dropped once it is exported
 	seedBundle   = "seed.bundle"
 	seedFile     = "seed.json"
 	lfsTar       = "lfs.tar" // pending: the host's Git LFS objects of the seeded trees (repo.StageLFS)
@@ -73,6 +74,7 @@ const (
 
 func (w wsDir) path(name string) string    { return filepath.Join(string(w), name) }
 func (w wsDir) pending(name string) string { return filepath.Join(string(w), pendingDir, name) }
+func (w wsDir) applied(name string) string { return filepath.Join(string(w), appliedDir, name) }
 func (w wsDir) has(p string) bool          { return exists(p) }
 
 // meta is what the store knows about a workspace besides its files.
@@ -106,8 +108,128 @@ func (w wsDir) writeMeta(m meta) error {
 	return config.WriteAtomic(w.path(metaFile), append(b, '\n'), 0o600)
 }
 
-// setStarted records clone, a bundle's base name, as the one whose workspace is in; "" clears the record. It writes
-// nothing when the record is already so.
+// begin clears the records of the earlier sessions' clones before a session makes its own, which may take the same
+// name (a pid comes round again). It writes nothing when there is none.
+func (w wsDir) begin() error {
+	m, err := w.readMeta()
+	if err != nil || (m.Started == "" && m.Exported == "") {
+		return err
+	}
+	m.Started, m.Exported = "", ""
+	return w.writeMeta(m)
+}
+
+// apply takes the queue out of pending/ into applied/, empty when nothing was queued.
+func (w wsDir) apply() error {
+	if err := w.ensure(); err != nil {
+		return err
+	}
+	return os.Rename(w.pending(""), w.applied(""))
+}
+
+// started records that clone's workspace is in, with the queue it applied. The queue moves before the record is
+// written: an interruption between them leaves applied/ with no record, which settle queues again. The other order
+// would leave a started clone beside a full pending/, which cannot be told from newly queued work.
+func (w wsDir) started(clone string) error {
+	if err := w.apply(); err != nil {
+		return err
+	}
+	return w.setStarted(clone)
+}
+
+// restore queues again what applied/ holds; a newer entry of the same name in pending/ wins. It can be repeated after
+// an interruption.
+func (w wsDir) restore() error {
+	if err := w.ensure(); err != nil {
+		return err
+	}
+	ents, err := os.ReadDir(w.applied(""))
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if w.has(w.pending(e.Name())) {
+			continue
+		}
+		if err := os.Rename(w.applied(e.Name()), w.pending(e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(w.applied(""))
+}
+
+// appliedStep is what settle does with applied/.
+type appliedStep int
+
+const (
+	appliedKeep    appliedStep = iota // leave the store as it is
+	appliedAdopt                      // count pending/ as applied
+	appliedDrop                       // its export is committed
+	appliedRestore                    // no clone holds it: queue it again
+)
+
+// appliedStepFor says what to do with applied/: has it exists, clone the bundle m.Started names exists, vmDir is there.
+// A missing vmDir (an unmounted volume) restores nothing a record names: the clone may come back.
+func appliedStepFor(m meta, has, clone, vmDir bool) appliedStep {
+	switch {
+	case !has && clone && m.Started != "" && m.Started != m.Exported:
+		return appliedAdopt // a leftover of an emu without applied/: its queue counts as applied
+	case !has:
+		return appliedKeep
+	case m.Started != "" && m.Started == m.Exported:
+		return appliedDrop
+	case m.Started != "" && (clone || !vmDir):
+		return appliedKeep
+	}
+	return appliedRestore
+}
+
+// settle brings slug's queue in line with what became of the started clone. It runs before anything reads or writes
+// the queue, under the workspace lock with no live session.
+func (d *Driver) settle(slug repo.Slug) error {
+	w := d.ws(slug)
+	m, err := w.readMeta()
+	if err != nil {
+		return err
+	}
+	clone, vmDir, err := d.startedThere(m)
+	if err != nil {
+		return err
+	}
+	switch appliedStepFor(m, w.has(w.applied("")), clone, vmDir) {
+	case appliedAdopt:
+		return w.apply()
+	case appliedDrop:
+		return os.RemoveAll(w.applied(""))
+	case appliedRestore:
+		return w.restore()
+	}
+	return nil
+}
+
+// startedThere says whether the clone m records as started and vm_dir exist. A path that cannot be looked at is an
+// error, never a missing one: restoring on it could apply a queued reset twice.
+func (d *Driver) startedThere(m meta) (clone, vmDirThere bool, err error) {
+	vmDir, err := d.vmDir()
+	if err != nil || vmDir == "" {
+		return false, false, err
+	}
+	there := func(p string) (bool, error) {
+		_, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	if vmDirThere, err = there(vmDir); err != nil || m.Started == "" {
+		return false, vmDirThere, err
+	}
+	clone, err = there(filepath.Join(d.clones(vmDir).dir, m.Started))
+	return clone, vmDirThere, err
+}
+
+// setStarted records clone, a bundle's base name, as the one whose workspace is in. It writes nothing when the record
+// is already so.
 func (w wsDir) setStarted(clone string) error {
 	m, err := w.readMeta()
 	if err != nil || m.Started == clone {
@@ -119,9 +241,11 @@ func (w wsDir) setStarted(clone string) error {
 
 func (w wsDir) ensure() error { return os.MkdirAll(w.pending(""), 0o700) }
 
-// seeded reports whether the store holds a clone to start a session from: an exported one, or a seed not yet
-// applied.
-func (w wsDir) seeded() bool { return w.has(w.path(repoTar)) || w.has(w.pending(seedBundle)) }
+// seeded reports whether the store holds a clone to start a session from: an exported one, or a seed queued or held by
+// the started clone.
+func (w wsDir) seeded() bool {
+	return w.has(w.path(repoTar)) || w.has(w.pending(seedBundle)) || w.has(w.applied(seedBundle))
+}
 
 // seedInfo is how the pending seed is cloned in the guest.
 type seedInfo struct {
@@ -214,7 +338,7 @@ func (w wsDir) staging() (string, error) {
 var exportFiles = []string{statusFile, exportBundle, repoTar, homeTar}
 
 // commitExport moves a finished export from staging into the workspace, records which clone it came from, and
-// drops what the session applied (pending/). Until the record is written the clone counts as unexported and is
+// drops what the session applied (applied/). Until the record is written the clone counts as unexported and is
 // recovered again, so an interruption anywhere loses nothing.
 func (w wsDir) commitExport(staging, clone string) error {
 	for _, f := range exportFiles {
@@ -230,7 +354,7 @@ func (w wsDir) commitExport(staging, clone string) error {
 	if err := w.writeMeta(m); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(w.pending("")); err != nil {
+	if err := os.RemoveAll(w.applied("")); err != nil {
 		return err
 	}
 	return os.RemoveAll(staging)
@@ -257,12 +381,15 @@ func (w wsDir) readStatus() (workspace.ProbeRun, bool, error) {
 	return workspace.ProbeRun{Out: p.Out, RC: p.RC}, true, nil
 }
 
-// dropClone is --fresh in the store: the clone's files and everything pending go; home.tar and meta stay.
+// dropClone is --fresh in the store: the clone's files and everything queued or applied go; home.tar and meta stay.
 func (w wsDir) dropClone() error {
 	for _, f := range []string{repoTar, exportBundle, statusFile} {
 		if err := os.Remove(w.path(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	if err := os.RemoveAll(w.applied("")); err != nil {
+		return err
 	}
 	return os.RemoveAll(w.pending(""))
 }

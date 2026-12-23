@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,8 +172,12 @@ func TestDestroyScopes(t *testing.T) {
 		writeFile(t, w.path(f), f)
 	}
 	leftover := r.leftoverClone(1)
+	writeFile(t, w.applied(includeTar), "applied")
 	if err := r.d.Destroy(context.Background(), r.idle(), driver.ScopeClone); err != nil {
 		t.Fatal(err)
+	}
+	if exists(w.applied("")) {
+		t.Error("--fresh kept what the leftover had applied")
 	}
 	for f, want := range map[string]bool{repoTar: false, exportBundle: false, statusFile: false, homeTar: true, metaFile: true} {
 		if exists(w.path(f)) != want {
@@ -186,6 +192,116 @@ func TestDestroyScopes(t *testing.T) {
 	}
 	if exists(string(w)) {
 		t.Error("rm kept the store")
+	}
+}
+
+func TestAppliedStepFor(t *testing.T) {
+	const c, other = "a-1.bundle", "a-2.bundle"
+	for _, tc := range []struct {
+		name              string
+		m                 meta
+		has, clone, vmDir bool
+		want              appliedStep
+	}{
+		{"nothing recorded, nothing applied", meta{}, false, false, true, appliedKeep},
+		{"a leftover without applied/", meta{Started: c}, false, true, true, appliedAdopt},
+		{"an exported clone without applied/", meta{Started: c, Exported: c}, false, true, true, appliedKeep},
+		{"a gone clone without applied/", meta{Started: c}, false, false, true, appliedKeep},
+		{"applied, no record", meta{}, true, false, true, appliedRestore},
+		{"applied, no record, no vm_dir", meta{}, true, false, false, appliedRestore},
+		{"applied, clone present", meta{Started: c}, true, true, true, appliedKeep},
+		{"applied, another clone exported", meta{Started: c, Exported: other}, true, true, true, appliedKeep},
+		{"applied, clone gone", meta{Started: c}, true, false, true, appliedRestore},
+		{"applied, no vm_dir", meta{Started: c}, true, false, false, appliedKeep},
+		{"applied and exported", meta{Started: c, Exported: c}, true, true, true, appliedDrop},
+		{"applied and exported, clone gone", meta{Started: c, Exported: c}, true, false, true, appliedDrop},
+	} {
+		if got := appliedStepFor(tc.m, tc.has, tc.clone, tc.vmDir); got != tc.want {
+			t.Errorf("%s: step %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// One row per state a crash can leave the queue in: what settle makes of pending/ and applied/.
+func TestSettleAfterACrash(t *testing.T) {
+	type files = map[string]string
+	const clone = "clone" // stands for the name of the clone the row records
+	for _, tc := range []struct {
+		name                 string
+		pending, applied     files // nil: no directory
+		started, exported    string
+		cloneThere, noVMDir  bool
+		wantPending, wantApp files
+	}{
+		{name: "before the rename", pending: files{"a": "queued"}, wantPending: files{"a": "queued"}},
+		{name: "after the rename, before the record", applied: files{"a": "applied"}, cloneThere: true,
+			wantPending: files{"a": "applied"}},
+		{name: "after the record", pending: files{"a": "new"}, applied: files{"a": "applied"}, started: clone, cloneThere: true,
+			wantPending: files{"a": "new"}, wantApp: files{"a": "applied"}},
+		{name: "recovery export, before the meta says exported", applied: files{"a": "applied"}, started: clone,
+			exported: "earlier", cloneThere: true, wantApp: files{"a": "applied"}},
+		{name: "after the meta says exported", pending: files{"a": "new"}, applied: files{"a": "applied"}, started: clone,
+			exported: clone, cloneThere: true, wantPending: files{"a": "new"}},
+		{name: "during a restore", pending: files{"a": "newer", "b": "restored"}, applied: files{"a": "older", "c": "left"},
+			started: clone, wantPending: files{"a": "newer", "b": "restored", "c": "left"}},
+		{name: "a missing vm_dir", applied: files{"a": "applied"}, started: clone, noVMDir: true, wantApp: files{"a": "applied"}},
+		{name: "a leftover of an emu without applied/", pending: files{"a": "queued"}, started: clone, cloneThere: true,
+			wantApp: files{"a": "queued"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			w := r.d.ws(r.slug)
+			for name, content := range tc.pending {
+				writeFile(t, w.pending(name), content)
+			}
+			for name, content := range tc.applied {
+				writeFile(t, w.applied(name), content)
+			}
+			path := r.clonePath(1)
+			named := func(s string) string {
+				if s == clone {
+					return filepath.Base(path)
+				}
+				return s
+			}
+			if err := os.MkdirAll(string(w), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.writeMeta(meta{Started: named(tc.started), Exported: named(tc.exported)}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cloneThere {
+				writeFile(t, filepath.Join(path, "MACAddress.txt"), macSlots.mac(0))
+			}
+			if tc.noVMDir {
+				if err := os.RemoveAll(r.vmDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.d.settle(r.slug); err != nil {
+				t.Fatal(err)
+			}
+			for dir, want := range map[string]files{w.pending(""): tc.wantPending, w.applied(""): tc.wantApp} {
+				var got files
+				ents, err := os.ReadDir(dir)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+				for _, e := range ents {
+					b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got == nil {
+						got = files{}
+					}
+					got[e.Name()] = string(b)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s holds %v, want %v", filepath.Base(dir), got, want)
+				}
+			}
+		})
 	}
 }
 
