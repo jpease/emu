@@ -141,34 +141,60 @@ func ParseOwnerOnly(path string, perm fs.FileMode) (ownerOnlyFile, error) {
 	return ownerOnlyFile(path), nil
 }
 
-// ErrLockBusy is TryLockFile's answer when another holder has the lock.
+// ErrLockBusy is TryTakeLock's and TryLockFile's answer when another holder has the lock.
 var ErrLockBusy = errors.New("lock is held")
 
-// LockFile takes an exclusive flock on TmpDir/locks/name, waiting for it, and returns its release.
+// Lock is a held lock on a file in TmpDir/locks.
+type Lock struct{ f *os.File }
+
+// File is the lock's open file: a child given it (exec.Cmd.ExtraFiles) holds the lock too, until it exits.
+func (l Lock) File() *os.File { return l.f }
+
+// Release gives this process's hold on the lock up; a child that inherited it still holds it.
+func (l Lock) Release() { _ = l.f.Close() }
+
+// TakeLock takes an exclusive flock on TmpDir/locks/name, waiting for it.
+func (c *Config) TakeLock(name string) (Lock, error) {
+	return c.takeLock(name, syscall.LOCK_EX)
+}
+
+// TryTakeLock is TakeLock that does not wait: it returns ErrLockBusy when the lock is held.
+func (c *Config) TryTakeLock(name string) (Lock, error) {
+	return c.takeLock(name, syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
+// LockFile is TakeLock for a holder that hands the lock to no child: it returns the lock's release.
 func (c *Config) LockFile(name string) (func(), error) {
-	return c.lockFile(name, syscall.LOCK_EX)
+	return releaseOf(c.TakeLock(name))
 }
 
 // TryLockFile is LockFile that does not wait: it returns ErrLockBusy when the lock is held.
 func (c *Config) TryLockFile(name string) (func(), error) {
-	return c.lockFile(name, syscall.LOCK_EX|syscall.LOCK_NB)
+	return releaseOf(c.TryTakeLock(name))
 }
 
-func (c *Config) lockFile(name string, how int) (func(), error) {
+func releaseOf(l Lock, err error) (func(), error) {
+	if err != nil {
+		return nil, err
+	}
+	return l.Release, nil
+}
+
+func (c *Config) takeLock(name string, how int) (Lock, error) {
 	dir := filepath.Join(c.TmpDir, "locks")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return Lock{}, err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, err
+		return Lock{}, err
 	}
 	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrLockBusy
+			return Lock{}, ErrLockBusy
 		}
-		return nil, fmt.Errorf("lock %s: %w", name, err)
+		return Lock{}, fmt.Errorf("lock %s: %w", name, err)
 	}
-	return func() { _ = f.Close() }, nil
+	return Lock{f: f}, nil
 }

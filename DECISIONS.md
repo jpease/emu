@@ -6386,6 +6386,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     finds the proxy the first process brought up current, and pays only the quick check (`started` false), instead of
     running its own recreate on a plan made before the first one's.
   - The lock is per instance, as the proxy project is (`$EMU_TMP` is the instance's).
+  - Each `docker compose` run inherits the lock's open file (`proxy.composeCmd`), as a task's runner inherits its
+    machine slot. A run that outlives a killed emu so keeps the lock until it ends, and no other emu starts its own
+    beside it (#275).
 - **Reason:** two task starts at the same second after an upgrade both saw a proxy to recreate and both ran
   `docker compose up` on it. One lost the container name ("is already in use"), the other's run failed under it, and
   both sessions ended "did not start" while the proxy itself came up healthy. Taking turns makes the second start a
@@ -6399,7 +6402,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `TestConcurrentUpsRecreateOnce` races two starts through a fake compose project that fails overlapping runs, as
     compose does; both start and the proxy is recreated once. The real two-start race is left to the integration run.
 - **Rejected:** retrying a failed compose run (it still races, and a second recreate drops the first start's
-  network); a lock around the whole session start (it would serialize every session's start, not only the proxy's).
+  network); a lock around the whole session start (it would serialize every session's start, not only the proxy's);
+  killing the compose run with its emu (a parent-death signal exists on Linux only and ends `docker` alone; the
+  compose plugin it started goes on).
 
 ### A task whose session never started is tried again under its name: `start` without a conversation, `send` with one (#78) {#D-231}
 

@@ -192,6 +192,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- On a Linux host, killing `emu run`, `emu up`, `emu reload` or `emu down` while it ran `docker compose` on the proxy let
+  another emu start its own run beside it, and the first could replace the proxy containers under the second. The run
+  now holds the proxy lock until it ends, and the other emu waits for it (#275).
 - In a macOS VM, `URLSession` sent requests for `localhost` to emu's proxy, which answered 403, so an app test that
   reaches a local server by name failed (`127.0.0.1` worked). The guest's system proxy settings now bypass
   `localhost`, `127.0.0.1` and `::1`. The fix is in the golden: run `emu vm golden provision` to get it (#267).
