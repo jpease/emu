@@ -571,7 +571,7 @@ This section covers what happens to a VM session that ends without a clean stop.
   clone with the same pid-based name is not mistaken for it.
 - **Killed between export and delete.** `meta.json` records the export, and `emu reap` deletes clones whose lock is
   free and whose export is recorded.
-- **pf rules left loaded.** When `emu reap` can take the pf `flock` without waiting and no slot lock is held, it runs
+- **pf rules left loaded.** When `emu reap` can take the pf `flock` without waiting and no macOS slot lock is held, it runs
   `sudo -n vm-pf check`, then `down` unless nothing is loaded.
 
   *As implemented*, reap only probes each slot: it takes the slot and drops it at once, and holds none while sudo
@@ -608,9 +608,10 @@ This section covers what happens to a VM session that ends without a clean stop.
 
 ## 5. Network enforcement per session
 
-This section describes the guests as built: each has a NIC on vmnet and vm-pf confines it. A spike ran both guests
-without a NIC, with ssh over vsock. For the Linux guests that is adopted and still to be built. For the macOS guest it is
-rejected for now (DECISIONS D-565, [measurements](../measurements/vsock-transport.md)).
+This section describes the macOS guest, which has a NIC on vmnet that vm-pf confines. A Linux guest (sessions, the proxy
+VM, the build VM and the golden's boots) has no network device, so none of 5.2's rules, 5.3, 5.4, 5.6 or 5.7 applies to
+it: 5.9 describes it. Running the macOS guest that way too is rejected for now (DECISIONS D-565,
+[measurements](../measurements/vsock-transport.md)).
 
 ### 5.1 What has to hold (spike, verified with the llm and dev profiles)
 
@@ -651,12 +652,10 @@ block drop in quick on bridge100 inet from 192.168.64.0/24 to any
 block drop in quick on bridge100 inet6 all
 ```
 
-The Linux VM route's proxy VM (section 13) is a guest like any other here: no rule names it or lets it out, so root in
-any guest gets no direct egress. Its Squid's upstream goes the other way along an ssh the host opened: the relay's `-R`
-brings Squid's one parent to a forward of emu's on the host, which connects with the host's own network (D-466).
+No rule names a guest or lets one out, so root in any guest gets no direct egress.
 
-While loaded, these rules affect every vmnet NAT guest on the host, so they are loaded only while an emu VM runs
-(5.3). `bridge100` is the interface vmnet creates for the first NAT VM, and `192.168.64.0/24` is the default shared
+While loaded, these rules affect every vmnet NAT guest on the host, so they are loaded only while a macOS VM of emu's
+runs (5.3). `bridge100` is the interface vmnet creates for the first NAT VM, and `192.168.64.0/24` is the default shared
 subnet. The helper must find the bridge whose IPv4 address is `192.168.64.1` and refuse if there is none
 [INFERENCE: the name and subnet can differ when other vmnet users exist or the subnet setting is changed; not seen
 in the spike].
@@ -832,6 +831,38 @@ Boots without a share are not checked: provisioning, `golden create`'s first boo
 leftover clone. The recovery boot sends the guest no workspace, environment or key, only the host's commit ids for
 the status probe.
 
+### 5.9 Linux guests: no network device, ssh over vsock (#266, D-565)
+
+`emu-vm run` gives a Linux guest no network device, so the guest has no route out, whatever runs in it and whatever its
+root does. ssh is the only connection, and emu opens it:
+
+```
+ssh -o ProxyUseFdpass=yes -o ProxyCommand="emu-vm ssh-connect SOCK" ... -- NAME
+ `- emu-vm ssh-connect SOCK          connects to SOCK, receives one descriptor, passes it to ssh, waits for ssh to have it
+     `- emu-vm run --ssh-socket SOCK connects to the guest's vsock port 22 and sends the descriptor (SCM_RIGHTS)
+         `- guest: emu-sshd-vsock.socket, `sshd -i` per connection
+```
+
+- **The socket** is one VM's: mode 0600 in a 0700 directory, `$EMU_TMP/vm-sock-PID.*/ssh.sock`, or
+  `$EMU_TMP/proxyvm/ssh.sock` for the proxy VM. It also refuses a client of another uid. So a connection's VM is known
+  without a lease, a neighbour check or an address. The host key pin and the per-boot identity stay as they were
+  (D-393, D-405).
+- **No byte passes through emu-vm.** Both ends hold their copy of the descriptor until ssh has it: macOS can tear down
+  a socket whose only references are in flight (D-565).
+- **A refused connection** is tried 5 times, 0.2 s apart, by `emu-vm run`. `ssh-connect` gives up after 10 s.
+- **The guest's sshd** listens on vsock alone. `emu-sshd-vsock.socket` requires `emu-guest-filter.service`, so a guest
+  without its filter is unreachable. Each connection's sshd reads the host key and its configuration afresh, so
+  neither a new host key nor the proxy VM's drop-in needs a reload.
+- **The self-check** fails when an interface of the guest has a device behind it or carries a default route, whether or
+  not it is up (`linuxUplinks`). `proxySetupScript` refuses the proxy VM for the same.
+- **The guest's filter** (D-392) stays as a second layer and lets nothing over a network device.
+- **`watchEgress`** watches the tunnel alone.
+
+**Bundles from before.** An image built before this answers ssh only on a NIC. The file `SSHOverVsock` in a bundle says
+that its image does not. A golden, build bundle or running proxy VM without it is refused before anything boots, naming
+`emu vm golden linux` or `emu vm proxy stop`; the new golden makes the proxy VM's bundle again. A session's clone
+without it that was never exported is kept and refused: only the emu that made it can export its work.
+
 ## 6. Build order
 
 Each step depends on the ones before it: the package split follows the interface (owner decision 4), and the VM
@@ -936,25 +967,28 @@ sections 2 to 5.
      for more. The start line is printed once the VM runs or has resumed:
      `{"bundle":...,"mac":...,"pid":...,"platform":...,"proto":...,"stages":{"config_ns":...,"call_ns":...,"callback_ns":...}}`
      (stage durations on the monotonic clock for `EMU_TRACE`, #299; `clone` prints its own as one stderr line).
-     `platform` is the bundle's, `macos` or `linux`; `proto` is `emu-vm-start-line/3` (DECISIONS D-383).
+     `platform` is the bundle's, `macos` or `linux`; `proto` is `emu-vm-start-line/4` (DECISIONS D-383); a Linux
+     bundle's line has no `mac` (D-565).
    - `clone --mac` takes a locally administered unicast MAC. There is no lease lookup in the tool: the driver reads
      `/var/db/dhcpd_leases` (5.4).
    - **Linux guests (#107, for the #62 engine and session VMs, DECISIONS D-370).** A bundle's `Platform` file names
      its guest, `macos` or `linux`; a bundle without one is macOS, so goldens made before it still work (D-380).
      Every command branches on it:
-     - `linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]` clones a raw arm64 EFI image in as
+     - `linux-create BUNDLE RAW [--disk-gb N] [--seed ISO]` clones a raw arm64 EFI image in as
        `Disk.img`, grows it sparsely (default 8 GB, never below the image), and writes a new `EFIVariableStore`, a
-       generic machine identifier, the MAC and `Platform`. A failure removes the partial bundle.
+       generic machine identifier and `Platform`. A failure removes the partial bundle.
      - The NoCloud seed (`Seed.iso`) is attached read-only while the bundle holds it. `run` deletes it only when the
        guest powers off by itself (the image build's first boot does once cloud-init is done). A requested, forced or
        deadline stop, or an error, keeps it for the next boot; `clone` never copies it (D-384).
-     - `clone` writes a generic machine identifier for a Linux golden and a Mac one for a macOS golden.
+     - `clone` writes a generic machine identifier for a Linux golden and a Mac one for a macOS golden, and refuses
+       `--mac` for a Linux one.
      - `run` configures the generic platform: EFI boot with the bundle's variable store, the raw disk (and the seed,
        read-only) on virtio-blk with the framework's `.cached` caching mode and `.full` synchronization (D-500; a
        macOS disk keeps the default),
-       NAT with the bundle's MAC, entropy, a traditional memory balloon, and the virtio console when asked. There are
-       no shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and `--console`,
-       `--console-max` and `--balloon` for a macOS one (status 2).
+       entropy, a traditional memory balloon, and the virtio console and socket devices when asked. There are no
+       network device, shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and
+       `--console`, `--console-max`, `--balloon` and `--ssh-socket` for a macOS one (status 2).
+     - `--ssh-socket PATH` is ssh's only way in (5.9); `ssh-connect PATH` is the ProxyCommand that uses it.
      - `--console FILE` writes the guest's console output (hvc0; no input is attached) to FILE, created `0600`, and
        rotates it to `FILE.1` at `--console-max` bytes (default 8 MiB), so it holds at most twice that (D-382).
      - `--balloon FILE`: on SIGUSR2, `run` reads a whole number of MiB from FILE and sets the balloon's target to it,
@@ -1462,12 +1496,14 @@ covers that image and the golden; section 11 the session driver that clones it (
   the root partition by PARTUUID as the image does), an `sshd -t`, the manifest, and a reset: no host keys, an
   empty `/etc/machine-id`, no cloud-init state, apt lists, logs or ldconfig cache.
 - `guest.sh`: the verbs the running guest has (10.3).
-- `files/`: the sshd drop-in, cloud-init's settings, the netplan file, the grub drop-in, Docker's `daemon.json`,
-  `/etc/environment`, the guest filter and its unit, ssh's dependency on it, `/run/emu`, and the admin's sudo rule.
+- `files/`: the sshd drop-in, cloud-init's settings, the grub drop-in, Docker's `daemon.json`, `/etc/environment`, the
+  guest filter and its unit, sshd's vsock units (5.9), `/run/emu`, and the admin's sudo rule.
 
-The image runs no service of its own beyond the filter. dockerd, containerd, unattended upgrades and the apt timers
-are off; `serial-getty@hvc0` (emu-vm attaches the console output-only) and `sshd-keygen` (host keys come only from
-the seed) are masked, and so is `systemd-ssh-generator`, which fails at every boot for want of a vsock device (#118).
+The image runs no service of its own beyond the filter and sshd's socket, and configures no network. dockerd,
+containerd, unattended upgrades and the apt timers are off. Masked are `ssh.service` and `ssh.socket` (sshd listens on
+vsock alone), `serial-getty@hvc0` (emu-vm attaches the console output-only), `sshd-keygen` (host keys come only from
+the seed), `systemd-networkd-wait-online` (there is no network to wait for) and `systemd-ssh-generator`, which would
+listen on vsock port 22 without needing the filter.
 
 Two builds of the same sources give the same asset digest, manifest, package list and file tree, but not the same
 disk bytes (D-390): the pin names the published artifact, not a rebuild.
@@ -1499,19 +1535,20 @@ must stay on https.
    afterwards. The golden takes about 1.2 GB instead of 2.5 GB;
 3. makes the admin's and agent's keys once (`~/.config/emu/vm/linux/`) and a fresh ed25519 host key;
 4. writes the NoCloud seed (`hdiutil makehybrid`, volume `cidata`): the host key pair, the two public keys into
-   `/etc/ssh/emu-keys/USER`, `guest.sh seal`, and a power-off once seal has disabled cloud-init;
-5. runs `emu-vm linux-create vm_dir/linux-PID.bundle disk.raw --disk-gb N --mac 02:65:6d:75:01:00 --seed seed.iso`
+   `/etc/ssh/emu-keys/USER`, `guest.sh seal`, and a power-off once seal has disabled cloud-init. An image without
+   `emu-sshd-vsock.socket` says so on the console and powers off unsealed, and the run refuses it;
+5. runs `emu-vm linux-create vm_dir/linux-PID.bundle disk.raw --disk-gb N --seed seed.iso`
    (`linux-PID.bundle` is a scratch bundle the next sweep deletes if the run dies);
 6. boots it once (2 CPUs, 2 GB, a 10 minute deadline, the console to a file in the work directory). The run succeeds
    only when `emu-vm` exits 0 with the seed gone, which happens only when the guest powered itself off (D-384);
-   otherwise the console's end is shown;
+   otherwise the console's end is shown. The bundle then gets the file `SSHOverVsock`, which every clone of it
+   carries and without which emu boots no Linux bundle (5.9);
 7. boots it a second time and loads the host's session images into the guest's Docker (section 12, D-410);
 8. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
    uses it), `.assets` and `.images`, and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being
    that of the archive and the host's image IDs; then deletes the older Linux goldens.
 
-The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network, so it runs without
-vm-pf; the guest filter is up before the network.
+The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network.
 
 The guest's `guest.sh` verbs run as root (`sudo -n` as admin):
 
@@ -1519,10 +1556,13 @@ The guest's `guest.sh` verbs run as root (`sudo -n` as admin):
 - `session-id`: the boot's identity from stdin into `/run/emu/session-id`, a fresh host key, its public key printed
   (D-393). The driver pins that key for the rest of the boot, as it does for macOS (#344).
 - `check`: the image checks: the pinned versions installed, sshd's effective settings, the keys' owners and modes,
-  no sudo and no extra groups for the agent, the masked units, cloud-init sealed with no private key left in its
-  state, `console=hvc0`, the guest filter loaded with its drop policies, cgroup v2, and Docker (10.4).
+  no sudo and no extra groups for the agent, sshd's vsock socket active, the masked units, cloud-init sealed with no
+  private key left in its state, `console=hvc0`, no network device, the guest filter loaded with its drop policies,
+  cgroup v2, and Docker (10.4).
 
 ### 10.4 Measured in a clone of the golden (#108)
+
+These measurements are from before D-565, when the guests had a NIC.
 
 Debian 13 genericcloud 20261209-2687, kernel 6.12.121+deb13-cloud-arm64; 2 vCPU, 2 GB, macOS 27.2; vm-pf not loaded.
 
@@ -1562,7 +1602,8 @@ changes:
 | logins | `agent`, the Setup Assistant admin (`admin-user`) | `agent`, `admin`, keys in `~/.config/emu/vm/linux/` |
 | clones | `vm_dir/sessions/` | `vm_dir/linux-sessions/` |
 | store | `<StateDir>/vm/ws/` | `<StateDir>/vm/linux-ws/` |
-| slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..3}`, MACs `02:65:6d:75:02:0N`, memory cap |
+| slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..3}`, memory cap |
+| network | a NIC on vmnet: vm-pf, the lease, the neighbour check (5.1 to 5.7) | none: ssh over vsock (5.9) |
 | proxy slots | 0, 1 | 2 to 5 |
 | identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
 | guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
@@ -1570,7 +1611,7 @@ changes:
 | size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), at least 1 GiB |
 
 Everything else is shared: the session's order (section 6 step 6), the store and recovery (4.4, 4.7), the tunnel and
-the key forwarder and MCP gateway on the host, the vm-pf rules, the egress and floor watches, verify (a Linux run's
+the key forwarder and MCP gateway on the host, the egress and floor watches, verify (a Linux run's
 scratch bundle is `linux-verify-PID.bundle`), `Inventory`, `Status`, `Export`, `Sync`, `Clean`, `Destroy` and the
 reaper.
 
@@ -1578,26 +1619,28 @@ reaper.
 
 1. A slot of the Linux pool, held only while every running Linux VM's memory and this one's fit under
    `linux_vm_mem` (default half the host's memory); refused naming the holders, or queued with `--wait`.
-2. `emu-vm clone` of the newest Linux golden with the slot's MAC, then `emu-vm run` with the size, the deadline plus
-   the export grace, the floor, the slot's descriptor and `--console <clone>/console.log`. No balloon (D-381, D-402).
-3. `vm-pf up` once vmnet's bridge exists; the lease and the neighbour check (5.4); ssh as `agent` with the golden's
-   pin, whose first probe also asks whether the guest filter's unit is active.
+2. `emu-vm clone` of the newest Linux golden, then `emu-vm run` with the size, the deadline plus the export grace, the
+   floor, the slot's descriptor, `--ssh-socket $EMU_TMP/vm-sock-*/ssh.sock` and `--console <clone>/console.log`. No
+   balloon (D-381, D-402).
+3. ssh as `agent` through that socket (5.9) with the golden's pin, whose first probe also asks whether the guest
+   filter's unit is active.
 4. The identity: 32 random bytes to `sudo -n guest.sh session-id` as `admin`. The guest records them, rotates its
-   host key, reloads sshd and prints the new public key, which goes into the clone's `known_hosts`; every later
-   connection of the boot pins it (D-405).
+   host key and prints the new public key, which goes into the clone's `known_hosts`; every later connection of the
+   boot pins it (D-405).
 5. The slot's repo hosts, the tunnel (`-R` to the slot's proxy listener, the key forwarder, the MCP gateway and the Go
-   module proxy), the self-check as `admin` (the nftables table with both drop policies, no direct internet, the
-   host's ports 22 and 53 unreachable, the proxy's answers for the profile and class), the workspace push, the tool.
-6. At the end: the export into the store, the VM stopped (Debian powers off at the first SIGTERM), `vm-pf down` unless
-   a VM of either OS holds a slot, the clone deleted, the slot released.
+   module proxy), the self-check as `admin` (no interface that leads out, the nftables table with both drop policies,
+   no direct internet, the host's ports 22 and 53 unreachable, the proxy's answers for the profile and class), the
+   workspace push, the tool.
+6. At the end: the export into the store, the VM stopped (Debian powers off at the first SIGTERM), the clone and the
+   socket's directory deleted, the slot released.
 
 A clone left by a killed `emu run` is handled as on macOS (4.7). A Linux guest keeps its rotated host key on its disk,
 so a recovery boot pins the clone's own `known_hosts`, never the golden's.
 
 ### 11.3 What is shared with the macOS VM route on the host
 
-- The vm-pf anchor is the host's: `othersIdle` probes both pools, so neither route unloads the rules under the
-  other's VMs, and the reaper's `vm-pf down` waits for both.
+- The vm-pf anchor is the macOS route's alone: `othersIdle` probes the macOS slots, so the rules are unloaded with the
+  last macOS VM while Linux VMs run on.
 - `HeldSlots` lists both pools for the machine cap; `LiveSessions` counts both routes' clones for the proxy's restart
   check.
 - The macOS driver's reap does vm_dir's and the host's part (the scratch sweep, vm-pf, stale slot hosts) once for
@@ -1608,6 +1651,8 @@ so a recovery boot pins the clone's own `known_hosts`, never the golden's.
 instance's proxy VM (section 13), and a Linux session's tunnel ends on that VM's relay sockets.
 
 ### 11.4 Measured and not run
+
+These measurements are from before D-565, when the guests had a NIC; D-565 has those without one.
 
 Measured on macOS 27.2 with the instance `it`, a Linux golden built from `just linux-image` and vm-pf answered by the
 test (`EMU_VM_IT_NO_ROOT=1`): two sessions of `shell` (each booting, passing the self-check and exporting) and an
@@ -1637,10 +1682,10 @@ from that cache too. With no base at all, it makes the build bundle only (below)
 the seed's first boot (10.3), it clones the scratch bundle to the build bundle `linux-build-<digest>.bundle`, which
 build VMs clone; then `loadImages` boots the scratch bundle again:
 
-1. a Linux slot (`linuxSlots.sessionSlot`, not waiting, under `linux_vm_mem`), its MAC set on the bundle;
-2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline and a console file in the work directory;
-3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit; the neighbour check is
-   answered by the slot's MAC, since the host key is this golden's alone until it is published;
+1. a Linux slot (`linuxSlots.sessionSlot` without waiting, under `linux_vm_mem`);
+2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline, an ssh socket (5.9) and a console file in the
+   work directory;
+3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit;
 4. `sudo systemctl start docker.service`; a pulled image goes as the cache's archive (`registry.WriteArchive`:
    `oci-layout`, `index.json`, `manifest.json` and the blobs, each hashed again as it is read) piped into `sudo docker
    load -q` over the admin's ssh, tagged in the archive. For the host's images, a temporary tag
@@ -1650,7 +1695,7 @@ build VMs clone; then `loadImages` boots the scratch bundle again:
 5. `sudo docker image inspect` of each tag for the guest's ID and labels (`recordGuestIDs`): the labels must be the
    record's (`emu.assets`; `emu.image`, `emu.def`, `emu.base`) or the run fails; the IDs are recorded (a
    single-platform save makes a manifest of its own, so they are not the host's);
-6. Docker stopped, `fstrim /`, a clean shutdown, and the golden's MAC put back.
+6. Docker stopped, `fstrim /`, and a clean shutdown.
 
 `<golden>.images` records, per image, the tag, the host's ID (a pulled image's config digest, with `pulled`, its
 reference by digest), the guest's ID, and the base's `emu.assets` or an extension's `emu.def` and `emu.base`. Once the
@@ -1698,7 +1743,8 @@ The VM routes' sessions, Linux and macOS (#112), reach the providers and registr
 instance's own, not the Docker stack, which only the container route keeps. Decisions: D-460 (what it holds, the MCP
 gateway included), D-461 (the bundle and its images), D-462 (configuration, filter and DNS), D-463 (the relay and the
 sidecars), D-464 (lifecycle and slots), D-465 (per-session hosts), D-466 (the egress forward), D-467 (the commands),
-D-511 (the macOS VM route). Code: `internal/driver/vm/proxyvm*.go`, `internal/proxy/vmstack.go`, `vm/host/vm-pf`.
+D-511 (the macOS VM route), D-565 (no network device). Code: `internal/driver/vm/proxyvm*.go`,
+`internal/proxy/vmstack.go`.
 
 ### 13.1 What runs where
 
@@ -1722,7 +1768,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   cannot make fail the start.
 - The egress forward (`proxyvm_egress.go`, D-466) is the proxy VM's only way out: Squid's squid.conf gains
   `cache_peer 172.29.254.1 parent 3127` and `never_direct allow all` (`proxy.VMSquidConf`), the guest's filter lets
-  only Squid's address reach that port and nothing out of the uplink, and the supervisor dials, as the owner, only
+  only Squid's address reach that port, the VM has no network device, and the supervisor dials, as the owner, only
   port 443 of a host name's public IPv4 addresses for each CONNECT, trying a failed lookup or dial again each second
   for up to 20 s (#139). Stopping a boot closes every connection it carries.
 - In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
@@ -1735,15 +1781,17 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 1. The bundle (`proxyBundle`): kept when `<bundle>.json` names the newest Linux golden and the host's images now
    (`wantProxyImages`: Squid at `compose.yaml`'s digest, the three helper images of this binary); otherwise deleted and
    cloned again from the golden.
-2. A proxy VM slot, taken outside `linux_vm_mem` (the sessions reserved its 2 GB, D-464), its MAC on the bundle, `emu-vm run` (2 vCPUs, 2 GB, the floor, a 24-hour
-   deadline, the console in the bundle), `vm-pf up`.
+2. A proxy VM slot, taken outside `linux_vm_mem` (the sessions reserved its 2 GB, D-464), and `emu-vm run` (2 vCPUs,
+   2 GB, the floor, a 24-hour deadline, the console in the bundle, `--ssh-socket $EMU_TMP/proxyvm/ssh.sock`, through
+   which every emu process of the instance reaches the VM's admin).
 3. `waitBooted` as the admin, with the bundle's own pin after its first boot (the guest keeps its rotated key, D-405),
    the golden's before (a bundle that fails its pin loses its record and is made again at the next boot);
    `giveSessionID` rotates the host key again and pins it in the bundle.
 4. Docker started; the service images loaded when the bundle is new or the guest's IDs are not the record's
    (`loadServices`, layers checked).
-5. The configuration tar on the admin's stdin and `proxySetupScript`: the boot's nftables (nothing out of the uplink;
-   the egress forward's port for Squid alone; its DNS to the relay), the sshd drop-in, the files (squid.conf with its
+5. The configuration tar on the admin's stdin and `proxySetupScript`, which refuses a guest with an interface that leads
+   out: the boot's nftables (nothing over a network device; the egress forward's port for Squid alone; its DNS to the
+   relay), the sshd drop-in, the files (squid.conf with its
    parent), the DNS relay, `docker compose down` and `up --wait`. The per-session files are copied under the sessions
    lock.
 6. The relay, the DNS answers and the egress forward; the state becomes ready.
@@ -1760,9 +1808,10 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
   down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
   not change.
-- A Linux VM session's doctor checks vm-pf and its grants (`pfSetUp`) before it boots the proxy VM.
-- `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state. The host's pf
-  holds nothing of the proxy VM's, and a killed supervisor's forward dies with it.
+- `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state; the supervisor's
+  forward dies with it.
+- A proxy VM that an emu from before D-565 left running has no `ssh.sock`; a session then refuses, naming `emu vm proxy
+  stop`.
 
 ### 13.4 Measured (macOS 27.2, the instance `w110`, `EMU_VM_IT_NO_ROOT=1`)
 
@@ -1784,7 +1833,5 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   Squid took 52 s on average with the forward and 57 s with the rule version, and the host's own fetch took 50 to 54 s:
   the internet link set the pace (D-466 has the runs and the load).
 
-Not run: anything with root (the owner's checks in docs/reference/linux-vm-route.md, Linux VM route, items 4 to 6, and
-`TestLinuxVMProxyVMEgress` without `EMU_VM_IT_NO_ROOT`), so that the host's pf stops the proxy VM with its own filter
-removed is unverified; an MCP gateway in the proxy VM on a real session; a supervisor started as a
-separate `emu` process (the tests run it in the test process, with their own answers to vm-pf).
+Not run: an MCP gateway in the proxy VM on a real session; a supervisor started as a separate `emu` process (the tests
+run it in the test process).

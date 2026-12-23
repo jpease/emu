@@ -23,7 +23,7 @@ final class BundleTests: XCTestCase {
         let b = VMBundle(path("golden.bundle"))
         try fm.createDirectory(at: b.url, withIntermediateDirectories: true)
         if let p { try b.writePlatform(p) }
-        try b.writeIdentity(machineID: Data("golden-id".utf8), mac: "02:00:00:00:00:01")
+        try b.writeIdentity(machineID: Data("golden-id".utf8), mac: p == .linux ? nil : "02:00:00:00:00:01")
         fm.createFile(atPath: b.disk.path, contents: Data("disk".utf8))
         fm.createFile(atPath: b.seed.path, contents: Data("seed".utf8))
         return b
@@ -46,10 +46,10 @@ final class BundleTests: XCTestCase {
         let g = try golden(.linux)
         let s = VMBundle(path("session.bundle"))
         var asked: [Platform] = []
-        _ = try cloneBundle(g, to: s, mac: "02:00:00:00:00:09") { asked.append($0); return Data("new-\($0.rawValue)".utf8) }
+        _ = try cloneBundle(g, to: s, mac: nil, randomMAC: { "02:00:00:00:00:09" }) { asked.append($0); return Data("new-\($0.rawValue)".utf8) }
         XCTAssertEqual(asked, [.linux])
         XCTAssertEqual(try Data(contentsOf: s.machineID), Data("new-linux".utf8))
-        XCTAssertEqual(try String(contentsOf: s.mac, encoding: .utf8), "02:00:00:00:00:09")
+        XCTAssertFalse(fm.fileExists(atPath: s.mac.path), "a Linux VM has no network device")
         XCTAssertEqual(try s.platform(), .linux)
         XCTAssertEqual(try Data(contentsOf: s.disk), Data("disk".utf8))
         XCTAssertFalse(fm.fileExists(atPath: s.seed.path), "a clone never gets the seed")
@@ -63,15 +63,28 @@ final class BundleTests: XCTestCase {
         let g = try golden(nil)
         let s = VMBundle(path("session.bundle"))
         var asked: [Platform] = []
-        _ = try cloneBundle(g, to: s, mac: "02:00:00:00:00:09") { asked.append($0); return Data() }
+        _ = try cloneBundle(g, to: s, mac: nil, randomMAC: { "02:00:00:00:00:09" }) { asked.append($0); return Data() }
         XCTAssertEqual(asked, [.macOS])
+        XCTAssertEqual(try String(contentsOf: s.mac, encoding: .utf8), "02:00:00:00:00:09")
+        let t = VMBundle(path("slot.bundle"))
+        _ = try cloneBundle(g, to: t, mac: "02:00:00:00:00:03", randomMAC: { "" }) { _ in Data() }
+        XCTAssertEqual(try String(contentsOf: t.mac, encoding: .utf8), "02:00:00:00:00:03")
+    }
+
+    func testCloneRefusesAMACForALinuxBundle() throws {
+        let g = try golden(.linux)
+        let s = VMBundle(path("session.bundle"))
+        XCTAssertThrowsError(try cloneBundle(g, to: s, mac: "02:00:00:00:00:03", randomMAC: { "" }) { _ in Data() }) {
+            XCTAssertTrue($0 is UsageError, "\($0)")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: s.url.path))
     }
 
     func testCloneRefusesAnUnknownPlatformBeforeCopying() throws {
         let g = try golden(.linux)
         try Data("bsd".utf8).write(to: g.platformFile)
         let s = VMBundle(path("session.bundle"))
-        XCTAssertThrowsError(try cloneBundle(g, to: s, mac: "02:00:00:00:00:09") { _ in Data() })
+        XCTAssertThrowsError(try cloneBundle(g, to: s, mac: nil, randomMAC: { "02:00:00:00:00:09" }) { _ in Data() })
         XCTAssertFalse(fm.fileExists(atPath: s.url.path))
     }
 
@@ -93,10 +106,9 @@ final class BundleTests: XCTestCase {
     func testCreateLinuxBundle() throws {
         let image = try raw(1 << 20)
         fm.createFile(atPath: path("seed.iso"), contents: Data("cidata".utf8))
-        let o = LinuxCreateOptions(bundle: path("new.bundle"), raw: image, diskGB: 2, mac: "02:00:00:00:00:02",
-                                   seed: path("seed.iso"))
+        let o = LinuxCreateOptions(bundle: path("new.bundle"), raw: image, diskGB: 2, seed: path("seed.iso"))
         var stores: [URL] = []
-        try createLinuxBundle(o, machineID: Data("generic".utf8), mac: "02:00:00:00:00:02") { url in
+        try createLinuxBundle(o, machineID: Data("generic".utf8)) { url in
             stores.append(url)
             try Data("efi".utf8).write(to: url)
         }
@@ -104,7 +116,7 @@ final class BundleTests: XCTestCase {
         XCTAssertEqual(stores, [b.efiStore])
         XCTAssertEqual(try b.platform(), .linux)
         XCTAssertEqual(try Data(contentsOf: b.machineID), Data("generic".utf8))
-        XCTAssertEqual(try String(contentsOf: b.mac, encoding: .utf8), "02:00:00:00:00:02")
+        XCTAssertFalse(fm.fileExists(atPath: b.mac.path))
         XCTAssertEqual(try Data(contentsOf: b.seed), Data("cidata".utf8))
         let attrs = try fm.attributesOfItem(atPath: b.disk.path)
         XCTAssertEqual((attrs[.size] as! NSNumber).uint64Value, 2 << 30, "grown to --disk-gb")
@@ -120,25 +132,25 @@ final class BundleTests: XCTestCase {
     func testCreateLinuxBundleRefusals() throws {
         let image = try raw(3 << 30)
         let small = LinuxCreateOptions(bundle: path("new.bundle"), raw: image, diskGB: 2)
-        XCTAssertThrowsError(try createLinuxBundle(small, machineID: Data(), mac: "02:00:00:00:00:02") { _ in }) {
+        XCTAssertThrowsError(try createLinuxBundle(small, machineID: Data()) { _ in }) {
             XCTAssertTrue("\($0)".hasSuffix("is 3.0 GiB, larger than --disk-gb 2"), "\($0)")
         }
         XCTAssertThrowsError(try createLinuxBundle(LinuxCreateOptions(bundle: path("new.bundle"), raw: path("none")),
-                                                   machineID: Data(), mac: "02:00:00:00:00:02") { _ in })
+                                                   machineID: Data()) { _ in })
         XCTAssertThrowsError(try createLinuxBundle(LinuxCreateOptions(bundle: path("new.bundle"), raw: image, diskGB: 4,
                                                                       seed: path("none.iso")),
-                                                   machineID: Data(), mac: "02:00:00:00:00:02") { _ in }) {
+                                                   machineID: Data()) { _ in }) {
             XCTAssertTrue("\($0)".hasPrefix("the seed "), "\($0)")
         }
         XCTAssertFalse(fm.fileExists(atPath: path("new.bundle")), "nothing is created for a refused image")
 
         // A failure once the bundle exists removes it.
         let ok = LinuxCreateOptions(bundle: path("new.bundle"), raw: image, diskGB: 4)
-        XCTAssertThrowsError(try createLinuxBundle(ok, machineID: Data(), mac: "02:00:00:00:00:02") { _ in throw Boom() })
+        XCTAssertThrowsError(try createLinuxBundle(ok, machineID: Data()) { _ in throw Boom() })
         XCTAssertFalse(fm.fileExists(atPath: path("new.bundle")))
 
         try fm.createDirectory(atPath: path("new.bundle"), withIntermediateDirectories: false)
-        XCTAssertThrowsError(try createLinuxBundle(ok, machineID: Data(), mac: "02:00:00:00:00:02") { _ in }) {
+        XCTAssertThrowsError(try createLinuxBundle(ok, machineID: Data()) { _ in }) {
             XCTAssertTrue("\($0)".hasSuffix("exists"))
         }
         XCTAssertTrue(fm.fileExists(atPath: path("new.bundle")), "an existing bundle is left alone")

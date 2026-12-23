@@ -54,7 +54,8 @@ What each step does:
 
 - **`emu vm install`** installs `/usr/local/libexec/emu-vm/vm-pf`, root-owned, and `/etc/sudoers.d/emu-vm`, which lets
   you run exactly `vm-pf up`, `down`, `check` and `neighbours` as root without a password. Run it again after an emu
-  update changes `vm-pf`. vm-pf loads its pf rules only while an emu VM runs; installing loads none.
+  update changes `vm-pf`. vm-pf loads its pf rules only while a macOS VM of emu's runs; installing loads none. Linux
+  VMs, the proxy VM included, have no network device and need no `vm-pf`.
 - **`emu vm golden create [IPSW]`** makes the base image `vm_dir/base.bundle`. It installs macOS from IPSW, a restore
   image file or an https URL downloaded into `vm_dir/ipsw` (`emu-vm ipsw-url` prints the newest), then boots it in a
   window for the one manual step: Setup Assistant, Remote Login on, and `admin-setup.sh` run in the guest's Terminal.
@@ -352,7 +353,8 @@ guest's own pf filter is loaded. The tunnel goes to the `dev` listener of a shel
 through which its npm and pip reach npm and PyPI.
 
 The vm-pf anchor blocks every other packet from the VMs' subnet, the host's own services included. It is loaded only
-while an emu VM runs (sessions, verify runs, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
+while a macOS VM of emu's runs (sessions, verify runs, `emu vm golden provision` and `emu vm doctor`'s throwaway clone).
+Until then, and while only Linux VMs run, it affects no other VM on the host's shared network.
 
 The anchor does not see traffic between two guests, which crosses the bridge at layer 2. Each guest's own pf filter
 covers that:
@@ -400,9 +402,9 @@ note, and `emu import` reads the store without booting it.
 
 `emu ls` shows each live VM session under `running macOS VM sessions:`.
 
-`emu reap` deletes clones whose export was recorded, and unloads the vm-pf rules when no emu VM runs. It asks vm-pf
+`emu reap` deletes clones whose export was recorded, and unloads the vm-pf rules when no macOS VM of emu's runs. It asks vm-pf
 (through sudo) only while `$EMU_HOST_STATE/vm/pf.loaded` or vm-pf's token file says the rules may be loaded, and once a
-day. So an idle host runs no sudo. A VM of any emu instance on the host keeps the rules loaded.
+day. So an idle host runs no sudo. A macOS VM of any emu instance on the host keeps the rules loaded.
 
 ### Goldens from before the per-boot identity
 

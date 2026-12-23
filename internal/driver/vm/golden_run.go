@@ -716,7 +716,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	}
 	agent := login{user: agentUser, key: e.keys.agent()}
 	// A golden without the filter goes on to the checks below, which report it, rather than ending the run here.
-	g, err := waitBooted(ctx, e.fx, p, &macLayout, macSlots.mac(s.n), e.keys.known(), agent, false)
+	g, err := waitBooted(ctx, e.fx, p, &macLayout, endpoint{mac: macSlots.mac(s.n)}, e.keys.known(), agent, false)
 	if err != nil {
 		return err
 	}

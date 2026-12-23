@@ -62,11 +62,14 @@ func linuxRouteProblems(k linuxKeys, vmDir string, want, wantImage string) []str
 	return problems
 }
 
-// linuxGoldenProblems is what is wrong with golden g: its host key pin, the image sources it records against want, and
-// the session image it holds against wantImage.
+// linuxGoldenProblems is what is wrong with golden g: no ssh over vsock (D-565), its host key pin, the image sources it
+// records against want, and the session image it holds against wantImage.
 func linuxGoldenProblems(g, want, wantImage string) []string {
 	const fix = "(run: emu vm golden linux)"
 	var problems []string
+	if !sshOverVsock(g) {
+		problems = append(problems, noVsockWhy(g)+" "+fix)
+	}
 	if b, err := os.ReadFile(linuxKnownHosts(g)); err != nil {
 		problems = append(problems, err.Error())
 	} else if f := strings.Fields(string(b)); len(f) != 3 || f[0] != hostKeyAlias || f[1] != "ssh-ed25519" || !base64Key.MatchString(f[2]) {

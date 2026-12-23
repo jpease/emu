@@ -13,18 +13,21 @@ commands:
   install BUNDLE IPSW [--disk-gb N] [--cpus N] [--mem-gb N]
       Create a macOS BUNDLE and install macOS from IPSW onto a sparse disk of N GB (default 150). The installer VM
       gets the image's minimum CPUs and memory unless --cpus or --mem-gb ask for more.
-  linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]
+  linux-create BUNDLE RAW [--disk-gb N] [--seed ISO]
       Create a Linux BUNDLE from RAW, a raw arm64 EFI disk image: cloned in (APFS), grown sparsely to N GB
-      (default 8), with a new EFI variable store, machine identifier and MAC. ISO, a NoCloud seed, is copied in and
+      (default 8), with a new EFI variable store and machine identifier. ISO, a NoCloud seed, is copied in and
       attached read-only until the guest first powers off by itself; run then deletes it. A stop that run begins
       (a signal, the parent's exit, a cap) keeps it, and clone never copies it.
   clone GOLDEN SESSION [--mac MAC]
-      Copy GOLDEN to SESSION as an APFS clone with a fresh machine identifier for its platform, and a random MAC
-      or MAC.
+      Copy GOLDEN to SESSION as an APFS clone with a fresh machine identifier for its platform. A macOS clone also
+      gets MAC, or a random one; a Linux bundle takes none.
   run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] [--slot-fd FD]
              [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui]
-             [--console FILE] [--console-max BYTES] [--balloon FILE]
+             [--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]
       Boot BUNDLE, or resume it from STATE with --restore, and wait for the guest to stop.
+  ssh-connect PATH
+      ssh's ProxyCommand for a Linux guest, with ProxyUseFdpass=yes: take a connection to the guest's sshd from the
+      --ssh-socket PATH of its run and pass it to ssh.
   help
       Print this text.
 
@@ -46,13 +49,16 @@ Linux only:
   --balloon FILE    on SIGUSR2, read a whole number of MiB from FILE and set the guest's memory balloon to it: the
                     guest returns the memory above it to the host. The target is kept between the platform's
                     minimum and --mem-gb; a missing or bad FILE leaves it unchanged. It starts at --mem-gb.
+  --ssh-socket PATH make PATH, an owner-only Unix socket that hands out connections to vsock port 22 of the guest
+                    (ssh-connect). PATH must not exist; without the flag nothing reaches the guest.
 
-  A flag of the other platform is refused with status 2. A Linux guest has no shares, display or input devices.
+  A flag of the other platform is refused with status 2. A Linux guest has no network device, shares, display or
+  input devices.
 
   run holds an exclusive flock on BUNDLE/lock until it exits and refuses a bundle another process holds. It
   refuses to start once the deadline has passed or the volume is below the floor. Once the VM runs, run prints
-  one JSON line on stdout: {"bundle":...,"mac":...,"pid":...,"platform":"macos"|"linux",...}. The guest's NAT
-  address is the DHCP lease for its MAC in /var/db/dhcpd_leases.
+  one JSON line on stdout: {"bundle":...,"mac":...,"pid":...,"platform":"macos"|"linux",...}. A macOS guest's NAT
+  address is the DHCP lease for its MAC in /var/db/dhcpd_leases; a Linux guest's line has no mac.
 
   SIGINT, SIGTERM and the exit of the parent process ask the guest to shut down (the framework's stop request);
   the stop is forced after the grace period, or at once by a second SIGINT or SIGTERM. A Linux guest powers off
@@ -106,8 +112,6 @@ public struct LinuxCreateOptions: Equatable {
     public var bundle: String
     public var raw: String
     public var diskGB: UInt64 = 8
-    /// Normalised as CloneOptions.mac.
-    public var mac: String?
     public var seed: String?
 }
 
@@ -124,6 +128,7 @@ public struct RunOptions: Equatable {
     public var console: String?
     public var consoleMax: UInt64 = 8 << 20
     public var balloon: String?
+    public var sshSocket: String?
 }
 
 /// Refuses run's flags that do not apply to the bundle's platform; main exits with status 2. --console-max comes only
@@ -134,6 +139,7 @@ public func checkPlatformFlags(_ o: RunOptions, _ p: Platform) throws {
     case .macOS:
         if o.console != nil { wrong.append("--console") }
         if o.balloon != nil { wrong.append("--balloon") }
+        if o.sshSocket != nil { wrong.append("--ssh-socket") }
     case .linux:
         if !o.shares.isEmpty { wrong.append("--share") }
         if o.gui { wrong.append("--gui") }
@@ -151,14 +157,16 @@ public enum Command: Equatable {
     case linuxCreate(LinuxCreateOptions)
     case clone(CloneOptions)
     case run(RunOptions)
+    case sshConnect(String)
 }
 
 let installUsage = "usage: emu-vm install BUNDLE IPSW [--disk-gb N] [--cpus N] [--mem-gb N]"
-let linuxCreateUsage = "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--mac MAC] [--seed ISO]"
+let linuxCreateUsage = "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--seed ISO]"
 let cloneUsage = "usage: emu-vm clone GOLDEN SESSION [--mac MAC]"
 let runUsage = "usage: emu-vm run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] " +
     "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] " +
-    "[--console FILE] [--console-max BYTES] [--balloon FILE]"
+    "[--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]"
+let sshConnectUsage = "usage: emu-vm ssh-connect PATH"
 
 /// Parses emu-vm's arguments, without the program name.
 public func parse(_ args: [String]) throws -> Command {
@@ -182,12 +190,11 @@ public func parse(_ args: [String]) throws -> Command {
         o.memGB = try f.one("--mem-gb").map { try positive("--mem-gb", $0) }
         return .install(o)
     case "linux-create":
-        let f = try Flags(rest, command: cmd, valued: ["--disk-gb", "--mac", "--seed"], switches: [])
+        let f = try Flags(rest, command: cmd, valued: ["--disk-gb", "--seed"], switches: [])
         if f.help { return .help }
         guard f.positional.count == 2 else { throw UsageError(linuxCreateUsage) }
         var o = LinuxCreateOptions(bundle: f.positional[0], raw: f.positional[1])
         if let v = try f.one("--disk-gb") { o.diskGB = try positive("--disk-gb", v) }
-        o.mac = try f.one("--mac").map(parseSessionMAC)
         o.seed = try f.one("--seed")
         return .linuxCreate(o)
     case "clone":
@@ -199,7 +206,7 @@ public func parse(_ args: [String]) throws -> Command {
     case "run":
         let f = try Flags(rest, command: cmd,
                           valued: ["--cpus", "--mem-gb", "--deadline", "--min-free", "--grace", "--slot-fd", "--share",
-                                   "--save", "--restore", "--console", "--console-max", "--balloon"],
+                                   "--save", "--restore", "--console", "--console-max", "--balloon", "--ssh-socket"],
                           switches: ["--gui"])
         if f.help { return .help }
         guard f.positional.count == 1 else { throw UsageError(runUsage) }
@@ -225,7 +232,13 @@ public func parse(_ args: [String]) throws -> Command {
             o.consoleMax = try positive("--console-max", v)
         }
         o.balloon = try f.one("--balloon")
+        o.sshSocket = try f.one("--ssh-socket")
         return .run(o)
+    case "ssh-connect":
+        let f = try Flags(rest, command: cmd, valued: [], switches: [])
+        if f.help { return .help }
+        guard f.positional.count == 1 else { throw UsageError(sshConnectUsage) }
+        return .sshConnect(f.positional[0])
     default:
         throw UsageError("unknown command \(cmd) (emu-vm help lists them)")
     }

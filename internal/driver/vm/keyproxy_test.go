@@ -34,7 +34,7 @@ func keyRig(t *testing.T, kv string) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
-	r.c.TmpDir = tmp
+	r.useTmp(tmp)
 	r.seed()
 	writeFile(t, filepath.Join(r.c.ConfigDir, "env"), kv+"\n")
 	return r

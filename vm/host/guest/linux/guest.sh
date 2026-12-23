@@ -7,12 +7,14 @@
 #                cloud-init's copies of the seed, which hold the host's private key; the seed then powers the guest off
 #   session-id   this boot's session identity from stdin (64 hex digits), written to /run/emu/session-id (root-owned,
 #                644, gone at the next boot; DECISIONS D-393); then replace the host key every clone of the golden
-#                shares with a fresh one, have sshd load it, and print its public key: emu pins it for the rest of
-#                the boot. A second call with the same identity only prints the key; one with another is refused
+#                shares with a fresh one and print its public key: sshd presents it from the next connection on, and
+#                emu pins it for the rest of the boot. A second call with the same identity only prints the key; one
+#                with another is refused
 #   check        the image checks, one ok: or FAIL: line each; exit 1 when any failed: the pinned versions of
-#                /etc/emu/manifest installed, sshd's settings, the keys root-owned, no sudo for the agent, the console
-#                getty, sshd-keygen and systemd-ssh-generator masked, cloud-init sealed, the guest filter loaded,
-#                cgroup v2, and Docker: dockerd started (and stopped again when it was not running), overlayfs
+#                /etc/emu/manifest installed, sshd's settings, the keys root-owned, no sudo for the agent, sshd on
+#                vsock alone, the console getty, sshd-keygen and systemd-ssh-generator masked, cloud-init sealed, no
+#                network device, the guest filter loaded, cgroup v2, and Docker: dockerd started (and stopped again
+#                when it was not running), overlayfs
 #                storage, cgroup v2, the proxy setting, a container run on the default bridge from an image made of
 #                the guest's own /usr/bin/true, and what the agent's rootless engine needs (DECISIONS D-470): the
 #                rootless extras, newuidmap/newgidmap, slirp4netns, the agent's subordinate ids alone, and unprivileged
@@ -45,8 +47,8 @@ seal() {
 }
 
 # session_id: see the header. Calls run one at a time (a lock in /run), so two cannot both rotate the key. The host key
-# is made beside the old one and renamed over it, private key last, so sshd never reads half a key; reload makes the
-# listener present it from the next connection on.
+# is made beside the old one and renamed over it, private key last, so sshd never reads half a key; each connection's
+# sshd reads it afresh.
 session_id() {
   root session-id
   local id
@@ -68,7 +70,6 @@ session_id() {
   chmod 644 "$HOST_KEY.emu-new.pub"
   mv -f "$HOST_KEY.emu-new.pub" "$HOST_KEY.pub"
   mv -f "$HOST_KEY.emu-new" "$HOST_KEY"
-  systemctl reload ssh.service
   # Recorded last: a call that failed before here leaves no identity, and the next call makes the key again.
   printf '%s\n' "$id" >"$SID.new"
   chmod 644 "$SID.new"
@@ -134,6 +135,9 @@ check_accounts() {
 }
 
 check_units() {
+  expect "emu-sshd-vsock.socket" "$(systemctl is-active emu-sshd-vsock.socket 2>/dev/null || true)" active
+  expect "ssh.service" "$(systemctl is-enabled ssh.service 2>/dev/null || true)" masked
+  expect "ssh.socket" "$(systemctl is-enabled ssh.socket 2>/dev/null || true)" masked
   expect "serial-getty@hvc0" "$(systemctl is-enabled serial-getty@hvc0.service 2>/dev/null || true)" masked
   expect "sshd-keygen" "$(systemctl is-enabled sshd-keygen.service 2>/dev/null || true)" masked
   expect "systemd-ssh-generator" "$(readlink /etc/systemd/system-generators/systemd-ssh-generator || true)" /dev/null
@@ -147,7 +151,9 @@ check_units() {
 }
 
 check_filter() {
-  local rules
+  local rules i nics=
+  for i in /sys/class/net/*; do if [ -e "$i/device" ]; then nics="$nics ${i##*/}"; fi; done
+  expect "network devices beside lo" "$([ -e /sys/class/net/lo ] && echo "lo$nics")" lo
   expect "emu-guest-filter.service" "$(systemctl is-active emu-guest-filter.service 2>/dev/null || true)" active
   rules=$(nft list table inet emu_guest 2>/dev/null || true)
   expect "guest filter input policy" "$(printf '%s\n' "$rules" | grep -c 'hook input priority filter - 10; policy drop;')" 1

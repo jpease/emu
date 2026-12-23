@@ -323,7 +323,7 @@ func waitBridge(ctx context.Context, fx effects, p *vmProc, limit time.Duration)
 // wait for: `golden create`'s first boot and provisioning's boot of a base clone, which loads the filter itself in
 // its guest-pf step. Every boot of a golden clone uses waitBooted.
 func waitSSH(ctx context.Context, fx effects, p *vmProc, mac, known string, l login, limit time.Duration) (guest, error) {
-	g, _, err := waitGuest(ctx, fx, p, mac, known, l, limit, "true")
+	g, _, err := waitGuest(ctx, fx, p, endpoint{mac: mac}, known, l, limit, "true")
 	return g, err
 }
 
@@ -339,8 +339,8 @@ const pfPollEvery = time.Second
 
 // waitBooted is waitSSH, up to bootTimeout, for every boot of a golden clone, whose guest loads its own filter at every boot: on macOS the
 // LaunchDaemon that loads the guest's pf filter (provision.sh guest-pf-load), on Linux the unit that loads its
-// nftables table before the network (D-392). It returns once the filter is loaded at this boot, or fails; lay's
-// filterProbe reads it.
+// nftables table before the network (D-392). at is where the guest is reached. It returns once the filter is loaded at
+// this boot, or fails; lay's filterProbe reads it.
 //
 // The daemon finishes after sshd already answers. The filter keeps state only for a connection whose first packet it
 // saw, so a long-lived ssh opened before it loads (the session's tunnel, a shared connection, doctor's checks) loses
@@ -353,8 +353,8 @@ const pfPollEvery = time.Second
 // otherwise the boot goes on without a wait, for a clone emu only exports from. The self-check still reads the record
 // and stays the check that fails closed. A Linux guest's sshd does not start before its filter, so its first probe
 // normally says loaded.
-func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, mac, known string, l login, refuseWithout bool) (_ guest, err error) {
-	g, state, err := waitGuest(ctx, fx, p, mac, known, l, bootTimeout, lay.filterProbe())
+func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, at endpoint, known string, l login, refuseWithout bool) (_ guest, err error) {
+	g, state, err := waitGuest(ctx, fx, p, at, known, l, bootTimeout, lay.filterProbe())
 	if err != nil {
 		return guest{}, err
 	}
@@ -422,43 +422,54 @@ func waitFilter(ctx context.Context, fx effects, p *vmProc, lay *layout, g guest
 }
 
 // waitGuest is waitSSH with the probe command it runs as l: ssh has answered when the command exits 0, and the
-// stdout of that run is returned beside the guest. Every clone of a golden has the same host key and authorized keys,
-// and a lease names the hardware address its client declared, so neither says which VM answers. An address is
-// accepted only once the host's neighbour (ARP) table maps it to mac, the NIC emu-vm gave this VM: a guest without
-// root cannot answer ARP with another NIC's MAC. The check follows the probe because the host has a neighbour entry
-// only for an address it has just talked to; the probe pushes nothing, and the key it signs with is one every clone
-// already accepts. An address that fails the check is skipped and the next lease, or the next poll, is tried.
-func waitGuest(ctx context.Context, fx effects, p *vmProc, mac, known string, l login, limit time.Duration, probe string) (_ guest, out string, err error) {
+// stdout of that run is returned beside the guest. A Linux guest is reached through its own VM's socket, which no other
+// VM answers on (D-565). For a macOS guest, every clone of a golden has the same host key and authorized keys, and a
+// lease names the hardware address its client declared, so neither says which VM answers. An address is accepted only
+// once the host's neighbour (ARP) table maps it to at.mac, the NIC emu-vm gave this VM: a guest without root cannot
+// answer ARP with another NIC's MAC. The check follows the probe because the host has a neighbour entry only for an
+// address it has just talked to; the probe pushes nothing, and the key it signs with is one every clone already
+// accepts. An address that fails the check is skipped and the next lease, or the next poll, is tried.
+func waitGuest(ctx context.Context, fx effects, p *vmProc, at endpoint, known string, l login, limit time.Duration, probe string) (_ guest, out string, err error) {
 	ctx, poll := sys.StartPoll(ctx, "ssh.wait")
 	defer func() { poll.End(err) }()
 	deadline := fx.clk.now().Add(limit)
-	mac = normMAC(mac)
+	every := 2 * time.Second
+	if at.via != "" {
+		every = 250 * time.Millisecond // emu-vm's own tries take most of a second while sshd does not listen yet
+	}
 	var last string
 	for {
 		if p.exited() {
 			return guest{}, "", fmt.Errorf("emu-vm exited (status %d) before the guest answered ssh", p.rc())
 		}
 		poll.Probe()
-		if g, out, ok := probeSSH(ctx, fx, mac, known, l, probe, &last); ok {
+		if g, out, ok := probeSSH(ctx, fx, at, known, l, probe, &last); ok {
 			poll.Probed(true)
 			return g, out, nil
 		}
 		poll.Probed(false)
 		if fx.clk.now().After(deadline) {
-			return guest{}, "", fmt.Errorf("no ssh to %s@%s within %s: %s", l.user, mac, limit, strings.TrimSpace(last))
+			return guest{}, "", fmt.Errorf("no ssh to %s@%s within %s: %s", l.user, at, limit, strings.TrimSpace(last))
 		}
 		select {
 		case <-ctx.Done():
 			return guest{}, "", ctx.Err()
-		case <-fx.clk.after(2 * time.Second):
+		case <-fx.clk.after(every):
 		}
 	}
 }
 
-// probeSSH is one probe of waitGuest: each address the leases file holds for mac that answers probe over ssh is
-// accepted when the host's neighbour table maps it to mac, and out is what the probe printed. last says why the latest
-// candidate was not.
-func probeSSH(ctx context.Context, fx effects, mac, known string, l login, probe string, last *string) (_ guest, out string, _ bool) {
+// probeSSH is one probe of waitGuest: a Linux guest's through its VM's socket, and for a macOS guest each address the
+// leases file holds for its MAC that answers probe over ssh, accepted when the host's neighbour table maps it to that
+// MAC. out is what the probe printed, and last why the latest candidate was not accepted.
+func probeSSH(ctx context.Context, fx effects, at endpoint, known string, l login, probe string, last *string) (_ guest, out string, _ bool) {
+	if at.via != "" {
+		g := guest{r: fx.r, host: at.name, via: at.via, known: known}
+		out, ok, why := sshProbe(ctx, g, l, probe)
+		*last = why
+		return g, out, ok
+	}
+	mac := normMAC(at.mac)
 	text, err := fx.leases()
 	if err != nil {
 		return guest{}, "", false

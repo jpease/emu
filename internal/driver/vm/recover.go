@@ -142,6 +142,11 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 // recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Any
 // failure keeps the clone.
 func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
+	if d.plat.linux {
+		if err := checkVsockClone(clone); err != nil {
+			return err
+		}
+	}
 	s := d.newSession(ctx, p)
 	defer s.close()
 	sys.Info("booting %s, left unexported by an earlier session, to export it", clone)
@@ -236,9 +241,9 @@ func (d *Driver) removeUnstarted(clones []string) error {
 // deletes the driver's stopped clones whose export the store recorded (emu run killed between export and delete) and
 // stopped clones that never got their workspace (see reapUnstarted). The macOS driver, which every host's registry
 // has, also does vm_dir's and the host's part for both VM routes: it deletes stray scratch bundles (sweepScratch: a
-// killed verify run's, provision's or doctor's clone, or a Linux golden's), unloads the vm-pf rules when no emu VM of
-// either OS holds a slot and no session is loading them, and drops the repo hosts a killed session left on a slot no
-// emu VM holds (reapSlotHosts).
+// killed verify run's, provision's or doctor's clone, or a Linux golden's), unloads the vm-pf rules when no macOS VM
+// holds a slot and no session is loading them, and drops the repo hosts a killed session left on a slot no emu VM holds
+// (reapSlotHosts).
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
 	if err != nil || vmDir == "" {
@@ -334,8 +339,8 @@ func (d *Driver) pfMayBeLoaded() bool {
 	return false
 }
 
-// reapPF runs vm-pf down when the rules are loaded while it holds the pf lock, taken without waiting, and no slot is
-// held by a VM of any instance (D-189). It only probes the slots (othersIdle): holding them through sudo would refuse
+// reapPF runs vm-pf down when the rules are loaded while it holds the pf lock, taken without waiting, and no macOS slot
+// is held by a VM of any instance (D-189). It only probes the slots (othersIdle): holding them through sudo would refuse
 // a session that takes its slot meanwhile with "both macOS VM slots are in use". Such a session loads the rules under
 // the pf lock, so after this.
 // It starts no sudo unless the marker or the token says the rules may be loaded, or pfSweepEvery has passed since it
@@ -364,7 +369,7 @@ func (d *Driver) reapPF(ctx context.Context) error {
 		if rc, out := d.pfc().run(ctx, "down"); rc != 0 {
 			return sys.Errorf("sudo -n %s down exited %d: %s", d.pfHelper, rc, out)
 		}
-		sys.Info("unloaded the vm-pf rules: no emu VM is running")
+		sys.Info("unloaded the vm-pf rules: no macOS VM of emu's is running")
 	}
 	return errors.Join(unmarkPF(d.c.HostStateDir), driver.Stamp(pfStamp(d.c.HostStateDir), now))
 }

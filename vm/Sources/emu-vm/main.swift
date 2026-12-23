@@ -35,7 +35,7 @@ struct Failure: Error, CustomStringConvertible {
     init(_ d: String) { description = d }
 }
 
-/// NAT with the bundle's fixed MAC, for both platforms.
+/// A macOS guest's network: NAT with the bundle's fixed MAC.
 func network(_ b: VMBundle) throws -> VZVirtioNetworkDeviceConfiguration {
     let net = VZVirtioNetworkDeviceConfiguration()
     net.attachment = VZNATNetworkDeviceAttachment()
@@ -95,9 +95,10 @@ func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] =
 }
 
 /// An arm64 Linux guest on the generic platform: EFI boot with the bundle's variable store from its raw disk, the
-/// NoCloud seed read-only when `seed` is set, NAT with the bundle's MAC, entropy, a memory balloon, and the virtio
-/// console written to `console` when given (output only). No shares, graphics, keyboard or pointer.
-func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, console: FileHandle?,
+/// NoCloud seed read-only when `seed` is set, entropy, a memory balloon, a virtio socket device when `vsock` is set
+/// (ssh's only way in, D-565), and the virtio console written to `console` when given (output only). No network device,
+/// so the guest has no route out whatever runs in it; no shares, graphics, keyboard or pointer.
+func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vsock: Bool, console: FileHandle?,
                         saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
     let platform = VZGenericPlatformConfiguration()
     guard let id = VZGenericMachineIdentifier(dataRepresentation: try Data(contentsOf: b.machineID)) else {
@@ -114,7 +115,7 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, con
     c.memorySize = memGB << 30
     c.storageDevices = [try disk(b.disk, platform: .linux)]
         + (seed ? [try disk(b.seed, readOnly: true, platform: .linux)] : [])
-    c.networkDevices = [try network(b)]
+    if vsock { c.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     if let console {
@@ -214,7 +215,7 @@ func install(_ o: InstallOptions) -> Never {
 func linuxCreate(_ o: LinuxCreateOptions) -> Never {
     let start = Date()
     do {
-        try createLinuxBundle(o, machineID: newMachineID(.linux), mac: o.mac ?? randomMAC()) { url in
+        try createLinuxBundle(o, machineID: newMachineID(.linux)) { url in
             _ = try VZEFIVariableStore(creatingVariableStoreAt: url, options: [])
         }
     } catch {
@@ -229,7 +230,9 @@ func clone(_ o: CloneOptions) -> Never {
     let start = Date()
     let stages: CloneStages
     do {
-        stages = try cloneBundle(src, to: dst, mac: o.mac ?? randomMAC(), newMachineID: newMachineID)
+        stages = try cloneBundle(src, to: dst, mac: o.mac, randomMAC: randomMAC, newMachineID: newMachineID)
+    } catch let e as UsageError {
+        die("\(e)", ExitCode.usage)
     } catch {
         die("\(error)")
     }
@@ -282,6 +285,18 @@ func consolePipe(_ path: String, cap: UInt64) throws -> FileHandle {
     return pipe.fileHandleForWriting
 }
 
+/// Serves `path` with connections to the sshd of vm's guest.
+func serveSSH(_ vm: VZVirtualMachine, at path: String) throws -> SSHSocket {
+    try SSHSocket(path: path) { done in
+        guard vm.state == .running, let device = vm.socketDevices.first as? VZVirtioSocketDevice else {
+            return done(.failure(Failure("the VM is not running")))
+        }
+        device.connect(toPort: guestSSHPort) { r in
+            done(r.map { c in GuestConnection(fd: c.fileDescriptor, close: c.close) })
+        }
+    }
+}
+
 func run(_ o: RunOptions) -> Never {
     // The checks that need no VM come first, so a refused run never touches the framework. The slot descriptor is
     // checked before emu-vm opens a file of its own, which could otherwise take its number.
@@ -310,7 +325,7 @@ func run(_ o: RunOptions) -> Never {
 
     let configStart = monotonicNS()
     let vm: VZVirtualMachine
-    let mac: String
+    let mac: String?
     let seeded = platform == .linux && FileManager.default.fileExists(atPath: b.seed.path)
     do {
         let saveRestore = o.save != nil || o.restore != nil
@@ -318,12 +333,15 @@ func run(_ o: RunOptions) -> Never {
         case .macOS:
             vm = VZVirtualMachine(configuration: try macConfiguration(b, cpus: o.cpus, memGB: o.memGB, shares: o.shares,
                                                                       saveRestore: saveRestore))
+            mac = try b.macAddress().string
         case .linux:
             let console = try o.console.map { try consolePipe($0, cap: o.consoleMax) }
             vm = VZVirtualMachine(configuration: try linuxConfiguration(b, cpus: o.cpus, memGB: o.memGB, seed: seeded,
-                                                                        console: console, saveRestore: saveRestore))
+                                                                        vsock: o.sshSocket != nil, console: console,
+                                                                        saveRestore: saveRestore))
+            mac = nil
         }
-        mac = try b.macAddress().string
+        if let path = o.sshSocket { keepAlive.append(try serveSSH(vm, at: path)) }
     } catch {
         die("\(error)")
     }
@@ -449,4 +467,7 @@ case .install(let o): install(o)
 case .linuxCreate(let o): linuxCreate(o)
 case .clone(let o): clone(o)
 case .run(let o): run(o)
+case .sshConnect(let path):
+    do { try sshConnect(path) } catch { die("ssh-connect: \(error)") }
+    exit(0)
 }

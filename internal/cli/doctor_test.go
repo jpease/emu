@@ -92,7 +92,7 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 			e.PFHelper = func(context.Context) ([]string, string, error) {
 				return []string{"/usr/local/libexec/emu/vm-pf: not installed"}, "", nil
 			}
-		}, "pf helper vm-pf and its sudoers rule", "emu vm install", nil, true},
+		}, "pf helper vm-pf and its sudoers rule", "emu vm install", nil, false},
 		{"Linux golden", "darwin", func(e *doctorEnv) {
 			e.LinuxGolden = func() []string { return []string{"vm_dir holds no Linux golden (run: emu vm golden linux)"} }
 		}, "Linux golden", "emu vm golden linux", nil, true},

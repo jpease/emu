@@ -202,6 +202,7 @@ func newRig(t *testing.T) *rig {
 	dir("vm/" + testGolden)
 	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
 	writeFile(t, linuxKnownHosts(dir("vm/"+testLinuxGolden)), "PIN")
+	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")
 	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", r.vmDir))
 	writeFile(t, r.helper, "#!/bin/sh\n")
 	writeFile(t, filepath.Join(c.Root, shippedDir, helperName), "#!/bin/sh\n") // the shipped copy the installed one matches
@@ -367,7 +368,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 	}
 	switch {
 	case name == r.d.exe() && args[0] == "clone":
-		r.event("emu-vm clone %s", args[3]+" "+args[4])
+		r.event("%s", strings.TrimSpace("emu-vm clone "+strings.Join(args[3:], " ")))
 		if r.onClone != nil {
 			r.onClone()
 		}
@@ -376,11 +377,13 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 			r.t.Error(err)
 		}
 		_ = os.Chmod(args[2], 0o755)
-		mac := filepath.Join(args[2], "MACAddress.txt")
-		if err := os.WriteFile(mac, []byte(args[4]+"\n"), 0o644); err != nil {
-			r.t.Error(err)
+		if len(args) == 5 { // a macOS clone's --mac MAC
+			mac := filepath.Join(args[2], "MACAddress.txt")
+			if err := os.WriteFile(mac, []byte(args[4]+"\n"), 0o644); err != nil {
+				r.t.Error(err)
+			}
+			_ = os.Chmod(mac, 0o644)
 		}
-		_ = os.Chmod(mac, 0o644)
 		if c.stderr != nil { // 1 ns each, so the stages fit however fast the fake runs
 			_, _ = io.WriteString(c.stderr, "emu-vm: clone stages copy_ns=1 identity_ns=1 restrict_ns=1\n")
 		}
@@ -417,7 +420,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		r.mu.Unlock()
 		return nil
 	}
-	if args[len(args)-2] != "192.168.64.7" && args[len(args)-2] != "192.168.64.8" {
+	if !slices.Contains(args, "ProxyUseFdpass=yes") && args[len(args)-2] != "192.168.64.7" && args[len(args)-2] != "192.168.64.8" {
 		r.t.Errorf("ssh to %q", args[len(args)-2])
 	}
 	l := r.label(args[len(args)-1])
@@ -443,7 +446,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 	r.sockets[l] = muxSocket(args)
 	reply, canned := r.replies[l]
 	var state string
-	probe := args[len(args)-1] == macLayout.filterProbe()
+	probe := args[len(args)-1] == r.d.plat.lay.filterProbe()
 	if probe {
 		state = filterLoaded
 		if n := len(r.pfStates); n > 0 {
@@ -732,9 +735,16 @@ func (r *rig) proxyVMReady() {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { _ = f.Close() })
-	if err := pv.writeState(proxyState{Boot: 1, Ready: true, Host: "192.168.64.9"}); err != nil {
+	if err := pv.writeState(proxyState{Boot: 1, Ready: true}); err != nil {
 		r.t.Fatal(err)
 	}
+	writeFile(r.t, pv.sshSock(), "") // the socket emu-vm would listen on
+}
+
+// useTmp moves the rig's EMU_TMP, with the proxy VM's ssh socket, to dir.
+func (r *rig) useTmp(dir string) {
+	r.c.TmpDir = dir
+	writeFile(r.t, r.d.proxyVM().sshSock(), "")
 }
 
 // isSidecar reports whether s is the proxy VM admin's ssh that runs a sidecar of role (sidecarCommand).

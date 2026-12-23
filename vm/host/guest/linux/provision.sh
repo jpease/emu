@@ -13,10 +13,12 @@
 #   - the accounts: admin (uid 1001, passwordless sudo: emu's login for root steps) and agent (uid 1000, as in the
 #     session image; no sudo, in no group but its own), neither with a password; their keys come from the golden's
 #     seed into the root-owned /etc/ssh/emu-keys/USER (D-391);
-#   - files/: the sshd drop-in, cloud-init's settings, the netplan file, the console on hvc0, Docker's proxy, the
-#     proxy environment, the guest filter and its unit (D-392), /run/emu (D-393) and the admin's sudo rule;
-#   - the units: the guest filter on, serial-getty@hvc0 and sshd-keygen masked (the console has no input; host keys
-#     come only from the seed), Docker, unattended upgrades and the apt timers off;
+#   - files/: the sshd drop-in, cloud-init's settings, the console on hvc0, Docker's proxy, the proxy environment, the
+#     guest filter and its unit (D-392), sshd's vsock units (D-565), /run/emu (D-393) and the admin's sudo rule;
+#   - no network configuration: the VM has no network device (D-565);
+#   - the units: the guest filter and ssh over vsock on; ssh over TCP, serial-getty@hvc0, sshd-keygen and the wait for a
+#     network masked (the console has no input; host keys come only from the seed); Docker, unattended upgrades and the
+#     apt timers off;
 #   - guest.sh as /usr/local/libexec/emu-guest/guest.sh;
 #   - no host keys, an empty /etc/machine-id, no cloud-init state, no apt lists;
 #   - /etc/emu/manifest (the pins and the installed versions) and /etc/emu/packages (every package, sorted).
@@ -101,25 +103,28 @@ accounts() {
 files() {
   put "$FILES/etc/ssh/sshd_config.d/000-emu.conf" /etc/ssh/sshd_config.d/000-emu.conf 644
   put "$FILES/etc/cloud/cloud.cfg.d/90-emu.cfg" /etc/cloud/cloud.cfg.d/90-emu.cfg 644
-  put "$FILES/etc/netplan/90-emu.yaml" /etc/netplan/90-emu.yaml 600
   put "$FILES/etc/default/grub.d/90-emu.cfg" /etc/default/grub.d/90-emu.cfg 644
   put "$FILES/etc/docker/daemon.json" /etc/docker/daemon.json 644
   put "$FILES/etc/environment" /etc/environment 644
   put "$FILES/etc/emu/guest.nft" /etc/emu/guest.nft 644
   put "$FILES/etc/systemd/system/emu-guest-filter.service" /etc/systemd/system/emu-guest-filter.service 644
-  put "$FILES/etc/systemd/system/ssh.service.d/emu.conf" /etc/systemd/system/ssh.service.d/emu.conf 644
+  put "$FILES/etc/systemd/system/emu-sshd-vsock.socket" /etc/systemd/system/emu-sshd-vsock.socket 644
+  put "$FILES/etc/systemd/system/emu-sshd-vsock@.service" /etc/systemd/system/emu-sshd-vsock@.service 644
   put "$FILES/etc/tmpfiles.d/emu.conf" /etc/tmpfiles.d/emu.conf 644
   visudo -cqf "$FILES/etc/sudoers.d/emu-admin" || fail "the admin's sudo rule does not parse"
   put "$FILES/etc/sudoers.d/emu-admin" /etc/sudoers.d/emu-admin 440
   put "$HERE/guest.sh" "$GUEST" 755
+  # Whatever the base configures for a NIC: a VM of emu's has none, and one that did would stay down.
+  rm -f /etc/netplan/*.yaml /etc/systemd/network/*.network
   # Checked, not loaded: nft parses the rules in a network namespace of its own.
   unshare --net nft -c -f /etc/emu/guest.nft || fail "nft rejects /etc/emu/guest.nft"
 }
 
 units() {
-  systemctl enable emu-guest-filter.service
-  systemctl mask serial-getty@hvc0.service sshd-keygen.service
-  # The generator wants an AF_VSOCK address the VM does not have and logs a failure at every boot (#118).
+  systemctl enable emu-guest-filter.service emu-sshd-vsock.socket
+  systemctl disable ssh.service ssh.socket
+  systemctl mask ssh.service ssh.socket serial-getty@hvc0.service sshd-keygen.service systemd-networkd-wait-online.service
+  # The generator would listen on vsock port 22 too, without needing the guest filter; emu-sshd-vsock.socket does that.
   install -d -o root -g root -m 755 /etc/systemd/system-generators
   ln -sfn /dev/null /etc/systemd/system-generators/systemd-ssh-generator
   systemctl disable docker.service docker.socket containerd.service unattended-upgrades.service \

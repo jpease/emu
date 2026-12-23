@@ -2,7 +2,7 @@
 
 // A VM session's MCP gateway end to end in the proxy VM (D-463, D-511), on both VM routes: TestVMMCPGatewaySession
 // boots a macOS clone (vm_integration_test.go's host requirements), TestLinuxVMMCPGatewaySession a Linux VM
-// (linux_integration_test.go's, no root with EMU_VM_IT_NO_ROOT=1). The gateway runs the integration build of
+// (linux_integration_test.go's). The gateway runs the integration build of
 // cmd/emu-mcpgw, which trusts the test's CA only and dials the fake MCP server, a Python 3 server the test runs in the
 // proxy VM on its loopback, directly (internal/mcpgw/transport_integration.go): Squid's mcp listener cannot carry
 // it, as its one parent, the host's egress forward, refuses private addresses (D-466). The build needs the Go

@@ -21,22 +21,21 @@ import (
 // slotPool is one pool of VM slots (docs/design/vm-driver.md 4.5): macSlots, Virtualization.framework's limit of two
 // macOS VMs per host, and linuxSlots, the Linux VM route's session VMs, which do not count against that limit (D-402).
 // Each pool's slots are lock files under the host state directory (config.HostStateDir), which every emu instance
-// shares: the limits and the slots' MACs are the host's, not an instance's (D-189). Each slot has a fixed MAC of the
-// pool's range and proxy listeners of its own (D-188), at proxy slot proxyFirst plus its number.
+// shares: the limits are the host's, not an instance's (D-189), and so are the macOS slots' MACs (mac). Each slot has
+// proxy listeners of its own (D-188), at proxy slot proxyFirst plus its number.
 type slotPool struct {
 	sub        string // the pool's directory under $EMU_HOST_STATE/vm
 	count      int
 	proxyFirst int    // the proxy slot of the pool's slot 0
-	macPrefix  string // the first five octets of each slot's MAC; the sixth is the slot's number plus one
 	what       string // "macOS VM", "Linux VM": in messages
 }
 
 var (
-	macSlots   = slotPool{sub: "slots", count: proxy.MacVMSlots, macPrefix: "02:65:6d:75:00", what: "macOS VM"}
-	linuxSlots = slotPool{sub: "linux-slots", count: proxy.LinuxVMSlots, proxyFirst: proxy.MacVMSlots, macPrefix: "02:65:6d:75:02", what: "Linux VM"}
+	macSlots   = slotPool{sub: "slots", count: proxy.MacVMSlots, what: "macOS VM"}
+	linuxSlots = slotPool{sub: "linux-slots", count: proxy.LinuxVMSlots, proxyFirst: proxy.MacVMSlots, what: "Linux VM"}
 	// proxySlots are the proxy VMs' (proxyvm.go, D-464): one per emu instance whose VM sessions run, up to four
-	// instances at once. Like every guest they get no egress from the host's pf (D-466); they have no proxy listeners.
-	proxySlots = slotPool{sub: "proxy-slots", count: proxyVMSlots, proxyFirst: -1, macPrefix: "02:65:6d:75:03", what: "proxy VM"}
+	// instances at once. They have no proxy listeners.
+	proxySlots = slotPool{sub: "proxy-slots", count: proxyVMSlots, proxyFirst: -1, what: "proxy VM"}
 )
 
 // proxyVMSlots is how many proxy VMs may run at once on the host, one per instance.
@@ -44,9 +43,6 @@ const proxyVMSlots = 4
 
 // sessionPools are the slot pools of the VMs that run sessions, which the machine cap counts.
 var sessionPools = []*slotPool{&macSlots, &linuxSlots}
-
-// pools are every VM slot pool, the proxy VMs' too, which the vm-pf rules count: no pool's VM may outlive them.
-var pools = []*slotPool{&macSlots, &linuxSlots, &proxySlots}
 
 // memPools are the pools whose VMs share the Linux VMs' memory cap (D-402, D-464).
 var memPools = []*slotPool{&linuxSlots, &proxySlots}
@@ -57,9 +53,9 @@ func (p *slotPool) path(hostState string, n int) string {
 	return filepath.Join(p.dir(hostState), strconv.Itoa(n))
 }
 
-// mac is the fixed locally administered MAC slot n's clone boots with (design 5.4), so the DHCP leases file holds one
-// entry per slot rather than one per boot.
-func (p *slotPool) mac(n int) string { return fmt.Sprintf("%s:%02x", p.macPrefix, n+1) }
+// mac is the fixed locally administered MAC macOS slot n's clone boots with (design 5.4), so the DHCP leases file holds
+// one entry per slot rather than one per boot. A Linux VM has no network device and so no MAC (D-565).
+func (p *slotPool) mac(n int) string { return fmt.Sprintf("02:65:6d:75:00:%02x", n+1) }
 
 // slot is a taken VM slot. emu-vm run inherits file (--slot-fd), so the slot stays taken until the VM process has
 // exited, even when emu dies first.
@@ -313,12 +309,15 @@ func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpos
 // slotJitter is the most a queued session's retry is put off past its second.
 const slotJitter = 500 * time.Millisecond
 
-// othersIdle reports whether every slot of every pool but mine (a slot's lock file; "" for none) is free, so no other
-// emu VM runs, of any instance and either OS: the vm-pf rules are the host's. It takes each briefly and writes nothing
-// into it.
-func othersIdle(hostState, mine string) (bool, error) { return idleIn(pools, hostState, mine) }
+// othersIdle reports whether every macOS slot but mine (a slot's lock file; "" for none) is free, so no other macOS VM
+// runs, of any instance: the vm-pf rules, which are the host's, confine those alone (D-565). It takes each briefly and
+// writes nothing into it.
+func othersIdle(hostState, mine string) (bool, error) {
+	return idleIn([]*slotPool{&macSlots}, hostState, mine)
+}
 
-// sessionsIdle is othersIdle over the session pools alone: a proxy VM, which may run for hours, starts no clone.
+// sessionsIdle reports whether no VM holds a slot of the session pools: a proxy VM, which may run for hours, starts no
+// clone.
 func sessionsIdle(hostState string) (bool, error) { return idleIn(sessionPools, hostState, "") }
 
 func idleIn(ps []*slotPool, hostState, mine string) (bool, error) {

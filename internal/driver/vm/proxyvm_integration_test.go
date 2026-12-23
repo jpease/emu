@@ -2,8 +2,8 @@
 
 // The proxy VM (D-460 to D-467) against real VMs, as the Linux VM route's other tests run (linux_integration_test.go):
 // the instance's policy must turn the route on and its vm_dir hold a Linux golden, or they skip. The proxy VM's
-// supervisor runs in the test process (itSpawn), with the test driver's answers to vm-pf when EMU_VM_IT_NO_ROOT=1;
-// every Linux VM test of the binary uses it. Each test boots the proxy VM and one 2 GB session VM at most.
+// supervisor runs in the test process (itSpawn); every Linux VM test of the binary uses it. Each test boots the proxy VM
+// and one 2 GB session VM at most.
 //
 //	go test -tags vm -count=1 -timeout 30m -v ./internal/driver/vm/ -run '^TestLinuxVMProxyVM'
 package vm
@@ -14,7 +14,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -37,9 +36,9 @@ var itSupervisor struct {
 
 func init() { spawnProxyVM = itSpawn }
 
-// itSpawn runs the supervisor in this process with p's driver's effects (its vm-pf answers and neighbour check), unless
-// one runs already. One that runs for another state directory is an error, not a supervisor for p: a test that moves
-// the state directory stops it first (stopSupervisor).
+// itSpawn runs the supervisor in this process with p's driver's effects, unless one runs already. One that runs for
+// another state directory is an error, not a supervisor for p: a test that moves the state directory stops it first
+// (stopSupervisor).
 func itSpawn(p proxyVM) error {
 	itSupervisor.Lock()
 	defer itSupervisor.Unlock()
@@ -51,7 +50,7 @@ func itSpawn(p proxyVM) error {
 	}
 	itSupervisor.dir = p.dir()
 	d := NewLinux(p.d.c)
-	d.fx, d.pfHelper = p.d.fx, p.d.pfHelper
+	d.fx = p.d.fx
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	itSupervisor.stop, itSupervisor.done = cancel, done
@@ -100,7 +99,7 @@ func (x *vmIT) proxyGuest() (guest, login) {
 	if err != nil || !up || !st.Ready {
 		x.t.Fatalf("the proxy VM is not ready: %+v, %v, %v", st, up, err)
 	}
-	g, admin, err := x.d.proxyVM().guest(st)
+	g, admin, err := x.d.proxyVM().guest()
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -157,26 +156,21 @@ exit $bad`))
 
 // proxyVMNoDirectEgress checks, inside the running proxy VM, that a TCP connection to a public HTTPS port (1.1.1.1:443)
 // that bypasses Squid fails (D-466): from the Squid container's network namespace, the one address the guest's filter
-// ever let out; and, with the host's pf loaded (not EMU_VM_IT_NO_ROOT, which loads none), from the guest itself with
-// its filter removed, as root in the proxy VM could, which only the host's pf then stops. The filter is put back.
+// ever let out; and from the guest itself with its filter removed, as root in the proxy VM could, which then only the
+// missing network device stops (D-565). The filter is put back.
 func (x *vmIT) proxyVMNoDirectEgress() {
 	x.t.Helper()
 	g, admin := x.proxyGuest()
 	script := `try() { if timeout 5 "$@" bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then echo connected; else echo failed; fi; }
 echo "squid: $(try nsenter -t "$(docker inspect -f '{{.State.Pid}}' emu-proxy)" -n)"
-`
-	rootCheck := os.Getenv(noRootEnv) != "1"
-	if rootCheck {
-		script += `nft list table inet emu_guest >/run/emu-guest.nft
+nft list table inet emu_guest >/run/emu-guest.nft
 nft delete table inet emu_guest
 r=$(try)
 nft -f /run/emu-guest.nft
 rm -f /run/emu-guest.nft
 echo "guest without its filter: $r"
+echo "network devices: $(ls -d /sys/class/net/*/device 2>/dev/null | wc -l)"
 `
-	} else {
-		x.t.Logf("%s=1: the host's pf is not loaded, so the guest without its filter is not tried", noRootEnv)
-	}
 	out, err := g.output(context.Background(), admin, remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", script))
 	x.t.Logf("direct egress from the proxy VM:\n%s", out)
 	if err != nil {
@@ -185,8 +179,11 @@ echo "guest without its filter: $r"
 	if !strings.Contains(out, "squid: failed") {
 		x.t.Error("the Squid container connected to 1.1.1.1:443 directly")
 	}
-	if rootCheck && !strings.Contains(out, "guest without its filter: failed") {
-		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly past the host's pf")
+	if !strings.Contains(out, "guest without its filter: failed") {
+		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly")
+	}
+	if !strings.Contains(out, "network devices: 0\n") {
+		x.t.Error("the proxy VM has a network device")
 	}
 }
 
@@ -246,12 +243,7 @@ func TestLinuxVMProxyVMHung(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 		time.Sleep(40 * time.Second)
-		st, _, err := x.d.proxyVM().status()
-		if err != nil {
-			paused <- err
-			return
-		}
-		g, admin, err := x.d.proxyVM().guest(st)
+		g, admin, err := x.d.proxyVM().guest()
 		if err != nil {
 			paused <- err
 			return

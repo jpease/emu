@@ -265,36 +265,30 @@ func sessionBase(ctx context.Context, c *config.Config, st registry.Store, clis 
 // load of several GB on the golden's 2 vCPUs.
 const linuxLoadBoot = 45 * time.Minute
 
-// loadImages is the golden's second boot (D-410): in a Linux slot of its own (its MAC for the boot, under the memory
-// cap), it waits for the guest's filter and the admin's ssh with the scratch golden's host key pinned (known), starts
-// the guest's Docker, streams gi's images into `docker load` over that login (loadInto: the pulled ones from the
-// image cache, the others by `docker save` of the host image IDs gi records), records the guest's image IDs into gi
-// after checking each loaded image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts
-// the guest down cleanly. The bundle gets the golden's MAC back. No vm-pf rules and no neighbour check: the guest
-// reaches nothing (its own filter drops everything but the host's ssh), and the host key, made for this golden, is no
-// other VM's until it is published.
+// loadImages is the golden's second boot (D-410): in a Linux slot of its own (under the memory cap), it waits for the
+// guest's filter and the admin's ssh with the scratch golden's host key pinned (known), starts the guest's Docker,
+// streams gi's images into `docker load` over that login (loadInto: the pulled ones from the image cache, the others by
+// `docker save` of the host image IDs gi records), records the guest's image IDs into gi after checking each loaded
+// image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
-	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.hostState, "golden linux", false, g.mem)
+	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, g.mem)
 	if err != nil {
 		return err
 	}
 	defer sl.release()
-	mac := sl.pool.mac(sl.n)
-	if err := setBundleMAC(bundle, mac); err != nil {
+	sock, err := newSSHSocket(g.c)
+	if err != nil {
 		return err
 	}
-	defer func() {
-		if merr := setBundleMAC(bundle, linuxGoldenMAC); err == nil {
-			err = merr
-		}
-	}()
+	defer func() { _ = os.RemoveAll(filepath.Dir(sock)) }()
 	pin := filepath.Join(work, "known_hosts")
 	if err := os.WriteFile(pin, []byte(known), 0o600); err != nil {
 		return err
 	}
 	deadline := g.fx.clk.now().Add(linuxLoadBoot)
 	vm, err := startVM(ctx, g.fx, g.exe, bundle, vmSize{cpus: linuxFirstCPUs, memGB: linuxFirstMemGB}, sl,
-		append(floorArgs(), "--deadline", strconv.FormatInt(deadline.Unix(), 10), "--console", filepath.Join(work, "console-load.log"))...)
+		slices.Concat(floorArgs(), sshSocketArgs(sock), []string{"--deadline", strconv.FormatInt(deadline.Unix(), 10),
+			"--console", filepath.Join(work, "console-load.log")})...)
 	if err != nil {
 		return err
 	}
@@ -306,10 +300,8 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 	if err := vm.waitStarted(ctx); err != nil {
 		return err
 	}
-	fx := g.fx
-	fx.neighbour = func(context.Context, string) (string, error) { return normMAC(mac), nil }
 	admin := login{user: linuxAdmin, key: g.keys.admin()}
-	gu, err := waitBooted(ctx, fx, vm, &linuxLayout, mac, pin, admin, true)
+	gu, err := waitBooted(ctx, g.fx, vm, &linuxLayout, linuxEndpoint(g.exe, sock, bundle), pin, admin, true)
 	if err != nil {
 		return err
 	}
