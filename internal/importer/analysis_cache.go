@@ -49,7 +49,7 @@ import (
 // holds at most maxAnalysisFile bytes of entries (this run's first, then the most recently used), and an entry unused
 // for maxAnalysisAge is dropped. Two emu processes that write it at once leave one's entries or the other's, never a
 // torn file (config.WriteAtomic).
-const analysisVersion = 1
+const analysisVersion = 2
 
 const (
 	maxAnalysisEntry = 1 << 20  // bytes of one encoded entry
@@ -198,8 +198,8 @@ func (c *analysisCache) hostDigest(repo string) (string, bool) {
 	return c.hostKey, true
 }
 
-// branchKey is the key of the analysis of the branch at sha, assessed from base (a commit, or the empty tree when
-// commit is false), under a's policy; "" when the run keeps no cache.
+// branchKey is the key of the analysis of the branch at sha, assessed from base (its merge bases joined by spaces, the
+// range's first; the empty tree when commit is false), under a's policy; "" when the run keeps no cache.
 func (c *analysisCache) branchKey(repo string, a Acceptance, sha, base string, commit bool) string {
 	if c == nil {
 		return ""

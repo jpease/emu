@@ -282,8 +282,8 @@ session text. The states:
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
   as after a committed `emu land --apply` (#270), or the branch's commits are there as other commits with the same
-  patch ids: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one commit there,
-  not reverted since, has a line starting with a closing keyword for the branch's issue (or is a merge of the branch
+  patch ids at the same place: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one
+  commit there that still stands has a line starting with a closing keyword for the branch's issue (or is a merge of the branch
   by name) and changes every file the branch changes: a squash of a version rebased and resolved on the host (#98,
   D-440);
 - pushed: the branch's upstream holds the tip in the same way.
@@ -347,7 +347,9 @@ commits the host no longer has. Two parts answer it:
   whose ids another finished task's branch holds as other commits is superseded by it: `emu task ls`, `status` and
   `result` list it in `superseded` with the branch that holds it, out of `branches` and the land steps, and the
   conflict check leaves it out. A branch the other's tip reaches is stacked on it, not superseded; of two copies of
-  the same work the newer task's (last state recorded) supersedes.
+  the same work the newer task's (last state recorded) supersedes. Both rules count a match of ids only when the
+  change is also at the same place: a merge of the branch into the matching commit, with their merge base given,
+  leaves that commit's tree or conflicts (`importer.PatchesIn`).
 - `emu task send --base BRANCH` resets the branch the task's workspace has checked out to host branch BRANCH, through
   the sync path (`emu sync`, a reset added to its script), before the resumed session starts. Only an `imported`
   task is reset, so no unimported commit is left behind; uncommitted changes and untracked files become a stash entry.

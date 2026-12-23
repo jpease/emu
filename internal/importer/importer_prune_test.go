@@ -129,6 +129,72 @@ func TestImportBundleRefusesCaseCollision(t *testing.T) {
 	}
 }
 
+// A branch renamed only by case, or into a directory of its old name in another case, replaces the old ref.
+func TestWriteRefsRenamesByCase(t *testing.T) {
+	for _, tc := range []struct{ old, renamed string }{
+		{"Fix-login", "fix-login"}, {"Feat", "feat/a"}, {"Feat/a", "feat/a"}, {"Feat/a", "feat"},
+	} {
+		host, _ := agentClone(t)
+		if gitT(t, host, "config", "--default", "false", "--get", "core.ignorecase") != "true" {
+			t.Skip("the volume is case-sensitive")
+		}
+		sha := gitT(t, host, "rev-parse", "HEAD")
+		for _, name := range []string{tc.old, tc.renamed} {
+			if err := writeRefs(host, "refs/agent/s", []head{{branch: name, sha: sha}, {branch: "keep", sha: sha}}); err != nil {
+				t.Errorf("%s -> %s: writing %s: %v", tc.old, tc.renamed, name, err)
+			}
+		}
+		want := "refs/agent/s/" + tc.renamed + "\nrefs/agent/s/keep"
+		if got := gitT(t, host, "for-each-ref", "--format=%(refname)", "refs/agent/s/"); got != want {
+			t.Errorf("%s -> %s: refs = %q, want %q", tc.old, tc.renamed, got, want)
+		}
+	}
+}
+
+func TestBlockingRefs(t *testing.T) {
+	for _, tc := range []struct {
+		stale, head string
+		fold, exact bool // blocks with case folded, and without
+	}{
+		{"Fix", "fix", true, false},
+		{"Feat", "feat/a", true, false},
+		{"Feat/a", "feat", true, false},
+		{"feat", "feat/a", true, true},
+		{"other", "feat/a", false, false},
+		{"Fea", "feat/a", false, false},
+	} {
+		ref := "refs/agent/s/" + tc.stale
+		for fold, blocks := range map[bool]bool{true: tc.fold, false: tc.exact} {
+			var want []string
+			if blocks {
+				want = []string{ref}
+			}
+			if got := blockingRefs([]string{ref}, "refs/agent/s", []head{{branch: tc.head}}, fold); !reflect.DeepEqual(got, want) {
+				t.Errorf("stale %s, new %s, fold %v: blocking = %q, want %q", tc.stale, tc.head, fold, got, want)
+			}
+		}
+	}
+}
+
+// A stale ref deleted first because of its case is put back under its own spelling when the transaction fails.
+func TestWriteRefsRestoresRefRenamedByCase(t *testing.T) {
+	host, _ := agentClone(t)
+	if gitT(t, host, "config", "--default", "false", "--get", "core.ignorecase") != "true" {
+		t.Skip("the volume is case-sensitive")
+	}
+	sha := gitT(t, host, "rev-parse", "HEAD")
+	gitT(t, host, "update-ref", "refs/agent/s/Fix", sha)
+	writeFile(t, host, ".git/refs/agent/s/zzz.lock")
+
+	err := writeRefs(host, "refs/agent/s", []head{{branch: "fix", sha: sha}, {branch: "zzz", sha: sha}})
+	if err == nil {
+		t.Fatal("writeRefs succeeded despite a locked ref")
+	}
+	if got := gitT(t, host, "for-each-ref", "--format=%(refname) %(objectname)", "refs/agent/s/"); got != "refs/agent/s/Fix "+sha {
+		t.Errorf("refs after failed write = %q, want refs/agent/s/Fix at %s", got, sha)
+	}
+}
+
 // A stale ref that must go first (feat -> feat/a) is put back when the transaction fails.
 func TestWriteRefsFailureRestoresDirectoryFileRefs(t *testing.T) {
 	host := t.TempDir()

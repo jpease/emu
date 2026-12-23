@@ -309,6 +309,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   only the leftover `emu-detached-head` or `emu-rebasing-head` holds arrive on `emu-earlier-head/<commit>` (#284).
 - New files are exported and counted as unimported work when the clone sets `status.showUntrackedFiles=no`, and a
   workspace on a branch without a commit is measured again (#314).
+- On a case-insensitive volume, the macOS default, `emu import` no longer fails on every retry after a session renames a
+  branch only by case, such as `Fix-login` to `fix-login`, or `Feat` to `feat/a`: the old ref is replaced (#331).
+- Git LFS objects that `emu import` could not copy, after a failure or over the free-space budget, are asked for again
+  by the next import of the workspace until the branch lands; before, they were never copied (#293).
+- A task branch no longer reads as landed, pushed or superseded when the same lines were added or changed at another
+  place in the same file, which let `emu task forget --landed` delete work that had not landed. The check needs git
+  2.40; with an older git a rebased or squashed branch that changed again reads as not landed (#291).
+- Merging the host's branch into a session branch no longer makes `emu import` and `emu-precheck` report the owner's own
+  changes and secret findings as the session's. The final state is compared with every merge base (#294).
 
 ## [0.5.0] - 2026-12-16
 

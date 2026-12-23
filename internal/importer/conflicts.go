@@ -18,9 +18,14 @@ type merged struct {
 }
 
 // mergeTree works out the merge of b into a in the object store alone (git merge-tree), with drivers (hostDrivers)
-// off as a landing's merge has them. It writes objects and nothing else: no ref, index or work tree.
-func mergeTree(repo string, drivers []string, a, b string) (merged, error) {
-	out, err := landOutput(repo, drivers, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", a, b)
+// off as a landing's merge has them. base, when not "", is the merge base to use instead of the one git finds (git 2.40
+// or later). It writes objects and nothing else: no ref, index or work tree.
+func mergeTree(repo string, drivers []string, base, a, b string) (merged, error) {
+	args := []string{"merge-tree", "--write-tree", "-z", "--name-only", "--no-messages"}
+	if base != "" {
+		args = append(args, "--merge-base="+base)
+	}
+	out, err := landOutput(repo, drivers, append(args, a, b)...)
 	fields := strings.Split(string(out), "\x00")
 	var exit *exec.ExitError
 	clean := err == nil
@@ -97,7 +102,7 @@ func (m *Merger) Merge(a, b string) (MergeAnswer, error) {
 
 // merge is Merge computed; keep is false for an answer the cache must not keep (git did not report it: a timeout).
 func (m *Merger) merge(a, b string) (r MergeAnswer, keep bool) {
-	mr, err := mergeTree(m.repo, m.drivers, a, b)
+	mr, err := mergeTree(m.repo, m.drivers, "", a, b)
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {

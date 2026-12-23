@@ -62,6 +62,88 @@ func TestReadBranchBlocksHookAddedThenRemoved(t *testing.T) {
 	}
 }
 
+// hostAndBranch is an agent clone with work of its own on branch feat, after which the host changed AGENTS.md, fetched
+// but not yet merged.
+func hostAndBranch(t *testing.T) (host, agent string) {
+	t.Helper()
+	host, agent = agentClone(t)
+	gitT(t, agent, "checkout", "-qb", "feat")
+	commitFile(t, agent, "a.go", "package a\n")
+	commitFile(t, host, "AGENTS.md", "the owner's change\n")
+	gitT(t, agent, "fetch", "-q", "origin")
+	return host, agent
+}
+
+// What the merge of the host's branch takes from it unchanged is the owner's, not the session's.
+func TestMergeOfTheHostBranchDoesNotBlock(t *testing.T) {
+	host, agent := hostAndBranch(t)
+	gitT(t, agent, "merge", "-q", "--no-edit", "origin/main")
+	_, r := agentBranchReport(t, host, agent)
+	if r.blocks() {
+		t.Errorf("the owner's own change blocks: %+v", r.v.block)
+	}
+	if rev := reverted(r.touched); len(rev) != 0 {
+		t.Errorf("reverted = %+v, want none", rev)
+	}
+}
+
+func TestMergeWithItsOwnChangeBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		merge      func(t *testing.T, agent string)
+	}{
+		{"adds a hook", ".husky/pre-commit", func(t *testing.T, agent string) {
+			gitT(t, agent, "merge", "-q", "--no-commit", "origin/main")
+			commitFile(t, agent, ".husky/pre-commit", "#!/bin/sh\n")
+		}},
+		{"edits the owner's file, restored later", "AGENTS.md", func(t *testing.T, agent string) {
+			gitT(t, agent, "merge", "-q", "--no-commit", "origin/main")
+			commitFile(t, agent, "AGENTS.md", "the agent's version\n")
+			commitFile(t, agent, "AGENTS.md", "the owner's change\n")
+		}},
+		{"drops the owner's file", "AGENTS.md", func(t *testing.T, agent string) {
+			gitT(t, agent, "merge", "-q", "--no-edit", "-s", "ours", "origin/main")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, agent := hostAndBranch(t)
+			tc.merge(t, agent)
+			_, r := agentBranchReport(t, host, agent)
+			if _, ok := flagFor(r.v.block, tc.path); !ok {
+				t.Errorf("block = %+v, want %s", r.v.block, tc.path)
+			}
+		})
+	}
+}
+
+// The host merged two lines of its own, one of which changed a hook. A session that merges the same two and takes the
+// older hook leaves a tip that equals one of the two merge bases, and blocks against the other.
+func TestCrissCrossMergeCannotRestoreAnOldHook(t *testing.T) {
+	for _, order := range [][2]string{{"new", "old"}, {"old", "new"}} {
+		host, agent := agentClone(t)
+		commitFile(t, host, ".husky/pre-commit", "v0\n")
+		gitT(t, host, "checkout", "-qb", "new")
+		commitFile(t, host, ".husky/pre-commit", "v1\n")
+		gitT(t, host, "checkout", "-qb", "old", "main")
+		commitFile(t, host, "other.txt", "x\n")
+		gitT(t, host, "checkout", "-q", "main")
+		gitT(t, host, "merge", "-q", "--no-ff", "--no-edit", "new")
+		gitT(t, host, "merge", "-q", "--no-ff", "--no-edit", "old")
+
+		gitT(t, agent, "fetch", "-q", "origin")
+		gitT(t, agent, "checkout", "-qb", "feat", "origin/"+order[0])
+		gitT(t, agent, "merge", "-q", "--no-commit", "--no-ff", "origin/"+order[1])
+		gitT(t, agent, "checkout", "origin/old", "--", ".husky/pre-commit")
+		gitT(t, agent, "commit", "-qm", "merge")
+
+		_, r := agentBranchReport(t, host, agent)
+		// Flagged by the final comparison itself, not only as a commit of one of the merged lines.
+		if f, ok := flagFor(r.v.block, ".husky/pre-commit"); !ok || strings.Contains(f.why, "only in commit") {
+			t.Errorf("merging %s into %s: block = %+v, want .husky/pre-commit in the final state", order[1], order[0], r.v.block)
+		}
+	}
+}
+
 // A build script added and removed again is listed for review with its commit, and the report names it as absent
 // from the final diff.
 func TestReadBranchListsBuildScriptAddedThenRemoved(t *testing.T) {

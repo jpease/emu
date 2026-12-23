@@ -101,6 +101,25 @@ func TestPrecheckStagedReportsAgentConfig(t *testing.T) {
 	}
 }
 
+// Concluding a merge of the host's branch reports nothing of the owner's changes or findings; what the session stages
+// on top is still reported.
+func TestPrecheckStagedMergeOfTheHostBranch(t *testing.T) {
+	useScanner(t, &fakeScanner{out: `[{"RuleID":"aws-access-token","StartLine":1,"File":"AGENTS.md","Commit":"x"}]`})
+	host, agent := hostAndBranch(t)
+	p := NewPrecheckPolicy(Acceptance{}, gitT(t, host, "rev-parse", "HEAD"))
+	gitT(t, agent, "merge", "-q", "--no-commit", "origin/main")
+	var out strings.Builder
+	if blocks, err := PrecheckStaged(&out, agent, p); err != nil || blocks || out.Len() != 0 {
+		t.Fatalf("merge of the host's branch: blocks %v, err %v\n%s", blocks, err, out.String())
+	}
+	writeFile(t, agent, ".husky/x")
+	gitT(t, agent, "add", ".husky/x")
+	blocks, err := PrecheckStaged(&out, agent, p)
+	if err != nil || !blocks || !strings.Contains(out.String(), ".husky/x") || strings.Contains(out.String(), "AGENTS.md") {
+		t.Errorf("with a hook staged: blocks %v, err %v\n%s", blocks, err, out.String())
+	}
+}
+
 // Each path gets the import's answer, and the host policy's accept_risky_paths are listed.
 func TestPrecheckPaths(t *testing.T) {
 	p := NewPrecheckPolicy(Acceptance{Paths: []string{"AGENTS.md", ".agents"}, Block: []string{"secrets"}}, "")

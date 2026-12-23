@@ -236,7 +236,7 @@ func inBranchNow(repo, sha, tip, name string) bool {
 	if err != nil {
 		return false
 	}
-	if m, err := mergeTree(repo, drivers, tip, sha); err == nil && !m.conflicted && m.tree == treeOf(repo, tip) {
+	if m, err := mergeTree(repo, drivers, "", tip, sha); err == nil && !m.conflicted && m.tree == treeOf(repo, tip) {
 		return true
 	}
 	return PatchesHeld(repo, sha, tip) || closedIn(repo, name, sha, tip)
@@ -333,9 +333,10 @@ type landedCache = pairCache[bool]
 
 // landedVersion is the version of the rule inBranchNow answers by and of the file's layout; version 1 was the bare
 // answers, kept before drivers were turned off, version 2 had no patch-id rule (#71), version 3 no
-// closing-reference rule (#98), version 4 a looser one (a keyword or name anywhere in a message, no revert check) and
-// version 5 one that missed a later commit undoing one of the branch's files.
-const landedVersion = 6
+// closing-reference rule (#98), version 4 a looser one (a keyword or name anywhere in a message, no revert check),
+// version 5 one that missed a later commit undoing one of the branch's files and version 6 one that took the same
+// lines changed at another place in a file for the branch's.
+const landedVersion = 7
 
 // loadLanded reads the landed cache at path; "" keeps none (nil).
 func loadLanded(path string) *landedCache {

@@ -587,7 +587,7 @@ func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, 
 	if err != nil {
 		return "", err
 	}
-	m, err := mergeTree(repo, drivers, cur, commit)
+	m, err := mergeTree(repo, drivers, "", cur, commit)
 	if err != nil {
 		return "", sys.Errorf("git merge-tree %s: %v", short12(commit), err)
 	}

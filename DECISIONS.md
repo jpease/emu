@@ -2170,6 +2170,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - One `git diff` per commit: the cost grows with the branch.
   - Squashing the agent's history: out of scope.
+- **Amended (#294):** in a merge of the range, a path whose content and mode (or absence) equal those in a parent
+  outside the range is left out of the flags, the touched paths and the secret findings (`trunkmerge.go`): HEAD's
+  history already holds that content, so checking out the merge exposes nothing new. The final state is compared with
+  every merge base of HEAD and the tip, or a merge of two of the host's lines could bring back an older hook that one
+  base matches. Past 100 parent diffs the remaining merges are assessed whole.
 
 ### The VM route accepts a guest only from the slot's own NIC and with this boot's identity (#187) {#D-078}
 
@@ -5797,6 +5802,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** a tar beside the export bundle chosen by the workspace (the host would read whatever the session
     chose to send, and the container export has one output); the JSON document's schema gaining an `lfs` field (a
     public format change this issue does not need).
+- **Amended (#293):** the listing leaves the importing workspace's own `refs/agent/<slug>/*` out of the refs that
+  exclude a blob (`--not --exclude=refs/agent/<slug>/* --all`), so each import asks again for the objects a failed or
+  over-budget copy left out. A branch the host has merged is excluded by the host's own ref and is not retried.
 
 ### Verify runs on the macOS VM route in a throwaway clone of the golden (#16) {#D-186}
 
@@ -6851,6 +6859,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#98):** a copy that differs in changed lines is still landed when one commit of the checked-out branch
   closes an issue the branch's commits close (or names the branch) and changes every file the branch changes
   (D-440); the patch-id rule stays the exact match.
+- **Amended (#291):** a patch id has no line numbers, so a match counts only when the change is at the same place
+  (`importer.PatchesIn`): merging the branch into the newest matching commit, with the branch's merge base given
+  (`git merge-tree --merge-base`, git 2.40), must leave that commit's tree. A clean merge that adds something is another
+  place. A conflict still counts as held: a neighbouring line differs, as after a rebase past a nearby edit, and only
+  the id can tell. The merge is at the matching commit, since later edits conflict at the tip.
 
 ### `emu outbox --task NAME` reads, shows and files a task's drafts, and `task_result` names it (#84) {#D-310}
 

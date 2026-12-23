@@ -418,7 +418,9 @@ no conflicts
   commits: rebased or cherry-picked copies of each of its commits, or one commit that squashes them. Both
   are measured against the checked-out branch: the patch ids (`git patch-id --stable` of a diff with no context lines,
   renames and the host's diff drivers off) of each branch's commits that the checked-out branch does not reach, and of
-  the branch's whole change since its merge base with it. A branch with a merge of its own change among those commits
+  the branch's whole change since its merge base with it. A patch id has no line numbers, so the change must also be
+  at the same place: merging the branch into the commit that holds the copy changes nothing there or conflicts (git
+  2.40 or later; an older git counts no copy). A branch with a merge of its own change among those commits
   (one that differs from each of its parents: a conflict resolved, the trunk merged in) is held only by a squash of
   its whole change, never by copies of its other commits. The landed state's patch-id rule is the same. The patches
   are kept in `$EMU_STATE/patches/<repo slug>.json`, keyed by the checked-out tip and the branch tip; `emu rm` of the

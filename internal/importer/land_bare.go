@@ -208,11 +208,11 @@ func conflictWith(repo, commit string, kept []LandStep, cur, into string) string
 	if len(kept) == 0 || err != nil {
 		return host
 	}
-	if m, err := mergeTree(repo, drivers, cur, commit); err == nil && m.conflicted {
+	if m, err := mergeTree(repo, drivers, "", cur, commit); err == nil && m.conflicted {
 		return host
 	}
 	for _, s := range kept {
-		if m, err := mergeTree(repo, drivers, s.Commit, commit); err == nil && m.conflicted {
+		if m, err := mergeTree(repo, drivers, "", s.Commit, commit); err == nil && m.conflicted {
 			return sideText(s.Target, s.Commit) + ", planned before it"
 		}
 	}

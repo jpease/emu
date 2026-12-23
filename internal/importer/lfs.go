@@ -32,16 +32,17 @@ type lfsImport struct {
 // its archive to a 10 KiB record.
 const lfsDrainMax = 1 << 20
 
-// importLFS copies into repo's LFS store, from src, the objects that the new LFS pointers among heads' commits name
-// (blobs no ref of repo reaches yet, repo.LFSPointersIn) and the store lacks: each is checked against its pointer
-// (repo.ReceiveLFSTar), and nothing is asked when they come to more than limit bytes (0: no ceiling). It never stops
-// the import: what it did, or why it could not, goes in the report (text).
-func importLFS(repo string, heads []head, src LFSSource, limit sys.Size) lfsImport {
-	args := make([]string, 0, len(heads)+2)
+// importLFS copies into repo's LFS store, from src, the objects that the LFS pointers among heads' commits name and
+// the store lacks: each is checked against its pointer (repo.ReceiveLFSTar), and nothing is asked when they come to
+// more than limit bytes (0: no ceiling). The pointers are those of the blobs no ref of repo outside ns reaches
+// (repo.LFSPointersIn); ns is the workspace's own refs/agent/<slug>, left out so that an import after a failed or
+// skipped copy asks again. It never stops the import: what it did, or why it could not, goes in the report (text).
+func importLFS(repo, ns string, heads []head, src LFSSource, limit sys.Size) lfsImport {
+	args := make([]string, 0, len(heads)+3)
 	for _, h := range heads {
 		args = append(args, h.sha)
 	}
-	ps, err := repopkg.LFSPointersIn(context.Background(), repo, append(args, "--not", "--all")...)
+	ps, err := repopkg.LFSPointersIn(context.Background(), repo, append(args, "--not", "--exclude="+ns+"/*", "--all")...)
 	if err != nil {
 		return lfsImport{err: err}
 	}
@@ -80,11 +81,11 @@ func importLFS(repo string, heads []head, src LFSSource, limit sys.Size) lfsImpo
 
 // copyLFS is importLFS from a.LFS, for an import that goes ahead, and its report lines ("" without a.LFS or anything
 // to say). With a.Doc, which replaces the text report, the lines also go to stderr.
-func (a Acceptance) copyLFS(repo string, heads []head) string {
+func (a Acceptance) copyLFS(repo, ns string, heads []head) string {
 	if a.LFS == nil {
 		return ""
 	}
-	lfs := importLFS(repo, heads, a.LFS, a.MaxNewBytes).text()
+	lfs := importLFS(repo, ns, heads, a.LFS, a.MaxNewBytes).text()
 	if a.Doc != nil && lfs != "" {
 		sys.Info("%s", strings.TrimSuffix(lfs, "\n"))
 	}
@@ -112,6 +113,9 @@ func receiveLFS(src LFSSource, oids []string, store string, want map[string]repo
 	return got, srcErr
 }
 
+// lfsImportAgain is the next step the report gives for objects that were not copied.
+const lfsImportAgain = "Run emu import again to copy them before you land the branch or remove the workspace."
+
 // text is the report's Git LFS lines; "" when the imported commits name no new LFS object and nothing failed.
 func (r lfsImport) text() string {
 	if r.pointers == 0 && r.err == nil {
@@ -120,8 +124,8 @@ func (r lfsImport) text() string {
 	var b strings.Builder
 	switch {
 	case r.over > 0:
-		fmt.Fprintf(&b, "Git LFS: the imported commits name %d new objects, %d of them not on the host, %s in all: over the %s the free disk space allows, so none was copied and those files are pointers without content here.\n",
-			r.pointers, r.asked, r.over.Short(), r.limit)
+		fmt.Fprintf(&b, "Git LFS: the imported commits name %d new objects, %d of them not on the host, %s in all: over the %s the free disk space allows, so none was copied and those files are pointers without content here. %s\n",
+			r.pointers, r.asked, r.over.Short(), r.limit, lfsImportAgain)
 	case r.pointers > 0:
 		fmt.Fprintf(&b, "Git LFS: the imported commits name %d new objects: %d copied into .git/lfs/objects (%s), %d already there, %d not copied (those files are pointers without content here).\n",
 			r.pointers, r.got.Copied, sys.Size(r.got.Bytes).Short(), r.present, r.asked-r.got.Copied)
@@ -130,8 +134,8 @@ func (r lfsImport) text() string {
 		fmt.Fprintf(&b, "WARNING: the workspace sent %d Git LFS entries that are not the objects their pointers name; they were refused and nothing of them was written.\n", r.got.Refused)
 	}
 	if r.err != nil {
-		fmt.Fprintf(&b, "WARNING: copying the Git LFS objects from the workspace failed: %s; the files whose objects were not copied are pointers without content here.\n",
-			sys.SanitizeLine(r.err.Error()))
+		fmt.Fprintf(&b, "WARNING: copying the Git LFS objects from the workspace failed: %s; the files whose objects were not copied are pointers without content here. %s\n",
+			sys.SanitizeLine(r.err.Error()), lfsImportAgain)
 	}
 	return b.String()
 }
