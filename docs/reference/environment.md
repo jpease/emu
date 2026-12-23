@@ -133,6 +133,8 @@ of the port and pool settings above.
   the image that reads it. The output names them with the reason, and the `docker volume rm` that deletes them anyway.
 - **Directories:** the instance's `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` are named and left in place. They hold VM
   workspaces, session records and transcripts.
+- **An unreadable policy**, such as one holding a key a newer emu dropped, does not stop the purge. VMs of the instance
+  are then neither checked nor stopped, and the output says so.
 
 Design: D-187, D-189, D-567 ([DECISIONS.md](../../DECISIONS.md)).
 

@@ -16,6 +16,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -31,6 +32,7 @@ type purgeHost struct {
 	work   func(context.Context, []workspace.Info) []workspace.WorkState
 	remove func(context.Context, dockerdriver.InstanceObject) error
 	stopVM func() (bool, error) // stops the instance's proxy VM; whether one ran
+	vmNote string               // why vms and stopVM do nothing, "" when they work
 }
 
 func newPurgeHost(c *config.Config) purgeHost {
@@ -47,8 +49,14 @@ func newPurgeHost(c *config.Config) purgeHost {
 		stopVM: func() (bool, error) { return false, nil },
 	}
 	if runtime.GOOS == "darwin" {
-		h.vms = vmdriver.New(c).LiveSessions
-		h.stopVM = func() (bool, error) { return vmdriver.StopProxyVM(c, true) }
+		// The policy names the VM directory. An instance left by an older emu may hold keys this one refuses, and is
+		// what a purge is for; no VM uses the Docker objects it deletes (#280).
+		if _, err := policy.LoadGlobalPolicy(c.ConfigDir); err != nil {
+			h.vmNote = fmt.Sprintf("The instance's VMs were not checked or stopped, as its policy cannot be read: %v", err)
+		} else {
+			h.vms = vmdriver.New(c).LiveSessions
+			h.stopVM = func() (bool, error) { return vmdriver.StopProxyVM(c, true) }
+		}
 	}
 	return h
 }
@@ -111,6 +119,9 @@ func purge(ctx context.Context, c *config.Config, name string, h purgeHost, out 
 	}
 	plan := planPurge(c, objects, func(ws []workspace.Info) []workspace.WorkState { return h.work(ctx, ws) })
 	plan.print(out, c, name)
+	if h.vmNote != "" {
+		_, _ = fmt.Fprintln(out, h.vmNote)
+	}
 	if len(plan.remove) > 0 {
 		if err := confirmPurge(name, len(plan.remove)); err != nil {
 			return err

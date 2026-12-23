@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +19,26 @@ import (
 )
 
 const purgeImage = "emu-w11.emu:latest"
+
+// An instance an older emu made can hold a policy key this one refuses; its purge must still run.
+func TestPurgeHostSkipsVMsWhenThePolicyCannotBeRead(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only a macOS host has VMs to check")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy.toml"), []byte("linux_route = \"vm\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newPurgeHost(&config.Config{ConfigDir: dir})
+	n, err := h.vms(context.Background())
+	ran, stopErr := h.stopVM()
+	if n != 0 || err != nil || ran || stopErr != nil {
+		t.Fatalf("vms = %d, %v; stopVM = %v, %v; want nothing done", n, err, ran, stopErr)
+	}
+	if !strings.Contains(h.vmNote, "linux_route") {
+		t.Fatalf("note %q does not name the key at fault", h.vmNote)
+	}
+}
 
 // fakePurge is an instance w11 whose Docker holds objects; what a purge removes is in removed.
 type fakePurge struct {

@@ -11,7 +11,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `EMU_INSTANCE=NAME emu down --purge` deletes a named instance's Docker containers, networks, volumes and images. It
   lists them and asks at a terminal, and refuses the default instance and one with a live session. Volumes holding work
   `emu import` has not brought back stay, and the output names them. The instance's directories stay too. See
-  [docs/reference/environment.md](docs/reference/environment.md#deleting-an-instance-emu-down---purge) (#278).
+  [docs/reference/environment.md](docs/reference/environment.md#deleting-an-instance-emu-down---purge) (#278). It also
+  runs when the instance's policy cannot be read (#280).
 - `emu vm golden create` makes the macOS base image with no window and nothing to type when the host and the restore
   image are macOS 27 or newer and `emu-vm` was built with Xcode 27: macOS makes the admin account itself, and emu pins
   the guest's host key from the VM's own disk. Otherwise it says why and keeps the manual Setup Assistant step, which
