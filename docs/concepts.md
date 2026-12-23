@@ -296,10 +296,13 @@ Work that is not on a normal branch is kept too:
 
 - Uncommitted work is preserved on branch `emu-wip-export`.
 - Commits made on a detached HEAD or in an unfinished rebase are preserved on `emu-detached-head` /
-  `emu-rebasing-head`, and the import says so.
+  `emu-rebasing-head`, and the import says so. The names are emu's own: commits that only a branch already so named
+  holds move to `emu-earlier-head/<commit>`.
 - Stash entries and commits that only a tag holds arrive on `emu-stash/<n>` and `emu-tag/<name>`.
 - A `git worktree` made in a session is kept with the workspace when it lies inside the clone. Its branches import like
   any other, and its uncommitted work arrives on `emu-wip-worktree/<name>` (see Workspaces in the reference).
+
+A git repository nested in the workspace is not brought back; emu names it and keeps the workspace until `--force`.
 
 **Every imported commit is untrusted code.**
 

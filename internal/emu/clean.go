@@ -252,6 +252,7 @@ func (d taskDrivers) Work(t workspace.Task) workspace.WorkState {
 		}
 		all.Commits += st.Commits
 		all.Dirty = all.Dirty || st.Dirty
+		all.Nested += st.Nested
 	}
 	return all
 }

@@ -767,7 +767,7 @@ func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *dri
 // freshRemovable is --fresh's work check. Work in a workspace made for another repository cannot be imported into
 // this one, so its refusal names --force instead of emu import.
 func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other string) error {
-	if other == "" || force || s.Clean() || s.Unknown != "" {
+	if other == "" || force || !s.Importable() {
 		return workspace.Removable(w, s, force, sys.Rerun("--force"))
 	}
 	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the other repository it was seeded from at %s, which emu import cannot bring into this one; --force deletes it", w, s, other), sys.Rerun("--force"))
@@ -815,7 +815,7 @@ func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root 
 // a deliberate step. Nothing is asked without work to import, without a terminal on stdin and stdout, or under
 // --no-input. A failed import is printed, and the exit status stays the tool's.
 func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st workspace.WorkState, con sys.Console) {
-	if st.Clean() || st.Unknown != "" || !con.CanAsk() || !con.OutTTY {
+	if !st.Importable() || !con.CanAsk() || !con.OutTTY {
 		return
 	}
 	yes, err := con.Ask("Import it now?")
@@ -867,6 +867,8 @@ func unimportedNote(w workspace.Info, s workspace.WorkState) string {
 		return ""
 	case s.Unknown != "":
 		return "warning: cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
+	case !s.Importable():
+		return "warning: " + w.String() + " holds " + s.String() + ", which emu import cannot bring back; --fresh and emu rm refuse it without --force"
 	}
 	return "warning: " + w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
 }

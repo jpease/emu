@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
@@ -960,6 +960,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   `--branch` values are (`repo.ParseBranchName`: git-check-ref-format(1), plus no `HEAD` or leading `-`). One bad
   name refuses the whole bundle. Without the check, a name holding `:` would make the fetch's source refspec
   `src:dst`, and git would write that ref (`refs/heads/*`, `refs/replace/*`, `refs/tags/*`) before any gate ran.
+- **Amended (#284):** an export overwrites an `emu-detached-head` or `emu-rebasing-head` it finds: an interrupted export
+  left it, and refusing made every later export fail. Commits that only that branch holds first get the branch
+  `emu-earlier-head/<commit>`, so a branch the agent made under the name loses nothing.
 
 ### Import prunes stale refs {#D-031}
 
@@ -9734,3 +9737,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** the instance's directories are named, never deleted: they hold VM workspaces, transcripts
   and records, and `EMU_STATE` may point anywhere. Purge does not ask for the instance's ports and pools
   (`proxy.CheckInstance`), which it does not use and which may no longer be known.
+
+### A repository nested in the workspace is not exported, and its workspace is not deleted without `--force` (#283) {#D-568}
+
+- **Decision (implementer):** export leaves an untracked git repository inside a work tree out and names it. A gitlink
+  the session committed stays. The status probe counts both, and `rm`, `gc` and `--fresh` need `--force` while one is
+  there. `emu rm --archive` does not save it.
+  - **Reason:** `git add -A` fails on one without a commit and records only a commit id for one with commits, so the
+    only copy of its files could be deleted. Refusing the deletion loses nothing.
+  - **Rejected:** importing it as plain files or bundling its history: a feature that needs its own import checks.
+  - **Rejected:** an exclude-file pattern: a `!` rule of the repo's `.gitignore` outranks it.
+

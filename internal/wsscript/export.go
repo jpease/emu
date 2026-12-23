@@ -13,7 +13,13 @@ package wsscript
 // exported fails the export with its path named. A detached or mid-rebase HEAD of the main work tree is bundled as a
 // transient branch (see headState), removed again once the bundle exists. So are the stash entries, on
 // emu-stash/<n> (n counting from the newest), and each tag whose commit no branch holds, on emu-tag/<name>; a tag naming
-// no commit, or whose name is no branch name, is left out.
+// no commit, or whose name is no branch name, is left out. The two names of a detached or mid-rebase HEAD belong to
+// emu: an export stopped before it removed them left one, which the next export overwrites. Commits that no other branch
+// and not HEAD reaches first get the branch emu-earlier-head/<commit>, so a branch the agent made under such a name is
+// not lost.
+//
+// A git repository nested in a work tree is named on stderr. An untracked one is left out of the commit (see emu_tree);
+// a gitlink the session committed stays, without the nested repository's content.
 //
 // Its stdin is the host's haves, commit ids one per line, as StatusScript's. The bundle lists every branch, but packs
 // only the objects that none of the haves the clone holds reach, and names the commits its new ones build on as
@@ -36,7 +42,8 @@ git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="commit"||$1
 ` + worktreeFuncs + `
 emu_worktrees "$root" "${root%/*}" > "$tmp/worktrees"
 { cat "$tmp/excludes"; emu_nested "$root" "$tmp/worktrees"; } > "$tmp/main.excludes"
-t=$(emu_tree "$tmp/index" "$tmp/main.excludes")
+: > "$tmp/nested"
+t=$(emu_tree "$tmp/index" "$tmp/main.excludes" "$tmp/nested" "$tmp/worktrees")
 if [ -n "$t" ]; then
   c=$(emu_commit "$t" "WIP: uncommitted changes at export")
   git update-ref refs/heads/emu-wip-export "$c"
@@ -60,7 +67,7 @@ while IFS=$'\t' read -r id wt; do
       export GIT_WORK_TREE="$wt"
       { cat "$tmp/excludes"; emu_nested "$wt" "$tmp/worktrees"; } > "$tmp/wt.excludes"
       rm -f "$tmp/wt.index"
-      t=$(emu_tree "$tmp/wt.index" "$tmp/wt.excludes")
+      t=$(emu_tree "$tmp/wt.index" "$tmp/wt.excludes" "$tmp/nested" "$tmp/worktrees")
       if [ -n "$t" ]; then tip=$(emu_commit "$t" "WIP: uncommitted changes in worktree $wt at export"); fi
     fi
     if [ -z "$tip" ] && ! git symbolic-ref -q HEAD >/dev/null && h=$(git rev-parse -q --verify HEAD) &&
@@ -73,13 +80,21 @@ while IFS=$'\t' read -r id wt; do
   set -e
   if [ $rc -ne 0 ]; then echo "emu: cannot export worktree ${wt:-$id} (.git/worktrees/$id)" >&2; exit 1; fi
 done < "$tmp/worktrees"
+while IFS= read -r -d '' p; do
+  printf 'emu: %s is a git repository of its own; its files and history are not exported\n' "$p" >&2
+done < "$tmp/nested"
 if [ -n "$missing" ]; then git worktree prune; fi
 headref=
 if ! git symbolic-ref -q HEAD >/dev/null; then
   headref=refs/heads/emu-detached-head
   gd=$(git rev-parse --git-dir)
   if [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; then headref=refs/heads/emu-rebasing-head; fi
-  git update-ref "$headref" HEAD ""
+  # What only this name still holds (a branch of the agent's, or the leftover of an earlier HEAD) keeps a branch.
+  old=$(git rev-parse -q --verify "$headref") || old=
+  if [ -n "$old" ] && [ -n "$(git rev-list -n 1 "$old" --not HEAD --exclude="${headref#refs/heads/}" --branches)" ]; then
+    git update-ref "refs/heads/emu-earlier-head/$old" "$old"
+  fi
+  git update-ref "$headref" HEAD
 fi
 n=0
 for h in $(git reflog show --format=%H refs/stash 2>/dev/null || :); do
