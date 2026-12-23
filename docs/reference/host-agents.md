@@ -241,6 +241,7 @@ command `npm install -g @anthropic-ai/sandbox-runtime@latest`.
 emu lead claude ~/src/app                # the lead: writes a default profile on first use, the control surface runs outside, claude runs under srt
 emu host setup claude ~/src/app --web    # only to set options (claude | codex | omp); --print shows the profile and writes nothing
 emu lead claude ~/src/app -- -p "start a task that fixes the login test"   # arguments after -- go to the tool
+emu lead claude ~/src/app -- "fix the login test"                       # a bare prompt opens claude on it
 emu host check ~/src/app                 # drift, tools running unconfined, and what the profile cannot restrict
 ```
 
@@ -267,7 +268,7 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   Nothing enforces this advice. `emu host check` fails when the installed copy differs.
 - **No global configuration is edited.** `~/.claude`, `~/.codex`, `~/.omp` and the repo's own tool files stay as
   they are; no flag edits them.
-  - claude is started with arguments (`--setting-sources "" --strict-mcp-config --mcp-config --settings --tools Read,Grep,Glob,AskUserQuestion`)
+  - claude is started with arguments (`--setting-sources "" --strict-mcp-config --mcp-config --tools Read,Grep,Glob,AskUserQuestion --settings`)
     and keeps the owner's login.
   - codex (`CODEX_HOME`) and omp (`PI_CODING_AGENT_DIR`) get a home of their own and need one login there. Setup
     prints the command. emu does not copy a login: two copies of a rotating one sign each other out.
@@ -323,7 +324,8 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   - Reads: the repo's tracked files, and nothing else under the home directory. `emu-taskctl` is readable. The
     owner's temporary directories (`$TMPDIR`, `/private/tmp`) and `/Users/Shared` are unreadable.
   - The repo's untracked and ignored paths are denied by name. The list is made at each launch, so a file created
-    later stays readable until the next one.
+    later stays readable until the next one. An untracked symlink is not denied itself, since that would also deny
+    what it leads to; its target keeps its own rule.
   - Writes go only to the tool's own state. For codex and omp that is only the named state in their private home,
     so nothing they load as configuration or instructions. For claude it is `~/.claude` minus the configuration and
     instruction files the profile names and the files `~/.claude/CLAUDE.md` imports with `@path`, read at each

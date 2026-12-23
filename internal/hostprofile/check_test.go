@@ -295,6 +295,51 @@ func TestCheckProcesses(t *testing.T) {
 	}
 }
 
+// ps joins the arguments with spaces, so a settings path that holds spaces arrives split; only the whole path, ending
+// where the next option or srt's "--" begins, is the profile's.
+func TestRunsSettings(t *testing.T) {
+	const path = "/x/My  State/srt.json"
+	for _, tc := range []struct {
+		cmd  string
+		want bool
+	}{
+		{"srt --settings " + path + " -- claude", true},
+		{"srt -s " + path + " -- claude", true},
+		{"srt --settings=" + path + " -- claude", true},
+		{"srt --settings /x/My -- claude", false},
+		{"srt --settings " + path + " extra -- claude", false},
+		{"srt --settings " + path + "x -- claude", false},
+		{"srt -- claude --settings " + path, false},
+		{"srt -- claude", false},
+	} {
+		if got := runsSettings(ParsePS("10 1 " + tc.cmd)[0].Args, path); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// A lead confined by a profile under a state directory with a space passes.
+func TestCheckProcessesWithASpaceInTheStateDir(t *testing.T) {
+	e := envFor(Claude)
+	e.StateDir = "/home/u/My State/emu"
+	p, err := Generate(Claude, e, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := memFS{}
+	for _, f := range p.Files {
+		m[f.Path] = f.Content
+	}
+	procs := ParsePS("100 1 node /opt/node/bin/srt --settings " + p.SRTPath() + " -- /home/u/.local/bin/claude\n" +
+		"101 100 /home/u/.local/bin/claude\n")
+	procs[1].Cwd = e.Repo
+	r := check(t, m, map[Tool]Env{Claude: e}, procs)
+	wantFinding(t, r, Claude, Info, "claude (pid 101) runs in this repo under the profile's srt settings")
+	if f := findings(r, Claude, Fail); len(f) != 0 {
+		t.Errorf("unexpected failures: %v", f)
+	}
+}
+
 // The pattern in the owner's own codex configuration: MCP servers and hooks, which run outside
 // codex's own sandbox, next to a sandbox whose network is on.
 func TestCheckCodexConfigPattern(t *testing.T) {

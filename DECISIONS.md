@@ -2919,6 +2919,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Refusing a tainted HOME without a flag: the owner chose to warn.
   - `emu run --fresh-home` as the only form: `clean` already deletes parts of a workspace.
   - A fresh HOME per session by default: out of scope, because of logins and caches.
+- **Amended (#352):** the watched list also names codex's `.codex/hooks.json`, `AGENTS.override.md`, `rules` and
+  `skills`; omp's configuration, instruction, MCP, extension, tool and plugin entries under `.omp/agent` and
+  `.omp/plugins`; and `.agent` and `.agents`. Sessions, databases and logins stay unwatched. Two paths are left out on
+  purpose: omp's `models.yml`, which emu links into HOME for a shared login, and codex's `NAME.config.toml` profiles,
+  which a list of literal paths cannot name.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -4687,6 +4692,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   rotating credential sign each other out); a launcher script generated beside the settings (the launcher is a
   command, so its checks are code and testable); codex's own sandbox as the confinement (design section 12.1);
   inheriting the parent's environment (secrets in it would reach the tool and the servers it starts).
+- **Amended (#323):** untracked symlinks are left out of the read denials. srt applies a denial to a link's target too,
+  so a link into the tracked tree hid tracked files. An untracked target keeps its own denial, and the link's text is
+  all that becomes readable.
 
 ### A task picks its tool and model only from a list the owner writes (#259, #282) {#D-154}
 

@@ -407,6 +407,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu denied --allow` runs made at the same time each keep their host in `policy.toml` (#351).
 - A `[credential]` table whose `source` is also one of its own session variables loads, instead of failing every command
   (#351).
+- `emu lead claude [repo] -- "PROMPT"` opens claude on the prompt, where claude read it as a tool name and exited
+  (#322).
+- An untracked symlink to a tracked file or directory no longer hides its target from the lead agent (#323).
+- The "HOME changed" notice now names codex's `hooks.json`, `AGENTS.override.md`, `rules` and `skills`, omp's settings,
+  instructions, MCP, extension, tool and plugin files under `.omp`, and `.agent` and `.agents`. The first start after
+  the upgrade names those already in HOME, once. `home_exclude` now refuses these paths (#352).
+- `emu host check` no longer fails a confined lead when the path of `EMU_STATE` holds a space (#353).
 
 ## [0.5.0] - 2026-12-16
 

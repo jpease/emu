@@ -3,6 +3,7 @@ package hostprofile
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,7 +38,7 @@ func checkProcs(t Tool, env Env, want Profile, in Input) []Finding {
 				t, p.PID, where, t, t, in.Repo)})
 		case want.Dir == "":
 			out = append(out, Finding{Info, fmt.Sprintf("%s (pid %d) runs under srt (settings %s), and there is no profile to compare them with", t, p.PID, orNone(settingsOf(srt.Args)))})
-		case settingsOf(srt.Args) != want.SRTPath():
+		case !runsSettings(srt.Args, want.SRTPath()):
 			out = append(out, Finding{Fail, fmt.Sprintf("%s (pid %d) runs under srt with settings %s, not the profile's %s", t, p.PID, orNone(settingsOf(srt.Args)), want.SRTPath())})
 		default:
 			out = append(out, Finding{Info, fmt.Sprintf("%s (pid %d) runs %s under the profile's srt settings", t, p.PID, where)})
@@ -111,6 +112,32 @@ func settingsOf(args []string) string {
 	return ""
 }
 
+// runsSettings reports whether an srt command line, as ParsePS splits it, names the settings file path in one of
+// the forms settingsOf reads. path is split as ps's line was, so one that holds spaces compares equal. The path has
+// to end where the next option, or srt's "--", begins.
+func runsSettings(args []string, path string) bool {
+	want := strings.Fields(path)
+	if len(want) == 0 {
+		return false
+	}
+	for i, a := range args {
+		var got []string
+		switch {
+		case a == "--":
+			return false
+		case a == "--settings" || a == "-s":
+			got = args[i+1:]
+		case strings.HasPrefix(a, "--settings="):
+			got = append([]string{strings.TrimPrefix(a, "--settings=")}, args[i+1:]...)
+		default:
+			continue
+		}
+		return len(got) >= len(want) && slices.Equal(got[:len(want)], want) &&
+			(len(got) == len(want) || strings.HasPrefix(got[len(want)], "-"))
+	}
+	return false
+}
+
 // IsHostTool reports whether p is one of the lead tools' processes: its command is claude, codex or omp.
 func IsHostTool(p Proc) bool {
 	if len(p.Args) == 0 {
@@ -125,7 +152,8 @@ func IsHostTool(p Proc) bool {
 }
 
 // ParsePS reads the output of `ps -axo pid=,ppid=,command=`. ps joins the arguments with spaces, so an argument that
-// holds a space is split; the checks read only the command and srt's --settings path.
+// holds a space is split: the checks read only the command and srt's --settings path, and runsSettings allows for a
+// path that was split.
 func ParsePS(text string) []Proc {
 	var procs []Proc
 	for _, line := range strings.Split(text, "\n") {
