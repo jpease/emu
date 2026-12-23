@@ -2331,7 +2331,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     with `eDSAuthFailed`, -14090). The Setup Assistant's first account holds one. So `admin-setup.sh`, which the owner
     runs with sudo at `emu vm golden create`, asks once for the password typed in Setup Assistant (on macOS 27 emu
     runs it and gives it the password, D-566). It replaces it with 128 random bits through
-    `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the old password. It then names the admin in `/etc/emu/admin-password-replaced`.
+    `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the old password. It then
+    names the admin in `/etc/emu/admin-password-replaced`.
   - `admin-lock` asks `sysadminctl -secureTokenStatus ADMIN` and skips the reset of a SecureToken holder that record
     names. Without the record, it keeps the password and writes `/etc/emu/admin-password-kept` (root-owned, 644). Any
     other admin is reset, and a failed reset fails the step.

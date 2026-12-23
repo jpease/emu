@@ -91,15 +91,15 @@ nothing to type when all of these hold:
   release tarball is built on GitHub's `macos-latest` runner, whose newest SDK was macOS 26.5 in December 2026, so its
   `emu-vm` says no: [build emu from source](install.md#building-from-source) with Xcode 27 to get this.
 
-macOS then makes the account `admin` on its first boot, with Remote Login on and a random password. emu reads the guest's
-host key from the VM's own disk and pins it, and only then logs in with that password to run `admin-setup.sh`. The
-script gives the account emu's key and passwordless sudo and replaces the password with one nobody keeps. The first
+macOS then makes the account `admin` on its first boot, with Remote Login on and a random password. emu reads the
+guest's host key from the VM's own disk and pins it, and only then logs in with that password to run `admin-setup.sh`.
+The script gives the account emu's key and passwordless sudo and replaces the password with one nobody keeps. The first
 password is in no file, log or command line on the host.
 
-Otherwise emu says why and boots the image in a window for one manual step. You finish Setup Assistant, turn Remote Login
-on and run `admin-setup.sh` in the guest's Terminal, with the command emu prints. The script does the same, asks once for
-the password you typed in Setup Assistant, and reports the host key emu pins. `emu vm golden create --manual` chooses this
-step where emu could do without it.
+Otherwise emu says why and boots the image in a window for one manual step. You finish Setup Assistant, turn Remote
+Login on and run `admin-setup.sh` in the guest's Terminal, with the command emu prints. The script does the same, asks
+once for the password you typed in Setup Assistant, and reports the host key emu pins. `emu vm golden create --manual`
+chooses this step where emu could do without it.
 
 The automatic setup runs on a clone of the installed macOS. When it fails, for example because the guest does not answer
 ssh within 10 minutes, the install is kept: run the command again without IPSW, or with `--manual`. Once the manual step

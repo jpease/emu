@@ -268,8 +268,8 @@ Building a golden has these stages:
 
 1. **Base install** (`emu vm golden create IPSW`): `emu-vm ipsw-url`, a `curl -C -` download, then `emu-vm install`.
    The spike took 296 s for a 150 GB sparse disk. On macOS 27 emu then sets the admin account up by itself (D-566).
-   Otherwise the owner does a manual step: first boot with `--gui`, Setup Assistant, an admin account, Remote Login on, no Apple Account. In the spike, Setup Assistant hung on its last
-   screen until a forced restart (#62).
+   Otherwise the owner does a manual step: first boot with `--gui`, Setup Assistant, an admin account, Remote Login on,
+   no Apple Account. In the spike, Setup Assistant hung on its last screen until a forced restart (#62).
 2. **Provision** (`emu vm golden provision`): clone the base, boot the clone, and run an embedded provisioning script
    over SSH as admin. Then shut the clone down cleanly and publish it, stopped and read-only, as
    `golden-<date>-<script digest>`. The base and the published golden never boot again. Sessions clone the newest
@@ -1047,12 +1047,12 @@ sections 2 to 5.
      and `cpus` (rounded up to whole GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
      `$EMU_HOST_STATE/vm/slots/{0,1}`), passed to `emu-vm run` as `--slot-fd`; a clone boots with its slot's MAC.
    - **Layout.** `emu vm golden create [IPSW]` installs into `vm_dir/base.partial.bundle` and renames it
-     `base.bundle` once the owner's step is done, or sets up a clone, `setup-PID.bundle`, that becomes `base.bundle`; a run that stopped after the install resumes without IPSW. IPSW is
-     a file or an https URL, downloaded with `curl --continue-at -` into `vm_dir/ipsw/`. Goldens are
-     `golden-<UTC yyyymmdd-hhmmss>-<digest>.bundle`. The digest covers the guest scripts, the agent's public key, the
-     build numbers of the host's selected Xcode and of each simulator runtime provisioning copies in, and every
-     field of the tool set (`vm_tools`, the built-in bash and the agent CLIs), not the script alone. Provisioning
-     with unchanged inputs does nothing.
+     `base.bundle` once the owner's step is done, or sets up a clone, `setup-PID.bundle`, that becomes `base.bundle`; a
+     run that stopped after the install resumes without IPSW. IPSW is a file or an https URL, downloaded with `curl
+     --continue-at -` into `vm_dir/ipsw/`. Goldens are `golden-<UTC yyyymmdd-hhmmss>-<digest>.bundle`. The digest covers
+     the guest scripts, the agent's public key, the build numbers of the host's selected Xcode and of each simulator
+     runtime provisioning copies in, and every field of the tool set (`vm_tools`, the built-in bash and the agent CLIs).
+     Provisioning with unchanged inputs does nothing.
    - **Runtimes (#98, #176).** The global-only key `vm_runtimes = ["27.2", "27.1", "18.6", "watchOS 27.2"]` names the
      simulator runtimes the golden carries. Unset, it is the host's newest ready iOS version.
      - An entry is a version (iOS) or `"PLATFORM VERSION"` (iOS, watchOS, tvOS, visionOS). The iOS runtime is always
@@ -1153,9 +1153,9 @@ sections 2 to 5.
      window and no typing (D-566, `golden_setup.go`). `emu-vm can-provision BUNDLE` answers whether it can, from its
      build, the host and the bundle's `InstalledOS` file, which `emu-vm install` writes. `emu-vm run --provision admin`
      takes the password on its standard input, and macOS makes the account. emu reads the host key from an APFS clone of
-     the running VM's disk and pins it in a temporary file. It then runs `admin-setup.sh --password-stdin` over ssh, with
-     the password from an `SSH_ASKPASS` program that reads a named pipe. The files in `~/.config/emu/vm` are written
-     last. A "no" is printed and leads to the manual step; a failure is an error that names `--manual`.
+     the running VM's disk and pins it in a temporary file. It then runs `admin-setup.sh --password-stdin` over ssh,
+     with the password from an `SSH_ASKPASS` program that reads a named pipe. The files in `~/.config/emu/vm` are
+     written last. A "no" is printed and leads to the manual step; a failure is an error that names `--manual`.
 
      A new base replaces the pin, so goldens of the old base fail it. The pinned key line and the guest's macOS
      version and build are inputs of the golden's digest, so `golden provision` after a new base builds a new
