@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -334,12 +335,14 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	pid := strconv.Itoa(cmd.Process.Pid)
-	// The session's MCP network, once emu has created it (below).
-	var mcpNet string
 	t.Cleanup(func() {
-		// Off the network first: Docker refuses to remove a network a container is still attached to.
-		if mcpNet != "" {
-			_ = exec.Command("docker", "network", "disconnect", "-f", mcpNet, mcpTestServer).Run()
+		// The fake server off the session's networks first: Docker refuses to remove a network a container is attached to.
+		var nets []string
+		for _, n := range strings.Fields(dockerOut("network", "ls", "--format", "{{.Name}}", "--filter", "name=-"+pid+"-")) {
+			if strings.HasPrefix(n, "emu-shell-emutest-") {
+				_ = exec.Command("docker", "network", "disconnect", "-f", n, mcpTestServer).Run()
+				nets = append(nets, n)
+			}
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
@@ -348,15 +351,20 @@ func TestMCPGatewayDockerSession(t *testing.T) {
 		}
 		// A killed emu run leaves its networks to its watcher, which may outlive the test, and no emu reap ever runs as
 		// this test's instance (its EMU_STATE is a temp directory), so remove them here (#128). A normal end removed them.
-		if mcpNet != "" {
-			id := SessionID{s: strings.TrimSuffix(mcpNet, "-mcpnet")}
-			for _, n := range []string{id.MCPNetwork(), id.KeysNetwork(), id.Network()} {
-				if exec.Command("docker", "network", "inspect", n).Run() == nil {
-					_ = removeSessionNet(context.Background(), n)
-				}
+		// Listed again, for one emu created since the first listing.
+		for _, n := range strings.Fields(dockerOut("network", "ls", "--format", "{{.Name}}", "--filter", "name=-"+pid+"-")) {
+			if strings.HasPrefix(n, "emu-shell-emutest-") && !slices.Contains(nets, n) {
+				nets = append(nets, n)
+			}
+		}
+		for _, n := range nets {
+			if exec.Command("docker", "network", "inspect", n).Run() == nil {
+				_ = removeSessionNet(context.Background(), n)
 			}
 		}
 	})
+	// The session's MCP network, once emu has created it (below).
+	var mcpNet string
 	emuLog := func() string { b, _ := os.ReadFile(logPath); return string(b) }
 	waitFor := func(what string, limit time.Duration, ok func() bool) {
 		t.Helper()

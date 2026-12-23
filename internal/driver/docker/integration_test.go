@@ -75,6 +75,9 @@ func TestMain(m *testing.M) {
 		leave()
 		os.Exit(1)
 	}
+	if err := sweepDeadRuns(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "removing what killed test runs left:", err)
+	}
 	code := m.Run()
 	if len(linuxOnly) > 0 {
 		fmt.Fprintf(os.Stderr, "NOT RUN on this %s host, which has no container route (DECISIONS D-512); the linux workflow's integration "+
