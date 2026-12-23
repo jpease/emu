@@ -297,7 +297,7 @@ func Result(h Host, o ShowOptions) error {
 	}
 	if raw, err := h.Handoff(t); err != nil {
 		note("the task's handoff note", err)
-	} else if t.StaleNote != "" && ghctx.NoteDigest(raw) == t.StaleNote {
+	} else if t.EarlierNote(ghctx.NoteDigest(raw), now) {
 		// A session resumed on sent text wrote no note of its own: the one in HOME is an earlier session's.
 		d.Notes = append(d.Notes, "the handoff note is the one an earlier session wrote; the latest session left none, so it is not shown")
 	} else if n, ok := ghctx.ParseNote(raw); ok {

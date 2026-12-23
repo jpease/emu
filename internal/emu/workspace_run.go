@@ -117,7 +117,7 @@ func workStatesOn(ctx context.Context, c *config.Config, backends []driver.Drive
 	states := make([]workspace.WorkState, len(ws))
 	hosts := make([]hostProbe, len(ws))
 	ready := make([]bool, len(ws))
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
 		p = nil

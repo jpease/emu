@@ -51,13 +51,13 @@ func (cv *conversation) session(_ context.Context, _ workspace.Task, o *driver.R
 		if len(o.Extra) > 1 && o.Extra[1] == "resume" {
 			id, text = o.Extra[2], o.Extra[4]
 		} else {
-			text = o.Extra[2]
+			text = o.Extra[len(o.Extra)-1]
 		}
 	case tool.ToolOmp:
 		if i := slices.Index(o.Extra, "-r"); i >= 0 {
-			id, text = o.Extra[i+1], o.Extra[i+2]
+			id, text = o.Extra[i+1], o.Extra[len(o.Extra)-1]
 		} else {
-			text = o.Extra[3]
+			text = o.Extra[len(o.Extra)-1]
 		}
 	}
 	if id != "" && id != cv.id {
@@ -150,10 +150,10 @@ func TestQuestionWaitingSendAndTheConversationContinues(t *testing.T) {
 	}{
 		{tool.ToolClaude, []string{"-p", "add the table", "--output-format", "stream-json", "--verbose"},
 			[]string{"-p", "--resume", convoID, "use postgres", "--output-format", "stream-json", "--verbose"}},
-		{tool.ToolCodex, []string{"exec", "--json", "add the table"},
+		{tool.ToolCodex, []string{"exec", "--json", "--", "add the table"},
 			[]string{"exec", "resume", convoID, "--json", "use postgres"}},
-		{tool.ToolOmp, []string{"-p", "--mode", "json", "add the table"},
-			[]string{"-p", "--mode", "json", "-r", convoID, "use postgres"}},
+		{tool.ToolOmp, []string{"-p", "--mode", "json", "--", "add the table"},
+			[]string{"-p", "--mode", "json", "-r", convoID, "--", "use postgres"}},
 	} {
 		t.Run(string(tc.tool), func(t *testing.T) {
 			f := newFlow(t, tc.tool)
@@ -575,7 +575,7 @@ func TestARateLimitedTaskShowsItsCauseAndSendContinuesIt(t *testing.T) {
 	if err := f.runResumed(t); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"-p", "--mode", "json", "-r", convoID, "the window passed; go on"}; !slices.Equal(f.cv.argv[1], want) {
+	if want := []string{"-p", "--mode", "json", "-r", convoID, "--", "the window passed; go on"}; !slices.Equal(f.cv.argv[1], want) {
 		t.Errorf("the resumed session ran %q; want %q", f.cv.argv[1], want)
 	}
 	if !slices.Equal(f.cv.turns, []string{"add the table", "the window passed; go on"}) || f.task(t, "fix-login").Session != convoID {
@@ -764,4 +764,38 @@ func TestStartAndSendRefuseAHostMissingASessionImage(t *testing.T) {
 	if err := f.send(t, "go on"); !errors.As(err, &r) || r.Try != "emu build base" || len(f.spawned) != 0 {
 		t.Fatalf("send: %v (%d runners); want the refusal, nothing spawned", err, len(f.spawned))
 	}
+}
+
+func TestAnUndeliveredSendKeepsTheQuestions(t *testing.T) {
+	f := newFlow(t, tool.ToolClaude)
+	f.note = askNote
+	f.start(t)
+	before := f.task(t, "fix-login")
+	spawn := f.h.Spawn
+	f.h.Spawn = func(sys.Detached) (int, error) { return 0, errors.New("no more processes") }
+	if err := f.send(t, "postgres"); err == nil {
+		t.Fatal("the send started a runner")
+	}
+	f.h.Spawn = spawn
+	if got := f.task(t, "fix-login"); got.StaleNote != before.StaleNote || got.CancelBy != before.CancelBy || !reflect.DeepEqual(got.Status, before.Status) {
+		t.Errorf("after the failed send: stale %q, cancel by %q, %+v; want %q, %q, %+v",
+			got.StaleNote, got.CancelBy, got.Status, before.StaleNote, before.CancelBy, before.Status)
+	}
+	if out := f.result(t); !strings.Contains(out, "Which database?") {
+		t.Errorf("result of the waiting task hides its questions:\n%s", out)
+	}
+}
+
+// result is what emu task result prints for fix-login.
+func (f *flow) result(t *testing.T) string {
+	t.Helper()
+	h := f.h
+	var out bytes.Buffer
+	h.Out = &out
+	h.Report = func(workspace.Task) (importer.ReviewDoc, error) { return importer.ReviewDoc{}, nil }
+	h.Drafts = func(workspace.Task) (int, error) { return 0, nil }
+	if err := Result(h, ShowOptions{Name: taskName(t, "fix-login"), RepoArg: f.root}); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
 }

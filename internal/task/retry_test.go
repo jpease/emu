@@ -232,18 +232,29 @@ func TestADeadRunnerStartsAgainOnlyWhileQueued(t *testing.T) {
 func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 	f := newFlow(t, tool.ToolClaude)
 	f.start(t)
+	f.note = askNote // imported: the note asks nothing until here, and no earlier send made it stale
 	if err := f.send(t, "and the index"); err != nil {
 		t.Fatal(err)
 	}
 	f.h.Session = proxyDown
-	if err := f.runSpawned(t); err == nil {
-		t.Fatal("the runner of a resume that never started returned no error")
+	for range 2 {
+		if err := f.runSpawned(t); err == nil {
+			t.Fatal("the runner of a resume that never started returned no error")
+		}
+		if out := f.result(t); !strings.Contains(out, "Which database?") {
+			t.Errorf("result while start_failed hides the note:\n%s", out)
+		}
+		if len(f.spawned) == 1 {
+			if err := f.send(t, "and the index"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if s := f.status(t); s.State != workspace.TaskEnded || !s.StartFailed {
 		t.Fatalf("after the resume that never started: %+v", s)
 	}
 	f.out.Reset()
-	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 1 || !strings.Contains(f.out.String(), "send it the text again") {
+	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 2 || !strings.Contains(f.out.String(), "send it the text again") {
 		t.Errorf("start of a task whose resume never started: %v, %d runners, %q; want send named and nothing started", err, len(f.spawned), f.out.String())
 	}
 	f.out.Reset()
@@ -256,12 +267,23 @@ func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 	if err := f.send(t, "and the index"); err != nil {
 		t.Fatal(err)
 	}
-	f.h.Session = f.cv.session
+	f.h.Session, f.note = f.cv.session, "done\n"
 	if err := f.runSpawned(t); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.status(t); s.State != workspace.TaskImported || !slices.Equal(f.cv.turns, []string{"add the table", "and the index"}) {
 		t.Errorf("after the send again: %+v, turns %q; want the conversation continued and imported", s, f.cv.turns)
+	}
+}
+
+func TestARestartWhoseRunnerNeverStartedStartsAgain(t *testing.T) {
+	tk := workspace.Task{Status: workspace.TaskStatus{State: workspace.TaskRunning, Updated: time.Now().Add(-2 * time.Minute)}}
+	if got := retryOf(tk, time.Now()); got != retryStart {
+		t.Errorf("retryOf = %v, want retryStart", got)
+	}
+	tk.Session = convoID
+	if got := retryOf(tk, time.Now()); got != retrySend {
+		t.Errorf("retryOf with a conversation = %v, want retrySend", got)
 	}
 }
 

@@ -121,7 +121,7 @@ func newArchiver(c *config.Config, dir, target string) (*archiver, error) {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return nil, sys.Errorf("cannot make the archive directory: %v", err)
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}

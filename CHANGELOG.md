@@ -393,6 +393,20 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu down`, `emu reload` and `emu vm proxy stop` no longer time out while a VM session runs, and `emu down` keeps the
   proxy VM down (#304).
 - The proxy VM's egress forward answers 502 when a host stays unreachable for its whole retry time (#333).
+- A `task send` that never reaches a session no longer hides the task's questions or drops your cancel hold, a failed
+  `send --base` notifies that the text was not delivered, and a start or send interrupted before its runner was recorded
+  can be tried again (#342).
+- `emu task cancel` that arrives just as a session ends now ends the task instead of leaving it waiting or importing
+  it (#343).
+- A task text that starts with `@` (omp), or is the single word `review`, `resume`, `fork` or `help` (codex), now
+  reaches the agent as its prompt (#350).
+- Another repo's stale or mistyped `[repo]` table in `policy.toml` no longer stops a schedule's runs and imports, and
+  an unknown key or a wrong type in one no longer stops `emu reap` from cleaning up VMs (#321).
+- The 30 second limit on a key command in the env file now holds for a pipeline or a list, so a hung password manager
+  no longer hangs `emu run` (#324).
+- `emu denied --allow` runs made at the same time each keep their host in `policy.toml` (#351).
+- A `[credential]` table whose `source` is also one of its own session variables loads, instead of failing every command
+  (#351).
 
 ## [0.5.0] - 2026-12-16
 

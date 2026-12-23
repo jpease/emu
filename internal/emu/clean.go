@@ -166,7 +166,7 @@ func cleanHome(c *config.Config, reg driver.Registry, slug repo.Slug, ws []works
 
 // planClean proves each of ws idle and, unless --home, settles the build output to delete in it.
 func planClean(c *config.Config, o CleanOptions, ws []workspace.Info, given *repo.Path, lock *workspace.Lock) ([]workspace.Idle, []repo.Build, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, nil, err
 	}

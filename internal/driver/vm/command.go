@@ -50,7 +50,7 @@ type GoldenRmCommand struct{ Name string }
 type GoldenLsCommand struct{}
 
 func (GoldenLsCommand) Exec(c *config.Config) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func (GoldenLsCommand) Exec(c *config.Config) error {
 }
 
 func (o GoldenRmCommand) Exec(c *config.Config) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

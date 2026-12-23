@@ -62,7 +62,7 @@ Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 
 // mcpServer finds name among the policy's [mcp_server] tables.
 func mcpServer(c *config.Config, name string) (policy.MCPServer, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return policy.MCPServer{}, err
 	}
@@ -181,7 +181,7 @@ func (o mcpLogoutCommand) Exec(c *config.Config) error {
 type mcpStatusCommand struct{}
 
 func (mcpStatusCommand) Exec(c *config.Config) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

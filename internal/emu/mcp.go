@@ -38,7 +38,7 @@ func sessionMCP(c *config.Config, ctx context.Context, o *driver.RunOptions, roo
 // enables that have a valid login, with fresh access tokens. A server left out is noted on stderr before the session
 // starts. nil when the session gets no gateway.
 func prepareMCP(c *config.Config, ctx context.Context, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug) (*mcprun.Plan, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}

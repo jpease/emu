@@ -413,7 +413,7 @@ func (o mcpFileCommand) Exec(c *config.Config) error {
 	if err := refuseQuarantinedAny(c, r.marks); err != nil {
 		return err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

@@ -342,7 +342,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		return nil, err
 	}
 	quarantined := refuseQuarantinedAny(c, marks)
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func leadRoot(c *config.Config, arg string) (repo.Path, repo.Slug, []repo.Slug, 
 	if err != nil {
 		return repo.Path{}, repo.Slug{}, nil, nil, err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return repo.Path{}, repo.Slug{}, nil, nil, err
 	}

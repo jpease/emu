@@ -275,7 +275,8 @@ directory (not your repo), with a 30 second limit. It uses the output, trimmed, 
 session exactly as a literal one does. Only the running tool's keys are resolved; commands for other tools' keys do not
 run.
 
-A command that fails, times out, prints nothing or prints more than one line aborts the start with
+A command that fails, times out, prints nothing, prints more than one line, or ends and leaves a process holding its
+output open for more than 5 seconds aborts the start with
 `env file: the command for NAME failed ...`. The message names the key, never the output. Giving a key both literally and by command
 is refused. Commands come only from this host-owned, owner-only file, never from a repo or from policy.toml.
 
@@ -364,7 +365,7 @@ token_env = ["GH_TOKEN", "GITHUB_TOKEN"]   # session variables set to emu-proxy-
   - a provider key or forwarder variable as `source`.
   - `url_env`/`token_env` names that emu sets (`EMU_*`, the proxy variables, `GOPROXY`, …) or that a provider
     forwarding sets.
-  - a variable named by two tables.
+  - a variable named by two tables; one table may use its `source` name for a session variable too.
   - a refused forwarded header (`Authorization`, `Cookie`, `Proxy-*`, `Host`, hop-by-hop and framing headers,
     `X-HTTP-Method-Override`, `Forwarded`, `X-Forwarded-*`).
   - more than 8 tables, or more than 32 paths or 16 headers in a table.

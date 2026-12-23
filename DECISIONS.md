@@ -2614,6 +2614,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   It skips another repo's `[repo]` table that is faulty in any way: path gone, not a directory, doubled, relative, or
   an invalid setting value. That repo's restrictions do not apply to this one, and every interactive command still
   fails on it. A fault in the repo's own table, a bad global key or invalid TOML still fails.
+- **Amended (#321):** the tick's `emu run` and `emu import` load for their one repo too, and each `[repo]` table is
+  decoded by itself, so an unknown key or a wrong type stays with its table. A linked worktree's main table counts as
+  its own. `LoadGlobalPolicy` ignores any fault inside a `[repo]` table that is valid TOML.
 - **Rejected:**
   - Warning instead of failing: the review's point is that the restriction goes unnoticed.
   - Matching paths case-insensitively: not verified, and wrong on case-sensitive volumes.
@@ -4564,6 +4567,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     options (policy caps, `--net llm` unless `task_net`, `task_yolo`) and the tool the first session ran, not the
     policy's current one. Its stdin is the detached runner's, `/dev/null`, so codex's `exec` does not wait for end of
     file.
+- **Amended (#350):** omp's text (first run and resume) and codex's first prompt follow `--`. Without it omp reads a
+  leading `@` as a file to attach, and codex reads `review` or `help` as an `exec` subcommand. A leading `-` is still
+  refused for every tool.
 - **Waiting:** a session that ends its turn to ask exits 0 after writing `~/emu-handoff.md` with a section headed
   `## Questions`. `internal/guide` tells it so; `ghctx.HasQuestions` looks for a level 1 to 3 heading of that name
   with a line under it.
@@ -4625,6 +4631,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** deleting or renaming the note at each resume (a write per route, and a window in which a session
   can start without it); a timestamp or a counter in the note (session text); treating every note of a resumed task as
   stale until the session says otherwise (the session cannot be trusted to say it).
+- **Amended (#342):** the record keeps what a send replaced (`before_send`). A send that never ran a session withholds
+  no note: a failed spawn or reset puts `stale_note` and `cancel_by` back, and while the task is `start_failed`
+  readers use the earlier digest.
 
 ### The host tool's lock-down profile is generated, launched under srt and checked (#259, #269) {#D-153}
 
@@ -6525,6 +6534,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task restart` verb (a new verb for what `start` of the same name already means to a
   caller); retrying inside the runner (it would hide a failure that is not transient, such as a refused policy);
   marking every `ended` task retryable (a session that ran may have left work).
+- **Amended (#342):** a `running` record with no pid, older than a minute, reads as `ended` and `start_failed` (unless
+  cancelled): no runner was recorded, so no session ran. A `running` record whose recorded runner is gone stays
+  unmarked.
 
 ### A task command run in a linked worktree names its main checkout's tasks (#54) {#D-240}
 
@@ -9541,6 +9553,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** only the owner's policy decides, read when the state is recorded; no flag or control-surface
   argument exists. A runner that dies and a waiting cap that passes record nothing, so neither notifies. macOS can drop
   a notification without `osascript` failing.
+- **Amended (#342):** a `send --base` whose reset fails notifies that the text was not delivered and the task is still
+  imported. The send had already returned success, so silence would hide the failure.
 
 ### The host keeps a copy of each session's agent transcripts, up to a limit, until the owner deletes it (#256) {#D-562}
 

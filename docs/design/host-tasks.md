@@ -506,7 +506,7 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
 - `send` resumes that id in a new session on the same workspace. A new runner (`emu task runner --resume`) starts the
   session, with a slot of the machine cap taken at the send. It uses the flags of section 13:
   claude `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`,
-  omp `-p --mode json -r ID TEXT`. The options are the first run's, and the tool is the one the first session ran. The
+  omp `-p --mode json -r ID -- TEXT`. The options are the first run's, and the tool is the one the first session ran. The
   runner's stdin is `/dev/null`, as section 13.2 requires for codex.
 - gemini (unverified, section 13.3) and shell are refused with an error and a `try:` line, as is a task with no id.
 - A send is accepted for a `waiting` task (an answer), an `imported` one (a follow-up on reviewed work) and three

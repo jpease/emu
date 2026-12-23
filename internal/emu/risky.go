@@ -25,7 +25,7 @@ func acceptanceOf(p *policy.Policy, root string, all bool) importer.Acceptance {
 // --accept-risky, and root's HEAD now, the base emu import will compare the session's branches with unless the
 // owner moves it.
 func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path) (*importer.PrecheckPolicy, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path) (*
 // repo's verify command for each branch tip. With --task it reviews the branches of that task's workspace; run in a
 // linked worktree, the task is its main checkout's (D-240).
 func Review(c *config.Config, o importer.ReviewOptions) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

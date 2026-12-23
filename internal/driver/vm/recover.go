@@ -124,7 +124,7 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	if p.size, err = d.sizeFor(o, repoRoot); err != nil {
 		return sessionPlan{}, err
 	}
-	pol, err := policy.LoadPolicy(d.c.ConfigDir) // the export leaves out what the repo's policy says, as a session's does
+	pol, err := policy.Load(d.c) // the export leaves out what the repo's policy says, as a session's does
 	if err != nil {
 		return sessionPlan{}, err
 	}

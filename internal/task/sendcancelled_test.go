@@ -202,3 +202,37 @@ func TestACancelBeforeASendsRunnerIsRecordedCancelsTheTask(t *testing.T) {
 		})
 	}
 }
+
+// A cancel that lands while the runner reads the handoff note ends the task, whether the note asks or not.
+func TestACancelWhileTheNoteIsReadEndsTheTask(t *testing.T) {
+	for _, note := range []string{askNote, "done\n"} {
+		f := newFlow(t, tool.ToolClaude)
+		f.h.Handoff = func(tk workspace.Task) ([]byte, error) {
+			_, err := workspace.UpdateTask(f.c, tk, func(cur *workspace.Task) {
+				cur.Status.Cancel = true
+				cur.NoteCancel(workspace.SurfaceTerminal)
+			})
+			return []byte(note), err
+		}
+		f.start(t)
+		if s := f.status(t); s.State != workspace.TaskEnded || !s.Cancel || f.imports != 0 {
+			t.Errorf("note %q: %+v, %d imports; want ended, cancelled, none", note, s, f.imports)
+		}
+	}
+}
+
+// A cancel that lands between the runner's last check and its write of waiting ends the task too.
+func TestAWaitOverACancelEndsTheTask(t *testing.T) {
+	f := newFlow(t, tool.ToolClaude)
+	tk, err := workspace.UpdateTask(f.c, f.task(t, "fix-login"), func(cur *workspace.Task) {
+		cur.Status = workspace.TaskStatus{State: workspace.TaskRunning, Cancel: true}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const oom = "the guest kernel killed 1 process"
+	f.h.wait(tk, 0, oom)
+	if s := f.status(t); s.State != workspace.TaskEnded || !s.Cancel || s.Exit == nil || *s.Exit != 0 || s.GuestOOM != oom {
+		t.Errorf("%+v; want ended, cancelled, exit status 0, the memory kill kept", s)
+	}
+}

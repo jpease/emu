@@ -47,7 +47,7 @@ func pinnedRoute(c *config.Config) func(repopkg.Path) (repopkg.Route, bool, erro
 		if c.ConfigDir == "" {
 			return repopkg.RouteLinux, false, nil
 		}
-		pol, err := policy.LoadPolicy(c.ConfigDir)
+		pol, err := policy.Load(c)
 		if err != nil {
 			return repopkg.RouteLinux, false, err
 		}
@@ -98,6 +98,17 @@ const ScheduleTickEnv = "EMU_SCHEDULE_TICK"
 // ScheduleIdleTimeout is a schedule tick's --idle-timeout default.
 const ScheduleIdleTimeout = sys.Timeout(20 * time.Minute)
 
+// tickConfig is c scoped to the policy of the repo at root (config.Config.PolicyRepo) when a schedule's tick started
+// this command, so another repo's faulty [repo] table does not stop it; else c.
+func tickConfig(c *config.Config, root repopkg.Path) *config.Config {
+	if os.Getenv(ScheduleTickEnv) == "" {
+		return c
+	}
+	scoped := *c
+	scoped.PolicyRepo = root.String()
+	return &scoped
+}
+
 // idleDefault sets a schedule tick's --idle-timeout default when no flag gave one (tick: ScheduleTickEnv is set), and
 // notes that the limit is ignored at a terminal when the flag gave one there. tl is the tool the run takes; one that
 // buffers its output (tool.BuffersOutput: claude -p, gemini -p -o json) gets no default: its silence is its whole run,
@@ -125,7 +136,7 @@ func policyTool(c *config.Config, o *driver.RunOptions, root string) (tool.Tool,
 	if o.Tool != "" {
 		return o.Tool, nil
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return "", err
 	}
@@ -415,6 +426,7 @@ func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, attend
 	if err != nil {
 		return 0, err
 	}
+	c = tickConfig(c, root)
 	if err := repoIdleDefault(c, o, root.String()); err != nil {
 		return 0, err
 	}

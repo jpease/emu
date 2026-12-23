@@ -99,7 +99,10 @@ func TestACancelledTaskDoesNotNotify(t *testing.T) {
 		rc   int
 		// during is true for a cancel that arrives while the session runs, false for one before it.
 		during bool
-	}{{"before the session", 0, false}, {"during the session", 143, true}, {"during a clean session", 0, true}} {
+		// reading is true for a cancel that arrives while the runner reads the handoff note.
+		reading bool
+	}{{"before the session", 0, false, false}, {"during the session", 143, true, false}, {"during a clean session", 0, true, false},
+		{"while the note is read", 0, false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFlow(t, tool.ToolClaude)
 			notes := notesOf(t, f, "task_notify = true\n", "")
@@ -108,12 +111,20 @@ func TestACancelledTaskDoesNotNotify(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if !tc.during {
+			if !tc.during && !tc.reading {
 				cancel()
 			}
 			f.h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
-				cancel()
+				if !tc.reading {
+					cancel()
+				}
 				return tc.rc, "", nil
+			}
+			f.h.Handoff = func(workspace.Task) ([]byte, error) {
+				if tc.reading {
+					cancel()
+				}
+				return []byte(askNote), nil
 			}
 			_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
 			if len(*notes) != 0 {

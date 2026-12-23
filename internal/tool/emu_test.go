@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 )
@@ -86,5 +87,32 @@ func TestRunKeyCommand(t *testing.T) {
 	}
 	if _, err := runKeyCommand(context.Background(), "exit 3"); err == nil {
 		t.Error("a failing command must fail")
+	}
+}
+
+// The limit holds for a pipeline or a list, whose children outlive the killed shell, and a process left holding the
+// output fails the command with none of the output.
+func TestRunKeyCommandForBoundsChildren(t *testing.T) {
+	const limit = 200 * time.Millisecond
+	for _, tc := range []struct {
+		command, out, err string
+	}{
+		{"sleep 5 | cat", "", "timed out after 200ms"},
+		{"sleep 5; true", "", "timed out after 200ms"},
+		{"sleep 5 & echo k", "", "holding its output open"},
+		{"(sleep 0.05; echo k) &", "k\n", ""},
+		{"exit 3", "", "exit status 3"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			out, err := runKeyCommandFor(context.Background(), tc.command, limit, limit)
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("took %v", d)
+			}
+			if string(out) != tc.out || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+				t.Errorf("%q, %v; want %q, error %q", out, err, tc.out, tc.err)
+			}
+		})
 	}
 }

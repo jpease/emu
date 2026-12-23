@@ -52,7 +52,7 @@ func imagesText(c *config.Config, ws []workspace.Info) string {
 
 // imageRows is one row per container workspace whose repo's policy names an image extension.
 func imageRows(c *config.Config, ws []workspace.Info) []imageRow {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil // workStates already reported it
 	}

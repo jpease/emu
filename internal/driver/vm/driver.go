@@ -823,7 +823,7 @@ func (d *Driver) idWait() time.Duration {
 // vmSizeFor is the VM size of a session on repoRoot: --mem and --cpus from the flags or policy. The VMs have no
 // built-in size (DECISIONS D-043), so the --cpus default emu run fills in for containers does not count.
 func vmSizeFor(c *config.Config, o driver.RunOptions, repoRoot string) (vmSize, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return vmSize{}, err
 	}

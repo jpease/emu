@@ -18,7 +18,7 @@ func TestResumeArgsPerTool(t *testing.T) {
 	}{
 		{ToolClaude, []string{"-p", "--resume", testID, "use postgres", "--output-format", "stream-json", "--verbose"}},
 		{ToolCodex, []string{"exec", "resume", testID, "--json", "use postgres"}},
-		{ToolOmp, []string{"-p", "--mode", "json", "-r", testID, "use postgres"}},
+		{ToolOmp, []string{"-p", "--mode", "json", "-r", testID, "--", "use postgres"}},
 	} {
 		got, err := ResumeArgs(tc.tool, testID, "use postgres", "")
 		if err != nil || !slices.Equal(got, tc.want) || !CanResume(tc.tool) {
@@ -48,6 +48,40 @@ func TestResumeArgsRefuseWhatIsNotAnIDOrText(t *testing.T) {
 	}
 }
 
+// omp reads a leading @ as a file to attach and codex exec a subcommand's name as that subcommand, so their text
+// follows "--", after every option.
+func TestTaskTextIsNeverAnOption(t *testing.T) {
+	for _, text := range []string{"@README.md summarise it", "review", "help"} {
+		for _, model := range []string{"", "m1"} {
+			for _, tc := range []struct {
+				name string
+				args func() ([]string, error)
+			}{
+				{"omp", func() ([]string, error) { return PromptArgs(ToolOmp, text, model) }},
+				{"codex", func() ([]string, error) { return PromptArgs(ToolCodex, text, model) }},
+				{"omp resume", func() ([]string, error) { return ResumeArgs(ToolOmp, testID, text, model) }},
+			} {
+				got, err := tc.args()
+				if err != nil || len(got) < 2 || !slices.Equal(got[len(got)-2:], []string{"--", text}) {
+					t.Errorf("%s %q model %q: %q, %v; want the text last, after --", tc.name, text, model, got, err)
+					continue
+				}
+				if i := slices.Index(got, "--model"); model != "" && (i < 0 || i > len(got)-4) {
+					t.Errorf("%s %q: --model not before --: %q", tc.name, text, got)
+				}
+			}
+		}
+	}
+	for _, tl := range []Tool{ToolClaude, ToolCodex, ToolGemini, ToolOmp} {
+		if _, err := PromptArgs(tl, "-x", ""); err == nil {
+			t.Errorf("%s: a prompt starting with - is taken", tl)
+		}
+		if _, err := ResumeArgs(tl, testID, "-x", ""); err == nil {
+			t.Errorf("%s: a text starting with - is taken", tl)
+		}
+	}
+}
+
 // The first run asks each tool for the structured output its id is read from, and gemini keeps its plain prompt.
 func TestPromptArgsAskForStructuredOutput(t *testing.T) {
 	for _, tc := range []struct {
@@ -55,8 +89,8 @@ func TestPromptArgsAskForStructuredOutput(t *testing.T) {
 		want []string
 	}{
 		{ToolClaude, []string{"-p", "fix it", "--output-format", "stream-json", "--verbose"}},
-		{ToolCodex, []string{"exec", "--json", "fix it"}},
-		{ToolOmp, []string{"-p", "--mode", "json", "fix it"}},
+		{ToolCodex, []string{"exec", "--json", "--", "fix it"}},
+		{ToolOmp, []string{"-p", "--mode", "json", "--", "fix it"}},
 		{ToolGemini, []string{"-p", "fix it"}},
 	} {
 		if got, err := PromptArgs(tc.tool, "fix it", ""); err != nil || !slices.Equal(got, tc.want) {
@@ -136,10 +170,10 @@ func TestModelArgsPerTool(t *testing.T) {
 	}{
 		{ToolClaude, []string{"-p", "fix it", "--output-format", "stream-json", "--verbose", "--model", "opus"},
 			[]string{"-p", "--resume", testID, "fix it", "--output-format", "stream-json", "--verbose", "--model", "opus"}},
-		{ToolCodex, []string{"exec", "--json", "--model", "opus", "fix it"},
+		{ToolCodex, []string{"exec", "--json", "--model", "opus", "--", "fix it"},
 			[]string{"exec", "resume", testID, "--json", "--model", "opus", "fix it"}},
-		{ToolOmp, []string{"-p", "--mode", "json", "--model", "opus", "fix it"},
-			[]string{"-p", "--mode", "json", "-r", testID, "--model", "opus", "fix it"}},
+		{ToolOmp, []string{"-p", "--mode", "json", "--model", "opus", "--", "fix it"},
+			[]string{"-p", "--mode", "json", "-r", testID, "--model", "opus", "--", "fix it"}},
 	} {
 		if got, err := PromptArgs(tc.tool, "fix it", "opus"); err != nil || !slices.Equal(got, tc.prompt) {
 			t.Errorf("%s prompt: %q, %v; want %q", tc.tool, got, err, tc.prompt)
