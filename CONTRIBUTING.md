@@ -168,7 +168,8 @@ just integration-images
 ```
 
 On a Linux host this runs `emu build` for the instance, and builds the `shell-prompt` extension one test needs. On macOS,
-where `emu build` does not put images in Docker, it runs `docker build`. Set `BUILDX_BUILDER` to a docker-container
+where `emu build` does not put images in Docker, it runs the same `docker build`, with your agent CLI override if one
+is active. Set `BUILDX_BUILDER` to a docker-container
 builder with a CPU cap to keep the session image's build from taking the whole machine. Run it again after a change to
 `image/`: with `emu-it.emu:latest` missing or built from other assets, the docker package fails before any test and
 names this command.
