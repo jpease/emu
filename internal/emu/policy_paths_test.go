@@ -117,6 +117,28 @@ func readText(t *testing.T, path string) string {
 	return string(b)
 }
 
+// A refresh replaces old copies although the copy, what it holds or its destination is read-only.
+func TestContextRefreshOverReadOnlyDirectories(t *testing.T) {
+	host, agent := agentClone(t)
+	writeAll(t, host, "ref/ro/f")
+	ref, ro := filepath.Join(host, "ref"), filepath.Join(host, "ref/ro")
+	t.Cleanup(func() {
+		for _, d := range []string{ref, ro, filepath.Join(agent, "ref"), filepath.Join(agent, "ref/ro")} {
+			_ = os.Chmod(d, 0o755)
+		}
+	})
+	for _, d := range []string{ro, ref} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		runContext(t, host, agent, []string{"ref"}, nil)
+		runContext(t, host, agent, []string{"ref"}, []string{"ref"})
+		if got := readText(t, filepath.Join(agent, "ref/ro/f")); got != "ref/ro/f\n" {
+			t.Errorf("ref/ro/f = %q with %s read-only", got, d)
+		}
+	}
+}
+
 // Context paths reach the clone, git ignores them, export and the status probe never see them, and every refresh
 // replaces the session's edits with the host's copy.
 func TestContextIsOneWayAndIgnored(t *testing.T) {

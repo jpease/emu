@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -486,7 +487,7 @@ func TestGuestScripts(t *testing.T) {
 		"seed": macLayout.inGuest(wsscript.SeedScript), "probe": macLayout.inGuest(wsscript.SeededProbe), "sync": macLayout.inGuest(wsscript.SyncScript),
 		"export": macLayout.inGuest(wsscript.ExportScript), "status": macLayout.inGuest(wsscript.StatusScript), "clean": macLayout.inGuest(wsscript.CleanScript),
 		"context": macLayout.inGuest(wsscript.ContextScript), "home seed": macLayout.inGuest(wsscript.HomeSeedScript), "selfcheck": macLayout.selfCheck(),
-		"tool": toolScript(macLayout.env),
+		"tool": toolScript(macLayout.env), "access": accessScript,
 	} {
 		if m := stale.FindString(s); m != "" {
 			t.Errorf("%s still names a container path: %q", name, m)
@@ -652,5 +653,54 @@ func TestStripTarAndCacheSizeRefuseExpandingEntries(t *testing.T) {
 				t.Errorf("temp file left behind: %v", ents)
 			}
 		})
+	}
+}
+
+// Modes the agent set that deny their owner fail neither the export's steps nor its clean, and nothing outside what is
+// exported or removed changes mode.
+func TestExportOfUnreadableFilesAndReadOnlyOutput(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the guest's tar is macOS's bsdtar")
+	}
+	home := t.TempDir()
+	l := newLayout(home, filepath.Dir(home), t.TempDir())
+	gitRepo(t, l.repo)
+	writeFile(t, filepath.Join(l.repo, ".gitignore"), "/tmp/\n")
+	outside := filepath.Join(t.TempDir(), "outside")
+	writeFile(t, outside, "x")
+	noRead, readOnly := filepath.Join(l.repo, "tmp/f"), filepath.Join(l.repo, "target/ro")
+	homeFile, homeDir := filepath.Join(home, "notes"), filepath.Join(home, "locked")
+	for _, p := range []string{noRead, filepath.Join(readOnly, "f"), homeFile, filepath.Join(homeDir, "f")} {
+		writeFile(t, p, "x")
+	}
+	if err := os.Symlink(outside, filepath.Join(home, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for p, mode := range map[string]os.FileMode{noRead: 0, readOnly: 0o555, homeFile: 0, homeDir: 0, outside: 0} {
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(readOnly, 0o755)
+		_ = os.Chmod(homeDir, 0o755)
+	})
+	for _, s := range []struct{ name, cmd string }{
+		{"status", l.statusCommand([]string{"/target/"})}, {"clean", l.cleanCommand([]string{"/target/"})},
+		{"repo.tar", l.repoTarCommand()}, {"home.tar", l.homeTarCommand(nil)},
+	} {
+		c := exec.Command("/bin/sh", "-c", s.cmd)
+		c.Env = append(os.Environ(), "HOME="+home)
+		var stderr strings.Builder
+		c.Stderr = &stderr
+		if err := c.Run(); err != nil {
+			t.Errorf("%s: %v: %s", s.name, err, stderr.String())
+		}
+	}
+	if exists(readOnly) {
+		t.Error("the read-only build output survived clean")
+	}
+	if fi, err := os.Stat(outside); err != nil || fi.Mode().Perm() != 0 {
+		t.Errorf("the symlink's target changed: %v, %v", fi, err)
 	}
 }

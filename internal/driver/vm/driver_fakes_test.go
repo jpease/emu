@@ -158,6 +158,7 @@ type rig struct {
 	tunnelPortsDown bool              // the guest's tunnel ports accept no connection
 	tunnelDies      bool              // the fake tunnel's ssh exits 255 as it starts
 	replies         map[string]string // what each labelled guest command prints, for a label a test gives a reply
+	fails           map[string]int    // the exit status of a labelled guest command a test makes fail
 	pfStates        []string          // what the guest's filter probe prints, one per probe, the last repeating; none: loaded
 	pfProbes        int               // the filter probes the guest has answered
 	verifyStatus    string            // what the guest's verify script writes on its status channel; "" driver.VerifyStarted, "none" nothing
@@ -446,6 +447,7 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 	}
 	r.sockets[l] = muxSocket(args)
 	reply, canned := r.replies[l]
+	failRC := r.fails[l]
 	var state string
 	probe := args[len(args)-1] == r.d.plat.lay.filterProbe()
 	if probe {
@@ -458,6 +460,9 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 	r.mu.Unlock()
 	if probe {
 		return out(state + "\n")
+	}
+	if failRC != 0 {
+		return exitCode(failRC)
 	}
 	if canned {
 		return out(reply)

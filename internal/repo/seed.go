@@ -187,10 +187,20 @@ func DefaultTrunk(ctx context.Context, root string) *BranchName {
 	return &b
 }
 
+// CurrentBranch is the branch HEAD of repo is on, without refs/heads/; "" when HEAD is detached or cannot be read. It
+// reads the full ref: git's short form is "heads/NAME" while a tag NAME exists.
+func CurrentBranch(ctx context.Context, repo string) string {
+	out, err := Git(ctx, repo, "symbolic-ref", "-q", "HEAD")
+	name, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/heads/")
+	if err != nil || !ok {
+		return ""
+	}
+	return name
+}
+
 // ResolveSeedSource decides the source from the repo's HEAD and confirms that its commit exists.
 func ResolveSeedSource(ctx context.Context, repo string, requested *BranchName) (SeedSource, error) {
-	cur, _ := Git(ctx, repo, "symbolic-ref", "-q", "--short", "HEAD") // fails on a detached HEAD
-	src := chooseSeedSource(requested, strings.TrimSpace(cur))
+	src := chooseSeedSource(requested, CurrentBranch(ctx, repo))
 	if _, err := Git(ctx, repo, "rev-parse", "--verify", "-q", src.BundleRef()+"^{commit}"); err != nil {
 		if src.branch == "" {
 			return SeedSource{}, sys.Errorf("%s has no commits to seed from", repo)

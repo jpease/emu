@@ -15,6 +15,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
        GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
 cd /work/repo
+` + removeFunc + `
 new=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do new+=("$1"); shift; done
 [ $# -eq 0 ] || shift
@@ -34,13 +35,17 @@ for p in "$@" "${new[@]}"; do
       continue
     fi
   fi
-  rm -rf -- "$p"
+  emu_rm "$p"
 done
 stage=$(mktemp -d /work/.context.XXXXXX)
-trap 'rm -rf "$stage"' EXIT
+trap 'emu_rm "$stage"' EXIT
 if [ ${#new[@]} -gt 0 ]; then tar -xf /in/ctx.tar -C "$stage" --no-same-owner; fi
 for p in "${new[@]}"; do
-  mkdir -p -- "$(dirname -- "$p")"
+  d=./$(dirname -- "$p")
+  mkdir -p -- "$d"
+  if [ ! -L "$d" ] && [ ! -w "$d" ]; then chmod u+rwx "$d"; fi
+  # A directory without write permission cannot be moved to another parent.
+  if [ -d "$stage/$p" ] && [ ! -L "$stage/$p" ]; then chmod u+rwx "$stage/$p"; fi
   mv -- "$stage/$p" "$p"
 done
 ex=.git/info/exclude

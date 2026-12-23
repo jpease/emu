@@ -2,7 +2,8 @@
 
 `emu run` works on one repo. By default that is the git repository containing the current directory, taken at its
 work tree root (`git rev-parse --show-toplevel`). An explicit path may be any directory inside the repo. Outside a
-git work tree, or in a bare repo, the command fails.
+git work tree, or in a bare repo, the command fails. emu ignores `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the
+other variables that tie git to one repository, as git sets them for a hook or a `!` alias.
 
 Contents:
 

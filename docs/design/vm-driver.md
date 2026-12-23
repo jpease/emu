@@ -415,7 +415,8 @@ path (owner decision 2).
       1-second disk poll and its timer.
    8. **Export.** When the tool exits, times out or is interrupted, export as `agent` into the store, capped by
       `importBudget` on the state volume: the bundle (`export`), `repo.tar` (the work tree and `.git` minus output
-      patterns), `home.tar` and the status probe output.
+      patterns), `home.tar` and the status probe output. The status probe runs first and gives the agent back read access
+      to its own files in the clone and in what `home.tar` holds.
    9. **Stop.** Ask the guest to stop (the spike's t62 stopped in 11 s), then delete the clone. Call `vm-pf down` if
       no other emu VM holds a slot, and release the slot.
 5. **Workflow.** `sessionEnded` uses `Status`, which reads the stored probe.

@@ -255,3 +255,25 @@ func TestDropImported(t *testing.T) {
 		t.Errorf("DropImported with b moved = %v, refs left %q; want a refusal and both refs kept", err, refs())
 	}
 }
+
+// A tag named like the checked-out branch does not turn the branch into "heads/NAME" for reports or the name rule.
+func TestCheckedOutBranchNameBesideATagOfTheSameName(t *testing.T) {
+	r := initRepo(t)
+	gitT(t, r, "checkout", "-qb", "main")
+	commitMsg(t, r, map[string]string{"f": "x\n"}, "one")
+	gitT(t, r, "tag", "main")
+	for _, tc := range []struct {
+		name, current string
+		names         []string
+	}{{"on the branch", "main", []string{"main"}}, {"detached", "HEAD", nil}} {
+		if tc.names == nil {
+			gitT(t, r, "checkout", "-q", "--detach")
+		}
+		if got := currentBranch(r); got != tc.current {
+			t.Errorf("%s: currentBranch = %q, want %q", tc.name, got, tc.current)
+		}
+		if got := hostNames(r); !slices.Equal(got, tc.names) {
+			t.Errorf("%s: hostNames = %q, want %q", tc.name, got, tc.names)
+		}
+	}
+}
