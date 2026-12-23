@@ -34,7 +34,11 @@ func lfsExportArgs(ws, image string) []string {
 // driver.ErrNoClone when the workspace volume is gone.
 func (d Driver) ExportLFS(ctx context.Context, slug repo.Slug, oids []string, w io.Writer) error {
 	ws := workspaceVolume(slug)
-	if !dockercli.VolumeExists(ctx, ws) {
+	exists, err := dockercli.VolumeExists(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return driver.ErrNoClone
 	}
 	h := newHelper(ctx, lfsExportArgs(ws, d.Config.Image))

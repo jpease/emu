@@ -13,6 +13,21 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
+func TestDeadlineUntil(t *testing.T) {
+	for _, tc := range []struct {
+		now  time.Time
+		want time.Duration
+	}{
+		{time.Unix(990, 500_000_000), 9500 * time.Millisecond},
+		{time.Unix(1000, 0), 0},
+		{time.Unix(1002, 0), -2 * time.Second},
+	} {
+		if got := Deadline(1000).until(tc.now); got != tc.want {
+			t.Errorf("until(%d) = %s, want %s", tc.now.UnixNano(), got, tc.want)
+		}
+	}
+}
+
 func TestDeadlineAfter(t *testing.T) {
 	for _, tc := range []struct {
 		start time.Time

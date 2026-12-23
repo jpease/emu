@@ -1,11 +1,92 @@
 package docker
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
+
+// seedInFakeDocker runs ensureSeeded in dir for a new one-commit repository there, and returns its error and the
+// calls the fake docker got.
+func seedInFakeDocker(t *testing.T, ctx context.Context, dir string) (calls string, err error) {
+	t.Helper()
+	host := filepath.Join(dir, "repo")
+	for _, a := range [][]string{{"init", "-q", "-b", "main", host}, {"-C", host, "-c", "user.name=t", "-c", "user.email=t@t",
+		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		if out, err := exec.Command("git", a...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v\n%s", a, err, out)
+		}
+	}
+	c := &config.Config{Image: "img", TmpDir: filepath.Join(dir, "tmp"), StateDir: filepath.Join(dir, "state")}
+	slug := repo.SlugFor(host)
+	_, err = ensureSeeded(c, ctx, host, slug, workspaceVolume(slug), nil, nil, "")
+	b, readErr := os.ReadFile(filepath.Join(dir, "calls"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return string(b), err
+}
+
+func assertWorkspaceUntouched(t *testing.T, calls string) {
+	t.Helper()
+	for _, bad := range []string{"volume rm", "volume create", "run "} {
+		if strings.Contains(calls, bad) {
+			t.Errorf("docker %s ran on a workspace emu could not look at:\n%s", bad, calls)
+		}
+	}
+}
+
+func TestSeedLeavesAWorkspaceItCannotSee(t *testing.T) {
+	dir, child := inFakeDocker(t, "case \"$1 $2\" in 'volume inspect'|'volume ls') kill -INT $PPID; sleep 0.2; exit 130 ;; esac\n")
+	if !child {
+		return
+	}
+	ctx, release := signal.NotifyContext(context.Background(), syscall.SIGINT)
+	defer release()
+	calls, err := seedInFakeDocker(t, ctx, dir)
+	var exit sys.ExitError
+	if !errors.As(err, &exit) || exit.Code != 130 {
+		t.Errorf("err = %v, want exit 130", err)
+	}
+	assertWorkspaceUntouched(t, calls)
+}
+
+func TestSeedRefusesWhenTheVolumeCheckFails(t *testing.T) {
+	dir, child := inFakeDocker(t, "[ \"$1\" = volume ] && [ ! -e \"$dir/failed\" ] && { : > \"$dir/failed\"; exit 1; }\nexit 0\n")
+	if !child {
+		return
+	}
+	calls, err := seedInFakeDocker(t, context.Background(), dir)
+	var exit sys.ExitError
+	if err == nil || errors.As(err, &exit) && exit.Code == 130 {
+		t.Errorf("err = %v, want a failure that is not an interrupt", err)
+	}
+	assertWorkspaceUntouched(t, calls)
+}
+
+func TestSeedRemovesTheVolumeItCreatedWhenSeedingFails(t *testing.T) {
+	dir, child := inFakeDocker(t, "[ \"$1\" = run ] && exit 1\nexit 0\n")
+	if !child {
+		return
+	}
+	calls, err := seedInFakeDocker(t, context.Background(), dir)
+	if err == nil {
+		t.Error("a failed seed returned no error")
+	}
+	if n := strings.Count(calls, "volume rm "); n != 1 {
+		t.Errorf("volume rm ran %d times, want once:\n%s", n, calls)
+	}
+}
 
 func TestSeededFromStatus(t *testing.T) {
 	for _, tc := range []struct {

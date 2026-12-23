@@ -342,6 +342,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   are un-deferred, since they add per-session components to manage (owner decision).
 - **Amended (#110):** the Linux VM route's proxy VM has a supervisor (D-464). It owns that VM alone, not any session's
   lifecycle; the watcher and the reaper stay the sessions' enforcement.
+- **Amended (#308):** `emu run`'s own timer runs to the label's deadline, and the deadline is set after the image
+  builds, so the reaper cannot reach it early.
 
 ### Session watcher takes over enforcement when emu run dies (#138-#141) {#D-014}
 
@@ -378,6 +380,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     and not the disk (#270).
   - One `emu reap` takes 0.10 s real and 0.08 s CPU (0.04 user + 0.04 sys; #256). Almost all of it is the
     `docker version` daemon liveness probe in `NeedDocker`.
+- **Amended (#336):** `emu run` ends the watcher only when the session container is gone. When it cannot remove it, as
+  after a Docker restart, it says so and leaves the watcher to take over.
 
 ### Free-space floor on the session's disk {#D-015}
 
@@ -6455,6 +6459,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     networks (`ReconnectProxy`), which tolerates a join that already exists.
   - `TestConcurrentUpsRecreateOnce` races two starts through a fake compose project that fails overlapping runs, as
     compose does; both start and the proxy is recreated once. The real two-start race is left to the integration run.
+- **Amended (#337):** every join of the proxy or the Go module proxy tolerates one that already exists, a session's own
+  and a verify run's too, since a rejoin may come first.
 - **Rejected:** retrying a failed compose run (it still races, and a second recreate drops the first start's
   network); a lock around the whole session start (it would serialize every session's start, not only the proxy's);
   killing the compose run with its emu (a parent-death signal exists on Linux only and ends `docker` alone; the

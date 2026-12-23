@@ -1,11 +1,34 @@
 package docker
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
 	"testing"
 )
+
+func TestVolumeExists(t *testing.T) {
+	const name = "emu-ws-app-1a2b3c"
+	for _, tc := range []struct {
+		desc, out    string
+		err          error
+		exists, fail bool
+	}{
+		{desc: "the name alone", out: name + "\n", exists: true},
+		{desc: "no output"},
+		{desc: "a longer name only", out: name + "-old\n"},
+		{desc: "docker fails", err: errors.New("exit status 1"), fail: true},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			stubDaemon(t, func([]string) ([]byte, error) { return []byte(tc.out), tc.err })
+			got, err := VolumeExists(context.Background(), name)
+			if got != tc.exists || (err != nil) != tc.fail {
+				t.Errorf("VolumeExists = %v, %v", got, err)
+			}
+		})
+	}
+}
 
 func TestFindDocker(t *testing.T) {
 	home := "/Users/u"

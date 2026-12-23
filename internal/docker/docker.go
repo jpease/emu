@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/jpease/emu/internal/sys"
@@ -116,6 +118,11 @@ func errDaemonHung(goos string) error {
 	return sys.Errorf("Docker did not answer within %s; it may be hung: restart it (%s)", versionTimeout, DaemonHint(goos))
 }
 
-func VolumeExists(ctx context.Context, name string) bool {
-	return DockerQuiet(ctx, "volume", "inspect", name) == nil
+// VolumeExists reports whether Docker has a volume called name. A docker that fails is an error, never "no volume".
+func VolumeExists(ctx context.Context, name string) (bool, error) {
+	out, err := ask(ctx, "volume", "ls", "--quiet", "--filter", "name="+name)
+	if err != nil {
+		return false, sys.Errorf("cannot tell whether Docker volume %s exists: %v", name, err)
+	}
+	return slices.Contains(strings.Fields(string(out)), name), nil
 }

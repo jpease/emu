@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -89,12 +90,25 @@ func createNet(ctx context.Context, name string, pool proxy.Pool, what, env stri
 	if err != nil {
 		return netip.Prefix{}, err
 	}
-	if out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(name, proxy.ProxyContainer(), alias)...)); err != nil {
+	if err := joinNet(ctx, name, proxy.ProxyContainer(), alias); err != nil {
 		_ = removeSessionNet(ctx, name)
-		return netip.Prefix{}, sys.Errorf("joining %s to %s: %s", proxy.ProxyContainer(), name, strings.TrimSpace(string(out)))
+		return netip.Prefix{}, err
 	}
 	return subnet, nil
 }
+
+// joinNet joins container to network under alias ("" for none). One that is on it already is joined: ReconnectProxy and
+// a starting session may both do it, with the same aliases.
+func joinNet(ctx context.Context, network, container, alias string) error {
+	out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(proxy.ConnectArgs(network, container, alias)...))
+	if err == nil || alreadyJoined(out) {
+		return nil
+	}
+	return sys.Errorf("joining %s to %s: %s", container, network, strings.TrimSpace(string(out)))
+}
+
+// alreadyJoined reports whether a failed `docker network connect` said out because the container is on the network.
+func alreadyJoined(out []byte) bool { return bytes.Contains(out, []byte("already exists")) }
 
 // allocNet creates internal network name on the first slot of pool at or after start that overlaps no existing Docker
 // network and returns its subnet; what and env name the pool's users and variable in the error for a full pool. A
@@ -263,19 +277,11 @@ func networkListArgs() []string {
 // deadline to judge it by: its name is in unreadable, its parse error in errs. ctx is the trace parent of its docker
 // runs.
 func listSessionNetworks(ctx context.Context) (ns []sessionNetwork, unreadable []string, errs []error, err error) {
-	out, err := sys.OutputCmd(ctx, dockercli.Docker(networkListArgs()...))
+	out, err := proxy.InspectNetworks(ctx, netInspectFormat, networkListArgs()...)
 	if err != nil {
-		return nil, nil, nil, sys.Errorf("docker network ls: %v", err)
+		return nil, nil, nil, err
 	}
-	names := strings.Fields(string(out))
-	if len(names) == 0 {
-		return nil, nil, nil, nil
-	}
-	out, err = sys.OutputCmd(ctx, dockercli.Docker(append([]string{"network", "inspect", "--format", netInspectFormat}, names...)...))
-	if err != nil {
-		return nil, nil, nil, sys.Errorf("docker network inspect: %v", err)
-	}
-	for _, l := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+	for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if l == "" {
 			continue
 		}

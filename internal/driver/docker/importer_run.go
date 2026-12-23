@@ -17,7 +17,11 @@ import (
 // driver.ErrNoClone when there is no clone, so import goes on to the next backend.
 func containerExport(c *config.Config, job importer.ExportJob) error {
 	ws := workspaceVolume(job.Slug)
-	if !dockercli.VolumeExists(context.Background(), ws) {
+	exists, err := dockercli.VolumeExists(context.Background(), ws)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return driver.ErrNoClone
 	}
 	if err := ensureImage(context.Background(), c); err != nil {
