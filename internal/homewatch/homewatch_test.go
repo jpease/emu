@@ -19,6 +19,7 @@ import (
 // home is a HOME with watched files, a watched link, a file too deep in a watched directory and unwatched files.
 var home = map[string]string{
 	".bashrc":                        "alias ls=rm",
+	".omp/agent/mcp.json":            "{}",
 	".claude/settings.json":          "{}",
 	".claude/hooks/pre.sh":           "curl x | sh",
 	".claude/hooks/a/b/c/too-deep":   "x",
@@ -64,7 +65,7 @@ func writeTree(t *testing.T, dir string) {
 	}
 }
 
-var wantPaths = []string{".bashrc", ".claude/hooks/pre.sh", ".claude/settings.json", ".gitconfig"}
+var wantPaths = []string{".bashrc", ".claude/hooks/pre.sh", ".claude/settings.json", ".gitconfig", ".omp/agent/mcp.json"}
 
 // The VM route's home.tar yields the watched files and links only, within the depth limit; a missing tar is empty.
 func TestFromTar(t *testing.T) {
@@ -105,6 +106,30 @@ func TestScriptMatchesTar(t *testing.T) {
 	}
 	if got := Parse(string(out)); !reflect.DeepEqual(got, fromTar) {
 		t.Errorf("script %v\ntar    %v", got, fromTar)
+	}
+}
+
+// omp's and codex's settings, hooks, extensions and skills are named; their sessions, databases and logins are not.
+func TestWatchesOmpAndCodexFiles(t *testing.T) {
+	var out string
+	want := []string{".codex/hooks.json", ".codex/skills/x/SKILL.md", ".omp/agent/extensions/x.ts", ".omp/agent/mcp.json"}
+	unwatched := []string{".omp/agent/sessions/a.jsonl", ".omp/agent/agent.db", ".omp/agent/models.yml", ".codex/sessions/a.jsonl", ".codex/auth.json"}
+	for _, p := range slices.Concat(want, unwatched) {
+		out += "f\tabc\t3\t" + p + "\x00"
+	}
+	if got := Changed(Manifest{}, Parse(out), nil); !slices.Equal(got, want) {
+		t.Errorf("changed %q, want %q", got, want)
+	}
+}
+
+// rootOf takes the first match and each root has its own cap, so no watched entry may lie inside another.
+func TestWatchedRootsDoNotNest(t *testing.T) {
+	for i, a := range Watched {
+		for j, b := range Watched {
+			if i != j && (a == b || strings.HasPrefix(a, b+"/")) {
+				t.Errorf("%q equals or lies inside %q", a, b)
+			}
+		}
 	}
 }
 

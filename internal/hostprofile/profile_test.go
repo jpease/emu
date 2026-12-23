@@ -211,7 +211,7 @@ func TestEnvironPassesOnlyWhatTheToolNeeds(t *testing.T) {
 func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 	p, _ := Generate(Claude, envFor(Claude), Options{})
 	cmd := strings.Join(p.Argv, " ")
-	if !strings.HasSuffix(cmd, "--tools Read,Grep,Glob,AskUserQuestion") || !strings.Contains(cmd, "--setting-sources  --strict-mcp-config") {
+	if !strings.Contains(cmd, "--tools Read,Grep,Glob,AskUserQuestion --settings ") || !strings.Contains(cmd, "--setting-sources  --strict-mcp-config") {
 		t.Errorf("claude command: %s", cmd)
 	}
 	pw, _ := Generate(Claude, envFor(Claude), Options{Web: true})
@@ -244,6 +244,29 @@ func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 	for _, f := range pc.Files {
 		if filepath.Base(f.Path) == "config.toml" && (!strings.Contains(f.Content, "shell_tool = false") || !strings.Contains(f.Content, `web_search = "disabled"`)) {
 			t.Errorf("codex config: %s", f.Content)
+		}
+	}
+}
+
+// claude's --mcp-config and --tools take every following argument that is not a flag, so a bare prompt after the
+// profile's arguments must not follow either list.
+func TestClaudeCommandTakesABarePrompt(t *testing.T) {
+	for _, o := range []Options{{}, {Web: true}} {
+		e := envFor(Claude)
+		p, err := Generate(Claude, e, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := p.Command([]string{"fix it"})
+		want := []string{"--append-system-prompt-file", filepath.Join(e.Dir(Claude), GuideName), "fix it"}
+		if got := cmd[len(cmd)-3:]; !slices.Equal(got, want) {
+			t.Errorf("%+v: command ends %q, want %q", o, got, want)
+		}
+		for _, flag := range []string{"--mcp-config", "--tools"} {
+			i := slices.Index(cmd, flag)
+			if i < 0 || !strings.HasPrefix(cmd[i+2], "-") {
+				t.Errorf("%+v: %s is missing or its list is not ended by a flag: %q", o, flag, cmd)
+			}
 		}
 	}
 }
@@ -368,6 +391,46 @@ func TestUntrackedCollapsesDirectoriesAndListsIgnored(t *testing.T) {
 	}
 }
 
+// srt denies a link's target with the link, so a link is left out, and what it leads to keeps its own rule.
+func TestUntrackedLeavesSymlinksOut(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=a@b", "-c", "user.name=n"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", ".")
+	for _, d := range []string{"src", "cache"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"AGENTS.md", "src/a.txt", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"CLAUDE.md": "AGENTS.md", "latest": "src", "n": "notes.txt", "self": ".", "gone": "nowhere", "cache/agents": "../AGENTS.md",
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("add", "AGENTS.md", "src/a.txt")
+	run("commit", "-qm", "init")
+	got, err := Untracked(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"cache/", "notes.txt"}; !slices.Equal(got, want) {
+		t.Errorf("untracked = %v, want %v", got, want)
+	}
+}
+
 // git does not descend into a submodule, so its untracked and ignored files, and those of a submodule inside it, must
 // be listed by their own `ls-files` and end up in the generated denyRead.
 func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
@@ -406,6 +469,9 @@ func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
 	write(filepath.Join(repo, "vendor/api/.env"), "SECRET")
 	write(filepath.Join(repo, "vendor/api/notes.txt"), "n")
 	write(filepath.Join(repo, "vendor/api/deep/scratch.txt"), "s")
+	if err := os.Symlink("tracked.txt", filepath.Join(repo, "vendor/api/link")); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := Untracked(repo)
 	if err != nil {
@@ -415,6 +481,9 @@ func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("untracked = %v, missing %q", got, want)
 		}
+	}
+	if slices.Contains(got, "vendor/api/link") {
+		t.Errorf("untracked = %v, lists a symlink", got)
 	}
 	for _, p := range got {
 		if p == "vendor/" || p == "vendor/api/" || p == "vendor/api/deep/" {

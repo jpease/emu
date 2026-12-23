@@ -8,9 +8,9 @@
 --strict-mcp-config
 --mcp-config
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/mcp.json
+--tools
+Read,Grep,Glob,AskUserQuestion,WebSearch
 --settings
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/settings.json
 --append-system-prompt-file
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/host-agent-guide.md
---tools
-Read,Grep,Glob,AskUserQuestion,WebSearch
