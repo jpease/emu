@@ -291,6 +291,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `--wait` or spent on a leftover clone no longer shortens the session. `emu run --wait` now queues for a leftover
   clone's export too, and only `emu run` suggests `--wait`. A run warns when the shared login ends before the deadline.
   ^C while a leftover's export is queued or running now exits 130 without advising to discard the clone. (#296)
+- A git repository nested in the workspace no longer makes the export fail. It is left out and named, and `emu rm`,
+  `emu gc --delete` and `emu run --fresh` keep its workspace unless you pass `--force`. `emu ls --json` adds
+  `unimported.nested` (#283).
+- `emu import` works again after the export of a detached HEAD or an unfinished rebase was interrupted. Commits that
+  only the leftover `emu-detached-head` or `emu-rebasing-head` holds arrive on `emu-earlier-head/<commit>` (#284).
+- New files are exported and counted as unimported work when the clone sets `status.showUntrackedFiles=no`, and a
+  workspace on a branch without a commit is measured again (#314).
 
 ## [0.5.0] - 2026-12-16
 

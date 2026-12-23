@@ -73,6 +73,11 @@ func TestProbeOutcome(t *testing.T) {
 		{"-\nworktree " + other + "\n", 0, withWip, WorkState{Dirty: true}},
 		{"-\nworktree " + tree + "\n" + known + "\n", 0, withWip, WorkState{}},
 		{"-\nworktree x\n", 0, host, WorkState{Unknown: "unreadable status"}},
+		{"-\nnested 2\n", 0, host, WorkState{Nested: 2}},
+		{"-\nworktree " + other + "\nnested 1\n" + mine + "\n", 0, withWip, WorkState{Commits: 1, Dirty: true, Nested: 1}},
+		{"-\nnested 0\n", 0, host, WorkState{Unknown: "unreadable status"}},
+		{"-\nnested x\n", 0, host, WorkState{Unknown: "unreadable status"}},
+		{"-\nnested 1\nnested 1\n", 0, host, WorkState{Unknown: "unreadable status"}},
 		{"", ProbeUnseeded, host, WorkState{}},
 		{"", ProbeTampered, host, WorkState{Unknown: "probe output was tampered with"}},
 		{"x\n", 0, host, WorkState{Unknown: "unreadable status"}},
@@ -97,6 +102,8 @@ func TestWorkStateString(t *testing.T) {
 		{WorkState{Commits: 4, Dirty: true}, "4 commits, uncommitted changes"},
 		{WorkState{Dirty: true}, "uncommitted changes"},
 		{WorkState{Unknown: "repo moved or deleted"}, "unknown (repo moved or deleted)"},
+		{WorkState{Nested: 1}, "1 nested git repository"},
+		{WorkState{Commits: 1, Dirty: true, Nested: 2}, "1 commit, uncommitted changes, 2 nested git repositories"},
 	} {
 		if got := tc.s.String(); got != tc.want {
 			t.Errorf("%+v.String() = %q, want %q", tc.s, got, tc.want)
@@ -138,6 +145,13 @@ func TestRemovableNamesTheFix(t *testing.T) {
 	}
 	if err := Removable(w, WorkState{Unknown: "x"}, false, "emu rm --force a"); !errors.As(err, &r) || r.Try != "emu rm --force a" {
 		t.Errorf("unmeasurable work: %v, want try: emu rm --force a", err)
+	}
+	if err := Removable(w, WorkState{Nested: 1}, false, "emu rm --force a"); !errors.As(err, &r) || r.Try != "emu rm --force a" ||
+		!strings.Contains(err.Error(), "emu import cannot bring nested repositories back") {
+		t.Errorf("nested repository only: %v, want try: emu rm --force a", err)
+	}
+	if err := Removable(w, WorkState{Nested: 1}, true, "emu rm --force a"); err != nil {
+		t.Errorf("forced: %v", err)
 	}
 }
 

@@ -729,11 +729,15 @@ func planTask(c *config.Config, t Task, b TaskBackend, archive bool) (lock *Lock
 
 // unimportedTask is planTask's refusal of t holding work st: emu import --task brings it back, unless t's record names
 // another repository than the one at t.Repo (a new clone at the path, or history rewritten since), which that import
-// refuses; emu rm --archive then saves it before the removal (D-320).
+// refuses; emu rm --archive then saves it before the removal (D-320). Neither saves a nested repository, so a task
+// holding nothing else is sent to --force.
 func unimportedTask(c *config.Config, t Task, st WorkState) (why, try string) {
 	why = "holds unimported work: " + st.String()
-	if st.Unknown != "" {
+	switch {
+	case st.Unknown != "":
 		why = "holds work that cannot be measured: " + st.Unknown
+	case !st.Importable():
+		return why + "; emu import cannot bring nested repositories back, and --force deletes them", "emu rm --force " + t.Slug.String()
 	}
 	if other, err := OtherRepo(c, t.Slug, repo.Path{Root: t.Repo}); err == nil && other != "" {
 		return why + "; it was seeded from " + other + ", a different repository than the one there now, so emu import --task " +

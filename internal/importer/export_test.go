@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,17 +174,24 @@ func TestExportOnBranchAddsNothing(t *testing.T) {
 	}
 }
 
-// A branch the agent made under the transient name must survive: the export fails instead of overwriting it.
+// Work that only a branch of the agent's under the transient name holds is exported beside HEAD, and stays in the clone.
 func TestExportKeepsBranchWithTransientName(t *testing.T) {
 	_, agent := agentClone(t)
-	gitT(t, agent, "branch", DetachedBranch)
-	gitT(t, agent, "checkout", "-q", "--detach")
+	gitT(t, agent, "checkout", "-q", "-b", DetachedBranch)
+	gitT(t, agent, "commit", "-q", "--allow-empty", "-m", "the agent's branch")
+	kept := gitT(t, agent, "rev-parse", "HEAD")
+	gitT(t, agent, "checkout", "-q", "--detach", "HEAD~1")
 	gitT(t, agent, "commit", "-q", "--allow-empty", "-m", "detached work")
-	before := gitT(t, agent, "rev-parse", DetachedBranch)
-	if _, err := runExport(t, agent); err == nil {
-		t.Error("export succeeded over an existing branch")
+	bundle, err := runExport(t, agent)
+	if err != nil {
+		t.Fatalf("export: %v", err)
 	}
-	if got := gitT(t, agent, "rev-parse", DetachedBranch); got != before {
-		t.Errorf("%s moved: %s -> %s", DetachedBranch, before, got)
+	heads := exportedHeads(t, agent, bundle)
+	if got := parseHeadState(heads); got != (headState{detached, gitT(t, agent, "rev-parse", "HEAD")}) {
+		t.Errorf("state = %+v, want detached at HEAD", got)
+	}
+	earlier := "emu-earlier-head/" + kept
+	if !slices.ContainsFunc(heads, func(h head) bool { return h.branch == earlier && h.sha == kept }) || gitT(t, agent, "rev-parse", earlier) != kept {
+		t.Errorf("the agent's branch is not kept: %+v", heads)
 	}
 }

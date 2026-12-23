@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -28,6 +29,7 @@ type probe struct {
 	tree       string   // tree of the uncommitted work as export would commit it; "" when the work tree matches HEAD
 	worktrees  []string // the same for each linked worktree with uncommitted work
 	candidates []string // commits none of the haves reach; the host may still hold some
+	nested     int      // git repositories inside the work trees, which export does not take
 }
 
 var objectOrDash = regexp.MustCompile(`^(-|[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -42,17 +44,33 @@ func parseProbe(out string) (probe, error) {
 		p.tree = lines[0]
 	}
 	for _, l := range lines[1:] {
-		tree, isTree := strings.CutPrefix(l, "worktree ")
-		switch {
-		case isTree && repo.ObjectID.MatchString(tree):
-			p.worktrees = append(p.worktrees, tree)
-		case !isTree && repo.ObjectID.MatchString(l):
-			p.candidates = append(p.candidates, l)
-		default:
+		if !p.add(l) {
 			return probe{}, sys.Errorf("unexpected status output: %q", l)
 		}
 	}
 	return p, nil
+}
+
+// add takes one line after the report's first, and says whether it is one the status script prints.
+func (p *probe) add(l string) bool {
+	if count, ok := strings.CutPrefix(l, "nested "); ok {
+		n, err := strconv.Atoi(count)
+		if err != nil || n <= 0 || p.nested != 0 {
+			return false
+		}
+		p.nested = n
+		return true
+	}
+	tree, isTree := strings.CutPrefix(l, "worktree ")
+	switch {
+	case isTree && repo.ObjectID.MatchString(tree):
+		p.worktrees = append(p.worktrees, tree)
+	case !isTree && repo.ObjectID.MatchString(l):
+		p.candidates = append(p.candidates, l)
+	default:
+		return false
+	}
+	return true
 }
 
 // dirty reports whether any uncommitted work the probe found is a tree the host does not hold on an imported WIP
@@ -70,15 +88,19 @@ func (p probe) dirty(held map[string]bool) bool {
 }
 
 // WorkState is what deleting a workspace would lose: commits the host repo lacks and uncommitted changes, in the main
-// work tree or a linked worktree, it does not hold on an imported WIP branch. unknown, when set, says why that could
-// not be measured.
+// work tree or a linked worktree, it does not hold on an imported WIP branch, and git repositories nested in those
+// trees, which no import brings back. unknown, when set, says why that could not be measured.
 type WorkState struct {
 	Commits int
 	Dirty   bool
 	Unknown string
+	Nested  int
 }
 
-func (s WorkState) Clean() bool { return s.Unknown == "" && s.Commits == 0 && !s.Dirty }
+func (s WorkState) Clean() bool { return s.Unknown == "" && !s.Importable() && s.Nested == 0 }
+
+// Importable says whether emu import has something to bring back.
+func (s WorkState) Importable() bool { return s.Commits > 0 || s.Dirty }
 
 func (s WorkState) String() string {
 	if s.Unknown != "" {
@@ -94,6 +116,12 @@ func (s WorkState) String() string {
 	if s.Dirty {
 		parts = append(parts, "uncommitted changes")
 	}
+	switch {
+	case s.Nested == 1:
+		parts = append(parts, "1 nested git repository")
+	case s.Nested > 1:
+		parts = append(parts, fmt.Sprintf("%d nested git repositories", s.Nested))
+	}
 	if len(parts) == 0 {
 		return "none"
 	}
@@ -108,7 +136,7 @@ func ProbeOutcome(out string, rc int, host HostView) WorkState {
 		if err != nil {
 			return WorkState{Unknown: "unreadable status"}
 		}
-		s := WorkState{Dirty: p.dirty(host.wipTrees)}
+		s := WorkState{Dirty: p.dirty(host.wipTrees), Nested: p.nested}
 		if len(p.candidates) > 0 {
 			n, err := host.lacking(p.candidates)
 			if err != nil {
@@ -128,14 +156,16 @@ func ProbeOutcome(out string, rc int, host HostView) WorkState {
 }
 
 // Removable refuses to delete a workspace holding work the host lacks, or whose work cannot be measured, unless
-// forced. forceCmd is the running command with --force, which the refusal names when the work cannot be measured;
-// work that exists is first sent to emu import.
+// forced. forceCmd is the running command with --force, which the refusal names when the work cannot be measured or
+// emu import can bring none of it back; other work is first sent to emu import.
 func Removable(w Info, s WorkState, force bool, forceCmd string) error {
 	switch {
 	case force || s.Clean():
 		return nil
 	case s.Unknown != "":
 		return sys.Refuse(fmt.Sprintf("cannot tell whether %s holds work emu import has not brought back (%s); --force deletes it anyway", w, s.Unknown), forceCmd)
+	case !s.Importable():
+		return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); emu import cannot bring nested repositories back, and --force deletes them", w, s), forceCmd)
 	}
 	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); import it first, or --force deletes it", w, s), importCmd(w))
 }

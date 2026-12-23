@@ -8,9 +8,12 @@ package wsscript
 // scratch index and object directory so the workspace is not written. Then a line "worktree <tree>" for each linked
 // worktree with uncommitted work, the tree export would commit to its emu-wip-worktree/<id> branch; the workspace is
 // mounted elsewhere than in the session, so a worktree path under the session's /work/ is read under $EMU_REPO's
-// parent, and a worktree whose directory is gone counts no uncommitted work, as export can take none from it. The
-// rest are the commits on the workspace's branches, tags, stash entries, HEAD and the linked worktrees' HEADs that none
-// of the haves it holds reach; export bundles the stash entries and the tags no branch holds, so an import clears them. It exits 3 when the workspace holds no finished clone.
+// parent, and a worktree whose directory is gone counts no uncommitted work, as export can take none from it. A line
+// "nested <count>" follows when the work trees hold git repositories of their own, which export does not take (see
+// emu_tree); only the count is printed, as a path with a newline could forge a line. The rest are the commits on the
+// workspace's branches, tags, stash entries, HEAD (none when HEAD is unborn) and the linked worktrees' HEADs that none
+// of the haves it holds reach; export bundles the stash entries and the tags no branch holds, so an import clears them.
+// It exits 3 when the workspace holds no finished clone.
 const StatusScript = `
 set -e
 cd "$EMU_REPO" 2>/dev/null && [ -d .git ] || exit 3
@@ -30,18 +33,23 @@ while IFS=$'\t' read -r id wt; do
 done < "$tmp/worktrees"
 git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="commit"||$1=="tag"{print "^"$2}' > "$tmp/known"
 git reflog show --format=%H refs/stash > "$tmp/stashes" 2>/dev/null || :
-git rev-list --branches --tags HEAD "${heads[@]}" $(cat "$tmp/stashes") --stdin < "$tmp/known" > "$tmp/new"
+at=HEAD
+git rev-parse -q --verify HEAD >/dev/null || at=
+git rev-list --branches --tags $at "${heads[@]}" $(cat "$tmp/stashes") --stdin < "$tmp/known" > "$tmp/new"
 mkdir "$tmp/objects"
 export GIT_OBJECT_DIRECTORY="$tmp/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$root/.git/objects"
 { cat "$tmp/excludes"; emu_nested "$root" "$tmp/worktrees"; } > "$tmp/main.excludes"
-tree=$(emu_tree "$tmp/index" "$tmp/main.excludes")
+: > "$tmp/nested"
+tree=$(emu_tree "$tmp/index" "$tmp/main.excludes" "$tmp/nested" "$tmp/worktrees")
 echo "${tree:--}"
 while IFS=$'\t' read -r id wt; do
   if [ -z "$wt" ] || [ ! -d "$wt" ]; then continue; fi
   { cat "$tmp/excludes"; emu_nested "$wt" "$tmp/worktrees"; } > "$tmp/wt.excludes"
   rm -f "$tmp/wt.index"
-  t=$(cd "$wt" && export GIT_DIR="$root/.git/worktrees/$id" GIT_WORK_TREE="$wt" && emu_tree "$tmp/wt.index" "$tmp/wt.excludes")
+  t=$(cd "$wt" && export GIT_DIR="$root/.git/worktrees/$id" GIT_WORK_TREE="$wt" && emu_tree "$tmp/wt.index" "$tmp/wt.excludes" "$tmp/nested" "$tmp/worktrees")
   if [ -n "$t" ]; then echo "worktree $t"; fi
 done < "$tmp/worktrees"
+n=$(LC_ALL=C tr -dc '\000' < "$tmp/nested" | wc -c)
+if [ $((n)) -gt 0 ]; then echo "nested $((n))"; fi
 cat "$tmp/new"
 `

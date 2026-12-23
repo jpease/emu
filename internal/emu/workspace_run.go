@@ -423,7 +423,7 @@ func removableIdle(c *config.Config, mine []workspace.Info, lock *workspace.Lock
 // than the one now at its path cannot be imported, so that refusal names --archive instead of emu import (D-320).
 func rmRemovable(c *config.Config, w workspace.Info, s workspace.WorkState, given *repopkg.Path) error {
 	err := workspace.Removable(w, s, false, sys.Rerun("--force"))
-	if err == nil || s.Unknown != "" {
+	if err == nil || !s.Importable() {
 		return err
 	}
 	root, why := sourceOf(w, given)
