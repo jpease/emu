@@ -128,6 +128,48 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vso
     return c
 }
 
+// The guest provisioning API came with the macOS 27 SDK. Virtualization is version 308 in the 27.3 SDK and 259 in the
+// 26.5 one. The compiler's version would not do: a new compiler can build against an older SDK.
+#if canImport(Virtualization, _version: 260)
+let builtWithProvisioning = true
+
+/// Start options that have the guest's Setup Assistant make the administrator `user`, with Remote Login on.
+func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+    guard #available(macOS 27, *) else { throw Failure("--provision needs macOS 27 on the host") }
+    let account = VZMacGuestProvisioningOptions()
+    account.fullName = user
+    account.username = user
+    account.password = password
+    account.logsInAutomatically = false
+    account.enablesRemoteLogin = true
+    let options = VZMacOSVirtualMachineStartOptions()
+    try options.setGuestProvisioning(account)
+    return options
+}
+#else
+let builtWithProvisioning = false
+
+func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+    throw Failure("--provision: this emu-vm was built without the macOS 27 SDK")
+}
+#endif
+
+/// Why `run --provision` cannot set up the bundle at `path` (without one: any bundle), or nil when it can.
+func provisioningProblem(_ path: String?) throws -> String? {
+    let host = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    guard let path else { return EmuVMCore.provisioningProblem(built: builtWithProvisioning, host: host) }
+    return try VMBundle(path).provisioningProblem(built: builtWithProvisioning, host: host)
+}
+
+func canProvision(_ path: String?) -> Never {
+    do {
+        print(try provisioningProblem(path).map { "no: \($0)" } ?? "yes")
+    } catch {
+        die("\(error)")
+    }
+    exit(0)
+}
+
 func ipswURL() -> Never {
     VZMacOSRestoreImage.fetchLatestSupported { result in
         switch result {
@@ -156,6 +198,9 @@ func install(_ o: InstallOptions) -> Never {
                 try FileManager.default.createDirectory(at: b.url, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
                 try b.writePlatform(.macOS)
+                let os = image.operatingSystemVersion
+                let version = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+                try Data("\(version) \(image.buildVersion)\n".utf8).write(to: b.installedOS)
                 try req.hardwareModel.dataRepresentation.write(to: b.hardwareModel)
                 try b.writeIdentity(machineID: newMachineID(.macOS), mac: randomMAC())
                 _ = try VZMacAuxiliaryStorage(creatingStorageAt: b.aux, hardwareModel: req.hardwareModel, options: [])
@@ -178,7 +223,7 @@ func install(_ o: InstallOptions) -> Never {
                     }
                 }
                 keepAlive = [vm, installer, observer]
-                log("installing macOS \(image.operatingSystemVersion.majorVersion).\(image.operatingSystemVersion.minorVersion) build \(image.buildVersion) into \(b.url.path) (\(cpus) vCPU, \(memGB) GB, \(o.diskGB) GB disk)")
+                log("installing macOS \(version) build \(image.buildVersion) into \(b.url.path) (\(cpus) vCPU, \(memGB) GB, \(o.diskGB) GB disk)")
                 installer.install { r in
                     if case .failure(let e) = r { die("install failed after \(elapsed(start)): \(e)") }
                     log("installed in \(elapsed(start))")
@@ -318,6 +363,18 @@ func run(_ o: RunOptions) -> Never {
     } catch {
         die("\(error)")
     }
+    var provisioning: VZMacOSVirtualMachineStartOptions?
+    if let user = o.provision {
+        do {
+            if let problem = try provisioningProblem(o.bundle) { die("--provision: \(problem)") }
+            guard let password = readLine(strippingNewline: true), !password.isEmpty else {
+                die("--provision needs the account's password on standard input", ExitCode.usage)
+            }
+            provisioning = try provisioningOptions(user: user, password: password)
+        } catch {
+            die("--provision: \(error)")
+        }
+    }
     do { _ = try lockFile(b.lock.path) } catch { die("\(error)") }
     if let trip = check(o.limits, now: Date().timeIntervalSince1970, free: volumeFree(b.url.path)) {
         die("not starting: \(trip.message(o.limits))", trip.exitCode)
@@ -423,6 +480,7 @@ func run(_ o: RunOptions) -> Never {
         })
     } else {
         retryWhileBusy("start", after: after, log: log, attempt: { done in
+            if let provisioning { return vm.start(options: provisioning, completionHandler: done) }
             vm.start { r in
                 if case .failure(let e) = r { done(e) } else { done(nil) }
             }
@@ -467,6 +525,7 @@ case .install(let o): install(o)
 case .linuxCreate(let o): linuxCreate(o)
 case .clone(let o): clone(o)
 case .run(let o): run(o)
+case .canProvision(let path): canProvision(path)
 case .sshConnect(let path):
     do { try sshConnect(path) } catch { die("ssh-connect: \(error)") }
     exit(0)

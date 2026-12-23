@@ -43,7 +43,7 @@ holds the export bundle, `repo.tar`, `home.tar` and the last status probe.
 ```sh
 emu vm install               # once, needs sudo: the root-owned pf helper vm-pf and the sudoers rule for its four commands (`up`, `down`, `check`, and the read-only `neighbours`)
 emu vm golden linux          # the Linux golden the proxy VM clones: sessions leave through it
-emu vm golden create [IPSW]  # the base image in vm_dir, with one manual Setup Assistant step
+emu vm golden create [IPSW]  # the base image in vm_dir; no typing on macOS 27, else one manual Setup Assistant step
 emu vm golden provision      # provision a clone of the base and publish it as the golden sessions clone
 emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitlement and the golden (boots a throwaway clone)
 ```
@@ -57,12 +57,10 @@ What each step does:
   update changes `vm-pf`. vm-pf loads its pf rules only while a macOS VM of emu's runs; installing loads none. Linux
   VMs, the proxy VM included, have no network device and need no `vm-pf`.
 - **`emu vm golden create [IPSW]`** makes the base image `vm_dir/base.bundle`. It installs macOS from IPSW, a restore
-  image file or an https URL downloaded into `vm_dir/ipsw` (`emu-vm ipsw-url` prints the newest), then boots it in a
-  window for the one manual step: Setup Assistant, Remote Login on, and `admin-setup.sh` run in the guest's Terminal.
-  That script gives the admin account emu's key and passwordless sudo, replaces the password typed in Setup Assistant
-  with one nobody keeps (it asks for it once), and reports the guest's SSH host key. emu pins the key in
-  `~/.config/emu/vm/known_hosts`, waits for ssh as the admin and shuts the guest down. A run that stopped after the
-  install resumes without IPSW. It takes a VM slot.
+  image file or an https URL downloaded into `vm_dir/ipsw` (`emu-vm ipsw-url` prints the newest), then sets up its admin
+  account, by itself where it can ([Setting up the base image](#setting-up-the-base-image)). It pins the guest's SSH
+  host key in `~/.config/emu/vm/known_hosts` and shuts the guest down. A run that stopped after the install resumes
+  without IPSW. It takes a VM slot.
 - **`emu vm golden provision`** clones the base, boots the clone and provisions it over ssh as the admin: `chmod 700`
   on the admin's home, the search domain and proxy settings, ad-hoc signing, the unprivileged user `agent` with its
   own key and simulator device, and the host's Xcode and iOS simulator runtime. It then checks the clone as `agent`,
@@ -82,6 +80,31 @@ A session's traffic, its key forwarder and its MCP gateway go through the instan
 from the Linux golden that the first session boots (see [The proxy VM](reference/linux-vm-route.md#the-proxy-vm)).
 Golden provisioning reaches npm and PyPI through it too, so make the Linux golden before `emu vm golden provision`.
 
+### Setting up the base image
+
+`emu vm golden create` needs an admin account in the new macOS that emu can log in to. It makes one with no window and
+nothing to type when all of these hold:
+
+- the host runs macOS 27 or newer;
+- IPSW is macOS 27 or newer;
+- `emu-vm` was built with the macOS 27 SDK (Xcode 27). `emu-vm can-provision` prints `yes`, or `no:` and the reason. The
+  release tarball is built on GitHub's `macos-latest` runner, whose newest SDK was macOS 26.5 in December 2026, so its
+  `emu-vm` says no: [build emu from source](install.md#building-from-source) with Xcode 27 to get this.
+
+macOS then makes the account `admin` on its first boot, with Remote Login on and a random password. emu reads the
+guest's host key from the VM's own disk and pins it, and only then logs in with that password to run `admin-setup.sh`.
+The script gives the account emu's key and passwordless sudo and replaces the password with one nobody keeps. The first
+password is in no file, log or command line on the host.
+
+Otherwise emu says why and boots the image in a window for one manual step. You finish Setup Assistant, turn Remote
+Login on and run `admin-setup.sh` in the guest's Terminal, with the command emu prints. The script does the same, asks
+once for the password you typed in Setup Assistant, and reports the host key emu pins. `emu vm golden create --manual`
+chooses this step where emu could do without it.
+
+The automatic setup runs on a clone of the installed macOS. When it fails, for example because the guest does not answer
+ssh within 10 minutes, the install is kept: run the command again without IPSW, or with `--manual`. Once the manual step
+has started, later runs resume it.
+
 ### Disk space and time
 
 The route needs real disk space and time before the first session:
@@ -92,8 +115,8 @@ The route needs real disk space and time before the first session:
   and the new one at once.
 - `--min-free` (10 GiB) must stay free beyond that.
 
-Expect tens of GiB per image. The first run is long: the download, the install and the provisioning, plus the manual
-Setup Assistant step.
+Expect tens of GiB per image. The first run is long: the download, the install and the provisioning, plus the
+[manual Setup Assistant step](#setting-up-the-base-image) where emu cannot do without it.
 
 Until a golden exists, `emu run` on an Apple-looking repo refuses before it starts the proxy. It names
 `emu run --force-linux`, which runs the repo in the Linux container with none of this setup.
@@ -324,8 +347,8 @@ sshd accepts public keys only, from root-owned key files the agent cannot change
 random one nobody keeps.
 
 The Setup Assistant's account holds the guest's SecureToken. Root cannot reset that account's password without the
-old one, so `admin-setup.sh` asks once, during `emu vm golden create`, for the password typed in Setup Assistant and
-replaces it. If the admin kept that password, it plus the admin's `NOPASSWD` sudo rule would put guest root one local
+old one, so `admin-setup.sh` replaces it during `emu vm golden create`, given the old one by emu or, in the manual step,
+by you. If the admin kept that password, it plus the admin's `NOPASSWD` sudo rule would put guest root one local
 `su` away, whatever sshd accepts.
 
 So a golden whose admin kept the password fails `emu vm golden provision` and `emu vm doctor`. Such a golden is marked
@@ -511,8 +534,8 @@ need the desktop session.
 
 ### What the desktop session changes
 
-- Nothing reaches it from outside the guest. `emu-vm` shows a VM's display only for `emu vm golden create`'s Setup
-  Assistant step, and the session's only connections are emu's ssh logins as `agent`.
+- Nothing reaches it from outside the guest. `emu-vm` shows a VM's display only for `emu vm golden create`'s manual
+  Setup Assistant step, and the session's only connections are emu's ssh logins as `agent`.
 - It runs as `agent`. It gives the agent's processes the desktop's own services (WindowServer, LaunchServices,
   `testmanagerd`), not access to another account.
 - The agent cannot read `/etc/kcpassword`. The file's encoding is reversible, so root and the admin can recover the

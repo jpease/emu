@@ -38,13 +38,18 @@ type vmProc struct {
 // startVM boots bundle with emu-vm at exe in its own process group. The slot's descriptor becomes the child's fd 3
 // and is passed as --slot-fd. extra are further run flags (--gui, --share, --deadline, --min-free).
 func startVM(ctx context.Context, fx effects, exe, bundle string, size vmSize, s slot, extra ...string) (*vmProc, error) {
+	return startVMInput(ctx, fx, exe, bundle, size, s, nil, extra...)
+}
+
+// startVMInput is startVM with stdin as emu-vm's standard input: the password of --provision.
+func startVMInput(ctx context.Context, fx effects, exe, bundle string, size vmSize, s slot, stdin io.Reader, extra ...string) (*vmProc, error) {
 	ctx, span := sys.StartSpan(ctx, "vm.start")
 	spawn := sys.Elapsed()
 	args := append([]string{"run", bundle, "--cpus", strconv.Itoa(size.cpus),
 		"--mem-gb", strconv.FormatUint(size.memGB, 10), "--slot-fd", "3"}, extra...)
 	v := &vmProc{clk: fx.clk, started: make(chan struct{}), stderr: &tailWriter{w: sys.Stderr()}}
 	line := &startLine{ch: v.started}
-	p, err := fx.start.start(procSpec{ctx: ctx, name: exe, args: args, io: cmdIO{stdout: line, stderr: v.stderr},
+	p, err := fx.start.start(procSpec{ctx: ctx, name: exe, args: args, io: cmdIO{stdin: stdin, stdout: line, stderr: v.stderr},
 		extra: []*os.File{s.file}, setpgid: true})
 	if err != nil {
 		span.End(err)

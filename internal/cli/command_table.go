@@ -460,8 +460,9 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		}},
 		{name: "golden", summary: "the golden image sessions clone", usage: vmGoldenUsage, sub: []commandSpec{
 			{
-				name: "create", summary: "install macOS into the base image and boot it for Setup Assistant", usage: vmGoldenCreateUsage,
+				name: "create", summary: "install macOS into the base image and set up its admin account", usage: vmGoldenCreateUsage,
 				parse: parseGoldenCreate, operands: []valueHint{file("IPSW")},
+				flags: []flagSpec{{"--manual", valueHint{}, "do the Setup Assistant step by hand in a window"}},
 			},
 			{
 				name: "provision", summary: "provision a clone of the base and publish it as the newest golden (--trial NAME: build a trial golden instead)",
@@ -567,11 +568,12 @@ func parseGoldenRm(args []string) (Command, error) {
 }
 
 func parseGoldenCreate(args []string) (Command, error) {
-	pos, err := operands(args, 1)
+	rest := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--manual" })
+	pos, err := operands(rest, 1)
 	if err != nil {
 		return nil, err
 	}
-	return vm.GoldenCreateCommand{IPSW: first(pos)}, nil
+	return vm.GoldenCreateCommand{IPSW: first(pos), Manual: len(rest) < len(args)}, nil
 }
 
 // find is the entry of g's sub commands, shown or hidden, called name, if any.

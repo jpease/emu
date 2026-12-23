@@ -86,9 +86,11 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// create is `emu vm golden create`: install macOS into the partial base, boot it for the owner's Setup Assistant
-// step, pin its host key, wait for ssh as the admin, shut it down cleanly and make it the base.
-func (e *env) create(ctx context.Context, ipsw string) error {
+// create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the
+// pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
+// the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
+func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
+	e.img.sweepScratch(pidAlive, lockHeld)
 	if exists(e.img.base()) {
 		return sys.Errorf("%s exists; run: emu vm golden provision (delete it first to make a new base image)", e.img.base())
 	}
@@ -106,10 +108,21 @@ func (e *env) create(ctx context.Context, ipsw string) error {
 	if err := e.install(ctx, ipsw); err != nil {
 		return err
 	}
-	if err := e.firstBoot(ctx, s); err != nil {
-		return err
+	if !manual {
+		why, err := e.noAutoSetup(ctx)
+		if err != nil {
+			return err
+		}
+		if manual = why != ""; manual {
+			sys.Info("the base image needs the manual Setup Assistant step: %s", why)
+		}
 	}
-	if err := os.Rename(e.img.partial(), e.img.base()); err != nil {
+	if manual {
+		err = e.manualSetup(ctx, s)
+	} else {
+		err = e.autoSetup(ctx, s)
+	}
+	if err != nil {
 		return err
 	}
 	sys.Info("base image ready: %s; next: emu vm golden provision", e.img.base())
@@ -197,6 +210,21 @@ emu waits for admin-setup.sh, pins the host key it reports, then shuts the VM do
 run emu vm golden create again: it reuses the installed image.
 
 `
+
+// manualMarker is in partialBundle once it has booted for the owner's step: its Setup Assistant may be done, and macOS
+// takes an account from the host only before that.
+const manualMarker = "emu-manual-setup"
+
+// manualSetup makes the partial base the base through the owner's Setup Assistant step.
+func (e *env) manualSetup(ctx context.Context, s slot) error {
+	if err := os.WriteFile(filepath.Join(e.img.partial(), manualMarker), nil, 0o600); err != nil {
+		return err
+	}
+	if err := e.firstBoot(ctx, s); err != nil {
+		return err
+	}
+	return os.Rename(e.img.partial(), e.img.base())
+}
 
 // firstBoot boots the partial base with a window and a share holding admin-setup.sh and the admin public key, waits
 // for the owner's step, pins the host key admin-setup.sh wrote back, and shuts the guest down cleanly over ssh.

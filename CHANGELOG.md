@@ -8,6 +8,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu vm golden create` makes the macOS base image with no window and nothing to type when the host and the restore
+  image are macOS 27 or newer and `emu-vm` was built with Xcode 27: macOS makes the admin account itself, and emu pins
+  the guest's host key from the VM's own disk. Otherwise it says why and keeps the manual Setup Assistant step, which
+  `--manual` also chooses. The release tarball's `emu-vm` is built without the macOS 27 SDK, so it takes the manual step;
+  build from source to skip it. See [docs/apple.md](docs/apple.md#setting-up-the-base-image) (#268).
 - `emu task send` and the lead agent's `task_send` continue a cancelled claude, codex or omp task: the text resumes its
   conversation on the same workspace, uncommitted work included, so a lead can stop a worker and redirect it. A task you
   cancelled at a terminal only you can continue there: a lead's send is refused, also after your import, and so is one

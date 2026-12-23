@@ -62,8 +62,10 @@ final class ArgumentsTests: XCTestCase {
         mac.shares = [Share(tag: "src", path: "/x", readOnly: true)]
         mac.gui = true
         XCTAssertNoThrow(try checkPlatformFlags(mac, .macOS))
+        mac.provision = "admin"
+        XCTAssertNoThrow(try checkPlatformFlags(mac, .macOS))
         XCTAssertThrowsError(try checkPlatformFlags(mac, .linux)) {
-            XCTAssertEqual("\($0)", "a Linux bundle takes no --share, --gui")
+            XCTAssertEqual("\($0)", "a Linux bundle takes no --share, --gui, --provision")
         }
 
         var linux = RunOptions(bundle: "b", cpus: 1, memGB: 1)
@@ -122,6 +124,8 @@ final class ArgumentsTests: XCTestCase {
                        "--share wants TAG=PATH[:ro], got =/x")
         XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--min-free", "99999999999999999999999"]),
                        "--min-free needs a positive integer, got 99999999999999999999999")
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--provision", "a", "--restore", "s"]),
+                       "--provision is for a first boot; it does not go with --restore")
         // A flag of another command is unknown here.
         XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--mac", "02:00:00:00:00:01"]),
                        "run: unknown flag --mac")
@@ -142,6 +146,9 @@ final class ArgumentsTests: XCTestCase {
         XCTAssertTrue(usageError(["clone", "g"]).hasPrefix("usage: emu-vm clone"))
         XCTAssertEqual(usageError(["clone", "g", "s", "--cpus", "1"]), "clone: unknown flag --cpus")
         XCTAssertEqual(try parse(["ssh-connect", "/t/ssh.sock"]), .sshConnect("/t/ssh.sock"))
+        XCTAssertEqual(try parse(["can-provision"]), .canProvision(nil))
+        XCTAssertEqual(try parse(["can-provision", "b"]), .canProvision("b"))
+        XCTAssertEqual(usageError(["can-provision", "a", "b"]), "usage: emu-vm can-provision [BUNDLE]")
         XCTAssertEqual(usageError(["ssh-connect"]), "usage: emu-vm ssh-connect PATH")
         XCTAssertEqual(usageError(["clone", "g", "s", "--mac", "01:00:00:00:00:01"]), "--mac 01:00:00:00:00:01 is a multicast address")
     }

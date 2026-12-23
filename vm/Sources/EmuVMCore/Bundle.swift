@@ -6,6 +6,18 @@ public enum Platform: String, Equatable {
     case linux
 }
 
+/// The first macOS whose Setup Assistant takes an account from the host, and whose framework can pass one.
+public let provisioningMacOS = 27
+
+/// Why this emu-vm on this host cannot provision any guest, or nil when it can. `built` says whether it was compiled
+/// with an SDK that has the API; that comes first, because a newer host does not help such a build.
+public func provisioningProblem(built: Bool, host: Int) -> String? {
+    guard built else {
+        return "this emu-vm was built without the macOS \(provisioningMacOS) SDK; build emu from source with Xcode \(provisioningMacOS) or newer"
+    }
+    return host >= provisioningMacOS ? nil : "the host runs macOS \(host), and provisioning needs macOS \(provisioningMacOS)"
+}
+
 /// How a guest's disk images are attached (DECISIONS D-500). `frameworkDefault` is the attachment without a caching
 /// or synchronization mode; `cachedFullSync` is `cachingMode: .cached`, `synchronizationMode: .full`.
 public enum DiskAttachmentMode: Equatable {
@@ -40,6 +52,8 @@ public struct VMBundle {
     public var seed: URL { file("Seed.iso") }
     public var mac: URL { file("MACAddress.txt") }
     public var lock: URL { file("lock") }
+    /// "VERSION BUILD" of the macOS `install` put on the disk. Bundles of an emu-vm before can-provision lack it.
+    public var installedOS: URL { file("InstalledOS") }
 
     /// The bundle's platform. A bundle without a `Platform` file predates the marker and is macOS.
     public func platform() throws -> Platform {
@@ -59,6 +73,20 @@ public struct VMBundle {
 
     public func writePlatform(_ p: Platform) throws {
         try Data("\(p.rawValue)\n".utf8).write(to: platformFile)
+    }
+
+    /// Why this emu-vm on this host cannot provision the bundle's macOS on its first boot, or nil when it can.
+    public func provisioningProblem(built: Bool, host: Int) throws -> String? {
+        if let p = EmuVMCore.provisioningProblem(built: built, host: host) { return p }
+        guard try platform() == .macOS else { return "\(url.path) is a Linux bundle" }
+        guard FileManager.default.fileExists(atPath: installedOS.path) else {
+            return "\(url.path) does not say which macOS it holds (an older emu-vm installed it)"
+        }
+        let os = try String(contentsOf: installedOS, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let major = os.split(separator: ".").first.flatMap({ Int($0) }) else {
+            throw HostError("\(installedOS.path) names no macOS version: \"\(os)\"")
+        }
+        return major >= provisioningMacOS ? nil : "the installed macOS \(os) is older than macOS \(provisioningMacOS)"
     }
 
     /// Writes a machine identifier (made for the bundle's platform by the caller) and a macOS bundle's MAC.

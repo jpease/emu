@@ -16,6 +16,9 @@ a build from source. A few needs belong to a route or command whichever way you 
 - Nothing else to install. `emu install` only copies the binaries into `~/.local/bin` and loads the reaper
   LaunchAgent, so Go, `just` and Xcode are not needed, and neither is Docker: sessions, the proxy and `emu build` all
   run in Linux VMs.
+- The tarball's `emu-vm` is built without the macOS 27 SDK, so `emu vm golden create` needs its manual Setup Assistant
+  step, and says so. A build from source with Xcode 27 does without it
+  ([Setting up the base image](apple.md#setting-up-the-base-image)).
 - `emu doctor` reports Xcode and Swift 6 as `skipped` (optional) on a machine without them: they only build emu from
   source.
 

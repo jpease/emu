@@ -312,7 +312,7 @@ holds a macOS golden; they also need its Linux golden (`emu vm golden linux`, as
 VM. Three things differ from the Linux tests:
 
 - **A golden.** No emu command copies a macOS golden between instances. `emu vm golden create` and `emu vm golden
-  provision` as the instance make one from the IPSW (the manual Setup Assistant step, 60 GiB). A golden of the
+  provision` as the instance make one from the IPSW (60 GiB; [with or without a manual step](../apple.md#setting-up-the-base-image)). A golden of the
   default instance works too, as an APFS clone of its `golden-DATE-DIGEST.bundle` and its three sidecar files
   (`.macos`, `.session-host-key`, `.trees`) into the instance's vm_dir, and of the keys it trusts (`admin_ed25519`,
   `agent_ed25519` and their `.pub`, `known_hosts`, `admin-user` and `guest-macos` in the default instance's

@@ -2329,9 +2329,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A last step (`admin-lock`) replaces the admin's password with 128 random bits nobody keeps.
   - Root cannot reset an admin that holds the guest's SecureToken without the old password (`dscl . -passwd` fails
     with `eDSAuthFailed`, -14090). The Setup Assistant's first account holds one. So `admin-setup.sh`, which the owner
-    runs with sudo at `emu vm golden create`, asks once for the password typed in Setup Assistant. It replaces it with
-    128 random bits through `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the
-    old password. It then names the admin in `/etc/emu/admin-password-replaced`.
+    runs with sudo at `emu vm golden create`, asks once for the password typed in Setup Assistant (on macOS 27 emu
+    runs it and gives it the password, D-566). It replaces it with 128 random bits through
+    `dscl . -passwd /Users/ADMIN OLD NEW`, which keeps the SecureToken because it is given the old password. It then
+    names the admin in `/etc/emu/admin-password-replaced`.
   - `admin-lock` asks `sysadminctl -secureTokenStatus ADMIN` and skips the reset of a SecureToken holder that record
     names. Without the record, it keeps the password and writes `/etc/emu/admin-password-kept` (root-owned, 644). Any
     other admin is reset, and a failed reset fails the step.
@@ -9587,16 +9588,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 
 ### Adopt Apple's guest provisioning for the base image's Setup Assistant step (#254) {#D-566}
 
-- **Decision:** `emu vm golden create` can run with no window and no typing on a macOS 27 host with a macOS 27 guest,
-  and should. This entry adopts the method; `golden create` does not use it yet and still has the manual step.
+- **Decision:** `emu vm golden create` runs with no window and no typing on a macOS 27 host with a macOS 27 guest.
   - **The account.** The first boot after the install starts with `VZMacGuestProvisioningOptions` (macOS 27): account
     `admin`, a random 128-bit password, Remote Login on, no automatic login. Setup Assistant makes the account itself.
   - **The host key.** One connection to port 22, whose answer is not trusted, makes sshd create its keys. emu then
     makes an APFS clone of the running VM's `Disk.img`, attaches it read-only as the user, reads
     `/private/etc/ssh/ssh_host_ed25519_key.pub` from the Data volume and pins it. The password is sent only after that.
-  - **The rest.** `admin-setup.sh` runs unchanged over ssh, with `sudo` and the password. It installs emu's key and the
+  - **The rest.** `admin-setup.sh` runs over ssh, with `sudo` and the password. It installs emu's key and the
     sudoers rule and replaces the password with one nobody keeps.
-- **Observed** (`spike/254-guest-provisioning`; host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB, 1-minute load 2 to 6):
+- **Observed** (the spike's scripts, `spike/254-guest-provisioning` in the git history before #268;
+  host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB, 1-minute load 2 to 6):
   - Two runs from a pristine install passed, 38 s and 40 s from first boot to clean shutdown. The install took 192 s.
   - The key on the disk was the one the guest reported from `/etc/ssh`. No host step used root.
   - `/etc/sudoers.d/emu-admin` and the host key are owned by 0:0, as is `.AppleSetupDone`. Nothing is written offline,
@@ -9604,7 +9605,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `admin` holds the SecureToken, as the account made by hand does, and the first password no longer logs in.
   - A clone answered ssh to the admin key under the pin and passed the account, sshd, login, pf and `admin-lock` steps
     of `provision.sh`. After a reboot `agent` was on the desktop with `testmanagerd` and no Setup Assistant.
-- **Not checked:** a full `emu vm golden provision` (Xcode, runtimes, tools and the vm-pf rules were left out), another
+- **Not checked:** `emu vm golden provision` of such a base under the vm-pf rules, another
   27.x release, and the disk attach from a process with other privacy (TCC) grants than the spike's terminal.
 - **What a new macOS release would break:**
   - The provisioning options are a public API, so a new Setup Assistant screen should be Apple's to handle
@@ -9615,14 +9616,40 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     deprecation warning on 27.3.1) and `diskutil`. A host older than the guest may not mount its APFS volume. Each
     of these fails with no key and so no pin; none falls back to trusting the network.
   - `admin-setup.sh` depends on `dscl . -passwd`, as before.
-- **Consequence:** wiring it in is separate work. It needs:
-  - a provisioning option in `emu-vm`, compiled with the macOS 27 SDK. The macOS CI job runs on a macOS 26 image, and
-    whether that image has the SDK is not checked;
-  - a password input for `admin-setup.sh` that is not a terminal;
-  - the manual step kept for a host or guest before macOS 27.
+- **Amended (#268):** `golden create` uses it.
+  - **When.** `emu-vm can-provision BUNDLE` answers `yes` or `no: REASON` from its own build, the host's macOS and the
+    guest's, which `emu-vm install` records in the bundle. After a no, emu prints the reason and takes the manual step.
+    `--manual` chooses that step.
+  - **A failure does not fall back by itself.** It is an error that names `--manual`. The setup runs on a clone of the
+    installed macOS, because macOS takes the account on its first boot only: the unbooted install stays for the next
+    try. The boot has 10 minutes to answer ssh, and the key 2 more to reach the disk.
+  - **The build.** The code is compiled only when the SDK's Virtualization module has version 260 or higher (308 in the
+    27.3 SDK, 259 in 26.5). The Swift version does not say which SDK is used. On 2026-12-22 GitHub's image manifests
+    gave `macos-latest`, which CI and the release workflow use, macOS 26.7.3 with SDKs up to 26.5. So a release's
+    `emu-vm` cannot do this. It says so when `golden create` runs, the release workflow prints a warning, and
+    docs/install.md states it. The runner label `xcode-27` (macOS 27.0.1, SDKs 27.0 to 27.3) would build it; moving the
+    release there is the owner's decision.
+  - **The password.** emu makes it, and gives it to `emu-vm` and to `admin-setup.sh --password-stdin` on standard input.
+    ssh gets it from an `SSH_ASKPASS` program that reads a named pipe. On the host it is in no argument, environment
+    variable, file or log. In the guest `dscl` still takes it as an argument, as in the manual step.
+  - **The pins of the goldens in use** (`known_hosts`, `admin-user`, `guest-macos`) are replaced only once the new guest
+    has shut down cleanly.
+  - **Observed** (2026-12-22, host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB):
+    - `golden create IPSW` made a base from nothing in 247 s: install 212 s, then 32 s from first boot to clean
+      shutdown, with standard input closed. A listing of the host's windows, taken throughout, showed none of `emu-vm`'s.
+    - No 32-digit hex string was in the arguments or environment of emu's processes in that run, sampled every 0.3 s.
+    - An earlier run read the wrong field of `ssh-keyscan`'s output, matched no key and stopped before sending the
+      password. The next run used the kept install.
+    - All 22 steps of `golden provision` passed on that base, the golden checks included: Xcode 27C47, the iOS 27.2
+      runtime, bash and git-lfs. That build had vm-pf's rules and the neighbour check taken out, because the run could
+      not use sudo. The unchanged build got as far as its first `sudo -n vm-pf up`.
+    - `emu-vm`'s sources, compiled against the macOS 26.5 SDK, answer `no`. Without the version check they do not
+      compile.
 - **Rejected:**
   - Lume's offline patch (`MacOSOfflineSetupPatcher.swift`). It writes the account record, group membership, launchd's
     override list and preferences into the Data volume, all private formats, and its preset is for macOS 26. It sets no
     owner offline; it runs `chown` on two marker files later, over ssh. Its account is `lume` with password `lume`.
   - Writing a host key made on the host into the guest's disk: it needs a writable mount and a root-owned file.
   - Pinning the key `ssh-keyscan` prints: that is trust on first use over the network.
+  - Calling the API by name through the Objective-C runtime, so that a build with an older SDK has it (#268): the compiler
+    would check none of it.

@@ -1,12 +1,12 @@
 #!/bin/bash
-# The one step of `emu vm golden create` that runs by hand: in the new guest's Terminal, logged in as the admin account
-# Setup Assistant made, the owner mounts the share emu passes to that boot and runs this file from it with sudo (emu
-# prints the exact command). It reads admin.pub from beside itself and:
+# The guest's half of `emu vm golden create`, run with sudo from the admin account Setup Assistant made. On macOS 27 emu
+# runs it over ssh with --password-stdin; otherwise the owner runs it by hand in the new guest's Terminal, from the share
+# emu passes to that boot (emu prints the exact command). It reads admin.pub from beside itself and:
 #   1. adds that key to the admin account's ~/.ssh/authorized_keys (0700/0600);
 #   2. gives the admin account passwordless sudo in /etc/sudoers.d/emu-admin (root:wheel 440, after visudo -c), so
 #      `emu vm golden provision` can run as root over ssh with BatchMode;
-#   3. replaces the admin's password, typed in Setup Assistant, with 128 random bits nobody keeps (#348): the owner
-#      types the old one once, because the Setup Assistant's account holds the SecureToken and root cannot reset its
+#   3. replaces the admin's password, set in Setup Assistant, with 128 random bits nobody keeps (#348). It needs the old
+#      one, typed by the owner or, with --password-stdin, as the first line of standard input, because the Setup Assistant's account holds the SecureToken and root cannot reset its
 #      password without it. /etc/emu/admin-password-replaced then names the admin, so `emu vm golden provision`
 #      knows; that sudo rule and key are how emu logs in from then on;
 #   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet, writes
@@ -21,8 +21,8 @@ REPLACED=/etc/emu/admin-password-replaced
 
 fail() { echo "admin-setup: $*" >&2; exit 1; }
 
-# replace_password ADMIN: ADMIN's password replaced by 128 random bits, with the old one read from stdin; three failed
-# tries fail. A change given the old password keeps ADMIN's SecureToken. dscl takes both passwords as arguments; at
+# replace_password ADMIN TRIES: ADMIN's password replaced by 128 random bits, with the old one read from stdin; TRIES
+# failed tries fail. A change given the old password keeps ADMIN's SecureToken. dscl takes both passwords as arguments; at
 # this step the guest has no login account but ADMIN to read them. REPLACED, written last, names ADMIN: a rerun asks
 # nothing.
 replace_password() {
@@ -30,10 +30,10 @@ replace_password() {
   if [ "$(cat "$REPLACED" 2>/dev/null)" = "$1" ]; then return 0; fi
   new=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   [ ${#new} -eq 32 ] || fail "no random password from /dev/urandom"
-  for i in 1 2 3; do
-    printf "admin-setup: %s's password, as set in Setup Assistant (replaced now by one nobody keeps): " "$1" >&2
+  for ((i = 1; i <= $2; i++)); do
+    [ ! -t 0 ] || printf "admin-setup: %s's password, as set in Setup Assistant (replaced now by one nobody keeps): " "$1" >&2
     IFS= read -r -s old || fail "no password read"
-    echo >&2
+    [ ! -t 0 ] || echo >&2
     if dscl . -passwd "/Users/$1" "$old" "$new"; then
       install -d -o root -g wheel -m 755 "$(dirname "$REPLACED")"
       printf '%s\n' "$1" >"$REPLACED.new"
@@ -41,7 +41,7 @@ replace_password() {
       mv -f "$REPLACED.new" "$REPLACED"
       return 0
     fi
-    echo "admin-setup: $1's password was not changed (try $i of 3)" >&2
+    echo "admin-setup: $1's password was not changed (try $i of $2)" >&2
   done
   fail "$1's password was not replaced; run the command again"
 }
@@ -56,6 +56,12 @@ ensure_host_key() {
   [ -s "$pub" ] || fail "$pub is missing and ssh-keygen -A did not create it"
 }
 
+stdin=
+case "$*" in
+  '') ;;
+  --password-stdin) stdin=1 ;;
+  *) fail "usage: admin-setup.sh [--password-stdin]" ;;
+esac
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo from the admin account"
 admin=${SUDO_USER:-}
 [ -n "$admin" ] && [ "$admin" != root ] || fail "run it with sudo from the admin account, not as root"
@@ -89,7 +95,7 @@ ensure_host_key
 cp /etc/ssh/ssh_host_ed25519_key.pub "$dir/.host_ed25519.pub.new"
 mv -f "$dir/.host_ed25519.pub.new" "$dir/host_ed25519.pub"
 
-replace_password "$admin" </dev/tty
+if [ -n "$stdin" ]; then replace_password "$admin" 1; else replace_password "$admin" 3 </dev/tty; fi
 
 printf '%s\n' "$admin" >"$dir/.admin-user.new"
 mv -f "$dir/.admin-user.new" "$dir/admin-user"

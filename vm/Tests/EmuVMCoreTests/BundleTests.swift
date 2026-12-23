@@ -42,6 +42,25 @@ final class BundleTests: XCTestCase {
         XCTAssertThrowsError(try VMBundle(path("missing")).platform()) { XCTAssertTrue("\($0)".hasSuffix("does not exist")) }
     }
 
+    func testProvisioningProblem() throws {
+        let b = VMBundle(path("golden.bundle"))
+        _ = try golden(.macOS)
+        func why(built: Bool = true, host: Int = 27) throws -> String? { try b.provisioningProblem(built: built, host: host) }
+        XCTAssertTrue(try why()?.contains("does not say which macOS") == true, "a bundle of an older emu-vm")
+        for (os, ok) in [("27.0.0 26A1", true), ("28.1.0 27A1", true), ("26.5.0 25F1", false)] {
+            try Data("\(os)\n".utf8).write(to: b.installedOS)
+            XCTAssertEqual(try why() == nil, ok, os)
+        }
+        XCTAssertTrue(try why()?.contains("26.5.0 25F1 is older") == true)
+        try Data("27.0.0 26A1\n".utf8).write(to: b.installedOS)
+        XCTAssertTrue(try why(built: false, host: 26)?.contains("built without the macOS 27 SDK") == true)
+        XCTAssertEqual(try why(host: 26), "the host runs macOS 26, and provisioning needs macOS 27")
+        try Data("x\n".utf8).write(to: b.installedOS)
+        XCTAssertThrowsError(try why())
+        try b.writePlatform(.linux)
+        XCTAssertTrue(try why()?.hasSuffix("is a Linux bundle") == true)
+    }
+
     func testCloneGivesALinuxBundleAGenericIdentity() throws {
         let g = try golden(.linux)
         let s = VMBundle(path("session.bundle"))

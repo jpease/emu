@@ -1884,21 +1884,23 @@ dscl() { echo "$*" >>"$D/dscl"; ` + tc.dscl + `; }
 }
 
 // admin-setup.sh replaces the admin's password given the old one, asks again after a failed change, gives up after
-// three, and records the replacement so a rerun asks nothing (#348).
+// the tries it was given, and records the replacement so a rerun asks nothing (#348).
 func TestAdminSetupReplacePassword(t *testing.T) {
 	funcs := guestFuncs(t, adminSetup, "fail", "replace_password")
 	change := regexp.MustCompile(`^\. -passwd /Users/admin (\S+) [0-9a-f]{32}$`)
 	for _, tc := range []struct {
 		name, record, input string
+		max                 int
 		tries               []string // the old passwords dscl was given, in order
 		fail                bool
 	}{
-		{"right first", "", "right\n", []string{"right"}, false},
-		{"right second", "", "wrong\nright\n", []string{"wrong", "right"}, false},
-		{"three wrong", "", "a\nb\nc\nright\n", []string{"a", "b", "c"}, true},
-		{"no input", "", "", nil, true},
-		{"rerun", "admin", "", nil, false},
-		{"record names another", "other", "right\n", []string{"right"}, false},
+		{"right first", "", "right\n", 3, []string{"right"}, false},
+		{"right second", "", "wrong\nright\n", 3, []string{"wrong", "right"}, false},
+		{"three wrong", "", "a\nb\nc\nright\n", 3, []string{"a", "b", "c"}, true},
+		{"one try, wrong", "", "wrong\nright\n", 1, []string{"wrong"}, true},
+		{"no input", "", "", 3, nil, true},
+		{"rerun", "admin", "", 3, nil, false},
+		{"record names another", "other", "right\n", 1, []string{"right"}, false},
 	} {
 		dir := t.TempDir()
 		record := filepath.Join(dir, "etc", "replaced")
@@ -1914,7 +1916,7 @@ func TestAdminSetupReplacePassword(t *testing.T) {
 REPLACED="$D/etc/replaced"
 install() { mkdir -p "$D/etc"; }
 dscl() { echo "$*" >>"$D/dscl"; [ "$4" = right ]; }
-` + funcs + "\nreplace_password admin\n"
+` + funcs + "\nreplace_password admin " + strconv.Itoa(tc.max) + "\n"
 		cmd := exec.Command("/bin/bash", "-c", script)
 		cmd.Env = append(os.Environ(), "D="+dir)
 		cmd.Stdin = strings.NewReader(tc.input)
