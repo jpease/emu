@@ -1813,7 +1813,9 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
    relay), the sshd drop-in, the files (squid.conf with its
    parent), the DNS relay, `docker compose down` and `up --wait`. The per-session files are copied under the sessions
    lock.
-6. The relay, the DNS answers and the egress forward; the state becomes ready.
+6. The relay, the DNS answers and the egress forward. Then, under the sessions lock, the per-session files that changed
+   since step 5's copy are sent (`sendSessions`) and the state becomes ready (`announce`). A boot that cannot send them
+   fails.
 
 ### 13.3 Lifecycle
 
@@ -1831,6 +1833,11 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   exits at once, a session's watch starts none and a session's restarts are refused; a new start (a session, a verify
   run, a build, a provisioning or `emu up`) removes it. Every stop then waits until the signalled process has exited
   (or the run lock is free), whoever holds the lock by then.
+- A new start (a session, a verify run, a build, a provisioning or `emu up`) goes through `ensureCurrent`: the ready
+  state holds the digest of the files the boot's Squid was set up from, and one that differs from the current policy's
+  (an empty one included) stops the proxy VM for a new boot. The use lock decides whether another process uses it, and
+  then the start is refused, naming `emu reload`. `start.lock` makes simultaneous starts take turns. A running session's
+  `ensure` compares nothing.
 - `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state; the supervisor's
   forward dies with it.
 - A proxy VM that an emu from before D-565 left running has no `ssh.sock`; a session then refuses, naming `emu vm proxy

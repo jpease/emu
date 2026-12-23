@@ -547,6 +547,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   places a key must not land (proxy dir, inspect/env/labels, logs, core dumps); the placeholder `emu-proxy-held`;
   subscription logins not covered; keys resolved at session start, never on disk; the acceptance checks
   (`/proc/*/environ`, a grep of the volumes).
+- **Amended (query):** beside `?key=`, Google takes `$key`, a project (`$userProject`) and a content type (`$ct`) in
+  the query, so a Gemini request may carry only `alt=sse`, the one parameter a pinned CLI was seen to send.
 - **Dropped from #106:** TLS interception of any kind (#23 stands): the CA and its rotation, the bump listeners, the
   `squid-openssl` image and the per-tool pool split.
 - **Rejected:** (B) Squid bump, the interception design of #106: adding SSL-bump to Squid for the provider hosts. It
@@ -950,6 +952,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (#315):** `emu mcp queue`, `show`, `file`, `drop` and `log` take `--task NAME` for the calls a task's
   session queued, and `emu task result` reports their number. `emu task forget` still removes them unasked, as it does
   unfiled drafts.
+- **Amended (items 6 and 9):** a request that repeats a header the gateway checks or relies on is refused. Tool lists
+  and results are filtered on every stream by what they hold, so a definition that differs from the approval stays
+  hidden wherever it arrives. Answers to a server's own requests are limited to 8 in flight per server.
 
 ## Import
 
@@ -2450,6 +2455,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Restarting the proxy under live sessions: their network drops.
   - Hashing the whole asset tree into the image label: a proxy-only change would force an image rebuild.
   - A warning for the base image: an old sandbox would run without notice.
+- **Amended (point 1 on macOS):** the proxy VM publishes the digest in `vm/proxy/state.json`. A new start replaces a
+  proxy VM with another or no digest when no other process holds the use lock, which decides it: a session that boots or
+  waits for a slot has no VM to count yet. Otherwise the start is refused, naming `emu reload`.
 
 ### Outbox drafts are scanned for secrets and shown with the tracker's visibility and hidden content (#209) {#D-086}
 
@@ -2788,6 +2796,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     through the sanitizer under an idle timeout.
   - **Output.** Report sections and JSON arrays that grow with the history are capped.
   - `RouteOf` opens `project.yml` with `O_NOFOLLOW`, only as a regular file, reading at most 1 MiB.
+  - **Amended (language detection):** `BuildOf`, which finds a repo's languages in the same file, reads it through the
+    same reader.
 - **Reason:** A small bundle can inflate to gigabytes, and a command without a timeout blocks the owner's workstation.
   A blocked import left unreachable objects behind.
 - **Consequence:**
@@ -3062,6 +3072,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   command erases a mark. `emu gc` reads the record again with the workspace lock held, and checks the mark and deletes
   under the repo's tasks lock, which `emu quarantine` holds while it marks. Lock order: workspace, tasks, record.
 - **Amended (#316):** `emu mcp file` refuses while quarantined too, with `--task` for the repo's or the task's mark.
+- **Amended (line length):** an import's line holds a bounded share of what a session wrote: the first 100 paths of
+  each list, 256 KiB of paths in all, cut names and error, and counts of the rest, so it stays under 4 MiB. A reader
+  skips a line over 16 MiB with a warning and keeps the others: the record is never rewritten.
 
 ### Host secrets encrypted at rest with dotenvx, key in the login Keychain (#173) {#D-105}
 
@@ -8108,6 +8121,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   holds the Linux slots' entries, which match nothing there. `emu reap`'s drop of a dead session's slot lease
   reconfigures the Docker stack only; the proxy VM keeps that entry until the slot's next holder replaces it before its
   tunnel opens, or the proxy VM's next boot.
+- **Amended (ready state):** the boot publishes it under the sessions lock, after sending what changed since its copy.
+  A change made before that is applied by the boot, a later one by the session that makes it.
 
 ### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 

@@ -11,6 +11,35 @@ import (
 	"testing"
 )
 
+// A tracked project.yml that links elsewhere is never followed: BuildOf reads nothing through it.
+func TestBuildOfDoesNotFollowSymlink(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "manifest.yml")
+	if err := os.WriteFile(target, []byte("name: App\ntargets:\n  App: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := trackedRepo(t, func(dir string) {
+		if err := os.Symlink(target, filepath.Join(dir, "project.yml")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := BuildOf(context.Background(), dir, nil).Langs; len(got) != 0 {
+		t.Errorf("BuildOf with a symlinked project.yml = %v, want none", got)
+	}
+}
+
+// BuildOf reads as much of project.yml as RouteOf: a key past the cap is not seen.
+func TestBuildOfCapsProjectYML(t *testing.T) {
+	dir := trackedRepo(t, func(dir string) {
+		pad := strings.Repeat("# padding\n", maxRouteFile/len("# padding\n")+1)
+		if err := os.WriteFile(filepath.Join(dir, "project.yml"), []byte(pad+"name: App\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := BuildOf(context.Background(), dir, nil).Langs; len(got) != 0 {
+		t.Errorf("BuildOf with the key past the cap = %v, want none", got)
+	}
+}
+
 func TestPolicyTable(t *testing.T) {
 	seen := map[string]bool{}
 	for _, l := range allLangs() {

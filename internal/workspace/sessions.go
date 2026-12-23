@@ -2,13 +2,16 @@ package workspace
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
@@ -94,14 +97,17 @@ type SessionEvent struct {
 	DraftSHA256 string `json:"draft_sha256,omitempty"`
 }
 
-// ImportedBranch is one branch of an import as the record keeps it. Branch is the agent's name for it (untrusted).
+// ImportedBranch is one branch of an import as the record keeps it. Branch is the agent's name for it (untrusted). The
+// record holds only the first paths of a long list (emu.capPaths); AcceptedMore and BlockedMore count the rest.
 type ImportedBranch struct {
-	Branch     string   `json:"branch"`
-	Commit     string   `json:"commit"`
-	Accepted   []string `json:"accepted,omitempty"` // blocking paths host policy's accept_risky_paths let through
-	Blocked    []string `json:"blocked,omitempty"`  // blocking paths (hooks, agent config, context, block_paths)
-	SecretScan string   `json:"secret_scan"`        // clean, findings, failed, skipped, not-run
-	Untrusted  bool     `json:"untrusted"`
+	Branch       string   `json:"branch"`
+	Commit       string   `json:"commit"`
+	Accepted     []string `json:"accepted,omitempty"` // blocking paths host policy's accept_risky_paths let through
+	AcceptedMore int      `json:"accepted_more,omitempty"`
+	Blocked      []string `json:"blocked,omitempty"` // blocking paths (hooks, agent config, context, block_paths)
+	BlockedMore  int      `json:"blocked_more,omitempty"`
+	SecretScan   string   `json:"secret_scan"` // clean, findings, failed, skipped, not-run
+	Untrusted    bool     `json:"untrusted"`
 }
 
 // FiledDraft is one draft emu outbox --file sent: its file name (untrusted), checksum and where it went.
@@ -143,8 +149,14 @@ func NoteSession(c *config.Config, e SessionEvent) {
 	}
 }
 
+// maxSessionLine bounds what a reader of the session record holds of one line; a test lowers it.
+var maxSessionLine = 16 << 20
+
+// longLinesSaid is set once this process has warned about lines longer than maxSessionLine.
+var longLinesSaid atomic.Bool
+
 // ReadSessions is the session record's events, oldest first; slug "" is every repo's. A line that does not parse is
-// skipped. No record yet is none.
+// skipped, as is one longer than maxSessionLine, which is warned about once. No record yet is none.
 func ReadSessions(c *config.Config, slug repo.Slug) ([]SessionEvent, error) {
 	f, err := os.Open(SessionsPath(c))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -155,18 +167,45 @@ func ReadSessions(c *config.Config, slug repo.Slug) ([]SessionEvent, error) {
 	}
 	defer func() { _ = f.Close() }()
 	var out []SessionEvent
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(f, 64<<10)
+	var line []byte
+	skipped := 0
+	for err == nil {
+		var long bool
+		line, long, err = readSessionLine(br, line[:0])
 		var e SessionEvent
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Event == "" {
-			continue
-		}
-		if slug.String() == "" || e.Slug == slug.String() {
+		switch {
+		case long:
+			skipped++
+		case json.Unmarshal(line, &e) == nil && e.Event != "" && (slug.String() == "" || e.Slug == slug.String()):
 			out = append(out, e)
 		}
 	}
-	return out, sc.Err()
+	if skipped > 0 && !longLinesSaid.Swap(true) {
+		fmt.Fprintf(os.Stderr, "warning: skipped %d lines of the session record that are too long to read\n", skipped)
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return out, err
+}
+
+// readSessionLine appends the next line of br to line. Past maxSessionLine it lets go of what it holds, reads on to the
+// line's end and reports the line long. err is io.EOF with the last line, which may lack its newline.
+func readSessionLine(br *bufio.Reader, line []byte) (_ []byte, long bool, err error) {
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !long {
+			if len(line)+len(bytes.TrimSuffix(chunk, []byte("\n"))) > maxSessionLine {
+				line, long = nil, true
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, long, err
+		}
+	}
 }
 
 // sessionSpan is a session's subnet (container route) or marker (vm: macOS route, no subnet) with its VM slot (-1 when

@@ -2,7 +2,6 @@ package repo
 
 import (
 	"context"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -208,13 +207,7 @@ func BuildOf(ctx context.Context, repo string, extra []string) Build {
 	if err != nil {
 		return NewBuild(nil, extra)
 	}
-	return DetectBuild(files, func(p string) string {
-		b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(p)))
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	}, extra)
+	return DetectBuild(files, trackedReader(repo), extra)
 }
 
 // globEscape quotes the characters gitignore and path.Match read as a glob, so a directory name matches itself.

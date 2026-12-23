@@ -799,6 +799,145 @@ const progressEvent = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/pro
 
 var getIssue = call(9, "get_issue", `{"repository":"jpease/emu"}`)
 
+const changedList = `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"hidden_one"},{"name":"get_issue","description":"changed"}]}}`
+
+func getStream(g *Gateway, h http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/tracker/mcp", nil)
+	for k, v := range h {
+		req.Header[k] = v
+	}
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	return w
+}
+
+// A client matches an answer by its id on any stream, so a tool list or result on the GET stream, or a list on a call's
+// stream, is filtered as on its own; the list's verdicts are audited and refuse a changed tool.
+func TestResultsOnAnotherStreamAreFiltered(t *testing.T) {
+	var events bytes.Buffer
+	g := answering(t, &events, sends("text/event-stream", "data: "+changedList+"\n\ndata: "+changedList+"\n\n"+
+		"data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"issue body\"}]}}\n\n"))
+	body := getStream(g, nil).Body.String()
+	if strings.Contains(body, "hidden_one") || strings.Contains(body, "changed") {
+		t.Errorf("unapproved tools reached the session: %s", body)
+	}
+	if !strings.Contains(body, "UNTRUSTED INPUT") || !strings.Contains(body, "issue body") {
+		t.Errorf("a result reached the session unmarked: %s", body)
+	}
+	if ev := events.String(); strings.Count(ev, `"outcome":"changed"`) != 1 {
+		t.Errorf("the GET's audit event, want one verdict for get_issue: %s", ev)
+	}
+	if w := post(g, "/tracker/mcp", getIssue, nil); !strings.Contains(w.Body.String(), "changed since the owner approved it") {
+		t.Errorf("a call of the changed tool: %s", w.Body.String())
+	}
+	g = answering(t, io.Discard, sends("text/event-stream", "data: "+changedList+"\n\n"))
+	if body := post(g, "/tracker/mcp", getIssue, nil).Body.String(); strings.Contains(body, "hidden_one") || strings.Contains(body, `"description":"changed"`) {
+		t.Errorf("a tool list on a tools/call stream: %s", body)
+	}
+}
+
+// A result is filtered by the members at its top level.
+func TestResultsFilteredByContent(t *testing.T) {
+	st := newServerState(testServer())
+	for _, tc := range []struct {
+		name, result string
+		dropped      bool
+		marked       bool
+	}{
+		{name: "structuredContent only", result: `{"structuredContent":{"a":1}}`, marked: true},
+		{name: "ping", result: `{}`},
+		{name: "initialize", result: `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}`},
+		{name: "misspelled tools", result: `{"Tools":[]}`, dropped: true},
+		{name: "misspelled content", result: `{"Content":[]}`, dropped: true},
+	} {
+		f := st.filterMessage("", decodeObj([]byte(`{"jsonrpc":"2.0","id":1,"result":`+tc.result+`}`)))
+		if (f.client == nil) != tc.dropped {
+			t.Errorf("%s: dropped %v, want %v", tc.name, f.client == nil, tc.dropped)
+			continue
+		}
+		if f.client == nil {
+			continue
+		}
+		got := string(Encode(f.client))
+		if strings.Contains(got, "UNTRUSTED INPUT") != tc.marked {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+		if !tc.marked && !strings.HasSuffix(got, `"result":`+tc.result+`}`) {
+			t.Errorf("%s was changed: %s", tc.name, got)
+		}
+		if tc.marked && !strings.Contains(got, `"structuredContent":{"a":1}`) {
+			t.Errorf("%s: structuredContent changed: %s", tc.name, got)
+		}
+	}
+}
+
+// A repeated header the gateway compares or relies on, and an unknown revision on GET or DELETE, never reach the
+// server; a GET carries no message header.
+func TestRepeatedHeadersRefused(t *testing.T) {
+	var got []http.Header
+	g := answering(t, io.Discard, func(_ http.ResponseWriter, r *http.Request) { got = append(got, r.Header.Clone()) })
+	for _, k := range []string{"MCP-Protocol-Version", "Mcp-Session-Id", "Mcp-Method", "Mcp-Name", "Last-Event-ID"} {
+		v := map[string]string{"MCP-Protocol-Version": "2025-11-25", "Mcp-Method": "tools/call", "Mcp-Name": "get_issue"}[k]
+		if v == "" {
+			v = "x"
+		}
+		h := http.Header{http.CanonicalHeaderKey(k): {v, "delete_repo"}}
+		if w := post(g, "/tracker/mcp", getIssue, h); w.Code != http.StatusBadRequest || got != nil {
+			t.Errorf("repeated %s: status %d, the server got %v", k, w.Code, got)
+		}
+	}
+	for name, h := range map[string]http.Header{
+		"repeated session id": {"Mcp-Session-Id": {"a", "b"}},
+		"unknown revision":    {"Mcp-Protocol-Version": {"2099-01-01"}},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			req := httptest.NewRequest(method, "/tracker/mcp", nil)
+			req.Header = h.Clone()
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || got != nil {
+				t.Errorf("%s, %s: status %d, the server got %v", method, name, w.Code, got)
+			}
+		}
+	}
+	getStream(g, http.Header{"Mcp-Protocol-Version": {"2025-11-25"}, "Mcp-Name": {"get_issue"}, "Mcp-Method": {"tools/call"},
+		"Accept": {"application/json", "text/event-stream"}})
+	if len(got) != 1 || got[0].Get("Mcp-Name") != "" || got[0].Get("Mcp-Method") != "" || len(got[0].Values("Accept")) != 2 {
+		t.Errorf("a GET: the server got %v", got)
+	}
+}
+
+// A server's own requests are answered at most maxInFlight at a time.
+func TestServerRequestAnswersBounded(t *testing.T) {
+	var answers atomic.Int32
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), `"error"`) {
+			if r.Header.Get("Mcp-Name") != "" {
+				t.Error("an answer carried Mcp-Name")
+			}
+			answers.Add(1)
+			<-release
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := range 60 {
+			_, _ = io.WriteString(w, `data: {"jsonrpc":"2.0","id":`+itoa(i)+`,"method":"roots/list"}`+"\n\n")
+		}
+	}))
+	defer up.Close()
+	defer close(release)
+	g, _ := newTestGateway(t, up, io.Discard)
+	post(g, "/tracker/mcp", getIssue, http.Header{"Mcp-Name": {"get_issue"}})
+	for deadline := time.Now().Add(2 * time.Second); answers.Load() < maxInFlight && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // for any further answer to arrive
+	if n := answers.Load(); n != maxInFlight {
+		t.Errorf("%d answers in flight at once, want %d", n, maxInFlight)
+	}
+}
+
 func TestCutCallIsAnswered(t *testing.T) {
 	var events bytes.Buffer
 	g := answering(t, &events, func(w http.ResponseWriter, _ *http.Request) {

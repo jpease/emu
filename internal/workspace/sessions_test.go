@@ -121,6 +121,37 @@ func TestReadSessionsFiltersBySlug(t *testing.T) {
 	}
 }
 
+// A line longer than the limit is skipped and warned about once; the events around it are read, an unterminated last
+// line included.
+func TestReadSessionsSkipsAnOverlongLine(t *testing.T) {
+	old, oldErr := maxSessionLine, os.Stderr
+	t.Cleanup(func() { maxSessionLine, os.Stderr = old, oldErr; longLinesSaid.Store(false) })
+	maxSessionLine = 100 << 10
+	longLinesSaid.Store(false)
+	c := &config.Config{StateDir: t.TempDir()}
+	event := func(id string) string { return `{"event":"start","session":"` + id + `"}` }
+	body := event("s1") + "\n" + strings.Repeat("x", maxSessionLine+1) + "\n" + event("s2") + "\n" + event("s3")
+	if err := os.WriteFile(SessionsPath(c), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = warnings.Close() }()
+	os.Stderr = warnings
+	for range 2 {
+		got, err := ReadSessions(c, repo.Slug{})
+		if err != nil || len(got) != 3 || got[0].Session != "s1" || got[1].Session != "s2" || got[2].Session != "s3" {
+			t.Fatalf("events = %+v, %v", got, err)
+		}
+	}
+	said, err := os.ReadFile(warnings.Name())
+	if err != nil || string(said) != "warning: skipped 1 lines of the session record that are too long to read\n" {
+		t.Errorf("stderr = %q, %v", said, err)
+	}
+}
+
 // The resolver names the container session whose subnet held a client while it ran; a later session on a reused
 // subnet wins after the first ended; a macOS VM's guest address is not a subnet and matches nothing.
 func TestSessionResolver(t *testing.T) {

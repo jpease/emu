@@ -37,6 +37,9 @@ Each event adds its own fields:
   (why it stopped). Each branch has `branch`, `commit`, `accepted` (the blocking paths `accept_risky_paths` let
   through), `blocked` (the blocking paths found), `secret_scan` (`clean`, `findings`, `failed`, `skipped` or
   `not-run`) and `untrusted`. An import refused before its branches were assessed records only the error.
+  A line holds at most 100 paths of each branch's `accepted` and `blocked`, and fewer once the import's paths reach
+  256 KiB; `accepted_more` and `blocked_more` count the ones left out. A branch name over 512 bytes and an error over
+  4 KiB are cut and end in ` (cut)`. `emu log` skips a line over 16 MiB and says how many it skipped.
 - `outbox`: `filed` (`file`, `sha256`, `issue` URL, `untrusted`), and `error` when filing stopped.
 - `task`: one task action. It has `action` (`start`, `cancel`, `send`, `land`, `forget`, `call`), `surface` (`terminal`, or
   `control` for the lead agent's control surface), `task` (the task's name) and `workspace` (the task workspace's
