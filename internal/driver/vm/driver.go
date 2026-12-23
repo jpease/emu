@@ -631,7 +631,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			return err
 		}
 		if err := d.recoverClone(ctx, p, sc.leftover[0]); err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
 			return leftoverFailure(sc.leftover[0], "its recovery failed", err, "emu import tries it again")

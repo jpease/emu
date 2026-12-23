@@ -1319,10 +1319,11 @@ sections 2 to 5.
      `Inventory` leaves such a workspace unsized.
    - **The disk floor** cannot pause the VM from outside: on a breach `emu run` ends the tool, skips the export,
      forces the stop and keeps the clone. A tool that still exited 0 makes the session exit 137, as on containers.
-     emu-vm's own exit 4 during the tool is treated the same.
-   - **Signals.** While booting, any signal abandons the start. While the tool runs, SIGTERM and SIGHUP end it and ^C
-     is the tool's (raw terminal, or its own group). During the export the first ^C only says that a second abandons
-     it, keeping the clone.
+     emu-vm's own exit 4 during the tool is treated the same. A breach before the tool starts exits 1 with an error
+     that names `--min-free`; nothing ran.
+   - **Signals.** Until the tool's process exists, any signal abandons the start: no tool runs and the fresh clone is
+     deleted. While the tool runs, SIGTERM and SIGHUP end it and ^C is the tool's (raw terminal, or its own group).
+     During the export the first ^C only says that a second abandons it, keeping the clone.
    - **Sizes.** `Defaults` is empty and `--cpus` counts only from the flag or policy, so the container default of 3
      does not size a VM. Recovery boots by `emu import` take the policy's size.
    - **Code=6 with an emu slot held** is recognised in emu-vm's stderr and refused as a VM emu does not manage.

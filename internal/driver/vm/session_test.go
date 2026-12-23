@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -266,9 +267,6 @@ func TestSignalsDuringTheTool(t *testing.T) {
 	r.toolHangs = true
 	r.onTool = func(*fakeProc) {
 		go func() {
-			// onTool runs while the tool starts, before the session is in its tool phase, where a signal cancels the
-			// start instead of ending the tool: let the start return first.
-			time.Sleep(100 * time.Millisecond)
 			r.sigs <- syscall.SIGINT
 			time.Sleep(20 * time.Millisecond)
 			r.sigs <- syscall.SIGTERM
@@ -284,6 +282,349 @@ func TestSignalsDuringTheTool(t *testing.T) {
 	}
 	if !slices.Contains(got, "ssh tar home") {
 		t.Error("no export after SIGTERM")
+	}
+}
+
+// refuseCancelled makes the rig's runner refuse a cancelled context, as exec.CommandContext does.
+func (r *rig) refuseCancelled() {
+	next := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return next.run(ctx, name, args, c)
+	})
+}
+
+// atGuest runs f when the guest command remote is about to run.
+func (r *rig) atGuest(remote string, f func()) {
+	next := r.d.fx.r
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		if name == sshPath && args[len(args)-1] == remote {
+			f()
+		}
+		return next.run(ctx, name, args, c)
+	})
+}
+
+// signal sends sig to the session and lets it be handled.
+func (r *rig) signal(sig os.Signal) {
+	r.sigs <- sig
+	time.Sleep(50 * time.Millisecond)
+}
+
+// breachFloor takes vm_dir's volume below the floor and lets the watch see it.
+func (r *rig) breachFloor() {
+	r.mu.Lock()
+	r.vmFree = sys.GiB
+	r.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+}
+
+// isInterrupt reports whether err is the status of an interrupted command.
+func isInterrupt(err error) bool {
+	var exit sys.ExitError
+	return errors.As(err, &exit) && exit.Code == 130
+}
+
+func TestSignalWhileTheToolIsSpawned(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.toolHangs = true
+	r.onTool = func(p *fakeProc) {
+		r.signal(syscall.SIGTERM)
+		time.AfterFunc(2*time.Second, func() { p.exit(0) }) // ends the test where the signal was lost
+	}
+	rc, err := r.runSession(r.opts())
+	if err != nil || rc != 143 || !slices.Contains(r.log(), "signal tool TERM") {
+		t.Errorf("rc %d, err %v, events %q; want SIGTERM to end the tool", rc, err, r.log())
+	}
+	if exists(r.clonePath(4242)) || !slices.Contains(r.log(), "ssh tar home") {
+		t.Errorf("events %q; want the session exported and the clone deleted", r.log())
+	}
+}
+
+// A signal or a floor breach after the workspace push and before the tool's process exists starts no tool.
+func TestStartEndedBeforeTheSpawn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   func(r *rig)
+		want func(error) bool
+	}{
+		{"signal", func(r *rig) { r.signal(syscall.SIGTERM) }, func(err error) bool { return isInterrupt(err) }},
+		{"disk floor", (*rig).breachFloor, func(err error) bool { return err != nil && strings.Contains(err.Error(), "--min-free") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			r.atGuest(macLayout.envAndCleanCommand(), func() { tc.at(r) })
+			if _, err := r.runSession(r.opts()); !tc.want(err) {
+				t.Errorf("err %v", err)
+			}
+			if got := r.log(); slices.Contains(got, "start ssh tool") || !slices.Contains(got, "remove "+filepath.Base(r.clonePath(4242))) {
+				t.Errorf("events %q; want no tool and the fresh clone removed", got)
+			}
+			if f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
+				t.Errorf("slot 0 still held: %v", err)
+			} else {
+				_ = f.Close()
+			}
+		})
+	}
+}
+
+// While the boot waits, a floor breach is an error that names the floor, and a signal is an interrupt.
+func TestStartEndedDuringTheBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   func(r *rig)
+		want func(error) bool
+	}{
+		{"signal", func(r *rig) { r.sigs <- syscall.SIGTERM }, func(err error) bool { return isInterrupt(err) }},
+		{"disk floor", func(r *rig) {
+			r.mu.Lock()
+			r.vmFree = sys.GiB
+			r.mu.Unlock()
+		}, func(err error) bool {
+			var exit sys.ExitError
+			return err != nil && !errors.As(err, &exit) && strings.Contains(err.Error(), "--min-free")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			r.pfStates = []string{filterPending}
+			r.refuseCancelled()
+			r.onClone = func() { tc.at(r) }
+			if _, err := r.runSession(r.opts()); !tc.want(err) {
+				t.Errorf("err %v", err)
+			}
+		})
+	}
+}
+
+func TestCloneKeptAfterLostEgressIsFlushed(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.refuseCancelled()
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) { go r.tunnelProc.exit(255) }
+	if rc, err := r.runSession(r.opts()); err != nil || rc != exitEgressLost {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	got := r.log()
+	flush, term := slices.Index(got, "ssh flush guest"), slices.Index(got, "signal emu-vm TERM")
+	if flush < 0 || flush > term {
+		t.Errorf("events %q; want the kept clone's guest flushed before the first SIGTERM", got)
+	}
+}
+
+// A second ^C abandons the export: the kept clone is still flushed.
+func TestCloneKeptAfterASecondInterruptIsFlushed(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.refuseCancelled()
+	r.atGuest(macLayout.catCommand(), func() {
+		r.signal(syscall.SIGINT)
+		r.signal(syscall.SIGINT)
+	})
+	if _, err := r.runSession(r.opts()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.log(); !slices.Contains(got, "ssh flush guest") || !exists(r.clonePath(4242)) {
+		t.Errorf("events %q; want the clone kept and flushed", got)
+	}
+}
+
+func TestCancelledRecoveryIsFlushed(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	r.guestSeeded = true
+	r.refuseCancelled()
+	r.atGuest(macLayout.catCommand(), func() { r.signal(syscall.SIGTERM) })
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+	if err := r.d.Export(context.Background(), r.idle(), job); err == nil {
+		t.Fatal("a cancelled recovery succeeded")
+	}
+	if got := r.log(); !slices.Contains(got, "ssh flush guest") || !exists(old) {
+		t.Errorf("events %q; want the clone kept and flushed", got)
+	}
+}
+
+func TestQueuedSessionGetsItsWholeTimeout(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	a, err := macSlots.take(r.c.HostStateDir, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.release()
+	b, err := macSlots.take(r.c.HostStateDir, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, freed := r.clk.now(), time.Time{}
+	r.clk.onAdvance = func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if now := r.clk.now(); freed.IsZero() && now.Sub(begun) > 10*time.Minute {
+			freed = now
+			b.release()
+		}
+	}
+	o := r.opts()
+	o.Wait, o.Timeout = true, sys.Timeout(6*time.Minute)
+	if rc, err := r.runSession(o); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	args := r.starts[0].args
+	got, err := strconv.ParseInt(args[slices.Index(args, "--deadline")+1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if earliest := freed.Add(6*time.Minute + exportGrace).Unix(); got < earliest {
+		t.Errorf("--deadline is %d s earlier than the freed slot plus --timeout and the grace", earliest-got)
+	}
+}
+
+// --wait queues for a leftover clone's recovery too, and the queue does not count against its deadline.
+func TestWaitQueuesForALeftoversRecovery(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	a, err := macSlots.take(r.c.HostStateDir, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.release()
+	b, err := macSlots.take(r.c.HostStateDir, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := r.leftoverClone(999)
+	r.guestSeeded = true
+	o := r.opts()
+	o.Wait = true
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.runSession(o)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("--wait returned while both slots were held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	freed := r.clk.now()
+	b.release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("--wait did not take the freed slot")
+	}
+	if !inOrder(r.log(), []string{"remove " + filepath.Base(old), "emu-vm clone --mac 02:65:6d:75:00:02"}) {
+		t.Errorf("events %q; want the leftover recovered before the session's clone", r.log())
+	}
+	args := r.starts[0].args
+	got, err := strconv.ParseInt(args[slices.Index(args, "--deadline")+1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args[1] != old || got < freed.Add(exportGrace).Unix() {
+		t.Errorf("the recovery's emu-vm %q; want its deadline the export grace after it took the freed slot", args)
+	}
+}
+
+// ^C while a leftover's recovery queues for its slot or boots is an interrupt: no failed export, nothing to discard.
+func TestInterruptedRecoveryIsNoFailure(t *testing.T) {
+	check := func(t *testing.T, r *rig, old string, err error) {
+		t.Helper()
+		if !isInterrupt(err) {
+			t.Errorf("err %v; want exit status 130 alone", err)
+		}
+		if !exists(old) || slices.ContainsFunc(r.log(), func(e string) bool { return strings.HasPrefix(e, "emu-vm clone") }) {
+			t.Errorf("events %q; want the leftover kept and no session", r.log())
+		}
+	}
+	t.Run("queued", func(t *testing.T) {
+		r := newRig(t)
+		r.seed()
+		for _, who := range []string{"a", "b"} {
+			s, err := macSlots.take(r.c.HostStateDir, who)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.release()
+		}
+		old := r.leftoverClone(999)
+		var once sync.Once
+		r.clk.onAdvance = func() { once.Do(func() { r.sigs <- syscall.SIGINT }) }
+		o := r.opts()
+		o.Wait = true
+		_, err := r.runSession(o)
+		check(t, r, old, err)
+	})
+	t.Run("booting", func(t *testing.T) {
+		r := newRig(t)
+		r.seed()
+		old := r.leftoverClone(999)
+		r.refuseCancelled()
+		r.atGuest(macLayout.filterProbe(), func() { r.signal(syscall.SIGINT) })
+		_, err := r.runSession(r.opts())
+		check(t, r, old, err)
+		job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+		check(t, r, old, r.d.Export(context.Background(), r.idle(), job))
+	})
+}
+
+// A recovery cancelled by the disk floor is not an interrupted one. Recovery plans set no floor, so this one is given it.
+func TestFloorBreachDuringARecoveryIsNoInterrupt(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	old := r.leftoverClone(999)
+	p, err := r.d.recoveryPlan(r.slug, r.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.floor, r.vmFree = 10*sys.GiB, sys.GiB
+	r.pfStates = []string{filterPending}
+	r.refuseCancelled()
+	if err := r.d.recoverClone(context.Background(), p, old); err == nil || isInterrupt(err) {
+		t.Errorf("err %v; want the recovery's own error", err)
+	}
+	if !exists(old) {
+		t.Error("the leftover was deleted")
+	}
+}
+
+func TestLoginThatEndsBeforeTheDeadlineIsSaid(t *testing.T) {
+	start := newAutoClock().t
+	for _, tc := range []struct {
+		name    string
+		expires time.Time
+		warn    bool
+	}{
+		{"before", start.Add(time.Hour), true},
+		{"after", start.Add(24 * time.Hour), false},
+		{"none", time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.seed()
+			var err error
+			got := stderrOf(t, func() {
+				_, err = r.d.Run(context.Background(), r.idle(), driver.Session{Opts: r.opts(), Slug: r.slug, LoginExpires: tc.expires})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(got, "warning: the shared login ends at "); (n == 1) != tc.warn || n > 1 {
+				t.Errorf("stderr %q, want warning=%v once", got, tc.warn)
+			}
+		})
 	}
 }
 
@@ -315,6 +656,7 @@ func TestDeadlineEndsTheToolThenExports(t *testing.T) {
 func TestDiskFloorStopsWithoutExportAndKeepsTheClone(t *testing.T) {
 	r := newRig(t)
 	r.seed()
+	r.refuseCancelled()
 	r.toolHangs = true
 	r.onTool = func(*fakeProc) {
 		r.mu.Lock()
@@ -328,6 +670,9 @@ func TestDiskFloorStopsWithoutExportAndKeepsTheClone(t *testing.T) {
 	got := r.log()
 	if slices.Contains(got, "ssh status") || slices.Contains(got, "ssh kill agent") {
 		t.Errorf("exported below the floor: %q", got)
+	}
+	if slices.Contains(got, "ssh flush guest") {
+		t.Errorf("flushed below the floor: %q", got)
 	}
 	if !slices.Contains(got, "signal tool TERM") || !slices.Contains(got, "vm-pf down") {
 		t.Errorf("events %q", got)
@@ -360,10 +705,10 @@ func TestDiskFloorStopsWhenUnmeasured(t *testing.T) {
 	}
 }
 
-// The vm-pf rules are checked while the tool runs; one answer but 0 ends the session without an export, and a
-// failing sudo is such an answer.
+// The vm-pf rules are checked while the tool runs; one answer but 0 ends the session without an export or a flush,
+// and a failing sudo is such an answer.
 func TestSessionStopsWhenPFCheckFails(t *testing.T) {
-	for _, rc := range []int{4, 1} { // 4: vm-pf's "rules not in force"; 1: sudo itself failed
+	for _, rc := range []int{4, 3, 1} { // 4: vm-pf's "rules not in force"; 3: none loaded; 1: sudo itself failed
 		r := newRig(t)
 		r.seed()
 		r.toolHangs = true
@@ -380,6 +725,9 @@ func TestSessionStopsWhenPFCheckFails(t *testing.T) {
 		log := r.log()
 		if !slices.Contains(log, "signal tool TERM") || slices.Contains(log, "ssh status") || !exists(r.clonePath(4242)) {
 			t.Errorf("check rc %d: events %q; want the tool ended, no export, the clone kept", rc, log)
+		}
+		if slices.Contains(log, "ssh flush guest") {
+			t.Errorf("check rc %d: events %q; want no flush of an unconfined guest", rc, log)
 		}
 	}
 }
@@ -1364,12 +1712,14 @@ func TestLeftoverBootBlockedDoesNotAdviseDiscard(t *testing.T) {
 			setup(r)
 			job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
 			err := r.d.Export(context.Background(), r.idle(), job)
-			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "emu import") {
-				t.Errorf("Export err %v; want emu import and no discard advice", err)
+			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "emu import") ||
+				strings.Contains(err.Error(), "--wait") {
+				t.Errorf("Export err %v; want emu import, no discard advice and no --wait", err)
 			}
 			_, err = r.runSession(r.opts())
-			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "right now") {
-				t.Errorf("run err %v; want a refusal that says it cannot boot now and no discard advice", err)
+			if err == nil || strings.Contains(err.Error(), discard) || !strings.Contains(err.Error(), "right now") ||
+				strings.Contains(err.Error(), "--wait") != (name == "slots busy") {
+				t.Errorf("run err %v; want a refusal that says it cannot boot now, no discard advice, and --wait for busy slots", err)
 			}
 			if !exists(old) {
 				t.Error("the leftover was deleted")
@@ -1446,6 +1796,29 @@ func TestSessionRepoHostsOnItsSlot(t *testing.T) {
 	}
 	if exists(r.hostsLease(1)) {
 		t.Error("slot 1's lease outlived the session")
+	}
+}
+
+// Lost egress cancels the session; its repo's hosts are still dropped from the slot.
+func TestLostEgressDropsTheRepoHosts(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	reconfigure := r.d.reconfigure
+	r.d.reconfigure = func(ctx context.Context, m map[string]string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return reconfigure(ctx, m)
+	}
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) { go r.tunnelProc.exit(255) }
+	o := r.opts()
+	o.RepoAllowDev = []proxy.Host{"hub.example"}
+	if rc, err := r.runSession(o); err != nil || rc != exitEgressLost {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	if exists(r.hostsLease(0)) {
+		t.Error("slot 0's lease outlived the session")
 	}
 }
 

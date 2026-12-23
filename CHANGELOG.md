@@ -282,6 +282,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   that renames a path only by letter case (#290).
 - `emu land` no longer refuses a file stored with CRLF line endings, as "a git filter rewrote them", when git is set to
   convert line endings (`text=auto`, `core.autocrlf`) (#292).
+- On the macOS VM and Linux VM routes, a SIGTERM or SIGHUP that arrived just before the tool started is no longer
+  lost: no tool starts. (#297)
+- On the macOS VM and Linux VM routes, a clone kept after lost egress, a second ^C or a cancelled recovery is flushed
+  before the VM stops, and the repo's hosts are dropped from its slot. A disk-floor breach before the tool starts now
+  exits 1 and names `--min-free`; it used to exit 130 as interrupted. (#298)
+- On the macOS VM and Linux VM routes, `--timeout` counts from when the session has its VM slot, so time queued with
+  `--wait` or spent on a leftover clone no longer shortens the session. `emu run --wait` now queues for a leftover
+  clone's export too, and only `emu run` suggests `--wait`. A run warns when the shared login ends before the deadline.
+  ^C while a leftover's export is queued or running now exits 130 without advising to discard the clone. (#296)
 
 ## [0.5.0] - 2026-12-16
 

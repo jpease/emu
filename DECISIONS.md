@@ -2034,6 +2034,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `emu-vm` holds the bundle lock.
   - `emu doctor` checks what each route needs on the host (Docker, buildx, compose, Xcode, srt, vm-pf, the image).
     `emu run` runs the VM driver's per-session doctor, and `emu vm doctor` is the standalone VM check.
+- **Amended (#298):** a kept clone's guest is flushed before the stop, also when the session was cancelled. Two
+  endings skip the flush: a disk-floor breach, because the writes would use the space that is missing, and lost vm-pf
+  rules, because an unconfined VM is stopped at once.
+- **Amended (#296):** the `--timeout` deadline counts from when the session takes its slot, and a recovery's export
+  grace from when it takes its own; `--wait` also queues for a leftover's recovery. The shared login is not refreshed
+  again after the queue: its files are staged and the key forwarder has its token by then, so the run only warns when
+  the token ends before the deadline.
 - **Reason:** The VM is the Apple-route boundary (#62). The owner verified this on a real VM.
 - **Consequence:** #42, #43, #45 and #58 do not apply on the VM route (design section 7).
 - **Rejected:** Keeping a second macOS backend registered: two backends of kind `macos` make `Registry.Of` ambiguous.

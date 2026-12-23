@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,11 @@ func TestVerifyRunsInAThrowawayClone(t *testing.T) {
 			r.checkCleanedUp()
 			if vm := r.starts[0]; vm.args[1] != r.verifyClone() {
 				t.Errorf("emu-vm ran %s, want the scratch clone %s", vm.args[1], r.verifyClone())
+			}
+			// A verify run's deadline is its own: its start limit and its command's, not a --timeout from its slot.
+			want := strconv.FormatInt(newAutoClock().t.Add(verifyStartLimit+r.d.verifyLimitOr(job)+exportGrace).Unix(), 10)
+			if args := r.starts[0].args; args[slices.Index(args, "--deadline")+1] != want {
+				t.Errorf("emu-vm run %q: want --deadline %s", args, want)
 			}
 			if r.users["verify"] != agentUser || r.users["self-check verify"] != "admin" {
 				t.Errorf("the command ran as %q and the self-check as %q; want the agent and the admin", r.users["verify"], r.users["self-check verify"])
