@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jpease/emu/internal/secretstore"
 )
 
 const (
@@ -449,6 +451,19 @@ func TestOpenStorePlainWhileEnvIsPlain(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(state, "mcp"))
 	if err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("mcp dir: %v %v", fi, err)
+	}
+}
+
+func TestEncryptOnceTakesAnotherProcessesStore(t *testing.T) {
+	other := errors.New("dotenvx is missing")
+	for give, want := range map[error]error{
+		nil: nil,
+		fmt.Errorf("tokens.env is %w", secretstore.ErrAlreadyEncrypted): nil,
+		other: other,
+	} {
+		if err := encryptOnce(func() error { return give }); !errors.Is(err, want) {
+			t.Errorf("encryptOnce(%v) = %v", give, err)
+		}
 	}
 }
 

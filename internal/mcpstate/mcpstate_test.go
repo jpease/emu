@@ -201,6 +201,55 @@ func TestPruneAudit(t *testing.T) {
 	}
 }
 
+func TestPruneLogs(t *testing.T) {
+	state := t.TempDir()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	files := map[string]bool{"2026-07.jsonl": false, "2026-08.jsonl": false, "2026-09.jsonl": true, "notes.txt": true}
+	write := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for n := range files {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(dir string) {
+		t.Helper()
+		for n, want := range files {
+			if _, err := os.Stat(filepath.Join(dir, n)); (err == nil) != want {
+				t.Errorf("%s/%s kept=%v, want %v", filepath.Base(dir), n, err == nil, want)
+			}
+		}
+	}
+	write(AuthAuditDir(state))
+	if err := PruneLogs(state, slug, now); err != nil {
+		t.Errorf("with the login log alone: %v", err)
+	}
+	check(AuthAuditDir(state))
+
+	write(AuditDir(state, slug))
+	write(AuthAuditDir(state))
+	if err := PruneLogs(state, slug, now); err != nil {
+		t.Fatal(err)
+	}
+	check(AuditDir(state, slug))
+	check(AuthAuditDir(state))
+
+	// A repo's log that cannot be read does not keep the login log from being pruned.
+	state = t.TempDir()
+	write(AuthAuditDir(state))
+	if err := os.WriteFile(AuditDir(state, slug), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneLogs(state, slug, now); err == nil {
+		t.Error("PruneLogs over a regular file succeeded")
+	}
+	check(AuthAuditDir(state))
+}
+
 // A decline is recorded and survives a re-queue of the same call; drop and repo removal delete the files.
 func TestQueueDeclineDropRemove(t *testing.T) {
 	state := t.TempDir()

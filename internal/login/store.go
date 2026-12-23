@@ -108,6 +108,19 @@ func (s Store) Exists() (bool, error) {
 	return err == nil, err
 }
 
+// Unfinished reports whether a login was started and not finished: omp's database is there, refresh token and all,
+// and credential.json is not.
+func (s Store) Unfinished() (bool, error) {
+	if has, err := s.Exists(); err != nil || has {
+		return false, err
+	}
+	_, err := os.Lstat(filepath.Join(s.dir, ompAgentDir, ompDB))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Read is the stored login. It is fs.ErrNotExist (wrapped) when there is none.
 func (s Store) Read() ([]byte, error) {
 	if err := s.checkDir(); err != nil {

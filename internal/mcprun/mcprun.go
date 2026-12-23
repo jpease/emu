@@ -137,7 +137,7 @@ func (p *Plan) Serve(stdin io.Writer, stdout io.Reader, warn func(string)) (*Liv
 	for _, n := range p.Names() {
 		servers[n] = true
 	}
-	_ = mcpstate.PruneAudit(mcpstate.AuditDir(p.stateDir, p.slug), time.Now())
+	_ = mcpstate.PruneLogs(p.stateDir, p.slug, time.Now())
 	rec := &mcpstate.Recorder{
 		Audit:    mcpstate.OpenAudit(mcpstate.AuditDir(p.stateDir, p.slug), mcpgw.MaxEventBytes, time.Now),
 		QueueDir: mcpstate.QueueDir(p.stateDir, p.slug),

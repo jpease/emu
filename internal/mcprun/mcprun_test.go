@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
+	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -113,6 +116,13 @@ func (s *syncBuffer) String() string {
 func TestServeFeedsConfigurationThenTokens(t *testing.T) {
 	p, _ := prepare(t, []Server{server("alpha")}, []string{"alpha"}, false, false)
 	p.Config.Session, p.Config.Route = "emu-claude-s-7", "docker"
+	old := filepath.Join(mcpstate.AuthAuditDir(p.stateDir), "2020-01.jsonl")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	in := &syncBuffer{}
 	pr, pw := io.Pipe()
 	l, err := p.Serve(in, pr, func(string) {})
@@ -134,6 +144,9 @@ func TestServeFeedsConfigurationThenTokens(t *testing.T) {
 	}
 	if strings.Contains(lines[0], fakeToken) {
 		t.Error("the configuration line holds the token")
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the login log of 2020 is kept: %v", err)
 	}
 }
 

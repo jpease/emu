@@ -50,7 +50,11 @@ func (secretsEncryptCommand) Exec(c *config.Config) error {
 	if err := s.Encrypt(); err != nil {
 		return sys.Errorf("emu secrets encrypt: %v", err)
 	}
-	sys.Info("%s is encrypted; its private key is in the login Keychain (service %s, account %s)", s.Path, secretstore.KeychainService, s.Account)
+	account, err := s.KeyAccount()
+	if err != nil {
+		return sys.Errorf("emu secrets encrypt: %v", err)
+	}
+	sys.Info("%s is encrypted; its private key is in the login Keychain (service %s, account %s)", s.Path, secretstore.KeychainService, account)
 	return nil
 }
 

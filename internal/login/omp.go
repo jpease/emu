@@ -39,6 +39,9 @@ const (
 	ompHomeDir  = "home"
 )
 
+// ompDB is omp's database in its agent directory, the refresh token included. emu reads nothing from it.
+const ompDB = "agent.db"
+
 // ompModelsLink is where an omp session's models.yml appears in its HOME: omp reads ~/.omp/agent/models.yml only
 // (pi-coding-agent 19.3.0 config/model-registry.ts), and it follows a symlink when it reads.
 var ompModelsLink = Link{Home: ".omp/agent/models.yml", Name: "omp-models.yml"}
@@ -213,8 +216,12 @@ type ompExport struct {
 }
 
 // Revoke revokes the stored ChatGPT refresh token at OpenAI, as codex does for its own login (the same OAuth client):
-// the token comes from `omp auth export` on the host and goes only to auth.openai.com.
+// the token comes from `omp auth export` on the host and goes only to auth.openai.com. Without omp's database there
+// is no token, and omp is not run.
 func (p omp) Revoke(ctx context.Context, c Doer, dir string, _ []byte) error {
+	if _, err := os.Lstat(filepath.Join(dir, ompAgentDir, ompDB)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	out, err := p.run(ompCmd{ctx: ctx, dir: dir, args: []string{"auth", "export"}})
 	if err != nil {
 		return err

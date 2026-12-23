@@ -1,6 +1,6 @@
 // Package secretstore reads and writes emu's host secrets kept in dotenvx-encrypted env files: the provider-key
 // file (~/.config/emu/env) and the MCP OAuth token store. The dotenvx private key lives in the login Keychain
-// (service "emu-dotenvx", one account per store); emu runs the dotenvx binary, with arguments and never a shell
+// (service "emu-dotenvx", one account per encrypted file, named after its public key); emu runs the dotenvx binary, with arguments and never a shell
 // string, and hands it the key through its environment only.
 //
 // A write is crash-safe: the new content is made in a private directory beside the store, checked by decrypting it,
@@ -17,9 +17,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -42,11 +44,17 @@ const (
 // ErrNotEncrypted is returned for a store file that has no dotenvx public key, i.e. plaintext.
 var ErrNotEncrypted = errors.New("not dotenvx-encrypted")
 
+// ErrAlreadyEncrypted is returned by Encrypt for a file that is encrypted already.
+var ErrAlreadyEncrypted = errors.New("already encrypted")
+
+// ErrNoKey is returned, wrapped, by Keychain.Key when the item does not exist.
+var ErrNoKey = errors.New("no such Keychain item")
+
 // Keychain holds the private keys.
 type Keychain interface {
-	// Key returns the private key stored for account.
+	// Key returns the private key stored for account; an error wrapping ErrNoKey when there is no such item.
 	Key(account string) (string, error)
-	// SetKey stores or replaces the private key for account.
+	// SetKey stores the private key for account. It never replaces an existing item.
 	SetKey(account, key string) error
 }
 
@@ -56,7 +64,7 @@ type Exec func(ctx context.Context, env []string, name string, args ...string) (
 // Store is one encrypted env file.
 type Store struct {
 	Path    string   // the env file
-	Account string   // the Keychain account of its private key
+	Account string   // the prefix of its private key's Keychain account
 	Keys    Keychain // the Keychain
 	Run     Exec     // runs dotenvx
 	Bin     string   // the dotenvx binary
@@ -108,14 +116,63 @@ func (s *Store) dotenvx(env []string, sub string, opts []string, operands ...str
 
 var publicLine = regexp.MustCompile(`(?m)^` + publicPrefix + `(\w*)="?([0-9a-fA-F]+)"?(\s.*)?$`)
 
+// publicKey is the suffix of the file's public key variable and the key itself; both are "" for plaintext.
+func publicKey(content []byte) (suffix, key string) {
+	m := publicLine.FindSubmatch(content)
+	if m == nil {
+		return "", ""
+	}
+	return string(m[1]), string(m[2])
+}
+
 // keyVar is the environment variable dotenvx reads the private key from for the file's content: the name of the
 // file's public key variable with PUBLIC replaced by PRIVATE. It is "" for plaintext.
 func keyVar(content []byte) string {
-	m := publicLine.FindSubmatch(content)
-	if m == nil {
+	suffix, key := publicKey(content)
+	if key == "" {
 		return ""
 	}
-	return privatePrefix + string(m[1])
+	return privatePrefix + suffix
+}
+
+// keyAccount is the Keychain account of the private key of the encrypted content. It is named after the file's
+// public key, which no other file shares and which stays with the file when it moves.
+func (s *Store) keyAccount(content []byte) string {
+	_, key := publicKey(content)
+	return s.Account + ":" + key
+}
+
+// KeyAccount is the Keychain account of the store file's private key.
+func (s *Store) KeyAccount() (string, error) {
+	b, err := os.ReadFile(s.Path)
+	if err != nil {
+		return "", err
+	}
+	if !IsEncrypted(b) {
+		return "", fmt.Errorf("%s: %w", s.Path, ErrNotEncrypted)
+	}
+	return s.keyAccount(b), nil
+}
+
+// privateKey looks up the key of the encrypted content. A store made by an earlier emu has its key under the bare
+// prefix, asked for only when the named item does not exist: any other failure, a locked Keychain or a denied
+// prompt, is the answer.
+func (s *Store) privateKey(content []byte) (string, error) {
+	account := s.keyAccount(content)
+	key, err := s.Keys.Key(account)
+	if errors.Is(err, ErrNoKey) {
+		bare, berr := s.Keys.Key(s.Account)
+		switch {
+		case berr == nil:
+			return bare, nil
+		case !errors.Is(berr, ErrNoKey):
+			account, err = s.Account, berr
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: no private key in the Keychain (service %s, account %s): %w", s.Path, KeychainService, account, err)
+	}
+	return key, nil
 }
 
 // IsEncrypted reports whether content is a dotenvx-encrypted env file.
@@ -125,7 +182,7 @@ func IsEncrypted(content []byte) bool { return keyVar(content) != "" }
 // not count, as they hold no secret.
 func HasLiterals(content []byte) bool { return len(literalNames(content)) > 0 }
 
-// EnvAccount is the Keychain account of the provider-key env file.
+// EnvAccount is the Keychain account prefix of the provider-key env file.
 const EnvAccount = "env"
 
 // Encrypted reports whether the store file exists and is dotenvx-encrypted.
@@ -153,9 +210,9 @@ func (s *Store) decrypt(path string, b []byte) (map[string]string, error) {
 	if kv == "" {
 		return nil, fmt.Errorf("%s: %w", s.Path, ErrNotEncrypted)
 	}
-	key, err := s.Keys.Key(s.Account)
+	key, err := s.privateKey(b)
 	if err != nil {
-		return nil, fmt.Errorf("%s: no private key in the Keychain (service %s, account %s): %w", s.Path, KeychainService, s.Account, err)
+		return nil, err
 	}
 	out, err := s.dotenvx([]string{kv + "=" + key}, "get", []string{"-f", path, "-fk", os.DevNull, "--strict"})
 	if err != nil {
@@ -310,9 +367,9 @@ var privateLine = regexp.MustCompile(`(?m)^` + privatePrefix + `\w*="?([0-9a-fA-
 // Encrypt turns the plaintext file at the store's path into an encrypted one, or creates a new store holding only
 // Seed when there is no file. dotenvx makes the keypair in a private directory beside the file; the private key
 // goes into the Keychain and the directory is removed before Encrypt returns, so the key is never left on disk. The
-// result is decrypted with the Keychain key before it replaces the plaintext, so a failure leaves the plaintext. A
-// file that is already encrypted is an error. Lines dotenvx does not take as variables (NAME!=COMMAND, comments)
-// stay as they are.
+// result is decrypted with the Keychain key and compared with the plaintext's values before it replaces the file, so
+// a failure, or a value that would change, leaves the plaintext. A file that is already encrypted is an error, and so
+// is a symbolic link. Lines dotenvx does not take as variables (NAME!=COMMAND, comments) stay as they are.
 //
 // The plaintext file's old blocks are not scrubbed, and a backup or snapshot taken before keeps it: rotate the keys
 // that mattered.
@@ -322,6 +379,9 @@ func (s *Store) Encrypt() (err error) {
 		return err
 	}
 	defer unlock()
+	if err := refuseSymlink(s.Path); err != nil {
+		return err
+	}
 	plain, err := s.plaintext()
 	if err != nil {
 		return err
@@ -333,8 +393,16 @@ func (s *Store) Encrypt() (err error) {
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	tmp := filepath.Join(work, filepath.Base(s.Path))
-	keys := filepath.Join(work, "keys")
-	if err := os.WriteFile(tmp, plain, 0o600); err != nil {
+	if err := s.encryptCopy(tmp, filepath.Join(work, "keys"), plain); err != nil {
+		return err
+	}
+	return s.commit(tmp, func(after map[string]string) error { return checkLiterals(plain, after) })
+}
+
+// encryptCopy writes plain to tmp, encrypts it there and moves the new private key from the file keys into the
+// Keychain.
+func (s *Store) encryptCopy(tmp, keys string, plain []byte) error {
+	if err := os.WriteFile(tmp, quoteLiterals(plain), 0o600); err != nil {
 		return err
 	}
 	if _, err := s.dotenvx(nil, "encrypt", []string{"-f", tmp, "-fk", keys}); err != nil {
@@ -348,20 +416,36 @@ func (s *Store) Encrypt() (err error) {
 	if m == nil {
 		return errors.New("dotenvx made no private key")
 	}
-	if err := s.Keys.SetKey(s.Account, string(m[1])); err != nil {
-		return fmt.Errorf("storing the private key in the Keychain: %w", err)
-	}
-	if err := os.Remove(keys); err != nil {
+	encrypted, err := os.ReadFile(tmp)
+	if err != nil {
 		return err
 	}
-	return s.commit(tmp, func(after map[string]string) error {
-		for _, name := range literalNames(plain) {
-			if _, ok := after[name]; !ok {
-				return fmt.Errorf("%s was lost in encryption", name)
-			}
-		}
+	if !IsEncrypted(encrypted) {
+		return errors.New("dotenvx wrote no public key")
+	}
+	if err := s.Keys.SetKey(s.keyAccount(encrypted), string(m[1])); err != nil {
+		return fmt.Errorf("storing the private key in the Keychain: %w", err)
+	}
+	return os.Remove(keys)
+}
+
+// refuseSymlink fails for a symbolic link: the rename would replace the link and leave the plaintext at its target,
+// and following it would write into a directory emu does not own. A missing file passes.
+func refuseSymlink(path string) error {
+	st, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil
-	})
+	case err != nil:
+		return err
+	case st.Mode()&fs.ModeSymlink == 0:
+		return nil
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%s is a symbolic link to %s; move that file to %s first", path, target, path)
 }
 
 // plaintext is what Encrypt hands dotenvx: the store file, or Seed alone when there is none. A file with no NAME=VALUE
@@ -375,7 +459,7 @@ func (s *Store) plaintext() ([]byte, error) {
 	case err != nil:
 		return nil, err
 	case keyVar(plain) != "":
-		return nil, fmt.Errorf("%s is already encrypted", s.Path)
+		return nil, fmt.Errorf("%s is %w", s.Path, ErrAlreadyEncrypted)
 	case HasLiterals(plain):
 		return plain, nil
 	}
@@ -387,13 +471,113 @@ func (s *Store) plaintext() ([]byte, error) {
 
 var nameLine = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=`)
 
+// literalLine matches the lines emu itself reads as literals: the value is everything after the first '='.
+var literalLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.]*)=(.*)$`)
+
+const quotes = "\"'`"
+
+// assignment is a line of an env file that sets a variable.
+type assignment struct {
+	line      int    // index in the file's lines
+	name      string // the variable
+	multiline bool   // its quoted value goes on over later lines
+}
+
+// assignments lists the variables lines set. The later lines of a multi-line value are part of that value, even
+// where they look like NAME=VALUE (the padding of a base64 line).
+func assignments(lines []string) []assignment {
+	var out []assignment
+	for i := 0; i < len(lines); i++ {
+		m := nameLine.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		end := closingLine(lines, i, lines[i][len(m[0]):])
+		out = append(out, assignment{line: i, name: m[1], multiline: end > i})
+		i = end
+	}
+	return out
+}
+
+// closingLine is the index of the line that closes the quoted value which rest, the text after '=' on line i, opens.
+// It is i for an unquoted value, one closed on its own line, and one never closed.
+func closingLine(lines []string, i int, rest string) int {
+	rest = strings.TrimLeft(rest, " \t")
+	if rest == "" || !strings.ContainsRune(quotes, rune(rest[0])) || closes(rest[1:], rest[0]) {
+		return i
+	}
+	for j := i + 1; j < len(lines); j++ {
+		if closes(lines[j], rest[0]) {
+			return j
+		}
+	}
+	return i
+}
+
+// closes reports whether s holds an unescaped quote q.
+func closes(s string, q byte) bool {
+	for i := range len(s) {
+		if s[i] == q && (i == 0 || s[i-1] != '\\') {
+			return true
+		}
+	}
+	return false
+}
+
 // literalNames lists the variable names dotenvx will encrypt in a plaintext file.
 func literalNames(plain []byte) []string {
 	var names []string
-	for _, l := range strings.Split(string(plain), "\n") {
-		if m := nameLine.FindStringSubmatch(l); m != nil {
-			names = append(names, m[1])
-		}
+	for _, a := range assignments(strings.Split(string(plain), "\n")) {
+		names = append(names, a.name)
 	}
 	return names
+}
+
+// quoteLiterals puts each literal value in single quotes, where dotenvx neither expands nor cuts it. An empty value,
+// one that opens a quote and one holding a single quote stay as written.
+func quoteLiterals(plain []byte) []byte {
+	lines := strings.Split(string(plain), "\n")
+	for _, a := range assignments(lines) {
+		m := literalLine.FindStringSubmatch(strings.TrimSuffix(lines[a.line], "\r"))
+		if a.multiline || m == nil || m[2] == "" || strings.ContainsRune(quotes, rune(m[2][0])) || strings.Contains(m[2], "'") {
+			continue
+		}
+		lines[a.line] = m[1] + "='" + m[2] + "'"
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// checkLiterals compares the decrypted values with what the plaintext held: every variable is there, and every
+// literal reads back as emu read it, a value in matching quotes without them. A multi-line value is checked for
+// presence only. The error names a variable and never a value.
+func checkLiterals(plain []byte, after map[string]string) error {
+	lines := strings.Split(string(plain), "\n")
+	want := map[string]string{}
+	for _, a := range assignments(lines) {
+		if _, ok := after[a.name]; !ok {
+			return fmt.Errorf("%s was lost in encryption", a.name)
+		}
+		m := literalLine.FindStringSubmatch(strings.TrimSuffix(lines[a.line], "\r"))
+		switch {
+		case m == nil: // not a line emu reads
+		case a.multiline:
+			delete(want, a.name)
+		default:
+			want[a.name] = unquote(m[2])
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if after[name] != want[name] {
+			return fmt.Errorf("the value of %s would change in encryption", name)
+		}
+	}
+	return nil
+}
+
+// unquote strips the matching quotes around v.
+func unquote(v string) string {
+	if len(v) > 1 && strings.ContainsRune(quotes, rune(v[0])) && v[len(v)-1] == v[0] {
+		return v[1 : len(v)-1]
+	}
+	return v
 }

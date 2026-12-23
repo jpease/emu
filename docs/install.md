@@ -175,15 +175,21 @@ binary, and the work in workspaces is deleted for good.
    The proxy's own image, `ubuntu/squid` (pinned in `compose.yaml`), isn't named for emu. Remove it with `docker image rm`
    if nothing else uses it.
 
-5. Delete emu's directories (the defaults; `EMU_STATE`, `EMU_TMP` and `EMU_CONFIG` change them) and the Keychain item:
+5. Delete the Keychain items and emu's directories (the defaults; `EMU_STATE`, `EMU_TMP` and `EMU_CONFIG` change them):
 
    ```sh
+   key() { sed -nE 's/^DOTENV_PUBLIC_KEY[A-Za-z0-9_]*="?([0-9a-fA-F]+)"?.*/\1/p' "$1" | head -n 1; }
+   # only if you ran emu secrets encrypt
+   security delete-generic-password -s emu-dotenvx -a "env:$(key ~/.config/emu/env)"
+   # only if the MCP token store is encrypted
+   security delete-generic-password -s emu-dotenvx -a "mcp:$(key ~/.local/state/emu/mcp/tokens.env)"
    rm -r ~/.local/state/emu ~/.local/state/emu-host-shared ~/.cache/emu ~/.config/emu
-   security delete-generic-password -s emu-dotenvx -a env   # only if you ran emu secrets encrypt
    ```
 
-   `~/.config/emu` holds your env file of provider keys, `policy.toml` and any image extensions under `images/`. Delete
-   the Keychain item after the env file, which it decrypts. `~/.local/state/emu` holds the records of workspaces,
+   Run the Keychain commands first: each account is named after a key read from its file. A store made by an earlier
+   emu uses the bare account `env` or `mcp` (`security delete-generic-password -s emu-dotenvx -a env`); another instance
+   may still need that one. `~/.config/emu` holds your env file of provider keys, `policy.toml` and any image
+   extensions under `images/`. `~/.local/state/emu` holds the records of workspaces,
    the sessions' archived transcripts, shared logins, MCP tokens and lead-agent profiles. `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`) holds what
    every instance shares, on macOS the image cache (`images/`) among it. The branches `emu import` made live in your
    repos under `refs/agent/`: `git for-each-ref refs/agent` lists them and `git update-ref -d REF` deletes one.
