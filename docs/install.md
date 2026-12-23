@@ -72,7 +72,7 @@ Two things are shared by the whole machine, so two clones of emu share them:
 - `emu build refresh` works on the shared image cache (macOS) or Docker daemon (Linux). It can replace an image another
   install still uses, which that install then rebuilds on its next session.
 
-On macOS both VM routes need a Linux golden (`emu vm golden linux`), and the macOS VM route `sudo emu vm install` once.
+On macOS both VM routes need a Linux golden (`emu vm golden linux`), and the macOS VM route `emu vm install` once (it asks for sudo).
 
 ### Images
 
@@ -106,7 +106,7 @@ run `emu import` (or `emu import --all`) in every repo with a container session,
 Then upgrade and:
 
 1. Run `emu vm golden linux`. If you use image extensions, run `emu build refresh` and then `emu vm golden linux`
-   again. For the macOS VM route, also run `sudo emu vm install` once.
+   again. For the macOS VM route, also run `emu vm install` once (it asks for sudo).
 2. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
    removes them once their work is back.
 
@@ -124,7 +124,7 @@ one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when
 asking; `just install` fixes it. `emu build refresh` brings the container image up to date, because sessions refuse an
 image built from other assets than the binary's.
 
-After some upgrades you also need to run `emu vm golden linux`, `sudo emu vm install`, `emu vm golden provision` or `emu host setup` again (if you set options).
+After some upgrades you also need to run `emu vm golden linux`, `emu vm install`, `emu vm golden provision` or `emu host setup` again (if you set options).
 [reference/upgrading.md](reference/upgrading.md) lists which, and how to recover a VM session that was killed before it
 exported. `emu vm doctor` and `emu host check` tell you when they apply.
 
@@ -145,7 +145,7 @@ binary, and the work in workspaces is deleted for good.
    emu down                                  # stop the egress proxy and remove its container and networks
    ```
 
-2. If you ran `emu vm install`, run `sudo emu vm uninstall`. It removes `/etc/sudoers.d/emu-vm` and
+2. If you ran `emu vm install`, run `emu vm uninstall` (it asks for sudo). It removes `/etc/sudoers.d/emu-vm` and
    `/usr/local/libexec/emu-vm/vm-pf`, and is refused while vm-pf's pf rules are loaded (a macOS VM of emu's runs). Then delete
    the directory that `vm_dir` names in `~/.config/emu/policy.toml`. It holds `base.bundle`, the goldens, the Linux
    build bundle and any trial.

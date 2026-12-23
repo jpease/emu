@@ -407,6 +407,19 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu denied --allow` runs made at the same time each keep their host in `policy.toml` (#351).
 - A `[credential]` table whose `source` is also one of its own session variables loads, instead of failing every command
   (#351).
+- After an image update with a newer Rust, `cargo` and `rustc` work again in repos that already had a session. The
+  entrypoint removes the earlier image's toolchain links from `~/.rustup` and moves the default to the new image's
+  toolchain (#288).
+- `go get MODULE@BRANCH` through emu's proxy follows a branch whose name starts with `v` when it moves (#305).
+- npm packages whose scope, or name within a scope, starts with `_`, `-` or `~` install through emu's proxy (#305).
+- A client that disconnects while its download is queued no longer makes the proxy answer `503` to the others waiting
+  for the same file (#305).
+- On Linux, `emu doctor` no longer takes a commented-out crontab line for a scheduled `emu reap` (#346).
+- fish completion offers only a command's own flags and subcommands. Generate the script again with
+  `emu completion fish` (#347).
+- The session entrypoint no longer joins its guide block to the last line of a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+  without a final newline, and repairs files where it did. A Rust toolchain whose copy into HOME failed is discarded
+  and seeded again at the next start (#354).
 
 ## [0.5.0] - 2026-12-16
 

@@ -31,7 +31,7 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
     `vm_dir/linux-sessions/`). The new build keeps such a clone but cannot reach its guest: only the old build can
     export the work in it. `emu run --fresh --force` discards it.
 - **macOS VM route, host helper.** `emu vm install` grants four commands (`vm-pf up`, `down`, `check` and
-  `neighbours`). Run `sudo emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
+  `neighbours`). Run `emu vm install` again after an upgrade that changes `vm-pf`. `emu vm doctor` says when the
   installed helper or the sudoers rule no longer matches the binary.
 - **macOS VM route, golden image.** Run `emu vm golden provision` once. `emu run` refuses a golden without a
   `.session-host-key` marker before booting. Provisioning also loads a pf filter in the guest, which an older golden

@@ -2900,6 +2900,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     last session start, minus what `home_seed` placed. It keeps a per-route manifest
     (`$EMU_STATE/home-manifest/<slug>.json`, 0600).
   - The container entrypoint restores the image toolchain's `~/.rustup/toolchains/<tc>/bin` links at every start.
+  - **Amended (#288):** it also removes a toolchain an earlier image seeded and this one lacks, and moves a default
+    that named it to this image's toolchain.
 - **Reason:** HOME persists across sessions, profiles, tools and `--fresh`. A session on untrusted input could leave
   shell startup files, CLI hooks or MCP servers, or a replaced `cargo`, for a later `dev`, `--yolo` or scheduled
   session. Only `emu rm` reset HOME, and it deleted the workspace too.
@@ -3279,6 +3281,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - It logs method, path and status only. The start self-check expects it to answer on dev and not on llm.
   - Amended (#15): each log line also names the client's address, so emu can count a verify run's failed fetches
     (D-181).
+  - **Amended (#305):** only the `.info`, `.mod` and `.zip` of a complete semantic version are cached. An `.info` for a
+    branch or a short version passes through, as its answer moves.
 - **Reason:** `proxy.golang.org` redirects every module zip to a signed URL on `storage.googleapis.com`. Allowing that
   host would let a dev session upload to any bucket it names. Squid sees only the host of a tunnel; reading the
   method and path needs TLS interception, which D-022 rejects.
@@ -9844,4 +9848,3 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     owner's. emu names several repositories in one command, so it cannot honour them.
   - **Consequence:** a user with a separate git directory passes a path git can resolve by itself.
   - **Rejected:** a note: it would appear on every run from an alias.
-

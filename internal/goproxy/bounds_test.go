@@ -2,10 +2,12 @@ package goproxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +113,40 @@ func TestFillsAreBounded(t *testing.T) {
 	if w := get(t, p, http.MethodGet, "/example.com/b/@v/v1.0.0.mod"); w.Code != http.StatusOK {
 		t.Errorf("fill after the slot freed = %d, want 200", w.Code)
 	}
+}
+
+// The first of the clients waiting for one file leaves while it is queued for a slot: the others go on waiting.
+func TestFillSurvivesTheFirstClientLeaving(t *testing.T) {
+	u := newUpstream(t)
+	p, _, _ := newProxy(t, u)
+	p.slots = make(chan struct{}, 1)
+	p.slots <- struct{}{}
+	p.queueWait = 5 * time.Second
+	const path = "/example.com/m/@v/v1.0.0.mod"
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		p.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+	}()
+	flights := func() int {
+		p.fmu.Lock()
+		defer p.fmu.Unlock()
+		return len(p.flights)
+	}
+	for flights() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	second := make(chan int, 1)
+	go func() { second <- get(t, p, http.MethodGet, path).Code }()
+	time.Sleep(30 * time.Millisecond) // the second joins the flight
+	cancel()
+	time.Sleep(30 * time.Millisecond) // the first's departure takes effect, while no slot is free
+	<-p.slots
+	if c := <-second; c != http.StatusOK {
+		t.Errorf("the client still connected got %d, want 200", c)
+	}
+	<-first
 }
 
 // A request that waits for a slot is served when one frees within queueWait.

@@ -617,13 +617,25 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 // hostProbeLimit bounds each probe of the host: a hung daemon must not hang the report.
 const hostProbeLimit = 20 * time.Second
 
+// schedulesReap reports whether out, a crontab or a timer listing, has a line that runs emu reap: one that names it
+// and is not a crontab comment.
+func schedulesReap(out string) bool {
+	for line := range strings.Lines(out) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") && (strings.Contains(line, "emu reap") || strings.Contains(line, "emu-reap")) {
+			return true
+		}
+	}
+	return false
+}
+
 // reapScheduled reports whether cron or a systemd timer schedules emu reap.
 func reapScheduled(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, hostProbeLimit)
 	defer cancel()
 	for _, c := range [][]string{{"crontab", "-l"}, {"systemctl", "--user", "list-timers", "--all", "--no-legend"}} {
 		out, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
-		if err == nil && (strings.Contains(string(out), "emu reap") || strings.Contains(string(out), "emu-reap")) {
+		if err == nil && schedulesReap(string(out)) {
 			return true
 		}
 	}
