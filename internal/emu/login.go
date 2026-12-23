@@ -216,6 +216,9 @@ func LoginRemove(c *config.Config, t string, force bool) error {
 	}
 	s := login.Open(c.StateDir, p.Tool())
 	has, err := s.Exists()
+	if err == nil && !has {
+		has, err = s.Unfinished()
+	}
 	if err != nil {
 		return err
 	}

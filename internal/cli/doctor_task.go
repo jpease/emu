@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -315,11 +316,14 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 	}, nil
 }
 
-// sharedLogins are the tools with a store under stateDir, read the way `emu login ls` reads them.
+// sharedLogins are the tools with a login under stateDir, read the way `emu login ls` reads them; an unfinished one
+// is none.
 func sharedLogins(stateDir string) []string {
 	var out []string
 	for _, st := range login.List(stateDir) {
-		out = append(out, st.Tool)
+		if !errors.Is(st.Err, login.ErrUnfinished) {
+			out = append(out, st.Tool)
+		}
 	}
 	return out
 }

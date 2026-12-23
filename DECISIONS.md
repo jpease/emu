@@ -3072,6 +3072,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `dotenvx set` in place: not atomic, writes mode 644, and creates a new keypair when the file has none.
   - Refusing a plaintext env file: breaks existing setups.
   - Passing the value to dotenvx on standard input: dotenvx does not read it.
+- **Amended (#286):** the Keychain account is `env:<public key>` or `mcp:<public key>`, so each encrypted file has its
+  own item and keeps it when moved. One account per kind of store let a second instance replace the first one's key.
+  `SetKey` never replaces an item. The bare `env` and `mcp` accounts of earlier stores are asked for only when the named
+  item does not exist, and are never rewritten.
+- **Amended (#317):** `Encrypt` hands dotenvx every unquoted `NAME=VALUE` value single-quoted, which dotenvx neither
+  expands nor cuts, and keeps the plaintext unless each value reads back as emu read it (a multi-line value is checked
+  for presence). A symbolic link is refused: following it would write into a directory emu does not own.
 
 ### omp is a session tool (#180) {#D-106}
 

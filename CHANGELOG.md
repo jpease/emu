@@ -333,6 +333,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   until `emu schedule resume` deletes it, and `emu import --task` no longer clears a refused-import pause (#344).
 - A scheduled tick no longer judges its run by a task's session, and `emu schedule ls` no longer says a running
   schedule has not run yet after 64 KiB of session output (#345).
+- Encrypting a second instance's secrets no longer makes the first instance's unreadable: each encrypted file has its
+  own Keychain item. Stores encrypted before keep working (#286).
+- `emu secrets encrypt` no longer changes a value holding `$` or `#` and refuses a symlinked env file, which left the
+  plaintext behind. Two commands that first open the MCP token store at once both start (#317).
+- A failed `emu login add omp` no longer leaves a ChatGPT refresh token that `emu login ls` and `emu login rm` cannot
+  see (#348).
+- The log of MCP logins and token refreshes is now deleted after 90 days, like the rest of the MCP audit log (#349).
 
 ## [0.5.0] - 2026-12-16
 

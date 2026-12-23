@@ -14,21 +14,25 @@ import (
 	"time"
 )
 
-// fakeOmp stands in for the host's omp: it records each run and answers `omp token` with the next of tokens and
-// `omp auth export` with export.
+// fakeOmp stands in for the host's omp: it records each run, writes omp's database on `omp login`, and answers
+// `omp token` with the next of tokens and `omp auth export` with export. fail fails every run, failOn the runs whose
+// first argument it names.
 type fakeOmp struct {
 	runs   []ompCmd
 	tokens []string
 	export string
 	fail   error
+	failOn map[string]error
 }
 
 func (f *fakeOmp) run(c ompCmd) ([]byte, error) {
 	f.runs = append(f.runs, c)
-	if f.fail != nil {
-		return nil, f.fail
+	if err := errors.Join(f.fail, f.failOn[c.args[0]]); err != nil {
+		return nil, err
 	}
 	switch c.args[0] {
+	case "login":
+		return nil, os.WriteFile(filepath.Join(c.dir, ompAgentDir, ompDB), []byte("db"), 0o600)
 	case "token":
 		tok := f.tokens[0]
 		f.tokens = f.tokens[1:]
@@ -141,9 +145,6 @@ func TestOmpRemove(t *testing.T) {
 	if _, err := Add(context.Background(), s, p, nil, io.Discard, t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Dir(), ompAgentDir, "agent.db"), []byte("db"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	revokeErr, err := Remove(context.Background(), s, p, srv.Client())
 	if err != nil || revokeErr != nil {
 		t.Fatalf("revoke %v, err %v", revokeErr, err)
@@ -167,6 +168,99 @@ func TestOmpRemove(t *testing.T) {
 	f.fail = errors.New("omp auth: broken")
 	if revokeErr, err := Remove(context.Background(), s, omp{run: f.run, revoke: cx}, srv.Client()); err != nil || revokeErr == nil {
 		t.Errorf("revoke %v, err %v", revokeErr, err)
+	}
+}
+
+// ompRevocable is a fake omp whose export holds the refresh token rt-omp, and the server it is revoked at.
+func ompRevocable(t *testing.T) (*fakeOmp, omp, *authServer) {
+	t.Helper()
+	srv, cx := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) { answer(w, 200, map[string]any{}) })
+	f := &fakeOmp{export: `{"credentials":[{"provider":"openai-codex","credential":{"type":"oauth","refresh":"rt-omp"}}]}`}
+	return f, omp{run: f.run, revoke: cx}, srv
+}
+
+func revoked(srv *authServer) bool { return len(srv.jsons) == 1 && srv.jsons[0]["token"] == "rt-omp" }
+
+// A first login that fails after omp stored its token leaves no store, and the token is revoked: when omp token
+// fails, and when the token names no account.
+func TestOmpAddFailureLeavesNoLogin(t *testing.T) {
+	for want, give := range map[string]func(*fakeOmp){
+		"network unreachable": func(f *fakeOmp) {
+			f.failOn = map[string]error{"token": errors.New("omp token: network unreachable")}
+		},
+		"names no account": func(f *fakeOmp) { f.tokens = []string{ompToken("", t0.Add(time.Hour))} },
+	} {
+		f, p, srv := ompRevocable(t)
+		give(f)
+		s := ompStore(t)
+		if _, err := Add(context.Background(), s, p, srv.Client(), io.Discard, t0); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: Add = %v", want, err)
+		}
+		if _, err := os.Lstat(s.Dir()); !os.IsNotExist(err) {
+			t.Errorf("%s: store left: %v", want, err)
+		}
+		if !revoked(srv) {
+			t.Errorf("%s: revoked %q", want, srv.jsons)
+		}
+	}
+}
+
+// A revocation that fails too is added to the login's error, and the store is deleted all the same.
+func TestOmpAddFailureWithFailedExport(t *testing.T) {
+	f, p, srv := ompRevocable(t)
+	f.failOn = map[string]error{"token": errors.New("omp token: offline"), "auth": errors.New("omp auth: broken")}
+	s := ompStore(t)
+	_, err := Add(context.Background(), s, p, srv.Client(), io.Discard, t0)
+	if err == nil || !strings.Contains(err.Error(), "omp token: offline") || !strings.Contains(err.Error(), "omp auth: broken") {
+		t.Errorf("Add = %v", err)
+	}
+	if _, err := os.Lstat(s.Dir()); !os.IsNotExist(err) {
+		t.Errorf("store left: %v", err)
+	}
+}
+
+func TestOmpAddFailureKeepsStoredLogin(t *testing.T) {
+	f, p, srv := ompRevocable(t)
+	f.tokens = []string{ompToken("acct-1", t0.Add(time.Hour))}
+	s := ompStore(t)
+	if _, err := Add(context.Background(), s, p, srv.Client(), io.Discard, t0); err != nil {
+		t.Fatal(err)
+	}
+	f.failOn = map[string]error{"token": errors.New("offline")}
+	if _, err := Add(context.Background(), s, p, srv.Client(), io.Discard, t0); err == nil {
+		t.Fatal("Add succeeded")
+	}
+	for _, n := range []string{credFile, pinFile, filepath.Join(ompAgentDir, ompDB)} {
+		if _, err := os.Lstat(filepath.Join(s.Dir(), n)); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if len(srv.jsons) != 0 {
+		t.Errorf("revoked %q", srv.jsons)
+	}
+}
+
+// A store with omp's database alone, left by a killed login, is listed and can be removed.
+func TestOmpUnfinishedLogin(t *testing.T) {
+	_, p, srv := ompRevocable(t)
+	s := ompStore(t)
+	if err := os.Mkdir(filepath.Join(s.Dir(), ompAgentDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir(), ompAgentDir, ompDB), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sts := List(filepath.Dir(filepath.Dir(s.Dir())))
+	if len(sts) != 1 || sts[0].Tool != "omp" || !errors.Is(sts[0].Err, ErrUnfinished) ||
+		!strings.Contains(sts[0].Err.Error(), "emu login rm omp") {
+		t.Fatalf("List = %+v", sts)
+	}
+	revokeErr, err := Remove(context.Background(), s, p, srv.Client())
+	if err != nil || revokeErr != nil || !revoked(srv) {
+		t.Errorf("revoke %v, err %v, revoked %q", revokeErr, err, srv.jsons)
+	}
+	if _, err := os.Lstat(s.Dir()); !os.IsNotExist(err) {
+		t.Errorf("store left: %v", err)
 	}
 }
 

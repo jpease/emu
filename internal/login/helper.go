@@ -138,11 +138,29 @@ func exchange(ctx context.Context, p Provider, c Doer, dir string, b []byte, pin
 }
 
 // Add runs p's login from the host and stores it, with its account as the pin. The store is written only after the
-// login succeeded, under the store's lock.
+// login succeeded, under the store's lock. A failure of a first login leaves nothing (abandon); one of a replacement
+// deletes nothing, as the stored login may still serve.
 func Add(ctx context.Context, s Store, p Provider, c Doer, w io.Writer, now time.Time) (Credential, error) {
 	if err := s.ensureDir(); err != nil {
 		return Credential{}, err
 	}
+	had, err := s.Exists()
+	if err != nil {
+		return Credential{}, err
+	}
+	cred, err := addLogin(ctx, s, p, c, w, now)
+	if err == nil || had {
+		return cred, err
+	}
+	if aerr := abandon(ctx, s, p, c); aerr != nil {
+		err = fmt.Errorf("%w; the login %s made could not be removed cleanly (%v): sign out of it in ChatGPT's settings", err, p.Tool(), aerr)
+	}
+	return Credential{}, err
+}
+
+// addLogin is Add's login, its checks and the write. The lock is not held while the owner logs in, so sessions do
+// not wait for them.
+func addLogin(ctx context.Context, s Store, p Provider, c Doer, w io.Writer, now time.Time) (Credential, error) {
 	b, err := p.Login(ctx, c, s.Dir(), w, now)
 	if err != nil {
 		return Credential{}, err
@@ -152,7 +170,7 @@ func Add(ctx context.Context, s Store, p Provider, c Doer, w io.Writer, now time
 		return Credential{}, err
 	}
 	if cred.Account == "" {
-		return Credential{}, sys.Errorf("the %s login names no account; nothing was stored", p.Tool())
+		return Credential{}, sys.Errorf("the %s login names no account", p.Tool())
 	}
 	unlock, err := s.lock()
 	if err != nil {
@@ -165,34 +183,67 @@ func Add(ctx context.Context, s Store, p Provider, c Doer, w io.Writer, now time
 	return cred, s.writePin(cred.Account)
 }
 
+// abandon revokes what a failed first login left and deletes the store, unless a login is stored by now (another
+// emu login add finished meanwhile).
+func abandon(ctx context.Context, s Store, p Provider, c Doer) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if has, err := s.Exists(); err != nil || has {
+		return err
+	}
+	return errors.Join(p.Revoke(ctx, c, s.Dir(), nil), s.remove())
+}
+
 // Status is one store as emu login ls shows it.
 type Status struct {
 	Tool string
 	Cred Credential
-	Err  error // the store exists but cannot be read or does not match its pin
+	Err  error // the store exists but cannot be read, does not match its pin, or wraps ErrUnfinished
 }
+
+// ErrUnfinished is the Status.Err of a login that was started and not finished (Store.Unfinished).
+var ErrUnfinished = errors.New("a login was started and not finished")
 
 // List is every store that exists under stateDir, in tool order.
 func List(stateDir string) []Status {
 	var out []Status
 	for _, t := range Tools() {
-		p, _ := For(t)
-		s := Open(stateDir, t)
-		has, err := s.Exists()
-		if !has && err == nil {
-			continue
+		if st, ok := status(Open(stateDir, t), t); ok {
+			out = append(out, st)
 		}
-		st := Status{Tool: t, Err: err}
-		if err == nil {
-			var b []byte
-			if b, err = s.Read(); err == nil {
-				_, st.Cred, err = checkPinned(s, p, b)
-			}
-			st.Err = err
-		}
-		out = append(out, st)
 	}
 	return out
+}
+
+// status is tool's store s as List shows it; ok is false when there is neither a login nor an unfinished one.
+func status(s Store, tool string) (st Status, ok bool) {
+	st.Tool = tool
+	has, err := s.Exists()
+	switch {
+	case err != nil:
+		st.Err = err
+	case has:
+		p, _ := For(tool)
+		var b []byte
+		if b, err = s.Read(); err == nil {
+			_, st.Cred, err = checkPinned(s, p, b)
+		}
+		st.Err = err
+	default:
+		unfinished, err := s.Unfinished()
+		switch {
+		case err != nil:
+			st.Err = err
+		case unfinished:
+			st.Err = fmt.Errorf("%w; run emu login add %s or emu login rm %s", ErrUnfinished, tool, tool)
+		default:
+			return Status{}, false
+		}
+	}
+	return st, true
 }
 
 // Remove revokes the stored login at the provider, best effort, and deletes the store under its lock. revokeErr says
@@ -203,11 +254,14 @@ func Remove(ctx context.Context, s Store, p Provider, c Doer) (revokeErr, err er
 		return nil, err
 	}
 	defer unlock()
-	if b, err := s.Read(); err == nil {
-		revokeErr = p.Revoke(ctx, c, s.Dir(), b)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		revokeErr = err
+	b, err := s.Read()
+	if errors.Is(err, fs.ErrNotExist) {
+		b, err = nil, nil // no credential.json: the provider may still have files to revoke from
 	}
+	if err == nil {
+		err = p.Revoke(ctx, c, s.Dir(), b)
+	}
+	revokeErr = err
 	return revokeErr, s.remove()
 }
 

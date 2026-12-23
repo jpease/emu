@@ -2,16 +2,21 @@ package secretstore
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // fakeDotenvx is a stand-in for the dotenvx binary with its file format: a DOTENV_PUBLIC_KEY_ENV line and values
-// "encrypted:<rot13>". `get` needs DOTENV_PRIVATE_KEY_ENV=feed01 in its environment. The files crash and lie beside
-// the script make `set` die mid-write (SIGKILL after truncating the file) or report success without writing.
+// "encrypted:<rot13>". The keypair is abcd01/feed01, or the two words of the file pair beside the script; `get`
+// needs DOTENV_PRIVATE_KEY_ENV to be the private one. Like dotenvx, `encrypt` strips matching quotes, expands $NAME
+// (here: deletes it) outside single quotes and cuts an unquoted value at #. The files crash and lie beside the
+// script make `set` die mid-write (SIGKILL after truncating the file) or report success without writing.
 const fakeDotenvx = `#!/bin/sh
 here=$(dirname "$0")
 sub=$1; shift
@@ -26,22 +31,31 @@ while [ $# -gt 0 ]; do
 	esac
 done
 rot() { printf '%s' "$1" | tr 'A-Za-z' 'N-ZA-Mn-za-m'; }
+expand() { printf '%s' "$1" | sed 's/\$[A-Za-z_][A-Za-z0-9_]*//g'; }
+pub=abcd01; priv=feed01
+[ -e "$here/pair" ] && read -r pub priv < "$here/pair"
 case $sub in
 encrypt)
 	if grep -Eq '^[A-Za-z_][A-Za-z0-9_.]*=' "$file"; then
-	{ echo 'DOTENV_PUBLIC_KEY_ENV="abcd01"'; echo; while IFS= read -r l; do
+	{ echo "DOTENV_PUBLIC_KEY_ENV=\"$pub\""; echo; while IFS= read -r l; do
 		case $l in
 		*'!='*|'#'*|'') echo "$l";;
-		*=*) echo "${l%%=*}=\"encrypted:$(rot "${l#*=}")\"";;
+		*=*) v=${l#*=}
+			case $v in
+			\'*\') v=${v#?}; v=${v%?};;
+			\"*\") v=${v#?}; v=$(expand "${v%?}");;
+			*) v=$(expand "${v%%#*}");;
+			esac
+			printf '%s="encrypted:%s"\n' "${l%%=*}" "$(rot "$v")";;
 		*) echo "$l";;
 		esac
 	done < "$file"; } > "$file.new" && mv "$file.new" "$file"
 	fi
-	echo 'DOTENV_PRIVATE_KEY_ENV=feed01' > "$keys"
+	echo "DOTENV_PRIVATE_KEY_ENV=$priv" > "$keys"
 	;;
 get)
-	[ "$DOTENV_PRIVATE_KEY_ENV" = feed01 ] || { echo "[DECRYPTION_FAILED] could not decrypt" >&2; exit 1; }
-	printf '{"DOTENV_PUBLIC_KEY_ENV":"abcd01"'
+	[ "$DOTENV_PRIVATE_KEY_ENV" = "$priv" ] || { echo "[DECRYPTION_FAILED] could not decrypt" >&2; exit 1; }
+	printf '{"DOTENV_PUBLIC_KEY_ENV":"%s"' "$pub"
 	while IFS= read -r l; do
 		case $l in
 		DOTENV_*|*'!='*|'#'*|'') ;;
@@ -68,9 +82,16 @@ func (m memKeychain) Key(a string) (string, error) {
 	if k, ok := m[a]; ok {
 		return k, nil
 	}
-	return "", errors.New("item not found")
+	return "", fmt.Errorf("item not found: %w", ErrNoKey)
 }
-func (m memKeychain) SetKey(a, k string) error { m[a] = k; return nil }
+
+func (m memKeychain) SetKey(a, k string) error {
+	if _, ok := m[a]; ok {
+		return errors.New("item already exists")
+	}
+	m[a] = k
+	return nil
+}
 
 type fixture struct {
 	dir, bin string
@@ -141,10 +162,10 @@ func TestEncryptThenRead(t *testing.T) {
 	if st, _ := os.Stat(f.s.Path); st.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v", st.Mode().Perm())
 	}
-	if f.kc["env"] != "feed01" {
-		t.Errorf("Keychain key = %q", f.kc["env"])
+	if f.kc["env:abcd01"] != "feed01" || len(f.kc) != 1 {
+		t.Errorf("Keychain = %v", f.kc)
 	}
-	if err := f.s.Encrypt(); err == nil || !strings.Contains(err.Error(), "already encrypted") {
+	if err := f.s.Encrypt(); !errors.Is(err, ErrAlreadyEncrypted) || !strings.Contains(err.Error(), "already encrypted") {
 		t.Errorf("second Encrypt = %v", err)
 	}
 }
@@ -240,11 +261,11 @@ func TestSetNeedsEncryptedStoreAndKey(t *testing.T) {
 	if err := f.s.Encrypt(); err != nil {
 		t.Fatal(err)
 	}
-	delete(f.kc, "env")
+	delete(f.kc, "env:abcd01")
 	if _, err := f.s.All(); err == nil || !strings.Contains(err.Error(), "Keychain") {
 		t.Errorf("All without a key = %v", err)
 	}
-	f.kc["env"] = "wrong"
+	f.kc["env:abcd01"] = "wrong"
 	before := f.read(t)
 	if err := f.s.Set("A", "b"); err == nil {
 		t.Error("Set with the wrong key succeeded")
@@ -321,5 +342,162 @@ func TestKeyVar(t *testing.T) {
 		if got := keyVar([]byte(in)); got != want {
 			t.Errorf("keyVar(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// secondStore is another store over f's Keychain, in its own directory, whose dotenvx makes another keypair.
+func (f *fixture) secondStore(t *testing.T) *Store {
+	t.Helper()
+	g := newFixture(t)
+	if err := os.WriteFile(filepath.Join(g.bin, "pair"), []byte("abcd02 feed02\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.s.Keys = f.kc
+	return g.s
+}
+
+func TestSecondStoreKeepsTheFirstKey(t *testing.T) {
+	f := newFixture(t)
+	f.writePlain(t)
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	second := f.secondStore(t)
+	if err := os.WriteFile(second.Path, []byte("TOKEN=second\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	for s, want := range map[*Store]string{f.s: "tok-secret-two", second: "second"} {
+		if v, _, err := s.Get("TOKEN"); err != nil || v != want {
+			t.Errorf("%s: TOKEN = %q, %v; want %q", s.Path, v, err, want)
+		}
+	}
+}
+
+func TestStoreUnderTheBareAccount(t *testing.T) {
+	f := newFixture(t)
+	f.writePlain(t)
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	f.kc["env"] = f.kc["env:abcd01"]
+	delete(f.kc, "env:abcd01")
+	if _, err := f.s.All(); err != nil {
+		t.Fatalf("All = %v", err)
+	}
+	if err := f.s.Set("TOKEN", "tok-new"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := f.s.Get("TOKEN"); err != nil || v != "tok-new" || f.kc["env"] != "feed01" || len(f.kc) != 1 {
+		t.Errorf("Get = %q, %v; Keychain = %v", v, err, f.kc)
+	}
+}
+
+func TestMovedStoreStillDecrypts(t *testing.T) {
+	f := newFixture(t)
+	f.writePlain(t)
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(t.TempDir(), "env")
+	if err := os.Rename(f.s.Path, moved); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Path = moved
+	if got, err := f.s.All(); err != nil || got["TOKEN"] != "tok-secret-two" {
+		t.Errorf("All = %v, %v", got, err)
+	}
+}
+
+// deniedKeychain answers every lookup with a failure that is not ErrNoKey.
+type deniedKeychain struct{ asked []string }
+
+func (d *deniedKeychain) Key(a string) (string, error) {
+	d.asked = append(d.asked, a)
+	return "", errors.New("the user denied the prompt")
+}
+func (*deniedKeychain) SetKey(string, string) error { return errors.New("denied") }
+
+func TestKeychainFailureAsksNoOtherAccount(t *testing.T) {
+	f := newFixture(t)
+	f.writePlain(t)
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	denied := &deniedKeychain{}
+	f.s.Keys = denied
+	if _, err := f.s.All(); err == nil || !strings.Contains(err.Error(), "denied the prompt") {
+		t.Errorf("All = %v", err)
+	}
+	if !slices.Equal(denied.asked, []string{"env:abcd01"}) {
+		t.Errorf("asked for %q", denied.asked)
+	}
+}
+
+func TestEncryptKeepsEveryValue(t *testing.T) {
+	f := newFixture(t)
+	body := "A=pa$word-1\r\nB=a#b\nC=\"quoted\"\nD=it's\nE=\n"
+	if err := os.WriteFile(f.s.Path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A": "pa$word-1", "B": "a#b", "C": "quoted", "D": "it's", "E": ""}
+	if got, err := f.s.All(); err != nil || !maps.Equal(got, want) {
+		t.Errorf("All = %q, %v", got, err)
+	}
+}
+
+func TestEncryptRefusesAValueItWouldChange(t *testing.T) {
+	for _, body := range []string{"K=\"p$HOME\"\n", "K=it's$HOME\n"} {
+		f := newFixture(t)
+		if err := os.WriteFile(f.s.Path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := f.s.Encrypt()
+		if err == nil || !strings.Contains(err.Error(), "value of K would change") || strings.Contains(err.Error(), "HOME") {
+			t.Errorf("%q: Encrypt = %v", body, err)
+		}
+		if f.read(t) != body {
+			t.Errorf("%q: the file changed", body)
+		}
+	}
+}
+
+func TestEncryptRefusesASymlink(t *testing.T) {
+	f := newFixture(t)
+	target := filepath.Join(f.dir, "dotfiles-env")
+	if err := os.WriteFile(target, []byte(plain), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{target, filepath.Join(f.dir, "gone")} {
+		_ = os.Remove(f.s.Path)
+		if err := os.Symlink(dest, f.s.Path); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.Encrypt(); err == nil || !strings.Contains(err.Error(), dest) {
+			t.Errorf("Encrypt = %v", err)
+		}
+		if got, err := os.Readlink(f.s.Path); err != nil || got != dest {
+			t.Errorf("the link is %q, %v", got, err)
+		}
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != plain || len(f.kc) != 0 {
+		t.Errorf("target = %q, %v; Keychain = %v", b, err, f.kc)
+	}
+}
+
+// The later lines of a multi-line value are left alone, also where they look like NAME=VALUE.
+func TestQuoteLiteralsSkipsMultilineValues(t *testing.T) {
+	in := "PEM=\"-----BEGIN\nYWJjZA==\n-----END\"\nNOTE= 'a\nB=c'\nX=1 2\nY!=op read y\n# Z=1\n"
+	want := "PEM=\"-----BEGIN\nYWJjZA==\n-----END\"\nNOTE= 'a\nB=c'\nX='1 2'\nY!=op read y\n# Z=1\n"
+	if got := string(quoteLiterals([]byte(in))); got != want {
+		t.Errorf("quoteLiterals = %q", got)
+	}
+	if got := literalNames([]byte(in)); !slices.Equal(got, []string{"PEM", "NOTE", "X"}) {
+		t.Errorf("literalNames = %q", got)
 	}
 }

@@ -57,10 +57,10 @@ func (o mcpLogCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	dir := mcpstate.AuditDir(c.StateDir, slug)
-	if err := mcpstate.PruneAudit(dir, time.Now()); err != nil {
+	if err := mcpstate.PruneLogs(c.StateDir, slug, time.Now()); err != nil {
 		return err
 	}
+	dir := mcpstate.AuditDir(c.StateDir, slug)
 	evs, err := mcpstate.ReadAudit(dir)
 	if err != nil {
 		return err

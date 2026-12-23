@@ -36,7 +36,7 @@ type SecretStore interface {
 	Set(name, value string) error
 }
 
-// StoreAccount is the Keychain account of the MCP token store's dotenvx key.
+// StoreAccount is the Keychain account prefix of the MCP token store's dotenvx key.
 const StoreAccount = "mcp"
 
 // Record is one server's login: everything a refresh, a logout and the gateway need. It never leaves the host except
@@ -162,12 +162,20 @@ func OpenStore(stateDir, envPath string) (SecretStore, error) {
 		return nil, err
 	}
 	if envEnc {
-		if err := enc.Encrypt(); err != nil {
+		if err := encryptOnce(enc.Encrypt); err != nil {
 			return nil, fmt.Errorf("encrypting %s like the env file: %w", path, err)
 		}
 		return enc, nil
 	}
 	return PlainStore{Path: path}, nil
+}
+
+// encryptOnce runs encrypt and takes a store another process encrypted first as done.
+func encryptOnce(encrypt func() error) error {
+	if err := encrypt(); !errors.Is(err, secretstore.ErrAlreadyEncrypted) {
+		return err
+	}
+	return nil
 }
 
 // PrivateDir makes dir (and its parents) and sets it to mode 700.
