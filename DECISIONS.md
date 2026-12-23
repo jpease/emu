@@ -48,7 +48,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
@@ -9486,3 +9486,45 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Tool output in the events: it is the largest part, the most likely to quote third-party text, and not needed to see
     what the agent is doing.
   - `--session-id` to choose claude's id: the first event gives it, as codex's and omp's do.
+
+### Adopt Apple's guest provisioning for the base image's Setup Assistant step (#254) {#D-566}
+
+- **Decision:** `emu vm golden create` can run with no window and no typing on a macOS 27 host with a macOS 27 guest,
+  and should. This entry adopts the method; `golden create` does not use it yet and still has the manual step.
+  - **The account.** The first boot after the install starts with `VZMacGuestProvisioningOptions` (macOS 27): account
+    `admin`, a random 128-bit password, Remote Login on, no automatic login. Setup Assistant makes the account itself.
+  - **The host key.** One connection to port 22, whose answer is not trusted, makes sshd create its keys. emu then
+    makes an APFS clone of the running VM's `Disk.img`, attaches it read-only as the user, reads
+    `/private/etc/ssh/ssh_host_ed25519_key.pub` from the Data volume and pins it. The password is sent only after that.
+  - **The rest.** `admin-setup.sh` runs unchanged over ssh, with `sudo` and the password. It installs emu's key and the
+    sudoers rule and replaces the password with one nobody keeps.
+- **Observed** (`spike/254-guest-provisioning`; host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB, 1-minute load 2 to 6):
+  - Two runs from a pristine install passed, 38 s and 40 s from first boot to clean shutdown. The install took 192 s.
+  - The key on the disk was the one the guest reported from `/etc/ssh`. No host step used root.
+  - `/etc/sudoers.d/emu-admin` and the host key are owned by 0:0, as is `.AppleSetupDone`. Nothing is written offline,
+    so no file has a wrong owner.
+  - `admin` holds the SecureToken, as the account made by hand does, and the first password no longer logs in.
+  - A clone answered ssh to the admin key under the pin and passed the account, sshd, login, pf and `admin-lock` steps
+    of `provision.sh`. After a reboot `agent` was on the desktop with `testmanagerd` and no Setup Assistant.
+- **Not checked:** a full `emu vm golden provision` (Xcode, runtimes, tools and the vm-pf rules were left out), another
+  27.x release, and the disk attach from a process with other privacy (TCC) grants than the spike's terminal.
+- **What a new macOS release would break:**
+  - The provisioning options are a public API, so a new Setup Assistant screen should be Apple's to handle
+    [INFERENCE]. Apple says a guest before macOS 27 ignores them, as does one already set up. The sign is that ssh
+    never answers: the boot needs a time limit and an error that names the manual step.
+  - The host key step depends on undocumented layout: sshd's key path, its creation at the first connection, a Data
+    volume the host can mount without a password, and the output of `hdiutil` (whose `attach` options already print a
+    deprecation warning on 27.3.1) and `diskutil`. A host older than the guest may not mount its APFS volume. Each
+    of these fails with no key and so no pin; none falls back to trusting the network.
+  - `admin-setup.sh` depends on `dscl . -passwd`, as before.
+- **Consequence:** wiring it in is separate work. It needs:
+  - a provisioning option in `emu-vm`, compiled with the macOS 27 SDK. The macOS CI job runs on a macOS 26 image, and
+    whether that image has the SDK is not checked;
+  - a password input for `admin-setup.sh` that is not a terminal;
+  - the manual step kept for a host or guest before macOS 27.
+- **Rejected:**
+  - Lume's offline patch (`MacOSOfflineSetupPatcher.swift`). It writes the account record, group membership, launchd's
+    override list and preferences into the Data volume, all private formats, and its preset is for macOS 26. It sets no
+    owner offline; it runs `chown` on two marker files later, over ssh. Its account is `lume` with password `lume`.
+  - Writing a host key made on the host into the guest's disk: it needs a writable mount and a root-owned file.
+  - Pinning the key `ssh-keyscan` prints: that is trust on first use over the network.
