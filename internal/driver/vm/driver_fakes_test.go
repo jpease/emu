@@ -203,7 +203,8 @@ func newRig(t *testing.T) *rig {
 	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
 	writeFile(t, linuxKnownHosts(dir("vm/"+testLinuxGolden)), "PIN")
 	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")
-	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\n", r.vmDir))
+	// linux_vm_mem: its default reads the host's memory, which only a macOS host can.
+	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\nlinux_vm_mem = \"32g\"\n", r.vmDir))
 	writeFile(t, r.helper, "#!/bin/sh\n")
 	writeFile(t, filepath.Join(c.Root, shippedDir, helperName), "#!/bin/sh\n") // the shipped copy the installed one matches
 	r.root = gitRepo(t, filepath.Join(base, "app"))

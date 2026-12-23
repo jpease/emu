@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -35,7 +36,18 @@ import (
 // It also makes the package an emu instance of its own (testinstance.Enter: EMU_INSTANCE, ports, pools, state and temp
 // directories), so the tests leave the machine's own emu alone, and stops that instance's proxy when they end. The
 // package's unit tests, which expect the default instance, are left to `go test ./...` (testinstance.OnlyIntegrationTests).
+//
+// A test that calls the driver directly makes this binary the emu that starts the session's watcher (spawnWatcher runs
+// os.Executable), so the binary is also that emu (runAsEmu).
 func TestMain(m *testing.M) {
+	flag.Parse()
+	if args := flag.Args(); len(args) > 0 {
+		if err := runAsEmu(args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	_, file, _, _ := runtime.Caller(0)
 	filtered, err := testinstance.OnlyIntegrationTests(filepath.Dir(file))
 	if err != nil {
@@ -82,6 +94,24 @@ func TestMain(m *testing.M) {
 	_ = os.RemoveAll(cfg)
 	leave()
 	os.Exit(code)
+}
+
+// runAsEmu runs the emu command args, which the driver under test started from this binary, in the tests' instance (its
+// environment is inherited). Any command but the watcher is an error: the test binary ignores arguments it does not
+// know, so without this it would run the whole suite again beside the first, on the same proxy.
+func runAsEmu(args []string) error {
+	if args[0] != "watch" {
+		return fmt.Errorf("the integration test binary was started as emu %s, which it cannot run", strings.Join(args, " "))
+	}
+	o, err := ParseWatch(args[1:])
+	if err != nil {
+		return err
+	}
+	c, err := config.LoadConfig()
+	if err != nil {
+		return err
+	}
+	return Watch(c, o)
 }
 
 // instanceReady is the tests' instance's config, or why no test can run: Docker does not answer, or the instance's
@@ -488,6 +518,9 @@ func TestContainerDeadlineSurvivesKill(t *testing.T) {
 // With emu run killed, a container whose floor Docker's free space falls below must be killed within seconds by
 // the watcher, with no `emu reap`. emu run refuses a floor above the free space, so the floor sits 256 MiB under
 // it and the session, once emu run is dead, writes 640 MiB: enough to cross it, nowhere near a real disk fill.
+// Each block reaches the disk before the next (oflag=dsync). A killed container's exit flushes what the page cache
+// still holds of the filesystem, so with buffered writes the time to its end would be the disk's speed (640 MiB at
+// 150 MB/s: 4 s after the kill), not the watcher's (DECISIONS D-014).
 func TestContainerFloorSurvivesKill(t *testing.T) {
 	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
@@ -500,7 +533,7 @@ func TestContainerFloorSurvivesKill(t *testing.T) {
 		t.Fatalf("only %s free on Docker's disk; the test needs 4 GiB", free)
 	}
 	floor := (free - 256*sys.MiB) / sys.MiB * sys.MiB // whole MiB, as --min-free spells it
-	script := "while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 2>/dev/null; sleep 600"
+	script := "while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 oflag=dsync 2>/dev/null; sleep 600"
 	s := startSurvivor(t, repo, "--timeout", "10m", "--min-free", floor.String(), "shell", "--", "bash", "-c", script)
 	s.kill(t)
 	time.Sleep(2 * time.Second)

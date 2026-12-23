@@ -372,6 +372,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     speed took 7.2 s to return (`docker pause` 7.3 s, `docker rm -f` 17.7 s, `docker stop -t 0` 30 s), so no other
     stop is faster. The overshoot is bounded by write rate times that delay: about 3 GB on this machine, against a
     criterion of 3 GiB (#255).
+  - On a Linux host with a 150 MB/s disk (nested Docker 29.10.2), a session that had just written 640 MiB through the
+    page cache got its kill 0.5 s after the crossing and ended 4.2 s after the kill, the time that disk needs for
+    640 MiB. The floor's integration test therefore writes with `oflag=dsync`, so that its 3 seconds time the watcher
+    and not the disk (#270).
   - One `emu reap` takes 0.10 s real and 0.08 s CPU (0.04 user + 0.04 sys; #256). Almost all of it is the
     `docker version` daemon liveness probe in `NeedDocker`.
 
