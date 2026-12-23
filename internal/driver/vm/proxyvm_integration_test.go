@@ -82,6 +82,18 @@ func stopSupervisor(t *testing.T) {
 	}
 }
 
+// ownSupervisor stops every supervisor of the instance, so the test's own serves its sessions. A detached one (emu up,
+// emu vm proxy serve, an earlier emu command) would serve them instead, with its own 10 minute idle time, and the
+// test's supervisor would never start (#273).
+func ownSupervisor(t *testing.T, x *vmIT) {
+	t.Helper()
+	stopSupervisor(t)
+	releaseUse()
+	if _, err := StopProxyVM(x.c, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // releaseUse drops this process's hold on the proxy VM's use lock, as the end of an emu run does.
 func releaseUse() {
 	useHold.Lock()
@@ -125,6 +137,7 @@ func (x *vmIT) squidLog(host string) string {
 // nothing connects to a public HTTPS port directly (proxyVMNoDirectEgress).
 func TestLinuxVMProxyVMEgress(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, _ := x.linuxRepo("proxyvm-egress")
 	x.mustRun(root, shell(proxy.NetDev, `bad=0
@@ -191,6 +204,7 @@ echo "network devices: $(ls -d /sys/class/net/*/device 2>/dev/null | wc -l)"
 // the session's CONNECTs work again through the same tunnel, with nothing restarted in the session VM.
 func TestLinuxVMProxyVMRecovers(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, slug := x.linuxRepo("proxyvm-recover")
 	vmDir, err := x.d.vmDir()
@@ -233,6 +247,7 @@ echo "state $s"; exit 1`))
 // the supervisor's health check stops it and boots it again (D-464), and the session's CONNECTs work again.
 func TestLinuxVMProxyVMHung(t *testing.T) {
 	x := newLinuxIT(t)
+	ownSupervisor(t, x)
 	t.Cleanup(func() { stopSupervisor(t) })
 	root, slug := x.linuxRepo("proxyvm-hung")
 	paused := make(chan error, 1)
@@ -273,13 +288,7 @@ echo "state $s"; exit 1`))
 // A proxy VM nobody uses stops after its idle time, and its slot and VM go with it (D-464).
 func TestLinuxVMProxyVMIdleStop(t *testing.T) {
 	x := newLinuxIT(t)
-	stopSupervisor(t)
-	releaseUse()
-	// A detached supervisor of the instance (emu up, emu vm proxy serve, an earlier emu command) would serve the session
-	// with its own 10 minute idle time, and the test's supervisor would never start (#273).
-	if _, err := StopProxyVM(x.c, false); err != nil {
-		t.Fatal(err)
-	}
+	ownSupervisor(t, x)
 	itSupervisor.Lock()
 	itSupervisor.idle = 20 * time.Second
 	itSupervisor.Unlock()
