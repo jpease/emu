@@ -203,6 +203,12 @@ esac`)
 	return strings.ReplaceAll(containerScript, "/usr/bin/docker", docker)
 }
 
+// fakeContainerRunning reports whether the fake docker's run has started its sleep, which writes its pid to dir/pid.
+func fakeContainerRunning(dir string) bool {
+	b, _ := os.ReadFile(filepath.Join(dir, "pid"))
+	return strings.TrimSpace(string(b)) != ""
+}
+
 // dockerCalls is the fake docker's log, one call a line.
 func dockerCalls(dir string) []string {
 	b, _ := os.ReadFile(filepath.Join(dir, "log"))
@@ -244,9 +250,21 @@ func TestContainerScript(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(500 * time.Millisecond)
+	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	for deadline := time.Now().Add(time.Minute); !fakeContainerRunning(dir); time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-exited:
+			t.Fatalf("the script ended before the container ran: status %d: %q", statusOf(err), dockerCalls(dir))
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the container never ran: %q", dockerCalls(dir))
+		}
+	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP) // a terminal's hangup reaches the whole session
-	if err := cmd.Wait(); statusOf(err) != 129 {
+	if err := <-exited; statusOf(err) != 129 {
 		t.Errorf("hung up: status %d, want 129", statusOf(err))
 	}
 	if lines := dockerCalls(dir); lines[len(lines)-1] != rm {
