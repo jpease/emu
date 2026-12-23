@@ -33,8 +33,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
@@ -47,9 +47,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185
-- **macOS VM session security**: D-023, D-078, D-083, D-084, D-088
+- **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
 ## Platform routing
@@ -9486,3 +9486,46 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Tool output in the events: it is the largest part, the most likely to quote third-party text, and not needed to see
     what the agent is doing.
   - `--session-id` to choose claude's id: the first event gives it, as codex's and omp's do.
+
+### Linux VM guests are to lose their network device, with ssh over vsock; the macOS guest keeps its own for now (#253) {#D-565}
+
+- **Decision:**
+  - **Linux guests (session, proxy and build VMs): adopt.** They are to run without a network device. emu's ssh reaches
+    them through an owner-only Unix socket of `emu-vm`, which connects it to the guest's vsock port 22. Nothing of it is
+    in emu yet: the spike's patch and scripts are in `spike/253-vsock/`, and the change is a follow-up.
+  - **macOS guest: reject for now.** It keeps its NIC, the vm-pf rules, the lease and the neighbour check.
+- **Reason:**
+  - **Linux.** A session and its proxy VM, both without a NIC, ran a tool, reached `github.com` through the proxy and
+    were imported. The Docker, verify, killed-session and proxy VM recovery tests passed too. The guest has no route
+    out, which no longer depends on rules that must be loaded and watched. Neither the agent nor root in the guest
+    reached the host or another VM over vsock.
+  - **macOS.** The build and the simulator's unit tests passed without a NIC, but:
+    - the guest's kernel (27.2.1) faulted through the vsock device. A guest without the device cannot reach that
+      fault. Details are withheld until reported to Apple;
+    - macOS drops its proxy settings without a primary network, so `URLSession` reports the guest as offline. A fake
+      network inside the guest repaired that, but it is an undocumented setup that every macOS update could break;
+    - launchd cannot listen on vsock, so the guest needs a relay daemon of emu's own;
+    - no UI test completed, with a NIC or without, so nothing is known about them.
+- **Cost (measured, `docs/measurements/vsock-transport.md`):** one ssh stream carried 385 MiB/s out of a guest and 357
+  MiB/s in, against 597 and 480 with a NIC. A 36 MB cached download took 0.127 s against 0.157 s. A 237 MB internet
+  download showed no difference, as the internet connection set its pace.
+- **What the Linux change has to hold:**
+  - `emu-vm` hands ssh the connected descriptor (`ProxyUseFdpass`) and keeps its own copy until ssh has it. Closing it
+    earlier lost connections. The dial is retried: the framework refused one connection in 600 to a macOS guest.
+  - The guest's sshd listens through a unit of emu's own, which needs the guest filter's unit, as `ssh.service` does.
+    `systemd-ssh-generator` stays masked. That changes the Linux image, so it needs a release of the image and a new
+    golden.
+  - The socket names the VM, so the lease, the neighbour check and the wait for vmnet's bridge go for these guests. The
+    session identity and the per-boot host key stay.
+  - The self-check has to fail when a Linux guest has an interface that leads out.
+  - The image's filter stays as a second layer until the change has run for a while.
+- **Consequence:**
+  - `emu vm install`, `vm-pf` and its sudoers rule stay while the macOS route needs them. A host that runs only Linux
+    VMs will not need them once the change is built.
+  - Linux guests will no longer share a bridge with other guests, and vm-pf will not be loaded for them, so it will
+    not affect other vmnet guests while only Linux VMs run.
+- **Revisit macOS when** a guest macOS no longer has that kernel fault, and a real app's UI tests have run in a guest
+  without a NIC.
+- **Not verified:** the comparison runs had no vm-pf rules loaded, as the spike used no sudo. A guest newer than macOS
+  27.2.1 was not tried.
+- **Rejected:** copying the bytes through `emu-vm`, as #253 proposed: handing over the descriptor needs no copy.

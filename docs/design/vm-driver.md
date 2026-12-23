@@ -608,6 +608,10 @@ This section covers what happens to a VM session that ends without a clean stop.
 
 ## 5. Network enforcement per session
 
+This section describes the guests as built: each has a NIC on vmnet and vm-pf confines it. A spike ran both guests
+without a NIC, with ssh over vsock. For the Linux guests that is adopted and still to be built. For the macOS guest it is
+rejected for now (DECISIONS D-565, [measurements](../measurements/vsock-transport.md)).
+
 ### 5.1 What has to hold (spike, verified with the llm and dev profiles)
 
 - The guest reaches only the host proxy, on its session's profile.
