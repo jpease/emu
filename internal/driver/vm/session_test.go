@@ -647,9 +647,11 @@ func TestDeadlineEndsTheToolThenExports(t *testing.T) {
 		t.Error("clone kept after a successful export")
 	}
 	vm := r.starts[0]
-	want := strconv.FormatInt(newAutoClock().t.Add(30*time.Second+exportGrace).Unix(), 10)
-	if i := slices.Index(vm.args, "--deadline"); vm.args[i+1] != want {
-		t.Errorf("emu-vm --deadline %s, want the deadline plus the export grace %s", vm.args[i+1], want)
+	// Each poll before the boot takes its slot moves the rig's clock, so the deadline can count from a little later.
+	want := newAutoClock().t.Add(30*time.Second + exportGrace).Unix()
+	i = slices.Index(vm.args, "--deadline")
+	if at, err := strconv.ParseInt(vm.args[i+1], 10, 64); err != nil || at < want || at > want+20 {
+		t.Errorf("emu-vm --deadline %s, want the deadline plus the export grace %d", vm.args[i+1], want)
 	}
 }
 

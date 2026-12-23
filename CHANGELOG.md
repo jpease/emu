@@ -318,6 +318,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   2.40; with an older git a rebased or squashed branch that changed again reads as not landed (#291).
 - Merging the host's branch into a session branch no longer makes `emu import` and `emu-precheck` report the owner's own
   changes and secret findings as the session's. The final state is compared with every merge base (#294).
+- Ctrl-C, SIGTERM or SIGHUP during an import's verify run no longer kills `emu` after the refs are written. The run is
+  cancelled and reported as not run, the results and the session record are saved, and a schedule is not paused by an
+  import that was told to stop (#295).
+- A schedule's saved outcome no longer survives `emu schedule rm`, a truncated outcome file pauses only its own schedule
+  until `emu schedule resume` deletes it, and `emu import --task` no longer clears a refused-import pause (#344).
+- A scheduled tick no longer judges its run by a task's session, and `emu schedule ls` no longer says a running
+  schedule has not run yet after 64 KiB of session output (#345).
 
 ## [0.5.0] - 2026-12-16
 

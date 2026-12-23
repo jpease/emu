@@ -90,10 +90,10 @@ func (v Verification) runCombined(p LandPlan, slug repopkg.Slug, kept *VerifyRes
 	if kept != nil {
 		r = asCombined(*kept, p.Combined)
 	} else {
-		r = v.run(job)
+		r = v.run(context.Background(), job)
 	}
 	if r.Executed() {
-		r.Base = v.baseOf(job, headBase)
+		r.Base = v.baseOf(context.Background(), job, headBase)
 	}
 	return r
 }

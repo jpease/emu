@@ -1224,6 +1224,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - A `/bin/sh` script in the plist: its load, quiet-hours and notification logic could not be tested as Go.
 - **Reopened (#259):** A delegated task keeps both rules: a full machine refuses, and a task starts on `--net llm`
   (D-127).
+- **Amended (#344):** `emu import --task` does not end a refused-import pause, since it deals with a task's work. An
+  outcome file that does not parse counts as a pause until `emu schedule resume`: it may have held a refusal.
+- **Amended (#295):** an `emu import` that exits 129, 130 or 143 was told to stop before it wrote anything. It fails
+  the tick and does not pause.
 
 ## Sibling-project decisions (owner)
 
@@ -1645,6 +1649,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   after the run (D-186). It is not run only when no slot is free or the VM cannot start.
 - **Amended (#41):** the 30-minute limit is the default. A repo's `verify_timeout` sets it from 5 minutes to 4 hours,
   and its `verify_allow` lists hosts the run also reaches through emu's proxy (D-191).
+- **Amended (#295):** SIGINT, SIGTERM or SIGHUP during the run no longer ends the import. The run is cancelled, the
+  branch and those still to run are stored as not run, and the import finishes with exit status 0, so a task is not
+  recorded as refused and a schedule is not paused.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 

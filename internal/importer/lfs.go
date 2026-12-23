@@ -14,8 +14,8 @@ import (
 )
 
 // LFSSource writes to w a tar of the workspace's Git LFS objects named by oids, each named aa/bb/<oid>
-// (driver.Driver.ExportLFS). What it sends is the session's: importLFS checks every entry.
-type LFSSource func(oids []string, w io.Writer) error
+// (driver.Driver.ExportLFS), and stops when ctx ends. What it sends is the session's: importLFS checks every entry.
+type LFSSource func(ctx context.Context, oids []string, w io.Writer) error
 
 // lfsImport is what an import did with the Git LFS objects its new commits name (#20, DECISIONS D-185).
 type lfsImport struct {
@@ -37,7 +37,7 @@ const lfsDrainMax = 1 << 20
 // more than limit bytes (0: no ceiling). The pointers are those of the blobs no ref of repo outside ns reaches
 // (repo.LFSPointersIn); ns is the workspace's own refs/agent/<slug>, left out so that an import after a failed or
 // skipped copy asks again. It never stops the import: what it did, or why it could not, goes in the report (text).
-func importLFS(repo, ns string, heads []head, src LFSSource, limit sys.Size) lfsImport {
+func importLFS(ctx context.Context, repo, ns string, heads []head, src LFSSource, limit sys.Size) lfsImport {
 	args := make([]string, 0, len(heads)+3)
 	for _, h := range heads {
 		args = append(args, h.sha)
@@ -75,29 +75,34 @@ func importLFS(repo, ns string, heads []head, src LFSSource, limit sys.Size) lfs
 		r.over, r.limit = total, limit
 		return r
 	}
-	r.got, r.err = receiveLFS(src, oids, store, want)
+	r.got, r.err = receiveLFS(ctx, src, oids, store, want)
 	return r
 }
 
 // copyLFS is importLFS from a.LFS, for an import that goes ahead, and its report lines ("" without a.LFS or anything
 // to say). With a.Doc, which replaces the text report, the lines also go to stderr.
-func (a Acceptance) copyLFS(repo, ns string, heads []head) string {
+func (a Acceptance) copyLFS(ctx context.Context, repo, ns string, heads []head) string {
 	if a.LFS == nil {
 		return ""
 	}
-	lfs := importLFS(repo, ns, heads, a.LFS, a.MaxNewBytes).text()
+	lfs := importLFS(ctx, repo, ns, heads, a.LFS, a.MaxNewBytes).text()
 	if a.Doc != nil && lfs != "" {
 		sys.Info("%s", strings.TrimSuffix(lfs, "\n"))
 	}
 	return lfs
 }
 
-// receiveLFS streams src's tar of oids into store through repo.ReceiveLFSTar.
-func receiveLFS(src LFSSource, oids []string, store string, want map[string]repopkg.LFSPointer) (repopkg.LFSReceived, error) {
+// errLFSInterrupted is why a copy ctx cut short failed.
+var errLFSInterrupted = errors.New("the import was interrupted")
+
+// receiveLFS streams src's tar of oids into store through repo.ReceiveLFSTar, and stops when ctx ends, whether or not
+// src itself watches ctx.
+func receiveLFS(ctx context.Context, src LFSSource, oids []string, store string, want map[string]repopkg.LFSPointer) (repopkg.LFSReceived, error) {
 	pr, pw := io.Pipe()
+	defer context.AfterFunc(ctx, func() { _ = pw.CloseWithError(errLFSInterrupted) })()
 	done := make(chan error, 1)
 	go func() {
-		err := src(oids, pw)
+		err := src(ctx, oids, pw)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()

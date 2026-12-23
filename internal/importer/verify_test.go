@@ -6,11 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -518,5 +524,175 @@ func TestImportBundleVerifyKeepsTheResultOfTheSameTree(t *testing.T) {
 	stored, err := loadVerifyResults(v.Store)
 	if r := stored[again]; err != nil || r.From != first || r.Tree == "" {
 		t.Errorf("store = %+v, %v", stored, err)
+	}
+}
+
+// signalEnv names the case a child process of the signal tests runs.
+const signalEnv = "EMU_TEST_IMPORT_SIGNAL"
+
+// signalSelf sends this process sig.
+func signalSelf(sig syscall.Signal) { _ = syscall.Kill(os.Getpid(), sig) }
+
+// signalledVerifier is a fakeVerifier whose branch run number at (from 1) signals its own process, waits for its
+// context to end and returns as a killed client does.
+type signalledVerifier struct {
+	fakeVerifier
+	sig      syscall.Signal
+	at, runs int
+}
+
+func (f *signalledVerifier) Verify(ctx context.Context, j VerifyJob) VerifyResult {
+	if j.Branch != baseBranch {
+		f.runs++
+	}
+	if j.Branch == baseBranch || f.runs != f.at {
+		return f.fakeVerifier.Verify(ctx, j)
+	}
+	signalSelf(f.sig)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second): // the assertions fail on what follows
+	}
+	return VerifyResult{Commit: j.Commit, Command: j.Command, Ran: true, Exit: 143}
+}
+
+// signalledImports are the imports a signal reaches after the refs are written: in branch run number at, or with at 0
+// in the LFS copy.
+var signalledImports = map[string]struct {
+	sig syscall.Signal
+	at  int
+}{
+	"SIGTERM":                 {syscall.SIGTERM, 1},
+	"SIGINT":                  {syscall.SIGINT, 1},
+	"SIGHUP":                  {syscall.SIGHUP, 1},
+	"after a finished branch": {syscall.SIGTERM, 2},
+	"during the LFS copy":     {syscall.SIGINT, 0},
+}
+
+// TestImportSignalledDuringVerifyHelper is the child of TestImportFinishesWhenSignalledDuringVerify.
+func TestImportSignalledDuringVerifyHelper(t *testing.T) {
+	tc, ok := signalledImports[os.Getenv(signalEnv)]
+	if !ok {
+		t.Skip("run by TestImportFinishesWhenSignalledDuringVerify")
+	}
+	host, agent := agentClone(t)
+	useScanner(t, &fakeScanner{out: "[]"})
+	_, pointer := lfsPointer("model weights")
+	commitFile(t, agent, "model.bin", pointer)
+	first := gitT(t, agent, "rev-parse", "HEAD")
+	gitT(t, agent, "checkout", "-qb", "second")
+	commitFile(t, agent, "src/lib.go", "package lib\n")
+	second := gitT(t, agent, "rev-parse", "HEAD")
+	bundle := filepath.Join(t.TempDir(), "export.bundle")
+	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+
+	f := &signalledVerifier{sig: tc.sig, at: tc.at}
+	v := verification(t, &f.fakeVerifier)
+	v.Verifier = f
+	var recorded bool
+	a := Acceptance{Record: func(_ []BranchRecord, imported bool) { recorded = imported }}
+	if tc.at == 0 {
+		a.LFS = func(ctx context.Context, _ []string, _ io.Writer) error {
+			signalSelf(tc.sig)
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+				t.Error("the signal did not cancel the LFS copy")
+			}
+			return ctx.Err()
+		}
+	}
+	if err := ImportBundle(host, repo.Slug{S: "s"}, bundle, a, v); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if !recorded {
+		t.Error("the import was not recorded as imported")
+	}
+	stored, err := loadVerifyResults(v.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, sha := range []string{first, second} {
+		r := stored[sha]
+		if i+1 < tc.at {
+			if !r.Ran || r.Exit != 0 {
+				t.Errorf("the run finished before the signal is stored as %+v", r)
+			}
+		} else if r.state() != "not_run" || r.Reason != verifyInterrupted {
+			t.Errorf("branch %d is %s (%q), want not_run with the interruption", i+1, r.state(), r.Reason)
+		}
+	}
+	for ref, sha := range map[string]string{"refs/agent/s/main": first, "refs/agent/s/second": second} {
+		if got := gitT(t, host, "rev-parse", ref); got != sha {
+			t.Errorf("%s is %s, want %s", ref, got, sha)
+		}
+	}
+}
+
+// signalChild runs the test helper in a process of its own as the case name, with its temp files under dir.
+func signalChild(helper, name, dir string) ([]byte, error) {
+	cmd := exec.Command(os.Args[0], "-test.run=^"+helper+"$")
+	cmd.Env = append(os.Environ(), signalEnv+"="+name, "TMPDIR="+dir)
+	return cmd.CombinedOutput()
+}
+
+// Once the refs are written a signal cuts short what is running and never ends the import.
+func TestImportFinishesWhenSignalledDuringVerify(t *testing.T) {
+	for name := range signalledImports {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if out, err := signalChild("TestImportSignalledDuringVerifyHelper", name, t.TempDir()); err != nil {
+				t.Fatalf("the import did not finish: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// signallingScanner signals its own process in the middle of the secret scan, before the objects are kept.
+type signallingScanner struct {
+	fakeScanner
+	sig syscall.Signal
+}
+
+func (s *signallingScanner) run([]string, []string) ([]byte, []byte, error) {
+	signalSelf(s.sig)
+	<-time.After(time.Second) // the signal's handler exits the process first
+	return []byte("[]"), nil, nil
+}
+
+// TestImportSignalledBeforePromoteHelper is the child of TestImportSignalledBeforePromoteWritesNothing.
+func TestImportSignalledBeforePromoteHelper(t *testing.T) {
+	sig, err := strconv.Atoi(os.Getenv(signalEnv))
+	if err != nil {
+		t.Skip("run by TestImportSignalledBeforePromoteWritesNothing")
+	}
+	host, _, bundle, _ := agentWork(t)
+	useScanner(t, &signallingScanner{sig: syscall.Signal(sig)})
+	fmt.Printf("HOST %s\n", host)
+	err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{}, Verification{})
+	t.Fatalf("the signal did not end the process: %v", err)
+}
+
+func TestImportSignalledBeforePromoteWritesNothing(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			out, err := signalChild("TestImportSignalledBeforePromoteHelper", strconv.Itoa(int(sig)), t.TempDir())
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != 128+int(sig) {
+				t.Fatalf("the import ended with %v, want exit status %d\n%s", err, 128+int(sig), out)
+			}
+			_, rest, ok := strings.Cut(string(out), "HOST ")
+			if !ok {
+				t.Fatalf("the helper named no host repo:\n%s", out)
+			}
+			host, _, _ := strings.Cut(rest, "\n")
+			if refs := gitT(t, host, "for-each-ref", "refs/agent/"); refs != "" {
+				t.Errorf("refs were written: %q", refs)
+			}
+			if left, err := filepath.Glob(filepath.Join(host, ".git", "objects", "emu-quarantine-*")); err != nil || len(left) != 0 {
+				t.Errorf("quarantine left behind: %v %v", left, err)
+			}
+		})
 	}
 }

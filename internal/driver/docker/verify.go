@@ -88,7 +88,7 @@ func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline, 
 		}
 	}
 	if err != nil {
-		_ = removeSessionNet(ctx, network)
+		_ = removeSessionNet(context.WithoutCancel(ctx), network)
 		return "", netip.Prefix{}, err
 	}
 	return network, subnet, nil
@@ -246,10 +246,22 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	}
 	job.Starting("a container whose only network reaches " + driver.VerifyReach(job))
 	start := time.Now()
-	run := dockercli.DockerContext(ctx, verifyArgs(job, name, image, network, deadline, cpuset, mounts)...)
-	r := driver.RunVerify(job, image, "docker run", run, func() error { return dockercli.DockerQuiet(context.Background(), "stop", "-t", "5", name) })
+	r := runVerifyContainer(ctx, job, image, name, verifyArgs(job, name, image, network, deadline, cpuset, mounts))
 	if r.Executed() && (r.Exit != 0 || r.TimedOut) {
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
+	}
+	return r
+}
+
+// runVerifyContainer runs job's verify container name to its end, stopping it at job's time limit. When ctx ends, the
+// docker client is told to stop, and the container, which can outlive it, is stopped as at the time limit: the run's
+// network can be removed only once the container is gone.
+func runVerifyContainer(ctx context.Context, job importer.VerifyJob, image, name string, args []string) importer.VerifyResult {
+	stop := func() error { return dockercli.DockerQuiet(context.Background(), "stop", "-t", "5", name) }
+	r := driver.RunVerify(job, image, "docker run", dockercli.DockerContext(ctx, args...), stop)
+	if ctx.Err() != nil {
+		_ = stop() // fails when the container never started or is already gone
+		return job.NotRun("emu was interrupted during the verify run")
 	}
 	return r
 }

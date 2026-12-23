@@ -86,8 +86,10 @@ emu schedule rm deps
   `<state>/schedules/<name>.last.json` (0600); later ticks skip with `skipped: the last import was refused; run emu
   import <repo> or emu schedule resume <name>` and start no session, until a manual `emu import` of that repo
   succeeds or `emu schedule resume NAME` clears the state. A refused import always notifies, with or without
-  `--notify`.
-- **Abnormal endings:** the tick reads how its session ended from the session record (`sessions.jsonl`).
+  `--notify`. An `emu import --task` does not clear the pause. An `emu import` told to stop before it wrote anything
+  (exit 129, 130 or 143) fails the tick and does not pause.
+- **Abnormal endings:** the tick reads how its session ended from the session record (`sessions.jsonl`). Only the
+  sessions of the repo's own workspace count; a session of one of its tasks is ignored.
   - An end reason of `signal`, `egress-lost`, `vm-exited` or `idle-timeout` adds one to the `abnormal` count in
     `<state>/schedules/<name>.last.json`. This holds even when the tool traps the stop and `emu run` exits 0
     (nothing is imported then).
@@ -128,6 +130,8 @@ no schedules; 'emu schedule add --help' describes adding one
   `~/.local/state/emu/schedules/<name>.json`.
 - **resume:** `emu schedule resume NAME` deletes a paused schedule's last outcome so its next tick runs; on a
   schedule that is not paused it changes nothing.
+  - A last outcome that cannot be parsed (a truncated file) pauses that schedule: its ticks fail, `ls` shows
+    `paused: last outcome unreadable: ...`, and `resume` deletes the file.
 - **rm:** `emu schedule rm [--force] NAME` removes a schedule.
   - It first looks for a running session container of the schedule's repo (labelled with its slug). If it finds one
     it names it and asks; `--force` skips the question. Without a terminal or with `--no-input` it refuses unless

@@ -138,6 +138,8 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
 **When it does not run**, the report says so and why, and import never says it is running it. This happens with no `verify` key, or with the image not built (`emu build refresh`, `emu build NAME`), and on a Linux host with Docker not running. On the VM routes (macOS) it happens when the route is not set up, the VM slots are in use, or the VM does not come up. The import asks the backend it exported from.
 
+A SIGINT, SIGTERM or SIGHUP during an import's verify run stops the run. That branch and every one still to run are `not run` because the import was interrupted, the import finishes with exit status 0, and the next import runs them.
+
 **Comparing with the base's failures**: see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
 
 **Limits.**

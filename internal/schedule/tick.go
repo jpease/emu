@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -104,8 +105,14 @@ func (h Host) importRun(rec Record, emu string, runSession func([]string) (int, 
 	before, berr := h.Refs(rec.Repo)
 	rc, _ := runSession([]string{emu, "--no-input", "import", rec.Repo})
 	line := fmt.Sprintf("emu import exited %d", rc)
+	if toldToStop(rc) {
+		h.recordOutcome(rec, Outcome{Kind: OutcomeRunFailed, Exit: rc})
+		line += ": it was told to stop"
+		finish(Result{Kind: Failed, Detail: line}, line)
+		return sys.ExitError{Code: rc}
+	}
 	if rc != 0 {
-		h.recordOutcome(name, Outcome{Kind: OutcomeImportRefused, Exit: rc, Refs: before})
+		h.recordOutcome(rec, Outcome{Kind: OutcomeImportRefused, Exit: rc, Refs: before})
 		finish(Result{Kind: Refused, Detail: line}, line+"; the schedule is paused: "+pausedMessage(name, rec.Repo))
 		return sys.ExitError{Code: rc}
 	}
@@ -114,9 +121,19 @@ func (h Host) importRun(rec Record, emu string, runSession func([]string) (int, 
 		h.logLine(name, fmt.Sprintf("cannot list the imported branches: %v", errors.Join(berr, aerr)))
 	}
 	diff := DiffRefs(before, after)
-	h.recordOutcome(name, Outcome{Kind: OutcomeImported, Refs: after})
+	h.recordOutcome(rec, Outcome{Kind: OutcomeImported, Refs: after})
 	finish(Result{Kind: Imported, Diff: diff}, line+diff.logSuffix())
 	return nil
+}
+
+// toldToStop is whether rc is the status of an emu import that SIGHUP, SIGINT or SIGTERM ended before it wrote
+// anything: it refused nothing, so it pauses nothing.
+func toldToStop(rc int) bool {
+	switch syscall.Signal(rc - 128) {
+	case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM:
+		return true
+	}
+	return false
 }
 
 // failedRun records a tick whose emu run exited rc, or exited 0 after a session that ended abnormally, after prev:
@@ -131,7 +148,7 @@ func (h Host) failedRun(rec Record, prev Outcome, rc int, why string) (Result, s
 			o.Kind = OutcomeAbnormalPause
 		}
 	}
-	h.recordOutcome(rec.Name, o)
+	h.recordOutcome(rec, o)
 	switch {
 	case o.Kind == OutcomeAbnormalPause:
 		return Result{Kind: Paused, Detail: detail + "; " + abnormalMessage(rec.Name, o)},
@@ -159,12 +176,29 @@ func (h Host) abnormalEnd(rec Record, started time.Time) string {
 	return ""
 }
 
-// recordOutcome saves the tick's outcome; a failure to save is logged, never the tick's result.
-func (h Host) recordOutcome(name string, o Outcome) {
-	o.Time = h.Now().UTC().Truncate(time.Second)
-	if err := h.saveOutcome(name, o); err != nil {
-		h.logLine(name, "cannot record the outcome: "+err.Error())
+// recordOutcome saves the outcome of the tick of rec; a failure to save is logged, never the tick's result. A tick
+// whose schedule was removed, or removed and added again, saves nothing.
+func (h Host) recordOutcome(rec Record, o Outcome) {
+	if why := h.superseded(rec); why != "" {
+		h.logLine(rec.Name, "outcome not recorded: "+why)
+		return
 	}
+	o.Time = h.Now().UTC().Truncate(time.Second)
+	if err := h.saveOutcome(rec.Name, o); err != nil {
+		h.logLine(rec.Name, "cannot record the outcome: "+err.Error())
+	}
+}
+
+// superseded is why rec's schedule is no longer the stored one, "" when it is, or when the record cannot be read: a
+// pause must not be lost to a read error.
+func (h Host) superseded(rec Record) string {
+	if _, err := os.Lstat(h.recordPath(rec.Name)); errors.Is(err, fs.ErrNotExist) {
+		return "the schedule was removed during this tick"
+	}
+	if now, err := h.record(rec.Name); err == nil && !now.Created.Equal(rec.Created) {
+		return "the schedule was removed and added again during this tick"
+	}
+	return ""
 }
 
 // machineSlot takes a slot of the machine cap for the tick, which it holds until it returns; nil MachineSlot skips it.

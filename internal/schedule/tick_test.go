@@ -836,3 +836,169 @@ func TestAbnormalEndWithCleanExitCountsAndIsNotImported(t *testing.T) {
 		t.Errorf("a deadline stop that exited 0: imports %d, outcome %+v", imports, o)
 	}
 }
+
+// An import a signal ended before it wrote anything refused nothing: the tick fails and the schedule stays on.
+func TestImportToldToStopDoesNotPause(t *testing.T) {
+	for _, status := range []int{129, 130, 143} {
+		rc := status
+		h, calls, notes := refusedHost(t, &rc)
+		var ee sys.ExitError
+		if err := Tick(h, "nightly"); !errors.As(err, &ee) || ee.Code != status {
+			t.Errorf("%d: tick = %v", status, err)
+		}
+		o, err := h.outcome("nightly")
+		if err != nil || o.Paused() || o.Kind != OutcomeRunFailed || o.Exit != status {
+			t.Errorf("%d: outcome = %+v, %v", status, o, err)
+		}
+		if want := fmt.Sprintf("emu import exited %d: it was told to stop", status); !strings.Contains(h.Out.(*bytes.Buffer).String(), want) || len(*notes) != 0 {
+			t.Errorf("%d: log %q lacks %q, or notified %q", status, h.Out, want, *notes)
+		}
+		_ = Tick(h, "nightly")
+		if len(*calls) != 4 {
+			t.Errorf("%d: the next tick ran %d commands, want 2", status, len(*calls)-2)
+		}
+	}
+}
+
+func TestAReaddedScheduleStartsFresh(t *testing.T) {
+	h, _, _ := testHost(t)
+	add := func() {
+		if err := Add(h, mustParseAdd(t, "nightly", "--every", "1h", "--yes", "--", "claude")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add()
+	if err := h.saveOutcome("nightly", Outcome{Kind: OutcomeRunFailed, Abnormal: 2, Reason: "egress-lost"}); err != nil {
+		t.Fatal(err)
+	}
+	h.Load, h.Cores = func() (float64, error) { return 0, nil }, 8
+	h.Notify = func(string, string) error { return nil }
+	h.EndReason = func(string, time.Time) (string, error) { return "signal", nil }
+	h.RunCmd = func([]string, io.Writer) (int, error) { // removed while its session runs
+		if err := Remove(h, "nightly", true); err != nil {
+			t.Error(err)
+		}
+		return 143, nil
+	}
+	_ = Tick(h, "nightly")
+	if exists(h.outcomePath("nightly")) || !strings.Contains(h.Out.(*bytes.Buffer).String(), "outcome not recorded: the schedule was removed") {
+		t.Errorf("the removed schedule's tick saved an outcome, or did not say why not: %q", h.Out)
+	}
+	// An outcome an earlier version left behind goes when the name is added again.
+	if err := h.saveOutcome("nightly", Outcome{Kind: OutcomeImportRefused}); err != nil {
+		t.Fatal(err)
+	}
+	add()
+	if o, err := h.outcome("nightly"); err != nil || o.Paused() || o.Abnormal != 0 {
+		t.Errorf("the new schedule starts with %+v, %v; want no outcome", o, err)
+	}
+}
+
+func TestAReplacedScheduleGetsNoOutcomeFromTheOldTick(t *testing.T) {
+	rc := 1
+	h, _, _ := refusedHost(t, &rc)
+	rec, err := h.record("nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := h.RunCmd
+	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+		later := rec
+		later.Created = rec.Created.Add(time.Hour)
+		writeRecord(t, h, later)
+		return run(argv, w)
+	}
+	_ = Tick(h, "nightly")
+	if exists(h.outcomePath("nightly")) || !strings.Contains(h.Out.(*bytes.Buffer).String(), "removed and added again") {
+		t.Errorf("the old tick saved an outcome, or did not say why not: %q", h.Out)
+	}
+}
+
+func TestAnUnreadableOutcomeIsClearedByResume(t *testing.T) {
+	h, _, out := testHost(t)
+	for _, n := range []string{"nightly", "other"} {
+		if err := Add(h, mustParseAdd(t, n, "--every", "1h", "--yes", "--", "claude")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(h.outcomePath("nightly"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.Notify = func(string, string) error { return nil }
+	h.RunCmd = func([]string, io.Writer) (int, error) {
+		t.Error("a tick with an unreadable outcome ran a command")
+		return 0, nil
+	}
+	if err := Tick(h, "nightly"); err == nil || !strings.Contains(err.Error(), "emu schedule resume nightly deletes it") {
+		t.Errorf("tick = %v", err)
+	}
+	out.Reset()
+	if err := List(h, false); err != nil || !strings.Contains(out.String(), "other  every 1h") ||
+		!strings.Contains(out.String(), "paused: last outcome unreadable") {
+		t.Errorf("ls: %v\n%s", err, out)
+	}
+	if err := Resume(h, "nightly"); err != nil {
+		t.Errorf("resume: %v", err)
+	}
+	if o, err := h.outcome("nightly"); err != nil || o.Kind != "" {
+		t.Errorf("outcome after resume = %+v, %v", o, err)
+	}
+}
+
+// A pause that cannot be written must not leave the earlier outcome to let the next tick run.
+func TestAPausingSaveThatFailsLeavesNoEarlierOutcome(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	h, _, _ := testHost(t)
+	if err := h.saveOutcome("nightly", Outcome{Kind: OutcomeImported}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(h.recordDir(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(h.recordDir(), 0o700) })
+	if err := h.saveOutcome("nightly", Outcome{Kind: OutcomeImportRefused}); err == nil {
+		t.Error("saving into a read-only directory succeeded")
+	}
+	var bad badOutcome
+	if o, err := h.outcome("nightly"); !errors.As(err, &bad) {
+		t.Errorf("outcome = %+v, %v; want an unreadable one", o, err)
+	}
+}
+
+// A tick judges only the sessions of the repo's own workspace, never a task's of the same repo.
+func TestEndReasonIsTheRepoWorkspacesOwn(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	slug, err := repo.SlugOf(repo.Path{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := workspace.SessionEvent{Slug: slug.String(), Reason: "exited"}
+	task := workspace.SessionEvent{Slug: slug.String() + ".fix-login-9e8d7f", Reason: "idle-timeout"}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, want string
+		ends       []workspace.SessionEvent
+	}{
+		{"a task ended later", "exited", []workspace.SessionEvent{own, task}},
+		{"only a task ended", "", []workspace.SessionEvent{task}},
+	} {
+		c := &config.Config{StateDir: t.TempDir()}
+		for i, e := range tc.ends {
+			e.Event, e.Repo, e.Time = workspace.EventEnd, root, now.Add(time.Duration(i)*time.Second)
+			if err := workspace.AppendSession(c, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if why, err := endReason(c, root, now); err != nil || why != tc.want {
+			t.Errorf("%s: endReason = %q, %v; want %q", tc.name, why, err, tc.want)
+		}
+	}
+}
