@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"sort"
@@ -154,18 +155,18 @@ func RunningDigest(ctx context.Context) (digest string, running bool) {
 // (lockUp) throughout. The new containers are on no session network, so live sessions lose the proxy until the caller
 // joins them again (driver/docker ReconnectProxy, which proxy cannot call).
 func Recreate(c *config.Config, render func() error) error {
-	unlock, err := lockUp(c)
+	lock, err := lockUp(c)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Release()
 	if err := render(); err != nil {
 		return err
 	}
 	if err := setComposeEnv(c); err != nil {
 		return err
 	}
-	cmd := docker.Docker("compose", "-f", ComposeFile(c), "up", "-d", "--wait", "--force-recreate", "proxy", goProxyService)
+	cmd := composeCmd(lock, "compose", "-f", ComposeFile(c), "up", "-d", "--wait", "--force-recreate", "proxy", goProxyService)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return err
@@ -180,24 +181,33 @@ func Recreate(c *config.Config, render func() error) error {
 // proxy reads.
 const upLock = "proxy-up"
 
-// lockUp takes upLock, waiting for it, and returns its release. A wait is said on stderr: it lasts as long as another
-// process's compose run and health wait.
-func lockUp(c *config.Config) (func(), error) {
-	unlock, err := c.TryLockFile(upLock)
+// lockUp takes upLock, waiting for it. A wait is said on stderr: it lasts as long as another process's compose run and
+// health wait.
+func lockUp(c *config.Config) (config.Lock, error) {
+	lock, err := c.TryTakeLock(upLock)
 	if !errors.Is(err, config.ErrLockBusy) {
-		return unlock, err
+		return lock, err
 	}
 	fmt.Fprintln(os.Stderr, "emu: another emu is starting or replacing the proxy; waiting for it")
-	return c.LockFile(upLock)
+	return c.TakeLock(upLock)
+}
+
+// composeCmd is the docker command args, a `docker compose` run on the proxy project. It holds lock (upLock) too: a run
+// that outlives a killed emu keeps every other emu off the project until it ends.
+func composeCmd(lock config.Lock, args ...string) *exec.Cmd {
+	cmd := docker.Docker(args...)
+	cmd.ExtraFiles = []*os.File{lock.File()}
+	return cmd
 }
 
 // upSteps are Up's docker calls, which the tests replace: the running proxy's digest (RunningDigest), whether to keep an
-// outdated Go module proxy (keepGoProxy), the quick and the full compose run of composeUp, and the log rotation.
+// outdated Go module proxy (keepGoProxy), the quick and the full compose run of composeUp, which hold the proxy lock too
+// (composeCmd), and the log rotation.
 type upSteps struct {
 	digest func(context.Context) (digest string, running bool)
 	keepGo func(context.Context, func(context.Context) (int, error)) (bool, error)
-	quick  func(context.Context, []string) bool
-	run    func(context.Context, []string) error
+	quick  func(context.Context, config.Lock, []string) bool
+	run    func(context.Context, config.Lock, []string) error
 	rotate func(context.Context)
 }
 
@@ -205,7 +215,9 @@ var dockerSteps = upSteps{
 	digest: RunningDigest,
 	keepGo: keepGoProxy,
 	quick:  quickUp,
-	run:    func(ctx context.Context, up []string) error { return docker.DockerQuiet(ctx, up...) },
+	run: func(ctx context.Context, lock config.Lock, up []string) error {
+		return sys.RunCmd(ctx, composeCmd(lock, up...))
+	},
 	rotate: RotateAccessLog,
 }
 
@@ -230,11 +242,11 @@ func Up(ctx context.Context, c *config.Config, render func() error, live func(co
 }
 
 func up(ctx context.Context, c *config.Config, render func() error, live func(context.Context) (int, error), s upSteps) (started bool, err error) {
-	unlock, err := lockUp(c)
+	lock, err := lockUp(c)
 	if err != nil {
 		return false, err
 	}
-	defer unlock()
+	defer lock.Release()
 	if err := render(); err != nil {
 		return false, err
 	}
@@ -250,7 +262,7 @@ func up(ctx context.Context, c *config.Config, render func() error, live func(co
 	if err != nil {
 		return false, err
 	}
-	return composeUp(ctx, upRuns(ComposeFile(c), recreate, !keep), s.quick, s.run, func() { s.rotate(ctx) })
+	return composeUp(ctx, lock, upRuns(ComposeFile(c), recreate, !keep), s.quick, s.run, func() { s.rotate(ctx) })
 }
 
 // proxyOutdated reports whether the running proxy (digest) serves older files than the rendered ones and no session
@@ -298,19 +310,19 @@ func upRuns(f string, recreate, withGo bool) [][]string {
 // (quickUp), which is what a proxy that is already up needs. rotate runs once, after the runs succeed, only when one
 // of them did real work (the proxy was started, replaced or not yet healthy): a session start that finds the proxy up
 // pays no docker call for it. worked reports the same condition to the caller, also when a run failed.
-func composeUp(ctx context.Context, runs [][]string, quick func(context.Context, []string) bool, run func(context.Context, []string) error, rotate func()) (worked bool, err error) {
+func composeUp(ctx context.Context, lock config.Lock, runs [][]string, quick func(context.Context, config.Lock, []string) bool, run func(context.Context, config.Lock, []string) error, rotate func()) (worked bool, err error) {
 	for _, up := range runs {
-		if quick(ctx, up) {
+		if quick(ctx, lock, up) {
 			continue
 		}
 		worked = true
-		if run(ctx, up) == nil {
+		if run(ctx, lock, up) == nil {
 			continue
 		}
 		if err := docker.NeedCompose(ctx, runtime.GOOS); err != nil {
 			return true, err // without the plugin docker prints only its usage text
 		}
-		cmd := docker.Docker(up...)
+		cmd := composeCmd(lock, up...)
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		_ = cmd.Run()
 		return true, sys.Errorf("proxy failed to start")
@@ -325,9 +337,9 @@ func composeUp(ctx context.Context, runs [][]string, quick func(context.Context,
 // service's health on a 0.5 s tick, which a service that was already up and unchanged pays in full (0.57 s of a 2.9 s
 // start). Without it compose still replaces a container whose definition changed, but that one is then not yet
 // healthy, so the check fails and the caller runs up as it was, with --wait. A run that force-recreates always waits.
-func quickUp(ctx context.Context, up []string) bool {
+func quickUp(ctx context.Context, lock config.Lock, up []string) bool {
 	fast, services, ok := noWait(up)
-	if !ok || docker.DockerQuiet(ctx, fast...) != nil {
+	if !ok || sys.RunCmd(ctx, composeCmd(lock, fast...)) != nil {
 		return false
 	}
 	names := make([]string, len(services))

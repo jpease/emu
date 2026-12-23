@@ -378,7 +378,8 @@ Only one emu process of an instance brings the proxy up at a time. `emu run`, `e
 verify run, `emu reload` and `emu down` each hold an exclusive `flock` on `$EMU_TMP/locks/proxy-up` while they render
 the proxy's files and run `docker compose` on it, through its health wait. A second one prints
 `emu: another emu is starting or replacing the proxy; waiting for it` and waits; it then checks the proxy again, so
-two sessions started at once after an upgrade both start, and the proxy is recreated once.
+two sessions started at once after an upgrade both start, and the proxy is recreated once. The `docker compose` run holds
+the lock too, so when its emu is killed the lock stays held until that run ends.
 
 Removing a host from `allow_dev` takes effect for new sessions without remembering it. `emu policy check` still answers
 from the files on disk.

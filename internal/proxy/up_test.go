@@ -120,9 +120,9 @@ func TestComposeUpRotatesOnlyAfterRealWork(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ran, rotated := 0, 0
-			worked, err := composeUp(context.Background(), runs,
-				func(_ context.Context, up []string) bool { return tc.quick(up) },
-				func(context.Context, []string) error { ran++; return tc.runErr },
+			worked, err := composeUp(context.Background(), config.Lock{}, runs,
+				func(_ context.Context, _ config.Lock, up []string) bool { return tc.quick(up) },
+				func(context.Context, config.Lock, []string) error { ran++; return tc.runErr },
 				func() { rotated++ })
 			if err != nil {
 				t.Fatal(err)
@@ -172,7 +172,7 @@ func (f *fakeProject) steps(want string) upSteps {
 	return upSteps{
 		digest: func(context.Context) (string, bool) { f.mu.Lock(); defer f.mu.Unlock(); return f.digest, true },
 		keepGo: func(context.Context, func(context.Context) (int, error)) (bool, error) { return false, nil },
-		quick: func(_ context.Context, up []string) bool {
+		quick: func(_ context.Context, _ config.Lock, up []string) bool {
 			if slices.Contains(up, "--force-recreate") {
 				return false // quickUp never shortcuts a recreate
 			}
@@ -180,7 +180,7 @@ func (f *fakeProject) steps(want string) upSteps {
 			overlapped := f.compose(func() { healthy = f.digest == want })
 			return healthy && !overlapped
 		},
-		run: func(_ context.Context, up []string) error {
+		run: func(_ context.Context, _ config.Lock, up []string) error {
 			if f.compose(func() {
 				if slices.Contains(up, "--force-recreate") {
 					f.recreates++
