@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -158,6 +159,9 @@ func TestLandRefusals(t *testing.T) {
 		}},
 		{"a file where the landing adds one", "already holds dir/sub/new.txt", func(t *testing.T, f *landFixture) {
 			writeFile(t, f.host, "dir/sub/new.txt")
+		}},
+		{"a file where the landing needs a directory", "already holds dir/sub/new.txt", func(t *testing.T, f *landFixture) {
+			writeFile(t, f.host, "dir")
 		}},
 		{"a conflict", "conflicts with the checked-out branch", func(t *testing.T, f *landFixture) {
 			if err := os.WriteFile(filepath.Join(f.host, "f.txt"), []byte("changed by the owner\n"), 0o644); err != nil {
@@ -783,6 +787,395 @@ func TestLandRerunChecksLandedBytes(t *testing.T) {
 				t.Fatalf("done %v, err %v; want the landing put back", done, err)
 			}
 			f.untouched(t)
+		})
+	}
+}
+
+// landModes runs test for a landing by merge and by --apply.
+func landModes(t *testing.T, test func(t *testing.T, apply bool)) {
+	t.Helper()
+	for name, apply := range map[string]bool{"merge": false, "apply": true} {
+		t.Run(name, func(t *testing.T) { test(t, apply) })
+	}
+}
+
+// atStart runs do once the landing's journal is written, after emu's checks and before git's.
+func atStart(t *testing.T, do func()) {
+	t.Helper()
+	old := landInterrupt
+	t.Cleanup(func() { landInterrupt = old })
+	landInterrupt = func(at string) error {
+		if at == landStarted {
+			do()
+		}
+		return nil
+	}
+}
+
+func writeContent(t *testing.T, dir, name, body string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// kept fails unless the landing that returned err was refused with name still holding "mine" and no journal left.
+func (f *landFixture) kept(t *testing.T, err error, want, name string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if got := readFile(t, f.host, name); got != "mine\n" {
+		t.Errorf("%s = %q, want the owner's content", name, got)
+	}
+	if h := gitT(t, f.host, "rev-parse", "HEAD"); h != f.head || exists(f.journal) {
+		t.Errorf("HEAD %s, journal left %v", h, exists(f.journal))
+	}
+}
+
+// A file that appears at a path the landing adds, after the plan, refuses the landing and is kept, ignored or not.
+func TestLandRefusesALateFile(t *testing.T) {
+	for name, ignored := range map[string]bool{"untracked": false, "ignored": true} {
+		t.Run(name, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newLandFixture(t)
+				if ignored {
+					writeContent(t, f.host, ".git/info/exclude", "new.txt\n")
+				}
+				p := f.plan(t, apply)
+				writeContent(t, f.host, "dir/sub/new.txt", "mine\n")
+				f.kept(t, f.land(p), "already holds dir/sub/new.txt", "dir/sub/new.txt")
+			})
+		})
+	}
+}
+
+// What appears between emu's check and git's is refused by git, which writes nothing: emu touches no file.
+func TestLandGitRefusalTouchesNothing(t *testing.T) {
+	t.Run("a late file", func(t *testing.T) {
+		landModes(t, func(t *testing.T, apply bool) {
+			f := newLandFixture(t)
+			p := f.plan(t, apply)
+			atStart(t, func() { writeContent(t, f.host, "dir/sub/new.txt", "mine\n") })
+			f.kept(t, f.land(p), "nothing landed", "dir/sub/new.txt")
+		})
+	})
+	// Only for --apply: git merge itself resets the files it changes when it gives up on a true merge.
+	t.Run("a late hidden edit", func(t *testing.T) {
+		f := newLandFixture(t)
+		gitT(t, f.host, "update-index", "--assume-unchanged", "f.txt")
+		p := f.plan(t, true)
+		atStart(t, func() { writeContent(t, f.host, "f.txt", "mine\n") })
+		f.kept(t, f.land(p), "nothing landed", "f.txt")
+	})
+}
+
+var indexMarks = []string{"--assume-unchanged", "--skip-worktree"}
+
+// A marked file that holds local edits, which git status does not report, refuses the landing before the window and
+// after it; unmodified it lands.
+func TestLandMarkedFile(t *testing.T) {
+	for _, mark := range indexMarks {
+		t.Run(mark, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newLandFixture(t)
+				gitT(t, f.host, "update-index", mark, "f.txt")
+				p := f.plan(t, apply)
+				writeContent(t, f.host, "f.txt", "mine\n")
+				f.kept(t, f.land(p), "f.txt in "+f.host, "f.txt")
+				_, err := PrepareLand([]LandTarget{f.target(apply)}, Acceptance{}, f.verification)
+				var r sys.Refusal
+				if !errors.As(err, &r) || !strings.Contains(r.What, "f.txt in ") || !strings.Contains(r.Try, "update-index --no-"+mark[2:]) {
+					t.Errorf("planned over the edit: %v", err)
+				}
+			})
+			t.Run("unmodified", func(t *testing.T) {
+				landModes(t, func(t *testing.T, apply bool) {
+					f := newLandFixture(t)
+					gitT(t, f.host, "update-index", mark, "f.txt")
+					if err := f.land(f.plan(t, apply)); err != nil {
+						t.Fatal(err)
+					}
+					if got := readFile(t, f.host, "f.txt"); got != "changed by the agent\n" {
+						t.Errorf("f.txt = %q", got)
+					}
+				})
+			})
+		})
+	}
+}
+
+// An abort after git wrote a marked file puts it back and keeps the skip-worktree mark.
+func TestLandAbortRestoresAMarkedFile(t *testing.T) {
+	for _, mark := range indexMarks {
+		t.Run(mark, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newLandFixture(t)
+				gitT(t, f.host, "update-index", mark, "f.txt")
+				p := f.plan(t, apply)
+				killAt(t, f, "applied")
+				if err := f.land(p); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v", err)
+				}
+				if done, err := ResumeLand(f.journal, f.host, true, func(LandJournal) {}); err != nil || !done {
+					t.Fatalf("abort = %v, %v", done, err)
+				}
+				f.untouched(t)
+				if mark == "--skip-worktree" {
+					if got := gitT(t, f.host, "ls-files", "-v", "f.txt"); got != "S f.txt" {
+						t.Errorf("ls-files -v = %q", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+// The check of a marked file runs the host's own clean filter, so a file a filter rewrote at checkout, as git-lfs
+// does, is not an edit; content the filter does not take back is.
+func TestLandMarkedFileThroughHostFilter(t *testing.T) {
+	f := newLandFixture(t)
+	writeContent(t, f.host, ".git/info/attributes", "f.txt filter=demo\n")
+	gitT(t, f.host, "config", "filter.demo.clean", "sed s/^smudged$/f.txt/")
+	writeContent(t, f.host, "f.txt", "smudged\n")
+	gitT(t, f.host, "update-index", "--assume-unchanged", "f.txt")
+	f.plan(t, false)
+	writeContent(t, f.host, "f.txt", "mine\n")
+	if _, err := PrepareLand([]LandTarget{f.target(false)}, Acceptance{}, f.verification); err == nil || !strings.Contains(err.Error(), "f.txt in ") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Each step of a series is checked against the work tree the steps before it left.
+func TestLandSeriesRefusesALateFile(t *testing.T) {
+	s := newSeriesFixture(t, true)
+	p := s.plan(t, "a", "b")
+	err := Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, s.journal, noCheck, func(j LandJournal) {
+		s.recorded = append(s.recorded, j)
+		writeContent(t, s.host, "b.txt", "mine\n")
+	})
+	if err == nil || !strings.Contains(err.Error(), "already holds b.txt") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(s.recorded) != 1 || s.has("a.txt", "b.txt") != "a.txt b.txt" || readFile(t, s.host, "b.txt") != "mine\n" || exists(s.journal) {
+		t.Errorf("recorded %+v, journal left %v", s.recorded, exists(s.journal))
+	}
+}
+
+// newSparseFixture is a landFixture whose host checks out only dir/, and whose next commit edits, adds and deletes
+// files under big/, outside it, and adds one under dir/.
+func newSparseFixture(t *testing.T) *landFixture {
+	t.Helper()
+	f := newLandFixture(t)
+	writeFile(t, f.agent, "big/gone.txt")
+	f.tip = f.commit(t, "big/keep.txt")
+	gitT(t, f.host, "merge", "-q", "--no-edit", f.tip)
+	gitT(t, f.host, "sparse-checkout", "set", "--cone", "dir")
+	f.head = gitT(t, f.host, "rev-parse", "HEAD")
+	writeContent(t, f.agent, "big/keep.txt", "changed\n")
+	writeFile(t, f.agent, "big/added.txt")
+	if err := os.Remove(filepath.Join(f.agent, "big", "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.tip = f.commit(t, "dir/in.txt")
+	return f
+}
+
+// A commit that changes files outside the sparse checkout lands without bringing them into the work tree.
+func TestLandSparseCheckout(t *testing.T) {
+	landModes(t, func(t *testing.T, apply bool) {
+		f := newSparseFixture(t)
+		if err := f.land(f.plan(t, apply)); err != nil {
+			t.Fatal(err)
+		}
+		if exists(filepath.Join(f.host, "big")) || readFile(t, f.host, "dir/in.txt") != "dir/in.txt\n" || exists(f.journal) {
+			t.Errorf("big %v, journal %v", exists(filepath.Join(f.host, "big")), exists(f.journal))
+		}
+		if st := gitT(t, f.host, "status", "--porcelain"); !apply && st != "" {
+			t.Errorf("status:\n%s", st)
+		}
+	})
+}
+
+// A landing killed in a sparse checkout is put back with the checkout as it was.
+func TestLandSparseCheckoutAborted(t *testing.T) {
+	for _, point := range []string{landStarted, "applied"} {
+		t.Run(point, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newSparseFixture(t)
+				marks := gitT(t, f.host, "ls-files", "-v")
+				p := f.plan(t, apply)
+				killAt(t, f, point)
+				if err := f.land(p); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v", err)
+				}
+				if done, err := ResumeLand(f.journal, f.host, true, func(LandJournal) {}); err != nil || !done {
+					t.Fatalf("abort = %v, %v", done, err)
+				}
+				if st := gitT(t, f.host, "status", "--porcelain"); st != "" || exists(f.journal) {
+					t.Errorf("status %q, journal left %v", st, exists(f.journal))
+				}
+				if exists(filepath.Join(f.host, "big")) || exists(filepath.Join(f.host, "dir", "in.txt")) {
+					t.Error("files the landing brings are left")
+				}
+				if got := gitT(t, f.host, "ls-files", "-v"); got != marks {
+					t.Errorf("ls-files -v = %q, want %q", got, marks)
+				}
+			})
+		})
+	}
+}
+
+// shape is a commit that changes what kind of thing is at a path: change makes it in the agent's tree, and gone and
+// added are what it does to the files listed in the work tree.
+type shape struct {
+	name        string
+	caseOnly    bool // needs a case-insensitive volume to prove anything
+	change      func(t *testing.T, agent string)
+	gone, added string
+}
+
+func gitRename(t *testing.T, dir, from, to string) {
+	t.Helper()
+	gitT(t, dir, "mv", from, "renaming")
+	gitT(t, dir, "mv", "renaming", to)
+}
+
+var shapes = []shape{
+	{name: "file to directory", gone: "f.txt", added: "f.txt/inner.txt", change: func(t *testing.T, agent string) {
+		gitT(t, agent, "rm", "-q", "f.txt")
+		writeFile(t, agent, "f.txt/inner.txt")
+	}},
+	{name: "symlink to directory", gone: "link", added: "link/a.txt", change: func(t *testing.T, agent string) {
+		gitT(t, agent, "rm", "-q", "link")
+		writeFile(t, agent, "link/a.txt")
+	}},
+	{name: "directory to file", gone: "d/x.txt", added: "d", change: func(t *testing.T, agent string) {
+		gitT(t, agent, "rm", "-qr", "d")
+		writeFile(t, agent, "d")
+	}},
+	{name: "case of a file", caseOnly: true, gone: "f.txt", added: "F.txt", change: func(t *testing.T, agent string) {
+		gitRename(t, agent, "f.txt", "F.txt")
+	}},
+	{name: "case of a directory", caseOnly: true, gone: "d/x.txt", added: "D/x.txt", change: func(t *testing.T, agent string) {
+		gitRename(t, agent, "d", "D")
+	}},
+}
+
+// foldsCase reports whether the volume the tests run on ignores letter case.
+func foldsCase(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "a")
+	return exists(filepath.Join(dir, "A"))
+}
+
+// newShapeFixture is a landFixture whose host also tracks d/x.txt and the symlink link to d, with s as the next commit.
+func newShapeFixture(t *testing.T, s shape) *landFixture {
+	t.Helper()
+	if s.caseOnly && !foldsCase(t) {
+		t.Skip("case-sensitive volume")
+	}
+	f := newLandFixture(t)
+	writeFile(t, f.agent, "d/x.txt")
+	if err := os.Symlink("d", filepath.Join(f.agent, "link")); err != nil {
+		t.Fatal(err)
+	}
+	f.tip = f.commit(t, "base.txt")
+	gitT(t, f.host, "merge", "-q", "--no-edit", f.tip)
+	f.head = gitT(t, f.host, "rev-parse", "HEAD")
+	s.change(t, f.agent)
+	f.tip = f.commit(t, "more.txt")
+	return f
+}
+
+// listing is every file and symlink of the work tree at root, by its name on disk.
+func listing(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.Name() == ".git":
+			return filepath.SkipDir
+		case !d.IsDir():
+			rel, err := filepath.Rel(root, p)
+			out = append(out, filepath.ToSlash(rel))
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestLandChangesAPathsShape(t *testing.T) {
+	for _, s := range shapes {
+		t.Run(s.name, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newShapeFixture(t, s)
+				want := slices.DeleteFunc(listing(t, f.host), func(p string) bool { return p == s.gone })
+				want = append(want, s.added, "more.txt")
+				slices.Sort(want)
+				if err := f.land(f.plan(t, apply)); err != nil {
+					t.Fatal(err)
+				}
+				if got := listing(t, f.host); !slices.Equal(got, want) {
+					t.Errorf("work tree = %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestLandChangedShapeAborted(t *testing.T) {
+	for _, s := range shapes {
+		for _, point := range []string{landStarted, "applied"} {
+			t.Run(s.name+" "+point, func(t *testing.T) {
+				landModes(t, func(t *testing.T, apply bool) {
+					f := newShapeFixture(t, s)
+					before := listing(t, f.host)
+					p := f.plan(t, apply)
+					killAt(t, f, point)
+					if err := f.land(p); !errors.Is(err, errKilled) {
+						t.Fatalf("err = %v", err)
+					}
+					if done, err := ResumeLand(f.journal, f.host, true, func(LandJournal) {}); err != nil || !done {
+						t.Fatalf("abort = %v, %v", done, err)
+					}
+					if got := listing(t, f.host); !slices.Equal(got, before) {
+						t.Errorf("work tree = %q, want %q", got, before)
+					}
+					if st := gitT(t, f.host, "status", "--porcelain"); st != "" || exists(f.journal) {
+						t.Errorf("status %q, journal left %v", st, exists(f.journal))
+					}
+				})
+			})
+		}
+	}
+}
+
+// A directory the landing replaces with a file still refuses while it holds a file git does not track.
+func TestLandRefusesAReplacedDirectoryWithUntrackedFiles(t *testing.T) {
+	for name, ignored := range map[string]bool{"untracked": false, "ignored": true} {
+		t.Run(name, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newShapeFixture(t, shapes[2])
+				if ignored {
+					writeContent(t, f.host, ".git/info/exclude", "mine.txt\n")
+				}
+				writeContent(t, f.host, "d/mine.txt", "mine\n")
+				_, err := PrepareLand([]LandTarget{f.target(apply)}, Acceptance{}, f.verification)
+				f.kept(t, err, "already holds d,", "d/mine.txt")
+			})
 		})
 	}
 }

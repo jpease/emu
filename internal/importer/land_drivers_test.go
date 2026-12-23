@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,5 +159,80 @@ func TestCheckLandedFiles(t *testing.T) {
 	}
 	if err := checkLandedFiles(j, nil); err == nil || !strings.Contains(err.Error(), "q\"é.txt") {
 		t.Errorf("rewritten file: err = %v", err)
+	}
+	if err := os.Remove(filepath.Join(f.host, "x.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLandedFiles(j, nil); err == nil {
+		t.Error("a missing file that is not marked skip-worktree passed")
+	}
+}
+
+// crlfSettings are the ways git's hashing converts a CRLF file that git add leaves as it is.
+var crlfSettings = map[string]func(t *testing.T, f *landFixture){
+	"core.autocrlf=input": func(t *testing.T, f *landFixture) { gitT(t, f.host, "config", "core.autocrlf", "input") },
+	"text=auto": func(t *testing.T, f *landFixture) {
+		writeContent(t, f.host, ".gitattributes", "* text=auto\n")
+		gitT(t, f.host, "add", ".gitattributes")
+		gitT(t, f.host, "commit", "-qm", "attributes")
+		f.head = gitT(t, f.host, "rev-parse", "HEAD")
+	},
+}
+
+// newCRLFFixture is a landFixture whose commit also adds run.bat, stored with CRLF.
+func newCRLFFixture(t *testing.T, setting func(t *testing.T, f *landFixture)) *landFixture {
+	t.Helper()
+	f := newLandFixture(t)
+	setting(t, f)
+	writeContent(t, f.agent, "run.bat", "a\r\nb\r\n")
+	f.tip = f.commit(t, "x.txt")
+	if size := gitT(t, f.agent, "cat-file", "-s", "HEAD:run.bat"); size != "6" {
+		t.Fatalf("run.bat is stored in %s bytes: not with CRLF, so the test proves nothing", size)
+	}
+	return f
+}
+
+// A file stored with CRLF is its blob byte for byte, so it lands whatever git's line-ending settings; rewritten to
+// content that is neither the blob nor converts to it, it fails the check.
+func TestLandCRLFFile(t *testing.T) {
+	for name, setting := range crlfSettings {
+		t.Run(name, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newCRLFFixture(t, setting)
+				p := f.plan(t, apply)
+				if err := f.land(p); err != nil {
+					t.Fatal(err)
+				}
+				if got := readFile(t, f.host, "run.bat"); got != "a\r\nb\r\n" || exists(f.journal) {
+					t.Errorf("run.bat = %q, journal left %v", got, exists(f.journal))
+				}
+				writeContent(t, f.host, "run.bat", "a\nc\n")
+				j := LandJournal{Root: f.host, Tree: p.Steps[0].Tree, Paths: p.Steps[0].Paths}
+				if err := checkLandedFiles(j, nil); err == nil || !strings.Contains(err.Error(), "run.bat") {
+					t.Errorf("rewritten: err = %v", err)
+				}
+			})
+		})
+	}
+}
+
+// The rerun's check takes a CRLF file as landed too.
+func TestLandCRLFFileRerun(t *testing.T) {
+	for name, setting := range crlfSettings {
+		t.Run(name, func(t *testing.T) {
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newCRLFFixture(t, setting)
+				p := f.plan(t, apply)
+				killAt(t, f, landLanded)
+				if err := f.land(p); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v", err)
+				}
+				var rec []LandJournal
+				done, err := ResumeLand(f.journal, f.host, false, func(j LandJournal) { rec = append(rec, j) })
+				if err != nil || !done || len(rec) != 1 || readFile(t, f.host, "run.bat") != "a\r\nb\r\n" {
+					t.Errorf("rerun: %v, %v, record %+v", done, err, rec)
+				}
+			})
+		})
 	}
 }

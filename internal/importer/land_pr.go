@@ -185,7 +185,7 @@ func isChangeset(p string) bool {
 
 // addedChangesets is each changeset file the tree to adds to from (a commit or a tree), in path order.
 func addedChangesets(repo, from, to string) ([]ChangesetDoc, error) {
-	_, added, err := landedPaths(repo, from, to)
+	_, added, _, err := landedPaths(repo, from, to)
 	if err != nil {
 		return nil, err
 	}

@@ -196,6 +196,29 @@ func TestLandRefusesAQuarantinedRepo(t *testing.T) {
 	r.unlanded(t)
 }
 
+// A file the owner creates at a path the landing adds, while the window is open, refuses it and is kept.
+func TestLandRefusesAFileMadeWhileConfirming(t *testing.T) {
+	r := newLandRepo(t)
+	mine := filepath.Join(r.host, "new.txt")
+	useConfirmer(t, &fakeConfirmer{
+		ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal},
+		during: func() {
+			if err := os.WriteFile(mine, []byte("mine\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	})
+	if err := r.land(t); err == nil || !strings.Contains(err.Error(), "already holds new.txt") {
+		t.Errorf("err = %v", err)
+	}
+	if b, err := os.ReadFile(mine); err != nil || string(b) != "mine\n" {
+		t.Errorf("new.txt = %q, %v", b, err)
+	}
+	if lands(t, r.c) != 0 {
+		t.Error("a land is recorded")
+	}
+}
+
 // seriesRepo is a landRepo whose tasks a, b and c each have an imported branch of the task's name, off the host's
 // base: a adds a.txt, b adds b.txt and an AGENTS.md, c adds c.txt.
 type seriesRepo struct {
