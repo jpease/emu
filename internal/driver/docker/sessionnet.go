@@ -325,14 +325,19 @@ func liveSessionNetworks(ctx context.Context, now time.Time) (int, error) {
 
 // countLive is the number of session networks (<session>-net) among ns and unreadable that are not abandoned.
 func countLive(ns []sessionNetwork, unreadable []string, now time.Time) int {
+	return len(liveNetworks(ns, unreadable, now))
+}
+
+// liveNetworks are the names of the networks countLive counts.
+func liveNetworks(ns []sessionNetwork, unreadable []string, now time.Time) []string {
 	gone := map[string]bool{}
 	for _, n := range abandoned(ns, now) {
 		gone[n.Name] = true
 	}
-	live := 0
+	var live []string
 	for _, name := range slices.Concat(unreadable, networkNames(ns)) {
 		if strings.HasSuffix(name, "-net") && !gone[name] {
-			live++
+			live = append(live, name)
 		}
 	}
 	return live

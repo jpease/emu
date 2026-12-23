@@ -37,6 +37,8 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
   pins reset [TOOL...]   remove the agent CLI overrides emu run wrote when you matched a host version, and say what to rebuild
   up | down        start / stop the egress proxy
+  down --purge     with EMU_INSTANCE=NAME: also delete that instance's containers, networks, volumes and images, after asking at a
+                   terminal; refused for the default instance and while a session is live; volumes with unimported work stay
   reload           restart the proxy after editing the global allow_dev / allow_llm in ~/.config/emu/policy.toml
   denied [--json] [--session NAME] [--repo PATH] [--all] [N]   show the last N (default 40) denied proxy requests; --all adds macOS VM background traffic
   denied --allow HOST [--net llm|dev] [--repo PATH] [--yes]   add HOST to allow_dev / allow_llm in policy.toml, globally or in the repo's table, after confirmation (see emu denied --help)
@@ -154,9 +156,15 @@ Start the egress proxy: on macOS this instance's proxy VM, on a Linux host the p
 
 Docs: {docs}/reference/allowlist.md#reloading-the-proxy
 `
-	downUsage = `usage: emu down
+	downUsage = `usage: emu down [--purge]
 
 Stop the egress proxy: on macOS this instance's proxy VM, on a Linux host the proxy and the Go module proxy.
+
+  --purge  also delete the Docker containers, networks, volumes and images of the named instance EMU_INSTANCE selects:
+           list them, then ask. It needs a person at a terminal and no --no-input. Refused for the default instance
+           and while a session of the instance is live. A workspace volume with work emu import has not brought back,
+           or whose work cannot be measured, stays with its HOME. The instance's directories are named and left alone.
+           Details: {docs}/reference/environment.md#deleting-an-instance-emu-down---purge
 
 Docs: {docs}/reference/allowlist.md#reloading-the-proxy
 `

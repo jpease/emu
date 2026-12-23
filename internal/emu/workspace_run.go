@@ -109,6 +109,11 @@ func workOf(ctx context.Context, c *config.Config, w workspace.Info, given *repo
 // workStates measures each workspace as workOf does. The status probe runs where export does, because git on the
 // workspace runs agent-controlled config: each backend gets its workspaces' jobs in one Status call.
 func workStates(ctx context.Context, c *config.Config, ws []workspace.Info, given *repopkg.Path) []workspace.WorkState {
+	return workStatesOn(ctx, c, Drivers(c).All(), ws, given)
+}
+
+// workStatesOn is workStates with the backends to probe on.
+func workStatesOn(ctx context.Context, c *config.Config, backends []driver.Driver, ws []workspace.Info, given *repopkg.Path) []workspace.WorkState {
 	states := make([]workspace.WorkState, len(ws))
 	hosts := make([]hostProbe, len(ws))
 	ready := make([]bool, len(ws))
@@ -125,7 +130,7 @@ func workStates(ctx context.Context, c *config.Config, ws []workspace.Info, give
 		}
 		hosts[i], ready[i] = hp, true
 	}
-	for _, d := range Drivers(c).All() {
+	for _, d := range backends {
 		var at []int
 		var jobs []driver.StatusJob
 		for i, w := range ws {

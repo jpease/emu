@@ -20,10 +20,10 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// DockerCompose runs `docker compose ARGS` on emu's proxy project (emu down), holding the proxy lock (lockUp) so it
+// DockerCompose runs `docker compose ARGS` on emu's proxy project (emu down), holding the proxy lock (LockUp) so it
 // never runs beside another emu's start or recreate of the project.
 func DockerCompose(c *config.Config, args ...string) error {
-	lock, err := lockUp(c)
+	lock, err := LockUp(c)
 	if err != nil {
 		return err
 	}

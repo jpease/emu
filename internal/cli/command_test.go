@@ -28,7 +28,7 @@ var commandLines = []struct {
 	{[]string{"outbox"}, "usage: emu outbox "},
 	{[]string{"build"}, "usage: emu build "},
 	{[]string{"up"}, "usage: emu up\n"},
-	{[]string{"down"}, "usage: emu down\n"},
+	{[]string{"down"}, "usage: emu down [--purge]\n"},
 	{[]string{"reload"}, "usage: emu reload\n"},
 	{[]string{"denied"}, "usage: emu denied "},
 	{[]string{"allowed"}, "usage: emu allowed "},
@@ -131,7 +131,7 @@ func TestParseCommandRejectsUnknownOption(t *testing.T) {
 
 func TestParseCommandRejectsExtraOperand(t *testing.T) {
 	for _, args := range [][]string{
-		{"build", "all", "x"}, {"up", "x"}, {"down", "x"}, {"reload", "x"}, {"ls", "x"}, {"reap", "x"}, {"doctor", "x"}, {"doctor", "--task"}, {"doctor", "--task", "r", "x"},
+		{"build", "all", "x"}, {"up", "x"}, {"down", "x"}, {"down", "--purge", "x"}, {"reload", "x"}, {"ls", "x"}, {"reap", "x"}, {"doctor", "x"}, {"doctor", "--task"}, {"doctor", "--task", "r", "x"},
 		{"denied", "5", "6"}, {"allowed", "5", "6"}, {"denied", "five"}, {"allowed", "0"},
 		{"rm", "a", "b"}, {"clean", "a", "b"}, {"sync", "a", "b"}, {"verify", "a", "b"}, {"import", "a", "b"}, {"log", "a", "b"}, {"quarantine", "a", "b"},
 		{"quarantine", "--lift", "a", "b"}, {"transcripts", "ls", "a", "b"}, {"transcripts", "rm"}, {"transcripts", "rm", "a", "b"},
@@ -236,6 +236,7 @@ func TestParseCommand(t *testing.T) {
 		want Command
 	}{
 		{[]string{"down"}, downCommand{}},
+		{[]string{"down", "--purge"}, purgeCommand{}},
 		{[]string{"doctor"}, doctorCommand{}},
 		{[]string{"denied"}, proxyLogCommand{kind: "TCP_DENIED", lines: 40, hideBackground: true}},
 		{[]string{"allowed", "5"}, proxyLogCommand{kind: "TCP_TUNNEL", lines: 5}},

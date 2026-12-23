@@ -152,10 +152,10 @@ func RunningDigest(ctx context.Context) (digest string, running bool) {
 
 // Recreate renders the proxy's files (render) and replaces the proxy and Go module proxy containers so that the proxy
 // starts from them and carries their digest, and the Go module proxy runs the current image, holding the proxy lock
-// (lockUp) throughout. The new containers are on no session network, so live sessions lose the proxy until the caller
+// (LockUp) throughout. The new containers are on no session network, so live sessions lose the proxy until the caller
 // joins them again (driver/docker ReconnectProxy, which proxy cannot call).
 func Recreate(c *config.Config, render func() error) error {
-	lock, err := lockUp(c)
+	lock, err := LockUp(c)
 	if err != nil {
 		return err
 	}
@@ -181,9 +181,9 @@ func Recreate(c *config.Config, render func() error) error {
 // proxy reads.
 const upLock = "proxy-up"
 
-// lockUp takes upLock, waiting for it. A wait is said on stderr: it lasts as long as another process's compose run and
+// LockUp takes upLock, waiting for it. A wait is said on stderr: it lasts as long as another process's compose run and
 // health wait.
-func lockUp(c *config.Config) (config.Lock, error) {
+func LockUp(c *config.Config) (config.Lock, error) {
 	lock, err := c.TryTakeLock(upLock)
 	if !errors.Is(err, config.ErrLockBusy) {
 		return lock, err
@@ -229,7 +229,7 @@ var dockerSteps = upSteps{
 // and its failure is the start's. A failed start is run again with compose's output shown, so the reason reaches the
 // user. ctx is the trace parent of its docker runs.
 //
-// Up holds the proxy lock (lockUp) from the render through the health wait, so concurrent starts take turns (D-230):
+// Up holds the proxy lock (LockUp) from the render through the health wait, so concurrent starts take turns (D-230):
 // one that waited looks at the proxy afresh once it holds the lock, finds it up and current, and pays only the quick
 // check, instead of recreating it again under the first.
 //
@@ -242,7 +242,7 @@ func Up(ctx context.Context, c *config.Config, render func() error, live func(co
 }
 
 func up(ctx context.Context, c *config.Config, render func() error, live func(context.Context) (int, error), s upSteps) (started bool, err error) {
-	lock, err := lockUp(c)
+	lock, err := LockUp(c)
 	if err != nil {
 		return false, err
 	}

@@ -114,7 +114,27 @@ them as instance `it`). With it unset, every name and default below stays what i
 - The reaper's LaunchAgent serves the default instance only, and `emu install` refuses with `EMU_INSTANCE` set. A
   named instance runs `emu reap` itself; `emu down` stops its proxy stack.
 
-Design: D-187, D-189 ([DECISIONS.md](../../DECISIONS.md)).
+#### Deleting an instance (`emu down --purge`)
+
+`EMU_INSTANCE=NAME emu down --purge` stops the instance's proxy and deletes its Docker objects. It lists them, then asks.
+It needs a person at a terminal; no flag answers for you, and `--no-input` or a missing terminal refuses. It needs none
+of the port and pool settings above.
+
+- **What goes:** containers, networks and volumes labelled `emu.instance.name=NAME`, and those of the compose project
+  `emu-NAME` whose name starts with `emu-NAME-`; images named `emu-NAME.*`, labelled or not, and images with the label. An
+  image that also has another name keeps that one. Instance `w11` never matches `w110`.
+- **What does not go:** an object that only has a name like the instance's; an image or volume with the label and
+  another instance's name.
+- **Refused:** without `EMU_INSTANCE` (it never deletes the default instance's objects), and while the instance is in use:
+  a container of its own that has not ended, a session's network that `emu reap` would not remove yet, a VM, or
+  another emu command on one of its workspaces. The refusal names what it found.
+- **What stays:** a workspace volume with commits or changes `emu import` has not brought back, one whose work cannot be
+  measured (its repo has moved, or the instance's image is gone), and a quarantined one, each with its HOME volume and
+  the image that reads it. The output names them with the reason, and the `docker volume rm` that deletes them anyway.
+- **Directories:** the instance's `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` are named and left in place. They hold VM
+  workspaces, session records and transcripts.
+
+Design: D-187, D-189, D-567 ([DECISIONS.md](../../DECISIONS.md)).
 
 ### Building through a buildx builder (`BUILDX_BUILDER`)
 

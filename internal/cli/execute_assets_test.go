@@ -55,3 +55,29 @@ func TestReapReadsNoAssets(t *testing.T) {
 		t.Error("emu reap writes the embedded assets on every tick")
 	}
 }
+
+// probeAnyPorts is a probe that uses no port or pool.
+type probeAnyPorts struct{ probe }
+
+func (*probeAnyPorts) anyPorts() {}
+
+// A purge is of an instance whose settings the caller may no longer know, so Execute asks it for no ports or pools;
+// every other command of a named instance is refused without them.
+func TestExecuteAsksPurgeForNoPorts(t *testing.T) {
+	t.Setenv("EMU_INSTANCE", "w11")
+	for _, k := range []string{"EMU_PORT_BASE", "EMU_NET_POOL_LLM", "EMU_NET_POOL_DEV", "EMU_NET_POOL_MCP"} {
+		t.Setenv(k, "")
+	}
+	for _, k := range []string{"EMU_STATE", "EMU_TMP", "EMU_CONFIG"} {
+		t.Setenv(k, t.TempDir())
+	}
+	if err := Execute(context.Background(), &probeAnyPorts{}); err != nil {
+		t.Errorf("a command that uses no ports: %v", err)
+	}
+	if err := Execute(context.Background(), &probe{}); err == nil {
+		t.Error("a command of a named instance ran without ports of its own")
+	}
+	if _, ok := Command(purgeCommand{}).(anyPorts); !ok {
+		t.Error("emu down --purge asks for the instance's ports and pools")
+	}
+}
