@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,6 +77,9 @@ type Host struct {
 	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
 	// public tracker the task's network profile and policy do not allow.
 	CheckIssues func(p *policy.Policy, root string, issues []int) error
+	// Relay runs f with what emu itself prints meanwhile copied to w (relayStdio), so that the runner's log bounds it
+	// as it does the session's output.
+	Relay func(w io.Writer, f func()) error
 	// SessionImages refuses, before a runner exists, a host whose sessions cannot start for want of an image: on
 	// macOS a proxy VM helper image neither pinned nor built (vm.CheckProxyHelpers, #212).
 	SessionImages func() error
@@ -121,6 +125,7 @@ func StdHost(c *config.Config) (Host, error) {
 		Reset:  func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
 		Sleep:  time.Sleep,
 		Notify: schedule.Notify,
+		Relay:  relayStdio,
 		Branches: func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
 			return emu.TaskBranches(c, t, reads)
 		},
@@ -744,7 +749,17 @@ func Runner(h Host, o RunnerOptions) error {
 	if err := h.resetFor(t, o); err != nil {
 		return err
 	}
-	capture, logged := h.captureOutput(opts)
+	return h.runAndImport(ctx, t, root, opts)
+}
+
+// runAndImport runs task t's session on opts and settles the task, importing a clean run (afterSession).
+func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path, opts *driver.RunOptions) error {
+	// The log sits on the host volume, so it gets one bounded copy of all the session and the import print, as a
+	// schedule tick's does. The runner's own lines go to h.Out beside it, from this goroutine and the capture's.
+	h.Out = &lockedWriter{w: h.Out}
+	logged := schedule.NewSessionWriter(h.Out)
+	capture := tool.NewCapture(opts.Tool, logged)
+	opts.Stdout = capture
 	// The id is recorded while the session runs, so a session that is stopped has it too.
 	kept := false
 	capture.OnID = func(id string) { kept = h.keepConversation(t, opts.Tool, id) }
@@ -754,8 +769,12 @@ func Runner(h Host, o RunnerOptions) error {
 		h.log(t, "could not record the session's deadline: "+err.Error())
 	}
 	stopActivity := h.followActivity(t, capture)
-	rc, reason, err := h.Session(ctx, t, opts)
-	logged.Flush()
+	var rc int
+	var reason string
+	var err error
+	if relayErr := h.relay(logged, func() { rc, reason, err = h.Session(ctx, t, opts) }); relayErr != nil {
+		err = relayErr
+	}
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	if err := stopActivity(); err != nil {
@@ -764,16 +783,63 @@ func Runner(h Host, o RunnerOptions) error {
 	if id := capture.ID(); !kept {
 		h.keepConversation(t, opts.Tool, id)
 	}
+	imported := h.Import
+	h.Import = func(t workspace.Task) (err error) {
+		if relayErr := h.relay(logged, func() { err = imported(t) }); relayErr != nil {
+			return relayErr
+		}
+		return err
+	}
 	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
 }
 
-// captureOutput sends the output of the session run on opts through a capture, which reads all of it, into the log,
-// which gets a bounded copy, as a schedule tick's does: it sits on the host volume. Flush logged when the session ends.
-func (h Host) captureOutput(opts *driver.RunOptions) (capture *tool.Capture, logged *schedule.SessionWriter) {
-	logged = schedule.NewSessionWriter(h.Out)
-	capture = tool.NewCapture(opts.Tool, logged)
-	opts.Stdout, opts.Stderr = capture, logged
-	return capture, logged
+// relay is h.Relay into logged, which it then flushes.
+func (h Host) relay(logged *schedule.SessionWriter, f func()) error {
+	defer logged.Flush()
+	return h.Relay(logged, f)
+}
+
+// relayWait is how long relayStdio waits, once f returned, for a process f left holding the pipe.
+const relayWait = 5 * time.Second
+
+// relayStdio runs f with os.Stdout and os.Stderr replaced by a pipe copied to w, so that what this process prints, and
+// what a child given either of them writes, reaches w. Only a runner, a process of its own, may use it: both are the
+// whole process's.
+func relayStdio(w io.Writer, f func()) error {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = r.Close() }()
+		_, _ = io.Copy(w, r)
+	}()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = pw, pw
+	defer func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		_ = pw.Close()
+		select {
+		case <-done:
+		case <-time.After(relayWait):
+		}
+	}()
+	f()
+	return nil
+}
+
+// lockedWriter is a log more than one goroutine writes lines to.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // sessionOptions are the options of the session the runner runs under ctx: the start prompt on the policy's tool, or

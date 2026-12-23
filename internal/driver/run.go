@@ -26,14 +26,6 @@ func (o *RunOptions) StdoutOr(def io.Writer) io.Writer {
 	return o.Stdout
 }
 
-// StderrOr is the writer for the tool's standard error: o.Stderr, or def (emu's own stderr) when it is nil.
-func (o *RunOptions) StderrOr(def io.Writer) io.Writer {
-	if o.Stderr == nil {
-		return def
-	}
-	return o.Stderr
-}
-
 // MemOr is the --mem cap, or def when the flag was not given.
 func (o *RunOptions) MemOr(def sys.Mem) sys.Mem {
 	if o.Mem == nil {
@@ -139,9 +131,6 @@ type RunOptions struct {
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
 	// conversation's id from the tool's structured output (tool.Capture), relaying the rest to its log.
 	Stdout io.Writer
-	// Stderr is where the tool's standard error goes: nil is emu's own. A task's runner sets it to bound what the
-	// session writes to its log.
-	Stderr io.Writer
 	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
 }
 

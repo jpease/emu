@@ -132,6 +132,8 @@ func testHost(c *config.Config) Host {
 		Notify:        func(string, string) error { return nil },
 		Handoff:       func(workspace.Task) ([]byte, error) { return nil, nil },
 		SessionImages: func() error { return nil },
+		// The process's output belongs to the test binary, which runs runners at once: nothing is relayed.
+		Relay: func(_ io.Writer, f func()) error { f(); return nil },
 	}
 }
 

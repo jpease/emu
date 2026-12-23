@@ -189,6 +189,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   cancelled and no session starts. The task ended without the mark, so no later `send` took it (#265).
 - `emu task cancel` right after `emu task start`, before the runner was recorded, now stops the task. It printed
   `not started; nothing to stop`, and the task then ran (#271).
+- `emu task forget` now removes the task's log and its `.1`, which stayed behind. What emu prints while a task's
+  session runs and is imported, the import report included, now falls under the log's 4 MiB cap (#272).
 - A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
   names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
   (#261).

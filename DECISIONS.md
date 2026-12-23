@@ -3985,6 +3985,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   are copied to it sanitized, prefixed `  | ` and capped at 4 MiB a session, with the same writer; the conversation
   id, cause and activity are still read from all of it. A log above 64 MiB is moved to `<log>.1` before a new runner
   is started on it.
+- **Amended (#272):** what emu itself prints while the session runs and while it is imported goes through the same
+  writer and cap, as a tick's `emu run` and `emu import` do; only the runner's own lines are outside it. The runner,
+  a process of its own, replaces `os.Stdout` and `os.Stderr` with a pipe for those two steps, so no backend and no
+  importer has to be handed a writer. A report pushed out of the log by the cap is still in `emu task result`.
 
 ### Task actions are recorded; `send` text as its length and SHA-256 only (#259, #266) {#D-138}
 
@@ -7738,6 +7742,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     went); `emu log` shows `refs deleted`.
   - **Surfaces.** The terminal only: no tool of the control surface runs it, so a host agent without a shell cannot
     remove a task's workspace or refs.
+  - **Amended (#272):** the task's runner log and its rotated copy go too, once the workspace and record are removed; a
+    log that cannot be removed warns. `emu rm` keeps a task's log, as `emu schedule rm` keeps a schedule's and as
+    transcripts are kept.
 - **Reason:** a finished task's record and branches stayed in `emu task ls` and in every conflict check until `emu rm`
   of its workspace, one task at a time, and `emu rm` keeps the refs, so the task's branches stayed as orphans.
 - **Consequence:**
