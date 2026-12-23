@@ -167,3 +167,38 @@ func TestACancelledTaskWithNoConversationIsNotResumed(t *testing.T) {
 		}
 	}
 }
+
+// A cancel that arrives after send moved the task to running and before its runner is recorded cancels it: that
+// runner starts no session, and who may resume the task follows from who cancelled it, as for any cancel.
+func TestACancelBeforeASendsRunnerIsRecordedCancelsTheTask(t *testing.T) {
+	for _, by := range []workspace.Surface{workspace.SurfaceControl, workspace.SurfaceTerminal} {
+		t.Run(string(by), func(t *testing.T) {
+			f := newFlow(t, tool.ToolClaude)
+			f.note = "## Questions\n- Which key?\n"
+			f.start(t)
+			spawn := f.h.Spawn
+			f.h.Spawn = func(d sys.Detached) (int, error) {
+				if err := Cancel(f.h, CancelOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Surface: by}); err != nil {
+					t.Error(err)
+				}
+				return spawn(d)
+			}
+			if err := f.send(t, "use postgres"); err != nil {
+				t.Fatal(err)
+			}
+			f.h.Spawn = spawn
+			if err := f.runResumed(t); err == nil || len(f.cv.turns) != 1 {
+				t.Errorf("the runner of the cancelled send: %v, turns %q; want no session", err, f.cv.turns)
+			}
+			if s := f.status(t); s.State != workspace.TaskEnded || !s.Cancel {
+				t.Fatalf("after the cancel: %+v; want ended, cancelled", s)
+			}
+			if got := f.offers(t, workspace.SurfaceControl); got != (by == workspace.SurfaceControl) {
+				t.Errorf("send offered to the control surface: %v after a cancel from %s", got, by)
+			}
+			if err := f.send(t, "go on"); err != nil {
+				t.Errorf("the owner's send: %v", err)
+			}
+		})
+	}
+}

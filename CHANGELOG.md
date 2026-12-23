@@ -185,6 +185,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - A task's log, `~/Library/Logs/emu-task-<task workspace>.log`, is bounded as a schedule's is: a session's output is
   sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
   next runner writes to it. It grew without limit before (#263).
+- `emu task cancel` right after `emu task send`, before the new session's runner was recorded, now marks the task
+  cancelled and no session starts. The task ended without the mark, so no later `send` took it (#265).
 - A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
   names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
   (#261).

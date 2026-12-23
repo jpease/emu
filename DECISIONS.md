@@ -9434,6 +9434,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - When both cancelled a task, in either order, the cancel is the owner's. `emu task cancel` at a terminal on a task
     the lead has already cancelled stops nothing, makes the cancel the owner's and says so.
   - A cancelled task whose record names no surface, from an emu before this one, counts as the owner's.
+  - Amended (#265): a cancel between a send and the record of its runner marks the task cancelled like any other, under
+    the tasks lock, and that runner starts nothing. It used to end the task unmarked, which no send takes.
   - **Actions.** `allowed_actions` list `send` exactly when a send from the surface that reads them would be accepted
     (`checkSendable`). So `task_status` and `emu task status` differ for a task the owner cancelled, and an `imported`
     task now lists `send`.

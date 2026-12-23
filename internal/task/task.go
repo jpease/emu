@@ -1157,9 +1157,10 @@ func (h Host) cancelTask(t workspace.Task, by workspace.Surface, f func(*workspa
 
 // Cancel stops task o.Name's session and keeps its workspace, which stays importable with emu import --task. It asks
 // the runner to stop (SIGTERM, which emu run turns into the session's end) after marking the task cancelled, so the
-// runner imports nothing, and waits for it to exit. A queued task is taken off the queue (cancelQueued). A task that is
-// not queued, running or waiting is left as it is, but the owner's cancel of one the lead agent cancelled makes that
-// cancel the owner's, so that the lead cannot continue it (D-563).
+// runner imports nothing, and waits for it to exit. A queued task is taken off the queue (cancelQueued), and a waiting
+// one, or a running one whose runner is not recorded yet, is ended at once (cancelUnheld). A task that is not queued,
+// running or waiting is left as it is, but the owner's cancel of one the lead agent cancelled makes that cancel the
+// owner's, so that the lead cannot continue it (D-563).
 func Cancel(h Host, o CancelOptions) error {
 	root, t, err := h.findTask(o.RepoArg, o.Name)
 	if err != nil {
@@ -1169,9 +1170,14 @@ func Cancel(h Host, o CancelOptions) error {
 	importTry := "emu import --task " + t.Name.String() + " " + sys.ShellQuote(root.String())
 	switch t.Status.CurrentAt(time.Now()).State {
 	case workspace.TaskWaiting:
-		return h.cancelWaiting(t, o, root, importTry)
+		return h.cancelUnheld(t, o, root, importTry)
 	case workspace.TaskQueued:
 		return h.cancelQueued(t, o, root)
+	case workspace.TaskRunning:
+		// A send or a restart moved the task to running and has not recorded its runner: there is no process to signal.
+		if t.Status.PID == 0 {
+			return h.cancelUnheld(t, o, root, importTry)
+		}
 	}
 	if !t.Status.Live() {
 		if t.Status.State == workspace.TaskRunning || t.Status.State == workspace.TaskQueued {
@@ -1257,16 +1263,24 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 	return nil
 }
 
-// cancelWaiting ends waiting task t, which holds no session to stop, and keeps its workspace. A task that a send moved
-// on in the meantime is cancelled as it then stands.
-func (h Host) cancelWaiting(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
+// cancelUnheld ends task t, which has no runner to signal, and keeps its workspace: a waiting one, which holds no
+// session, or a running one whose runner is not recorded yet, which that runner then does not claim (claim). A task
+// that moved on in the meantime is cancelled as it then stands.
+func (h Host) cancelUnheld(t workspace.Task, o CancelOptions, root repo.Path, importTry string) error {
 	moved := false
 	if _, err := h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool {
-		if s.State == workspace.TaskWaiting {
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while waiting for an answer", Exit: s.Exit, Cancel: true}
-			moved = true
+		why := ""
+		switch {
+		case s.State == workspace.TaskWaiting:
+			why = "while waiting for an answer"
+		case s.State == workspace.TaskRunning && s.PID == 0:
+			why = "before its session started"
+		default:
+			return false
 		}
-		return moved
+		*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) " + why, Exit: s.Exit, Cancel: true}
+		moved = true
+		return true
 	}); err != nil {
 		return err
 	}
