@@ -122,8 +122,8 @@ func TestSessionOrder(t *testing.T) {
 	if !vm.setpgid || len(vm.extra) != 1 || !slices.Contains(vm.args, "--slot-fd") {
 		t.Errorf("emu-vm run: setpgid %v, extra %v, args %q; want its own group and the slot as fd 3", vm.setpgid, vm.extra, vm.args)
 	}
-	for flag, want := range map[string]string{"--cpus": "4", "--mem-gb": "16", "--min-free": strconv.FormatInt(int64(10*sys.GiB), 10),
-		"--deadline": strconv.FormatInt(newAutoClock().t.Add(8*time.Hour+exportGrace).Unix(), 10)} {
+	checkDeadline(t, vm.args, 8*time.Hour)
+	for flag, want := range map[string]string{"--cpus": "4", "--mem-gb": "16", "--min-free": strconv.FormatInt(int64(10*sys.GiB), 10)} {
 		if i := slices.Index(vm.args, flag); i < 0 || vm.args[i+1] != want {
 			t.Errorf("emu-vm run %q: %s want %s", vm.args, flag, want)
 		}
@@ -679,6 +679,20 @@ func TestLoginThatEndsBeforeTheDeadlineIsSaid(t *testing.T) {
 	}
 }
 
+// checkDeadline checks that the emu-vm run args end the VM at timeout after the boot took its slot, plus the export
+// grace. Each poll before the slot moves the rig's clock, so that can be a little after the clock's start.
+func checkDeadline(t *testing.T, args []string, timeout time.Duration) {
+	t.Helper()
+	want := newAutoClock().t.Add(timeout + exportGrace).Unix()
+	i := slices.Index(args, "--deadline")
+	if i < 0 {
+		t.Fatalf("emu-vm run %q has no --deadline", args)
+	}
+	if at, err := strconv.ParseInt(args[i+1], 10, 64); err != nil || at < want || at > want+20 {
+		t.Errorf("emu-vm --deadline %s, want the timeout plus the export grace %d", args[i+1], want)
+	}
+}
+
 func TestDeadlineEndsTheToolThenExports(t *testing.T) {
 	r := newRig(t)
 	r.seed()
@@ -698,12 +712,7 @@ func TestDeadlineEndsTheToolThenExports(t *testing.T) {
 		t.Error("clone kept after a successful export")
 	}
 	vm := r.starts[0]
-	// Each poll before the boot takes its slot moves the rig's clock, so the deadline can count from a little later.
-	want := newAutoClock().t.Add(30*time.Second + exportGrace).Unix()
-	i = slices.Index(vm.args, "--deadline")
-	if at, err := strconv.ParseInt(vm.args[i+1], 10, 64); err != nil || at < want || at > want+20 {
-		t.Errorf("emu-vm --deadline %s, want the deadline plus the export grace %d", vm.args[i+1], want)
-	}
+	checkDeadline(t, vm.args, 30*time.Second)
 }
 
 func TestDiskFloorStopsWithoutExportAndKeepsTheClone(t *testing.T) {

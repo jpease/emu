@@ -330,3 +330,58 @@ func TestEgressCloseEndsTunnels(t *testing.T) {
 		t.Error("Squid's connection is still open after close")
 	}
 }
+
+// A refusal reaches Squid however long the lookup and dial took, past the age a request may take to arrive.
+func TestEgressLateRefusal(t *testing.T) {
+	f := newEgressFake(map[string][]string{"github.com": {"140.82.121.4"}}, errors.New("connection refused"))
+	f.s.head, f.s.wait = 50*time.Millisecond, 200*time.Millisecond
+	sock := serveOn(t, f.s)
+	defer f.s.close()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = io.WriteString(c, "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+	b, err := io.ReadAll(c)
+	if !strings.HasPrefix(string(b), "HTTP/1.1 502 Bad Gateway\r\n") {
+		t.Errorf("answer %q, %v; want a 502", b, err)
+	}
+}
+
+// A client that sends no request is cut off after the header age.
+func TestEgressSilentClient(t *testing.T) {
+	f := newEgressFake(nil, nil)
+	f.s.head = 50 * time.Millisecond
+	sock := serveOn(t, f.s)
+	defer f.s.close()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := c.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Errorf("read %d, %v; want EOF", n, err)
+	}
+}
+
+// An established tunnel has no deadline: it carries bytes after the header age.
+func TestEgressTunnelOutlivesTheHeaderAge(t *testing.T) {
+	f := newEgressFake(map[string][]string{"github.com": {"140.82.121.4"}}, nil)
+	f.s.head = 50 * time.Millisecond
+	c, _, got := f.request(t, "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+	defer func() { _ = c.Close() }()
+	if got != "HTTP/1.1 200 Connection established" {
+		t.Fatalf("status %q", got)
+	}
+	far := <-f.far
+	defer func() { _ = far.Close() }()
+	time.Sleep(100 * time.Millisecond)
+	_ = far.SetReadDeadline(time.Now().Add(5 * time.Second))
+	go func() { _, _ = io.WriteString(c, "later") }()
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(far, buf); err != nil || string(buf) != "later" {
+		t.Errorf("upstream read %q, %v", buf, err)
+	}
+}

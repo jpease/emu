@@ -168,36 +168,48 @@ func MatchLinuxVM(ctx context.Context, c *config.Config, t tool.Tool, v string, 
 	return ib.matchLinux(ctx, t, v, ext)
 }
 
+// remember returns what puts tag back in the host's image cache as it is now: on the image it names, or on none. A
+// record that cannot be read now is left as it is.
+func (ib *imageBuilds) remember(tag string) (restore func()) {
+	tags, _ := ib.st.LocalTags()
+	prev, err := ib.st.Local(tag)
+	return func() {
+		switch {
+		case err == nil:
+			_ = ib.st.Tag(tag, prev)
+		case !slices.Contains(tags, tag):
+			_ = ib.st.Untag(tag)
+		}
+	}
+}
+
 // matchLinux is MatchLinuxVM's work: the lock, the base and extension (stageBase), the build VM stopped, the Linux
 // golden made with them, and only then, under the store's lock, the override written. A failure at any step writes
 // nothing and puts c.Image back in the host's cache as it was; the Linux golden is replaced only when made, so the
-// one sessions use stays until then. An extension rebuilt before a failure reads as on an earlier base until emu
-// build refresh. When the write is refused after the golden was made (another match or a reset landed meanwhile), the
-// golden holds the matched image and the next emu run offers to rebuild it.
+// one sessions use stays until then, and a failure before that puts the extension's tag back too, on the image that
+// golden holds. An extension rebuilt for a golden whose override could not then be written reads as on an earlier
+// base until emu build refresh. When the write is refused after the golden was made (another match or a reset landed
+// meanwhile), the golden holds the matched image and the next emu run offers to rebuild it.
 func (ib *imageBuilds) matchLinux(ctx context.Context, t tool.Tool, v string, ext imageext.Name) error {
 	c := ib.c
 	pending, err := ib.matchLock(ctx, t, v)
 	if err != nil {
 		return err
 	}
-	tags, _ := ib.st.LocalTags()
-	prev, prevErr := ib.st.Local(c.Image)
-	restore := func() {
-		switch {
-		case prevErr == nil:
-			_ = ib.st.Tag(c.Image, prev)
-		case !slices.Contains(tags, c.Image):
-			_ = ib.st.Untag(c.Image)
-		}
+	restore, restoreExt := ib.remember(c.Image), func() {}
+	if ext != "" {
+		restoreExt = ib.remember(ext.Tag())
 	}
 	if err := ib.stageBase(ctx, pending, ext); err != nil {
 		restore()
+		restoreExt()
 		return err
 	}
 	ib.close()
 	ib.vm, ib.online = nil, false
 	if err := ib.golden(ctx, &pending); err != nil {
 		restore()
+		restoreExt()
 		return fmt.Errorf("making the Linux golden with the matched CLIs: %w", err)
 	}
 	store := clipin.Open(c.HostStateDir)

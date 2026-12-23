@@ -75,8 +75,21 @@ func (p proxyVM) dir() string       { return filepath.Join(p.d.c.StateDir, "vm",
 func (p proxyVM) runLock() string   { return filepath.Join(p.dir(), "run.lock") }
 func (p proxyVM) useLock() string   { return filepath.Join(p.dir(), "use.lock") }
 func (p proxyVM) stateFile() string { return filepath.Join(p.dir(), "state.json") }
-func (p proxyVM) logFile() string   { return filepath.Join(p.dir(), "serve.log") }
-func (p proxyVM) sockDir() string   { return filepath.Join(p.d.c.TmpDir, "proxyvm") }
+
+// downFile marks that emu down stopped the proxy VM (D-467): no supervisor serves and no running session starts one
+// until a new start (start) removes it. It is a file of its own: a stopping supervisor rewrites the state.
+func (p proxyVM) downFile() string { return filepath.Join(p.dir(), "down") }
+func (p proxyVM) isDown() bool     { return exists(p.downFile()) }
+func (p proxyVM) setDown() error   { return config.WriteAtomic(p.downFile(), nil, 0o600) }
+
+func (p proxyVM) clearDown() error {
+	if err := os.Remove(p.downFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+func (p proxyVM) logFile() string { return filepath.Join(p.dir(), "serve.log") }
+func (p proxyVM) sockDir() string { return filepath.Join(p.d.c.TmpDir, "proxyvm") }
 func (p proxyVM) sock(port int) string {
 	return filepath.Join(p.sockDir(), "l-"+strconv.Itoa(port)+".sock")
 }
@@ -104,15 +117,13 @@ const proxyBundlesDir = "linux-proxy"
 
 // proxyState is what the supervisor publishes in state.json for the sessions and emu vm doctor.
 type proxyState struct {
-	PID   int    `json:"pid"`             // the supervisor's
-	Boot  int    `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
-	Ready bool   `json:"ready"`           // the relay and the services answer
-	Slot  int    `json:"slot"`            // the proxy VM slot it holds, while ready
-	Error string `json:"error,omitempty"` // why the last boot failed
-	Ended string `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
-	// Down says emu down stopped it: no running session's watch starts it again, only a new session (D-467).
-	Down  bool      `json:"down,omitempty"`
-	Since time.Time `json:"since"` // when the state was written
+	PID   int       `json:"pid"`             // the supervisor's
+	Boot  int       `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
+	Ready bool      `json:"ready"`           // the relay and the services answer
+	Slot  int       `json:"slot"`            // the proxy VM slot it holds, while ready
+	Error string    `json:"error,omitempty"` // why the last boot failed
+	Ended string    `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
+	Since time.Time `json:"since"`           // when the state was written
 }
 
 // bootKey names the boot st describes among every supervisor's: a sidecar started in another one is gone.
@@ -248,9 +259,20 @@ func (p proxyVM) used(hold bool) (bool, *os.File, error) {
 	return false, nil, nil
 }
 
+// start is ensure for a new start of the proxy VM (a session, verify run, build, provisioning or emu up): it ends emu
+// down's stop first.
+func (p proxyVM) start(ctx context.Context) error {
+	if err := p.clearDown(); err != nil {
+		return err
+	}
+	_, err := p.ensure(ctx)
+	return err
+}
+
 // ensure makes the proxy VM ready for this process's sessions: it takes the use hold, starts the supervisor when none
 // runs and waits until it publishes a ready state, at most proxyVMReadyWait. A supervisor that gave up (it exited
-// with an error in its state) is started once more before the error is the caller's.
+// with an error in its state) is started once more before the error is the caller's. After emu down it refuses instead of
+// starting one: a running session's restarts must not undo that.
 func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 	if err := p.use(ctx); err != nil {
 		return proxyState{}, err
@@ -269,10 +291,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 		case up && st.Ready:
 			return st, p.checkSSH()
 		case !up && (spawned == 0 || clk.now().Sub(spawnedAt) > 10*time.Second):
-			if spawned >= 2 {
-				return st, sys.Errorf("the proxy VM did not start: %s", p.whyNotStarted(st))
-			}
-			if err := p.spawn(); err != nil {
+			if err := p.respawn(st, spawned); err != nil {
 				return st, err
 			}
 			spawned, spawnedAt = spawned+1, clk.now()
@@ -290,6 +309,18 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 		case <-clk.after(proxyVMPoll):
 		}
 	}
+}
+
+// respawn starts the supervisor for ensure, which has started spawned of them and finds st with none running, unless emu
+// down stopped the proxy VM or two were not enough.
+func (p proxyVM) respawn(st proxyState, spawned int) error {
+	switch {
+	case p.isDown():
+		return sys.Refuse("emu down stopped the proxy VM", "emu up")
+	case spawned >= 2:
+		return sys.Errorf("the proxy VM did not start: %s", p.whyNotStarted(st))
+	}
+	return p.spawn()
 }
 
 // whyNotStarted says why the proxy VM st describes is not ready: the supervisor's recorded failure, with its log; or,
@@ -338,54 +369,72 @@ func (p proxyVM) spawn() error {
 	return nil
 }
 
-// stop asks the running supervisor to stop the proxy VM (SIGTERM) and waits up to limit for it to exit. A supervisor
-// that does not run is nothing to stop. With down (emu down) the state then says so, and no running session's watch
-// starts the proxy VM again. An instance without a proxy VM directory never ran one: nothing is written.
+// stop asks the running supervisor to stop the proxy VM (SIGTERM) and waits up to limit for that process to exit,
+// whoever holds the run lock by then. A supervisor that does not run is nothing to stop. With down (emu down) it is
+// marked first (setDown), so no running session's watch starts another. An instance without a proxy VM directory never
+// ran one: nothing is written.
 func (p proxyVM) stop(ctx context.Context, limit time.Duration, down bool) (ran bool, err error) {
 	if !exists(p.dir()) {
 		return false, nil
 	}
 	if down {
-		defer func() {
-			if err == nil {
-				err = p.markDown()
-			}
-		}()
-	}
-	st, up, err := p.status()
-	if err != nil || !up {
-		return false, err
-	}
-	if st.PID <= 0 {
-		return false, sys.Errorf("the proxy VM's supervisor runs but its state names no process (%s)", p.stateFile())
-	}
-	if err := syscall.Kill(st.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return false, fmt.Errorf("signal the proxy VM's supervisor (pid %d): %w", st.PID, err)
+		if err := p.setDown(); err != nil {
+			return false, err
+		}
 	}
 	deadline := p.d.fx.clk.now().Add(limit)
-	for {
+	pid, start, err := p.supervisor(ctx, deadline)
+	if err != nil || pid == 0 {
+		return false, err
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return false, fmt.Errorf("signal the proxy VM's supervisor (pid %d): %w", pid, err)
+	}
+	gone := func() (bool, error) {
 		if up, err := p.running(); err != nil || !up {
 			return true, err
 		}
+		now, ok, err := sys.StartOf(pid)
+		return !ok || now != start, err
+	}
+	late := sys.Errorf("the proxy VM's supervisor (pid %d) did not stop within %s", pid, limit)
+	return true, p.poll(ctx, deadline, late, gone)
+}
+
+// supervisor is the running supervisor's process and when it started; pid 0 when none runs. A supervisor that holds the
+// run lock and has not written its state yet leaves the state naming an earlier one, or none, so it looks again until
+// deadline.
+func (p proxyVM) supervisor(ctx context.Context, deadline time.Time) (pid int, start sys.ProcStart, err error) {
+	late := sys.Errorf("the proxy VM's supervisor runs but its state names no process (%s)", p.stateFile())
+	err = p.poll(ctx, deadline, late, func() (bool, error) {
+		st, up, err := p.status()
+		if err != nil || !up || st.PID <= 0 {
+			return !up, err
+		}
+		s, ok, err := sys.StartOf(st.PID)
+		if ok {
+			pid, start = st.PID, s
+		}
+		return ok, err
+	})
+	return pid, start, err
+}
+
+// poll calls done every proxyVMPoll until it says so or fails, and returns late once deadline has passed.
+func (p proxyVM) poll(ctx context.Context, deadline time.Time, late error, done func() (bool, error)) error {
+	for {
+		if ok, err := done(); ok || err != nil {
+			return err
+		}
 		if p.d.fx.clk.now().After(deadline) {
-			return true, sys.Errorf("the proxy VM's supervisor (pid %d) did not stop within %s", st.PID, limit)
+			return late
 		}
 		select {
 		case <-ctx.Done():
-			return true, ctx.Err()
+			return ctx.Err()
 		case <-p.d.fx.clk.after(proxyVMPoll):
 		}
 	}
-}
-
-// markDown records in the state that emu down stopped the proxy VM.
-func (p proxyVM) markDown() error {
-	st, err := p.readState()
-	if err != nil {
-		return err
-	}
-	st.Ready, st.Down = false, true
-	return p.writeState(st)
 }
 
 // proxyRespawnAfter is how long a running session's watch leaves a supervisor that gave up (its state holds the error)
@@ -393,9 +442,9 @@ func (p proxyVM) markDown() error {
 const proxyRespawnAfter = 10 * time.Minute
 
 // respawnable reports whether a running session's watch may start a supervisor for st, the state of none running: not
-// after emu down, and only proxyRespawnAfter after one gave up.
-func (st proxyState) respawnable(now time.Time) bool {
-	return !st.Down && (st.Error == "" || now.Sub(st.Since) >= proxyRespawnAfter)
+// after emu down (down), and only proxyRespawnAfter after one gave up.
+func (st proxyState) respawnable(down bool, now time.Time) bool {
+	return !down && (st.Error == "" || now.Sub(st.Since) >= proxyRespawnAfter)
 }
 
 // ServeProxyVM is `emu vm proxy serve`: the supervisor of the instance's proxy VM, which emu run starts detached. It
@@ -420,8 +469,7 @@ func StartProxyVM(ctx context.Context, c *config.Config) error {
 	if err := d.proxyVMSetUp(ctx, vmDir); err != nil {
 		return err
 	}
-	_, err = d.proxyVM().ensure(ctx)
-	return err
+	return d.proxyVM().start(ctx)
 }
 
 // StopProxyVM stops the instance's proxy VM: its supervisor shuts it down and exits. With down (emu down) running
@@ -445,6 +493,9 @@ func (p proxyVM) serve(ctx context.Context, idle time.Duration) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
+	if p.isDown() { // spawned by a session's watch just before emu down
+		return nil
+	}
 	defer p.clearRun()
 	sys.Info("proxy VM supervisor %d for %s", os.Getpid(), instanceLabel())
 	sv := &supervision{p: p, idle: idle}

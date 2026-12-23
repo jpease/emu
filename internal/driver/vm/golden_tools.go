@@ -276,7 +276,7 @@ func (e *env) packageForwards(ctx context.Context, tools []policy.VMTool, slot i
 		return provisionForwards{}, err
 	}
 	pv := d.proxyVM()
-	if _, err := pv.ensure(ctx); err != nil {
+	if err := pv.start(ctx); err != nil {
 		return provisionForwards{}, err
 	}
 	if err := proxy.EndSlotHosts(ctx, e.c, slot, pv.reconfigure); err != nil {

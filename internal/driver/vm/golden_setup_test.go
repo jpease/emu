@@ -254,3 +254,73 @@ func TestCreateNeedsAnAnswerFromEmuVM(t *testing.T) {
 		t.Errorf("err %v after %d boots; want an error before any boot", err, len(h.starts))
 	}
 }
+
+const testIPSWURL = "https://example.com/UniversalMac_27.3.1_26C91_Restore.ipsw"
+
+// ipswPath is where fetchIPSW downloads testIPSWURL to.
+func ipswPath(e *env) string {
+	return filepath.Join(e.img.dir, ipswDir, "UniversalMac_27.3.1_26C91_Restore.ipsw")
+}
+
+// A marker whose restore image was deleted does not stand for it: the image is downloaded again.
+func TestFetchIPSWNeedsTheFile(t *testing.T) {
+	h, e := newSetupHost(t)
+	writeFile(t, ipswPath(e)+".done", "")
+	if _, err := e.fetchIPSW(context.Background(), testIPSWURL); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.argv) == 0 {
+		t.Error("the marker of a deleted restore image kept it from being downloaded")
+	}
+	if !exists(ipswPath(e) + ".done") {
+		t.Error("the finished download has no marker")
+	}
+}
+
+// A finished download is used as it is.
+func TestFetchIPSWReusesAFinishedDownload(t *testing.T) {
+	h, e := newSetupHost(t)
+	writeFile(t, ipswPath(e), "IPSW")
+	writeFile(t, ipswPath(e)+".done", "")
+	got, err := e.fetchIPSW(context.Background(), testIPSWURL)
+	if err != nil || got != ipswPath(e) || len(h.argv) != 0 {
+		t.Errorf("fetchIPSW: %q, %v, ran %q; want the finished download and nothing run", got, err, h.argv)
+	}
+}
+
+// failRunner fails every command.
+type failRunner struct{}
+
+func (failRunner) run(context.Context, string, []string, cmdIO) error { return errors.New("failed") }
+
+// A marker without its file is gone before the download starts: an interrupted download must not look finished.
+func TestFetchIPSWDropsTheMarkerBeforeADownload(t *testing.T) {
+	_, e := newSetupHost(t)
+	e.fx.r = failRunner{}
+	writeFile(t, ipswPath(e)+".done", "")
+	if _, err := e.fetchIPSW(context.Background(), testIPSWURL); err == nil {
+		t.Fatal("fetchIPSW succeeded with a failing curl")
+	}
+	if exists(ipswPath(e) + ".done") {
+		t.Error("the marker survived the failed download")
+	}
+}
+
+// A second golden create in one vm_dir is refused before it downloads, boots or pins anything.
+func TestCreateRefusesASecondRun(t *testing.T) {
+	h, e := newSetupHost(t)
+	release, err := e.img.lockGolden("create", "emu vm golden create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := e.create(context.Background(), "", false); err == nil || !strings.Contains(err.Error(), "running already") {
+		t.Errorf("create: %v; want a refusal", err)
+	}
+	if len(h.argv) != 0 || len(h.starts) != 0 {
+		t.Errorf("ran %q, started %v; want nothing", h.argv, h.starts)
+	}
+	if b, _ := os.ReadFile(e.keys.known()); string(b) != "OLD PIN\n" {
+		t.Errorf("known_hosts %q", b)
+	}
+}

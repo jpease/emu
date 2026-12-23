@@ -4,8 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +20,7 @@ import (
 	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/clipin/clipintest"
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/tool"
@@ -144,5 +149,124 @@ func TestMatchLinuxVMCommitsOnlyAChecked(t *testing.T) {
 		if !tc.commit && (err == nil || tagged || a.Overridden()) {
 			t.Errorf("a build printing another version: %v, tagged %v, overrides %v", err, tagged, a.Overrides)
 		}
+	}
+}
+
+// storeImage puts an image with these labels and layers into st, as docker save writes one, and returns it.
+func storeImage(t *testing.T, st registry.Store, labels map[string]string, layers ...string) registry.Image {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	file := func(name string, b []byte) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(b)), Mode: 0o644, Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blob := func(mediaType string, v any) registry.Descriptor {
+		b, ok := v.([]byte)
+		if !ok {
+			b, _ = json.Marshal(v)
+		}
+		sum := sha256.Sum256(b)
+		name := hex.EncodeToString(sum[:])
+		file("blobs/sha256/"+name, b)
+		return registry.Descriptor{MediaType: mediaType, Digest: "sha256:" + name, Size: int64(len(b))}
+	}
+	var ds []registry.Descriptor
+	var diffs []string
+	for _, l := range layers {
+		d := blob("application/vnd.oci.image.layer.v1.tar", []byte(l))
+		ds, diffs = append(ds, d), append(diffs, d.Digest)
+	}
+	cfg := blob("application/vnd.oci.image.config.v1+json", map[string]any{"os": registry.OS, "architecture": registry.Arch,
+		"config": map[string]any{"Labels": labels}, "rootfs": map[string]any{"type": "layers", "diff_ids": diffs}})
+	m := blob(registry.OCIManifest, map[string]any{"schemaVersion": 2, "mediaType": registry.OCIManifest, "config": cfg, "layers": ds})
+	index, _ := json.Marshal(map[string]any{"manifests": []registry.Descriptor{m}})
+	file("index.json", index)
+	_ = tw.Close()
+	ims, err := st.Import(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ims[0]
+}
+
+// extBuilder is fakeBuilder with images the store holds.
+type extBuilder struct {
+	fakeBuilder
+	st registry.Store
+}
+
+func (b extBuilder) Build(_ context.Context, spec BuildSpec) (registry.Image, error) {
+	labels := map[string]string{}
+	for i, a := range spec.Args {
+		if a == "--label" {
+			k, v, _ := strings.Cut(spec.Args[i+1], "=")
+			labels[k] = v
+		}
+	}
+	if spec.Tag == "emu:latest" {
+		return storeImage(b.t, b.st, labels, "matched base"), nil
+	}
+	return storeImage(b.t, b.st, labels, "matched base", "extension"), nil
+}
+
+// A match that fails before the Linux golden holds the matched images leaves the run's extension tag, like the base's,
+// as it was, so sessions still run the golden's copy; once the golden is made, the extension stays with it.
+func TestMatchLinuxVMFailureKeepsTheExtension(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		hadExt, goldenErr bool
+	}{{"golden fails", true, true}, {"no extension before", false, true}, {"override not written", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), ConfigDir: t.TempDir(), Image: "emu:latest"}
+			st, web := imageStore(c), imageext.Name("web")
+			writeFile(t, filepath.Join(imageext.Dir(c.ConfigDir, web), "Dockerfile"), "ARG BASE\nFROM ${BASE}\n")
+			writeFile(t, filepath.Join(imageext.Dir(c.ConfigDir, web), "pins"), "")
+			base := storeImage(t, st, nil, "base")
+			_ = st.Tag(c.Image, base)
+			var ext registry.Image
+			if tc.hadExt {
+				ext = storeImage(t, st, nil, "base", "extension")
+				_ = st.Tag(web.Tag(), ext)
+			}
+			var events []string
+			ib := newImageBuilds(c)
+			ib.start = func(context.Context) (imageBuilder, error) {
+				return extBuilder{fakeBuilder{events: &events, t: t, printed: "codex-cli 0.179.0\n"}, st}, nil
+			}
+			ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
+				return registry.Image{Ref: ref}, nil
+			}
+			ib.golden = func(context.Context, *clipin.Active) error {
+				if tc.goldenErr {
+					return errors.New("no Linux slot is free")
+				}
+				clipintest.Override(t, c.HostStateDir, tool.ToolClaude, "2.1.999") // the commit is refused
+				return nil
+			}
+			if err := ib.matchLinux(context.Background(), tool.ToolCodex, "0.179.0", web); err == nil {
+				t.Fatal("the match succeeded")
+			}
+			if im, err := st.Local(c.Image); err != nil || im.ID() != base.ID() {
+				t.Errorf("%s is %s, %v after the failed match; want %s as before", c.Image, im.ID(), err, base.ID())
+			}
+			im, err := st.Local(web.Tag())
+			switch {
+			case !tc.hadExt:
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s is %s, %v after the failed match; want no image as before", web.Tag(), im.ID(), err)
+				}
+			case tc.goldenErr:
+				if err != nil || im.ID() != ext.ID() {
+					t.Errorf("%s is %s, %v after the failed match; want %s as before", web.Tag(), im.ID(), err, ext.ID())
+				}
+			case err != nil || im.ID() == ext.ID():
+				t.Errorf("%s is %s, %v; want the extension the new golden holds", web.Tag(), im.ID(), err)
+			}
+		})
 	}
 }

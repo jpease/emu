@@ -383,6 +383,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   keep it from the other route's outbox (#326).
 - `emu run --pr` leaves out the oldest comments and reviews of a pull request over 512 KiB, where comments went before
   older reviews. An outbox draft's `labels` may be a quoted list without brackets (#355).
+- A second `emu vm golden linux` for the same images no longer breaks the golden sessions use, and a golden broken that
+  way is replaced by the next run (#300).
+- `emu vm golden linux --disk-gb N` makes a golden of that size when one of another size exists, and later runs keep it
+  (#303).
+- `emu vm golden create` downloads a deleted restore image again, and refuses to run twice at once (#332).
+- A failed CLI match on the Linux VM route no longer leaves a repo with an image extension refused (#301).
+- The Linux golden no longer takes image extensions built on an earlier session image (#302).
+- `emu down`, `emu reload` and `emu vm proxy stop` no longer time out while a VM session runs, and `emu down` keeps the
+  proxy VM down (#304).
+- The proxy VM's egress forward answers 502 when a host stays unreachable for its whole retry time (#333).
 
 ## [0.5.0] - 2026-12-16
 

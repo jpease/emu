@@ -52,7 +52,7 @@ const (
 // GoldenLinuxCommand is `emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.
 type GoldenLinuxCommand struct {
 	File   string // a disk archive built locally (just linux-image) instead of the pinned, published one
-	DiskGB int    // 0: linuxDefaultDisk
+	DiskGB int    // 0: the current golden's, else linuxDefaultDisk (currentLinuxDisk)
 }
 
 func (o GoldenLinuxCommand) Exec(c *config.Config) error { return o.make(c, nil) }
@@ -76,13 +76,26 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 	if problems := emuVMProblems(ctx, exe); len(problems) > 0 {
 		return sys.Errorf("%s", strings.Join(problems, "; "))
 	}
+	img := images{dir: p.VMDir}
+	release, err := img.lockGolden("linux", "emu vm golden linux")
+	if err != nil {
+		return err
+	}
+	defer release()
+	return o.makeIn(ctx, c, clis, img, exe)
+}
+
+// makeIn is make under vm_dir's lock: it makes the golden in img with the emu-vm at exe.
+func (o GoldenLinuxCommand) makeIn(ctx context.Context, c *config.Config, clis *clipin.Active, img images, exe string) error {
 	want, err := linuximage.Assets(shipped.Assets)
 	if err != nil {
 		return err
 	}
 	disk := o.DiskGB
 	if disk == 0 {
-		disk = linuxDefaultDisk
+		if disk, err = currentLinuxDisk(img); err != nil {
+			return err
+		}
 	}
 	st := imageStore(c)
 	gi, err := sessionImages(ctx, c, st, clis)
@@ -94,7 +107,7 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 	if err != nil {
 		return err
 	}
-	g := linuxGolden{img: images{dir: p.VMDir}, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
+	g := linuxGolden{img: img, keys: linuxKeys{dir: filepath.Join(c.ConfigDir, "vm", "linux")}, exe: exe,
 		r: execRunner{}, fx: hostEffects(), c: c, mem: mem, assets: want, diskGB: disk, images: gi, store: st,
 		buildOnly: buildOnly}
 	if o.File != "" {
@@ -109,6 +122,9 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 		again := "emu vm golden linux"
 		if o.File != "" {
 			again += " --file " + o.File
+		}
+		if o.DiskGB != 0 {
+			again += " --disk-gb " + strconv.Itoa(o.DiskGB)
 		}
 		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources (or an agent CLI override is active, which no published image carries), and emu build has built none from them; "+
 			"build it in a build VM, then make the golden with it", "emu build base && "+again)
@@ -241,59 +257,75 @@ func removeWork(dir string) {
 	}
 }
 
-// create makes the golden from the verified archive: disk.raw extracted sparsely into work, the keys and the seed,
-// linux-create into a scratch bundle, the first boot, a clone of it kept as the build bundle (keepBuildBundle) unless
-// one of this disk is there already, the session images loaded, then the scratch bundle renamed to the golden's name
-// with its known_hosts beside it. With buildOnly it stops after the build bundle, and makes nothing when that is there
-// already.
+// create makes the golden from the verified archive: a sealed scratch bundle (sealed), a clone of it kept as the build
+// bundle (keepBuildBundle) unless that one is complete already, the session images loaded, then the scratch bundle
+// renamed to the golden's name with its known_hosts beside it. A complete golden is kept (keepGolden), and with
+// buildOnly it stops after the build bundle; it makes nothing when what it would make is complete.
 func (g linuxGolden) create(ctx context.Context, work, archive, digest, assets string) error {
-	name := linuxGoldenName(digest, g.images)
+	name := linuxGoldenName(digest, g.images, g.diskGB)
 	golden := g.img.golden(name)
-	build := g.img.golden(linuxBuildName(digest))
-	if g.made(golden, build) {
+	build := g.img.golden(linuxBuildName(digest, g.diskGB))
+	haveBuild := g.complete(build)
+	haveGolden := !g.buildOnly && g.complete(golden)
+	switch {
+	case haveBuild && g.buildOnly:
+		sys.Info("%s already holds this image's disk", build)
 		return nil
+	case haveBuild && haveGolden:
+		return g.keepGolden(golden)
 	}
 	old, err := linuxGoldens(g.img)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	raw := filepath.Join(work, "disk.raw")
-	if err := extractRaw(ctx, archive, raw); err != nil {
-		return err
-	}
-	hostKey := filepath.Join(work, "host_ed25519")
-	seed, known, err := g.seed(ctx, work, hostKey, strings.TrimSuffix(name, ".bundle"))
+	partial := g.img.scratch("linux")
+	defer func() { _ = os.RemoveAll(partial) }()
+	known, err := g.sealed(ctx, work, archive, partial, strings.TrimSuffix(name, ".bundle"))
 	if err != nil {
 		return err
 	}
-	partial := g.img.scratch("linux")
-	if err := os.RemoveAll(partial); err != nil {
+	if haveBuild {
+		sys.Info("kept the build bundle %s: it holds this image's disk", build)
+	} else if err := g.keepBuildBundle(ctx, partial, build, known); err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(partial) }()
+	switch {
+	case g.buildOnly:
+		return nil
+	case haveGolden:
+		return g.keepGolden(golden)
+	}
+	return g.publish(ctx, work, partial, golden, known, assets, old)
+}
+
+// sealed makes the scratch bundle partial of the archive for the golden named instance: disk.raw extracted sparsely
+// into work, the keys and the seed, linux-create, then the first boot. It returns the known_hosts line pinning the
+// bundle's host key.
+func (g linuxGolden) sealed(ctx context.Context, work, archive, partial, instance string) (known string, err error) {
+	raw := filepath.Join(work, "disk.raw")
+	if err := extractRaw(ctx, archive, raw); err != nil {
+		return "", err
+	}
+	hostKey := filepath.Join(work, "host_ed25519")
+	seed, known, err := g.seed(ctx, work, hostKey, instance)
+	if err != nil {
+		return "", err
+	}
+	if err := os.RemoveAll(partial); err != nil {
+		return "", err
+	}
 	if err := g.r.run(ctx, g.exe, []string{"linux-create", partial, raw, "--disk-gb", strconv.Itoa(g.diskGB),
 		"--seed", seed}, cmdIO{}); err != nil {
-		return fmt.Errorf("emu-vm linux-create: %w", err)
+		return "", fmt.Errorf("emu-vm linux-create: %w", err)
 	}
 	// The seed's private host key is in the bundle's copy now, and the bundle's own disk after the first boot.
 	for _, f := range []string{seed, hostKey, raw} {
 		_ = os.Remove(f)
 	}
 	if err := g.firstBoot(ctx, partial, filepath.Join(work, "console.log")); err != nil {
-		return err
+		return "", err
 	}
-	if err := markSSHOverVsock(partial); err != nil {
-		return err
-	}
-	if exists(linuxKnownHosts(build)) {
-		sys.Info("kept the build bundle %s: it holds this image's disk", build)
-	} else if err := g.keepBuildBundle(ctx, partial, build, known); err != nil {
-		return err
-	}
-	if g.buildOnly {
-		return nil
-	}
-	return g.publish(ctx, work, partial, golden, known, assets, old)
+	return known, markSSHOverVsock(partial)
 }
 
 // publish loads the session images into the sealed scratch bundle partial, renames it golden and deletes the older
@@ -312,24 +344,63 @@ func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, 
 	}
 	sys.Info("Linux golden ready: %s (host key pinned in %s)", golden, linuxKnownHosts(golden))
 	for _, o := range old {
-		g.img.removeBundle(o, "deleted the older Linux golden")
+		if g.img.golden(o) != golden {
+			g.img.removeBundle(o, "deleted the older Linux golden")
+		}
 	}
 	return nil
 }
 
-// made reports, saying so, whether golden (unless buildOnly) and the build bundle build are there already.
-func (g linuxGolden) made(golden, build string) bool {
-	switch {
-	case !exists(linuxKnownHosts(build)):
-		return false
-	case g.buildOnly:
-		sys.Info("%s already holds this image's disk", build)
-		return true
-	case exists(golden):
-		sys.Info("%s already holds this image and these session images", golden)
-		return true
+// complete reports whether bundle, a golden or a build bundle, is made for this run: its directory, its host key pin
+// and a disk of the size asked for.
+func (g linuxGolden) complete(bundle string) bool {
+	return exists(bundle) && exists(linuxKnownHosts(bundle)) && bundleDiskGB(bundle) == g.diskGB
+}
+
+// bundleDiskGB is the size of bundle's disk in GB, the length emu-vm linux-create gave its sparse Disk.img; 0 when the
+// file is missing or not a whole number of GB.
+func bundleDiskGB(bundle string) int {
+	st, err := os.Stat(filepath.Join(bundle, "Disk.img"))
+	if err != nil || st.Size()%(1<<30) != 0 {
+		return 0
 	}
-	return false
+	return int(st.Size() >> 30)
+}
+
+// currentLinuxDisk is the disk size a run that names none makes: the newest Linux golden's, else the newest build
+// bundle's, else linuxDefaultDisk. So the rebuilds emu starts, and the command its refusals name, keep a chosen size.
+func currentLinuxDisk(m images) (int, error) {
+	golden, err := newestLinuxGolden(m)
+	if err != nil {
+		return 0, err
+	}
+	if golden != "" {
+		if gb := bundleDiskGB(m.golden(golden)); gb != 0 {
+			return gb, nil
+		}
+	}
+	build, err := newestBuildBundle(m)
+	if err != nil {
+		return 0, err
+	}
+	if build != "" {
+		if gb := bundleDiskGB(build); gb != 0 {
+			return gb, nil
+		}
+	}
+	return linuxDefaultDisk, nil
+}
+
+// keepGolden says that golden holds what was asked for and makes it the newest, which is the one sessions clone: the
+// pin's time orders the goldens (linuxGoldens).
+func (g linuxGolden) keepGolden(golden string) error {
+	sys.Info("%s already holds this image and these session images", golden)
+	newest, err := newestLinuxGolden(g.img)
+	if err != nil || newest == filepath.Base(golden) {
+		return err
+	}
+	now := time.Now()
+	return os.Chtimes(linuxKnownHosts(golden), now, now)
 }
 
 // keepBuildBundle clones the sealed scratch bundle partial, its first boot done and no session image loaded, to build,
@@ -396,9 +467,15 @@ func (g linuxGolden) seed(ctx context.Context, work, hostKey, instance string) (
 // publishLinuxGolden gives the booted scratch bundle partial the golden's name, with the known_hosts line known, the
 // image's asset digest (when known) and the session images it holds beside it. They go down before the bundle takes
 // its name, the pin last (linuxGoldens finds a golden by its pin): a golden is never found without its pin or images.
+// What stands under that name already is removed first, the pin before the rest.
 func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) error {
 	if err := restrictBundle(partial); err != nil {
 		return err
+	}
+	for _, p := range []string{linuxKnownHosts(golden), linuxGoldenAssets(golden), linuxGoldenImages(golden), golden} {
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
 	}
 	if assets != "" {
 		if err := config.WriteAtomic(linuxGoldenAssets(golden), []byte(assets+"\n"), 0o600); err != nil {

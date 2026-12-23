@@ -1568,7 +1568,7 @@ must stay on https.
 7. boots it a second time and loads the host's session images into the guest's Docker (section 12, D-410);
 8. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
    uses it), `.assets` and `.images`, and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being
-   that of the archive and the host's image IDs; then deletes the older Linux goldens.
+   that of the archive, the host's image IDs and a disk size other than the default 32 GB; then deletes the older Linux goldens.
 
 The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network.
 
@@ -1818,7 +1818,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 ### 13.3 Lifecycle
 
 - `emu vm proxy serve`, started detached by a session's or verify run's `ensure` when no supervisor holds the run
-  lock, runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
+  lock (and `emu down` has not marked it stopped), runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
   idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
   third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
 - `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
@@ -1827,6 +1827,10 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
   down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
   not change.
+- `emu down` writes the file `down` beside the state before it signals the supervisor. While it is there a supervisor
+  exits at once, a session's watch starts none and a session's restarts are refused; a new start (a session, a verify
+  run, a build, a provisioning or `emu up`) removes it. Every stop then waits until the signalled process has exited
+  (or the run lock is free), whoever holds the lock by then.
 - `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state; the supervisor's
   forward dies with it.
 - A proxy VM that an emu from before D-565 left running has no `ssh.sock`; a session then refuses, naming `emu vm proxy
