@@ -275,6 +275,11 @@ func TestLinuxVMProxyVMIdleStop(t *testing.T) {
 	x := newLinuxIT(t)
 	stopSupervisor(t)
 	releaseUse()
+	// A detached supervisor of the instance (emu up, emu vm proxy serve, an earlier emu command) would serve the session
+	// with its own 10 minute idle time, and the test's supervisor would never start (#273).
+	if _, err := StopProxyVM(x.c, false); err != nil {
+		t.Fatal(err)
+	}
 	itSupervisor.Lock()
 	itSupervisor.idle = 20 * time.Second
 	itSupervisor.Unlock()

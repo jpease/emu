@@ -7,7 +7,9 @@
 #                          agent could list it otherwise
 #   network                for every enabled network service: search domain "invalid" (a manual value overrides the
 #                          one DHCP passes in from the host's network), no DNS servers, and the web and secure web
-#                          proxy 127.0.0.1:3128 (the session's ssh -R tunnel)
+#                          proxy 127.0.0.1:3128 (the session's ssh -R tunnel), bypassed for localhost, 127.0.0.1 and ::1
+#                          (URLSession, unlike curl, ignores NO_PROXY and would send http://localhost to the proxy) and
+#                          for macOS's own defaults, *.local and 169.254/16
 #   signing                /etc/emu/adhoc.xcconfig: ad-hoc signing as the build default
 #   zshenv                 the emu block of /etc/zshenv: the proxy variables and XCODE_XCCONFIG_FILE
 #   gemini-settings        /etc/emu-gemini-held-key.json, image/gemini-held-key.json's settings: gemini-cli's api-key
@@ -176,6 +178,7 @@ network() {
     networksetup -setsecurewebproxy "$svc" "$PROXY_HOST" "$PROXY_PORT" off
     networksetup -setwebproxystate "$svc" on
     networksetup -setsecurewebproxystate "$svc" on
+    networksetup -setproxybypassdomains "$svc" localhost 127.0.0.1 ::1 '*.local' 169.254/16
     n=$((n + 1))
   done < <(networksetup -listallnetworkservices | tail -n +2)
   [ "$n" -gt 0 ] || fail "no enabled network service"
