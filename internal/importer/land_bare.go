@@ -1,31 +1,37 @@
 package importer
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/ghctx"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
+	"github.com/jpease/emu/internal/wsscript"
 )
 
 // Why emu land with no --branch leaves a branch out of the series it plans (LeftOutDoc.Reason, #215, D-535).
 const (
-	LeftLanded      = StateLanded           // the checked-out branch holds it
-	LeftPushed      = StatePushed           // the checked-out branch's upstream holds it
-	LeftPublished   = StatePublished        // emu land --push pushed this tip; it lands through its pull request
-	LeftUnchanged   = "unchanged"           // still at a commit its task was seeded with: none of the task's work
-	LeftSuperseded  = "superseded"          // another task's branch holds its work (emu task conflicts)
-	LeftQueued      = "task_queued"         // its task waits for a slot of the machine cap
-	LeftRunning     = "task_running"        // its task's session still runs
-	LeftBasePassed  = "flagged_base_passed" // verify flagged it and its base passed: the failure is its own
-	LeftQuarantined = "quarantined"         // its task's workspace is quarantined
-	LeftConflict    = "conflict"            // it conflicts with the checked-out branch or a branch planned before it
-	LeftNothing     = "changes_nothing"     // it changes nothing once the branches planned before it land
-	LeftUnread      = "unreadable"          // its task's branches could not be read
+	LeftLanded      = StateLanded            // the checked-out branch holds it
+	LeftPushed      = StatePushed            // the checked-out branch's upstream holds it
+	LeftPublished   = StatePublished         // emu land --push pushed this tip; it lands through its pull request
+	LeftUnchanged   = "unchanged"            // still at a commit its task was seeded with: none of the task's work
+	LeftSuperseded  = "superseded"           // another task's branch holds its work (emu task conflicts)
+	LeftQueued      = "task_queued"          // its task waits for a slot of the machine cap
+	LeftRunning     = "task_running"         // its task's session still runs
+	LeftBasePassed  = "flagged_base_passed"  // verify flagged it and its base passed: the failure is its own
+	LeftQuarantined = "quarantined"          // its task's workspace is quarantined
+	LeftConflict    = "conflict"             // it conflicts with the checked-out branch or a branch planned before it
+	LeftNothing     = "changes_nothing"      // it changes nothing once the branches planned before it land
+	LeftUnread      = "unreadable"           // its task's branches could not be read
+	LeftSnapshot    = "uncommitted_snapshot" // the export made it from uncommitted or stashed changes (isSnapshot)
 )
 
 // leftWords is each reason as the nothing-to-land count names it, in the order the count lists them.
@@ -33,7 +39,7 @@ var leftWords = []struct{ reason, words string }{
 	{LeftLanded, "landed"}, {LeftPushed, "pushed"}, {LeftPublished, "published"}, {LeftUnchanged, "unchanged"},
 	{LeftSuperseded, "superseded"}, {LeftQueued, "of a queued task"}, {LeftRunning, "of a running task"},
 	{LeftBasePassed, "flagged (base passed)"}, {LeftQuarantined, "quarantined"}, {LeftConflict, "conflicting"},
-	{LeftNothing, "changing nothing"}, {LeftUnread, "unreadable"},
+	{LeftNothing, "changing nothing"}, {LeftSnapshot, "uncommitted snapshots"}, {LeftUnread, "unreadable"},
 }
 
 // LeftOutDoc is a branch emu land with no --branch left out of its series, and why: Reason a Left* constant, Detail
@@ -76,8 +82,16 @@ func (l *Landables) Leave(task string, s BranchStatus, reason, detail string) {
 	l.LeftOut = append(l.LeftOut, LeftOutDoc{Task: task, Branch: s.Branch, Commit: s.Commit, Reason: reason, Detail: detail, Paths: []string{}, Untrusted: true})
 }
 
-// Take adds c, whose status is s, to l: left out unless its state is imported or reviewed, and when verify flagged it
-// while its base passed (the failure is its own); otherwise a candidate. A flagged branch whose base failed too, or
+// isSnapshot reports whether branch (its raw name) is one the export makes from uncommitted or stashed changes rather
+// than from commits of the session.
+func isSnapshot(branch string) bool {
+	return branch == workspace.WipBranch || strings.HasPrefix(branch, wsscript.WorktreeBranchPrefix) ||
+		strings.HasPrefix(branch, wsscript.StashBranchPrefix)
+}
+
+// Take adds c, whose status is s, to l: left out unless its state is imported or reviewed, when it is a snapshot of
+// uncommitted or stashed changes (isSnapshot), and when verify flagged it while its base passed (the failure is its
+// own); otherwise a candidate. A flagged branch whose base failed too, or
 // has no base result, is a candidate: the window shows the flag beside its base, and the flag stays (D-148).
 func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 	switch {
@@ -89,6 +103,8 @@ func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 		l.Leave(c.Task, s, LeftPublished, "emu land --push pushed this tip; it lands through its pull request")
 	case s.State != StateImported && s.State != StateReviewed:
 		l.Leave(c.Task, s, s.State, "its state is "+s.State)
+	case isSnapshot(c.Branch):
+		l.Leave(c.Task, s, LeftSnapshot, "it is emu's snapshot of uncommitted or stashed changes; review it, and land it with --branch if you want it")
 	case s.Verify == VerifyFlagged && s.VerifyBase == "passed":
 		l.Leave(c.Task, s, LeftBasePassed, "verify flagged it and its base passed: the failure is its own")
 	default:
@@ -192,11 +208,11 @@ func conflictWith(repo, commit string, kept []LandStep, cur, into string) string
 	if len(kept) == 0 || err != nil {
 		return host
 	}
-	if m, err := mergeTree(repo, drivers, cur, commit); err == nil && m.conflicted {
+	if m, err := mergeTree(repo, drivers, "", cur, commit); err == nil && m.conflicted {
 		return host
 	}
 	for _, s := range kept {
-		if m, err := mergeTree(repo, drivers, s.Commit, commit); err == nil && m.conflicted {
+		if m, err := mergeTree(repo, drivers, "", s.Commit, commit); err == nil && m.conflicted {
 			return sideText(s.Target, s.Commit) + ", planned before it"
 		}
 	}
@@ -351,13 +367,33 @@ func NewBranchName(p LandPlan) string {
 	return name
 }
 
-// CheckNewBranch refuses name, the branch emu land --new-branch would create in repo, when repo already has it.
+// CheckNewBranch refuses name, the branch emu land --new-branch would create in repo, when repo already has it, or
+// has a branch above or below it (land or land/x/y for land/x), which git cannot hold beside it.
 func CheckNewBranch(repo, name string) error {
 	if resolve(repo, "refs/heads/"+name) != "" {
 		return sys.Refuse(fmt.Sprintf("%s already has a branch %s, which emu land --new-branch creates; nothing landed", repo, name),
 			"git -C "+sys.ShellQuote(repo)+" switch "+name)
 	}
+	for i := range len(name) {
+		if name[i] == '/' && resolve(repo, "refs/heads/"+name[:i]) != "" {
+			return branchInTheWay(repo, name[:i], name)
+		}
+	}
+	out, err := reviewOutput(repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/heads/"+name+"/")
+	if err != nil {
+		return sys.Errorf("git for-each-ref %s: %v; nothing landed", repo, err)
+	}
+	if below, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/"); ok {
+		return branchInTheWay(repo, below, name)
+	}
 	return nil
+}
+
+// branchInTheWay is CheckNewBranch's refusal of name for repo's branch other.
+func branchInTheWay(repo, other, name string) error {
+	other = sys.SanitizeLine(other)
+	return sys.Refuse(fmt.Sprintf("%s has a branch %s, so git cannot create %s for emu land --new-branch; nothing landed", repo, other,
+		sys.SanitizeLine(name)), "git -C "+sys.ShellQuote(repo)+" branch -m "+sys.ShellQuote(other)+" NEW-NAME")
 }
 
 // SwitchNewBranch creates branch name at p's head and checks it out, for emu land --new-branch once the owner
@@ -368,7 +404,7 @@ func CheckNewBranch(repo, name string) error {
 // once the new branch is no longer checked out at p's head.
 func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err error) {
 	repo := p.Steps[0].Target.Root
-	ref, cur, err := checkHostTree(repo)
+	ref, cur, err := checkHostTree(repo, false)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +422,7 @@ func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err 
 		}
 		return nil, sys.Errorf("cannot switch %s to %s: %v; nothing landed", repo, name, err)
 	}
-	p.Ref = nref
+	p.Ref, p.NewBranch = nref, true
 	return func() error {
 		if exists(journal) {
 			return nil
@@ -409,7 +445,7 @@ func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err 
 // that branch alone, hooks off, no tags), and refuses when the checked-out branch is behind it, naming git pull
 // --ff-only (D-538): on a stale base, work a merged pull request already holds reads as landable or conflicting. A
 // branch with no upstream, or HEAD off a branch (which PrepareLand refuses), checks nothing; an upstream on the local
-// repo (remote ".") is read without a fetch.
+// repo (remote ".") is read without a fetch, and one given as a URL or a path without a tracking ref.
 func CheckUpstream(repo string) error {
 	out, err := reviewOutput(repo, "symbolic-ref", "-q", "HEAD")
 	name, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/")
@@ -425,14 +461,13 @@ func CheckUpstream(repo string) error {
 	}
 	if _, err := repopkg.ParseBranchName(base); err != nil || strings.HasPrefix(remote, "-") {
 		return sys.RefuseNoTry(fmt.Sprintf("the upstream of %s in %s is %s on %s, not a branch emu can fetch; nothing planned",
-			sys.SanitizeLine(name), repo, sys.SanitizeLine(merge), sys.SanitizeLine(remote)))
+			sys.SanitizeLine(name), repo, sys.SanitizeLine(merge), ghctx.ShowURL(remote)))
 	}
 	up, shown := resolve(repo, merge), base
 	if remote != "." {
-		if up, err = fetchBase(repo, remote, base, "nothing planned"); err != nil {
+		if up, shown, err = fetchUpstream(repo, remote, base); err != nil {
 			return err
 		}
-		shown = remote + "/" + base
 	}
 	cur := resolve(repo, "HEAD")
 	if up == "" || cur == "" || isAncestor(repo, up, cur) {
@@ -444,4 +479,58 @@ func CheckUpstream(repo string) error {
 	}
 	return sys.Refuse(fmt.Sprintf("%s in %s is %d commit(s) behind its upstream %s; on a stale base, work the upstream already holds reads as landable or conflicting; nothing planned",
 		sys.SanitizeLine(name), repo, len(behind), sys.SanitizeLine(shown)), "git -C "+sys.ShellQuote(repo)+" pull --ff-only")
+}
+
+// fetchUpstream fetches base from remote, the upstream's remote as git config names it, and returns the commit and
+// the upstream's name as a message shows it. A configured remote is fetched into its tracking ref (fetchBase);
+// anything else is a URL or a path (fetchUnnamedBase).
+func fetchUpstream(repo, remote, base string) (commit, shown string, err error) {
+	names, err := reviewOutput(repo, "remote")
+	if err != nil {
+		return "", "", sys.Errorf("git remote %s: %v; nothing planned", repo, err)
+	}
+	if slices.Contains(strings.Split(string(names), "\n"), remote) {
+		commit, err = fetchBase(repo, remote, base, "nothing planned")
+		return commit, remote + "/" + base, err
+	}
+	commit, err = fetchUnnamedBase(repo, remote, base)
+	return commit, ghctx.ShowURL(remote) + " " + base, err
+}
+
+// fetchUnnamedBase is fetchBase for a remote given as a URL or a path, which has no tracking ref to fetch into: it
+// asks for base's commit and then fetches the branch, writing no ref and not the owner's FETCH_HEAD. The URL can hold
+// credentials, so every message, git's own text included, goes through hideCredentials.
+func fetchUnnamedBase(repo, remote, base string) (string, error) {
+	fail := func(what string) (string, error) {
+		return "", sys.Errorf("%s; nothing planned", hideCredentials(what, remote))
+	}
+	commit, err := remoteHead(repo, remote, base)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if commit == "" {
+		return fail(fmt.Sprintf("%s has no branch %s", remote, base))
+	}
+	cmd, ctx, cancel := repopkg.GitBounded(repo, "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+		remote, "refs/heads/"+base)
+	defer cancel()
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	if err := repopkg.Bounded(ctx, cmd.Run(), "git fetch"); err != nil {
+		return fail(fmt.Sprintf("cannot fetch %s from %s: %v (%s)", base, remote, err, strings.TrimSpace(said.String())))
+	}
+	if resolve(repo, commit) != commit {
+		return fail(fmt.Sprintf("%s on %s moved during the fetch", base, remote))
+	}
+	return commit, nil
+}
+
+// urlText is a URL with a scheme inside a message.
+var urlText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s'"]+`)
+
+// hideCredentials is msg as one safe line, with remote and every other URL in it (git may name one insteadOf made of
+// remote) shown without its credentials (ghctx.ShowURL).
+func hideCredentials(msg, remote string) string {
+	msg = strings.ReplaceAll(msg, remote, ghctx.ShowURL(remote))
+	return sys.SanitizeLine(urlText.ReplaceAllStringFunc(msg, ghctx.ShowURL))
 }

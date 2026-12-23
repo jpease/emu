@@ -11,6 +11,7 @@ import (
 
 	"github.com/jpease/emu/internal/cli"
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -20,6 +21,9 @@ func main() {
 
 // run parses the command line first: help and usage errors need neither the config nor Docker.
 func run(args []string, stdout, stderr io.Writer) int {
+	if err := repo.DropGitEnv(); err != nil {
+		return fail(stderr, err)
+	}
 	roots := sessionRoots()
 	defer sys.StartTrace(roots...)()
 	defer sys.StartProfile(roots...)()

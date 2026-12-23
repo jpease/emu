@@ -466,3 +466,15 @@ func TestPlanContainerAllowBetas(t *testing.T) {
 		t.Errorf("forwarder plan %+v", p.keys)
 	}
 }
+
+// docker ps prints CreatedAt in the local zone, whose name may be an offset with minutes.
+func TestParseSessionMembersInAnyZone(t *testing.T) {
+	want := time.Date(2026, 11, 29, 7, 27, 8, 0, time.UTC)
+	for _, created := range []string{"2026-11-29 07:27:08 +0000 UTC", "2026-11-29 13:12:08 +0545 +0545",
+		"2026-11-29 10:57:08 +0330 +0330", "2026-11-29 04:27:08 -0300 -03"} {
+		ms, errs := parseSessionMembers("k\trunning\ts\t" + created + "\t\t\n")
+		if len(errs) != 0 || len(ms) != 1 || !ms[0].Created.Equal(want) {
+			t.Errorf("%q: %+v, %v", created, ms, errs)
+		}
+	}
+}

@@ -269,6 +269,164 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu vm install` run as root refuses before it writes anything under your state directory, and a permission error on
   emu's assets lock names the owner and the `chown` that fixes it.
 - An import refuses a file over 256 MiB by name and size, with the fix, instead of failing with an unrelated message.
+- On the macOS VM and Linux VM routes, `emu reap` no longer deletes a clone that was never exported because an earlier,
+  exported session of the repo had the same pid. (#299)
+- On the macOS VM and Linux VM routes, recovering the clone of a session that ended without an export no longer drops
+  the sync, `--include` paths, context, `home_seed` files and siblings queued for the next session. (#282)
+- `emu land` no longer deletes or overwrites a file you created at a path the landing adds while its window was open, or
+  local edits in a file marked `assume-unchanged` or `skip-worktree`: it refuses the landing. A landing git itself
+  refused without writing anything is no longer undone, so no file is touched (#287).
+- `emu land` works in a sparse checkout when the commit changes files outside it, and leaves them out of the work tree.
+  Before, the landing failed and left a journal that `emu land --abort` could not clear (#289).
+- `emu land` no longer refuses a commit that turns a file or symlink into a directory or a directory into a file, or
+  that renames a path only by letter case (#290).
+- `emu land` no longer refuses a file stored with CRLF line endings, as "a git filter rewrote them", when git is set to
+  convert line endings (`text=auto`, `core.autocrlf`) (#292).
+- On the macOS VM and Linux VM routes, a SIGTERM or SIGHUP that arrived just before the tool started is no longer
+  lost: no tool starts. (#297)
+- On the macOS VM and Linux VM routes, a clone kept after lost egress, a second ^C or a cancelled recovery is flushed
+  before the VM stops, and the repo's hosts are dropped from its slot. A disk-floor breach before the tool starts now
+  exits 1 and names `--min-free`; it used to exit 130 as interrupted. (#298)
+- On the macOS VM and Linux VM routes, `--timeout` counts from when the session has its VM slot, so time queued with
+  `--wait` or spent on a leftover clone no longer shortens the session. `emu run --wait` now queues for a leftover
+  clone's export too, and only `emu run` suggests `--wait`. A run warns when the shared login ends before the deadline.
+  ^C while a leftover's export is queued or running now exits 130 without advising to discard the clone. (#296)
+- `emu land` no longer drops a merge, cherry-pick or revert of your own when an old landing journal is left: it refuses,
+  and `emu land --abort` drops the journal and leaves your work as it is (#330).
+- An `emu land` series no longer stops after a commit that moves a checked-out submodule, and a landing that moved one
+  is recorded or undone as any other. Run `git submodule update` afterwards (#329).
+- `emu land --new-branch`: the retry command of a series that stopped at its first commit keeps `--new-branch`, and a
+  branch such as `land` that keeps git from creating `land/...` is refused before the verify and the window (#327).
+- The combined verify of an `emu land` series runs, and `emu rm --archive` completes a bundle, in a SHA-256 repo and
+  when git's default object format differs from the repo's (#328).
+- `emu land` without `--branch` works when the checked-out branch's upstream remote is a URL or a path (#328).
+- `emu land` without `--branch` no longer offers emu's snapshots of uncommitted or stashed work (`emu-wip-export`,
+  `emu-wip-worktree/*`, `emu-stash/*`): it lists them as left out, and `--branch` still lands one (#340).
+- A git repository nested in the workspace no longer makes the export fail. It is left out and named, and `emu rm`,
+  `emu gc --delete` and `emu run --fresh` keep its workspace unless you pass `--force`. `emu ls --json` adds
+  `unimported.nested` (#283).
+- `emu import` works again after the export of a detached HEAD or an unfinished rebase was interrupted. Commits that
+  only the leftover `emu-detached-head` or `emu-rebasing-head` holds arrive on `emu-earlier-head/<commit>` (#284).
+- New files are exported and counted as unimported work when the clone sets `status.showUntrackedFiles=no`, and a
+  workspace on a branch without a commit is measured again (#314).
+- On a case-insensitive volume, the macOS default, `emu import` no longer fails on every retry after a session renames a
+  branch only by case, such as `Fix-login` to `fix-login`, or `Feat` to `feat/a`: the old ref is replaced (#331).
+- Git LFS objects that `emu import` could not copy, after a failure or over the free-space budget, are asked for again
+  by the next import of the workspace until the branch lands; before, they were never copied (#293).
+- A task branch no longer reads as landed, pushed or superseded when the same lines were added or changed at another
+  place in the same file, which let `emu task forget --landed` delete work that had not landed. The check needs git
+  2.40; with an older git a rebased or squashed branch that changed again reads as not landed (#291).
+- Merging the host's branch into a session branch no longer makes `emu import` and `emu-precheck` report the owner's own
+  changes and secret findings as the session's. The final state is compared with every merge base (#294).
+- A file or directory whose mode denies its owner no longer fails a VM session's export or the recovery of its clone,
+  `emu clean` of read-only build output, or the refresh of a read-only `context` or `home_seed` copy (#285).
+- A queued `emu sync` that fails in a VM no longer blocks every later session: the session starts with a warning. A
+  renamed branch such as `rel` to `rel/1.0` syncs, and `emu task send --base` resets over an unfinished merge (#309).
+- A tag with the same name as the checked-out branch no longer makes `emu run`, `emu sync` and `emu task start` fail
+  with `has no branch "heads/main"`, and `verify`, `import` and `review` name the branch without `heads/` (#310).
+- emu started from a git alias or hook no longer reads the repository in `GIT_DIR` in place of the one it was given,
+  and no longer sets `core.bare` in yours. It ignores `GIT_DIR` and the related variables (#311).
+- Ctrl-C, SIGTERM or SIGHUP during an import's verify run no longer kills `emu` after the refs are written. The run is
+  cancelled and reported as not run, the results and the session record are saved, and a schedule is not paused by an
+  import that was told to stop (#295).
+- A schedule's saved outcome no longer survives `emu schedule rm`, a truncated outcome file pauses only its own schedule
+  until `emu schedule resume` deletes it, and `emu import --task` no longer clears a refused-import pause (#344).
+- A scheduled tick no longer judges its run by a task's session, and `emu schedule ls` no longer says a running
+  schedule has not run yet after 64 KiB of session output (#345).
+- `emu gc --delete` no longer deletes a workspace that was quarantined or used while `gc` ran, and `emu run`,
+  `emu import` and `emu sync` no longer erase a quarantine set while they start (#312).
+- A schedule that takes its tool from `policy.toml` now gets that tool's idle default, so `claude -p` is no longer
+  stopped after 20 quiet minutes (#313).
+- `emu run` no longer says the session sees an old clone when it has just made one, after a start that failed before
+  the clone existed or after `--fresh --branch` (#339).
+- `try:` lines now name `emu import --task` for a task's workspace, repeat a task start's `--issue` numbers and the
+  work tree it ran in, and quote the repo path after `emu doctor --task` (#341).
+- Encrypting a second instance's secrets no longer makes the first instance's unreadable: each encrypted file has its
+  own Keychain item. Stores encrypted before keep working (#286).
+- `emu secrets encrypt` no longer changes a value holding `$` or `#` and refuses a symlinked env file, which left the
+  plaintext behind. Two commands that first open the MCP token store at once both start (#317).
+- A failed `emu login add omp` no longer leaves a ChatGPT refresh token that `emu login ls` and `emu login rm` cannot
+  see (#348).
+- The log of MCP logins and token refreshes is now deleted after 90 days, like the rest of the MCP audit log (#349).
+- `emu run` no longer deletes or re-clones an existing workspace when Docker fails, or you press Ctrl-C, while it
+  checks for the workspace's volume. `emu rm`, `emu clean`, `emu import` and `emu sync` report such a failure instead
+  of taking the volume for missing (#281).
+- On a Linux host, `emu reap` no longer ends a session before `emu run`'s own `--timeout`, which left the session
+  record and `emu task status` without the reason `deadline` (#308).
+- When Docker restarts during a session on a Linux host, `emu run` says that the container is still there and leaves
+  its watcher to enforce the limits and remove it (#336).
+- On a Linux host, a session no longer fails to start when another session, a verify run or `emu reload` removes or
+  joins a Docker network at the same moment (#337).
+- A port published with `emu run --publish` on a Linux host keeps answering after downloads the browser aborted, and no
+  longer cuts off a reply that starts more than half a second after the client stopped sending (#306).
+- Sessions and verify runs start on a Linux host whose CPUs are not numbered 0 to N-1 (Docker in an LXC container with
+  chosen cores, SMT off, offline CPUs) (#307).
+- A `COMPOSE_PROJECT_NAME` in the environment no longer moves emu's proxy to another compose project on a Linux host. If
+  a proxy was started that way, `docker rm -f emu-proxy emu-goproxy` clears it before the next `emu up` (#334).
+- `emu reap` on an idle Linux host starts no docker command between its daily looks, and it cleans up in time zones such
+  as Nepal's, whose containers it could not read (#335).
+- On a Linux host with a strict umask and a user id other than 1000, sessions can read the commit hooks, the import
+  pre-check, the MCP settings, the staged issues and the siblings, and verify runs their history (#338).
+- Ending a session during an MCP token refresh no longer loses the login, a late 401 no longer refreshes a new token
+  again, and a short network failure no longer stops refreshes (#318).
+- An MCP call that is cut off or runs past 120 seconds now returns an error to the agent, idle MCP streams open at once,
+  and ending an MCP session no longer reports a 502 (#319).
+- `emu mcp login` works again after a logout with servers that check the callback URL exactly, and a running session no
+  longer undoes a login or logout (#320).
+- MCP write calls a task queued can now be listed, filed and dropped, with `emu mcp queue|show|file|drop|log
+  --task NAME`, and `emu task result` reports them (#315).
+- `emu mcp file` refuses a quarantined repo, so the write calls a suspect session queued are not sent (#316).
+- `emu outbox --file` refuses a `close` draft with a comment when the issue is already closed. It used to drop the
+  comment and record the draft as filed. When gh fails on such a draft, the next `--file` asks before sending it
+  again, since the comment may be posted (#325).
+- `emu outbox --file` exits 1 when a draft it was asked to send is refused, and drafts left unsent on one route no longer
+  keep it from the other route's outbox (#326).
+- `emu run --pr` leaves out the oldest comments and reviews of a pull request over 512 KiB, where comments went before
+  older reviews. An outbox draft's `labels` may be a quoted list without brackets (#355).
+- A second `emu vm golden linux` for the same images no longer breaks the golden sessions use, and a golden broken that
+  way is replaced by the next run (#300).
+- `emu vm golden linux --disk-gb N` makes a golden of that size when one of another size exists, and later runs keep it
+  (#303).
+- `emu vm golden create` downloads a deleted restore image again, and refuses to run twice at once (#332).
+- A failed CLI match on the Linux VM route no longer leaves a repo with an image extension refused (#301).
+- The Linux golden no longer takes image extensions built on an earlier session image (#302).
+- `emu down`, `emu reload` and `emu vm proxy stop` no longer time out while a VM session runs, and `emu down` keeps the
+  proxy VM down (#304).
+- The proxy VM's egress forward answers 502 when a host stays unreachable for its whole retry time (#333).
+- A `task send` that never reaches a session no longer hides the task's questions or drops your cancel hold, a failed
+  `send --base` notifies that the text was not delivered, and a start or send interrupted before its runner was recorded
+  can be tried again (#342).
+- `emu task cancel` that arrives just as a session ends now ends the task instead of leaving it waiting or importing
+  it (#343).
+- A task text that starts with `@` (omp), or is the single word `review`, `resume`, `fork` or `help` (codex), now
+  reaches the agent as its prompt (#350).
+- Another repo's stale or mistyped `[repo]` table in `policy.toml` no longer stops a schedule's runs and imports, and
+  an unknown key or a wrong type in one no longer stops `emu reap` from cleaning up VMs (#321).
+- The 30 second limit on a key command in the env file now holds for a pipeline or a list, so a hung password manager
+  no longer hangs `emu run` (#324).
+- `emu denied --allow` runs made at the same time each keep their host in `policy.toml` (#351).
+- A `[credential]` table whose `source` is also one of its own session variables loads, instead of failing every command
+  (#351).
+- After an image update with a newer Rust, `cargo` and `rustc` work again in repos that already had a session. The
+  entrypoint removes the earlier image's toolchain links from `~/.rustup` and moves the default to the new image's
+  toolchain (#288).
+- `go get MODULE@BRANCH` through emu's proxy follows a branch whose name starts with `v` when it moves (#305).
+- npm packages whose scope, or name within a scope, starts with `_`, `-` or `~` install through emu's proxy (#305).
+- A client that disconnects while its download is queued no longer makes the proxy answer `503` to the others waiting
+  for the same file (#305).
+- On Linux, `emu doctor` no longer takes a commented-out crontab line for a scheduled `emu reap` (#346).
+- fish completion offers only a command's own flags and subcommands. Generate the script again with
+  `emu completion fish` (#347).
+- The session entrypoint no longer joins its guide block to the last line of a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+  without a final newline, and repairs files where it did. A Rust toolchain whose copy into HOME failed is discarded
+  and seeded again at the next start (#354).
+- `emu lead claude [repo] -- "PROMPT"` opens claude on the prompt, where claude read it as a tool name and exited
+  (#322).
+- An untracked symlink to a tracked file or directory no longer hides its target from the lead agent (#323).
+- The "HOME changed" notice now names codex's `hooks.json`, `AGENTS.override.md`, `rules` and `skills`, omp's settings,
+  instructions, MCP, extension, tool and plugin files under `.omp`, and `.agent` and `.agents`. The first start after
+  the upgrade names those already in HOME, once. `home_exclude` now refuses these paths (#352).
+- `emu host check` no longer fails a confined lead when the path of `EMU_STATE` holds a space (#353).
 
 ## [0.5.0] - 2026-12-16
 

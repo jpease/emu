@@ -2,9 +2,12 @@ package importer
 
 import (
 	"bytes"
+	"context"
 	"regexp"
 	"slices"
 	"strings"
+
+	repopkg "github.com/jpease/emu/internal/repo"
 )
 
 // The closing-reference rule (#98, DECISIONS D-440) is the landed check's fourth rule, after ancestry, the merge and
@@ -66,10 +69,8 @@ var githubOwner = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 // task branch of the same name, a session committing on the base it was seeded from, says nothing by its name.
 func hostNames(repo string) []string {
 	var out []string
-	if b, err := reviewOutput(repo, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
-		if s := strings.TrimSpace(string(b)); s != "" {
-			out = append(out, s)
-		}
+	if s := repopkg.CurrentBranch(context.Background(), repo); s != "" {
+		out = append(out, s)
 	}
 	if b, err := reviewOutput(repo, "rev-parse", "--symbolic-full-name", "@{upstream}"); err == nil {
 		up := strings.TrimSpace(string(b))
@@ -187,7 +188,9 @@ func undoneLater(repo, commit, tip string, paths []string) bool {
 		return true
 	}
 	ids, err := patchIDsOfDiff(repo, filePatches(later, commit))
-	return err != nil || slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(undo, id) })
+	return err != nil || slices.ContainsFunc(ids, func(l PatchCommit) bool {
+		return slices.ContainsFunc(undo, func(u PatchCommit) bool { return u.ID == l.ID })
+	})
 }
 
 // filePatches is diff (git diff, or git log -p with --format="commit %H") with each file's section made a patch of
@@ -246,7 +249,7 @@ func landedNamed(repo, name, sha, tip string) bool {
 }
 
 // heldVersion is the version of the rule Landed answers by and of its cache's layout.
-const heldVersion = 1
+const heldVersion = 2
 
 // LandedCache keeps Landed's answers by the pair (branch tip, checked tip) and the name the closing-reference rule
 // matched by in a file, as the landed check's are (D-158): the answer is a function of those under a fixed rule, so a

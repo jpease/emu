@@ -2,6 +2,8 @@ package docker
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -47,16 +49,19 @@ type idleRig struct {
 	out     bytes.Buffer
 	mu      sync.Mutex
 	stopped []string
+	ended   chan struct{} // closed by the first stop: the stopped session ends
 }
 
 func newIdleRig() *idleRig {
-	return &idleRig{clk: &stepClock{t: time.Unix(1795000000, 0)}, notes: &driver.SessionNotes{}}
+	return &idleRig{clk: &stepClock{t: time.Unix(1795000000, 0)}, notes: &driver.SessionNotes{}, ended: make(chan struct{})}
 }
 
 func (r *idleRig) stop(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stopped = append(r.stopped, name)
+	if r.stopped = append(r.stopped, name); len(r.stopped) == 1 {
+		close(r.ended)
+	}
 	return nil
 }
 
@@ -68,7 +73,7 @@ func (r *idleRig) idleStop(w *driver.IdleWatch) idleStop {
 func TestIdleStopEndsASilentContainer(t *testing.T) {
 	r := newIdleRig()
 	w := driver.NewIdleWatch(sys.Timeout(30*time.Second), false, r.clk.now)
-	r.idleStop(w).run(make(chan struct{}))
+	r.idleStop(w).run(r.ended)
 	if r.notes.Reason() != driver.EndIdle || len(r.stopped) != 1 || r.stopped[0] != "emu-claude-x-1" {
 		t.Fatalf("reason %q, stopped %q; want %q and the container stopped", r.notes.Reason(), r.stopped, driver.EndIdle)
 	}
@@ -121,5 +126,23 @@ func TestIdleTimeoutIgnoredAtATerminal(t *testing.T) {
 		if p.tty != tty || named == tty {
 			t.Errorf("tty %v: plan tty %v, banner %q", tty, p.tty, p.banner)
 		}
+	}
+}
+
+// A volume Docker cannot look for is not missing: nothing is removed.
+func TestRemoveVolumesFailsWhenDockerCannotList(t *testing.T) {
+	dir, child := inFakeDocker(t, "[ \"$1 $2\" = 'volume ls' ] && exit 1\nexit 0\n")
+	if !child {
+		return
+	}
+	if err := removeVolumes(stateVolumes(repo.SlugFor("/r/s"), driver.ScopeAll)); err == nil {
+		t.Error("no error for a failed volume listing")
+	}
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(calls), "volume rm") {
+		t.Errorf("volumes removed:\n%s", calls)
 	}
 }

@@ -177,9 +177,10 @@ session's list. The container reaches them only through Squid's `goproxy` listen
 `allow-goproxy.txt`), which serves the container's own network and no session.
 
 The container answers GET and HEAD for the module proxy protocol's paths only (anything else is 405 or 404). It logs
-each request's client address, method, path and status (`docker logs emu-goproxy`). It caches each version's `.info`, `.mod` and `.zip`
-in `$EMU_STATE/gomod`, least recently used first: a write that takes the cache past 10 GiB prunes it to 9 GiB, and
-`emu gc --delete` prunes it to 10 GiB.
+each request's client address, method, path and status (`docker logs emu-goproxy`). It caches each complete version's
+`.info`, `.mod` and `.zip` in `$EMU_STATE/gomod`, least recently used first: a write that takes the cache past 10 GiB
+prunes it to 9 GiB, and `emu gc --delete` prunes it to 10 GiB. An `.info` for a branch or a short version (`@main`,
+`@v1.2`) is passed through to the upstream each time and not cached.
 
 Private modules (`GOPRIVATE`, `GONOPROXY`) never reach it, as the go command fetches them directly. A module the public
 proxy lacks falls back to `direct` too. Either way that is git over the dev listener, so GitHub only. `GOPROXY=direct`

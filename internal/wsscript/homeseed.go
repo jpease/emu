@@ -12,6 +12,7 @@ package wsscript
 const HomeSeedScript = `
 set -e
 cd -- "$1"
+` + removeFunc + `
 new=()
 prev=()
 while IFS= read -r p; do new+=("$p"); done < /in/home.new
@@ -36,15 +37,16 @@ mkparents() {
   for d in ${anc[@]+"${anc[@]}"}; do
     if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then rm -f -- "$d"; fi
     if [ ! -d "$d" ]; then mkdir -- "$d"; fi
+    if [ ! -w "$d" ]; then chmod u+rwx "./$d"; fi
   done
 }
 for p in "${prev[@]}"; do
   if blocked "$p"; then continue; fi
-  rm -rf -- "$p"
+  emu_rm "$p"
 done
 if [ ${#new[@]} -eq 0 ]; then exit 0; fi
 stage=$(mktemp -d ./.emu-seed.XXXXXX)
-trap 'rm -rf "$stage"' EXIT
+trap 'emu_rm "$stage"' EXIT
 tar -xf /in/home.tar -C "$stage" --no-same-owner
 for p in "${new[@]}"; do
   mkparents "$p"

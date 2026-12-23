@@ -91,6 +91,18 @@ func TestConflictsLeavesOutABranchAnotherTaskRebased(t *testing.T) {
 	}
 }
 
+// Two tasks that add the same line at two places in a file hold different work.
+func TestSameLineAtAnotherPlaceIsNotSuperseded(t *testing.T) {
+	r := newConflictRepo(t)
+	a := r.commit(t, r.base, map[string]string{"shared.txt": "one\nnew\ntwo\nthree\nfour\nfive\n"})
+	b := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nthree\nfour\nnew\nfive\n"})
+	r.task(t, "a", imported(), map[string]string{"feat/a": a})
+	r.task(t, "b", imported(), map[string]string{"feat/b": b})
+	if d := r.conflicts(t); len(d.Superseded) != 0 || len(d.Branches) != 2 {
+		t.Errorf("task conflicts = superseded %+v, branches %+v; want none superseded and both listed", d.Superseded, d.Branches)
+	}
+}
+
 // Two branches holding the same patches as different commits supersede only once: the task emu recorded a state for
 // last keeps its branch.
 func TestSupersededPicksTheNewerOfTwoCopies(t *testing.T) {

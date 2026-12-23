@@ -151,8 +151,8 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 
 // currentBranch is the host's checked-out branch, or HEAD when detached or unreadable.
 func currentBranch(repo string) string {
-	if out, err := repopkg.Git(context.Background(), repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		return strings.TrimSpace(out)
+	if b := repopkg.CurrentBranch(context.Background(), repo); b != "" {
+		return b
 	}
 	return "HEAD"
 }

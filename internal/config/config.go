@@ -30,6 +30,8 @@ type Config struct {
 	// vm/ has the two macOS VM slots, the vm-pf lock and the marker that its rules may be loaded; machine/slots/ has
 	// the machine cap's slots. Created when first used.
 	HostStateDir string
+	// PolicyRepo is the one repo whose policy an unattended schedule tick loads (policy.Load); "" for every table.
+	PolicyRepo string
 }
 
 func EnvOr(key, def string) string {

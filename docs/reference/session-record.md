@@ -139,6 +139,8 @@ While a workspace is marked:
 - `emu outbox --file` refuses (`try: emu log REPO`), because the drafts came from the suspect session; with `--task`,
   it refuses while the main checkout or the task's workspace is marked. `emu outbox` and `--show` still list and print
   them.
+- `emu mcp file` refuses the same way, with and without `--task`, before it asks or contacts a server, because the
+  queued calls came from the suspect session. `emu mcp queue`, `show`, `drop` and `log` still work.
 
 After marking, for the repo's workspace and each task workspace, `emu quarantine`:
 

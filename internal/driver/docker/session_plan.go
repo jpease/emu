@@ -23,11 +23,11 @@ type containerHost struct {
 	creds []driver.Credential
 	// keyImage is the key forwarder image (KeyForwarderImage); a held key with none is an error.
 	keyImage string
-	term     string // TERM inside the container
-	tty      bool   // stdin and stdout are both terminals
-	pid      int    // emu run's pid, which names the session
-	now      time.Time
-	cpuset   string // the cores the session is pinned to (cpusetFor); "" for none
+	term     string    // TERM inside the container
+	tty      bool      // stdin and stdout are both terminals
+	pid      int       // emu run's pid, which names the session
+	now      time.Time // when planning ended, after any image build: --timeout counts from here
+	cpuset   string    // the cores the session is pinned to (cpusetFor); "" for none
 
 	siblings  []string // `docker run` options mounting the staged sibling copies (siblingArgs)
 	ghContext string   // host directory staged by --issue, --pr and --issues; "" for none

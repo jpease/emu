@@ -74,6 +74,16 @@ func TestCredentialKeys(t *testing.T) {
 		!strings.HasSuffix(shown[0], string(FromRepo)) {
 		t.Errorf("Apply: credentials %+v, shown %q", o.Credentials, shown)
 	}
+
+	// A table's source may be one of its own session variables.
+	p, err = ParsePolicy("p.toml", "[credential.gh]\nhost = \"api.github.com\"\nsource = \"GITHUB_TOKEN\"\n"+
+		"url_env = [\"GITHUB_API_URL\"]\ntoken_env = [\"GITHUB_TOKEN\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs := p.Credentials("/other"); len(cs) != 1 || cs[0].Source != "GITHUB_TOKEN" || !slices.Equal(cs[0].TokenEnv, []string{"GITHUB_TOKEN"}) {
+		t.Errorf("source reused as token_env = %+v", cs)
+	}
 }
 
 func TestCredentialRefusals(t *testing.T) {
@@ -94,6 +104,7 @@ func TestCredentialRefusals(t *testing.T) {
 		"wider paths":       {table + `[repo."/a".credential_paths]` + "\ngithub = [\"/repos/\"]\n", "not within"},
 		"paths of left out": {table + `[repo."/a"]` + "\ncredentials = []\n[repo.\"/a\".credential_paths]\ngithub = [\"/repos/jpease/emu/\"]\n", "leave"},
 		"bad repo path":     {table + `[repo."/a".credential_paths]` + "\ngithub = [\"/repos/jpease/../x/\"]\n", ". or .."},
+		"source taken":      {table + "[credential.y]\nhost = \"b.example.com\"\nsource = \"GITHUB_API_URL\"\nurl_env = [\"U\"]\n", "also named"},
 		"refused header":    {"[credential.x]\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\nheaders = [\"Cookie\"]\n", "Cookie"},
 	}
 	for name, tc := range cases {

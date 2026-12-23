@@ -37,7 +37,8 @@ type Provider interface {
 	Held() bool
 	// Token is the access token b holds.
 	Token(b []byte) (string, error)
-	// Revoke asks the provider to revoke the stored login; best effort.
+	// Revoke asks the provider to revoke the stored login; best effort. b is the store's content, nil when there is
+	// none: a login that did not finish may still have left a token in the provider's own files under dir.
 	Revoke(ctx context.Context, c Doer, dir string, b []byte) error
 	// Links are where the session's files appear in its HOME, also when none are staged: a link left by an earlier
 	// session is removed then.

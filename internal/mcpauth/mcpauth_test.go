@@ -7,17 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jpease/emu/internal/secretstore"
 )
 
 const (
@@ -44,10 +48,13 @@ type fakeAS struct {
 	challenge  string
 	clientID   string
 	refreshTok string
+	stateDir   string
+	clients    map[string][]string // registered client_id to its redirect_uris
 }
 
 func newFake(t *testing.T) *fakeAS {
-	f := &fakeAS{resource: resourceURL, issuer: issuerURL, refreshTok: fakeRefresh}
+	f := &fakeAS{resource: resourceURL, issuer: issuerURL, refreshTok: fakeRefresh, stateDir: t.TempDir(),
+		clients: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
 		if f.header401 {
@@ -76,8 +83,16 @@ func newFake(t *testing.T) *fakeAS {
 		}
 		_ = json.NewEncoder(w).Encode(m)
 	})
-	mux.HandleFunc("/as/register", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"client_id": "dcr-client"})
+	mux.HandleFunc("/as/register", func(w http.ResponseWriter, r *http.Request) {
+		var reg struct {
+			RedirectURIs []string `json:"redirect_uris"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reg)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		id := fmt.Sprintf("dcr-client-%d", len(f.clients)+1)
+		f.clients[id] = reg.RedirectURIs
+		_ = json.NewEncoder(w).Encode(map[string]string{"client_id": id})
 	})
 	mux.HandleFunc("/as/authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -86,6 +101,11 @@ func newFake(t *testing.T) *fakeAS {
 			return
 		}
 		f.mu.Lock()
+		if f.dcr && !slices.Contains(f.clients[q.Get("client_id")], q.Get("redirect_uri")) {
+			f.mu.Unlock()
+			http.Error(w, "Unregistered redirect_uri", http.StatusBadRequest)
+			return
+		}
 		f.challenge, f.clientID = q.Get("code_challenge"), q.Get("client_id")
 		f.mu.Unlock()
 		iss := issuerURL
@@ -187,8 +207,9 @@ func (f *fakeAS) login() (*Login, *[]string) {
 			}()
 			return nil
 		},
-		Now:  time.Now,
-		Wait: 5 * time.Second,
+		Now:      time.Now,
+		StateDir: f.stateDir,
+		Wait:     5 * time.Second,
 	}, &shown
 }
 
@@ -244,14 +265,14 @@ func TestLoginDCRThroughWellKnownWithPolicyScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ClientID != "dcr-client" || f.clientID != "dcr-client" {
+	if r.ClientID != "dcr-client-1" || f.clientID != "dcr-client-1" {
 		t.Errorf("client = %q / %q", r.ClientID, f.clientID)
 	}
 	if (*shown)[0] != "example.com a,b" {
 		t.Errorf("shown %q", *shown)
 	}
-	if _, ok := st.m[clientVar(issuerURL)]; !ok {
-		t.Error("the registration is not stored by issuer")
+	if got, _, err := Load(st, "tracker"); err != nil || got.ClientID != "dcr-client-1" {
+		t.Errorf("stored client = %q %v", got.ClientID, err)
 	}
 }
 
@@ -375,7 +396,7 @@ func TestVoidOnPolicyChange(t *testing.T) {
 func TestLogoutRevokes(t *testing.T) {
 	f := newFake(t)
 	st := loggedIn(t, time.Now())
-	had, err := Logout(context.Background(), f.client(false), st, "tracker")
+	had, err := Logout(context.Background(), f.client(false), st, t.TempDir(), "tracker")
 	if err != nil || !had || f.revoked.Load() != 1 {
 		t.Fatalf("logout: %v %v %d", had, err, f.revoked.Load())
 	}
@@ -452,6 +473,19 @@ func TestOpenStorePlainWhileEnvIsPlain(t *testing.T) {
 	}
 }
 
+func TestEncryptOnceTakesAnotherProcessesStore(t *testing.T) {
+	other := errors.New("dotenvx is missing")
+	for give, want := range map[error]error{
+		nil: nil,
+		fmt.Errorf("tokens.env is %w", secretstore.ErrAlreadyEncrypted): nil,
+		other: other,
+	} {
+		if err := encryptOnce(func() error { return give }); !errors.Is(err, want) {
+			t.Errorf("encryptOnce(%v) = %v", give, err)
+		}
+	}
+}
+
 func TestClientMetadataDocument(t *testing.T) {
 	b, err := os.ReadFile("../../docs/mcp-client.json")
 	if err != nil {
@@ -479,5 +513,111 @@ func TestClientMetadataDocument(t *testing.T) {
 		if err != nil || u.Scheme != "http" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") || u.Port() != "" {
 			t.Errorf("redirect %q is not a portless loopback URI", r)
 		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func answer(r *http.Request, status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+}
+
+// heldRefresh starts a refresh of the stored login's access token stale and leaves its token request open: release
+// answers it, and done closes when the refresh has returned.
+func heldRefresh(st SecretStore, stateDir, stale string, status int, body string) (release func(), done <-chan struct{}) {
+	started, open, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	rf := &Refresher{Store: st, StateDir: stateDir, Now: time.Now, HTTP: &http.Client{Transport: roundTrip(
+		func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-open
+			return answer(r, status, body), nil
+		})}}
+	go func() { _, _ = rf.Fresh(context.Background(), server, stale); close(finished) }()
+	<-started
+	return func() { close(open) }, finished
+}
+
+const refreshedBody = `{"access_token":"NEW","token_type":"bearer","refresh_token":"NEW-R","expires_in":3600}`
+
+func TestLogoutDuringRefresh(t *testing.T) {
+	st, dir := loggedIn(t, time.Now()), t.TempDir()
+	release, refreshed := heldRefresh(st, dir, fakeAccess, http.StatusOK, refreshedBody)
+	var revoked string
+	revoke := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		revoked = r.FormValue("token")
+		return answer(r, http.StatusOK, ""), nil
+	})}
+	loggedOut := make(chan struct{})
+	go func() { _, _ = Logout(context.Background(), revoke, st, dir, "tracker"); close(loggedOut) }()
+	time.Sleep(50 * time.Millisecond) // a logout that takes the lock is still waiting here
+	release()
+	<-refreshed
+	<-loggedOut
+	if r, ok, _ := Load(st, "tracker"); ok {
+		t.Errorf("after the logout the store holds the login %q", r.RefreshToken)
+	}
+	if revoked != "NEW-R" {
+		t.Errorf("revoked %q, want NEW-R", revoked)
+	}
+}
+
+func TestLoginDuringRefresh(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		body   string
+	}{
+		"refresh succeeds": {http.StatusOK, refreshedBody},
+		"invalid_grant":    {http.StatusBadRequest, `{"error":"invalid_grant"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.cimd = true
+			st := &memStore{m: map[string]string{}}
+			if err := Save(st, "tracker", Record{URL: resourceURL, Issuer: issuerURL, TokenEndpoint: "https://example.com/as/token",
+				ClientID: ClientMetadataURL, AccessToken: "OLD", RefreshToken: "OLD-R"}); err != nil {
+				t.Fatal(err)
+			}
+			release, refreshed := heldRefresh(st, f.stateDir, "OLD", c.status, c.body)
+			l, _ := f.login()
+			redeemed := make(chan struct{})
+			through := l.HTTP.Transport
+			l.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				resp, err := through.RoundTrip(r)
+				if r.URL.Path == "/as/token" {
+					close(redeemed)
+				}
+				return resp, err
+			})
+			done := make(chan error, 1)
+			go func() { _, err := l.Run(context.Background(), st, server); done <- err }()
+			<-redeemed
+			time.Sleep(50 * time.Millisecond) // a login that takes the lock is still waiting here
+			release()
+			<-refreshed
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if r, _, _ := Load(st, "tracker"); r.RefreshToken != fakeRefresh || r.NeedsLogin {
+				t.Errorf("the store holds %q (needs login %v), not the new login", r.RefreshToken, r.NeedsLogin)
+			}
+		})
+	}
+}
+
+// A server that compares callback URLs exactly takes each login's, since each registers its own.
+func TestSecondLoginRegistersItsCallback(t *testing.T) {
+	f := newFake(t)
+	f.dcr = true
+	l, _ := f.login()
+	st := &memStore{m: map[string]string{}}
+	for i := range 2 {
+		if _, err := l.Run(context.Background(), st, server); err != nil {
+			t.Fatalf("login %d: %v", i+1, err)
+		}
+	}
+	if len(f.clients) != 2 {
+		t.Errorf("%d registrations, want 2", len(f.clients))
 	}
 }

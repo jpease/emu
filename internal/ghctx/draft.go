@@ -218,7 +218,10 @@ func (d *Draft) setKeys(lines []string) error {
 			continue
 		}
 		k, v, ok := strings.Cut(l, ":")
-		k, v = strings.TrimSpace(k), unquote(strings.TrimSpace(v))
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k != "labels" {
+			v = unquote(v) // parseLabels unquotes each label itself
+		}
 		if !ok || seen[k] {
 			return fmt.Errorf("front matter line %d: want one key: value per key", i+2)
 		}
@@ -291,6 +294,10 @@ func (d *Draft) setKey(k, v string) error {
 
 // parseLabels reads "[a, b]" or "a, b". Commas cannot be part of a label: gh splits --label values on them.
 func parseLabels(v string) ([]string, error) {
+	// One pair of quotes around the whole value goes only when no quote of that kind is inside: "a", "b" is two labels.
+	if u := unquote(v); u != v && !strings.Contains(u, v[:1]) {
+		v = u
+	}
 	if inner, ok := strings.CutPrefix(v, "["); ok {
 		if v, ok = strings.CutSuffix(inner, "]"); !ok {
 			return nil, errors.New("labels: unclosed [")
@@ -355,6 +362,31 @@ func (d Draft) Action(target Repo) string {
 		return "closing " + issue
 	}
 	return "as a new issue in " + target.String()
+}
+
+// closesWithComment reports the one op gh carries out as two requests: the comment, then the close.
+func (d Draft) closesWithComment() bool { return d.Op == Close && d.Body != "" }
+
+// commentLost reports that gh would drop d's comment: gh issue close on a closed issue exits 0 without posting it.
+func (d Draft) commentLost(cur *Issue) bool {
+	return d.closesWithComment() && strings.EqualFold(cur.State, "CLOSED")
+}
+
+// MayHaveDone is what an earlier send of d that recorded no outcome may have done in target, and where to look.
+func (d Draft) MayHaveDone(target Repo) (did, look string) {
+	issue := fmt.Sprintf("%s#%d", target, d.Issue)
+	switch d.Op {
+	case Comment:
+		return "commented on " + issue, issue
+	case AddLabel, RemoveLabel:
+		return "changed the labels of " + issue, issue
+	case Close:
+		if d.Body != "" {
+			return "commented on or closed " + issue, issue
+		}
+		return "closed " + issue, issue
+	}
+	return "created an issue in " + target.String(), "the issue list of " + target.String()
 }
 
 // ghArgs are the gh arguments and standard input that carry d out in target. Every value is one argument of its

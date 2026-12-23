@@ -49,7 +49,8 @@ type ConflictsDoc struct {
 	// (workspace.Task.AtSeed): the task's base branch or the trunk as it came in, none of the task's work.
 	Seeds []ConflictSide `json:"seeds"`
 	// Superseded are the branches left out because another finished task's branch holds their work under the same
-	// patch ids, measured against the checked-out branch: rebased or squashed into it (#71, D-301). None without Host.
+	// patch ids at the same place, measured against the checked-out branch: rebased or squashed into it (#71, D-301).
+	// None without Host.
 	Superseded []Superseded `json:"superseded"`
 	Conflicts  []Conflict   `json:"conflicts"`
 	Untrusted  bool         `json:"untrusted"`
@@ -57,8 +58,9 @@ type ConflictsDoc struct {
 }
 
 // Superseded is a task branch whose work another finished task's branch, By, holds under the same patch ids
-// (importer.Patches.HeldBy): each of its own commits has a copy there, or one commit there is their squash. When two
-// branches hold each other's work, the one of the task emu recorded a state for last (then the later name) is By.
+// (importer.PatchesIn): each of its own commits has a copy there, or one commit there is their squash, with the change
+// at the same place. When two branches hold each other's work, the one of the task emu recorded a state for last (then
+// the later name) is By.
 type Superseded struct {
 	ConflictSide
 	By ConflictSide `json:"by"`
@@ -190,7 +192,8 @@ func (s *conflictScan) collect(ts []workspace.Task, now time.Time, branches func
 }
 
 // supersede leaves out of sides each branch whose work a branch of another task among them holds as other commits
-// under the same patch ids, both measured against the checked-out branch (importer.BranchPatches), and lists it in the
+// under the same patch ids at the same place (importer.PatchesIn), both measured against the checked-out branch
+// (importer.BranchPatches), and lists it in the
 // doc's Superseded (#71, D-301): a rebased or squashed copy. A branch the other's tip reaches is not superseded by it:
 // that branch is stacked on it, the same commits. Of two branches that hold each other's work, the newer task's
 // (newer) supersedes. A branch whose patches git could not work out is a note, and is neither superseded nor
@@ -205,7 +208,8 @@ func (s *conflictScan) supersede(repo, cache string, sides []ConflictSide) []Con
 	}
 	ps := s.patches(repo, cache, sides)
 	holds := func(j, i int) bool { // sides[j] holds the work of sides[i] as other commits
-		return ps[i] != nil && ps[j] != nil && sides[i].Task != sides[j].Task && ps[i].HeldBy(ps[j].Commits) &&
+		return ps[i] != nil && ps[j] != nil && sides[i].Task != sides[j].Task &&
+			importer.PatchesIn(repo, sides[i].Commit, *ps[i], ps[j].Commits) &&
 			!importer.IsAncestor(repo, sides[i].Commit, sides[j].Commit)
 	}
 	by := make([]int, len(sides))

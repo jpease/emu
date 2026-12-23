@@ -37,6 +37,22 @@ func Bounded(ctx context.Context, err error, what string) error {
 	return err
 }
 
+// repoEnv are the variables that tie git to one repository. git sets them for a hook, a ! alias or rebase -x, and they
+// outrank the -C that emu names every repository with.
+var repoEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+	"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+	"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE"}
+
+// DropGitEnv unsets repoEnv in this process, once, before it runs any git. git's configuration variables stay, and so
+// does what emu sets for itself afterwards.
+func DropGitEnv() error {
+	var errs []error
+	for _, name := range repoEnv {
+		errs = append(errs, os.Unsetenv(name))
+	}
+	return errors.Join(errs...)
+}
+
 // Git runs git in repo and returns its stdout. ctx is the trace parent of its span; the command is bounded by
 // GitTimeout, not by ctx's cancellation.
 func Git(ctx context.Context, repo string, args ...string) (string, error) {
@@ -80,6 +96,24 @@ func GitBounded(repo string, args ...string) (cmd *exec.Cmd, ctx context.Context
 	cmd.Stderr = os.Stderr
 	cmd.WaitDelay = 5 * time.Second
 	return cmd, ctx, cancel
+}
+
+// InitBorrowing makes dir a bare repository in host's object format that borrows host's objects through an
+// alternate. The format is always named, so git's default (GIT_DEFAULT_HASH) does not decide it.
+func InitBorrowing(ctx context.Context, host, dir string) error {
+	format, err := Git(ctx, host, "rev-parse", "--show-object-format")
+	if err != nil {
+		return fmt.Errorf("git rev-parse --show-object-format in %s: %w", host, err)
+	}
+	// --git-path gives the shared object directory in a linked worktree too.
+	objects, err := Git(ctx, host, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return fmt.Errorf("git rev-parse --git-path objects in %s: %w", host, err)
+	}
+	if _, err := Git(ctx, dir, "init", "-q", "--bare", "--object-format="+strings.TrimSpace(format)); err != nil {
+		return fmt.Errorf("git init %s: %w", dir, err)
+	}
+	return os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(strings.TrimSuffix(objects, "\n")+"\n"), 0o600)
 }
 
 // Path is the top-level directory of a git work tree: absolute, as git reports it. A linked worktree or

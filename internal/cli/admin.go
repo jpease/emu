@@ -60,11 +60,11 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   mcp logout NAME  revoke and delete an MCP server's login
   mcp status       list the policy's MCP servers and their logins, never a token
   mcp tools NAME [--approve [TOOL...]]   list an MCP server's tools, their policy class and approval; --approve approves the current definitions
-  mcp log [repo] [--json]   print the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens
-  mcp queue [repo] [--json]   list the MCP write calls sessions queued for you to confirm
-  mcp show ID [repo]   print one queued MCP call with its arguments exactly as stored
-  mcp file [repo] [ID...] [--yes]   run queued MCP calls on the host after confirming each at a terminal
-  mcp drop ID [repo]   delete one queued MCP call without running it
+  mcp log [repo] [--task NAME] [--json]   print the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens
+  mcp queue [repo] [--task NAME] [--json]   list the MCP write calls sessions queued for you to confirm
+  mcp show ID [repo] [--task NAME]   print one queued MCP call with its arguments exactly as stored
+  mcp file [repo] [ID...] [--task NAME] [--yes]   run queued MCP calls on the host after confirming each at a terminal
+  mcp drop ID [repo] [--task NAME]   delete one queued MCP call without running it
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
   doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also emu-vm, vm-pf, srt, the reap LaunchAgent, and Xcode and Swift, which are optional: only a build from source needs them) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
@@ -218,7 +218,8 @@ Docs: {docs}/reference/session-record.md#reading-the-record
 	quarantineUsage = `usage: emu quarantine [--lift] [repo]
 
 After a suspected compromise: stop the repo's sessions and mark its workspaces, its tasks' included, so that emu run,
-import, sync, clean and scheduled runs refuse them. Nothing is deleted; it prints how to inspect them.
+import, sync, clean, outbox --file, mcp file and scheduled runs refuse them. Nothing is deleted; it prints how to
+inspect them.
 
   --lift  remove the mark, after asking; it needs a person at a terminal and no --no-input
 
@@ -373,7 +374,7 @@ Pull and verify the pinned Linux guest image and make the Linux golden from it, 
 image extensions loaded. Run it again after emu build refresh or emu build NAME.
 
   --file ARCHIVE  use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz); no pin checks it
-  --disk-gb N     the golden's disk size in GB, sparse (default 32)
+  --disk-gb N     the golden's disk size in GB, sparse (default: the current golden's, else 32)
 
 Docs: {docs}/reference/linux-vm-route.md#linux-guest-image
 `

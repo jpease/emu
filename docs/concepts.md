@@ -218,7 +218,8 @@ have no network and the same hardening. They run with `--init`, `--memory/--memo
   limit.
 
 **Timeout.** `emu run` stops the container at `--timeout` and records the deadline as label `emu.deadline` (Unix
-seconds).
+seconds). The limit counts from the end of planning, after any image build, so it includes the few seconds that set up
+the session's networks.
 
 `emu run` also starts a detached `emu watch` per session. It waits for `emu run` to exit (kqueue `NOTE_EXIT`, checked
 against the pid's start time). Once `emu run` exits, the watcher enforces the deadline and the `--min-free` floor (1 s
@@ -296,10 +297,13 @@ Work that is not on a normal branch is kept too:
 
 - Uncommitted work is preserved on branch `emu-wip-export`.
 - Commits made on a detached HEAD or in an unfinished rebase are preserved on `emu-detached-head` /
-  `emu-rebasing-head`, and the import says so.
+  `emu-rebasing-head`, and the import says so. The names are emu's own: commits that only a branch already so named
+  holds move to `emu-earlier-head/<commit>`.
 - Stash entries and commits that only a tag holds arrive on `emu-stash/<n>` and `emu-tag/<name>`.
 - A `git worktree` made in a session is kept with the workspace when it lies inside the clone. Its branches import like
   any other, and its uncommitted work arrives on `emu-wip-worktree/<name>` (see Workspaces in the reference).
+
+A git repository nested in the workspace is not brought back; emu names it and keeps the workspace until `--force`.
 
 **Every imported commit is untrusted code.**
 
@@ -328,7 +332,7 @@ secrets with the host's `gitleaks`. The scan uses gitleaks' default rules from a
 **Every commit is checked.** The assessment covers every commit of the imported range, not only the diff from the base
 to the tip. A hook or build script added in one commit and removed in a later one is still in the history the owner
 merges, and is checked out on a rebase, bisect or cherry-pick. So it blocks, or is listed with `; only in commit <sha12>`,
-and `emu review --branch` names such paths.
+and `emu review --branch` names such paths. What a merge takes unchanged from the host's own history is left out.
 
 The lists are not exhaustive. A repo's `block_paths` key adds paths to the blocking list, and omp's `.omp/`, a root
 `.env` and other agent harness files are on it. Any file can run on the host through a tool that reads it.
@@ -415,7 +419,8 @@ emu narrows this three ways. None of them refuses a session:
   read from `home.tar` on the macOS VM route. It is agent-written data and is only printed.
 - **It restores Rust links.** The image's Rust toolchain links in `~/.rustup/toolchains/<image toolchain>/bin` are
   restored at every container start, so `cargo` and `rustc` stay the image's. A `rust-toolchain.toml` or
-  `rustup default` can still select another toolchain installed in HOME, which runs as installed.
+  `rustup default` can still select another toolchain installed in HOME, which runs as installed. A toolchain an
+  earlier image seeded is removed, and a default that names it moves to the current image's.
 
 On the macOS VM route, what emu trusts does not pass through these files:
 
@@ -897,6 +902,7 @@ nightly (`rustup toolchain install nightly-YYYY-MM-DD --profile minimal --compon
 installs into that state through the proxy (`static.rust-lang.org`) on first use.
 
 - A pin equal to the image's toolchain downloads nothing.
+- A pin equal to an earlier image's toolchain is downloaded on first use once the image has moved on.
 - The first session with a new pin pays the download. A toolchain is roughly 0.5-1 GB on disk; a minimal nightly with
   miri takes more.
 - It then persists in that repo's HOME, is not shared with other repos, and goes with `emu rm`.

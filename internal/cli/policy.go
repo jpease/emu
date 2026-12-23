@@ -278,7 +278,7 @@ func (o policyShowCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

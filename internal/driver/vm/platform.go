@@ -186,7 +186,7 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 	if !d.plat.linux {
 		return vmSizeFor(d.c, o, repoRoot)
 	}
-	p, err := policy.LoadPolicy(d.c.ConfigDir)
+	p, err := policy.Load(d.c)
 	if err != nil {
 		return vmSize{}, err
 	}

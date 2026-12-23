@@ -225,12 +225,9 @@ func (o outboxCommand) Exec(c *config.Config) error {
 		}
 		return showOutboxes(os.Stdout, obs, o.show)
 	case o.file:
-		for _, ob := range obs {
-			if err := ob.withAccept(o.accept).file(o.yes, o.reviewed(), sys.StdConsole()); err != nil {
-				return err
-			}
-		}
-		return nil
+		return fileOutboxes(obs, func(ob outbox) error {
+			return ob.withAccept(o.accept).file(o.yes, o.reviewed(), sys.StdConsole())
+		})
 	}
 	if o.json {
 		docs := make([]outboxDoc, len(obs))
@@ -243,6 +240,26 @@ func (o outboxCommand) Exec(c *config.Config) error {
 		ob.list(os.Stdout)
 	}
 	return nil
+}
+
+// notSentError is a route that was worked through but left drafts unsent.
+type notSentError struct{ error }
+
+// fileOutboxes files each route's outbox in turn. Drafts left unsent on one do not keep the next from being tried;
+// any other error stops at once.
+func fileOutboxes(obs []outbox, file func(outbox) error) error {
+	var unsent []error
+	for _, ob := range obs {
+		err := file(ob)
+		var left notSentError
+		switch {
+		case errors.As(err, &left):
+			unsent = append(unsent, err)
+		case err != nil:
+			return errors.Join(append(unsent, err)...)
+		}
+	}
+	return errors.Join(unsent...)
 }
 
 // showOutboxes prints draft name from every route that holds it, each labelled when there is more than one route.
@@ -325,7 +342,7 @@ func (h homeReader) load(c *config.Config, arg string, task *repo.TaskName) ([]o
 		return nil, err
 	}
 	quarantined := refuseQuarantinedAny(c, marks)
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +396,7 @@ func leadRoot(c *config.Config, arg string) (repo.Path, repo.Slug, []repo.Slug, 
 	if err != nil {
 		return repo.Path{}, repo.Slug{}, nil, nil, err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return repo.Path{}, repo.Slug{}, nil, nil, err
 	}
@@ -640,7 +657,7 @@ func (ob outbox) reviewedOnly(rv reviewedSet) (keep []ghctx.Draft, changed []str
 // file sends the ready drafts. --yes is a security override (con.Override); without it each draft is asked about,
 // which needs a terminal. Either refusal names the command that shows the drafts, never the override. With --yes
 // only the drafts rv names, by checksum, are sent: one that is missing from rv or differs is skipped as changed
-// since review, and file returns an error after sending the rest.
+// since review. Drafts it was asked to send and did not are a notSentError, returned after the rest were sent.
 func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 	if err := ob.refuseFiling(); err != nil {
 		return err
@@ -671,6 +688,7 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 	if scan == nil {
 		scan = scanDraft
 	}
+	asked := ob.asked(rv) // before File, which adds to ob.filed and so changes the statuses
 	vis := ghctx.RepoVisibility(context.Background(), ob.runner(), ob.target)
 	f := ghctx.Filer{GH: ob.runner(), Repo: ob.target, Host: ob.host, Log: os.Stderr,
 		Confirm: confirmer(yes, con, ob.target, vis), Interrupted: interrupted(con, ob.target),
@@ -687,14 +705,45 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 	for _, r := range ob.refused {
 		fmt.Printf("%-9s %-28s %s\n", "refused", r.Name, r.Reason)
 	}
-	if err == nil {
-		err = ob.heldError(out)
+	if err != nil {
+		return err
 	}
-	if err == nil && len(changed) > 0 {
-		err = sys.Errorf("%d draft(s) not sent: changed since review (list them with %s, read one with %s)", len(changed),
-			ob.command("").Command, ob.command("", "--show", "NAME").Command)
+	return ob.notSent(out, changed, asked)
+}
+
+// asked is the drafts, by file name, this run was asked to send: those ready now, and those rv names with their
+// current checksum. A refusal of any other draft, as of one for another repository, is no failure.
+func (ob outbox) asked(rv reviewedSet) map[string]bool {
+	asked := map[string]bool{}
+	for _, d := range ob.drafts {
+		if status, _ := ghctx.Status(d, ob.target, ob.filed); status == "ready" || rv.sums[d.File] == d.Sum {
+			asked[d.File] = true
+		}
 	}
-	return err
+	return asked
+}
+
+// notSent is the error for what a filing left unsent: held drafts, refused ones among asked, and those changed since
+// review; nil when there are none.
+func (ob outbox) notSent(out []ghctx.Outcome, changed []string, asked map[string]bool) error {
+	errs := []error{ob.heldError(out)}
+	refused := 0
+	for _, x := range out {
+		if x.Status == "refused" && asked[x.File] {
+			refused++
+		}
+	}
+	if refused > 0 {
+		errs = append(errs, sys.Errorf("%d draft(s) not sent: refused (the reasons are above)", refused))
+	}
+	if len(changed) > 0 {
+		errs = append(errs, sys.Errorf("%d draft(s) not sent: changed since review (list them with %s, read one with %s)", len(changed),
+			ob.command("").Command, ob.command("", "--show", "NAME").Command))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return notSentError{err}
+	}
+	return nil
 }
 
 // lockAndLoad takes the lock and reads the record again under it. Another --file may have filed drafts since this
@@ -727,7 +776,7 @@ func (ob outbox) heldError(out []ghctx.Outcome) error {
 	if held == 0 {
 		return nil
 	}
-	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have created the issue (check %s's issue list, then run %s at a terminal to answer)", held, ob.targetName(), ob.command("", "--file").Command)
+	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have reached GitHub (each held line says what to check; then run %s at a terminal to answer)", held, ob.command("", "--file").Command)
 }
 
 // confirmFiling asks for the owner's go-ahead: --yes needs the unattended override and reviewed drafts, otherwise the
@@ -838,10 +887,11 @@ func interrupted(con sys.Console, target ghctx.Repo) func(ghctx.Draft, string) (
 	}
 	r := bufio.NewReader(con.In)
 	return func(d ghctx.Draft, since string) (ghctx.Resolution, error) {
-		_, _ = fmt.Fprintf(con.Out, "warning: an earlier send of %s was interrupted (%s) and may have created an issue in %s.\n"+
-			"Check the issue list of %s for it before answering.\n"+
+		did, look := d.MayHaveDone(target)
+		_, _ = fmt.Fprintf(con.Out, "warning: an earlier send of %s was interrupted (%s) and may have %s.\n"+
+			"Check %s before answering.\n"+
 			"Send it again, mark it as filed (it is there; it will not be sent), or skip it? [s]end again / [m]ark filed / [N]o skip: ",
-			sys.SanitizeLine(d.File), since, target, target)
+			sys.SanitizeLine(d.File), since, did, look)
 		line, err := r.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return ghctx.Hold, err

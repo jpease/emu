@@ -19,7 +19,11 @@ import (
 // clone's checked-out branch to it (wsscript.SyncScript).
 func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.SeedSource, reset string, idle workspace.Idle) error {
 	ws := workspaceVolume(idle.Slug)
-	if !dockercli.VolumeExists(context.Background(), ws) {
+	exists, err := dockercli.VolumeExists(context.Background(), ws)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return sys.Refuse(fmt.Sprintf("no workspace for %s", repo), "emu run")
 	}
 	if err := ensureImage(ctx, c); err != nil {

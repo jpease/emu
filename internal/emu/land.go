@@ -144,7 +144,7 @@ func landPush(out io.Writer, c *config.Config, root repopkg.Path, parent repopkg
 	if err := refuseQuarantinedLand(c, t); err != nil {
 		return nil, err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func preparePush(c *config.Config, root repopkg.Path, t importer.LandTarget, pp 
 // refuses here, before the combined verify runs and the window opens.
 func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions, tasks TaskLandables) (
 	plan importer.LandPlan, left []importer.LeftOutDoc, err error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return importer.LandPlan{}, nil, err
 	}

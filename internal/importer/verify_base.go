@@ -72,7 +72,7 @@ func trunkBase(repo, trunk string) baseRef {
 // verified (no base ref, no common history, or the commit already in b) is a result that did not run, with why. The
 // run is cached by base commit and Verification.Key in v.BaseStore, so the same base runs once however many branches or
 // emu verify runs share it. It is information only: it never changes whether the commit is flagged.
-func (v Verification) baseOf(job VerifyJob, b baseRef) *VerifyResult {
+func (v Verification) baseOf(ctx context.Context, job VerifyJob, b baseRef) *VerifyResult {
 	skip := func(commit, why string) *VerifyResult {
 		return &VerifyResult{Commit: commit, Command: job.Command, Reason: why}
 	}
@@ -98,7 +98,7 @@ func (v Verification) baseOf(job VerifyJob, b baseRef) *VerifyResult {
 		}
 	}
 	job.Commit, job.Branch, job.Tree = base, baseBranch, treeOf(job.Repo, base)
-	r := v.run(job)
+	r := v.run(ctx, job)
 	if r.reusable() {
 		if err := cacheResult(v.BaseStore, cache, r, func(e VerifyResult) bool { return isBase(e, job, base) }); err != nil {
 			fmt.Fprintf(os.Stderr, "emu: the base verify result was not saved, so the next run runs it again: %v\n", err)

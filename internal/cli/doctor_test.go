@@ -285,6 +285,28 @@ func TestDoctorLegacyVolumesAreNotAFailedRequirement(t *testing.T) {
 	}
 }
 
+func TestSchedulesReap(t *testing.T) {
+	const commented = "# * * * * * $HOME/.local/bin/emu reap"
+	const active = "* * * * * $HOME/.local/bin/emu reap"
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{commented, false},
+		{" \t# * * * * * emu reap", false},
+		{active, true},
+		{commented + "\n" + active, true},
+		{"* * * * * emu reap # every minute", true},
+		{"Wed 2026-12-23 12:00:00 UTC 40s left Wed 2026-12-23 11:59:00 UTC 19s ago emu-reap.timer emu-reap.service", true},
+		{"0 3 * * * backup", false},
+	} {
+		if got := schedulesReap(tc.in); got != tc.want {
+			t.Errorf("schedulesReap(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestLaunchctlProgram(t *testing.T) {
 	out := "gui/501/com.emu.reap = {\n\tstate = not running\n\tprogram = /Users/u/.local/bin/emu\n\targuments = {\n\t\t/Users/u/.local/bin/emu\n\t\treap\n\t}\n}\n"
 	if got := launchctlProgram(out); got != "/Users/u/.local/bin/emu" {

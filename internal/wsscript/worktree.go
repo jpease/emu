@@ -5,6 +5,9 @@ package wsscript
 // git refuses a ref that is also a directory of refs, and the main work tree keeps emu-wip-export.
 const WorktreeBranchPrefix = "emu-wip-worktree/"
 
+// StashBranchPrefix is where export puts the stash entries: branch emu-stash/<n>, n counting from the newest.
+const StashBranchPrefix = "emu-stash/"
+
 // worktreeFuncs are the shell functions export, status, clean and size share, so all see the same trees. They run
 // under the macOS guest's bash 3.2 too, with /work/ moved by the VM driver.
 //
@@ -20,7 +23,13 @@ const WorktreeBranchPrefix = "emu-wip-worktree/"
 //
 // emu_tree prints the tree export commits for the work tree git is pointed at, built with index $1 and excludes file
 // $2 (core.excludesFile is GIT_CONFIG_KEY_2 in both scripts), or nothing when it matches HEAD's tree. An unborn HEAD
-// is compared with no tree.
+// is compared with the empty tree. It asks git status for untracked files itself, whatever status.showUntrackedFiles says in
+// the clone. An untracked repository inside the work tree is left out of the tree, and its absolute path is appended
+// to file $3, NUL-terminated; so is the path of a gitlink whose directory holds a .git, which stays in the tree. A
+// linked worktree of list $4 (emu_worktrees' output) is never listed there: it gets a branch of its own. Pathspecs
+// leave the repositories out because a ! rule of the repo's .gitignore outranks the excludes file.
+//
+// emu_report_repo appends path $1, NUL-terminated, to file $2, unless it is a linked worktree of list $3.
 //
 // emu_commit commits tree $1 with message $2 onto HEAD (no parent when HEAD is unborn) and prints it.
 //
@@ -53,17 +62,46 @@ emu_nested() {
     case $p in "$1"/*) printf '/%s/\n' "$(printf '%s' "${p#"$1"/}" | sed 's/[][*?\\ ]/\\&/g')" ;; esac
   done < "$2"
 }
+emu_report_repo() {
+  local w
+  while IFS=$'\t' read -r _ w; do
+    if [ "$w" = "$1" ]; then return 0; fi
+  done < "$3"
+  printf '%s\0' "$1" >> "$2"
+}
 emu_tree() {
-  local head t
-  t=$(GIT_CONFIG_VALUE_2=$2 git status --porcelain) || return 1
-  [ -n "$t" ] || return 0
+  local head t p top
+  local -a skip
+  skip=()
+  top=$(pwd -P)
+  t=$(GIT_CONFIG_VALUE_2=$2 git status --porcelain --untracked-files=normal) || return 1
   if head=$(git rev-parse -q --verify 'HEAD^{tree}'); then
     GIT_INDEX_FILE=$1 git read-tree HEAD || return 1
   else
-    head=
+    head=$(git hash-object -t tree /dev/null) || return 1
     GIT_INDEX_FILE=$1 git read-tree --empty || return 1
   fi
-  GIT_CONFIG_VALUE_2=$2 GIT_INDEX_FILE=$1 git add -A || return 1
+  GIT_CONFIG_VALUE_2=$2 GIT_INDEX_FILE=$1 git ls-files -o -z --exclude-standard > "$1.others" || return 1
+  while IFS= read -r -d '' p; do
+    case $p in
+      */)
+        p=${p%/}
+        skip+=(":(top,exclude,literal)$p")
+        emu_report_repo "$top/$p" "$3" "$4" || return 1
+        ;;
+    esac
+  done < "$1.others"
+  GIT_INDEX_FILE=$1 git ls-files -s -z > "$1.staged" || return 1
+  while IFS= read -r -d '' p; do
+    case $p in
+      "160000 "*)
+        p=${p#*$'\t'}
+        if [ -e "$p/.git" ]; then emu_report_repo "$top/$p" "$3" "$4" || return 1; fi
+        ;;
+    esac
+  done < "$1.staged"
+  [ -n "$t" ] || return 0
+  GIT_CONFIG_VALUE_2=$2 GIT_INDEX_FILE=$1 git add -A -- . ${skip[@]+"${skip[@]}"} || return 1
   t=$(GIT_INDEX_FILE=$1 git write-tree) || return 1
   [ "$t" = "$head" ] || echo "$t"
 }

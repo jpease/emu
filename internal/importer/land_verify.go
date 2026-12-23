@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	repopkg "github.com/jpease/emu/internal/repo"
 )
@@ -91,10 +90,10 @@ func (v Verification) runCombined(p LandPlan, slug repopkg.Slug, kept *VerifyRes
 	if kept != nil {
 		r = asCombined(*kept, p.Combined)
 	} else {
-		r = v.run(job)
+		r = v.run(context.Background(), job)
 	}
 	if r.Executed() {
-		r.Base = v.baseOf(job, headBase)
+		r.Base = v.baseOf(context.Background(), job, headBase)
 	}
 	return r
 }
@@ -116,18 +115,7 @@ func newCombinedRepo(host string, mkdir func() (string, error), commit string) (
 		return combinedRepo{}, err
 	}
 	r := combinedRepo{dir: dir}
-	ctx := context.Background()
-	objects, err := repopkg.Git(ctx, host, "rev-parse", "--git-path", "objects")
-	if err == nil {
-		_, err = repopkg.Git(ctx, dir, "init", "-q", "--bare")
-	}
-	if err == nil {
-		objects = strings.TrimSpace(objects)
-		if !filepath.IsAbs(objects) {
-			objects = filepath.Join(host, objects)
-		}
-		err = os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
-	}
+	err = repopkg.InitBorrowing(context.Background(), host, dir)
 	if err == nil {
 		err = updateRefs(dir, "create "+combinedRefs+commit+" "+commit+"\n")
 	}

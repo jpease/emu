@@ -141,10 +141,11 @@ func checkGoldenImagesFor(golden, want string) error {
 
 // sessionImage is the guest image ID a session of golden runs for the policy's image extension ext ("" for the base),
 // after checkGoldenImages passed. An extension the golden lacks is refused; so is one whose copy is not the image the
-// host holds now (hostID: the owner rebuilt it since the golden was made), and one the host does not hold at all
-// (hostID ""), whose copy nothing can check. note is the notice for an extension built from an earlier definition
-// (defNow, "" when unknown).
-func sessionImage(gi goldenImages, ext imageext.Name, hostID, defNow string) (id, note string, err error) {
+// host holds now (hostID: the owner rebuilt it since the golden was made), one the host does not hold at all
+// (hostID ""), whose copy nothing can check, and one built on a base of other image sources than the golden's
+// (hostAssets, its emu.assets). note is the notice for an extension built from an earlier definition (defNow, "" when
+// unknown).
+func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow string) (id, note string, err error) {
 	if ext == "" {
 		return gi.Base.Guest, "", nil
 	}
@@ -159,6 +160,9 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, defNow string) (id
 		case hostID != im.Host:
 			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s is not the image this host holds now (rebuilt since the golden was made)", ext.Tag()),
 				"emu vm golden linux")
+		case hostAssets != gi.Base.Assets:
+			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s was built on an earlier base than the golden's own", ext.Tag()),
+				"emu build refresh, then emu vm golden linux")
 		}
 		if defNow != "" && im.Def != defNow {
 			note = imageext.Edited.Warning(ext, "")
@@ -166,22 +170,24 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, defNow string) (id
 		return im.Guest, note, nil
 	}
 	return "", "", sys.Refuse(fmt.Sprintf("the Linux golden holds no image for the extension %s that this repo's policy names (image = %q)", ext, string(ext)),
-		"emu build "+string(ext)+", then emu vm golden linux")
+		"emu build refresh, then emu build "+string(ext)+", then emu vm golden linux")
 }
 
-// resolveSessionImage is sessionImage for golden and ext with what the host says now: the ID of its emu-<ext>:latest
-// in the host's image cache and the extension's definition.
-func resolveSessionImage(ctx context.Context, c *config.Config, golden string, ext imageext.Name) (id, note string, err error) {
+// resolveSessionImage is sessionImage for golden and ext with what the host says now: the ID and emu.assets of its
+// emu-<ext>:latest in the host's image cache and the extension's definition.
+func resolveSessionImage(c *config.Config, golden string, ext imageext.Name) (id, note string, err error) {
 	gi, err := readGoldenImages(golden)
 	if err != nil {
 		return "", "", err
 	}
-	var hostID, def string
+	var hostID, hostAssets, def string
 	if ext != "" {
-		hostID, _ = imageext.StoreImages(imageStore(c)).ImageID(ctx, ext.Tag())
+		if im, err := imageStore(c).Local(ext.Tag()); err == nil {
+			hostID, hostAssets = im.ID(), im.Labels[dockerdriver.LabelAssets]
+		}
 		def, _ = imageext.DefDigest(imageext.Dir(c.ConfigDir, ext))
 	}
-	return sessionImage(gi, ext, hostID, def)
+	return sessionImage(gi, ext, hostID, hostAssets, def)
 }
 
 // imageIDShape is an image ID as docker image inspect prints it.
@@ -194,8 +200,7 @@ var errNoBase = errors.New("no session image for this emu's image sources")
 // sessionImages is what `emu vm golden linux` loads, all from the host's image cache st. The base, tagged c.Image: the
 // published session image image.pin pins for this binary's image/ sources, pulled into st (D-510); when none is pinned
 // for them, the one emu build made from them in the build VM, refused (errNoBase) when there is none. Then each image
-// extension defined under the config directory that emu build made on that base (current or edited since); the others
-// are named and left out.
+// extension defined under the config directory that the golden can take with it (sessionExtensions).
 func sessionImages(ctx context.Context, c *config.Config, st registry.Store, clis *clipin.Active) (goldenImages, error) {
 	names, err := imageext.Defined(c.ConfigDir)
 	if err != nil {
@@ -205,7 +210,16 @@ func sessionImages(ctx context.Context, c *config.Config, st registry.Store, cli
 	if gi.Base, err = sessionBase(ctx, c, st, clis); err != nil {
 		return gi, err
 	}
+	gi.Extensions, err = sessionExtensions(ctx, c, st, names, gi.Base)
+	return gi, err
+}
+
+// sessionExtensions is the extensions of names a golden with the base image base takes: those emu build made on the
+// host's base (current or edited since) from the image sources base was built from. The others are named and left out.
+// An extension carries its base's emu.assets, so a local build of the pinned image's sources matches, whatever its ID.
+func sessionExtensions(ctx context.Context, c *config.Config, st registry.Store, names []string, base goldenImage) ([]goldenImage, error) {
 	im := imageext.StoreImages(st)
+	var out []goldenImage
 	for _, s := range names {
 		n, err := imageext.ParseName(s)
 		if err != nil {
@@ -218,12 +232,16 @@ func sessionImages(ctx context.Context, c *config.Config, st registry.Store, cli
 		}
 		ext, err := st.Local(n.Tag())
 		if err != nil {
-			return goldenImages{}, err
+			return nil, err
 		}
-		gi.Extensions = append(gi.Extensions, goldenImage{Ref: n.Tag(), Host: ext.ID(), Local: n.Tag(), Ext: string(n),
+		if ext.Labels[dockerdriver.LabelAssets] != base.Assets {
+			sys.Info("not loading %s into the Linux golden: built on an earlier base than the golden's (emu build refresh, then emu vm golden linux)", n.Tag())
+			continue
+		}
+		out = append(out, goldenImage{Ref: n.Tag(), Host: ext.ID(), Local: n.Tag(), Ext: string(n),
 			Def: ext.Labels[imageext.LabelDef], BaseID: ext.Labels[imageext.LabelBase]})
 	}
-	return gi, nil
+	return out, nil
 }
 
 // sessionBase is the base of sessionImages: pinned and pulled, or emu build's, built from this binary's image sources.
@@ -271,7 +289,7 @@ const linuxLoadBoot = 45 * time.Minute
 // `docker save` of the host image IDs gi records), records the guest's image IDs into gi after checking each loaded
 // image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
-	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, g.mem)
+	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, "", g.mem)
 	if err != nil {
 		return err
 	}
@@ -423,8 +441,18 @@ func writeGoldenImages(golden string, gi goldenImages) error {
 	return config.WriteAtomic(linuxGoldenImages(golden), append(b, '\n'), 0o600)
 }
 
-// linuxGoldenName names a golden by the digest of its disk archive and the session images loaded into it.
-func linuxGoldenName(archiveDigest string, gi goldenImages) string {
-	sum := sha256.Sum256([]byte(archiveDigest + "\n" + gi.key()))
+// diskKey is what a disk of diskGB adds to a bundle's name: nothing for the default size, whose names stay as they were
+// before the size counted.
+func diskKey(diskGB int) string {
+	if diskGB == linuxDefaultDisk {
+		return ""
+	}
+	return fmt.Sprintf("\ndisk-gb %d\n", diskGB)
+}
+
+// linuxGoldenName names a golden by the digest of its disk archive, the session images loaded into it and its disk's
+// size.
+func linuxGoldenName(archiveDigest string, gi goldenImages, diskGB int) string {
+	sum := sha256.Sum256([]byte(archiveDigest + "\n" + gi.key() + diskKey(diskGB)))
 	return linuxGoldenPrefix + hex.EncodeToString(sum[:])[:12] + ".bundle"
 }

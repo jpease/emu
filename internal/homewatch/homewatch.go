@@ -30,7 +30,16 @@ var Watched = []string{
 	".gitconfig", ".config/git",
 	".claude.json", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md",
 	".claude/hooks", ".claude/commands", ".claude/agents", ".claude/skills",
-	".codex/config.toml", ".codex/AGENTS.md",
+	".codex/config.toml", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".codex/hooks.json", ".codex/rules", ".codex/skills",
+	// omp's agent directory entry by entry: its sessions, blobs and databases change in every session. models.yml is
+	// left out, since emu links it there for a shared login.
+	".omp/agent/config.yml", ".omp/agent/settings.json", ".omp/agent/mcp.json", ".omp/agent/.mcp.json",
+	".omp/agent/AGENTS.md", ".omp/agent/RULES.md", ".omp/agent/SYSTEM.md", ".omp/agent/SYSTEM_TEMPLATE.md",
+	".omp/agent/APPEND_SYSTEM.md", ".omp/agent/agents", ".omp/agent/commands", ".omp/agent/extensions",
+	".omp/agent/hooks", ".omp/agent/instructions", ".omp/agent/prompts", ".omp/agent/rules", ".omp/agent/skills",
+	".omp/agent/tools", ".omp/plugins/package.json", ".omp/plugins/omp-plugins.lock.json",
+	// omp reads these in HOME for skills, rules, commands and context.
+	".agent", ".agents",
 	".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/extensions", ".gemini/commands",
 }
 

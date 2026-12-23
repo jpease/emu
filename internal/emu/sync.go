@@ -26,7 +26,7 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 	if err != nil {
 		return err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 	if err != nil || !repopkg.ObjectID.MatchString(commit) {
 		return "", sys.Errorf("%s has no branch %s to reset task %s's workspace to", repo, base.Name, t.Name)
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return "", err
 	}

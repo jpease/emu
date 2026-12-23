@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,5 +58,17 @@ func TestRunJSONCommandsExitCodes(t *testing.T) {
 		if code := run(tc.args, &out, &errb); code != tc.code || out.Len() != 0 || errb.Len() == 0 {
 			t.Errorf("emu %v: exit %d (want %d), stdout %q, stderr %q", tc.args, code, tc.code, out.String(), errb.String())
 		}
+	}
+}
+
+// A GIT_DIR inherited from a git alias or hook is gone before any command runs.
+func TestRunIgnoresAnInheritedGitDir(t *testing.T) {
+	t.Setenv("GIT_DIR", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := run([]string{"version"}, &out, &errb); code != 0 {
+		t.Fatalf("version: exit %d, stderr %q", code, errb.String())
+	}
+	if v, ok := os.LookupEnv("GIT_DIR"); ok {
+		t.Errorf("GIT_DIR = %q after run", v)
 	}
 }

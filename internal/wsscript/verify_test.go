@@ -118,6 +118,16 @@ func TestEmuVerifyRunsTheCommandOnACleanCloneOfHEAD(t *testing.T) {
 	}
 }
 
+// A tag named like the branch does not put "heads/" into the name the clone is checked out under.
+func TestEmuVerifyBranchBesideATagOfTheSameName(t *testing.T) {
+	f := newVerifyFixture(t, "git symbolic-ref HEAD", nil)
+	f.git(t, "-C", f.repo, "branch", "-m", "main")
+	f.git(t, "-C", f.repo, "tag", "main")
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "\nrefs/heads/main\n") {
+		t.Errorf("rc %d, want the clone on refs/heads/main:\n%s", rc, out)
+	}
+}
+
 // A file the command needs that the agent did not commit makes it fail; committed, it passes.
 func TestEmuVerifyFailsOnAnUncommittedFileTheCommandNeeds(t *testing.T) {
 	f := newVerifyFixture(t, "test -f needed.txt", nil)

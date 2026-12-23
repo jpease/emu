@@ -9,9 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +34,7 @@ type SecretStore interface {
 	Set(name, value string) error
 }
 
-// StoreAccount is the Keychain account of the MCP token store's dotenvx key.
+// StoreAccount is the Keychain account prefix of the MCP token store's dotenvx key.
 const StoreAccount = "mcp"
 
 // Record is one server's login: everything a refresh, a logout and the gateway need. It never leaves the host except
@@ -68,13 +66,6 @@ type Server struct {
 // VarName is the store variable of server name's record: MCP_TOKEN_ and the name upper-cased, - as _.
 func VarName(name string) string {
 	return "MCP_TOKEN_" + strings.ReplaceAll(strings.ToUpper(name), "-", "_")
-}
-
-// clientVar is the store variable of a registered client's credentials, keyed by issuer as revision 2026-07-28
-// requires.
-func clientVar(issuer string) string {
-	h := sha256.Sum256([]byte(issuer))
-	return "MCP_CLIENT_" + strings.ToUpper(hex.EncodeToString(h[:8]))
 }
 
 // Values are base64url of the JSON, so a store line never needs quoting and dotenvx can encrypt a plaintext store.
@@ -123,7 +114,7 @@ func Void(r Record, s Server) string {
 	return ""
 }
 
-// client is one registered OAuth client, stored per issuer.
+// client is one OAuth client, as a registration answers.
 type client struct {
 	ID     string `json:"client_id"`
 	Secret string `json:"client_secret,omitempty"`
@@ -162,12 +153,20 @@ func OpenStore(stateDir, envPath string) (SecretStore, error) {
 		return nil, err
 	}
 	if envEnc {
-		if err := enc.Encrypt(); err != nil {
+		if err := encryptOnce(enc.Encrypt); err != nil {
 			return nil, fmt.Errorf("encrypting %s like the env file: %w", path, err)
 		}
 		return enc, nil
 	}
 	return PlainStore{Path: path}, nil
+}
+
+// encryptOnce runs encrypt and takes a store another process encrypted first as done.
+func encryptOnce(encrypt func() error) error {
+	if err := encrypt(); !errors.Is(err, secretstore.ErrAlreadyEncrypted) {
+		return err
+	}
+	return nil
 }
 
 // PrivateDir makes dir (and its parents) and sets it to mode 700.

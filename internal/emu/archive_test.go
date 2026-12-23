@@ -105,6 +105,53 @@ func TestSelfContainedAddsTheCommitsTheBundleBuildsOn(t *testing.T) {
 	}
 }
 
+// Completing a bundle under a GIT_DIR naming the host, as from a git alias, leaves the host a work tree.
+func TestSelfContainedIgnoresAnInheritedGitDir(t *testing.T) {
+	host, agent := agentClone(t)
+	base := gitT(t, host, "rev-parse", "HEAD")
+	writeFile(t, agent, "more.txt")
+	gitT(t, agent, "add", "-A")
+	gitT(t, agent, "commit", "-qm", "more")
+	bundle, err := exportWith(t, agent, []string{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(host, ".git"))
+	if err := repo.DropGitEnv(); err != nil {
+		t.Fatal(err)
+	}
+	if out, thin, err := selfContained(context.Background(), bundle, host, 1<<30); err != nil || out == bundle || thin != "" {
+		t.Errorf("selfContained = %q, %q, %v; want a completed bundle", out, thin, err)
+	}
+	if got := gitT(t, host, "config", "core.bare"); got != "false" {
+		t.Errorf("the host's core.bare = %s", got)
+	}
+}
+
+// A SHA-256 host's bundle is completed from it too: the scratch repository takes the host's object format.
+func TestSelfContainedCompletesASHA256Bundle(t *testing.T) {
+	t.Setenv("GIT_DEFAULT_HASH", "sha256")
+	host, agent := agentClone(t)
+	base := gitT(t, host, "rev-parse", "HEAD")
+	if len(base) != 64 {
+		t.Fatalf("host commit %q is not SHA-256", base)
+	}
+	writeFile(t, agent, "more.txt")
+	gitT(t, agent, "add", "-A")
+	gitT(t, agent, "commit", "-qm", "more")
+	bundle, err := exportWith(t, agent, []string{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, thin, err := selfContained(context.Background(), bundle, host, 1<<30)
+	if err != nil || out == bundle || thin != "" {
+		t.Fatalf("selfContained = %q, %q, %v; want a new bundle with no prerequisite", out, thin, err)
+	}
+	if n, err := bundlePrerequisites(out); err != nil || n != 0 {
+		t.Errorf("the completed bundle names %d prerequisites, %v", n, err)
+	}
+}
+
 // A file that is no bundle, or whose header line is too long to be one, is refused.
 func TestBundlePrerequisitesRefusesWhatIsNoBundle(t *testing.T) {
 	dir := t.TempDir()

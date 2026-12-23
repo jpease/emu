@@ -32,7 +32,7 @@ func allowConfig(t *testing.T) *config.Config {
 	if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte(commentedPolicy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &config.Config{Root: root, ConfigDir: cfg}
+	return &config.Config{Root: root, ConfigDir: cfg, TmpDir: t.TempDir()}
 }
 
 const commentedPolicy = "# my policy\ntool = \"claude\"\nallow_dev = [\n  \"mine.example\", # for the build\n]\n\n[repo.\"/\"]\ntool = \"codex\"\n"

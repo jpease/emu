@@ -266,7 +266,8 @@ func quoted(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-// install writes the record, then the job definition, and loads it.
+// install writes the record, then the job definition, and loads it. The name is free (refuseTaken), so an outcome
+// found under it is a removed schedule's and is deleted first.
 func (h Host) install(rec Record, j Job) error {
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -275,7 +276,10 @@ func (h Host) install(rec Record, j Job) error {
 	if err := os.MkdirAll(h.recordDir(), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(h.recordPath(rec.Name), append(data, '\n'), 0o600); err != nil {
+	if err := h.clearOutcome(rec.Name); err != nil {
+		return err
+	}
+	if err := config.WriteAtomic(h.recordPath(rec.Name), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	return h.Agents.Install(j)
@@ -361,12 +365,12 @@ func List(h Host, asJSON bool) error {
 		}
 		own, _ := r.quiet()
 		w, source := QuietWhich(own, global)
-		o, err := h.outcome(r.Name)
+		paused, reason, err := h.lsPause(r.Name)
 		if err != nil {
 			return err
 		}
-		out = append(out, Listed{Record: r, Log: log, Last: last, Quiet: w.String(), QuietSource: source, Paused: o.Paused(),
-			PausedReason: o.lsReason(r.Name), StaleEnv: h.staleEnv(r.Name)})
+		out = append(out, Listed{Record: r, Log: log, Last: last, Quiet: w.String(), QuietSource: source, Paused: paused,
+			PausedReason: reason, StaleEnv: h.staleEnv(r.Name)})
 	}
 	if asJSON {
 		return sys.WriteJSON(h.Out, out)
@@ -392,6 +396,19 @@ func List(h Host, asJSON bool) error {
 		_, _ = fmt.Fprintf(h.Out, "  last: %s\n", last)
 	}
 	return nil
+}
+
+// lsPause is whether ls shows schedule name as paused, and why. An unreadable outcome pauses its own schedule alone.
+func (h Host) lsPause(name string) (paused bool, reason string, err error) {
+	o, err := h.outcome(name)
+	var bad badOutcome
+	if errors.As(err, &bad) {
+		return true, "last outcome unreadable: " + bad.Error(), nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return o.Paused(), o.lsReason(name), nil
 }
 
 // staleEnv is what StaleEnv finds in schedule name's job environment against what emu uses now; nothing when it
@@ -465,7 +482,7 @@ func (h Host) records() ([]Record, error) {
 	return recs, nil
 }
 
-// lastTail is how much of a log lastResult reads: the end, where the last run's lines are.
+// lastTail is how much of a log lastResult reads first: the end, where the last run's lines usually are.
 const lastTail = 64 << 10
 
 // isResultLine reports whether line is one emu logged for name: an RFC 3339 UTC timestamp, then the marker. Session
@@ -481,7 +498,8 @@ func isResultLine(line []byte, name string) bool {
 	return bytes.HasPrefix(line[len(stamp):], []byte(logMarker(name)))
 }
 
-// lastResult is the last line runScript logged for name in log; "" when there is none or no log yet.
+// lastResult is the last line emu logged for name in log; "" when there is none within sessionCap + lastTail of the
+// end, or no log yet. The larger window holds all of one run's session output and emu's lines around it.
 func lastResult(log, name string) (string, error) {
 	f, err := os.Open(log)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -495,14 +513,25 @@ func lastResult(log, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if st.Size() > lastTail {
-		if _, err := f.Seek(st.Size()-lastTail, io.SeekStart); err != nil {
-			return "", err
+	for _, window := range []int64{lastTail, sessionCap + lastTail} {
+		line, err := lastIn(f, st.Size(), window, name)
+		if err != nil || line != "" || window >= st.Size() {
+			return line, err
 		}
 	}
-	data, err := io.ReadAll(f)
+	return "", nil
+}
+
+// lastIn is the last line emu logged for name in the window bytes of f that end at size, which a run still appending
+// does not move. A line the window's start cuts is dropped: what is left of a session line could pass for emu's.
+func lastIn(f *os.File, size, window int64, name string) (string, error) {
+	from := max(0, size-window)
+	data, err := io.ReadAll(io.NewSectionReader(f, from, size-from))
 	if err != nil {
 		return "", err
+	}
+	if from > 0 {
+		_, data, _ = bytes.Cut(data, []byte("\n"))
 	}
 	lines := bytes.Split(data, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -606,16 +635,21 @@ func quarantined(c *config.Config, root string) (string, error) {
 	return "", nil
 }
 
-// endReason is how the newest session of the repo at root that ended at or after since ended, from the session record;
-// "" when none did. Times in the record are whole seconds, so since is truncated to match.
+// endReason is how the newest session of the workspace of the repo at root, its tasks' apart, that ended at or after
+// since ended, from the session record; "" when none did. Times in the record are whole seconds, so since is truncated
+// to match.
 func endReason(c *config.Config, root string, since time.Time) (string, error) {
-	evs, err := workspace.ReadSessions(c, repo.Slug{})
+	slug, err := repoSlug(root)
+	if err != nil {
+		return "", err // an empty slug would read every repo's sessions
+	}
+	evs, err := workspace.ReadSessions(c, slug)
 	if err != nil {
 		return "", err
 	}
 	since = since.Truncate(time.Second)
 	for i := len(evs) - 1; i >= 0; i-- {
-		if e := evs[i]; e.Event == workspace.EventEnd && e.Repo == root && !e.Time.Before(since) {
+		if e := evs[i]; e.Event == workspace.EventEnd && !e.Time.Before(since) {
 			return e.Reason, nil
 		}
 	}

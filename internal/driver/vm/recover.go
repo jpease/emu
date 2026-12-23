@@ -111,9 +111,10 @@ func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error
 	return sc, nil
 }
 
-// recoveryPlan is the boot emu import makes of a leftover clone: no tool, the VM sized by policy, and emu-vm's
-// deadline at the export grace. A Linux clone's also has the admin, whose login fixes the workspace's ownership before
-// the export (D-475): its session may have had a Docker engine.
+// recoveryPlan is the boot emu import makes of a leftover clone: no tool and the VM sized by policy. It has no timeout,
+// so its deadline is the moment it takes its slot and emu-vm's is the export grace after that. A Linux clone's also has
+// the admin, whose login fixes the workspace's ownership before the export (D-475): its session may have had a Docker
+// engine.
 func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, "")
 	if err != nil {
@@ -123,14 +124,13 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	if p.size, err = d.sizeFor(o, repoRoot); err != nil {
 		return sessionPlan{}, err
 	}
-	pol, err := policy.LoadPolicy(d.c.ConfigDir) // the export leaves out what the repo's policy says, as a session's does
+	pol, err := policy.Load(d.c) // the export leaves out what the repo's policy says, as a session's does
 	if err != nil {
 		return sessionPlan{}, err
 	}
 	pol.Apply(&o, repoRoot, driver.Defaults{})
 	p.homeExclude = o.HomeExclude
 	p.patterns = patterns
-	p.deadline = d.fx.clk.now()
 	if d.plat.linux {
 		if p.admin, err = d.admin(); err != nil {
 			return sessionPlan{}, err
@@ -140,7 +140,8 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 }
 
 // recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Any
-// failure keeps the clone.
+// failure keeps the clone. A signal ends it with exit status 130 (interrupted); a session cancelled by its disk floor
+// or lost egress keeps its error.
 func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
 	if d.plat.linux {
 		if err := checkVsockClone(clone); err != nil {
@@ -150,7 +151,7 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 	s := d.newSession(ctx, p)
 	defer s.close()
 	sys.Info("booting %s, left unexported by an earlier session, to export it", clone)
-	err := s.boot(s.ctx, clone, "recovery", false)
+	err := s.boot(s.ctx, clone, "recovery", p.wait)
 	if err != nil && s.vm != nil && strings.Contains(s.vm.stderr.String(), vmLimitText) {
 		err = blocked(err) // the host's VM limit (golden_boot.go reports it as a refusal of a VM emu does not manage)
 	}
@@ -160,8 +161,17 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 	if err == nil {
 		err = sys.InSpan(s.ctx, "export", s.export)
 	}
-	s.teardown(s.ctx, err != nil)
+	s.teardown(context.WithoutCancel(s.ctx), err != nil)
+	if s.breached.Load() || s.egressLost.Load() {
+		return err
+	}
 	return sys.InterruptOr(s.ctx, err)
+}
+
+// interrupted reports whether err is that of a recovery a signal ended, which is no failure of its clone.
+func interrupted(err error) bool {
+	var exit sys.ExitError
+	return errors.As(err, &exit) && exit.Code == 130
 }
 
 // discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: the one way short of
@@ -205,6 +215,9 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	if err := d.removeUnstarted(sc.discard); err != nil {
 		return err
 	}
+	if err := d.removeExported(sc.exported); err != nil {
+		return err
+	}
 	if len(sc.leftover) == 0 {
 		return nil
 	}
@@ -212,9 +225,10 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	if err != nil {
 		return err
 	}
+	rp.wait, rp.waitFlag = p.wait, p.waitFlag
 	for _, clone := range sc.leftover {
 		if err := d.recoverClone(ctx, rp, clone); err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
 			return leftoverFailure(clone, "its export failed", err, "nothing ran: try emu import, then run again")
@@ -223,10 +237,21 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	return nil
 }
 
+// removeExported deletes clones whose export the store recorded (emu run killed between export and delete).
+func (d *Driver) removeExported(clones []string) error {
+	for _, b := range clones {
+		if err := d.fx.removeAll(b); err != nil {
+			return err
+		}
+		sys.Info("deleted %s: its workspace was exported", b)
+	}
+	return nil
+}
+
 // removeUnstarted deletes clones a session was killed in before its workspace went in, with a note. The store holds
-// everything they had: the stored tars and export, and the pending seed, syncs and include tar its start had not
-// applied. What the guest's disk held, a half-extracted tree and a host key nobody pinned, is no work and not worth
-// a recovery boot, which would export it over the store's last good copy.
+// everything they had: the stored tars and export, and the queued seed, syncs and include tar, which settle puts back
+// into the queue if the start had taken them out. What the guest's disk held, a half-extracted tree and a host key
+// nobody pinned, is no work and not worth a recovery boot, which would export it over the store's last good copy.
 func (d *Driver) removeUnstarted(clones []string) error {
 	for _, b := range clones {
 		if err := d.fx.removeAll(b); err != nil {
@@ -259,11 +284,8 @@ func (d *Driver) Reap(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, b := range sc.exported {
-			if err := d.fx.removeAll(b); err != nil {
-				return err
-			}
-			sys.Info("deleted %s: its workspace was exported", b)
+		if err := d.removeExported(sc.exported); err != nil {
+			return err
 		}
 		unstarted = append(unstarted, sc.discard...)
 	}

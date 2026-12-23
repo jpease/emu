@@ -76,7 +76,7 @@ func ReconnectProxy(ctx context.Context) error {
 	for _, args := range plan {
 		out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(args...))
 		// A session that started after the listing joined its own network.
-		if err != nil && !strings.Contains(string(out), "already exists") {
+		if err != nil && !alreadyJoined(out) {
 			errs = append(errs, sys.Errorf("joining %s to %s: %s", args[len(args)-1], args[len(args)-2], strings.TrimSpace(string(out))))
 		}
 	}

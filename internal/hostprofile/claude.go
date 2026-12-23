@@ -187,8 +187,10 @@ func claudeProfile(e Env, o Options) (Profile, error) {
 			{Path: guidePath, Content: Guide, Mode: 0o600},
 		},
 		MkDirs: []string{filepath.Join(run, "tmp")},
+		// The owner's arguments follow these, so a flag that takes a list (--mcp-config, --tools) never comes last:
+		// claude would read a bare prompt as one more value of it.
 		Argv: srtArgv(e, dir, e.ToolBin, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", mcpPath,
-			"--settings", settingsPath, "--append-system-prompt-file", guidePath, "--tools", strings.Join(tools, ",")),
+			"--tools", strings.Join(tools, ","), "--settings", settingsPath, "--append-system-prompt-file", guidePath),
 		Env: map[string]string{
 			"TMPDIR": filepath.Join(run, "tmp"),
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",

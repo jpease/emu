@@ -88,7 +88,8 @@ func IsNotSetUp(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // Untracked lists the repo's untracked and ignored paths, relative to it: a directory that holds nothing tracked is
 // one entry ending in "/", so a dependency tree is one line of the sandbox's settings, not thousands. git does not
 // descend into a submodule, so each initialised one, nested ones included, is listed on its own and its paths are
-// prefixed with its directory. An uninitialised submodule holds no files and adds nothing.
+// prefixed with its directory. An uninitialised submodule holds no files and adds nothing. A symbolic link is left
+// out: srt would deny what it leads to under the link's denial, and what it leads to has a rule of its own.
 func Untracked(repo string) ([]string, error) {
 	out, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--others", "--directory").Output()
 	if err != nil {
@@ -96,9 +97,13 @@ func Untracked(repo string) ([]string, error) {
 	}
 	var paths []string
 	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" {
-			paths = append(paths, p)
+		if p == "" {
+			continue
 		}
+		if st, err := os.Lstat(filepath.Join(repo, p)); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			continue
+		}
+		paths = append(paths, p)
 	}
 	subs, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--stage").Output()
 	if err != nil {

@@ -31,8 +31,12 @@ func archiveTranscripts(ctx context.Context, c *config.Config, slug repo.Slug) {
 	if err == nil && !ok {
 		return
 	}
-	if err == nil && dockercli.VolumeExists(ctx, homeVolume(slug)) {
-		err = snapshotHome(ctx, c, src, homeVolume(slug))
+	if err == nil {
+		var exists bool
+		// A failed listing is assigned to err, so that the mark stays.
+		if exists, err = dockercli.VolumeExists(ctx, homeVolume(slug)); exists {
+			err = snapshotHome(ctx, c, src, homeVolume(slug))
+		}
 	}
 	if err == nil || errors.As(err, &transcripts.FullError{}) {
 		err = errors.Join(err, transcripts.ClearPending(c, slug))

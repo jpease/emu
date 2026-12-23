@@ -432,6 +432,14 @@ func TestTaskStatusCurrentAt(t *testing.T) {
 			t.Errorf("%s: reads %+v; want %s", tc.name, got, tc.want)
 		}
 	}
+	unrecorded := TaskStatus{State: TaskRunning, Updated: now.Add(-resumeGrace - time.Second)}
+	if got := unrecorded.CurrentAt(now); !got.StartFailed {
+		t.Errorf("resumed, runner never recorded: %+v; want start_failed", got)
+	}
+	unrecorded.Cancel = true
+	if got := unrecorded.CurrentAt(now); got.StartFailed || !got.Cancel || got.State != TaskEnded {
+		t.Errorf("cancelled, runner never recorded: %+v; want ended, cancelled, not start_failed", got)
+	}
 }
 
 // The conversation a task's tool printed and the digest of the note versioned at a resume live in the task's record,
@@ -454,6 +462,29 @@ func TestTaskRecordKeepsItsConversation(t *testing.T) {
 	}
 	if _, err := UpdateTask(c, Task{Name: tk.Name, Parent: parent}, func(*Task) {}); err == nil {
 		t.Error("updated a task under a slug the record does not hold")
+	}
+}
+
+// What a send replaced survives the record, until the send is known to have run a session.
+func TestTaskRecordKeepsWhatASendReplaced(t *testing.T) {
+	c := taskConfig(t)
+	root := initRepo(t, t.TempDir()+"/app", "init")
+	parent, _ := repo.SlugOf(root)
+	tk, _ := mustOpen(t, c, root, "fix")
+	if _, err := UpdateTask(c, tk, func(cur *Task) {
+		cur.StaleNote, cur.CancelBy = "ab12", SurfaceTerminal
+		cur.BeginSend("cd34", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := FindTask(c, parent, tk.Name)
+	if got.StaleNote != "cd34" || got.CancelBy != "" || got.Before == nil || *got.Before != (BeforeSend{StaleNote: "ab12", CancelBy: SurfaceTerminal}) {
+		t.Fatalf("record %+v, before %+v", got, got.Before)
+	}
+	got.CancelBy = SurfaceControl // a cancel that arrived meanwhile; the owner's earlier hold wins over it
+	got.SendUndelivered()
+	if got.StaleNote != "ab12" || got.CancelBy != SurfaceTerminal || got.Before != nil {
+		t.Errorf("after the undelivered send %+v", got)
 	}
 }
 

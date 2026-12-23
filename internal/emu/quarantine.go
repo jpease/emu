@@ -199,7 +199,8 @@ func printQuarantined(w io.Writer, c *config.Config, root repopkg.Path, slug rep
 			"\n    the clone is /inspect/work/repo, the HOME /inspect/home\n"
 	}
 	_, _ = fmt.Fprintf(w, `quarantined %s (workspace %s) since %s. Nothing was deleted.
-emu run, emu import, emu sync, emu clean, emu outbox --file and scheduled runs refuse it; emu gc passes it over.
+emu run, emu import, emu sync, emu clean, emu outbox --file, emu mcp file and scheduled runs refuse it; emu gc
+passes it over.
 
 Inspect without running anything from it:
 %s%s  the session record: emu log %s

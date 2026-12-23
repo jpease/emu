@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -44,6 +48,35 @@ func TestCLICheckOnlyForAttendedRuns(t *testing.T) {
 		_, _, err := runIn(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude}, root, slug, attended)
 		if want := map[bool]int{false: 0, true: 1}[attended]; checks != want || !errors.Is(err, errStopRun) {
 			t.Errorf("attended %v: %d checks (want %d), err %v", attended, checks, want, err)
+		}
+	}
+}
+
+// A schedule tick's run loads only its own repo's [repo] table, so another's stale one does not stop it; an attended
+// run still fails on it.
+func TestAScheduleTickIgnoresAnotherReposStaleTable(t *testing.T) {
+	root := commitRepo(t, "a.go")
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: t.TempDir()}
+	gone := filepath.Join(c.ConfigDir, "gone")
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), fmt.Appendf(nil, "[repo.%q]\nnet = \"llm\"\n", gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldNeed, oldDrivers, oldCheck := needDocker, hostDrivers, cliCheck
+	t.Cleanup(func() { needDocker, hostDrivers, cliCheck = oldNeed, oldDrivers, oldCheck })
+	needDocker = func(context.Context) error { return nil }
+	b := stopAtDoctor{withDefaults{&fakeBackend{kind: workspace.KindContainer}}}
+	hostDrivers = func(c *config.Config) driver.Registry { return driver.Registry{Container: b, Pinned: pinnedRoute(c)} }
+	cliCheck = func(context.Context, *config.Config, driver.Driver, *driver.RunOptions, repo.Path) error {
+		return errStopRun
+	}
+	for _, tick := range []string{"1", ""} {
+		t.Setenv(ScheduleTickEnv, tick)
+		_, err := runRepo(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude, RepoArg: root.String()}, true)
+		if tick != "" && !errors.Is(err, errStopRun) {
+			t.Errorf("tick: %v; want the run to reach the session", err)
+		}
+		if tick == "" && (err == nil || !strings.Contains(err.Error(), "the path does not exist")) {
+			t.Errorf("attended: %v; want the stale table named", err)
 		}
 	}
 }

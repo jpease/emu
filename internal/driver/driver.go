@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
@@ -71,6 +72,8 @@ type Session struct {
 	// ChatGPT login): the route's forwarder holds it beside any env-file key, and the files that point the tool
 	// at the forwarder go into Login (StageKeyFiles). nil for none.
 	LoginKey *tool.HeldKey
+	// LoginExpires is when the shared login's access token ends; zero for none.
+	LoginExpires time.Time
 	// Publish is the session's published ports on its leased address (emu run --publish, policy publish); the zero
 	// value for none. The backend stops publishing them when the session ends.
 	Publish Published
@@ -126,7 +129,7 @@ type Driver interface {
 	// Live names what is still using slug's workspace beyond the per-repo lock (running containers).
 	Live(ctx context.Context, slug repo.Slug) ([]string, error)
 
-	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) error
+	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) (seeded bool, err error)
 	// Sync fetches src into the workspace's clone under refs/host/ (emu sync), or queues it for the next session.
 	// With reset, a commit src holds ("" for none), the clone's checked-out branch is then reset to it (emu task send
 	// --base, D-300).

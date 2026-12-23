@@ -310,25 +310,27 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{
 			name: "log", summary: "print the gateway's audit log of a repo", usage: mcpLogUsage,
 			parse: parseMCPLog, operands: []valueHint{dir("repo")},
-			flags: []flagSpec{{"--json", valueHint{}, "print the entries as a JSON array"}},
+			flags: []flagSpec{{"--task", text("NAME"), "the log of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the entries as a JSON array"}},
 		},
 		{
 			name: "queue", summary: "list the write calls sessions queued for you to confirm", usage: mcpQueueUsage,
 			parse: parseMCPQueue, operands: []valueHint{dir("repo")},
-			flags: []flagSpec{{"--json", valueHint{}, "print the calls as a JSON array"}},
+			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the calls as a JSON array"}},
 		},
 		{
 			name: "show", summary: "print one queued call with its arguments as stored", usage: mcpShowUsage,
 			parse: parseMCPShow, operands: []valueHint{text("ID"), dir("repo")},
+			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
 		},
 		{
 			name: "file", summary: "run queued calls on the host after confirming each", usage: mcpFileUsage,
 			parse: parseMCPFile, operands: []valueHint{dir("repo")}, // then queued call IDs, which completion cannot offer
-			flags: []flagSpec{{"--yes", valueHint{}, "answer yes for queued calls whose tool and definition are unchanged"}},
+			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--yes", valueHint{}, "answer yes for queued calls whose tool and definition are unchanged"}},
 		},
 		{
 			name: "drop", summary: "delete one queued call without running it", usage: mcpDropUsage,
 			parse: parseMCPDrop, operands: []valueHint{text("ID"), dir("repo")},
+			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
 		},
 	}},
 	{name: "schedule", summary: "unattended emu runs on a timer (macOS launchd)", usage: scheduleUsage, sub: []commandSpec{
@@ -477,7 +479,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				parse: parseGoldenLinux,
 				flags: []flagSpec{
 					{"--file", file("ARCHIVE"), "use a locally built disk archive instead of the published image (no pin checks it)"},
-					{"--disk-gb", text("N"), "the golden's disk size in GB (default 32)"},
+					{"--disk-gb", text("N"), "the golden's disk size in GB (default: the current golden's, else 32)"},
 				},
 			},
 		}},

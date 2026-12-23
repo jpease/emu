@@ -100,6 +100,82 @@ func statusOfCloneAt(t *testing.T, host, agent string, slug repo.Slug, hostHead 
 	return workspace.ProbeOutcome(string(out), sys.StatusOf(err), view)
 }
 
+// A clone configured to hide untracked files still has its new ones exported and counted, in the main work tree and a
+// linked one; ignored files stay nothing to lose.
+func TestStatusCountsUntrackedFilesDespiteConfig(t *testing.T) {
+	slug := repo.Slug{S: "s"}
+	for _, tc := range []struct{ name, dir, branch string }{
+		{"main work tree", "", "emu-wip-export"},
+		{"linked worktree", ".worktrees/a", "emu-wip-worktree/a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, agent := agentClone(t)
+			if err := os.WriteFile(filepath.Join(host, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, host, "add", "-A")
+			gitT(t, host, "commit", "-qm", "ignore")
+			gitT(t, agent, "pull", "-q")
+			gitT(t, agent, "config", "status.showUntrackedFiles", "no")
+			dir := filepath.Join(agent, tc.dir)
+			if tc.dir != "" {
+				gitT(t, agent, "worktree", "add", "-q", "-b", "wt/a", dir)
+			}
+			writeFile(t, dir, "build.log")
+			if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{}) {
+				t.Fatalf("ignored file: %+v, want nothing to lose", st)
+			}
+			writeFile(t, dir, "new.txt")
+			if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{Dirty: true}) {
+				t.Fatalf("hidden untracked file: %+v, want uncommitted changes", st)
+			}
+			bundle, err := runExport(t, agent)
+			if err != nil {
+				t.Fatalf("export: %v", err)
+			}
+			if files := gitT(t, agent, "ls-tree", "-r", "--name-only", tc.branch); !strings.Contains(files, "new.txt") {
+				t.Errorf("%s holds %q, want new.txt", tc.branch, files)
+			}
+			if err := importer.ImportBundle(host, slug, bundle, importer.Acceptance{}, importer.Verification{}); err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{}) {
+				t.Errorf("after import: %+v, want nothing to lose", st)
+			}
+		})
+	}
+}
+
+// A workspace on a branch without a commit is measured like any other, with or without other branches.
+func TestStatusOnAnUnbornBranch(t *testing.T) {
+	slug := repo.Slug{S: "s"}
+	for _, otherBranches := range []bool{true, false} {
+		host, agent := agentClone(t)
+		gitT(t, agent, "checkout", "-q", "--orphan", "pages")
+		if !otherBranches {
+			gitT(t, agent, "branch", "-q", "-D", "main")
+		}
+		if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{Dirty: true}) {
+			t.Fatalf("other branches=%v: %+v, want uncommitted changes", otherBranches, st)
+		}
+		bundle, err := runExport(t, agent)
+		if err != nil {
+			t.Fatalf("export: %v", err)
+		}
+		if err := importer.ImportBundle(host, slug, bundle, importer.Acceptance{}, importer.Verification{}); err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{}) {
+			t.Errorf("other branches=%v, after import: %+v, want nothing to lose", otherBranches, st)
+		}
+		c := gitT(t, agent, "commit-tree", "-p", "origin/main", "-m", "other", "origin/main^{tree}")
+		gitT(t, agent, "branch", "other", c)
+		if st := statusOfClone(t, host, agent, slug); st != (workspace.WorkState{Commits: 1}) {
+			t.Errorf("other branches=%v, commit on another branch: %+v, want 1 commit", otherBranches, st)
+		}
+	}
+}
+
 func TestStatusScript(t *testing.T) {
 	host, agent := agentClone(t)
 	slug := repo.Slug{S: "s"}

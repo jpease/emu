@@ -2196,3 +2196,43 @@ func TestProvisionGuestHasAFloor(t *testing.T) {
 		t.Errorf("%s is left after the failed provision", clone)
 	}
 }
+
+// vm_dir's golden locks: one holder per name, named in the refusal, until it is released.
+func TestLockGolden(t *testing.T) {
+	m := images{dir: t.TempDir()}
+	release, err := m.lockGolden("linux", "emu vm golden linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.lockGolden("linux", "emu vm golden linux"); err == nil || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
+		t.Errorf("a second holder: %v; want a refusal naming the first", err)
+	}
+	other, err := m.lockGolden("trial-x", "emu vm golden provision --trial x")
+	if err != nil {
+		t.Fatalf("another name: %v", err)
+	}
+	other()
+	release()
+	again, err := m.lockGolden("linux", "emu vm golden linux")
+	if err != nil {
+		t.Fatalf("after the release: %v", err)
+	}
+	again()
+}
+
+// A second run that builds the same trial golden is refused before it runs anything.
+func TestProvisionTrialRefusesASecondRun(t *testing.T) {
+	r := newRig(t)
+	e := goldenEnv(r)
+	release, err := e.img.lockGolden("trial-x", "emu vm golden provision --trial x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := e.provision(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "running already") {
+		t.Errorf("provision: %v; want a refusal", err)
+	}
+	if got := r.log(); len(got) != 0 {
+		t.Errorf("events %q; want none", got)
+	}
+}

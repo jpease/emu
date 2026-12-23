@@ -406,8 +406,8 @@ func (s *Server) openFilled(w http.ResponseWriter, r *http.Request, p string,
 }
 
 // fillOnce has the cache file p filled by fill, once however many requests ask for it at the same time: the first
-// fetches (in a slot, not tied to its client's connection, so the others do not share its abort) and the rest wait for
-// its answer, success or failure. Nil is success.
+// waits for a slot and fetches, neither tied to its client's connection, so the others do not share its abort, and the
+// rest wait for its answer, success or failure. Nil is success.
 func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Context) *failure) *failure {
 	s.fmu.Lock()
 	if fl, ok := s.flights[p]; ok {
@@ -422,6 +422,7 @@ func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Conte
 	fl := &flight{done: make(chan struct{})}
 	s.flights[p] = fl
 	s.fmu.Unlock()
+	ctx = context.WithoutCancel(ctx) // the wait for a slot stays bounded by queueWait
 	defer func() {
 		s.fmu.Lock()
 		delete(s.flights, p)
@@ -437,7 +438,7 @@ func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Conte
 		return refused
 	}
 	defer release()
-	fl.err = fill(context.WithoutCancel(ctx))
+	fl.err = fill(ctx)
 	return fl.err
 }
 

@@ -72,12 +72,15 @@ const exitDiskFloor = 137
 // writes nothing for --idle-timeout, killing it when Docker's disk drops below --min-free, and returns the client's
 // exit status. A session that breached the floor never exits 0: the kill is a round trip through a daemon that
 // stalls while the VM flushes a big write, so a fast writer can finish first. notes gets why the session was ended,
-// when emu ended it. ctx carries the session phases: the client's start ends session.start, its exit session.run.
-func superviseContainer(ctx context.Context, p containerPlan, env []string, disk sys.DiskProbe, o *driver.RunOptions, notes *driver.SessionNotes) int {
+// when emu ended it. gone says the session container is known to be removed. ctx carries the session phases: the
+// client's start ends session.start, its exit session.run.
+func superviseContainer(ctx context.Context, p containerPlan, env []string, disk sys.DiskProbe, o *driver.RunOptions, notes *driver.SessionNotes) (rc int, gone bool) {
 	cname := p.id.String()
 	stop := make(chan struct{})
 	var watchers sync.WaitGroup
-	timer := time.AfterFunc(o.Timeout.Duration(), func() {
+	// The moment the deadline label names, which emu reap and emu watch read. The reason is recorded before anything
+	// stops, so a reap tick at the same second finds it recorded.
+	timer := time.AfterFunc(p.deadline.until(time.Now()), func() {
 		notes.End(driver.EndDeadline)
 		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
 			_, _ = fmt.Fprintf(tty, "emu: timeout reached, stopping %s\n", cname)
@@ -98,14 +101,14 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
 	onStop := stopOnSignal(cname, stopContainer)
 	runCtx := ctx
-	rc := sys.Passthrough(cmd, func() { runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
+	rc = sys.Passthrough(cmd, func() { runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
 	endCtx := driver.ToolExited(ctx)
 	// Read the OOM flag before removal; a killed docker client also leaves its container running with nothing attached.
 	// The same inspect gives the daemon's start time, which splits its create and start from the tool's run.
 	out, _ := sys.OutputCmd(endCtx, dockercli.Docker("inspect", "--format", stateInspectFormat, cname))
 	oom, started := parseStateInspect(string(out))
 	sys.Event(runCtx, spanContainerUp, started)
-	_ = dockercli.DockerQuiet(endCtx, "rm", "-f", cname)
+	gone = removeSessionContainer(endCtx, p.id)
 	if memKilled(rc, oom) {
 		notes.EndOOM(driver.MemCap{Size: o.MemOr(containerMem), Default: o.Mem == nil})
 		fmt.Fprintln(os.Stderr, memKilledMessage(o.MemOr(containerMem)))
@@ -116,7 +119,26 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	if guard.breached {
 		notes.End(driver.EndDiskFloor)
 	}
-	return floorStatus(rc, guard.breached, os.Stderr)
+	return floorStatus(rc, guard.breached, os.Stderr), gone
+}
+
+// removeSessionContainer removes id's session container and reports whether it is gone. An rm that fails is checked
+// against docker ps: some docker versions fail for a container that is not there.
+func removeSessionContainer(ctx context.Context, id SessionID) (gone bool) {
+	if dockercli.DockerQuiet(ctx, "rm", "-f", id.String()) == nil {
+		return true
+	}
+	out, err := sys.OutputCmd(ctx, dockercli.Docker("ps", "-a", "--filter", "label="+id.label(), "--format", watchPsFormat))
+	if err != nil {
+		return false
+	}
+	v, err := parseSessionView(string(out), id)
+	return err == nil && v.state == ""
+}
+
+// leftBehind is emu run's line for a session container it could not remove.
+func leftBehind(id SessionID) string {
+	return fmt.Sprintf("emu: cannot remove the session container %s; emu watch keeps its --timeout and --min-free, and removes it once Docker answers", id)
 }
 
 // idleStop ends a container session whose tool wrote nothing for --idle-timeout the way the deadline does: stop,
@@ -151,10 +173,16 @@ func stopOnSignal(name string, stop func(string) error) func() {
 	}
 }
 
-// stopAtDeadline stops name at the session's deadline with stopContainer's stop-then-remove fallback, retrying
-// every second until a stop succeeds or the session ends (stop closed).
+// errSessionNotOver keeps stopAtDeadline going: a stop that "succeeded" may have come before the container existed.
+var errSessionNotOver = sys.Errorf("the session is not over")
+
+// stopAtDeadline stops name at the session's deadline with stopContainer's stop-then-remove fallback, again every
+// second until the session has ended (done closed).
 func stopAtDeadline(name string, done <-chan struct{}, stopFn func(string) error) {
-	driver.RetryUntil(done, time.Second, func() error { return stopFn(name) })
+	driver.RetryUntil(done, time.Second, func() error {
+		_ = stopFn(name)
+		return errSessionNotOver
+	})
 }
 
 // enforceFloor ticks g every interval until it is done or stop is closed.

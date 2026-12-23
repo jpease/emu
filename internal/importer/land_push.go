@@ -266,7 +266,7 @@ func pushRange(t LandTarget, remote, commit, track string) ([]string, error) {
 // changes. Unless allow, any refuses: an on: push workflow comes from the pushed commit.
 func pushCIChanges(t LandTarget, commit, from, track string, extra []string, allow bool) ([]string, error) {
 	repo := t.Root
-	paths, _, err := landedPaths(repo, from, commit)
+	paths, _, _, err := landedPaths(repo, from, commit)
 	if err != nil {
 		return nil, err
 	}

@@ -4,10 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
 )
+
+// editConfig is what a policy edit needs: the config directory and somewhere for its lock.
+func editConfig(t *testing.T, dir string) *config.Config {
+	return &config.Config{ConfigDir: dir, TmpDir: t.TempDir()}
+}
 
 func TestInsertAllowHost(t *testing.T) {
 	tests := []struct{ name, in, key, want string }{
@@ -40,7 +47,7 @@ func TestAddAllowHostKeepsPolicy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddAllowHost(dir, "allow_dev", "new.io"); err != nil {
+	if err := AddAllowHost(editConfig(t, dir), "allow_dev", "new.io"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
@@ -56,7 +63,7 @@ func TestAddAllowHostKeepsPolicy(t *testing.T) {
 
 func TestAddAllowHostCreatesFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cfg")
-	if err := AddAllowHost(dir, "allow_llm", "x.io"); err != nil {
+	if err := AddAllowHost(editConfig(t, dir), "allow_llm", "x.io"); err != nil {
 		t.Fatal(err)
 	}
 	p, err := LoadPolicy(dir)
@@ -75,7 +82,7 @@ func TestAddAllowHostKeepsSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	if err := AddAllowHost(dir, "allow_dev", "new.io"); err != nil {
+	if err := AddAllowHost(editConfig(t, dir), "allow_dev", "new.io"); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -97,7 +104,7 @@ func TestAddAllowHostWritesThroughDanglingSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	if err := AddAllowHost(dir, "allow_dev", "new.io"); err != nil {
+	if err := AddAllowHost(editConfig(t, dir), "allow_dev", "new.io"); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -112,7 +119,7 @@ func TestAddAllowHostWritesThroughDanglingSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(store, "nodir", "policy.toml"), link2); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddAllowHost(dir2, "allow_dev", "new.io"); err == nil {
+	if err := AddAllowHost(editConfig(t, dir2), "allow_dev", "new.io"); err == nil {
 		t.Fatal("no refusal")
 	}
 	if fi, err := os.Lstat(link2); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -163,7 +170,7 @@ func TestAddRepoAllowHostExistingTable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, PolicyFile), []byte(in), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	table, err := AddRepoAllowHost(dir, root, "allow_dev", "new.io")
+	table, err := AddRepoAllowHost(editConfig(t, dir), root, "allow_dev", "new.io")
 	if err != nil || table != root+"/" {
 		t.Fatalf("table %q, %v", table, err)
 	}
@@ -178,7 +185,48 @@ func TestAddRepoAllowHostExistingTable(t *testing.T) {
 	if _, dev := p.RepoAllow(root); len(dev) != 1 || dev[0] != "new.io" || len(p.AllowDev) != 1 {
 		t.Errorf("repo %v, global %v", dev, p.AllowDev)
 	}
-	if _, err := AddRepoAllowHost(dir, root, "allow_dev", "crates.io"); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
+	if _, err := AddRepoAllowHost(editConfig(t, dir), root, "allow_dev", "crates.io"); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
 		t.Errorf("registry host: %v", err)
+	}
+}
+
+// Parallel edits each land: without the lock one reads the file another is about to replace, and its host is lost, or
+// a second table is appended for the repo and the result does not parse.
+func TestParallelAllowHostsAllLand(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := []proxy.Host{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
+	for name, add := range map[string]func(*config.Config, proxy.Host) error{
+		"global": func(c *config.Config, h proxy.Host) error { return AddAllowHost(c, "allow_dev", h) },
+		"repo": func(c *config.Config, h proxy.Host) error {
+			_, err := AddRepoAllowHost(c, root, "allow_dev", h)
+			return err
+		},
+	} {
+		c := editConfig(t, t.TempDir())
+		var wg sync.WaitGroup
+		for _, h := range hosts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := add(c, h); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}()
+		}
+		wg.Wait()
+		p, err := LoadPolicy(c.ConfigDir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := p.AllowDev
+		if name == "repo" {
+			_, got = p.RepoAllow(root)
+		}
+		if len(got) != len(hosts) {
+			t.Errorf("%s: allow_dev = %v, want all of %v", name, got, hosts)
+		}
 	}
 }

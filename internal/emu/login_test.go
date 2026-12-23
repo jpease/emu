@@ -65,7 +65,7 @@ func TestStageLogin(t *testing.T) {
 
 	st, cleanup, err := stageLogin(c, context.Background(), o, now)
 	dir := st.dir
-	if err != nil || dir == "" || st.key != nil {
+	if err != nil || dir == "" || st.key != nil || !st.expires.After(now) {
 		t.Fatalf("staged %+v, %v", st, err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json"))

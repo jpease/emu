@@ -152,6 +152,11 @@ func PruneAudit(dir string, now time.Time) error {
 	return nil
 }
 
+// PruneLogs deletes the expired month files of slug's audit log and of the login and refresh log (PruneAudit).
+func PruneLogs(stateDir string, slug repo.Slug, now time.Time) error {
+	return errors.Join(PruneAudit(AuditDir(stateDir, slug), now), PruneAudit(AuthAuditDir(stateDir), now))
+}
+
 // ReadAudit returns the entries of dir's month files, oldest month first and in file order within a month. A line
 // that does not parse is skipped.
 func ReadAudit(dir string) ([]mcpgw.Event, error) {

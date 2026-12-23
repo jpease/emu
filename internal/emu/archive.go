@@ -121,7 +121,7 @@ func newArchiver(c *config.Config, dir, target string) (*archiver, error) {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return nil, sys.Errorf("cannot make the archive directory: %v", err)
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +304,7 @@ func selfContained(ctx context.Context, path, host string, limit sys.Size) (out,
 	if host == "" {
 		return path, fmt.Sprintf("it builds on %d commits, and no repo is recorded to take them from", n), nil
 	}
-	common, err := repopkg.Git(ctx, host, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
+	if _, err := repopkg.Git(ctx, host, "rev-parse", "--git-common-dir"); err != nil {
 		return path, fmt.Sprintf("it builds on %d commits, and %s is no repo to take them from", n, host), nil
 	}
 	scratch, err := os.MkdirTemp(filepath.Dir(path), "complete-")
@@ -313,12 +312,8 @@ func selfContained(ctx context.Context, path, host string, limit sys.Size) (out,
 		return "", "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	if _, err := repopkg.Git(ctx, scratch, "init", "--quiet", "--bare"); err != nil {
+	if err := repopkg.InitBorrowing(ctx, host, scratch); err != nil {
 		return "", "", sys.Errorf("cannot make a scratch repository: %v", err)
-	}
-	alt := filepath.Join(strings.TrimSpace(common), "objects") + "\n"
-	if err := os.WriteFile(filepath.Join(scratch, "objects", "info", "alternates"), []byte(alt), 0o600); err != nil {
-		return "", "", err
 	}
 	if err := bundleGit(scratch, "bundle", "verify", "--quiet", path); err != nil {
 		return path, fmt.Sprintf("it builds on %d commits that %s lacks", n, host), nil

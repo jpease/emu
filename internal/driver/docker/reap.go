@@ -49,6 +49,9 @@ func (d Deadline) String() string { return strconv.FormatInt(int64(d), 10) }
 // passed reports whether now is at or after the deadline.
 func (d Deadline) passed(now time.Time) bool { return now.Unix() >= int64(d) }
 
+// until is how long after now the deadline is; not positive once it has passed.
+func (d Deadline) until(now time.Time) time.Duration { return time.Unix(int64(d), 0).Sub(now) }
+
 // minFreeLabel records a container session's --min-free floor in bytes, so `emu reap` can enforce it after emu run
 // is gone. A container without it (started by an older emu) has no floor.
 const minFreeLabel = "emu.minfree"
@@ -279,9 +282,9 @@ func reapRun(h reapHost, stateDir string, now time.Time) error {
 	if expired.Load() { // abort returned: the run is cut short, so the marker stays as it is
 		return sys.Errorf("emu reap ran longer than %s and was stopped", h.limit)
 	}
-	err = errors.Join(errs...)
-	err = errors.Join(err, g.finish(listed > 0 || err != nil))
-	if len(errs) == 0 {
+	failed := errors.Join(errs...) // nil when every element is: a step may hand back a nil error
+	err = errors.Join(failed, g.finish(listed > 0 || failed != nil))
+	if failed == nil {
 		err = errors.Join(err, driver.Stamp(g.swept, g.now))
 	}
 	return err

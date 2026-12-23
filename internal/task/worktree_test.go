@@ -3,12 +3,14 @@ package task
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -239,5 +241,25 @@ func TestStartAgainFromALinkedWorktree(t *testing.T) {
 	}
 	if ts := workspace.TasksOf(f.c, wtSlug); len(ts) != 0 {
 		t.Errorf("the worktree has tasks of its own: %+v", ts)
+	}
+}
+
+// The refusal of a start on a full machine repeats every --issue and names the work tree the start ran in, whose
+// branch the task would start from.
+func TestAFullMachineRefusalRepeatsTheStart(t *testing.T) {
+	f := newFixture(t, 1)
+	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\nissues_repo = \"acme/tracker\"\n", f.root))
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	wt := f.addWorktree(t, "app-fix", "fix")
+	err = Start(withTracker(testHost(f.c), "PRIVATE"),
+		StartOptions{Name: taskName(t, "fix-login"), RepoArg: wt, Prompt: "fix it", Issues: []int{187, 197}})
+	var r sys.Refusal
+	want := "emu task start fix-login --issue 187 --issue 197 --prompt '<prompt>' " + sys.ShellQuote(wt)
+	if !errors.As(err, &r) || r.Try != want {
+		t.Errorf("start on a full machine: %v; want try: %s", err, want)
 	}
 }

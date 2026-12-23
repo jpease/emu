@@ -415,7 +415,8 @@ path (owner decision 2).
       1-second disk poll and its timer.
    8. **Export.** When the tool exits, times out or is interrupted, export as `agent` into the store, capped by
       `importBudget` on the state volume: the bundle (`export`), `repo.tar` (the work tree and `.git` minus output
-      patterns), `home.tar` and the status probe output.
+      patterns), `home.tar` and the status probe output. The status probe runs first and gives the agent back read access
+      to its own files in the clone and in what `home.tar` holds.
    9. **Stop.** Ask the guest to stop (the spike's t62 stopped in 11 s), then delete the clone. Call `vm-pf down` if
       no other emu VM holds a slot, and release the slot.
 5. **Workflow.** `sessionEnded` uses `Status`, which reads the stored probe.
@@ -456,7 +457,8 @@ without running a session. With a VM per session there are three models, and the
   `~/.local/state/emu/vm/ws/<slug>/`, holds:
   - `repo.tar`, `home.tar` and `export.bundle`;
   - `status`, the probe output with the host's haves at export time;
-  - `pending/` (seed bundle, sync bundles, include tar) and `meta.json`.
+  - `pending/` (seed bundle, sync bundles, include tar), `applied/` (what the started clone took from `pending/`) and
+    `meta.json`.
 
   The outbox of #84 (`emu-outbox/` in the agent's home) is part of `home.tar`. `emu outbox` reads it from there on
   the host with Go's `archive/tar`, as tar data only. It takes the regular `*.md` entries directly under
@@ -568,10 +570,21 @@ This section covers what happens to a VM session that ends without a clean stop.
   So a stopped clone with no record is not a leftover. The next `emu run` on the slug, `emu rm`, `--fresh`,
   `clean --home` and `emu reap` delete it with a note. `emu reap` does so only while no slot is held, since a
   starting session creates its clone before `emu-vm` holds its lock. `emu import` boots nothing for it and exports
-  from the store. `Status` and `Inventory` ignore it. The record is cleared when the next session starts, so a later
-  clone with the same pid-based name is not mistaken for it.
-- **Killed between export and delete.** `meta.json` records the export, and `emu reap` deletes clones whose lock is
-  free and whose export is recorded.
+  from the store. `Status` and `Inventory` ignore it. The records of the started and of the exported clone are cleared
+  when the next session starts, so a later clone with the same pid-based name is not mistaken for either.
+- **Killed between export and delete.** `meta.json` records the export, and `emu reap` or the next `emu run` deletes
+  clones whose lock is free and whose export is recorded.
+- **What was queued** (sync, `--include`, context, `home_seed`, siblings). `pending/` holds what the next session
+  applies, `applied/` what the started clone already holds. The rename comes before the `started` record: the other
+  order would leave a started clone beside a full `pending/`, which cannot be told from newly queued work. Recovering
+  a leftover drops `applied/` and leaves `pending/` for the next session. Before it reads or writes the queue, emu
+  settles `applied/`:
+  - the export of the started clone is recorded: it is removed;
+  - the started clone exists, or `vm_dir` is missing (an unmounted volume, the clone may come back): it is kept;
+  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins.
+
+  A leftover of an emu without `applied/` has its whole `pending/` counted as applied. `emu run --fresh` and `emu rm`
+  drop both directories.
 - **pf rules left loaded.** When `emu reap` can take the pf `flock` without waiting and no macOS slot lock is held, it runs
   `sudo -n vm-pf check`, then `down` unless nothing is loaded.
 
@@ -1287,8 +1300,11 @@ sections 2 to 5.
      taken after the clean script has removed the guest's build output, which is deleted with the clone anyway.
    - **The store** is `<StateDir>/vm/ws/<slug>/` with `meta.json` (repo, the clone whose export it holds), `status`
      (probe output and exit status as JSON), and `pending/` (`seed.bundle` with `seed.json`, `sync-<ns>.bundle` with
-     its refspec, `include.tar`). `pending/` is cleared only when an export is committed, so a session that fails
-     before its tool reapplies it next time; the seed is applied only to a guest without a finished clone. The export
+     its refspec, `include.tar`). Once the workspace is in the guest, `pending/` is renamed to `applied/` and then the
+     clone is recorded as started, so what is queued later is kept apart. `applied/` is removed only when an export is
+     committed, and its contents are queued again when the recorded clone is gone without one (4.7). A session that
+     fails before the rename reapplies `pending/` next time; the seed is applied only to a guest without a finished
+     clone. The export
      is staged and renamed into place; until `meta.json` names the clone, the clone counts as unexported. All four
      export files share one cap: half the state volume's free space above 10 GiB.
    - **Leftover clones** are `vm_dir/sessions/<slug>-<pid>.bundle` with a free lock that `meta.json` names as
@@ -1304,10 +1320,11 @@ sections 2 to 5.
      `Inventory` leaves such a workspace unsized.
    - **The disk floor** cannot pause the VM from outside: on a breach `emu run` ends the tool, skips the export,
      forces the stop and keeps the clone. A tool that still exited 0 makes the session exit 137, as on containers.
-     emu-vm's own exit 4 during the tool is treated the same.
-   - **Signals.** While booting, any signal abandons the start. While the tool runs, SIGTERM and SIGHUP end it and ^C
-     is the tool's (raw terminal, or its own group). During the export the first ^C only says that a second abandons
-     it, keeping the clone.
+     emu-vm's own exit 4 during the tool is treated the same. A breach before the tool starts exits 1 with an error
+     that names `--min-free`; nothing ran.
+   - **Signals.** Until the tool's process exists, any signal abandons the start: no tool runs and the fresh clone is
+     deleted. While the tool runs, SIGTERM and SIGHUP end it and ^C is the tool's (raw terminal, or its own group).
+     During the export the first ^C only says that a second abandons it, keeping the clone.
    - **Sizes.** `Defaults` is empty and `--cpus` counts only from the flag or policy, so the container default of 3
      does not size a VM. Recovery boots by `emu import` take the policy's size.
    - **Code=6 with an emu slot held** is recognised in emu-vm's stderr and refused as a VM emu does not manage.
@@ -1551,7 +1568,7 @@ must stay on https.
 7. boots it a second time and loads the host's session images into the guest's Docker (section 12, D-410);
 8. writes `linux-golden-<digest>.bundle.known_hosts` (the host key under the alias `emu-vm-golden`, as `sshArgs`
    uses it), `.assets` and `.images`, and renames the scratch bundle to `linux-golden-<digest>.bundle`, digest being
-   that of the archive and the host's image IDs; then deletes the older Linux goldens.
+   that of the archive, the host's image IDs and a disk size other than the default 32 GB; then deletes the older Linux goldens.
 
 The first boot takes about 15 s; cloud-init reports no error or warning. It needs no network.
 
@@ -1801,7 +1818,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 ### 13.3 Lifecycle
 
 - `emu vm proxy serve`, started detached by a session's or verify run's `ensure` when no supervisor holds the run
-  lock, runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
+  lock (and `emu down` has not marked it stopped), runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
   idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
   third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
 - `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
@@ -1810,6 +1827,10 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
   down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
   not change.
+- `emu down` writes the file `down` beside the state before it signals the supervisor. While it is there a supervisor
+  exits at once, a session's watch starts none and a session's restarts are refused; a new start (a session, a verify
+  run, a build, a provisioning or `emu up`) removes it. Every stop then waits until the signalled process has exited
+  (or the run lock is free), whoever holds the lock by then.
 - `emu reap` (the Linux driver's part, `reapProxyVM`) clears a killed supervisor's sockets and state; the supervisor's
   forward dies with it.
 - A proxy VM that an emu from before D-565 left running has no `ssh.sock`; a session then refuses, naming `emu vm proxy

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -511,22 +513,22 @@ func TestMemCapCountsTheProxyVM(t *testing.T) {
 func TestProxyRespawnable(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		st   proxyState
-		want bool
+		st         proxyState
+		down, want bool
 	}{
-		{proxyState{}, true},
-		{proxyState{Ended: proxyCrashed, Since: now}, true},
-		{proxyState{Down: true, Since: now.Add(-time.Hour)}, false},
-		{proxyState{Error: "boot failed", Since: now.Add(-time.Minute)}, false},
-		{proxyState{Error: "boot failed", Since: now.Add(-proxyRespawnAfter)}, true},
+		{proxyState{}, false, true},
+		{proxyState{Ended: proxyCrashed, Since: now}, false, true},
+		{proxyState{Since: now.Add(-time.Hour)}, true, false},
+		{proxyState{Error: "boot failed", Since: now.Add(-time.Minute)}, false, false},
+		{proxyState{Error: "boot failed", Since: now.Add(-proxyRespawnAfter)}, false, true},
 	} {
-		if got := tc.st.respawnable(now); got != tc.want {
-			t.Errorf("%+v: %v", tc.st, got)
+		if got := tc.st.respawnable(tc.down, now); got != tc.want {
+			t.Errorf("%+v, down %v: %v", tc.st, tc.down, got)
 		}
 	}
 }
 
-// emu down on an instance that never ran a proxy VM creates nothing; on one that did, the state says it is down.
+// emu down on an instance that never ran a proxy VM creates nothing; on one that did, it marks it down.
 func TestProxyStopForDown(t *testing.T) {
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
 	p := NewLinux(c).proxyVM()
@@ -548,8 +550,8 @@ func TestProxyStopForDown(t *testing.T) {
 	if ran, err := p.stop(context.Background(), time.Second, true); err != nil || ran {
 		t.Fatalf("a dead supervisor's state: %v, %v", ran, err)
 	}
-	if st, _ := p.readState(); !st.Down || st.Ready || st.respawnable(time.Now()) {
-		t.Errorf("after emu down: %+v", st)
+	if !p.isDown() {
+		t.Error("emu down left no mark")
 	}
 }
 
@@ -595,5 +597,144 @@ func TestRotateLog(t *testing.T) {
 	rotateLog(log, 10)
 	if !exists(log+".1") || exists(log) {
 		t.Error("a log over the bound was not rotated")
+	}
+}
+
+// supervisorProcess starts script, which stands for a supervisor, writes a ready state that names it to p, and returns
+// once the script has printed its first line.
+func supervisorProcess(t *testing.T, p proxyVM, script string) {
+	t.Helper()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+	b, err := json.Marshal(proxyState{PID: cmd.Process.Pid, Boot: 1, Ready: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p.stateFile(), string(b))
+}
+
+// holdRunLock takes p's run lock, as a supervisor does.
+func holdRunLock(t *testing.T, p proxyVM) {
+	t.Helper()
+	f, free, err := tryLock(p.runLock())
+	if err != nil || !free {
+		t.Fatal(free, err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+}
+
+// countSpawns replaces the supervisor's start with a counter that fails with err.
+func countSpawns(t *testing.T, err error) *int {
+	t.Helper()
+	old := spawnProxyVM
+	t.Cleanup(func() { spawnProxyVM = old })
+	spawns := new(int)
+	spawnProxyVM = func(proxyVM) error { *spawns++; return err }
+	return spawns
+}
+
+// stop waits for the supervisor it signalled, not for the run lock, which a session's watch may hand to the next one.
+func TestProxyStopReturnsWhenAnotherSupervisorTookOver(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	p := NewLinux(c).proxyVM()
+	supervisorProcess(t, p, "echo; exec sleep 60")
+	holdRunLock(t, p) // the supervisor a session's watch started
+	if ran, err := p.stop(context.Background(), 3*time.Second, false); err != nil || !ran {
+		t.Errorf("stop: ran %v, %v", ran, err)
+	}
+}
+
+// A supervisor that does not exit is reported after the limit.
+func TestProxyStopReportsASupervisorThatStays(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	d := NewLinux(c)
+	d.fx.clk = newAutoClock()
+	p := d.proxyVM()
+	supervisorProcess(t, p, `trap "" TERM; echo; exec sleep 5`)
+	holdRunLock(t, p)
+	if ran, err := p.stop(context.Background(), 3*time.Second, false); !ran || err == nil || !strings.Contains(err.Error(), "did not stop within 3s") {
+		t.Errorf("stop: ran %v, %v", ran, err)
+	}
+}
+
+// After emu down, a running session's watch starts no supervisor.
+func TestProxyTickAfterDown(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	d := NewLinux(c)
+	s := &session{d: d}
+	if err := os.MkdirAll(d.proxyVM().dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spawns := countSpawns(t, nil)
+	if err := d.proxyVM().setDown(); err != nil {
+		t.Fatal(err)
+	}
+	if why := s.proxyTick(""); *spawns != 0 || why != "emu down stopped it" {
+		t.Errorf("after emu down: %d spawns, %q", *spawns, why)
+	}
+	if err := d.proxyVM().clearDown(); err != nil {
+		t.Fatal(err)
+	}
+	s.proxyTick("")
+	if *spawns != 1 {
+		t.Errorf("without the mark: %d spawns, want 1", *spawns)
+	}
+}
+
+// A supervisor spawned just before emu down exits before it publishes anything.
+func TestProxyServeAfterDown(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
+	p := NewLinux(c).proxyVM()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.setDown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.serve(context.Background(), time.Minute); err != nil {
+		t.Errorf("serve: %v", err)
+	}
+	if exists(p.stateFile()) {
+		t.Error("serve wrote a state after emu down")
+	}
+}
+
+// A running session's restarts (ensure) do not undo emu down; a new start does.
+func TestProxyStartClearsDown(t *testing.T) {
+	releaseUseForTest(t)
+	t.Cleanup(func() { releaseUseForTest(t) })
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
+	d := NewLinux(c)
+	d.fx.clk = newAutoClock()
+	p := d.proxyVM()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.setDown(); err != nil {
+		t.Fatal(err)
+	}
+	spawned := errors.New("spawned")
+	spawns := countSpawns(t, spawned)
+	var ref sys.Refusal
+	if _, err := p.ensure(context.Background()); !errors.As(err, &ref) || ref.Try != "emu up" || *spawns != 0 {
+		t.Errorf("ensure after emu down: %v, %d spawns", err, *spawns)
+	}
+	if err := p.start(context.Background()); !errors.Is(err, spawned) || *spawns != 1 || p.isDown() {
+		t.Errorf("start: %v, %d spawns, down %v", err, *spawns, p.isDown())
 	}
 }

@@ -123,7 +123,10 @@ func writeMCPFile(m *mcpPlan) error {
 	if m.tool == tool.ToolGemini {
 		b = mcprun.GeminiSettings(m.url, m.plan.Names(), m.held)
 	}
-	return os.WriteFile(m.settings, b, 0o644)
+	if err := os.WriteFile(m.settings, b, 0o644); err != nil {
+		return err
+	}
+	return shareTree(filepath.Dir(m.settings))
 }
 
 // mcpGateway is a running gateway: its sidecar and emu run's side of its stdin and stdout.

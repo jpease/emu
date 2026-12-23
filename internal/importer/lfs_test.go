@@ -2,8 +2,10 @@ package importer
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -42,6 +44,89 @@ func storedObjects(t *testing.T, store string) []string {
 	return out
 }
 
+// lfsAgent is an agent clone with one commit adding a pointer to content, and the bundle of its branches.
+func lfsAgent(t *testing.T, content string) (host, agent, bundle string, p repo.LFSPointer) {
+	t.Helper()
+	host, agent = agentClone(t)
+	useScanner(t, &fakeScanner{out: "[]"})
+	p, text := lfsPointer(content)
+	commitFile(t, agent, "model.bin", text)
+	bundle = filepath.Join(t.TempDir(), "export.bundle")
+	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+	return host, agent, bundle, p
+}
+
+// A copy that failed is asked for again by the next import, and a stored object is not.
+func TestImportRetriesFailedLFSCopy(t *testing.T) {
+	host, _, bundle, p := lfsAgent(t, "model weights")
+	calls := 0
+	src := func(_ context.Context, _ []string, w io.Writer) error {
+		if calls++; calls == 1 {
+			return errors.New("no answer from docker")
+		}
+		tw := tar.NewWriter(w)
+		h := &tar.Header{Name: repo.LFSObjectRel(p.OID), Mode: 0o644, Size: p.Size, Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, "model weights"); err != nil {
+			return err
+		}
+		return tw.Close()
+	}
+	for i := range 3 {
+		out, err := importInto(t, host, bundle, Acceptance{LFS: src})
+		if err != nil {
+			t.Fatalf("import: %v\n%s", err, out)
+		}
+		if i == 0 && !strings.Contains(out, lfsImportAgain) {
+			t.Errorf("a failed copy does not say to import again:\n%s", out)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("the workspace was asked %d times, want 2", calls)
+	}
+	want := filepath.Join(host, ".git", "lfs", "objects", filepath.FromSlash(repo.LFSObjectRel(p.OID)))
+	if _, err := os.Stat(want); err != nil {
+		t.Errorf("the object was not copied: %v", err)
+	}
+}
+
+func TestImportRetriesLFSCopyOverBudget(t *testing.T) {
+	host, _, bundle, p := lfsAgent(t, strings.Repeat("x", 1<<20))
+	var asked []string
+	src := func(_ context.Context, oids []string, w io.Writer) error {
+		asked = append(asked, oids...)
+		return tar.NewWriter(w).Close()
+	}
+	out, err := importInto(t, host, bundle, Acceptance{LFS: src, MaxNewBytes: 1024})
+	if err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	if len(asked) != 0 || !strings.Contains(out, lfsImportAgain) {
+		t.Errorf("over budget: asked %q, report:\n%s", asked, out)
+	}
+	if out, err := importInto(t, host, bundle, Acceptance{LFS: src}); err != nil {
+		t.Fatalf("second import: %v\n%s", err, out)
+	}
+	if !slices.Equal(asked, []string{p.OID}) {
+		t.Errorf("the second import asked for %q, want %q", asked, p.OID)
+	}
+}
+
+// Objects of another workspace's branches are not this workspace's to send.
+func TestImportDoesNotAskForAnotherWorkspacesLFSObjects(t *testing.T) {
+	host, agent, bundle, _ := lfsAgent(t, "model weights")
+	gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/other/main")
+	src := func(_ context.Context, oids []string, w io.Writer) error {
+		t.Errorf("the workspace was asked for %q", oids)
+		return tar.NewWriter(w).Close()
+	}
+	if out, err := importInto(t, host, bundle, Acceptance{LFS: src}); err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+}
+
 // An import asks the workspace only for the objects its new pointers name that the host lacks, and keeps only those
 // that are the objects their pointers name: an object nobody asked for, or one whose content is not its pointer's, is
 // refused and never written.
@@ -69,7 +154,7 @@ func TestImportCopiesOnlyReferencedLFSObjects(t *testing.T) {
 	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
 
 	var asked []string
-	workspace := func(oids []string, w io.Writer) error {
+	workspace := func(_ context.Context, oids []string, w io.Writer) error {
 		asked = slices.Clone(oids)
 		tw := tar.NewWriter(w)
 		for _, e := range []struct{ oid, body string }{

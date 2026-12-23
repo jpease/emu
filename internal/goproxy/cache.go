@@ -21,8 +21,8 @@ const tmpPrefix = ".tmp-"
 // staleTmp is the age at which Prune counts a download in progress as left behind by a killed proxy.
 const staleTmp = time.Hour
 
-// cache holds the immutable responses (a version's .info, .mod and .zip) under dir, at the request's escaped path, so
-// two module paths that differ only in case never share a file on a case-insensitive file system.
+// cache holds the immutable responses (a complete version's .info, .mod and .zip) under dir, at the request's escaped
+// path, so two module paths that differ only in case never share a file on a case-insensitive file system.
 type cache struct {
 	dir string
 	cap int64

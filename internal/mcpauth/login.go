@@ -34,6 +34,8 @@ type Login struct {
 	// Open hands the authorization URL to a browser (production: /usr/bin/open).
 	Open func(url string) error
 	Now  func() time.Time
+	// StateDir holds the per-server lock the record is saved under.
+	StateDir string
 	// NewIssuer lets the login accept an issuer other than the stored record's.
 	NewIssuer bool
 	// Wait bounds the wait for the callback; 0 is five minutes.
@@ -179,24 +181,15 @@ func (l *Login) discoverAS(ctx context.Context, issuer string) (asMeta, error) {
 	return asMeta{}, fmt.Errorf("no authorization server metadata for %s: %w", issuer, errors.Join(errs...))
 }
 
-// register picks the client: a Client ID Metadata Document, else Dynamic Client Registration (reusing a stored
-// registration for the issuer), else the policy client_id.
-func (l *Login) register(ctx context.Context, st SecretStore, s Server, m asMeta, redirect string) (client, error) {
+// register picks the client: a Client ID Metadata Document, else Dynamic Client Registration, else the policy
+// client_id. A registration is made anew at each login: it names this login's callback URL, and a client the server
+// has deleted is not used again.
+func (l *Login) register(ctx context.Context, s Server, m asMeta, redirect string) (client, error) {
 	if m.CIMD {
 		return client{ID: ClientMetadataURL}, nil
 	}
 	if m.RegistrationEndpoint != "" {
-		if v, ok, err := st.Get(clientVar(m.Issuer)); err == nil && ok && v != "" {
-			var c client
-			if decodeValue(v, &c) == nil && c.ID != "" {
-				return c, nil
-			}
-		}
-		c, err := l.dcr(ctx, m.RegistrationEndpoint, redirect)
-		if err != nil {
-			return client{}, err
-		}
-		return c, st.Set(clientVar(m.Issuer), encodeValue(c))
+		return l.dcr(ctx, m.RegistrationEndpoint, redirect)
 	}
 	if s.ClientID != "" {
 		return client{ID: s.ClientID}, nil
@@ -264,7 +257,7 @@ func (l *Login) Run(ctx context.Context, st SecretStore, s Server) (Record, erro
 	}
 	defer func() { _ = ln.Close() }()
 	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
-	c, err := l.register(ctx, st, s, m, redirect)
+	c, err := l.register(ctx, s, m, redirect)
 	if err != nil {
 		return Record{}, err
 	}
@@ -293,7 +286,18 @@ func (l *Login) Run(ctx context.Context, st SecretStore, s Server) (Record, erro
 		r.RevocationEndpoint = ""
 	}
 	tr.apply(&r, l.Now())
-	return r, Save(st, s.Name, r)
+	return r, l.save(st, s.Name, r)
+}
+
+// save stores a login's record under the server's lock, which is not held while the owner is in the browser. A
+// refresh of the old login that is running finishes first and is overwritten.
+func (l *Login) save(st SecretStore, name string, r Record) error {
+	unlock, err := lockServer(l.StateDir, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return Save(st, name, r)
 }
 
 // checkIssuer refuses an authorization server other than the policy issuer, or, without NewIssuer, other than the

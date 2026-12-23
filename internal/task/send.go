@@ -3,6 +3,8 @@ package task
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jpease/emu/internal/emu"
@@ -118,8 +120,8 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string, surfac
 			return
 		}
 		prev = *cur
+		cur.BeginSend(digest, now)
 		cur.Status = workspace.TaskStatus{State: workspace.TaskRunning, Detail: "resuming the conversation on text from emu task send", Updated: now}
-		cur.StaleNote, cur.CancelBy = digest, ""
 		moved = true
 	})
 	if err == nil && !moved {
@@ -138,7 +140,8 @@ func (h Host) resume(t, prev workspace.Task, root repo.Path, o SendOptions, slot
 		// Nothing was sent, so a failed send does not extend the waiting cap.
 		_, _ = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
 			if cur.Status.State == workspace.TaskRunning && cur.Status.PID == 0 {
-				cur.Status, cur.CancelBy = prev.Status, prev.CancelBy
+				cur.SendUndelivered()
+				cur.Status = prev.Status
 			}
 		})
 		return fmt.Errorf("cannot start the runner that resumes task %s: %w", t.Name, err)
@@ -183,7 +186,8 @@ func checkSendable(t workspace.Task, root repo.Path, surface workspace.Surface, 
 		case retrySend, retryResume:
 		case retryStart:
 			return sys.Refuse(fmt.Sprintf("task %s's session never started (%s), so it has no conversation to resume: start it again under its name",
-				t.Name, sys.SanitizeLine(state.Detail)), "emu task start "+t.Name.String()+" --prompt '<prompt>' "+sys.ShellQuote(root.String()))
+				t.Name, sys.SanitizeLine(state.Detail)), strings.Join(slices.Concat([]string{"emu task start", t.Name.String()}, issueArgs(t.Issues),
+				[]string{"--prompt '<prompt>'", sys.ShellQuote(root.String())}), " "))
 		default:
 			if !state.Resumable() {
 				return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task, follows up an imported one or continues one that was cancelled or whose session exited non-zero",

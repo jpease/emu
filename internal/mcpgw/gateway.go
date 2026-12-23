@@ -53,6 +53,7 @@ type Gateway struct {
 	streams map[string]chan struct{}
 	bodies  chan struct{} // one slot per request body being read
 	bodyFor time.Duration // read deadline of a request body
+	callFor time.Duration // limit of a call that is not a stream
 	logTo   *log.Logger
 	now     func() time.Time
 	wait    time.Duration
@@ -69,7 +70,7 @@ func New(cfg Config, tokens *Tokens, events *Emitter, rt http.RoundTripper, logT
 		limit:  NewLimiter(RatePerSecond, RateBurst, time.Now),
 		client: &http.Client{Transport: rt, CheckRedirect: noRedirect},
 		slots:  map[string]chan struct{}{}, streams: map[string]chan struct{}{},
-		bodies: make(chan struct{}, maxBodies), bodyFor: bodyTimeout,
+		bodies: make(chan struct{}, maxBodies), bodyFor: bodyTimeout, callFor: callTimeout,
 		logTo: logTo, now: time.Now, wait: tokenWait,
 	}
 	for i := range cfg.Servers {
@@ -201,6 +202,34 @@ func abandonBody(w http.ResponseWriter) {
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 }
 
+// exchange is what an answer of the server is being relayed for.
+type exchange struct {
+	method   string
+	id       any  // the request's id
+	answer   bool // a request whose response the client waits for
+	bodyless bool // a DELETE or a notification: the server may answer with nothing
+}
+
+// answeredBy reports whether m is the response to the request.
+func (x exchange) answeredBy(m *Object) bool {
+	if m == nil {
+		return false
+	}
+	if _, ok := m.Get("method"); ok {
+		return false
+	}
+	id, ok := m.Get("id")
+	return ok && bytes.Equal(Encode(id), Encode(x.id))
+}
+
+// relayed is what went to the client: its size, the tool verdicts, and the outcome when an error of the gateway's
+// took the place of the server's response.
+type relayed struct {
+	bytes   int
+	tools   []toolVerdict
+	outcome string
+}
+
 // forward sends a decided request upstream and filters the answer back to the client.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverState, d decision, ev *Event) {
 	stream := d.method == "subscriptions/listen"
@@ -213,17 +242,20 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverStat
 	defer release()
 	ctx, cancel := g.callContext(r.Context(), stream)
 	defer cancel()
+	id, hasID := decodeObj(d.forward).Get("id")
 	resp, err := g.send(ctx, st, http.MethodPost, d.forward, r.Header)
 	if err != nil {
 		ev.Outcome, ev.Status = "refused:upstream", http.StatusBadGateway
-		id, _ := decodeObj(d.forward).Get("id")
 		ev.RespBytes = writeJSON(w, errorReply(id, codeRefused, "emu: "+err.Error()))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	ev.Status = resp.StatusCode
-	n, tools := g.relay(w, resp, st, d.method)
-	ev.RespBytes, ev.Tools = n, tools
+	res := g.relay(w, resp, st, exchange{method: d.method, id: id, answer: hasID && !stream, bodyless: !hasID})
+	ev.RespBytes, ev.Tools = res.bytes, res.tools
+	if res.outcome != "" {
+		ev.Outcome, ev.Status = res.outcome, http.StatusBadGateway
+	}
 }
 
 // passThrough handles GET (the 2025-11-25 server stream) and DELETE (session end), which carry no body.
@@ -249,7 +281,7 @@ func (g *Gateway) passThrough(w http.ResponseWriter, r *http.Request, st *server
 	}
 	defer func() { _ = resp.Body.Close() }()
 	ev.Status = resp.StatusCode
-	ev.RespBytes, _ = g.relay(w, resp, st, "")
+	ev.RespBytes = g.relay(w, resp, st, exchange{bodyless: r.Method == http.MethodDelete}).bytes
 	g.audit(st, ev)
 }
 
@@ -270,7 +302,7 @@ func (g *Gateway) callContext(ctx context.Context, stream bool) (context.Context
 	if stream {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, callTimeout)
+	return context.WithTimeout(ctx, g.callFor)
 }
 
 // send makes one upstream request with the server's token, and on a 401 asks emu run for a fresh token and tries
@@ -293,7 +325,7 @@ func (g *Gateway) send(ctx context.Context, st *serverState, method string, body
 		if attempt > 0 {
 			return nil, fmt.Errorf("the MCP server %s refused the login; the owner runs emu mcp login %s on the host", name, name)
 		}
-		g.events.Emit(Event{Event: "token", Session: g.cfg.Session, Server: name})
+		g.events.Emit(Event{Event: "token", Session: g.cfg.Session, Server: name, Gen: gen})
 		tok, gen = g.tokens.Wait(ctx, name, gen, g.wait)
 	}
 }
@@ -318,74 +350,147 @@ func (g *Gateway) upstreamRequest(ctx context.Context, st *serverState, method s
 
 // relay copies a server response to the client: JSON or an event stream, every message filtered; any other status
 // passes with no body but the Mcp-Session-Id header.
-func (g *Gateway) relay(w http.ResponseWriter, resp *http.Response, st *serverState, method string) (int, []toolVerdict) {
+func (g *Gateway) relay(w http.ResponseWriter, resp *http.Response, st *serverState, x exchange) relayed {
 	if sid := resp.Header.Get("Mcp-Session-Id"); safeEventID(sid) {
 		w.Header().Set("Mcp-Session-Id", sid)
 	}
-	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if resp.StatusCode/100 != 2 || resp.StatusCode == http.StatusAccepted {
+	if resp.StatusCode/100 != 2 || (resp.StatusCode == http.StatusAccepted && !x.answer) {
 		w.WriteHeader(resp.StatusCode)
-		return 0, nil
+		return relayed{}
 	}
-	if ct == streamProtocol {
-		return g.relayStream(w, resp, st, method)
+	if ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); ct == streamProtocol {
+		return g.relayStream(w, resp, st, x)
 	}
+	return g.relayJSON(w, resp, st, x)
+}
+
+func (g *Gateway) relayJSON(w http.ResponseWriter, resp *http.Response, st *serverState, x exchange) relayed {
 	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxMessage+1))
+	why := "emu: the server's answer is not one JSON-RPC message"
+	var m *Object
 	if err != nil || len(b) > MaxMessage {
-		http.Error(w, "emu: the server's answer is unreadable or larger than 4 MiB", http.StatusBadGateway)
-		return 0, nil
+		why = "emu: the server's answer is unreadable or larger than 4 MiB"
+	} else {
+		m = decodeObj(b)
 	}
-	m := decodeObj(b)
 	if m == nil {
-		http.Error(w, "emu: the server's answer is not one JSON-RPC message", http.StatusBadGateway)
-		return 0, nil
+		switch {
+		case x.bodyless:
+			w.WriteHeader(resp.StatusCode)
+		case x.answer:
+			return g.substitute(w, resp.Request.Context(), st, x, why)
+		default:
+			http.Error(w, why, http.StatusBadGateway)
+		}
+		return relayed{}
 	}
-	f := st.filterMessage(method, m)
+	f := st.filterMessage(x.method, m)
 	if f.upstream != nil {
 		g.answerServer(st, resp.Request.Header, f.upstream)
 	}
+	if x.answer && !x.answeredBy(f.client) {
+		res := g.substitute(w, resp.Request.Context(), st, x, why)
+		res.tools = f.tools
+		return res
+	}
 	if f.client == nil {
 		w.WriteHeader(http.StatusAccepted)
-		return 0, f.tools
+		return relayed{tools: f.tools}
 	}
-	return writeJSON(w, f.client), f.tools
+	return relayed{bytes: writeJSON(w, f.client), tools: f.tools}
 }
 
-func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *serverState, method string) (int, []toolVerdict) {
+// substitute answers a request with an error of the gateway's own. A client that has gone gets nothing.
+func (g *Gateway) substitute(w http.ResponseWriter, ctx context.Context, st *serverState, x exchange, why string) relayed {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return relayed{}
+	}
+	return relayed{bytes: writeJSON(w, g.unansweredReply(ctx, st, x, why)), outcome: "refused:upstream"}
+}
+
+// unansweredReply is the error for a request the server left without a response: why, unless the call ran out of time.
+func (g *Gateway) unansweredReply(ctx context.Context, st *serverState, x exchange, why string) *Object {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		why = fmt.Sprintf("emu: the MCP server %s did not answer within %s", st.srv.Name, g.callFor)
+	}
+	return errorReply(x.id, codeRefused, why)
+}
+
+// streamSent is what of a server's event stream reached the client.
+type streamSent struct {
+	answered bool // the response to the request
+	eventID  bool // an id the client can resume from
+	failed   bool // a write to the client failed
+}
+
+// owesAnswer reports whether a stream that ended with end leaves the client waiting: the response was not sent, the
+// client is still there, and it cannot resume the stream, which takes a clean end after an event id.
+func owesAnswer(x exchange, s streamSent, end, ctxErr error) bool {
+	return x.answer && !s.answered && !s.failed && !errors.Is(ctxErr, context.Canceled) && (end != nil || !s.eventID)
+}
+
+func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *serverState, x exchange) relayed {
 	w.Header().Set("Content-Type", streamProtocol)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	fl, _ := w.(http.Flusher)
-	n := 0
-	var tools []toolVerdict
-	_ = parseSSE(resp.Body, func(e sseEvent) error {
+	flush(w) // the server may send its first event much later, or never
+	var out relayed
+	var sent streamSent
+	end := parseSSE(resp.Body, func(e sseEvent) error {
 		m := decodeObj(e.data)
 		if m == nil {
 			return nil // not one JSON-RPC message: dropped
 		}
-		f := st.filterMessage(method, m)
-		tools = append(tools, f.tools...)
+		f := st.filterMessage(x.method, m)
+		out.tools = append(out.tools, f.tools...)
 		if f.upstream != nil {
 			g.answerServer(st, resp.Request.Header, f.upstream)
 		}
 		if f.client == nil {
 			return nil
 		}
-		var b bytes.Buffer
-		if safeEventID(e.id) {
-			b.WriteString("id: " + e.id + "\n")
+		id := e.id
+		if !safeEventID(id) {
+			id = ""
 		}
-		b.WriteString("data: ")
-		b.Write(Encode(f.client))
-		b.WriteString("\n\n")
-		k, err := w.Write(b.Bytes())
-		n += k
-		if fl != nil {
-			fl.Flush()
+		n, err := writeEvent(w, id, f.client)
+		out.bytes += n
+		if err != nil {
+			sent.failed = true
+			return err
 		}
-		return err
+		sent.answered = sent.answered || x.answeredBy(f.client)
+		sent.eventID = sent.eventID || id != ""
+		return nil
 	})
-	return n, tools
+	ctx := resp.Request.Context()
+	if owesAnswer(x, sent, end, ctx.Err()) {
+		why := "emu: the MCP server " + st.srv.Name + " ended the call without an answer"
+		n, _ := writeEvent(w, "", g.unansweredReply(ctx, st, x, why))
+		out.bytes += n
+		out.outcome = "refused:upstream"
+	}
+	return out
+}
+
+// writeEvent writes m as one server-sent event, with id when it has one, and flushes it.
+func writeEvent(w http.ResponseWriter, id string, m *Object) (int, error) {
+	var b bytes.Buffer
+	if id != "" {
+		b.WriteString("id: " + id + "\n")
+	}
+	b.WriteString("data: ")
+	b.Write(Encode(m))
+	b.WriteString("\n\n")
+	n, err := w.Write(b.Bytes())
+	flush(w)
+	return n, err
+}
+
+func flush(w http.ResponseWriter) {
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // answerServer sends the server the gateway's error response to a request of its own, in the background.

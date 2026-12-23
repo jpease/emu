@@ -241,15 +241,16 @@ func (s *session) watchProxyVM() {
 func (s *session) proxyTick(said string) string {
 	pv := s.d.proxyVM()
 	st, up, err := pv.status()
+	down := pv.isDown()
 	switch {
 	case err != nil:
 		return said
-	case !up && st.respawnable(s.d.fx.clk.now()):
+	case !up && st.respawnable(down, s.d.fx.clk.now()):
 		_ = pv.spawn() // a second supervisor exits at once on the run lock
 		return ""
 	case !up:
 		why := orUnknown(st.Error)
-		if st.Down {
+		if down {
 			why = "emu down stopped it"
 		}
 		if why != said {

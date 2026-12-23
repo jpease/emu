@@ -108,9 +108,25 @@ func TestCleanScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, ".cargo/registry/index"), 0o755) })
+	// Read-only build output, and build output that is a symlink to a read-only directory elsewhere.
+	outside := t.TempDir()
+	writeAll(t, outside, "keep")
+	writeAll(t, agent, "target/ro/f")
+	if err := os.Symlink(outside, filepath.Join(agent, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(agent, "target/ro"), outside} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
+	}
 
 	runClean(t, agent, home, repo.NewBuild([]repo.Lang{repo.LangRust, repo.LangNode}, nil).CleanArgs(false)...)
-	for _, gone := range []string{"target/debug/app", "web/node_modules"} {
+	if fi, err := os.Stat(outside); err != nil || fi.Mode().Perm() != 0o555 || !exists(outside, "keep") {
+		t.Errorf("clean reached through the node_modules symlink: %v, %v", fi, err)
+	}
+	for _, gone := range []string{"target/debug/app", "target/ro", "web/node_modules"} {
 		if exists(agent, gone) {
 			t.Errorf("%s survived clean", gone)
 		}

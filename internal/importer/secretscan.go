@@ -123,12 +123,13 @@ func gitleaksGitEnv(gitDir string) []string {
 // emu's own directory cfgDir (it reads .gitleaks.toml and .gitleaksignore from the directory it scans, and the
 // repository comes from GIT_DIR), with emu's config, `gitleaks:allow` comments ignored, and the diff without
 // textconv or external drivers. Merge commits are diffed against their first parent so that content added in a
-// merge is seen. Findings exit 0, so any non-zero exit is a failure; secrets are redacted in the report.
+// merge is seen. The diff prefixes are set, so that a finding names the whole path under a host's diff.noprefix.
+// Findings exit 0, so any non-zero exit is a failure; secrets are redacted in the report.
 func gitleaksArgs(revs, cfgDir string) []string {
 	return []string{"git", "--no-banner", "--no-color", "--log-level", "error",
 		"--config", filepath.Join(cfgDir, "gitleaks.toml"), "--gitleaks-ignore-path", cfgDir, "--ignore-gitleaks-allow",
 		"--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-",
-		"--log-opts", "--text --no-textconv --no-ext-diff --diff-merges=first-parent " + revs, cfgDir}
+		"--log-opts", "--text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-merges=first-parent " + revs, cfgDir}
 }
 
 type scanState int

@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	repopkg "github.com/jpease/emu/internal/repo"
@@ -44,6 +46,9 @@ func updateRefs(repo, script string) error {
 // changes hooks or agent/editor config that a doesn't accept or carries a secret, or a.All is set. Nothing is checked
 // out or merged. Once the refs are written, v's verify command runs against each branch tip in v.Verifier's
 // boundary; its result flags a branch and never changes which refs were written.
+//
+// SIGINT, SIGTERM or SIGHUP before the objects are kept ends the process with nothing written. After that it never
+// does: it cancels the verify run and an LFS copy in progress, and the import runs to its end.
 func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v Verification) error {
 	out := io.Writer(os.Stdout)
 	if a.Doc != nil {
@@ -60,18 +65,10 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	defer restore()
 	stop := q.cleanOnSignal(restore)
 	defer stop()
-	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintln(out)
-	if err := refuseCaseCollisions(repo, heads); err != nil {
-		return err
-	}
-	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
-		return err
-	}
-	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
+	// Deferred before the record below, so it runs after it: a later signal does not cut off the record either.
+	release := func() {}
+	defer func() { release() }()
+	heads, blocked, cause, reports, err := assessBundle(out, repo, bundle, a)
 	if err != nil {
 		return err
 	}
@@ -89,13 +86,39 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	}
 	q.keep = false
 	restore()
-	// The LFS objects are copied before the refs are written: the pointers are the blobs no ref reaches yet, and
-	// verify reads the objects.
-	if err := writeAndReport(out, repo, slug, heads, a, v, a.copyLFS(repo, heads)); err != nil {
+	ctx, cancel := takeOverSignals(stop)
+	release = cancel
+	// The LFS objects are copied before the refs are written, since verify reads them.
+	lfs := a.copyLFS(ctx, repo, "refs/agent/"+slug.String(), heads)
+	if err := writeAndReport(ctx, out, repo, slug, heads, a, v, lfs); err != nil {
 		return err
 	}
 	imported = true
 	return nil
+}
+
+// takeOverSignals ends stop's handler, which exits, in favour of a context that SIGINT, SIGTERM or SIGHUP cancels.
+func takeOverSignals(stop func()) (context.Context, context.CancelFunc) {
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	stop() // after the context listens, so no signal in between finds only the default action
+	return ctx, cancel
+}
+
+// assessBundle fetches the bundle's objects, refuses what no import may take and writes each branch's report to out.
+func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []head, blockCause, []branchReport, error) {
+	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
+	if err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	_, _ = fmt.Fprintln(out)
+	if err := refuseCaseCollisions(repo, heads); err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
+	return heads, blocked, cause, reports, err
 }
 
 // refuseBlocked is ImportBundle's refusal of the blocked branches, nil when the import goes ahead: without a.All it
@@ -118,8 +141,8 @@ func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, ca
 }
 
 // writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
-// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that.
-func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
+// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that. ctx ending cuts verify short.
+func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
 	ns := "refs/agent/" + slug.String()
 	drivers, err := hostDrivers(repo)
 	if err != nil {
@@ -133,7 +156,7 @@ func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head,
 		return err
 	}
 	_, _ = fmt.Fprint(out, lfs)
-	rs, kept := verifyBranches(repo, slug, ns, heads, v)
+	rs, kept := verifyBranches(ctx, repo, slug, ns, heads, v)
 	_, _ = fmt.Fprint(out, verifyText(heads, rs, kept, v)+"\n")
 	refs := importedRefs(repo, ns)
 	notes := changesText(before.changesTo(heads))
@@ -259,10 +282,7 @@ func refuseThinPack(repo, bundle, retry string) error {
 
 // reportBranches prints each branch's report and returns the branches whose verdict blocks the import and why.
 func reportBranches(out io.Writer, repo string, heads []head, a Acceptance) ([]head, blockCause, []branchReport, error) {
-	cur := "HEAD"
-	if out, err := repopkg.Git(context.Background(), repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		cur = strings.TrimSpace(out)
-	}
+	cur := currentBranch(repo)
 	var blocked []head
 	var cause blockCause
 	var reports []branchReport
@@ -288,7 +308,7 @@ func reportBranches(out io.Writer, repo string, heads []head, a Acceptance) ([]h
 
 // readBranch assesses h against where it left HEAD, with a's paths accepted, and scans the commits it adds for secrets.
 // The count of commits ahead is the commits of the range assessed (rangeFrom's revs), so the result is a function of the
-// tip and the merge base alone and a.analyses can keep it.
+// tip and the merge bases alone and a.analyses can keep it.
 func readBranch(repo string, h head, cur string, a Acceptance) (branchReport, error) {
 	return readBranchFrom(repo, "HEAD", h, cur, a)
 }
@@ -312,49 +332,35 @@ func scanAdditions(repo, revs, branch string, r *branchReport) (err error) {
 // HEAD at session start, so it assesses the range emu import will.
 func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branchReport, error) {
 	base, revs, commit, err := rangeFrom(repo, from, h)
+	bases := []string{base}
+	if err == nil && commit {
+		bases, err = mergeBases(repo, from, h.sha, base)
+	}
 	if err != nil {
 		return branchReport{}, sys.Errorf("cannot find a diff base for %s", sys.SanitizeLine(h.branch))
 	}
-	key := a.analyses.branchKey(repo, a, h.sha, base, commit)
+	key := a.analyses.branchKey(repo, a, h.sha, strings.Join(bases, " "), commit)
 	if r, ok := a.analyses.get(key); ok {
 		r.branch, r.cur, r.verify, r.status = h.branch, cur, h.verify, h.status
 		return r, nil
 	}
-	raw, err := rawDiff(repo, base, h.sha)
+	cs, final, err := finalChanges(repo, bases, h.sha)
 	if errors.Is(err, repopkg.ErrOutputCap) {
 		return branchReport{}, sys.Errorf("%s: %v", sys.SanitizeLine(h.branch), err)
 	}
 	if err != nil {
-		return branchReport{}, sys.Errorf("cannot diff %s", sys.SanitizeLine(h.branch))
+		return branchReport{}, sys.Errorf("cannot diff %s: %v", sys.SanitizeLine(h.branch), err)
 	}
-	cs, err := parseRawDiff(raw)
+	hist, taken, err := branchHistory(repo, h.branch, revs)
 	if err != nil {
 		return branchReport{}, err
-	}
-	// Every commit's own changes, not just base to tip: a change undone by a later commit is still in the history
-	// the owner merges and is checked out when they rebase, bisect or cherry-pick.
-	logOut, err := repopkg.GitCapped(context.Background(), repo, maxRawLen, "the commits' changed paths", "log", "--no-ext-diff", "--no-textconv",
-		"--no-show-signature", logRawFormat, "--raw", "-z", "--no-renames", "-m", revs)
-	if errors.Is(err, repopkg.ErrOutputCap) {
-		return branchReport{}, sys.Errorf("%s: %v", sys.SanitizeLine(h.branch), err)
-	}
-	if err != nil {
-		return branchReport{}, sys.Errorf("cannot read the commits of %s", sys.SanitizeLine(h.branch))
-	}
-	hist, err := parseLogRaw(logOut)
-	if err != nil {
-		return branchReport{}, err
-	}
-	final := make(map[string]bool, len(cs))
-	for _, c := range cs {
-		final[c.path] = true
 	}
 	r := branchReport{branch: h.branch, cur: cur, verify: h.verify, status: h.status}
 	r.v, r.touched = assessHistory(assess(cs, a), final, hist, a)
 	if err := scanAdditions(repo, revs, h.branch, &r); err != nil {
 		return branchReport{}, err
 	}
-	r.secrets = scanSecrets(secretScanner, repo, revs)
+	r.secrets = scanSecrets(secretScanner, repo, revs).without(taken)
 	if r.count, err = repopkg.Git(context.Background(), repo, "rev-list", "--count", revs); err != nil {
 		r.count = "?"
 	}
@@ -362,6 +368,30 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	r.hasStat = err == nil
 	a.analyses.put(key, r)
 	return r, nil
+}
+
+// branchHistory is every commit's own changes in revs, without what a merge took from the host's history, and the
+// commit and path pairs so left out. Every commit's, not just base to tip: a change undone by a later commit is still
+// in the history the owner merges and is checked out when they rebase, bisect or cherry-pick.
+func branchHistory(repo, branch, revs string) ([]commitChange, map[commitPath]bool, error) {
+	logOut, err := repopkg.GitCapped(context.Background(), repo, maxRawLen, "the commits' changed paths", "log", "--no-ext-diff", "--no-textconv",
+		"--no-show-signature", logRawFormat, "--raw", "-z", "--no-renames", "-m", revs)
+	var trunk trunkMerges
+	if err == nil {
+		trunk, err = readTrunkMerges(repo, revs)
+	}
+	if errors.Is(err, repopkg.ErrOutputCap) {
+		return nil, nil, sys.Errorf("%s: %v", sys.SanitizeLine(branch), err)
+	}
+	if err != nil {
+		return nil, nil, sys.Errorf("cannot read the commits of %s", sys.SanitizeLine(branch))
+	}
+	log, err := parseLogRaw(logOut)
+	if err != nil {
+		return nil, nil, err
+	}
+	hist, taken := trunk.withoutTaken(log)
+	return hist, taken, nil
 }
 
 // rawDiff is `git diff --raw -z` from base to sha, refused when it prints more than maxRawLen bytes.
@@ -372,8 +402,9 @@ func rawDiff(repo, base, sha string) (string, error) {
 
 // writeRefs makes the refs under ns exactly heads. The stale refs are deleted and the new ones written in one
 // transaction, so a failed update leaves every previously imported ref in place. git cannot, in one transaction,
-// create a ref under a name that is a ref (feat -> feat/a) or the reverse; the stale refs in that way are deleted
-// first, and put back if the transaction then fails.
+// create a ref under a name that is a ref (feat -> feat/a) or the reverse, nor, where the volume folds case, lock
+// two names that differ only by case (Fix -> fix, Feat -> feat/a); the stale refs in that way are deleted first, and
+// put back under their own spelling if the transaction then fails.
 func writeRefs(repo, ns string, heads []head) error {
 	out, err := repopkg.Git(context.Background(), repo, "for-each-ref", "--format=%(refname) %(objectname)", ns)
 	if err != nil {
@@ -388,7 +419,7 @@ func writeRefs(repo, ns string, heads []head) error {
 		}
 	}
 	stale := staleRefs(names, ns, heads)
-	blocking := blockingRefs(stale, ns, heads)
+	blocking := blockingRefs(stale, ns, heads, refsFoldCase(repo))
 	if len(blocking) > 0 {
 		if err := updateRefs(repo, deleteRefsScript(blocking)); err != nil {
 			return sys.Errorf("cannot write %s/*; no ref was changed", ns)
@@ -411,27 +442,39 @@ func writeRefs(repo, ns string, heads []head) error {
 }
 
 // blockingRefs is the stale refs that cannot be deleted in the same transaction as the new refs are written: one
-// that is a directory of a new ref, or a file in the way of one.
-func blockingRefs(stale []string, ns string, heads []head) []string {
+// that is a directory of a new ref, or a file in the way of one. With fold the names are compared with case folded,
+// and a stale ref equal to a new one blocks too, since both use one lock file. The result keeps the stale spelling.
+func blockingRefs(stale []string, ns string, heads []head, fold bool) []string {
+	folded := func(s string) string {
+		if fold {
+			return strings.ToLower(s)
+		}
+		return s
+	}
 	var out []string
 	for _, r := range stale {
-		for _, h := range heads {
-			n := ns + "/" + h.branch
-			if strings.HasPrefix(n, r+"/") || strings.HasPrefix(r, n+"/") {
-				out = append(out, r)
-				break
-			}
+		old := folded(r)
+		if slices.ContainsFunc(heads, func(h head) bool {
+			n := folded(ns + "/" + h.branch)
+			return n == old || strings.HasPrefix(n, old+"/") || strings.HasPrefix(old, n+"/")
+		}) {
+			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// refsFoldCase reports whether repo's volume folds case, so that two ref names differing only by case share a file.
+func refsFoldCase(repo string) bool {
+	out, err := repopkg.Git(context.Background(), repo, "config", "--type=bool", "--get", "core.ignorecase")
+	return err == nil && strings.TrimSpace(out) == "true"
 }
 
 // refuseCaseCollisions refuses a bundle whose branch names differ only by case when repo's refs live on a
 // case-insensitive volume: the files ref backend maps both names to one lock file, so the update would fail on every
 // import. Nothing has been written when it runs.
 func refuseCaseCollisions(repo string, heads []head) error {
-	out, err := repopkg.Git(context.Background(), repo, "config", "--type=bool", "--get", "core.ignorecase")
-	if err != nil || strings.TrimSpace(out) != "true" {
+	if !refsFoldCase(repo) {
 		return nil
 	}
 	return caseCollision(heads)

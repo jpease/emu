@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -342,6 +342,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   are un-deferred, since they add per-session components to manage (owner decision).
 - **Amended (#110):** the Linux VM route's proxy VM has a supervisor (D-464). It owns that VM alone, not any session's
   lifecycle; the watcher and the reaper stay the sessions' enforcement.
+- **Amended (#308):** `emu run`'s own timer runs to the label's deadline, and the deadline is set after the image
+  builds, so the reaper cannot reach it early.
 
 ### Session watcher takes over enforcement when emu run dies (#138-#141) {#D-014}
 
@@ -378,6 +380,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     and not the disk (#270).
   - One `emu reap` takes 0.10 s real and 0.08 s CPU (0.04 user + 0.04 sys; #256). Almost all of it is the
     `docker version` daemon liveness probe in `NeedDocker`.
+- **Amended (#336):** `emu run` ends the watcher only when the session container is gone. When it cannot remove it, as
+  after a Docker restart, it says so and leaves the watcher to take over.
 
 ### Free-space floor on the session's disk {#D-015}
 
@@ -943,6 +947,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - Rotating the audit log, which lets a session erase its trail.
 - **Amended (#112, D-511):** on both VM routes the gateway runs in the instance's proxy VM (D-463), no longer as a
   host process, and leaves through that Squid's `mcp` listener.
+- **Amended (#315):** `emu mcp queue`, `show`, `file`, `drop` and `log` take `--task NAME` for the calls a task's
+  session queued, and `emu task result` reports their number. `emu task forget` still removes them unasked, as it does
+  unfiled drafts.
 
 ## Import
 
@@ -960,6 +967,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   `--branch` values are (`repo.ParseBranchName`: git-check-ref-format(1), plus no `HEAD` or leading `-`). One bad
   name refuses the whole bundle. Without the check, a name holding `:` would make the fetch's source refspec
   `src:dst`, and git would write that ref (`refs/heads/*`, `refs/replace/*`, `refs/tags/*`) before any gate ran.
+- **Amended (#284):** an export overwrites an `emu-detached-head` or `emu-rebasing-head` it finds: an interrupted export
+  left it, and refusing made every later export fail. Commits that only that branch holds first get the branch
+  `emu-earlier-head/<commit>`, so a branch the agent made under the name loses nothing.
 
 ### Import prunes stale refs {#D-031}
 
@@ -1221,6 +1231,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - A `/bin/sh` script in the plist: its load, quiet-hours and notification logic could not be tested as Go.
 - **Reopened (#259):** A delegated task keeps both rules: a full machine refuses, and a task starts on `--net llm`
   (D-127).
+- **Amended (#344):** `emu import --task` does not end a refused-import pause, since it deals with a task's work. An
+  outcome file that does not parse counts as a pause until `emu schedule resume`: it may have held a refusal.
+- **Amended (#295):** an `emu import` that exits 129, 130 or 143 was told to stop before it wrote anything. It fails
+  the tick and does not pause.
 
 ## Sibling-project decisions (owner)
 
@@ -1642,6 +1656,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   after the run (D-186). It is not run only when no slot is free or the VM cannot start.
 - **Amended (#41):** the 30-minute limit is the default. A repo's `verify_timeout` sets it from 5 minutes to 4 hours,
   and its `verify_allow` lists hosts the run also reaches through emu's proxy (D-191).
+- **Amended (#295):** SIGINT, SIGTERM or SIGHUP during the run no longer ends the import. The run is cancelled, the
+  branch and those still to run are stored as not run, and the import finishes with exit status 0, so a task is not
+  recorded as refused and a schedule is not paused.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -1833,6 +1850,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Docker route (#145, owner-approved):** An exec relay. `emu run` listens on `127.0.0.N:PORT` itself and relays
   each connection with `docker exec -i <session> /usr/bin/socat - TCP:127.0.0.1:PORT` (socat comes from #144), at
   most 64 at once per port. Listeners close at session end. The session network stays `--internal`.
+  - **Amended (#306):** socat runs with `-t 30`. Its default stops the relay 0.5 s after the client stops sending,
+    which cut off slow replies. A client that has gone looks the same, so 30 s also bounds how long an idle abandoned
+    connection holds one of the 64 slots.
 - **Measured (#147, docker route, `--cpus 2`, shared box at load about 2):**
   - A new connection costs about 26 ms more through the relay than inside the session (median 25.8 ms, p95 27.2 ms
     over 50 requests).
@@ -2034,6 +2054,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `emu-vm` holds the bundle lock.
   - `emu doctor` checks what each route needs on the host (Docker, buildx, compose, Xcode, srt, vm-pf, the image).
     `emu run` runs the VM driver's per-session doctor, and `emu vm doctor` is the standalone VM check.
+- **Amended (#298):** a kept clone's guest is flushed before the stop, also when the session was cancelled. Two
+  endings skip the flush: a disk-floor breach, because the writes would use the space that is missing, and lost vm-pf
+  rules, because an unconfined VM is stopped at once.
+- **Amended (#296):** the `--timeout` deadline counts from when the session takes its slot, and a recovery's export
+  grace from when it takes its own; `--wait` also queues for a leftover's recovery. The shared login is not refreshed
+  again after the queue: its files are staged and the key forwarder has its token by then, so the run only warns when
+  the token ends before the deadline.
 - **Reason:** The VM is the Apple-route boundary (#62). The owner verified this on a real VM.
 - **Consequence:** #42, #43, #45 and #58 do not apply on the VM route (design section 7).
 - **Rejected:** Keeping a second macOS backend registered: two backends of kind `macos` make `Registry.Of` ambiguous.
@@ -2160,6 +2187,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - One `git diff` per commit: the cost grows with the branch.
   - Squashing the agent's history: out of scope.
+- **Amended (#294):** in a merge of the range, a path whose content and mode (or absence) equal those in a parent
+  outside the range is left out of the flags, the touched paths and the secret findings (`trunkmerge.go`): HEAD's
+  history already holds that content, so checking out the merge exposes nothing new. The final state is compared with
+  every merge base of HEAD and the tip, or a merge of two of the host's lines could bring back an older hook that one
+  base matches. Past 100 parent diffs the remaining merges are assessed whole.
 
 ### The VM route accepts a guest only from the slot's own NIC and with this boot's identity (#187) {#D-078}
 
@@ -2322,6 +2354,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A session lock during review: the outbox is the session's to write.
   - Sending the first of two same-named entries: nothing tells which one was read.
+- **Amended (#326):** a refused draft that was asked for also makes `--file` exit non-zero, and every route is worked
+  through, so `--sum` reaches a draft on the second.
 
 ### The guest's sshd takes only root-owned public keys; the admin's password is discarded (#199) {#D-083}
 
@@ -2507,6 +2541,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   directory is swept.
   - `LoadConfig` creates `$EMU_STATE` with mode 0700, and chmods an existing one. `siblings/` and `siblings/<slug>`
     are 0700; each numbered leaf, the bind mount's source, stays 0755.
+    - **Amended (#338):** the container route sets the modes of everything it mounts read-only into a session or verify
+      container itself (read for all, execute where the owner has it), so the umask does not matter: the container's
+      uid need not be the owner's.
   - `materializeAssets` writes the embedded assets to disk. It removes every on-disk entry that is not embedded, and
     replaces a directory that is a symlink or not mode 0755.
   - The key forwarder's image tag is the digest of the embedded files. `docker build` receives the embedded inputs as
@@ -2577,6 +2614,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   It skips another repo's `[repo]` table that is faulty in any way: path gone, not a directory, doubled, relative, or
   an invalid setting value. That repo's restrictions do not apply to this one, and every interactive command still
   fails on it. A fault in the repo's own table, a bad global key or invalid TOML still fails.
+- **Amended (#321):** the tick's `emu run` and `emu import` load for their one repo too, and each `[repo]` table is
+  decoded by itself, so an unknown key or a wrong type stays with its table. A linked worktree's main table counts as
+  its own. `LoadGlobalPolicy` ignores any fault inside a `[repo]` table that is valid TOML.
 - **Rejected:**
   - Warning instead of failing: the review's point is that the restriction goes unnoticed.
   - Matching paths case-insensitively: not verified, and wrong on case-sensitive volumes.
@@ -2860,6 +2900,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     last session start, minus what `home_seed` placed. It keeps a per-route manifest
     (`$EMU_STATE/home-manifest/<slug>.json`, 0600).
   - The container entrypoint restores the image toolchain's `~/.rustup/toolchains/<tc>/bin` links at every start.
+  - **Amended (#288):** it also removes a toolchain an earlier image seeded and this one lacks, and moves a default
+    that named it to this image's toolchain.
 - **Reason:** HOME persists across sessions, profiles, tools and `--fresh`. A session on untrusted input could leave
   shell startup files, CLI hooks or MCP servers, or a replaced `cargo`, for a later `dev`, `--yolo` or scheduled
   session. Only `emu rm` reset HOME, and it deleted the workspace too.
@@ -2879,6 +2921,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Refusing a tainted HOME without a flag: the owner chose to warn.
   - `emu run --fresh-home` as the only form: `clean` already deletes parts of a workspace.
   - A fresh HOME per session by default: out of scope, because of logins and caches.
+- **Amended (#352):** the watched list also names codex's `.codex/hooks.json`, `AGENTS.override.md`, `rules` and
+  `skills`; omp's configuration, instruction, MCP, extension, tool and plugin entries under `.omp/agent` and
+  `.omp/plugins`; and `.agent` and `.agents`. Sessions, databases and logins stay unwatched. Two paths are left out on
+  purpose: omp's `models.yml`, which emu links into HOME for a shared login, and codex's `NAME.config.toml` profiles,
+  which a list of literal paths cannot name.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -2954,6 +3001,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rejected: a durable lost-work record. Only a person's own `--fresh --force` or `rm --force` discards a leftover,
     schedules refuse `--fresh`, and a record needs a state file, a reader and an expiry. Also rejected: a new flag,
     which would duplicate `--fresh --force`.
+- **Amended (#282):** Recovering a leftover keeps what was queued after its workspace went in.
+  - The store renames `pending/` to `applied/` and only then records the clone as started. An export drops
+    `applied/`; if the clone is gone without one, its contents are queued again.
+  - Reason for the order: an interruption between the two leaves `applied/` with no record, which is queued again. The
+    other order would leave a started clone beside a full `pending/`, which cannot be told from newly queued work, so
+    a queued reset could run twice.
 - **Output (#346):** The host keeps at most 1 MiB of a guest command's stdout and 16 MiB of the status probe's. It
   stops a command that prints more and fails the step. Unrouted guest stdout and stderr reach the terminal through
   `sys.Sanitize`, a line at a time, after a `guest: ` prefix; a line over 8 KiB is cut with `[cut by emu]`. A
@@ -3005,6 +3058,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A separate quarantine file beside the workspace record: the record already gates run, import and sync through
     `Admit`.
   - Letting `unattended_overrides` cover `--lift`: a host agent may quarantine, never lift.
+- **Amended (#312):** every change to a workspace record reads and writes it under `workspaces/<slug>.lock`, so no
+  command erases a mark. `emu gc` reads the record again with the workspace lock held, and checks the mark and deletes
+  under the repo's tasks lock, which `emu quarantine` holds while it marks. Lock order: workspace, tasks, record.
+- **Amended (#316):** `emu mcp file` refuses while quarantined too, with `--task` for the repo's or the task's mark.
 
 ### Host secrets encrypted at rest with dotenvx, key in the login Keychain (#173) {#D-105}
 
@@ -3044,6 +3101,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `dotenvx set` in place: not atomic, writes mode 644, and creates a new keypair when the file has none.
   - Refusing a plaintext env file: breaks existing setups.
   - Passing the value to dotenvx on standard input: dotenvx does not read it.
+- **Amended (#286):** the Keychain account is `env:<public key>` or `mcp:<public key>`, so each encrypted file has its
+  own item and keeps it when moved. One account per kind of store let a second instance replace the first one's key.
+  `SetKey` never replaces an item. The bare `env` and `mcp` accounts of earlier stores are asked for only when the named
+  item does not exist, and are never rewritten.
+- **Amended (#317):** `Encrypt` hands dotenvx every unquoted `NAME=VALUE` value single-quoted, which dotenvx neither
+  expands nor cuts, and keeps the plaintext unless each value reads back as emu read it (a multi-line value is checked
+  for presence). A symbolic link is refused: following it would write into a directory emu does not own.
 
 ### omp is a session tool (#180) {#D-106}
 
@@ -3222,6 +3286,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - It logs method, path and status only. The start self-check expects it to answer on dev and not on llm.
   - Amended (#15): each log line also names the client's address, so emu can count a verify run's failed fetches
     (D-181).
+  - **Amended (#305):** only the `.info`, `.mod` and `.zip` of a complete semantic version are cached. An `.info` for a
+    branch or a short version passes through, as its answer moves.
 - **Reason:** `proxy.golang.org` redirects every module zip to a signed URL on `storage.googleapis.com`. Allowing that
   host would let a dev session upload to any bucket it names. Squid sees only the host of a tunnel; reading the
   method and path needs TLS interception, which D-022 rejects.
@@ -4464,6 +4530,22 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#43):** `emu land --push` uses the same journal path, one pending landing of either kind per work tree,
   with mode `push`, the steps `started` and `pushed`, and a publish block validated on read like the other fields. A
   rerun asks the remote instead of the work tree; `--abort` drops a push's journal and changes nothing (D-194).
+- **Amended (#330):** the "Branch elsewhere" case of the note `Amended (#362)` also covers an operation of the owner's
+  in progress: a cherry-pick, a revert, or a merge other than the landing's own (a merging landing's `MERGE_HEAD`
+  holding its commit alone). A rerun refuses and names `--abort`, which drops the journal and leaves the operation and
+  its staged work as they are.
+- **Amended (#287):** after the window closes, each step checks again, under the lock, that the paths it adds are free
+  and that no changed file marked assume-unchanged or skip-worktree differs from HEAD (also checked before the
+  window). A landing git itself refused is not rolled back: when git exited above 0 with HEAD, the index, every tracked
+  file and the merge state as they were, only the journal is removed, so an undo cannot delete or overwrite a file the
+  landing never wrote. A rerun or `--abort` after a kill still undoes in full.
+- **Amended (#289):** a path the sparse checkout leaves out is neither hashed after the landing nor written by an undo.
+  The journal records which landed paths were marked skip-worktree and whether each had a file, so an undo marks them
+  again and writes only those that had one. Without this, a landing in a sparse checkout left a journal that neither
+  command could clear.
+- **Amended (#290):** a tracked file, symlink or directory that the landing itself removes does not count as the work
+  tree already holding something at an added path. A directory counts only when it holds an untracked or ignored file.
+  `os.SameFile` decides what is the same file, so case-only renames land on case-insensitive volumes.
 
 ### `emu task send` resumes the tool's conversation by id; a question leaves the task waiting, holding nothing (#259, #262, #271) {#D-151}
 
@@ -4494,6 +4576,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     options (policy caps, `--net llm` unless `task_net`, `task_yolo`) and the tool the first session ran, not the
     policy's current one. Its stdin is the detached runner's, `/dev/null`, so codex's `exec` does not wait for end of
     file.
+- **Amended (#350):** omp's text (first run and resume) and codex's first prompt follow `--`. Without it omp reads a
+  leading `@` as a file to attach, and codex reads `review` or `help` as an `exec` subcommand. A leading `-` is still
+  refused for every tool.
 - **Waiting:** a session that ends its turn to ask exits 0 after writing `~/emu-handoff.md` with a section headed
   `## Questions`. `internal/guide` tells it so; `ghctx.HasQuestions` looks for a level 1 to 3 heading of that name
   with a line under it.
@@ -4555,6 +4640,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** deleting or renaming the note at each resume (a write per route, and a window in which a session
   can start without it); a timestamp or a counter in the note (session text); treating every note of a resumed task as
   stale until the session says otherwise (the session cannot be trusted to say it).
+- **Amended (#342):** the record keeps what a send replaced (`before_send`). A send that never ran a session withholds
+  no note: a failed spawn or reset puts `stale_note` and `cancel_by` back, and while the task is `start_failed`
+  readers use the earlier digest.
 
 ### The host tool's lock-down profile is generated, launched under srt and checked (#259, #269) {#D-153}
 
@@ -4608,6 +4696,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   rotating credential sign each other out); a launcher script generated beside the settings (the launcher is a
   command, so its checks are code and testable); codex's own sandbox as the confinement (design section 12.1);
   inheriting the parent's environment (secrets in it would reach the tool and the servers it starts).
+- **Amended (#323):** untracked symlinks are left out of the read denials. srt applies a denial to a link's target too,
+  so a link into the tracked tree hid tracked files. An untracked target keeps its own denial, and the link's text is
+  all that becomes readable.
 
 ### A task picks its tool and model only from a list the owner writes (#259, #282) {#D-154}
 
@@ -4732,6 +4823,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   usually one branch per task, and a sticky flag would land a branch from the wrong workspace when one is left out);
   a series in apply mode (each landing needs a clean tree); a list argument on `task_land_request` (its arguments
   are strings by D-146).
+- **Amended (#329):** from the second commit of a series on, the clean-tree check leaves submodules out
+  (`--ignore-submodules=all`): the landing moved the pointer and never touches the checkout. The first commit still
+  needs a clean tree, submodules included. The checks that decide whether a landing is complete, undone or unwritten
+  leave the checkouts out too.
 
 ### The landed check of a branch tip is cached under `$EMU_STATE` (#259, #290) {#D-158}
 
@@ -5371,6 +5466,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a hard block until cleared by hand (strands unattended use); documenting the gap (a duplicate stays
   possible); a try-lock that refuses a second `--file` (the existing lock waits, as `emu mcp file` does, so emu states
   the wait instead).
+- **Amended (#325):** a gh failure keeps the mark of a `close` draft with a comment: gh posts the comment and then
+  closes, so the comment may be there.
 
 ### `owner_step` marks the branch-level import, verify and land; an `oom` end names the cap it applied (#420) {#D-177}
 
@@ -5661,6 +5758,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     gives two concurrent sessions different cores while the VM has enough, and spreads the overlap when it does not.
   - **Rejected:** round-robin from a stored cursor (a state file that drifts from what runs); refusing to start when
     the cores run out (the quota already bounds each session, and sharing a core only shares its time).
+  - **Amended (#307):** the core numbers come from this host's CPU list (cgroup's effective cpuset, else the online
+    CPUs) when it has as many entries as the engine reports, else they are 0 to N-1. An LXC container with chosen
+    cores, SMT off or offline CPUs leave gaps, where Docker refuses a number it does not have; a list of another
+    length belongs to another host than the engine's.
 - **Decision (implementer):** a fractional N takes ceil(N) cores (2.5 gets 3) and keeps the quota of N. When ceil(N)
   is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
   cores.
@@ -5761,6 +5862,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** a tar beside the export bundle chosen by the workspace (the host would read whatever the session
     chose to send, and the container export has one output); the JSON document's schema gaining an `lfs` field (a
     public format change this issue does not need).
+- **Amended (#293):** the listing leaves the importing workspace's own `refs/agent/<slug>/*` out of the refs that
+  exclude a blob (`--not --exclude=refs/agent/<slug>/* --all`), so each import asks again for the objects a failed or
+  over-budget copy left out. A branch the host has merged is excluded by the host's own ref and is not retried.
 
 ### Verify runs on the macOS VM route in a throwaway clone of the golden (#16) {#D-186}
 
@@ -6401,6 +6505,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     networks (`ReconnectProxy`), which tolerates a join that already exists.
   - `TestConcurrentUpsRecreateOnce` races two starts through a fake compose project that fails overlapping runs, as
     compose does; both start and the proxy is recreated once. The real two-start race is left to the integration run.
+- **Amended (#337):** every join of the proxy or the Go module proxy tolerates one that already exists, a session's own
+  and a verify run's too, since a rejoin may come first.
 - **Rejected:** retrying a failed compose run (it still races, and a second recreate drops the first start's
   network); a lock around the whole session start (it would serialize every session's start, not only the proxy's);
   killing the compose run with its emu (a parent-death signal exists on Linux only and ends `docker` alone; the
@@ -6440,6 +6546,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a separate `emu task restart` verb (a new verb for what `start` of the same name already means to a
   caller); retrying inside the runner (it would hide a failure that is not transient, such as a refused policy);
   marking every `ended` task retryable (a session that ran may have left work).
+- **Amended (#342):** a `running` record with no pid, older than a minute, reads as `ended` and `start_failed` (unless
+  cancelled): no runner was recorded, so no session ran. A `running` record whose recorded runner is gone stays
+  unmarked.
 
 ### A task command run in a linked worktree names its main checkout's tasks (#54) {#D-240}
 
@@ -6745,6 +6854,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `detail` saying the text was not delivered and why, so a send with `--base` can try again. On the macOS VM route a
     reset that fails in the guest fails the session's start, which a send may retry (D-231); `--base` then needs the
     owner's import first.
+    **Amended (#309):** a reset records unmerged files with `git add -u` first, so the stash takes them. A queued sync
+    without a reset that fails in the guest only warns, and the session starts.
   - **Surfaces.** The control surface's `task_send` takes `base`; the host-agent guide tells the agent to send with
     `base` to continue from a host branch that holds the task's work, and to say so in the text.
 - **Reason:** dogfooding #38, an orchestrator rebased task branches on the host to stack pull requests; the next send
@@ -6815,6 +6926,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#98):** a copy that differs in changed lines is still landed when one commit of the checked-out branch
   closes an issue the branch's commits close (or names the branch) and changes every file the branch changes
   (D-440); the patch-id rule stays the exact match.
+- **Amended (#291):** a patch id has no line numbers, so a match counts only when the change is at the same place
+  (`importer.PatchesIn`): merging the branch into the newest matching commit, with the branch's merge base given
+  (`git merge-tree --merge-base`, git 2.40), must leave that commit's tree. A clean merge that adds something is another
+  place. A conflict still counts as held: a neighbouring line differs, as after a rebase past a nearby edit, and only
+  the id can tell. The merge is at the matching commit, since later edits conflict at the tip.
 
 ### `emu outbox --task NAME` reads, shows and files a task's drafts, and `task_result` names it (#84) {#D-310}
 
@@ -7478,6 +7594,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   streamed into the guest as an OCI archive. With no session image for this binary's sources the run makes only the
   build bundle (the scratch golden after its first boot, before this load, cloned to `linux-build-<digest>.bundle`)
   and names `emu build base`; every run keeps that bundle beside the golden.
+- **Amended (#300):** one `emu vm golden linux` works in a `vm_dir` at a time, under `golden-linux.lock` there (each
+  instance keeps its own goldens, D-189). A golden or build bundle counts as made only with its host key pin.
+- **Amended (#303):** the names of the golden and the build bundle cover a disk size other than 32 GB (default-size
+  names are unchanged), and a bundle counts as made only with a disk of the size asked for. Without `--disk-gb`, a plain
+  run too, the size is the newest golden's, else the newest build bundle's, else 32 GB: emu's refusals name the plain
+  command, which must not shrink the owner's disk.
 
 ### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
 
@@ -7535,6 +7657,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the asset digest, not an image ID, says which sources an image was built from: a pinned pull and a
   local build of the same sources pass the container route alike, and the guest's image ID differs from the host's
   (D-410).
+- **Amended (#302):** an extension's `emu.assets` must be the golden's base's. `emu vm golden linux` leaves another one
+  out, and a session refuses a golden that holds one, with `emu build refresh, then emu vm golden linux`. The refusal
+  for a golden without the extension is now `emu build refresh, then emu build NAME, then emu vm golden linux`.
 
 ### A Linux VM verify run runs its command in the session image's container (#120) {#D-413}
 
@@ -8092,6 +8217,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets and its ready state.
 - **Reason:** the proxy VM is a long-lived VM that sessions depend on; each place that already covers emu's proxy and
   VMs covers it too.
+- **Amended (#304):** `emu down`'s mark is the file `down` in the proxy VM's state directory, written before the
+  supervisor is signalled and removed only by a new start. A stop waits for the signalled process: a running session's
+  watch may take the run lock for a new supervisor before the stop sees it free.
 
 ### A Linux VM session's agent gets a rootless Docker Engine of its own in its VM when the repo sets `docker` (#111) {#D-470}
 
@@ -8248,6 +8376,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Measured (#111):** a compose service's 0700 directory owned by its uid 1234 (subordinate id 101233) came back
   through `emu import`, from a session's end and from a killed session's recovered clone.
 - **Consequence:** the step costs one ssh call per export; it is not a boundary (the files were the agent's work).
+- **Amended (#285):** on both VM routes, before the export the agent also gets read access to its own files back; the
+  status probe does it, so it takes no extra ssh call.
 
 ### The sidecar's R1 to R6 are not needed in a Docker session's VM, and nothing replaces them: the VM is the boundary (#111) {#D-476}
 
@@ -8889,6 +9019,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Leaving out every flagged branch: see the reason.
   - Unflagging a branch whose base fails too: D-148 and D-530 keep the flag.
+- **Amended (#340):** the export's snapshots of uncommitted or stashed changes (`emu-wip-export`,
+  `emu-wip-worktree/*`, `emu-stash/*`) are not candidates: they are left out as `uncommitted_snapshot`, one line each,
+  and an explicit `--branch` lands one. A session may have dropped those changes since, so merging them is the owner's
+  choice. The branches stay: the commit may be the last copy. `emu-detached-head`, `emu-rebasing-head` and
+  `emu-tag/*` hold the session's commits and stay candidates.
 
 ### A planned series lands the repo's own branches first, then each task's in the order the tasks finished, a stacked branch after its base (#215) {#D-536}
 
@@ -8931,6 +9066,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   base, work the upstream already holds reads as landable or conflicting.
 - **Consequence:** the planned series needs the remote reachable when an upstream is set; a failed fetch refuses
   with git's error. An explicit `--branch` series does not fetch: the owner named it.
+- **Amended (#328):** a `branch.<name>.remote` that `git remote` does not list is a URL or a path, with no tracking
+  ref. emu reads the branch with `git ls-remote` and fetches it with `--no-write-fetch-head`, so it writes no ref and
+  leaves the owner's `FETCH_HEAD` alone. Credentials in the URL are left out of every message.
 
 ### `--new-branch` creates `land/<issues>` and switches to it under the lock, after the confirmation (#215) {#D-539}
 
@@ -8959,6 +9097,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   only after the confirmation means a cancelled window, a refusal before it, or a landing of nothing changes nothing.
 - **Rejected:**
   - `git switch -c` before the window: it runs the post-checkout hook, and a cancelled window would leave a branch.
+- **Amended (#327):** "Existing name" covers a branch above or below the new name too (`land` or `land/x/y` for
+  `land/x`), which git's file ref store cannot hold beside it: planning refuses and names that branch.
 
 ### Once a series lands whole, `emu land` drafts the pull request body and prints the push and `gh pr create`, and runs neither (#219) {#D-540}
 
@@ -9225,6 +9365,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     base until `emu build refresh`. The write is refused (a `MatchError`, nothing written) when the pins in use changed
     since the match began (another instance's match, or a reset: the store is host-wide). On the VM routes the golden
     is then already rebuilt, which the message says; the next `emu run` offers to rebuild it.
+  - **Amended (#301):** on the Linux VM route a failure before the golden is made also puts the run's `emu-NAME:latest`
+    back (or removes it when there was none), since a session refuses a golden whose copy differs (D-412). After a
+    failed write of the override the extension stays on the image the new golden holds.
   - **Other routes.** An artifact behind the active pins (another route's, or after `emu pins reset`) is not
     rebuilt by the match. The next attended `emu run` that uses it offers its rebuild. Without a terminal the
     container and Linux VM routes refuse with the command, as before; the macOS VM route, which never compared its
@@ -9422,6 +9565,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** only the owner's policy decides, read when the state is recorded; no flag or control-surface
   argument exists. A runner that dies and a waiting cap that passes record nothing, so neither notifies. macOS can drop
   a notification without `osascript` failing.
+- **Amended (#342):** a `send --base` whose reset fails notifies that the text was not delivered and the task is still
+  imported. The send had already returned success, so silence would hide the failure.
 
 ### The host keeps a copy of each session's agent transcripts, up to a limit, until the owner deletes it (#256) {#D-562}
 
@@ -9691,3 +9836,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (implementer):** the instance's directories are named, never deleted: they hold VM workspaces, transcripts
   and records, and `EMU_STATE` may point anywhere. Purge does not ask for the instance's ports and pools
   (`proxy.CheckInstance`), which it does not use and which may no longer be known.
+
+### A repository nested in the workspace is not exported, and its workspace is not deleted without `--force` (#283) {#D-568}
+
+- **Decision (implementer):** export leaves an untracked git repository inside a work tree out and names it. A gitlink
+  the session committed stays. The status probe counts both, and `rm`, `gc` and `--fresh` need `--force` while one is
+  there. `emu rm --archive` does not save it.
+  - **Reason:** `git add -A` fails on one without a commit and records only a commit id for one with commits, so the
+    only copy of its files could be deleted. Refusing the deletion loses nothing.
+  - **Rejected:** importing it as plain files or bundling its history: a feature that needs its own import checks.
+  - **Rejected:** an exclude-file pattern: a `!` rule of the repo's `.gitignore` outranks it.
+
+### emu ignores the variables that tie git to one repository (#311) {#D-569}
+
+- **Decision (implementer):** `emu` unsets `GIT_DIR`, `GIT_WORK_TREE` and the other repository variables of `git
+  rev-parse --local-env-vars` but its `GIT_CONFIG*` ones, and `GIT_NAMESPACE`, before it runs any git, without a
+  message. git's configuration variables and `GIT_SSH_COMMAND` stay.
+  - **Reason:** they outrank `-C`, so emu read the wrong repository, and `git init --bare` set `core.bare` in the
+    owner's. emu names several repositories in one command, so it cannot honour them.
+  - **Consequence:** a user with a separate git directory passes a path git can resolve by itself.
+  - **Rejected:** a note: it would appear on every run from an alias.

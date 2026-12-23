@@ -96,6 +96,10 @@ expires, but cannot keep or refresh it.
 `brew install can1357/tap/omp`. Open the printed URL; if the browser's redirect to `localhost` fails, paste the
 address-bar URL back. emu then reads the new access token with `omp token openai-codex` and pins its ChatGPT account.
 
+A first login that fails is removed: emu revokes what omp stored, where it can, and deletes the store. A failed
+replacement deletes nothing. A login that was interrupted between the two steps shows in `emu login ls` as started and
+not finished; run `emu login add omp` to finish it or `emu login rm omp` to revoke and delete it.
+
 The store is `$EMU_STATE/logins/omp/` (mode 700). It holds omp's own `agent/` directory (its `agent.db` holds the
 refresh token), a `home/` for omp's runs, `credential.json` (the access token omp printed last), `account` and `lock`.
 
@@ -271,7 +275,8 @@ directory (not your repo), with a 30 second limit. It uses the output, trimmed, 
 session exactly as a literal one does. Only the running tool's keys are resolved; commands for other tools' keys do not
 run.
 
-A command that fails, times out, prints nothing or prints more than one line aborts the start with
+A command that fails, times out, prints nothing, prints more than one line, or ends and leaves a process holding its
+output open for more than 5 seconds aborts the start with
 `env file: the command for NAME failed ...`. The message names the key, never the output. Giving a key both literally and by command
 is refused. Commands come only from this host-owned, owner-only file, never from a repo or from policy.toml.
 
@@ -280,14 +285,19 @@ is refused. Commands come only from this host-owned, owner-only file, never from
 `emu secrets encrypt` encrypts `~/.config/emu/env` (`$EMU_CONFIG/env`) once with [dotenvx](https://dotenvx.com). The
 `dotenvx` binary must be on `PATH`.
 
-- `NAME=VALUE` lines become `NAME="encrypted:..."`.
+- `NAME=VALUE` lines become `NAME="encrypted:..."`. An unquoted value is kept exactly as written, `$`, `#`,
+  backslashes and spaces included, and a value in matching quotes is kept without them. A value that would read back
+  differently is refused by name, and the plaintext stays as it was.
 - `NAME!=COMMAND` lines and comments stay as written, so command-sourced keys keep working beside encrypted ones.
-- The private key goes into your login Keychain (service `emu-dotenvx`, account `env`). dotenvx makes the keypair in a
-  private directory beside the file, which emu removes before it returns, so the key is never left on disk.
+- The private key goes into your login Keychain: service `emu-dotenvx`, account `env:` followed by the file's
+  `DOTENV_PUBLIC_KEY`, so every encrypted file has its own item and the file can be moved. A store encrypted by an
+  earlier emu keeps the account `env`. dotenvx makes the keypair in a private directory beside the file, which emu
+  removes before it returns, so the key is never left on disk.
 - The encrypted file, mode 600, replaces the plaintext only after it decrypts with the Keychain key. A failure leaves
   the plaintext as it was.
 - A missing file becomes an empty encrypted store.
 - A file that is already encrypted is refused.
+- A symbolic link is refused, with nothing changed: move the file it names to the env file's path first.
 
 At every session start emu runs `dotenvx get` and uses the decrypted values as if they were literal lines. It passes
 arguments, never a shell string, in a clean environment that holds only the private key. A missing Keychain item, a
@@ -305,7 +315,8 @@ works, but it writes a world-readable file and is not atomic.
 running as you can ask the Keychain for the private key. Backups and snapshots made before encrypting still hold the
 plaintext, so rotate the keys that mattered. dotenvx and `security` take a value as a command-line argument, so another
 process of yours can read it from the process table while `emu secrets set` or `emu secrets encrypt` runs. The MCP OAuth
-token store uses the same encrypted-store code (`internal/secretstore`, one Keychain account per store).
+token store uses the same encrypted-store code (`internal/secretstore`), with the account `mcp:` followed by its
+public key, or `mcp` for a store made by an earlier emu.
 
 Issues: #110.
 
@@ -354,7 +365,7 @@ token_env = ["GH_TOKEN", "GITHUB_TOKEN"]   # session variables set to emu-proxy-
   - a provider key or forwarder variable as `source`.
   - `url_env`/`token_env` names that emu sets (`EMU_*`, the proxy variables, `GOPROXY`, …) or that a provider
     forwarding sets.
-  - a variable named by two tables.
+  - a variable named by two tables; one table may use its `source` name for a session variable too.
   - a refused forwarded header (`Authorization`, `Cookie`, `Proxy-*`, `Host`, hop-by-hop and framing headers,
     `X-HTTP-Method-Override`, `Forwarded`, `X-Forwarded-*`).
   - more than 8 tables, or more than 32 paths or 16 headers in a table.

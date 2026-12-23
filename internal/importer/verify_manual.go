@@ -78,13 +78,13 @@ func VerifyManualTo(w io.Writer, asJSON bool, repo string, slug repopkg.Slug, ta
 	}
 	v.seed = newVerifySeed(v.SeedDir)
 	defer v.seed.remove()
-	r := v.run(job)
+	r := v.run(context.Background(), job)
 	if !r.Ran {
 		return notRunRefusal(r.Reason)
 	}
 	r.Manual = true
 	if r.Executed() {
-		r.Base = v.baseOf(job, against)
+		r.Base = v.baseOf(context.Background(), job, against)
 	}
 	recordManual(v.Store, r)
 	if asJSON {
@@ -129,9 +129,8 @@ func manualJob(repo string, slug repopkg.Slug, task *repopkg.TaskName, branch *r
 		return VerifyJob{}, baseRef{}, sys.Refuse(fmt.Sprintf("%s has no commit to verify", repo), "git -C "+sys.ShellQuote(repo)+" log")
 	}
 	name, ref := "detached", "HEAD"
-	if b, err := repopkg.Git(context.Background(), repo, "symbolic-ref", "--short", "-q", "HEAD"); err == nil && strings.TrimSpace(b) != "" {
-		name = strings.TrimSpace(b)
-		ref = "refs/heads/" + name
+	if b := repopkg.CurrentBranch(context.Background(), repo); b != "" {
+		name, ref = b, "refs/heads/"+b
 	}
 	return v.job(repo, slug, ref, name, strings.TrimSpace(out)), trunkBase(repo, v.Trunk), nil
 }

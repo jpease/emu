@@ -39,7 +39,7 @@ func newRegistries(t *testing.T) *registries {
 		switch p := r.URL.EscapedPath(); {
 		case strings.HasSuffix(p, ".tgz"):
 			_, _ = io.WriteString(w, "tarball "+p)
-		case p == "/left-pad" || p == "/@types%2fnode":
+		case p == "/left-pad" || p == "/@types%2fnode" || p == "/@_sh%2fstrapi-plugin-ckeditor" || p == "/@-xun%2ffs":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"versions":{"1.0.0":{"dist":{"tarball":"https://registry.npmjs.org`+strings.Replace(p, "%2f", "/", 1)+`/-/x-1.0.0.tgz"}}}}`)
 		default:
@@ -101,6 +101,9 @@ func TestRegistryIndexRewriteAndCache(t *testing.T) {
 	cases := []struct{ index, want, pkg, upstream string }{
 		{"/npm/left-pad", `"http://emu-goproxy:3150/npm/left-pad/-/x-1.0.0.tgz"`, "/npm/left-pad/-/x-1.0.0.tgz", "npm GET /left-pad/-/x-1.0.0.tgz"},
 		{"/npm/@types%2fnode", `"http://emu-goproxy:3150/npm/@types/node/-/x-1.0.0.tgz"`, "/npm/@types/node/-/x-1.0.0.tgz", "npm GET /@types/node/-/x-1.0.0.tgz"},
+		{"/npm/@_sh%2fstrapi-plugin-ckeditor", `"http://emu-goproxy:3150/npm/@_sh/strapi-plugin-ckeditor/-/x-1.0.0.tgz"`,
+			"/npm/@_sh/strapi-plugin-ckeditor/-/x-1.0.0.tgz", "npm GET /@_sh/strapi-plugin-ckeditor/-/x-1.0.0.tgz"},
+		{"/npm/@-xun%2ffs", `"http://emu-goproxy:3150/npm/@-xun/fs/-/x-1.0.0.tgz"`, "/npm/@-xun/fs/-/x-1.0.0.tgz", "npm GET /@-xun/fs/-/x-1.0.0.tgz"},
 		{"/pypi/simple/requests/", `"http://emu-goproxy:3150/pypi/files/packages/ab/cd/ef/requests-2.0-py3-none-any.whl#sha256=00"`,
 			"/pypi/files/packages/ab/cd/ef/requests-2.0-py3-none-any.whl", "files GET /packages/ab/cd/ef/requests-2.0-py3-none-any.whl"},
 	}
@@ -207,6 +210,12 @@ func TestRegistryRefusals(t *testing.T) {
 		{http.MethodGet, "/npm/-/v1/search", http.StatusNotFound},
 		{http.MethodGet, "/npm/-/whoami", http.StatusNotFound},
 		{http.MethodGet, "/npm/../etc/passwd", http.StatusNotFound},
+		{http.MethodGet, "/npm/_x", http.StatusNotFound},
+		{http.MethodGet, "/npm/-x", http.StatusNotFound},
+		{http.MethodGet, "/npm/@./x", http.StatusNotFound},
+		{http.MethodGet, "/npm/@../x", http.StatusNotFound},
+		{http.MethodGet, "/npm/@a/.b", http.StatusNotFound},
+		{http.MethodGet, "/npm/@a/..", http.StatusNotFound},
 		{http.MethodGet, "/npm/left-pad/-/../../x.tgz", http.StatusNotFound},
 		{http.MethodPost, "/pypi/legacy/", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/pypi/simple/", http.StatusNotFound},

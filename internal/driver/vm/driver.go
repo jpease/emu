@@ -50,7 +50,7 @@ func New(c *config.Config) *Driver {
 	d := &Driver{c: c, plat: &macOS, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
 		vmTool: emuVMProblems, pid: os.Getpid()}
 	d.ensureProxy = func(ctx context.Context, _ *config.Config) error {
-		_, err := d.proxyVM().ensure(ctx)
+		err := d.proxyVM().start(ctx)
 		return err
 	}
 	d.reconfigure = func(ctx context.Context, files map[string]string) error { return d.proxyVM().reconfigure(ctx, files) }
@@ -406,25 +406,29 @@ func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 
 // Seed writes, host side only, what the next session needs that the store does not hold (design 4.3 step 3): the
 // seed bundle (with the policy's base) when the store has no workspace for the slug, and each time the include tar,
-// the context refresh and the home_seed refresh. The guest applies them at the session's start.
-func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpec) error {
+// the context refresh and the home_seed refresh. The guest applies them at the session's start. seeded says this call
+// queued the clone's making.
+func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpec) (seeded bool, err error) {
 	if _, err := d.plat.lay.siblingPaths(s.Siblings.Rels); err != nil {
-		return err
+		return seeded, err
 	}
 	w := d.ws(s.Slug)
+	if err := d.settle(s.Slug); err != nil {
+		return seeded, err
+	}
 	if err := w.ensure(); err != nil {
-		return err
+		return seeded, err
 	}
 	m, err := w.readMeta()
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
-		return err
+		return seeded, err
 	}
 	if err := sys.InSpan(ctx, "identity", func(ctx context.Context) error { return d.recordIdentity(ctx, w, &m, s, len(sc.leftover) > 0) }); err != nil {
-		return err
+		return seeded, err
 	}
 	switch {
 	case w.seeded() || len(sc.leftover) > 0:
@@ -435,23 +439,24 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error {
 			return d.queueSeed(ctx, w, s.Root.String(), s.Branch, s.Base, s.BaseFrom)
 		}); err != nil {
-			return sys.InterruptOr(ctx, err)
+			return false, sys.InterruptOr(ctx, err)
 		}
+		seeded = true
 	}
 	if len(s.Include) > 0 {
 		sys.Info("copying into the workspace at the session's start: %s", strings.Join(repo.IncludeArgs(s.Include), " "))
 		if err := sys.InSpan(ctx, "queue.include", func(ctx context.Context) error { return d.queueTar(ctx, w, s.Root, s.Include, includeTar) }); err != nil {
-			return sys.Errorf("include failed: %v", err)
+			return seeded, sys.Errorf("include failed: %v", err)
 		}
 	}
 	if err := sys.InSpan(ctx, "queue.context", func(ctx context.Context) error { return d.queueContext(ctx, w, s.Root, s.Context) }); err != nil {
-		return err
+		return seeded, err
 	}
 	if err := sys.InSpan(ctx, "queue.home-seed", func(context.Context) error { return queueHomeSeed(w, s.HomeSeed) }); err != nil {
-		return err
+		return seeded, err
 	}
 	_ = sys.InSpan(ctx, "watch-home", func(context.Context) error { d.watchHome(w, s.Slug); return nil })
-	return sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
+	return seeded, sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
 }
 
 // recordIdentity refuses a store whose clone came from another repository than s.Root, then writes the meta with
@@ -550,6 +555,9 @@ func (d *Driver) queueContext(ctx context.Context, w wsDir, root repo.Path, path
 // 4.4): the clone does not exist between sessions. With reset (a commit src's bundle holds, "" for none) that session
 // also resets the clone's checked-out branch to it (wsscript.SyncScript).
 func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, src repo.SeedSource, reset string) error {
+	if err := d.settle(idle.Slug); err != nil {
+		return err
+	}
 	w := d.ws(idle.Slug)
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
@@ -612,6 +620,9 @@ func (d *Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (i
 // behind is booted and exported into the store first (design 4.7); a clone killed before its workspace was in is not
 // booted, and the store's export is read as it is. ErrNoClone when the store holds no export.
 func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.ExportJob) error {
+	if err := d.settle(idle.Slug); err != nil {
+		return err
+	}
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
 		return err
@@ -622,7 +633,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			return err
 		}
 		if err := d.recoverClone(ctx, p, sc.leftover[0]); err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
 			return leftoverFailure(sc.leftover[0], "its recovery failed", err, "emu import tries it again")
@@ -761,6 +772,11 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 	if len(sc.live) > 0 {
 		return workspace.LiveError{Slug: idle.Slug, Sessions: sc.live}
 	}
+	if scope == driver.ScopeHome { // the other scopes drop the queue
+		if err := d.settle(idle.Slug); err != nil {
+			return err
+		}
+	}
 	// A leftover clone holds a newer HOME and unimported work; the next import or run recovers both into the store.
 	if scope == driver.ScopeHome && len(sc.leftover) > 0 {
 		return sys.Errorf("%s has a stopped clone not yet recovered into the store (%s); run emu import first", idle.Slug, strings.Join(sc.leftover, ", "))
@@ -807,7 +823,7 @@ func (d *Driver) idWait() time.Duration {
 // vmSizeFor is the VM size of a session on repoRoot: --mem and --cpus from the flags or policy. The VMs have no
 // built-in size (DECISIONS D-043), so the --cpus default emu run fills in for containers does not count.
 func vmSizeFor(c *config.Config, o driver.RunOptions, repoRoot string) (vmSize, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return vmSize{}, err
 	}

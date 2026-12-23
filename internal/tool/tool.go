@@ -49,7 +49,9 @@ func YoloFlag(tool Tool) string {
 // PromptArgs are the tool arguments that run t once, without a terminal, on prompt (a task's start prompt), with the
 // structured output that carries the conversation's id (Capture) for the tools whose conversation a later
 // emu task send resumes, and on model through the tool's own flag when model is not "" (ModelArgs). The prompt is one
-// argument that must not start with "-", so no tool reads it as a flag; the shell tool takes no prompt.
+// argument that must not start with "-", so no tool reads it as a flag, and for omp and codex it follows "--", which
+// ends the tool's options: the text is never a file (omp's @PATH), a flag or a subcommand (codex exec review). The
+// shell tool takes no prompt.
 func PromptArgs(t Tool, prompt, model string) ([]string, error) {
 	if err := checkArgText(prompt); err != nil {
 		return nil, err
@@ -65,9 +67,9 @@ func PromptArgs(t Tool, prompt, model string) ([]string, error) {
 	case ToolGemini:
 		return []string{"-p", prompt}, nil
 	case ToolOmp:
-		return append(append([]string{"-p", "--mode", "json"}, m...), prompt), nil
+		return append(append([]string{"-p", "--mode", "json"}, m...), "--", prompt), nil
 	case ToolCodex:
-		return append(append([]string{"exec", "--json"}, m...), prompt), nil
+		return append(append([]string{"exec", "--json"}, m...), "--", prompt), nil
 	}
 	return nil, sys.Errorf("the %s tool takes no prompt; a task runs claude, codex, gemini or omp", t)
 }
@@ -591,24 +593,38 @@ const commandTimeout = 30 * time.Second
 // KeyRunner runs a key command on the host and returns its standard output.
 type KeyRunner func(command string) ([]byte, error)
 
+// keyCommandGrace is how long a key command's children may hold its output open once the shell is gone.
+const keyCommandGrace = 5 * time.Second
+
 // runKeyCommand runs command with the host shell. Its standard error goes to the terminal (a password manager's
 // prompt or error); its output is the value and is never printed. trace is the parent of its span, which is not
-// a deadline: the command is bounded by commandTimeout alone.
+// a deadline: the command is bounded by commandTimeout, and what it leaves behind by keyCommandGrace.
 func runKeyCommand(trace context.Context, command string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	return runKeyCommandFor(trace, command, commandTimeout, keyCommandGrace)
+}
+
+// runKeyCommandFor is runKeyCommand with the shell stopped after limit and its output closed grace after that or after
+// the shell ended. The children are not killed: a process group of their own would leave the terminal's foreground
+// group, and a password manager that asks at the terminal would be stopped instead of answered.
+func runKeyCommandFor(trace context.Context, command string, limit, grace time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	cmd.Dir = os.TempDir() // never the repo the user is standing in
 	cmd.Stderr = os.Stderr
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	if err := sys.RunCmd(trace, cmd); err != nil {
-		if ctx.Err() != nil {
-			return nil, errors.New("timed out after " + commandTimeout.String())
-		}
-		return nil, err
+	cmd.WaitDelay = grace
+	err := sys.RunCmd(trace, cmd)
+	switch {
+	case err == nil:
+		return out.Bytes(), nil
+	case errors.Is(err, exec.ErrWaitDelay): // the output may be cut short, so none of it is used
+		return nil, errors.New("it ended but left a process holding its output open")
+	case ctx.Err() != nil:
+		return nil, errors.New("timed out after " + limit.String())
 	}
-	return out.Bytes(), nil
+	return nil, err
 }
 
 // commandEnv resolves the command-sourced lines of an env file whose names allowed holds. A failing or empty command,

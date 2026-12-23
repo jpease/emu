@@ -50,7 +50,7 @@ func (p proxyVM) statusLines() []string {
 	case st.Ended != "":
 		out = append(out, "  its last boot ended: "+st.Ended)
 	}
-	if st.Down && !up {
+	if !up && p.isDown() {
 		out = append(out, "  emu down stopped it: running sessions have no proxy until the next emu run starts it")
 	}
 	if vmDir, err := p.d.vmDir(); err == nil && vmDir != "" {

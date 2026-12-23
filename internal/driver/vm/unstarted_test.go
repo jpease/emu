@@ -242,6 +242,75 @@ func TestSessionRecordsItsCloneOnceTheWorkspaceIsIn(t *testing.T) {
 	}
 }
 
+// A pid comes round again: a session's clone that takes the name of the last exported one is not exported for it. emu
+// reap keeps it, and the next run recovers it before it makes its own.
+func TestReusedPidIsNotAnExportedClone(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 { // pid 4242: exported, its clone deleted
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	r.toolHangs = true
+	r.onTool = func(*fakeProc) { // the disk floor keeps the next clone, unexported
+		r.mu.Lock()
+		r.vmFree = sys.GiB
+		r.mu.Unlock()
+	}
+	if _, err := r.runSession(r.opts()); err != nil { // pid 4242 again
+		t.Fatal(err)
+	}
+	r.pfRC["check"] = 3
+	if err := r.d.Reap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	kept := r.clonePath(4242)
+	if !exists(kept) {
+		t.Fatal("emu reap deleted a clone whose work was never exported")
+	}
+
+	r.mu.Lock()
+	r.vmFree = 500 * sys.GiB
+	r.mu.Unlock()
+	r.toolHangs, r.onTool, r.events, r.d.pid = false, nil, nil, 4343
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v; events %q", rc, err, r.log())
+	}
+	if want := []string{"remove " + filepath.Base(kept), "emu-vm clone --mac 02:65:6d:75:00:01"}; !inOrder(r.log(), want) {
+		t.Errorf("events %q; want the kept clone recovered before the session's own", r.log())
+	}
+}
+
+// emu reap may run while a session starts: the clone it has just made is not listed as exported, even when the last
+// exported one had its name.
+func TestReapKeepsTheCloneOfAStartingSession(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	r.pfRC["check"] = 3
+	ok, reaped := r.d.fx.r, false
+	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
+		err := ok.run(ctx, name, args, c)
+		if name == r.d.exe() && args[0] == "clone" {
+			reaped = true
+			if err := r.d.Reap(ctx); err != nil {
+				t.Error(err)
+			}
+			if !exists(args[2]) {
+				t.Error("emu reap deleted the clone of a starting session")
+			}
+		}
+		return err
+	})
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v; events %q", rc, err, r.log())
+	}
+	if !reaped {
+		t.Error("the session made no clone")
+	}
+}
+
 // A clone killed after the tool spawned still counts as started: the floor breach keeps the clone, the next run
 // exports it.
 func TestStartedCloneIsStillRecovered(t *testing.T) {

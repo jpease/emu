@@ -41,8 +41,8 @@ const (
 
 // startWatcher starts the watcher for the session about to run and never waits for it. A failure prints one
 // warning to w and the session goes on. The returned func ends the watcher; emu run calls it only on a normal
-// return, once it has removed everything the session made. A SIGKILLed emu run never calls it, so its watcher
-// still takes over. ctx is the trace parent of the spawn; the watcher's life is a span under the run's root, which
+// return, once the session container is gone. A SIGKILLed emu run never calls it, and one that cannot show the
+// container gone does not either, so the watcher takes over. ctx is the trace parent of the spawn; the watcher's life is a span under the run's root, which
 // the step that ends it waits on.
 func startWatcher(ctx context.Context, p containerPlan, o *driver.RunOptions, w io.Writer) (end func()) {
 	_, span := sys.StartSpan(ctx, spanWatcherSpawn)

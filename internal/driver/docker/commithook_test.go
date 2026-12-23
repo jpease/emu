@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,5 +76,19 @@ func TestStageHooks(t *testing.T) {
 	release()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("release left %s: %v", dir, err)
+	}
+}
+
+// The session's user need not be the owner: the staged hooks keep their modes under a strict umask.
+func TestStageHooksUnderAStrictUmask(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o077))
+	o := &driver.RunOptions{CommitMsgHook: "check"}
+	dir, release, err := stageHooks(&config.Config{TmpDir: t.TempDir()}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, f := range driver.CommitHooks(o) {
+		wantPerm(t, filepath.Join(dir, f.Name), f.Mode)
 	}
 }

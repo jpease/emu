@@ -24,11 +24,11 @@ const (
        emu mcp logout NAME
        emu mcp status
        emu mcp tools NAME [--approve [TOOL...]]
-       emu mcp log [REPO] [--json]
-       emu mcp queue [REPO] [--json]
-       emu mcp show ID [REPO]
-       emu mcp file [REPO] [ID...] [--yes]
-       emu mcp drop ID [REPO]
+       emu mcp log [REPO] [--task NAME] [--json]
+       emu mcp queue [REPO] [--task NAME] [--json]
+       emu mcp show ID [REPO] [--task NAME]
+       emu mcp file [REPO] [ID...] [--task NAME] [--yes]
+       emu mcp drop ID [REPO] [--task NAME]
 
 Remote MCP servers that sessions reach through emu's MCP gateway. Servers are [mcp_server.NAME] tables in
 policy.toml, enabled per repo by its mcp key; the OAuth login, its tokens and every queued write stay on the host.
@@ -62,7 +62,7 @@ Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 
 // mcpServer finds name among the policy's [mcp_server] tables.
 func mcpServer(c *config.Config, name string) (policy.MCPServer, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return policy.MCPServer{}, err
 	}
@@ -106,6 +106,7 @@ func (o mcpLoginCommand) Exec(c *config.Config) error {
 		Confirm:   func(host string, scopes []string) error { return confirmLogin(con, o.name, host, scopes) },
 		Open:      sys.OpenURL,
 		Now:       time.Now,
+		StateDir:  c.StateDir,
 		NewIssuer: o.newIssuer,
 	}
 	r, err := l.Run(context.Background(), st, s.Auth())
@@ -164,7 +165,7 @@ func (o mcpLogoutCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	had, err := mcpauth.Logout(context.Background(), mcpauth.NewHTTPClient(), st, o.name)
+	had, err := mcpauth.Logout(context.Background(), mcpauth.NewHTTPClient(), st, c.StateDir, o.name)
 	switch {
 	case !had && err == nil:
 		sys.Info("%s: not logged in", o.name)
@@ -180,7 +181,7 @@ func (o mcpLogoutCommand) Exec(c *config.Config) error {
 type mcpStatusCommand struct{}
 
 func (mcpStatusCommand) Exec(c *config.Config) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

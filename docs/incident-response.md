@@ -7,8 +7,8 @@ prompt. Step 1 stops the session and freezes its workspace. Nothing is deleted, 
 [SECURITY.md](../SECURITY.md) is for reporting a flaw in emu itself.
 
 1. `emu quarantine REPO`. It marks the repo's workspaces first, so no `emu run`, `emu import`, `emu sync`, `emu clean`
-   or scheduled tick touches them, and `emu gc` leaves them. Then it stops the session: its `emu run` gets SIGTERM, and
-   a leftover container is stopped. Nothing is deleted; the clone and HOME stay as the session left them.
+   or scheduled tick touches them, `emu outbox --file` and `emu mcp file` refuse to send what the session left, and
+   `emu gc` leaves them. Then it stops the session: its `emu run` gets SIGTERM, and a leftover container is stopped. Nothing is deleted; the clone and HOME stay as the session left them.
 2. `emu log REPO` shows which sessions ran, with which tool, `--net` and flags, when, and how each ended. It also shows
    what each import took and accepted (`--accept-risky`, `accept_risky_paths`, the secret scan) and what
    `emu outbox --file` sent. `emu denied` and `emu allowed` name the session behind each container request.

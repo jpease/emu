@@ -400,15 +400,15 @@ func TestAddDeviceLogin(t *testing.T) {
 	}
 }
 
-// Device sign-in turned off (404 on the user code) names the ChatGPT setting, and nothing is stored.
+// Device sign-in turned off (404 on the user code) names the ChatGPT setting, and no store is left.
 func TestAddDeviceLoginDisabled(t *testing.T) {
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) { answer(w, 404, nil) })
 	s := newStore(t, nil, "")
 	if _, err := Add(context.Background(), s, p, srv.Client(), io.Discard, t0); err == nil || !strings.Contains(err.Error(), "device code sign-in") {
 		t.Errorf("err %v", err)
 	}
-	if has, _ := s.Exists(); has {
-		t.Error("a failed login stored something")
+	if _, err := os.Lstat(s.Dir()); !os.IsNotExist(err) {
+		t.Errorf("a failed login left a store: %v", err)
 	}
 }
 

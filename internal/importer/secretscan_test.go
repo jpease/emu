@@ -230,6 +230,39 @@ func TestImportBundleReportsSecrets(t *testing.T) {
 	}
 }
 
+// A finding in a file a merge takes unchanged from the host's history is the owner's; under another commit or path it
+// is the session's.
+func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
+	host, agent := agentClone(t)
+	commitFile(t, agent, "a.go", "package a\n")
+	own := gitT(t, agent, "rev-parse", "HEAD")
+	commitFile(t, host, "testdata/key.txt", "the owner's key\n")
+	gitT(t, agent, "fetch", "-q", "origin")
+	gitT(t, agent, "merge", "-q", "--no-edit", "origin/main")
+	merge := gitT(t, agent, "rev-parse", "HEAD")
+	gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/s/feat")
+	heads, err := importedHeads(host, "refs/agent/s")
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("importedHeads = %+v, %v", heads, err)
+	}
+	finding := func(file, commit string) string {
+		return `{"RuleID":"aws-access-token","StartLine":1,"File":"` + file + `","Commit":"` + commit + `"}`
+	}
+	useScanner(t, &fakeScanner{out: "[" + finding("testdata/key.txt", merge) + "," + finding("testdata/key.txt", own) + "," +
+		finding("a.go", merge) + "]"})
+	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []secretFinding{
+		{rule: "aws-access-token", file: "testdata/key.txt", commit: own, line: 1},
+		{rule: "aws-access-token", file: "a.go", commit: merge, line: 1},
+	}
+	if !slices.Equal(r.secrets.findings, want) {
+		t.Errorf("findings = %+v, want %+v", r.secrets.findings, want)
+	}
+}
+
 // The real gitleaks, when installed: a planted key is found in the imported commit and in a merge that adds it,
 // although the agent allowlisted it every way the repo can (.gitleaks.toml, .gitleaksignore, gitleaks:allow);
 // the range before it is clean.
@@ -242,6 +275,7 @@ func TestGitleaksFindsPlantedSecret(t *testing.T) {
 	commitFile(t, agent, ".gitleaks.toml", "[allowlist]\npaths = ['''.*''']\n")
 	commitFile(t, agent, "leak.txt", "aws = \""+plantedSecret+"\" # gitleaks:allow\n")
 	sha := gitT(t, agent, "rev-parse", "HEAD")
+	gitT(t, host, "config", "diff.noprefix", "true") // the findings still name whole paths
 	commitFile(t, agent, ".gitleaksignore", sha+":leak.txt:aws-access-token:1\n")
 	gitT(t, agent, "checkout", "-q", "-b", "side", base)
 	commitFile(t, agent, "side.txt", "side\n")

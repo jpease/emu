@@ -47,7 +47,7 @@ func pinnedRoute(c *config.Config) func(repopkg.Path) (repopkg.Route, bool, erro
 		if c.ConfigDir == "" {
 			return repopkg.RouteLinux, false, nil
 		}
-		pol, err := policy.LoadPolicy(c.ConfigDir)
+		pol, err := policy.Load(c)
 		if err != nil {
 			return repopkg.RouteLinux, false, err
 		}
@@ -98,16 +98,64 @@ const ScheduleTickEnv = "EMU_SCHEDULE_TICK"
 // ScheduleIdleTimeout is a schedule tick's --idle-timeout default.
 const ScheduleIdleTimeout = sys.Timeout(20 * time.Minute)
 
+// tickConfig is c scoped to the policy of the repo at root (config.Config.PolicyRepo) when a schedule's tick started
+// this command, so another repo's faulty [repo] table does not stop it; else c.
+func tickConfig(c *config.Config, root repopkg.Path) *config.Config {
+	if os.Getenv(ScheduleTickEnv) == "" {
+		return c
+	}
+	scoped := *c
+	scoped.PolicyRepo = root.String()
+	return &scoped
+}
+
 // idleDefault sets a schedule tick's --idle-timeout default when no flag gave one (tick: ScheduleTickEnv is set), and
-// notes that the limit is ignored at a terminal when the flag gave one there. A tool that buffers its output
-// (tool.BuffersOutput: claude -p, gemini -p -o json) gets no default: its silence is its whole run, and --timeout still ends a hung one.
-func idleDefault(o *driver.RunOptions, tick, tty bool) {
+// notes that the limit is ignored at a terminal when the flag gave one there. tl is the tool the run takes; one that
+// buffers its output (tool.BuffersOutput: claude -p, gemini -p -o json) gets no default: its silence is its whole run,
+// and --timeout still ends a hung one. It runs before the policy is applied, which then overwrites the default with the
+// policy's idle_timeout, "off" included.
+func idleDefault(o *driver.RunOptions, tl tool.Tool, tick, tty bool) {
 	switch {
 	case o.Given["--idle-timeout"] && tty && o.IdleTimeout > 0:
 		sys.Info("note: --idle-timeout does not apply to a session at a terminal; ignored")
-	case tick && !o.Given["--idle-timeout"] && !tool.BuffersOutput(o.Tool, o.Extra):
+	case tick && !o.Given["--idle-timeout"] && !tool.BuffersOutput(tl, o.Extra):
 		o.IdleTimeout = ScheduleIdleTimeout
 	}
+}
+
+// toolOf is the tool p names for the repo at root, "" for none.
+func toolOf(p *policy.Policy, root string) tool.Tool {
+	probe := driver.RunOptions{Given: map[string]bool{}}
+	p.Apply(&probe, root, driver.Defaults{})
+	return probe.Tool
+}
+
+// policyTool is the tool a run of the repo at root takes: the one named on the command line, else the policy's; "" for
+// none, which resolveRun refuses.
+func policyTool(c *config.Config, o *driver.RunOptions, root string) (tool.Tool, error) {
+	if o.Tool != "" {
+		return o.Tool, nil
+	}
+	p, err := policy.Load(c)
+	if err != nil {
+		return "", err
+	}
+	return toolOf(p, root), nil
+}
+
+// repoIdleDefault is idleDefault for a run of the repo at root. Only a schedule tick's default depends on the tool, so
+// only a tick reads the policy for it.
+func repoIdleDefault(c *config.Config, o *driver.RunOptions, root string) error {
+	tick := os.Getenv(ScheduleTickEnv) != ""
+	tl := o.Tool
+	if tick {
+		var err error
+		if tl, err = policyTool(c, o, root); err != nil {
+			return err
+		}
+	}
+	idleDefault(o, tl, tick, sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout))
+	return nil
 }
 
 // runFlag is one emu run option. set returns o with the option applied; v is "" for an option without a value.
@@ -372,11 +420,14 @@ func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, attend
 	_, span := sys.StartSpan(ctx, spanTempSweep)
 	c.SweepTemp()
 	span.End(nil)
-	idleDefault(o, os.Getenv(ScheduleTickEnv) != "", sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout))
 	sctx, span := sys.StartSpan(ctx, spanRepoResolve)
 	root, err := repopkg.ResolveRepo(sctx, o.RepoArg)
 	span.End(err)
 	if err != nil {
+		return 0, err
+	}
+	c = tickConfig(c, root)
+	if err := repoIdleDefault(c, o, root.String()); err != nil {
 		return 0, err
 	}
 	_, span = sys.StartSpan(ctx, spanSlug)
@@ -427,7 +478,7 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		return 0, "", err
 	}
 	defer lock.Release()
-	prevHead, existing := workspace.HostHead(c, slug)
+	prevHead, _ := workspace.HostHead(c, slug)
 	sctx, span := sys.StartSpan(ctx, spanAdmit)
 	err = workspace.Admit(sctx, c, slug, root, o.Fresh, true)
 	span.End(err)
@@ -444,8 +495,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	_, span = sys.StartSpan(ctx, spanHomeNote)
 	noteHomeUse(c, slug, o)
 	span.End(nil)
-	noteHostHead(ctx, c, o, root, slug, prevHead, existing && !o.Fresh)
-	rc, reason, err := runSession(c, ctx, d, o, root, rp, idle)
+	// Read before the seed: a commit made meanwhile then gives a needless note rather than a missing one.
+	heads := hostHeads{now: hostHead(ctx, root), prev: prevHead}
+	rc, reason, err := runSession(c, ctx, d, o, root, rp, idle, heads)
 	if err != nil {
 		return 0, "", err
 	}
@@ -509,9 +561,10 @@ func noteHomeUse(c *config.Config, slug repopkg.Slug, o *driver.RunOptions) {
 }
 
 // runSession runs the session on its idle workspace: it leases the address of its published ports, stages its GitHub
-// context and its tool's shared login, seeds the workspace, warns about build size, then runs the tool, with the
-// policy of its import pre-check and its emu-verify, and returns its status.
-func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (int, string, error) {
+// context and its tool's shared login, seeds the workspace, records or notes the host's HEAD (noteHostHead), warns
+// about build size, then runs the tool, with the policy of its import pre-check and its emu-verify, and returns its
+// status.
+func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle, heads hostHeads) (int, string, error) {
 	_, span := sys.StartSpan(ctx, spanPublishLease)
 	pub, unlease, err := leasePublish(c, o)
 	span.End(err)
@@ -534,27 +587,36 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	}
 	defer unstageLogin()
 	noteNoCredential(c, o, staged)
-	buildSize, err := seedSession(ctx, d, o, root, rp, idle)
+	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
+	if err == nil || seeded {
+		noteHostHead(ctx, c, o, root, rp.slug, heads.now, heads.prev, seeded)
+	}
 	if err != nil {
 		return 0, "", err
 	}
 	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
-		LoginKey: staged.key, Publish: pub}, buildSize)
+		LoginKey: staged.key, LoginExpires: staged.expires, Publish: pub}, buildSize)
 }
 
 // seedSession seeds the workspace for the session and starts measuring its build size in the background; the returned
-// buildSizeWarn prints the warning. The seed bundles the policy base, else a task's default trunk (o.Trunk).
-func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (*buildSizeWarn, error) {
+// buildSizeWarn prints the warning. The seed bundles the policy base, else a task's default trunk (o.Trunk). seeded is
+// Driver.Seed's, also with an error.
+func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded bool, err error) {
 	slug := rp.slug
 	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
 		HomeSeed: rp.homeSeed, Siblings: rp.siblings}
 	if o.Base == nil && o.Trunk != nil {
 		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
 	}
-	if err := sys.InSpan(ctx, spanSeed, func(ctx context.Context) error { return d.Seed(ctx, idle, spec) }); err != nil {
-		return nil, err
+	err = sys.InSpan(ctx, spanSeed, func(ctx context.Context) error {
+		var err error
+		seeded, err = d.Seed(ctx, idle, spec)
+		return err
+	})
+	if err != nil {
+		return nil, seeded, err
 	}
-	return startBuildSizeWarn(ctx, slug, rp.build, o.MaxBuild, func(ctx context.Context, b repopkg.Build) (sys.Size, error) { return d.Size(ctx, slug, b) }), nil
+	return startBuildSizeWarn(ctx, slug, rp.build, o.MaxBuild, func(ctx context.Context, b repopkg.Build) (sys.Size, error) { return d.Size(ctx, slug, b) }), seeded, nil
 }
 
 // runTool stages the session's MCP gateway, guide and emu-verify and reads its import pre-check's policy into s, then
@@ -767,7 +829,7 @@ func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *dri
 // freshRemovable is --fresh's work check. Work in a workspace made for another repository cannot be imported into
 // this one, so its refusal names --force instead of emu import.
 func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other string) error {
-	if other == "" || force || s.Clean() || s.Unknown != "" {
+	if other == "" || force || !s.Importable() {
 		return workspace.Removable(w, s, force, sys.Rerun("--force"))
 	}
 	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the other repository it was seeded from at %s, which emu import cannot bring into this one; --force deletes it", w, s, other), sys.Rerun("--force"))
@@ -815,7 +877,7 @@ func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root 
 // a deliberate step. Nothing is asked without work to import, without a terminal on stdin and stdout, or under
 // --no-input. A failed import is printed, and the exit status stays the tool's.
 func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st workspace.WorkState, con sys.Console) {
-	if st.Clean() || st.Unknown != "" || !con.CanAsk() || !con.OutTTY {
+	if !st.Importable() || !con.CanAsk() || !con.OutTTY {
 		return
 	}
 	yes, err := con.Ask("Import it now?")
@@ -867,6 +929,8 @@ func unimportedNote(w workspace.Info, s workspace.WorkState) string {
 		return ""
 	case s.Unknown != "":
 		return "warning: cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
+	case !s.Importable():
+		return "warning: " + w.String() + " holds " + s.String() + ", which emu import cannot bring back; --fresh and emu rm refuse it without --force"
 	}
 	return "warning: " + w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
 }

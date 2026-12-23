@@ -25,11 +25,20 @@ func AllowKey(n proxy.NetProfile) string {
 	return "allow_dev"
 }
 
-// AddAllowHost appends h to the global allow_dev / allow_llm array of <dir>/policy.toml, creating the key (at the top
+// editLock is held from a policy edit's read of the file to its replacement, so parallel edits do not lose one
+// another's. It is not a lock on policy.toml, which the edit replaces and which may be a symlink.
+const editLock = "policy-edit"
+
+// AddAllowHost appends h to the global allow_dev / allow_llm array of policy.toml, creating the key (at the top
 // of the file, where keys are global) or the file when needed. Everything else in the file, comments included, stays
 // byte for byte; the result is parsed before it replaces the file.
-func AddAllowHost(dir, key string, h proxy.Host) error {
-	return editPolicy(dir, func(text string) (string, error) { return insertAllowHost(text, key, h) }, nil)
+func AddAllowHost(c *config.Config, key string, h proxy.Host) error {
+	unlock, err := c.LockFile(editLock)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return editPolicy(c.ConfigDir, func(text string) (string, error) { return insertAllowHost(text, key, h) }, nil)
 }
 
 // AddRepoAllowHost appends h to the allow_dev / allow_llm array of the [repo] table that applies to root, the repo's
@@ -37,13 +46,18 @@ func AddAllowHost(dir, key string, h proxy.Host) error {
 // [repo."<root>"] at the end of the file, when needed (D-182). It returns the table's path as the file writes it. Like
 // AddAllowHost it keeps the rest of the file byte for byte, and the result must parse and hold h in that table before
 // it replaces the file.
-func AddRepoAllowHost(dir, root, key string, h proxy.Host) (table string, err error) {
-	p, err := LoadPolicy(dir)
+func AddRepoAllowHost(c *config.Config, root, key string, h proxy.Host) (table string, err error) {
+	unlock, err := c.LockFile(editLock)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	p, err := LoadPolicy(c.ConfigDir)
 	if err != nil {
 		return "", err
 	}
 	resolved, exists := p.RepoTable(root)
-	err = editPolicy(dir, func(text string) (string, error) {
+	err = editPolicy(c.ConfigDir, func(text string) (string, error) {
 		table = filepath.Clean(root)
 		if exists {
 			var err error

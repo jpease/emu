@@ -1,13 +1,18 @@
 package docker
 
 import (
+	"context"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/tool"
 )
 
 func TestProxyURL(t *testing.T) {
@@ -147,5 +152,86 @@ func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
 	}
 	if got := countLive(ns, []string{"odd-net", "odd-keysnet"}, now); got != 3 {
 		t.Errorf("countLive with an unreadable network = %d, want 3: nothing proves its session gone", got)
+	}
+}
+
+// createSessionNetInFakeDocker creates a session network of profile p in the fake docker's child process.
+func createSessionNetInFakeDocker(p proxy.NetProfile) error {
+	id := SessionID{s: "emu-shell-r-1a2b3c-7"}
+	_, err := createSessionNet(context.Background(), p, proxy.Class{Tool: tool.ToolShell}, id, repo.SlugFor("/r"), 1, 7)
+	return err
+}
+
+func fakeCalls(t *testing.T, dir string) string {
+	t.Helper()
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(calls)
+}
+
+func TestSessionNetSurvivesAVanishingNetwork(t *testing.T) {
+	_, child := inFakeDocker(t, `case "$1 $2" in
+"network ls") echo aaa; [ -e "$dir/gone" ] || echo bbb ;;
+"network inspect") echo 172.17.0.0/16; [ -e "$dir/gone" ] || { : > "$dir/gone"; echo "network bbb not found" >&2; exit 1; } ;;
+esac
+`)
+	if !child {
+		return
+	}
+	if err := createSessionNetInFakeDocker(proxy.NetLLM); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSessionNetAlreadyJoined(t *testing.T) {
+	dir, child := inFakeDocker(t, `case "$1 $2" in
+"network connect") echo "Error response from daemon: endpoint with name emu-proxy already exists in network n" >&2; exit 1 ;;
+esac
+`)
+	if !child {
+		return
+	}
+	if err := createSessionNetInFakeDocker(proxy.NetDev); err != nil {
+		t.Error(err)
+	}
+	if calls := fakeCalls(t, dir); strings.Contains(calls, "network rm") {
+		t.Errorf("the joined network was removed:\n%s", calls)
+	}
+}
+
+// An inspect that keeps failing ends the start; what it did print is not used.
+func TestSessionNetInspectKeepsFailing(t *testing.T) {
+	dir, child := inFakeDocker(t, `case "$1 $2" in
+"network ls") echo aaa ;;
+"network inspect") echo 172.17.0.0/16; exit 1 ;;
+esac
+`)
+	if !child {
+		return
+	}
+	if err := createSessionNetInFakeDocker(proxy.NetLLM); err == nil || !strings.Contains(err.Error(), "docker network inspect") {
+		t.Errorf("err = %v, want the failed inspect", err)
+	}
+	calls := fakeCalls(t, dir)
+	if n := strings.Count(calls, "network inspect"); n != 5 || strings.Contains(calls, "network create") {
+		t.Errorf("%d inspects, want 5 and no create:\n%s", n, calls)
+	}
+}
+
+func TestSessionNetFailedJoinRemovesTheNetwork(t *testing.T) {
+	dir, child := inFakeDocker(t, `case "$1 $2" in
+"network connect") echo "Error response from daemon: No such container: emu-proxy" >&2; exit 1 ;;
+esac
+`)
+	if !child {
+		return
+	}
+	if err := createSessionNetInFakeDocker(proxy.NetLLM); err == nil || !strings.Contains(err.Error(), "No such container") {
+		t.Errorf("err = %v, want the failed join", err)
+	}
+	if calls := fakeCalls(t, dir); !strings.Contains(calls, "network rm") {
+		t.Errorf("the network was kept:\n%s", calls)
 	}
 }

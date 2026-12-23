@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,5 +194,93 @@ func TestLockHolder(t *testing.T) {
 	l.Release()
 	if pid, err := LockHolder(c, slug); err != nil || pid != 0 {
 		t.Errorf("released: %d, %v; want 0", pid, err)
+	}
+}
+
+// An Admit that is reading the repo while it is quarantined refuses, and the mark stays. A git on PATH holds Admit's
+// root-commit read until the mark is set.
+func TestAdmitKeepsAMarkSetMeanwhile(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	root := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	waiting, release := filepath.Join(bin, "waiting"), filepath.Join(bin, "release")
+	// Only the first root-commit read waits: the quarantine's own goes through.
+	script := "#!/bin/sh\ncase \"$*\" in *'rev-list --max-parents=0'*)\n" +
+		"if mkdir '" + filepath.Join(bin, "once") + "' 2>/dev/null; then\n" +
+		"  : >'" + waiting + "'\n  while [ ! -e '" + release + "' ]; do sleep 0.01; done\nfi;;\nesac\n" +
+		"exec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	admitted := make(chan error, 1)
+	go func() { admitted <- Admit(context.Background(), c, slug, root, false, true) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(waiting); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Admit never read the root commits")
+		}
+	}
+	_, _, qerr := QuarantineRepo(c, slug, root)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-admitted; err == nil || !strings.Contains(err.Error(), "quarantined") {
+		t.Errorf("Admit = %v, want the quarantine refusal", err)
+	}
+	if qerr != nil {
+		t.Fatal(qerr)
+	}
+	if _, marked := Quarantined(c, slug); !marked {
+		t.Error("Admit erased the quarantine mark")
+	}
+}
+
+// Writes of one record that run side by side each keep what the others wrote.
+func TestRecordWritesKeepEachOther(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	root := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	base := LoadRecords(c)[slug]
+	for round := range 50 {
+		if err := writeRecord(c, slug, base); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := NoteHomeUse(c, slug, proxy.NetLLM, true, true); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if err := SetHostHead(c, slug, "abc"); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if _, err := SetQuarantine(c, slug, root); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		r := LoadRecords(c)[slug]
+		if r.Quarantine == nil || r.HostHead != "abc" || r.Home != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
+			t.Fatalf("round %d lost a write: %+v", round, r)
+		}
 	}
 }

@@ -213,6 +213,27 @@ func refresh(t *testing.T, s Seed, agentHome, record string) string {
 	return stderr.String()
 }
 
+// A directory the session made read-only does not stop the next refresh from replacing what emu seeded in it.
+func TestRefreshIntoAReadOnlyDirectory(t *testing.T) {
+	host, agent := t.TempDir(), t.TempDir()
+	record := filepath.Join(t.TempDir(), "record")
+	write(t, filepath.Join(host, ".claude/rules/a.md"), "rule\n")
+	s, err := Check(host, nil, entries(t, "~/.claude/rules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh(t, s, agent, record)
+	dir := filepath.Join(agent, ".claude/rules")
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	refresh(t, s, agent, record)
+	if got := read(t, filepath.Join(dir, "a.md")); got != "rule\n" {
+		t.Errorf("a.md = %q", got)
+	}
+}
+
 // The seeded files appear in HOME; the next start replaces a file the session edited and removes one dropped from
 // the host's source; a file the session or its tool wrote itself beside them, in the same directories, survives; the
 // host is never written; a path HOME already held that emu did not place is left, and a symlink the session put in

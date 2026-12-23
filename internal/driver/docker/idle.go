@@ -27,8 +27,9 @@ func liveSessions(ctx context.Context, slug repo.Slug) ([]string, error) {
 // discardWorkspace removes a repo's container workspace volume (--fresh); HOME is kept.
 func discardWorkspace(idle workspace.Idle) error {
 	ws := workspaceVolume(idle.Slug)
-	if !dockercli.VolumeExists(context.Background(), ws) {
-		return nil
+	exists, err := dockercli.VolumeExists(context.Background(), ws)
+	if err != nil || !exists {
+		return err
 	}
 	sys.Info("removing workspace volume %s", ws)
 	if err := dockercli.Docker("volume", "rm", ws).Run(); err != nil {
@@ -46,11 +47,15 @@ func stateVolumes(slug repo.Slug, scope driver.Scope) []string {
 	return []string{workspaceVolume(slug), homeVolume(slug)}
 }
 
-// removeVolumes deletes those of vols that exist.
+// removeVolumes deletes those of vols that exist; it deletes none when Docker cannot say which do.
 func removeVolumes(vols []string) error {
 	args := []string{"volume", "rm"}
 	for _, v := range vols {
-		if dockercli.VolumeExists(context.Background(), v) {
+		exists, err := dockercli.VolumeExists(context.Background(), v)
+		if err != nil {
+			return err
+		}
+		if exists {
 			args = append(args, v)
 		}
 	}

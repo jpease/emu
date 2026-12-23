@@ -39,7 +39,7 @@ func (f *Refresher) audit(server, outcome string) {
 // when needed. stale, when set, is an access token the server refused: the record is refreshed unless another
 // process already replaced that token. A login that is missing, void or refused is ErrNeedsLogin, wrapped with why.
 func (f *Refresher) Fresh(ctx context.Context, s Server, stale string) (Record, error) {
-	unlock, err := f.lock(s.Name)
+	unlock, err := lockServer(f.StateDir, s.Name)
 	if err != nil {
 		return Record{}, err
 	}
@@ -102,9 +102,13 @@ func DueAt(r Record) time.Time {
 	return r.Issued.Add(r.Expiry.Sub(r.Issued) * 4 / 5)
 }
 
-// lock takes $EMU_STATE/mcp/tokens/NAME.lock.
-func (f *Refresher) lock(name string) (func(), error) {
-	p := lockPath(f.StateDir, name)
+// lockServer takes $EMU_STATE/mcp/tokens/NAME.lock, which every write of a server's record is made under: a
+// refresh, a login's save and a logout.
+func lockServer(stateDir, name string) (func(), error) {
+	if stateDir == "" {
+		return nil, errors.New("no state directory for the token lock")
+	}
+	p := lockPath(stateDir, name)
 	if err := PrivateDir(filepath.Dir(p)); err != nil {
 		return nil, err
 	}
@@ -120,8 +124,14 @@ func (f *Refresher) lock(name string) (func(), error) {
 }
 
 // Logout revokes s's refresh token where the authorization server offers revocation (RFC 7009), then clears the
-// record. A failed revocation is returned after the record is cleared, so the local login is gone either way.
-func Logout(ctx context.Context, c *http.Client, st SecretStore, name string) (bool, error) {
+// record. A failed revocation is returned after the record is cleared, so the local login is gone either way. It
+// holds the server's lock throughout, so a refresh already running finishes first and its token is the one revoked.
+func Logout(ctx context.Context, c *http.Client, st SecretStore, stateDir, name string) (bool, error) {
+	unlock, err := lockServer(stateDir, name)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	r, ok, err := Load(st, name)
 	if err != nil || !ok {
 		return false, err

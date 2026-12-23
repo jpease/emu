@@ -239,7 +239,14 @@ type sessionMember struct {
 const psMemberFormat = `{{.Names}}	{{.State}}	{{.Label "` + sessionLabel + `"}}	{{.CreatedAt}}	{{.Label "` + instanceLabel + `"}}	{{.Label "` + deadlineLabel + `"}}`
 
 // dockerCreatedLayout is how `docker ps` prints CreatedAt.
-const dockerCreatedLayout = "2006-01-02 15:04:05 -0700 MST"
+const dockerCreatedLayout = "2006-01-02 15:04:05 -0700"
+
+// parseCreated reads docker ps's CreatedAt, a Go time in the local zone. The zone's name after the offset is left out:
+// Go cannot parse the names that are offsets with minutes ("+0545").
+func parseCreated(s string) (time.Time, error) {
+	f := strings.Fields(s)
+	return time.Parse(dockerCreatedLayout, strings.Join(f[:min(len(f), 3)], " "))
+}
 
 // parseSessionMembers parses the output of `docker ps -a --format psMemberFormat`. A line that does not parse is an
 // error; the rest are returned.
@@ -256,7 +263,7 @@ func parseSessionMembers(out string) ([]sessionMember, []error) {
 			errs = append(errs, sys.Errorf("unexpected docker ps line: %q", sys.Sanitize(l)))
 			continue
 		}
-		created, err := time.Parse(dockerCreatedLayout, f[3])
+		created, err := parseCreated(f[3])
 		if err != nil {
 			errs = append(errs, sys.Errorf("container %s: bad creation time %q", sys.Sanitize(f[0]), sys.Sanitize(f[3])))
 			continue

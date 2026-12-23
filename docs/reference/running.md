@@ -2,7 +2,8 @@
 
 `emu run` works on one repo. By default that is the git repository containing the current directory, taken at its
 work tree root (`git rev-parse --show-toplevel`). An explicit path may be any directory inside the repo. Outside a
-git work tree, or in a bare repo, the command fails.
+git work tree, or in a bare repo, the command fails. emu ignores `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the
+other variables that tie git to one repository, as git sets them for a hook or a `!` alias.
 
 Contents:
 
@@ -32,7 +33,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 `--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` is a whole number with an m, g or t suffix; a bare number
-  is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds.
+  is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds. On the macOS VM and Linux
+  VM routes it counts from when the session has its VM slot.
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
 - **`--fresh`** refuses while a session of the repo is live. Like `rm`, it also refuses while the workspace holds
@@ -88,7 +90,8 @@ host a Docker container.
   (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`). Precedence is `--force-linux`, then the key, then detection.
 - The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
-  unless `--wait` queues it until a slot frees, saying so once. `--wait` has no effect on the container route.
+  unless `--wait` queues it until a slot frees, saying so once. `--wait` also covers the export of a clone an earlier
+  session left unexported, which needs a slot of its own first. `--wait` has no effect on the container route.
 
 Design: D-512 ([DECISIONS.md](../../DECISIONS.md)).
 
@@ -275,8 +278,9 @@ The shapes:
   - `left_out` is `[]` unless `emu land` ran with no `--branch`. Then it lists each branch it left out of the series
     it planned: `{"task", "branch", "commit", "reason", "detail", "paths", "fix", "untrusted"}`. `reason` is
     `landed`, `pushed`, `published`, `unchanged`, `superseded`, `task_queued`, `task_running`,
-    `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing` or `unreadable`; `paths` are a conflict's
-    paths, and `fix` its `emu task send ... --base` action for a task's branch, else `null`
+    `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing`, `uncommitted_snapshot` or
+    `unreadable`; `paths` are a conflict's paths, and `fix` its `emu task send ... --base` action for a task's branch,
+    else `null`
     ([Landing what is ready](landing.md#landing-what-is-ready)).
   - `pr_draft` is `null` unless a series of two or more commits landed whole. Then it is the pull request draft emu
     wrote, with its `path`, the `push` and `pr_create` commands emu printed and did not run, and what the draft holds,

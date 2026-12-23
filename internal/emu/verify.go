@@ -135,7 +135,7 @@ func Verify(c *config.Config, o importer.VerifyOptions) error {
 		}
 		slug = t.Slug
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

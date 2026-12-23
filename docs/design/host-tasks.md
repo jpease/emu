@@ -282,8 +282,8 @@ session text. The states:
 - verify result: passed, flagged or not run. "Not run" is its own state and is never shown as passed;
 - landed: the checked-out branch holds the tip. Either the tip is an ancestor, or a merge of it would change nothing,
   as after a committed `emu land --apply` (#270), or the branch's commits are there as other commits with the same
-  patch ids: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one commit there,
-  not reverted since, has a line starting with a closing keyword for the branch's issue (or is a merge of the branch
+  patch ids at the same place: rebased one by one, or squashed into one, and changed again since (#71, D-301), or one
+  commit there that still stands has a line starting with a closing keyword for the branch's issue (or is a merge of the branch
   by name) and changes every file the branch changes: a squash of a version rebased and resolved on the host (#98,
   D-440);
 - pushed: the branch's upstream holds the tip in the same way.
@@ -347,7 +347,9 @@ commits the host no longer has. Two parts answer it:
   whose ids another finished task's branch holds as other commits is superseded by it: `emu task ls`, `status` and
   `result` list it in `superseded` with the branch that holds it, out of `branches` and the land steps, and the
   conflict check leaves it out. A branch the other's tip reaches is stacked on it, not superseded; of two copies of
-  the same work the newer task's (last state recorded) supersedes.
+  the same work the newer task's (last state recorded) supersedes. Both rules count a match of ids only when the
+  change is also at the same place: a merge of the branch into the matching commit, with their merge base given,
+  leaves that commit's tree or conflicts (`importer.PatchesIn`).
 - `emu task send --base BRANCH` resets the branch the task's workspace has checked out to host branch BRANCH, through
   the sync path (`emu sync`, a reset added to its script), before the resumed session starts. Only an `imported`
   task is reset, so no unimported commit is left behind; uncommitted changes and untracked files become a stash entry.
@@ -504,7 +506,7 @@ surface's `task_send`. The one mechanism is resume (section 13.3); nothing goes 
 - `send` resumes that id in a new session on the same workspace. A new runner (`emu task runner --resume`) starts the
   session, with a slot of the machine cap taken at the send. It uses the flags of section 13:
   claude `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`,
-  omp `-p --mode json -r ID TEXT`. The options are the first run's, and the tool is the one the first session ran. The
+  omp `-p --mode json -r ID -- TEXT`. The options are the first run's, and the tool is the one the first session ran. The
   runner's stdin is `/dev/null`, as section 13.2 requires for codex.
 - gemini (unverified, section 13.3) and shell are refused with an error and a `try:` line, as is a task with no id.
 - A send is accepted for a `waiting` task (an answer), an `imported` one (a follow-up on reviewed work) and three
@@ -672,7 +674,8 @@ and the srt settings that confine the tool itself. emu starts a tool only under 
     interpreter.
   - Unreadable by name: the repo's untracked and ignored paths, listed with `git ls-files --others --directory`. The
     command runs again inside every initialised submodule, nested ones included. A file created after the launch, in
-    the repo or in a submodule, is not on that list. It stays readable until the next launch writes the list again.
+    the repo or in a submodule, is not on that list. It stays readable until the next launch writes the list again. An
+    untracked symlink is not denied itself, since srt would also deny what it leads to; its target keeps its own rule.
   - Writable: only the tool's own state, never under `$EMU_STATE` (an explicit deny names it).
   - Network: the provider's domain only.
   - Unix sockets: the repo's one control socket only.
@@ -691,8 +694,8 @@ Per tool:
   commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory). The same goes
   for each file `CLAUDE.md` imports with `@path`, up to Claude Code's five hops. These are resolved at each launch,
   missing files and symbolic-link targets included.
-- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --settings --tools
-  Read,Grep,Glob,AskUserQuestion`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
+- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --tools
+  Read,Grep,Glob,AskUserQuestion --settings`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
   profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.
 
 **codex.**

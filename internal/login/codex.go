@@ -282,6 +282,9 @@ func interval(raw json.RawMessage) time.Duration {
 
 // Revoke revokes the refresh token, as codex's logout does.
 func (p codex) Revoke(ctx context.Context, c Doer, _ string, b []byte) error {
+	if len(b) == 0 {
+		return nil // codex's login stores nothing until it has finished
+	}
 	var a codexAuth
 	if err := json.Unmarshal(b, &a); err != nil {
 		return err

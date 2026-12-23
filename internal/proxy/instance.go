@@ -47,7 +47,8 @@ func ConnectArgs(network, container, alias string) []string {
 }
 
 // The compose.yaml variables that place the stack in the instance: the prefix of its container, network and volume
-// names, and compose's own project name, which only a named instance sets (compose.yaml's name is the default's).
+// names, and compose's own project name. emu always sets the latter, as the environment's value would win over
+// compose.yaml's name.
 const (
 	objectPrefixEnv   = "EMU_OBJECT_PREFIX"
 	composeProjectEnv = "COMPOSE_PROJECT_NAME"
@@ -55,13 +56,11 @@ const (
 
 // setInstanceEnv sets the instance's compose.yaml variables before any `docker compose` run.
 func setInstanceEnv() error {
-	if err := os.Setenv(objectPrefixEnv, instance.Object("")); err != nil {
+	prefix := instance.Object("")
+	if err := os.Setenv(objectPrefixEnv, prefix); err != nil {
 		return err
 	}
-	if n := instance.Name(); n != "" {
-		return os.Setenv(composeProjectEnv, "emu-"+n)
-	}
-	return nil
+	return os.Setenv(composeProjectEnv, strings.TrimSuffix(prefix, "-"))
 }
 
 // instanceSettings are the settings a named instance must give, each clear of the default instance's, with a value

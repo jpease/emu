@@ -7,7 +7,8 @@ import (
 )
 
 // The module proxy protocol's request kinds (go help goproxy): the version list and the latest version are mutable
-// and pass through; a version's .info, .mod and .zip never change and are cached.
+// and pass through; a complete version's .info, .mod and .zip never change and are cached. An .info may also name a
+// branch or a short version, which passes through.
 const (
 	kindList   = "list"
 	kindLatest = "latest"
@@ -68,8 +69,12 @@ func (m modRequest) urlPath() string {
 	return "/" + m.module + "/@v/" + m.version + "." + m.kind
 }
 
-// cacheable reports whether the response never changes: a version's .info, .mod and .zip.
-func (m modRequest) cacheable() bool { return m.version != "" }
+// fixedVersion is a complete semantic version in its escaped form: what the module proxy never changes. A branch name
+// or a short version is a query, whose answer moves.
+var fixedVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-z!.-]+)?(\+[0-9a-z!.-]+)?$`)
+
+// cacheable reports whether the response never changes: the .info, .mod and .zip of a complete version.
+func (m modRequest) cacheable() bool { return fixedVersion.MatchString(m.version) }
 
 // validModule accepts an escaped module path: slash-separated elements of lower-case letters, digits, '-', '.', '_',
 // '~' and '!' escapes, none empty or starting or ending with a dot (so never "." or ".."), the first a domain name

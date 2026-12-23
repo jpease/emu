@@ -42,12 +42,14 @@ no workspaces
 `emu ls --json` prints this shape:
 
 ```text
-{"workspaces": [{"route", "workspace", "size_bytes", "last_used", "unimported": {"commits", "dirty", "unknown"}, "repo"}], "images": [{"workspace", "image", "state"}], "other_volumes": [...], "containers": [{"name", "status"}], "sessions": [{"route", "workspace", "name"}], "complete", "notes": [...]}
+{"workspaces": [{"route", "workspace", "size_bytes", "last_used", "unimported": {"commits", "dirty", "unknown", "nested"}, "repo"}], "images": [{"workspace", "image", "state"}], "other_volumes": [...], "containers": [{"name", "status"}], "sessions": [{"route", "workspace", "name"}], "complete", "notes": [...]}
 ```
 
 - `size_bytes` is `null` when it was not measured.
 - `last_used` is an RFC 3339 time, or `null` when unknown.
 - `unimported.unknown` says why the work could not be measured. It is `""` otherwise.
+- `unimported.nested` counts the nested git repositories, which `emu import` cannot bring back (see
+  [Unimported work](#unimported-work)).
 - `complete` is `false` when a backend could not be listed; `notes` say which.
 - `containers` is `[]` without Docker.
 - `sessions` lists the live sessions that are not containers: each running macOS VM (route `macos`), named after the
@@ -56,7 +58,7 @@ no workspaces
 Each workspace in `emu ls --json` also carries these fields:
 
 - `"allowed_actions": [{"action", "command"}]`. It lists `import` (`emu import REPO`) when the workspace holds work
-  `emu import` has not brought back, or work that cannot be measured (`unimported.commits` above 0, `dirty`, or
+  `emu import` can bring back, or work that cannot be measured (`unimported.commits` above 0, `dirty`, or
   `unknown` set), then `review` (`emu review REPO`). It is `[]` when `repo` is `""`. For a task workspace both commands
   carry `--task NAME` (`emu import --task NAME REPO`). The field's rules are under
   [Reviewing imported work](review.md).
@@ -80,7 +82,8 @@ emu computes each branch's state on the host from refs and its own records, neve
     as after a cherry-pick or after you commit an `emu land --apply`, or the branch holds its commits as other commits
     with the same patch ids: each of the branch's own commits rebased or cherry-picked there, or one commit there that
     squashes them, though later commits changed the same lines again (see **Superseded branches** for the
-    patch ids). Or one commit there since their merge base carries a closing line for an issue the branch's own
+    patch ids). The change must be at the same place in the file: the same lines changed elsewhere in it do not
+    count. Or one commit there since their merge base carries a closing line for an issue the branch's own
     commits close by such a line, or is a merge of the branch, and changes every file the branch changes, whatever
     else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a
     conflict in.
@@ -135,6 +138,13 @@ Unimported work is what `emu import` has not brought back to the host repo yet. 
   linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
 - a seeded commit that the host has since dropped from every ref.
 - uncommitted changes, in the clone or in a linked worktree.
+- git repositories nested in the clone or in a linked worktree (a test fixture made with `git init`, a scaffolder's
+  output, a cloned dependency).
+
+`emu import` does not bring a nested repository back. The export leaves it out and names it; a gitlink the session
+committed stays in the branch, without the repository's files. While a workspace holds one, `emu rm`, `emu gc --delete`
+and `emu run --fresh` delete it only with `--force`, also after an import. A repository in an ignored directory does not
+count, and neither does a submodule directory without a `.git`.
 
 It leaves out the uncommitted changes that the last `emu import` brought back as `emu-wip-export` or
 `emu-wip-worktree/<name>`, and untracked build output (see [Build output and caches](build-output.md)).
@@ -211,7 +221,7 @@ landed (see **forget** under [Delegated tasks](../guides/delegated-tasks.md)).
 - **What is saved.** Each workspace's branches, the repo's own and every task's, on each route, go into
   `DIR/<workspace>.<route>.bundle` (for example `app-1a2b3c.container.bundle`). That is what `emu import` would take:
   every branch, plus the export's commits of uncommitted work, linked worktrees, stashes and tags no branch holds. No
-  import check runs and nothing is written into the repo.
+  import check runs and nothing is written into the repo. Nested git repositories are not in the bundle.
 - **Readable anywhere.** On the container route the export is made with no haves, so the bundle holds the whole
   history and names no prerequisite. On the macOS VM route the bundle is the one the store kept when the session ended
   (a clone a session left unexported is booted and exported first, as `emu import` does), made against the host's
@@ -291,7 +301,8 @@ committed, and so does the export's commit of uncommitted work.
   ```
 
 - Copying never blocks an import. When the objects together take more than the free-space budget of the bundle, none
-  is copied.
+  is copied. The next `emu import` asks again for what was not copied, until the branch lands, so import again before
+  you land the branch or remove the workspace.
 - `emu land` writes the pointers. `git lfs checkout` then writes their content from the objects import copied, and
   `git lfs fsck` finds them.
 
@@ -307,6 +318,10 @@ terminal, `--delete` needs it.
 `gc` never deletes unimported work. Workspaces that are in use, hold unimported work or cannot be measured are listed
 as kept; remove those with `rm --force`. On the container route the space is freed on Docker's disk, the VM file
 system that holds every volume.
+
+`gc` reads each workspace's record again when its turn comes, so a change made while it waits for your answer counts.
+It keeps a workspace quarantined meanwhile (`quarantined`) and one that no longer matches `--older-than`
+(`used since it was listed`).
 
 ## Workspace identity
 

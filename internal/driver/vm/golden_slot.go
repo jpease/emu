@@ -262,11 +262,11 @@ func (p *slotPool) othersHeld(hostState string, mine int) ([]string, error) {
 	return held, nil
 }
 
-// sessionSlot is a session's slot (design 4.5): taken at once, else refused with the holders named, or with wait,
-// queued until one frees, saying so once. With mem set (the Linux pool, D-402) a slot is taken only while the VMs fit
-// under its cap, and a VM bigger than the cap is refused at once, even with wait. The wait is the trace's slot.wait
-// queue, one probe a try, a jittered second apart so queued sessions do not retry in step.
-func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, mem *memCap) (_ slot, err error) {
+// sessionSlot is a session's slot (design 4.5): taken at once, else refused with the holders named and hint after the
+// refusal, or with wait, queued until one frees, saying so once. With mem set (the Linux pool, D-402) a slot is taken
+// only while the VMs fit under its cap, and a VM bigger than the cap is refused at once, even with wait. The wait is
+// the trace's slot.wait queue, one probe a try, a jittered second apart so queued sessions do not retry in step.
+func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, hint string, mem *memCap) (_ slot, err error) {
 	if mem != nil {
 		if err := mem.tooBig(); err != nil {
 			return slot{}, err
@@ -292,7 +292,7 @@ func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpos
 			return s, err
 		}
 		if !wait {
-			return slot{}, sys.Errorf("%s; run again when one ends, or add --wait to queue", why)
+			return slot{}, sys.Errorf("%s; run again when one ends%s", why, hint)
 		}
 		if !said {
 			sys.Info("%s; waiting for one to end", why)
@@ -345,6 +345,25 @@ func proxySlotPath(hostState string, n int) string {
 		return linuxSlots.path(hostState, n-linuxSlots.proxyFirst)
 	}
 	return macSlots.path(hostState, n)
+}
+
+// lockGolden takes vm_dir's lock for the command that makes what (golden-WHAT.lock) without waiting, refusing with the
+// holder named while another process holds it. The kernel drops it with its holder.
+func (m images) lockGolden(what, command string) (release func(), err error) {
+	path := filepath.Join(m.dir, "golden-"+what+".lock")
+	f, ok, err := tryLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		b, _ := os.ReadFile(path) // best effort: only words the refusal
+		return nil, sys.Errorf("%s is running already (%s); run it again when that one ends", command, strings.TrimSpace(string(b)))
+	}
+	if err := writeHolder(f, fmt.Sprintf("pid %d", os.Getpid())); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // tryLock takes an exclusive flock on path, creating it, without waiting; ok is false while another holds it.

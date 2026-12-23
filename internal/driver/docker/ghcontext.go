@@ -43,7 +43,11 @@ func ReadOutbox(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte, 
 		return nil, 0, err
 	}
 	home := homeVolume(slug)
-	if !dockercli.VolumeExists(ctx, home) {
+	exists, err := dockercli.VolumeExists(ctx, home)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !exists {
 		return nil, 0, sys.Errorf("no container HOME %s: no container session has run for this workspace", home)
 	}
 	h := newHelper(ctx, outboxArgs(home, c.Image))
@@ -74,7 +78,11 @@ func ReadHandoff(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte,
 		return nil, err
 	}
 	home := homeVolume(slug)
-	if !dockercli.VolumeExists(ctx, home) {
+	exists, err := dockercli.VolumeExists(ctx, home)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
 		return nil, sys.Errorf("no container HOME %s: no container session has run for this workspace", home)
 	}
 	h := newHelper(ctx, handoffArgs(home, c.Image))

@@ -38,7 +38,8 @@ func CanResume(t Tool) bool {
 
 // ResumeArgs are the tool arguments that resume conversation id of t once, without a terminal, on text, with the
 // structured output Capture reads, as PromptArgs are for a first run. Each is the form that was run: claude
-// `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`, omp `-p --mode json -r ID TEXT`.
+// `-p --resume ID TEXT --output-format stream-json --verbose`, codex `exec resume ID --json TEXT`, omp `-p --mode json -r ID -- TEXT`, where "--"
+// ends omp's options, so the text is never a file or a flag; codex takes no subcommand after the id.
 // The text is one argument that must not start with "-", and id must have the shape of ParseSessionID. A model that is
 // not "" is passed as ModelArgs does, before the text (codex takes it after `exec resume`, as its help lists it).
 func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
@@ -58,7 +59,7 @@ func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
 	case ToolCodex:
 		return append(append([]string{"exec", "resume", id, "--json"}, m...), text), nil
 	case ToolOmp:
-		return append(append([]string{"-p", "--mode", "json", "-r", id}, m...), text), nil
+		return append(append([]string{"-p", "--mode", "json", "-r", id}, m...), "--", text), nil
 	}
 	return nil, NoResume(t)
 }

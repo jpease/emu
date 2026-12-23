@@ -28,8 +28,9 @@ import (
 )
 
 const (
-	// exportGrace is how long past the session's deadline emu-vm lets the VM run, so the export emu run starts at
-	// the deadline can finish; then emu-vm stops the VM itself. Export time is not measured (design section 8).
+	// exportGrace is how long past the deadline (--timeout after the boot took its slot) emu-vm lets the VM run, so
+	// the export emu run starts at the deadline can finish; then emu-vm stops the VM itself. Export time is not
+	// measured (design section 8).
 	exportGrace = 10 * time.Minute
 	// bootTimeout bounds the wait for the guest's lease and ssh (spike: 13.6 s from a cold boot).
 	bootTimeout = 5 * time.Minute
@@ -41,6 +42,9 @@ const (
 	exitDiskFloor = 137
 	// exitEgressLost is a session's status when the vm-pf rules or the tunnel went away while it ran.
 	exitEgressLost = 125
+	// slotHostsEndWait bounds dropping the session's hosts from its slot, which a proxy VM that does not answer would
+	// otherwise hold up.
+	slotHostsEndWait = 15 * time.Second
 )
 
 // emu-vm's exit statuses that end a session (vm/Sources/EmuVMCore/Arguments.swift).
@@ -93,7 +97,7 @@ type sessionPlan struct {
 	timeout     sys.Timeout
 	idle        sys.Timeout // --idle-timeout; 0 is off
 	stdout      io.Writer   // where the tool's standard output goes; nil is emu's own
-	deadline    time.Time
+	deadline    time.Time   // zero until the boot takes its slot (takeSlot); a verify run's and a build VM's is set before
 	floor       sys.Size
 	patterns    []string   // build output and context copies, left out of the export
 	build       repo.Build // the repo's build output, measured in the guest at the export for maxBuild
@@ -102,6 +106,7 @@ type sessionPlan struct {
 	homeExclude []string   // the policy home_exclude: HOME directories the export leaves out of home.tar besides the built-in ones
 	tty         bool
 	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
+	waitFlag    bool             // the command takes --wait, so a refusal for a busy slot names it
 	publish     driver.Published // forwarded from the host by the tunnel (-L) for the session's length
 
 	ghContext string            // the host directory emu run staged GitHub context into, "" for none
@@ -110,6 +115,9 @@ type sessionPlan struct {
 	precheck  *driver.Precheck  // the session's import pre-check, installed at the layout's precheck (precheck.go); nil for none
 	admin     login             // the guest admin: the self-check, the refresh steps, ghContext's install as root (none for a recovery boot)
 	notes     *driver.SessionNotes
+
+	// loginExpires is when the shared login's access token ends, zero for none.
+	loginExpires time.Time
 }
 
 // basePlan is what every boot of slug's clones needs: the repo it was seeded from, vm_dir and the golden (the trial
@@ -165,7 +173,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if p.size, err = d.sizeFor(*o, m.Repo); err != nil {
 		return sessionPlan{}, err
 	}
-	if err := d.planImage(ctx, &p, o); err != nil {
+	if err := d.planImage(&p, o); err != nil {
 		return sessionPlan{}, err
 	}
 	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
@@ -189,7 +197,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
-	p.hosts = o.RepoHosts()
+	p.hosts, p.loginExpires = o.RepoHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)
 	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
@@ -202,14 +210,14 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 // planImage sets a Linux VM session's container image (D-411, D-412): the golden's copy of the session image, or of the
 // policy's image extension, with the container's /dev/shm size. The macOS VM route runs no image and has no /dev/shm
 // to size.
-func (d *Driver) planImage(ctx context.Context, p *sessionPlan, o *driver.RunOptions) error {
+func (d *Driver) planImage(p *sessionPlan, o *driver.RunOptions) error {
 	if !d.plat.linux {
 		if o.Given["--shm"] {
 			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
 		}
 		return nil
 	}
-	id, note, err := resolveSessionImage(ctx, d.c, p.golden, o.Image)
+	id, note, err := resolveSessionImage(d.c, p.golden, o.Image)
 	if err != nil {
 		return err
 	}
@@ -231,17 +239,17 @@ func (p *sessionPlan) planDocker(mem *sys.Mem, mirror bool) {
 	p.size.memGB += p.dockerGB
 }
 
-// planLimits sets the session's limits and run settings from o: timeout and deadline, disk floor, idle timeout, its
-// output, the build and HOME caps, the patterns export leaves out (build output of the repo at root, and context), the
-// terminal and --wait.
+// planLimits sets the session's limits and run settings from o: timeout (the deadline counts from the slot, takeSlot),
+// disk floor, idle timeout, its output, the build and HOME caps, the patterns export leaves out (build output of the
+// repo at root, and context), the terminal and --wait.
 func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOptions, root string) {
-	p.timeout, p.deadline, p.floor = o.Timeout, d.fx.clk.now().Add(o.Timeout.Duration()), o.MinFree
+	p.timeout, p.floor = o.Timeout, o.MinFree
 	p.idle = o.IdleTimeout
 	p.stdout = o.Stdout
 	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
 	p.homeExclude = o.HomeExclude
 	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait = d.fx.tty(), o.Wait
+	p.tty, p.wait, p.waitFlag = d.fx.tty(), o.Wait, true
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
@@ -369,6 +377,7 @@ type session struct {
 
 	lost       chan struct{} // closed when the pf rules or the tunnel are gone (watchEgress)
 	egressLost atomic.Bool
+	unconfined atomic.Bool // the vm-pf rules went away
 	stopEgress chan struct{}
 	egressDone chan struct{}
 
@@ -417,10 +426,26 @@ func (s *session) warmXcrun(ctx context.Context) {
 	}()
 }
 
-func (s *session) setPhase(ph phase, t proc) {
+// endPhase makes a signal one of the export and stop: there is no tool to end.
+func (s *session) endPhase() {
 	s.mu.Lock()
-	s.phase, s.tool = ph, t
+	s.phase, s.tool = phaseEnd, nil
 	s.mu.Unlock()
+}
+
+// enterTool starts the tool's process and makes it what a signal ends, unless the session is already cancelled.
+// It holds s.mu, as handleSignals does while it cancels a start, so a signal meets either the start or the tool.
+func (s *session) enterTool(start func() (proc, error)) (proc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	t, err := start()
+	if err == nil {
+		s.phase, s.tool = phaseTool, t
+	}
+	return t, err
 }
 
 func (s *session) handleSignals() {
@@ -434,10 +459,12 @@ func (s *session) handleSignals() {
 		}
 		s.mu.Lock()
 		ph, t := s.phase, s.tool
+		if ph == phaseStart {
+			s.cancel() // under the lock: enterTool starts no tool after it
+		}
 		s.mu.Unlock()
 		switch {
 		case ph == phaseStart:
-			s.cancel()
 		case ph == phaseTool:
 			if sig != syscall.SIGINT {
 				s.p.notes.End(driver.EndSignal)
@@ -465,22 +492,21 @@ func (s *session) handleSignals() {
 // kept for recovery, unless it never got its workspace (see start). The tool never starts in a guest an earlier session
 // ran in (#202): that session's agent left its files and processes there.
 func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
+	if err := d.settle(p.slug); err != nil {
+		return 0, err
+	}
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
 	}
-	// Every clone of the slug is recovered, deleted or refused by now: a record of the last session's clone says
-	// nothing about the one this session makes, which may take the same name (a pid comes round again).
-	if err := d.ws(p.slug).setStarted(""); err != nil {
+	// Every clone of the slug is recovered, deleted or refused by now: the records of the earlier clones say nothing
+	// about the one this session makes, which may take the same name.
+	if err := d.ws(p.slug).begin(); err != nil {
 		return 0, err
 	}
 	s := d.newSession(ctx, p)
 	defer s.close()
 	if err := s.start(s.ctx); err != nil {
-		s.teardown(s.ctx, false)
-		if s.egressLost.Load() {
-			return exitEgressLost, nil
-		}
-		return 0, sys.InterruptOr(s.ctx, err)
+		return s.abandon(err)
 	}
 	if b := p.publish.Banner(); b != "" {
 		sys.Info("%s", b)
@@ -490,23 +516,44 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if !d.plat.linux {
 		start.Addr = s.g.host
 	}
+	// A signal, a floor breach or lost egress since the start's last step: no session record is opened.
+	if err := s.ctx.Err(); err != nil {
+		return s.abandon(err)
+	}
 	p.notes.Started(start)
-	rc := s.runTool(s.ctx)
+	rc, err := s.runTool(s.ctx)
+	if err != nil {
+		return s.abandon(err)
+	}
 	// session.end's span, with the session's cancellation.
 	end := sys.WithSpanOf(s.ctx, driver.ToolExited(s.ctx))
 	exported := s.finish(end)
-	s.teardown(end, !exported)
+	// The teardown runs to its end even when the session was cancelled: its steps have bounds of their own.
+	s.teardown(context.WithoutCancel(end), !exported)
 	if s.egressLost.Load() {
 		return exitEgressLost, nil
 	}
 	return floorStatus(rc, s.breached.Load(), os.Stderr), nil
 }
 
+// abandon ends a session whose tool never started, deleting its fresh clone, and returns what Driver.Run does: err is
+// why the start ended.
+func (s *session) abandon(err error) (int, error) {
+	s.teardown(context.WithoutCancel(s.ctx), false)
+	switch {
+	case s.egressLost.Load():
+		return exitEgressLost, nil
+	case s.breached.Load() || (s.vm != nil && s.vm.exited() && s.vm.rc() == vmFloor):
+		return 0, sys.Errorf("vm_dir's volume went below --min-free %s before the tool started (see above); nothing ran; free some space or lower --min-free", s.p.floor)
+	}
+	return 0, sys.InterruptOr(s.ctx, err)
+}
+
 // start brings the session up to the point its tool may run. Once the workspace is in the guest, the store records
-// the clone as started (#371): from then on a kill leaves a clone that holds the session's work, which recovery
-// exports. A clone killed before holds nothing the store lacks, and recovery deletes it instead of booting it: its
-// guest may have no repo yet, a half-extracted one, or a host key nobody pinned (the clone's known_hosts is written
-// after the guest swaps its key).
+// the clone as started, with the queue it applied (#371): from then on a kill leaves a clone that holds the session's
+// work, which recovery exports. A clone killed before holds nothing the store lacks, and recovery deletes it instead of
+// booting it: its guest may have no repo yet, a half-extracted one, or a host key nobody pinned (the clone's
+// known_hosts is written after the guest swaps its key).
 func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "keys.start", s.startKeys); err != nil {
 		return err
@@ -539,35 +586,28 @@ func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "workspace.in", s.workspaceIn); err != nil {
 		return err
 	}
-	if err := s.w.setStarted(filepath.Base(s.clone)); err != nil {
+	if err := s.w.started(filepath.Base(s.clone)); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
 	return nil
 }
 
-// boot takes a slot of the platform's pool (unless the caller took one: a verify run; a Linux VM's only under the
-// memory cap, D-402), makes a fresh clone of the golden, or with leftover set boots that clone for its recovery, starts
-// emu-vm, for a macOS VM loads the pf rules (confine), and waits for ssh and then for the guest's own filter
-// (waitBooted). A fresh macOS clone gets this boot's session identity as its emu-id share, and boot returns only once
-// the guest has reported it (#187) and the fresh host key every later ssh of the session pins (#344), so nothing
-// reaches another VM; the host's copy of the identity is deleted when boot returns. A fresh Linux clone is given its
-// identity over the admin's ssh and answers with its fresh host key (giveSessionID, D-393). A recovery boot sends the
-// guest no workspace, environment or key, and its clone may predate the identity daemon, so it gets none; it pins the
-// host key its clone's session pinned, when that session got as far.
+// boot takes a slot (takeSlot; unless the caller took one: a verify run), makes a fresh clone of the golden, or with
+// leftover set boots that clone for its recovery, starts emu-vm, for a macOS VM loads the pf rules (confine), and waits
+// for ssh and then for the guest's own filter (waitBooted). A fresh macOS clone gets this boot's session identity as
+// its emu-id share, and boot returns only once the guest has reported it (#187) and the fresh host key every later ssh
+// of the session pins (#344), so nothing reaches another VM; the host's copy of the identity is deleted when boot
+// returns. A fresh Linux clone is given its identity over the admin's ssh and answers with its fresh host key
+// (giveSessionID, D-393). A recovery boot sends the guest no workspace, environment or key, and its clone may predate
+// the identity daemon, so it gets none; it pins the host key its clone's session pinned, when that session got as far.
 func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool) (err error) {
 	ctx, span := sys.StartSpan(ctx, "boot")
 	defer func() { span.End(err) }()
 	d := s.d
 	if !s.hasSlot {
-		mem, err := d.memCap(s.p.size, true)
-		if err != nil {
+		if err := s.takeSlot(ctx, purpose, wait); err != nil {
 			return err
 		}
-		sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait, mem)
-		if err != nil {
-			return blocked(err)
-		}
-		s.slot, s.hasSlot = sl, true
 	}
 	sl := s.slot
 	var id sessionID
@@ -610,6 +650,40 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	}
 	s.g, err = s.identify(ctx, g, id)
 	return err
+}
+
+// takeSlot takes a slot of the platform's pool (a Linux VM's only under the memory cap, D-402), queuing with wait, and
+// then starts the --timeout clock, so that neither a leftover's recovery nor the queue counts against it.
+func (s *session) takeSlot(ctx context.Context, purpose string, wait bool) error {
+	d := s.d
+	mem, err := d.memCap(s.p.size, true)
+	if err != nil {
+		return err
+	}
+	hint := ""
+	if s.p.waitFlag {
+		hint = ", or add --wait to queue"
+	}
+	sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait, hint, mem)
+	if err != nil {
+		return blocked(err)
+	}
+	s.slot, s.hasSlot = sl, true
+	s.startDeadline()
+	return nil
+}
+
+// startDeadline sets the deadline --timeout from now (a recovery's timeout is 0), unless a build VM set its own, and
+// says so when the shared login ends before it.
+func (s *session) startDeadline() {
+	if !s.p.deadline.IsZero() {
+		return
+	}
+	s.p.deadline = s.d.fx.clk.now().Add(s.p.timeout.Duration())
+	if e := s.p.loginExpires; !e.IsZero() && e.Before(s.p.deadline) {
+		fmt.Fprintf(os.Stderr, "warning: the shared login ends at %s, before the session's deadline (--timeout %s)\n",
+			e.Local().Format("2006-01-02 15:04 MST"), s.p.timeout)
+	}
 }
 
 // endpoint is where the clone's guest will be reached: a macOS guest by its slot's MAC, which a leftover clone, made on
@@ -800,6 +874,7 @@ func (s *session) watchEgress() {
 					return
 				}
 				why = fmt.Sprintf("the vm-pf rules are no longer in force (sudo -n vm-pf check exited %d: %s)", rc, strings.TrimSpace(out))
+				s.unconfined.Store(true)
 			}
 			s.egressLost.Store(true)
 			lost = errEgressLost
@@ -835,6 +910,8 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	if !s.leased {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, slotHostsEndWait)
+	defer cancel()
 	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.proxySlot(), s.d.reconfigure); err != nil {
 		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
 	}
@@ -1138,7 +1215,13 @@ func (s *session) applySyncs(ctx context.Context) error {
 			return err
 		}
 		if err := s.push.ssh(ctx, s.d.agent(), s.lay().syncCommand(ps), cmdIO{}); err != nil {
-			return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
+			// A plain sync only adds refs the agent may merge, so the session starts without it. A reset that is skipped
+			// would resume the work on the wrong commit, and a broken connection or a cancel ends the start anyway.
+			if ps.reset != "" || statusOf(err) == 255 || ctx.Err() != nil {
+				return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
+			}
+			fmt.Fprintf(os.Stderr, "warning: the queued sync %s failed in the guest and was not applied: %v\n", ps.refspec, err)
+			continue
 		}
 		sys.Info("applied the queued sync %s", ps.refspec)
 	}
@@ -1212,23 +1295,21 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 // reaches the tool through it), and returns its exit status. On a Linux guest the agent's tool runs in the session
 // image's container, which only root may start, so its ssh is the admin's (D-411). The timeout, the idle timeout (no
 // output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The
-// tool's spawn ends session.start (driver.ToolSpawned).
-func (s *session) runTool(ctx context.Context) int {
+// tool's spawn ends session.start (driver.ToolSpawned). The error is for a session cancelled before the tool's process
+// existed: no tool ran.
+func (s *session) runTool(ctx context.Context) (int, error) {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
-	if s.p.image != "" {
-		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
-	}
-	t, err := fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
-		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
+	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, idle) })
 	if err != nil {
+		if s.ctx.Err() != nil {
+			return 0, s.ctx.Err()
+		}
 		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)
-		s.setPhase(phaseEnd, nil)
-		return 127
+		s.endPhase()
+		return 127, nil
 	}
 	driver.ToolSpawned(ctx)
-	s.setPhase(phaseTool, t)
 	quit := make(chan struct{})
 	defer close(quit)
 	deadline, silent := fx.clk.after(s.p.deadline.Sub(fx.clk.now())), idle.Expired(fx.clk.after, quit)
@@ -1236,8 +1317,8 @@ func (s *session) runTool(ctx context.Context) int {
 	for {
 		select {
 		case <-t.done():
-			s.setPhase(phaseEnd, nil)
-			return t.status()
+			s.endPhase()
+			return t.status(), nil
 		case <-deadline:
 			deadline = nil
 			s.p.notes.End(driver.EndDeadline)
@@ -1262,6 +1343,16 @@ func (s *session) runTool(ctx context.Context) int {
 			s.endTool(t)
 		}
 	}
+}
+
+// spawnTool starts the tool's ssh.
+func (s *session) spawnTool(ctx context.Context, idle *driver.IdleWatch) (proc, error) {
+	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
+	if s.p.image != "" {
+		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
+	}
+	return s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
+		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
 }
 
 // noteVMExit records why emu-vm ended during the tool, and says so.
@@ -1378,9 +1469,10 @@ const flushGuestWait = 10 * time.Second
 
 // flushGuest asks a running, reachable guest to write its cached data to disk before the stop of a kept clone, which
 // holds the session's work. It does nothing before the guest answered ssh or after emu-vm exited, and a failure is
-// ignored: the stop that follows is what the kept clone had without it.
+// ignored: the stop that follows is what the kept clone had without it. It asks nothing after a disk-floor breach, as
+// the writes would use the space that is missing, or after the vm-pf rules went away, as that VM is stopped at once.
 func (s *session) flushGuest(ctx context.Context) {
-	if s.g.host == "" || s.vm == nil || s.vm.exited() {
+	if s.breached.Load() || s.unconfined.Load() || s.g.host == "" || s.vm == nil || s.vm.exited() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, flushGuestWait)

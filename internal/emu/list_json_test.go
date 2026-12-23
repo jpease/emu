@@ -64,7 +64,7 @@ func TestListDocWorkspaces(t *testing.T) {
 
 	a, b := got.Workspaces[0], got.Workspaces[1]
 	if a.Route != "macos" || a.Workspace != "app-1" || a.SizeBytes == nil || *a.SizeBytes != 2048 || a.Repo != "/r/app" ||
-		a.LastUsed == nil || !a.LastUsed.Equal(used) || a.Unimported != (UnimportedDoc{2, true, ""}) {
+		a.LastUsed == nil || !a.LastUsed.Equal(used) || a.Unimported != (UnimportedDoc{2, true, "", 0}) {
 		t.Errorf("first workspace = %+v", a)
 	}
 	if b.SizeBytes != nil || b.LastUsed != nil || b.Repo != "" || b.Unimported.Unknown != "docker is down" {
@@ -116,6 +116,7 @@ func TestWorkspaceActions(t *testing.T) {
 		{"commits", "/r/app", "", workspace.WorkState{Commits: 2}, []string{"import:emu import /r/app", "review:emu review /r/app"}},
 		{"dirty", "/r/app", "", workspace.WorkState{Dirty: true}, []string{"import:emu import /r/app", "review:emu review /r/app"}},
 		{"unmeasured", "/r/app", "", workspace.WorkState{Unknown: "docker is down"}, []string{"import:emu import /r/app", "review:emu review /r/app"}},
+		{"nested repository only", "/r/app", "", workspace.WorkState{Nested: 1}, []string{"review:emu review /r/app"}},
 		{"spaced path", "/r/my app", "", workspace.WorkState{Commits: 1}, []string{"import:emu import '/r/my app'", "review:emu review '/r/my app'"}},
 	} {
 		acts := workspaceActions(tt.repo, tt.task, tt.state)

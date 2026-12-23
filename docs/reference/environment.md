@@ -38,7 +38,8 @@ Different repos run at the same time on the container route.
 
 `emu run` starts a detached `emu watch` process for each container session. The watcher waits for `emu run` to exit
 and runs no docker command meanwhile. If `emu run` exits before the container ends, the watcher enforces the
-session's deadline and `--min-free` floor until the container ends, then removes its sidecars and network.
+session's deadline and `--min-free` floor until the container ends, then removes its sidecars and network. It also
+takes over when `emu run` could not remove the container, as after a Docker restart.
 
 Its stderr is appended to `~/Library/Logs/emu-watch.log`. A watcher exits when its session ends. To list the running
 ones:
@@ -195,7 +196,8 @@ emu run --publish 3000 shell   # in the session: python3 -m http.server 3000
 - **macOS VM route:** the session's tunnel ssh adds `-L 127.0.0.N:PORT:127.0.0.1:PORT`, so the forward ends when the tunnel closes as the tool exits.
   - The guest ports emu's own tunnel uses are refused, whatever the source, with a message naming the port's use: `3128` (the proxy), `3129` (the key forwarder that holds a forwarded tool's key), `3130` (the MCP gateway that holds the MCP tokens), `3131` (the Go module proxy, on dev) and `3132` (its image route, a Linux VM's Docker engine's registry mirror).
   - Publishing one would let host processes reach the proxy, spend the held key or use the MCP tokens.
-- **Docker route (exec relay):** `emu run` itself listens on `127.0.0.N:PORT` for each port. It relays every accepted connection with `docker exec -i <container> /usr/bin/socat - TCP:127.0.0.1:PORT`, so a relay reaches only the session's own port and the `--internal` network stays closed.
+- **Docker route (exec relay):** `emu run` itself listens on `127.0.0.N:PORT` for each port. It relays every accepted connection with `docker exec -i <container> /usr/bin/socat -t 30 - TCP:127.0.0.1:PORT`, so a relay reaches only the session's own port and the `--internal` network stays closed.
+  - A reply may start up to 30 s after the client has stopped sending.
   - At most 64 connections per port are relayed at once; one more is closed unserved.
   - The listeners close when the session ends.
   - Each new connection costs about 26 ms (one `docker exec`). An open connection, such as a dev server's HMR (hot module reload) WebSocket, adds about 1 ms.

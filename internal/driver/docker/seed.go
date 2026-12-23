@@ -30,26 +30,31 @@ func seededFromStatus(code int) (bool, error) {
 
 // ensureSeeded leaves ws holding a complete clone of repo. An existing volume is trusted only if the probe
 // finds the finished clone; otherwise it is seeded in place. base (the policy's base key, or a task's trunk; baseFrom
-// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace.
-func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) error {
-	exists := dockercli.VolumeExists(ctx, ws)
+// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace. seeded says this
+// call made the clone.
+func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) (seeded bool, err error) {
+	exists, err := dockercli.VolumeExists(ctx, ws)
+	if err != nil {
+		return false, sys.InterruptOr(ctx, err)
+	}
 	if exists {
 		if err := checkVolumeRepo(ctx, repo, slug, ws); err != nil {
-			return err
+			return false, err
 		}
-		seeded, err := workspaceSeeded(c, ctx, ws)
+		complete, err := workspaceSeeded(c, ctx, ws)
 		if err != nil {
-			return sys.InterruptOr(ctx, err)
+			return false, sys.InterruptOr(ctx, err)
 		}
-		if seeded {
+		if complete {
 			if branch != nil {
 				sys.Info("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", branch, ws)
 			}
-			return nil
+			return false, nil
 		}
 		sys.Info("workspace %s was not fully seeded; seeding again", ws)
 	}
-	return sys.InterruptOr(ctx, seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists))
+	err = seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists)
+	return err == nil, sys.InterruptOr(ctx, err)
 }
 
 // checkVolumeRepo refuses a workspace volume that was seeded from another repository than the one at repo. The label
@@ -91,9 +96,9 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 	return seededFromStatus(sys.StatusOf(newHelper(ctx, dargs).Run()))
 }
 
-// seedVolume clones repo's commits into ws. created reports that this call made the volume, which is
-// then removed again on failure; a pre-existing volume is left for the next attempt.
-func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, created bool) (err error) {
+// seedVolume clones repo's commits into ws; with create it makes the volume first. A volume this call made is
+// removed again on failure; a pre-existing one is left for the next attempt.
+func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, create bool) (err error) {
 	if repopkg.HasUncommitted(ctx, repo) {
 		sys.Info("note: %s has uncommitted changes; only commits are cloned", repo)
 	}
@@ -109,6 +114,7 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 		return err
 	}
 	defer func() { _ = os.RemoveAll(seed) }()
+	created := false
 	defer func() {
 		if err != nil && created {
 			_ = dockercli.DockerQuiet(ctx, "volume", "rm", ws)
@@ -128,11 +134,12 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 	if err != nil {
 		return err
 	}
-	if created {
-		create := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
-		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(create, ws)...)); err != nil {
+	if create {
+		args := append([]string{"volume", "create", "--label", "emu=1", "--label", "emu.repo=" + repo, "--label", rootsLabel + "=" + roots}, instance.Labels()...)
+		if err := sys.RunCmd(ctx, dockercli.DockerContext(ctx, append(args, ws)...)); err != nil {
 			return err
 		}
+		created = true
 	}
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp",

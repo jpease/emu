@@ -128,6 +128,25 @@ func TestServesProtocolPaths(t *testing.T) {
 	}
 }
 
+// An .info for a branch is a query whose answer moves, so it is asked upstream each time; a complete version's once.
+func TestBranchInfoIsNotCached(t *testing.T) {
+	u := newUpstream(t)
+	p, _, _ := newProxy(t, u)
+	for _, tc := range []struct {
+		file string
+		want int
+	}{{"v1-maint.info", 2}, {"v1.1.0.info", 1}} {
+		for range 2 {
+			if w := get(t, p, http.MethodGet, "/example.com/m/@v/"+tc.file); w.Code != http.StatusOK {
+				t.Errorf("%s = %d", tc.file, w.Code)
+			}
+		}
+		if n := u.count("GET /example.com/m/@v/" + tc.file); n != tc.want {
+			t.Errorf("%s asked upstream %d times, want %d", tc.file, n, tc.want)
+		}
+	}
+}
+
 // Only GET and HEAD: every other method is refused before anything is fetched or written.
 func TestRefusesOtherMethods(t *testing.T) {
 	u := newUpstream(t)

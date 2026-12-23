@@ -196,26 +196,24 @@ func resolveMCPRepo(s policySettings, r *settings, check func(key string, err er
 	}
 }
 
-// checkMCPNames refuses a repo's mcp naming no [mcp_server] table, a name twice, and pins for a server the repo's mcp
-// does not name.
-func (p *Policy) checkMCPNames(name string) []error {
+// checkMCPNames refuses the mcp of the [repo] table at path naming no [mcp_server] table, a name twice, and pins for a
+// server that mcp does not name.
+func (p *Policy) checkMCPNames(name, path string) []error {
 	var errs []error
-	for _, path := range slices.Sorted(maps.Keys(p.repos)) {
-		r := p.repos[path]
-		seen := map[string]bool{}
-		for _, n := range r.mcp {
-			if _, ok := p.MCPServers[n]; !ok {
-				errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp: %q names no [mcp_server.%s] table", name, path, n, n))
-			}
-			if seen[n] {
-				errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp: %q is listed twice", name, path, n))
-			}
-			seen[n] = true
+	r := p.repos[path]
+	seen := map[string]bool{}
+	for _, n := range r.mcp {
+		if _, ok := p.MCPServers[n]; !ok {
+			errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp: %q names no [mcp_server.%s] table", name, path, n, n))
 		}
-		for _, n := range slices.Sorted(maps.Keys(r.mcpPins)) {
-			if !seen[n] {
-				errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp_pins.%s: the repo's mcp does not name %q", name, path, n, n))
-			}
+		if seen[n] {
+			errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp: %q is listed twice", name, path, n))
+		}
+		seen[n] = true
+	}
+	for _, n := range slices.Sorted(maps.Keys(r.mcpPins)) {
+		if !seen[n] {
+			errs = append(errs, fmt.Errorf("%s: [repo.%q]: mcp_pins.%s: the repo's mcp does not name %q", name, path, n, n))
 		}
 	}
 	return errs

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // freePort is a loopback port nothing listens on now.
@@ -61,7 +62,7 @@ func start(t *testing.T, ports []int, cmd relayCmd) *publisher {
 // The relay runs socat in the session against the session's own 127.0.0.1 and nothing else.
 func TestExecRelayCommand(t *testing.T) {
 	got := execRelay("emu-shell-a-1")(context.Background(), 8000).Args[1:]
-	want := []string{"exec", "-i", "emu-shell-a-1", "/usr/bin/socat", "-", "TCP:127.0.0.1:8000"}
+	want := []string{"exec", "-i", "emu-shell-a-1", "/usr/bin/socat", "-t", "30", "-", "TCP:127.0.0.1:8000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("args %v, want %v", got, want)
 	}
@@ -196,5 +197,30 @@ func TestCloseEndsOpenRelays(t *testing.T) {
 	}
 	if _, err := io.ReadAll(c); err != nil {
 		t.Errorf("client read after Close: %v", err)
+	}
+}
+
+// A client that leaves in the middle of a large reply gives its slot back. head stands in for `docker exec`: both
+// block while nobody reads their output.
+func TestAbortedDownloadsFreeTheirSlots(t *testing.T) {
+	port := freePort(t)
+	start(t, []int{port}, func(ctx context.Context, _ int) *exec.Cmd {
+		return sys.CmdContext(ctx, "head", "-c", "8388608", "/dev/zero")
+	})
+	for range maxRelays {
+		c := dial(t, port)
+		if _, err := io.ReadFull(c, make([]byte, 1000)); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.(*net.TCPConn).SetLinger(0)
+		_ = c.Close()
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := io.ReadFull(dial(t, port), make([]byte, 1000)); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("aborted downloads never gave their slots back")
+		}
 	}
 }

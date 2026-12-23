@@ -43,6 +43,37 @@ func writeRecord(c *config.Config, slug repo.Slug, r wsRecord) error {
 	return os.Rename(f.Name(), recordPath(c, slug))
 }
 
+// loadRecord reads slug's record; an unreadable or malformed one counts as absent.
+func loadRecord(c *config.Config, slug repo.Slug) (wsRecord, bool) {
+	b, err := os.ReadFile(recordPath(c, slug))
+	if err != nil {
+		return wsRecord{}, false
+	}
+	r, err := parseRecord(b)
+	return r, err == nil
+}
+
+// lockRecord takes slug's record lock, waiting for it. The lock file is never deleted: a waiter would then hold a lock
+// on an unlinked file.
+func lockRecord(c *config.Config, slug repo.Slug) (*os.File, error) {
+	return lockFile(filepath.Join(recordDir(c), slug.String()+".lock"), true)
+}
+
+// updateRecord applies f to slug's record as it is now and writes the result when f says so, all under the record's
+// lock, so no write is based on a record another command has changed since. f must not take the lock again.
+func updateRecord(c *config.Config, slug repo.Slug, f func(r wsRecord, have bool) (next wsRecord, write bool, err error)) error {
+	l, err := lockRecord(c, slug)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	next, write, err := f(loadRecord(c, slug))
+	if err != nil || !write {
+		return err
+	}
+	return writeRecord(c, slug, next)
+}
+
 // Admit is the check before emu run, emu import or emu sync uses slug's workspaces: the host's record of slug must
 // name the repository now at root (same root commits), or the workspace was seeded from another repository that
 // once sat at this path or collides with its slug, and Admit refuses. fresh (emu run --fresh) discards the clone
@@ -54,33 +85,58 @@ func writeRecord(c *config.Config, slug repo.Slug, r wsRecord) error {
 // A quarantined workspace (emu quarantine) is refused before anything else. ctx is the trace parent of the git it
 // runs.
 func Admit(ctx context.Context, c *config.Config, slug repo.Slug, root repo.Path, fresh, note bool) error {
-	prev, have := LoadRecords(c)[slug]
-	if err := prev.refuseQuarantined(slug); err != nil {
+	// A quarantined repo is refused before git runs on it; admitted checks the mark again under the record's lock.
+	early, _ := loadRecord(c, slug)
+	if err := early.refuseQuarantined(slug); err != nil {
 		return err
 	}
 	roots, err := repo.RootCommits(ctx, root.String())
 	if err != nil {
 		return err
 	}
+	var checked bool
+	var refused error
+	admit := func(r wsRecord, have bool) (wsRecord, bool, error) {
+		checked = true
+		var write bool
+		r, write, refused = r.admitted(slug, have, root, roots, fresh, note)
+		return r, write, refused
+	}
+	err = updateRecord(c, slug, admit)
+	if !checked { // no lock, so nothing is written; the record is still checked
+		_, _, _ = admit(loadRecord(c, slug))
+	}
+	if refused != nil {
+		return refused
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot record workspace use: %v\n", err)
+	}
+	return nil
+}
+
+// admitted is Admit's check of r, slug's record as it is now, for the repository at root with the root commits roots:
+// the refusal, or the record to keep and whether it needs writing.
+func (r wsRecord) admitted(slug repo.Slug, have bool, root repo.Path, roots string, fresh, note bool) (wsRecord, bool, error) {
+	if err := r.refuseQuarantined(slug); err != nil {
+		return r, false, err
+	}
 	if have {
-		adopt, err := repo.CheckIdentity(slug, prev.Repo, prev.Roots, roots)
+		adopt, err := repo.CheckIdentity(slug, r.Repo, r.Roots, roots)
 		switch {
 		case err != nil && fresh:
-			return nil
+			return r, false, nil
 		case err != nil:
-			return err
+			return r, false, err
 		case adopt:
 			fmt.Fprintf(os.Stderr, "note: workspace %s predates repository identities; it now belongs to %s\n", slug, root)
 		}
 	}
-	if !note && (!have || prev.Roots == roots) {
-		return nil
+	if !note && (!have || r.Roots == roots) {
+		return r, false, nil
 	}
-	r := wsRecord{Repo: root.String(), Roots: roots, LastUsed: time.Now().UTC().Truncate(time.Second), Home: prev.Home, HostHead: prev.HostHead}
-	if err := writeRecord(c, slug, r); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot record workspace use: %v\n", err)
-	}
-	return nil
+	r.Repo, r.Roots, r.LastUsed = root.String(), roots, time.Now().UTC().Truncate(time.Second)
+	return r, true, nil
 }
 
 // OtherRepo is the path slug's record names when that repository is not the one at root, "" when it is, when the
@@ -104,8 +160,9 @@ func OtherRepo(c *config.Config, slug repo.Slug, root repo.Path) (string, error)
 }
 
 // Replace starts slug's record over for the repository at root, after emu run --fresh discarded the clone and HOME
-// of the one OtherRepo named: the new identity and date, and nothing of the old HOME (ResetHome's records). The
-// record is written last, so a failure part way leaves OtherRepo still naming the old repository for the next try.
+// of the one OtherRepo named: the new identity and date, and nothing of the old HOME (ResetHome's records); only a
+// quarantine mark carries over. The record is written last, so a failure part way leaves OtherRepo still naming the
+// old repository for the next try.
 func Replace(c *config.Config, slug repo.Slug, root repo.Path) error {
 	roots, err := repo.RootCommits(context.Background(), root.String())
 	if err != nil {
@@ -114,7 +171,10 @@ func Replace(c *config.Config, slug repo.Slug, root repo.Path) error {
 	if err := ResetHome(c, slug); err != nil {
 		return err
 	}
-	return writeRecord(c, slug, wsRecord{Repo: root.String(), Roots: roots, LastUsed: time.Now().UTC().Truncate(time.Second)})
+	now := time.Now().UTC().Truncate(time.Second)
+	return updateRecord(c, slug, func(old wsRecord, _ bool) (wsRecord, bool, error) {
+		return wsRecord{Repo: root.String(), Roots: roots, LastUsed: now, Quarantine: old.Quarantine}, true, nil
+	})
 }
 
 // Quarantine is emu quarantine's mark on a repo's workspaces: emu run, emu import, emu sync, emu clean and scheduled
@@ -162,29 +222,34 @@ func SetQuarantine(c *config.Config, slug repo.Slug, root repo.Path) (Quarantine
 		return Quarantine{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	r, have := LoadRecords(c)[slug]
-	if have {
-		if _, err := repo.CheckIdentity(slug, r.Repo, r.Roots, roots); err != nil {
-			return Quarantine{}, err
+	var q Quarantine
+	err = updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		if have {
+			if _, err := repo.CheckIdentity(slug, r.Repo, r.Roots, roots); err != nil {
+				return r, false, err
+			}
+		} else {
+			r = wsRecord{LastUsed: now}
 		}
-	} else {
-		r = wsRecord{LastUsed: now}
-	}
-	r.Repo, r.Roots = root.String(), roots
-	if r.Quarantine == nil {
-		r.Quarantine = &Quarantine{Since: now}
-	}
-	return *r.Quarantine, writeRecord(c, slug, r)
+		r.Repo, r.Roots = root.String(), roots
+		if r.Quarantine == nil {
+			r.Quarantine = &Quarantine{Since: now}
+		}
+		q = *r.Quarantine
+		return r, true, nil
+	})
+	return q, err
 }
 
 // LiftQuarantine removes slug's quarantine mark; a workspace without one is refused, naming emu ls.
 func LiftQuarantine(c *config.Config, slug repo.Slug) error {
-	r, have := LoadRecords(c)[slug]
-	if !have || r.Quarantine == nil {
-		return sys.Refuse(fmt.Sprintf("workspace %s is not quarantined", slug), "emu ls")
-	}
-	r.Quarantine = nil
-	return writeRecord(c, slug, r)
+	return updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		if !have || r.Quarantine == nil {
+			return r, false, sys.Refuse(fmt.Sprintf("workspace %s is not quarantined", slug), "emu ls")
+		}
+		r.Quarantine = nil
+		return r, true, nil
+	})
 }
 
 // HomeUse is how sessions used a repo's HOME since it was made or last reset (emu clean --home). Everything a tool
@@ -217,27 +282,27 @@ const TaintedHomeWarning = "warning: this HOME was used by a session on untruste
 // NoteHomeUse adds a session on net to slug's record and returns the HOME's use before it. Without a record (Admit
 // could not write one) it records nothing and returns the zero use.
 func NoteHomeUse(c *config.Config, slug repo.Slug, net proxy.NetProfile, github, yolo bool) (HomeUse, error) {
-	r, have := LoadRecords(c)[slug]
-	if !have {
-		return HomeUse{}, nil
-	}
-	prev := r.Home
-	r.Home = prev.With(net, github, yolo)
-	if r.Home == prev {
-		return prev, nil
-	}
-	return prev, writeRecord(c, slug, r)
+	var prev HomeUse
+	err := updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		if !have {
+			return r, false, nil
+		}
+		prev = r.Home
+		r.Home = prev.With(net, github, yolo)
+		return r, r.Home != prev, nil
+	})
+	return prev, err
 }
 
 // ResetHome forgets what the host keeps about slug's HOME once emu clean --home deleted it: the record's HOME use,
 // the outbox's filed record (its drafts lived in that HOME) and the manifest of its tool config. The record's
 // identity and date stay.
 func ResetHome(c *config.Config, slug repo.Slug) error {
-	var errs []error
-	if r, have := LoadRecords(c)[slug]; have && r.Home != (HomeUse{}) {
+	errs := []error{updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		write := have && r.Home != (HomeUse{})
 		r.Home = HomeUse{}
-		errs = append(errs, writeRecord(c, slug, r))
-	}
+		return r, write, nil
+	})}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
@@ -258,11 +323,7 @@ func LoadRecords(c *config.Config) map[repo.Slug]wsRecord {
 		if !ok {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(recordDir(c), e.Name()))
-		if err != nil {
-			continue
-		}
-		if r, err := parseRecord(b); err == nil {
+		if r, ok := loadRecord(c, slug); ok {
 			recs[slug] = r
 		}
 	}
@@ -349,7 +410,10 @@ func ActivityPath(c *config.Config, s repo.Slug) string {
 // the name, and keeps the reviewed-commit record while a commit in it is not landed (D-131): the task's refs survive,
 // and the review is what a landing of them shows. A missing file is fine; any other failure warns.
 func DropRecords(c *config.Config, s repo.Slug) {
-	drop := []string{recordPath(c, s), OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s),
+	if err := removeRecord(c, s); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	drop := []string{OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s),
 		PatchesCachePath(c, s), PushedLandedCachePath(c, s), ActivityPath(c, s)}
 	t, isTask := TaskOf(c, s)
 	if !isTask || reviewedLanded(c, t) {
@@ -368,6 +432,16 @@ func DropRecords(c *config.Config, s repo.Slug) {
 	}
 }
 
+// removeRecord deletes slug's record under its lock, so no update under way writes it back. The lock file stays.
+func removeRecord(c *config.Config, slug repo.Slug) error {
+	l, err := lockRecord(c, slug)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	return os.Remove(recordPath(c, slug))
+}
+
 // CheckRecorded refuses, like Admit, when slug's record names another repository than the one at root. It records
 // and adopts nothing: emu rm by path uses it, and emu rm by workspace name is the way past it.
 func CheckRecorded(c *config.Config, slug repo.Slug, root repo.Path) error {
@@ -383,8 +457,9 @@ func CheckRecorded(c *config.Config, slug repo.Slug, root repo.Path) error {
 	return err
 }
 
-// HostHead is the host commit slug's clone was last seeded or synced at, as emu run and emu sync recorded it, and
-// whether the workspace has a record. "" when none was recorded (an older record, or a seed from --branch).
+// HostHead is the host commit slug's clone was last seeded or synced at, as emu run (when it makes the clone) and
+// emu sync recorded it, and whether the workspace has a record. "" when none was recorded (an older record, or a seed
+// from --branch).
 func HostHead(c *config.Config, slug repo.Slug) (head string, have bool) {
 	r, have := LoadRecords(c)[slug]
 	return r.HostHead, have
@@ -393,10 +468,9 @@ func HostHead(c *config.Config, slug repo.Slug) (head string, have bool) {
 // SetHostHead records head as the host commit slug's clone holds. Without a record (Admit could not write one) it
 // records nothing.
 func SetHostHead(c *config.Config, slug repo.Slug, head string) error {
-	r, have := LoadRecords(c)[slug]
-	if !have || r.HostHead == head {
-		return nil
-	}
-	r.HostHead = head
-	return writeRecord(c, slug, r)
+	return updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		write := have && r.HostHead != head
+		r.HostHead = head
+		return r, write, nil
+	})
 }

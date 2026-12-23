@@ -52,7 +52,7 @@ limit=$(<"$dir/verify-timeout") || nostart "cannot read $dir/verify-timeout"
 case $limit in ''|0*|*[!0-9]*) nostart "the time limit beside $0 is not a number of seconds: $limit" ;; esac
 top=$(git rev-parse --show-toplevel 2>/dev/null) || nostart "run it inside the repo's work tree"
 head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}') || nostart "$top has no commit to verify"
-branch=$(git -C "$top" symbolic-ref -q --short HEAD) || branch=
+branch=$(git -C "$top" symbolic-ref -q HEAD) && branch=${branch#refs/heads/} || branch=
 parent=${top%/*}
 lock=$parent/.emu-verify.lock clone=$parent/.emu-verify-repo home=$parent/.emu-verify-home
 if ! ln -s "$$" "$lock" 2>/dev/null; then

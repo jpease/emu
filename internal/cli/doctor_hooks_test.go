@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -371,6 +373,25 @@ func TestDoctorHooksTrialIgnoresForgedMarks(t *testing.T) {
 		}
 		if strings.Contains(out.String(), "changed while the trial ran") {
 			t.Errorf("%s: a forged line took effect:\n%s", b, out.String())
+		}
+	}
+}
+
+// Every try line of the hooks trial quotes the repo path, so one with a space still parses.
+func TestHookTrialTryLinesQuoteTheRepo(t *testing.T) {
+	const root = "/r/my app"
+	_, noHooks := hookTrialArgs(root, hookPolicy{})
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no hook set": {noHooks, "emu doctor --task '/r/my app'"},
+		"timed out":   {trialError(root, hookTrial{runs: []hookRun{{hook: "pre-commit", timedOut: true, limit: "120"}}}), "emu doctor --task '/r/my app' --hooks"},
+		"failed":      {trialError(root, hookTrial{runs: []hookRun{{hook: "pre-commit", exit: 2}}}), "emu doctor --task '/r/my app' --hooks"},
+	} {
+		var r sys.Refusal
+		if !errors.As(tc.err, &r) || r.Try != tc.want {
+			t.Errorf("%s: %v; want try: %s", name, tc.err, tc.want)
 		}
 	}
 }

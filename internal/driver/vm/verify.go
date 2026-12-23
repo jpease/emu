@@ -84,7 +84,7 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 // deletes one a killed emu left. A failed dependency fetch is not counted: the registry proxy sees every VM's tunnel as
 // the host.
 func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult {
-	p, err := d.verifyPlan(ctx, job)
+	p, err := d.verifyPlan(job)
 	if err != nil {
 		return verifyNotRun(job, "", err)
 	}
@@ -150,7 +150,7 @@ const linuxVerifyPurpose = "linux-verify"
 // the repo's VM size from policy, the free-space floor's default, emu-vm's deadline past both limits, and the policy's
 // verify_allow hosts with the published ports their slot's verify listener is among; on the Linux VM route the
 // golden's copy of the job's image, which the command runs in (D-413).
-func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessionPlan, error) {
+func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
 		return sessionPlan{}, err
@@ -166,7 +166,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 		return sessionPlan{}, err
 	}
 	if d.plat.linux {
-		if err := d.verifyLinuxPlan(ctx, &p, job); err != nil {
+		if err := d.verifyLinuxPlan(&p, job); err != nil {
 			return sessionPlan{}, err
 		}
 	}
@@ -185,15 +185,15 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 // verifyLinuxPlan adds to p what a Linux VM verify run needs: the golden's copy of the job's image with the repo's
 // shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route as
 // its mirror, the only way its engine pulls (D-473).
-func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job importer.VerifyJob) error {
-	pol, err := policy.LoadPolicy(d.c.ConfigDir)
+func (d *Driver) verifyLinuxPlan(p *sessionPlan, job importer.VerifyJob) error {
+	pol, err := policy.Load(d.c)
 	if err != nil {
 		return err
 	}
 	o := driver.RunOptions{Image: job.Image}
 	pol.Apply(&o, job.Repo, d.Defaults())
 	o.Image = job.Image
-	if err := d.planImage(ctx, p, &o); err != nil {
+	if err := d.planImage(p, &o); err != nil {
 		return err
 	}
 	if !job.Docker {

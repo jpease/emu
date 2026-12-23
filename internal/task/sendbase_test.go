@@ -90,6 +90,11 @@ func TestSendBaseResetFailureLeavesTheTaskImported(t *testing.T) {
 		*calls = append(*calls, "reset")
 		return "", errors.New("the workspace is in use")
 	}
+	notes := notesOf(t, f, "task_notify = true\n", "")
+	f.note = askNote
+	if _, err := workspace.UpdateTask(f.c, f.task(t, "fix-login"), func(tk *workspace.Task) { tk.NoteCancel(workspace.SurfaceTerminal) }); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.sendBase(t, "go on", "rebased"); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +105,12 @@ func TestSendBaseResetFailureLeavesTheTaskImported(t *testing.T) {
 	if !slices.Equal(*calls, []string{"reset"}) || tk.ResetSeed != "" || tk.Status.State != workspace.TaskImported ||
 		tk.Status.Detail != "the text sent was not delivered: cannot reset the workspace to host branch rebased: the workspace is in use" {
 		t.Errorf("calls %q, task %+v; want the task imported again, not reset, its session not run", *calls, tk)
+	}
+	if out := f.result(t); !strings.Contains(out, "Which database?") || !tk.OwnerCancelled() {
+		t.Errorf("after the failed reset: owner cancelled %v, result:\n%s", tk.OwnerCancelled(), out)
+	}
+	if len(*notes) != 1 || !strings.Contains((*notes)[0], "not delivered") {
+		t.Errorf("notified %q; want one saying the text was not delivered", *notes)
 	}
 	if err := f.sendBase(t, "go on", "rebased"); err != nil {
 		t.Errorf("a send after the failed reset: %v; want it sent again", err)

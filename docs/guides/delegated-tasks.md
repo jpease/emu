@@ -73,7 +73,8 @@ emu land ~/src/app                                      # every finished task's 
     (`it was cancelled: send it text to continue ...`). A lead agent is told that only the owner continues a task
     the owner cancelled.
   - The exception is a task whose session never started for a reason of emu's or the machine's: the proxy did
-    not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued, or
+    not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued,
+    a start or send was interrupted before its runner was recorded (a minute later the task reads `ended`), or
     an error of emu's came before the session. Its record has `start_failed`, and its `detail` starts
     `the session did not start`. A start of its name starts it again on the same workspace and base branch, with the
     new prompt, tool and model, after the line `task NAME: its last start's session never started; starting it again under its name`.
@@ -204,7 +205,8 @@ emu land ~/src/app                                      # every finished task's 
     counts as cancelled by you.
   - A task that is not queued, running or waiting is left alone (`nothing to stop`). If the lead agent had cancelled it,
     your cancel still makes the stop yours: `...; the lead agent had cancelled it, and now only you can continue it`.
-  - A runner already importing finishes its import.
+  - A runner already importing finishes its import, with its verify run cut short and reported as not run. A cancel
+    that arrives before the import has its objects imports nothing.
   - A waiting task has no session or runner, so cancel ends it at once, keeping its workspace.
   - A queued task is ended (`detail`: `cancelled (emu task cancel) while queued for a machine slot; its session never
     started`) before its runner can take a slot, and its runner is stopped and waited for. It held no slot, so none
@@ -212,6 +214,8 @@ emu land ~/src/app                                      # every finished task's 
     ran and no machine slot was held`. A runner that took its slot a moment before is cancelled as a running task.
 - **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
   [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check.
+  - Unfiled issue drafts and queued MCP calls go with the workspace, and do not stop the forget. `emu task result`
+    reports both.
   - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](../reference/workspaces.md#removing-workspaces)): its clone
     and HOME on every backend, then its record, which frees the name, and its runner log. It must not be queued, running or waiting for
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
@@ -254,7 +258,7 @@ emu land ~/src/app                                      # every finished task's 
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
   - The resume forms are `claude -p --resume ID TEXT --output-format stream-json --verbose`, `codex exec resume ID
-    --json TEXT` and `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
+    --json TEXT` and `omp -p --mode json -r ID -- TEXT`; the live per-tool check is tracked separately.
   - When the session exits 0 its work is imported again (the branch tip moves, so the branch state drops back to
     `imported`), or the task waits again if it asked more.
   - A send to a task whose `retry_at` has not come is accepted, with a line saying until when the provider's limit
@@ -418,7 +422,9 @@ no conflicts
   commits: rebased or cherry-picked copies of each of its commits, or one commit that squashes them. Both
   are measured against the checked-out branch: the patch ids (`git patch-id --stable` of a diff with no context lines,
   renames and the host's diff drivers off) of each branch's commits that the checked-out branch does not reach, and of
-  the branch's whole change since its merge base with it. A branch with a merge of its own change among those commits
+  the branch's whole change since its merge base with it. A patch id has no line numbers, so the change must also be
+  at the same place: merging the branch into the commit that holds the copy changes nothing there or conflicts (git
+  2.40 or later; an older git counts no copy). A branch with a merge of its own change among those commits
   (one that differs from each of its parents: a conflict resolved, the trunk merged in) is held only by a squash of
   its whole change, never by copies of its other commits. The landed state's patch-id rule is the same. The patches
   are kept in `$EMU_STATE/patches/<repo slug>.json`, keyed by the checked-out tip and the branch tip; `emu rm` of the
@@ -566,9 +572,12 @@ no conflicts
     for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
     of their merges could be worked out (`notes` says why). Only the merges of the task's own branches run.
   - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read. When it
-    is above 0, `allowed_actions` ends with `outbox`: `emu outbox --task NAME REPO`, marked `"owner_step": true`,
+    is above 0, `allowed_actions` lists `outbox`: `emu outbox --task NAME REPO`, marked `"owner_step": true`,
     which lists the task's drafts; `--show` and `--file` work on them as on a repo's outbox (see
     [A task's drafts](../reference/github-outbox.md#a-tasks-drafts-emu-outbox---task)). Text output prints it as a `next (outbox, ...)` line.
+  - `"mcp_queued"` counts the MCP write calls the task's sessions queued, `null` when they could not be read. When it
+    is above 0, `allowed_actions` ends with `mcp_queue`: `emu mcp queue --task NAME REPO`, marked `"owner_step": true`
+    (see [Remote servers through the MCP gateway](../reference/mcp-servers.md#remote-servers-through-the-mcp-gateway)).
   - `"handoff"` is `{"text", "truncated", "untrusted": true}`, or `null` when the agent wrote no note.
 
   Without `--json` it prints the same as text, with the session's text between `BEGIN`/`END SESSION-AUTHORED`
@@ -588,7 +597,8 @@ no conflicts
   - A note from an earlier session of the same workspace stays until the agent writes a new one. For a task
     resumed by `send`, emu versions it: it stores the note's SHA-256 on resuming. A note with that digest
     when the resumed session ends is the earlier session's, so it neither holds the task waiting nor appears in
-    `result` (`notes` says it is withheld). Nothing is written into HOME.
+    `result` (`notes` says it is withheld). A send that never ran a session withholds no note: `result` shows what
+    it showed before that send. Nothing is written into HOME.
 - **Session end:** at a terminal, `emu run` prints the note after its end-of-session lines and before it offers the
   import (`==> the agent's handoff note (its words, not emu's; ~/emu-handoff.md):`). With stdout piped it prints
   none of it; a program reads it with `emu task result`. A note that could not be read is reported as such, never
@@ -603,6 +613,9 @@ no conflicts
 - `imported`;
 - `refused`: naming `emu import --task NAME`;
 - `ended`: without an import.
+
+It also notifies when a `send --base` could not reset the workspace: the text sent was not delivered, and the task is
+still imported.
 
 - The title is `emu task NAME` and the text starts with the repo directory's name. The rest is emu's own words: no
   handoff note, question, branch name, output or error text reaches a notification.

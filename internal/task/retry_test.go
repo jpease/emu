@@ -232,18 +232,29 @@ func TestADeadRunnerStartsAgainOnlyWhileQueued(t *testing.T) {
 func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 	f := newFlow(t, tool.ToolClaude)
 	f.start(t)
+	f.note = askNote // imported: the note asks nothing until here, and no earlier send made it stale
 	if err := f.send(t, "and the index"); err != nil {
 		t.Fatal(err)
 	}
 	f.h.Session = proxyDown
-	if err := f.runSpawned(t); err == nil {
-		t.Fatal("the runner of a resume that never started returned no error")
+	for range 2 {
+		if err := f.runSpawned(t); err == nil {
+			t.Fatal("the runner of a resume that never started returned no error")
+		}
+		if out := f.result(t); !strings.Contains(out, "Which database?") {
+			t.Errorf("result while start_failed hides the note:\n%s", out)
+		}
+		if len(f.spawned) == 1 {
+			if err := f.send(t, "and the index"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if s := f.status(t); s.State != workspace.TaskEnded || !s.StartFailed {
 		t.Fatalf("after the resume that never started: %+v", s)
 	}
 	f.out.Reset()
-	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 1 || !strings.Contains(f.out.String(), "send it the text again") {
+	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 2 || !strings.Contains(f.out.String(), "send it the text again") {
 		t.Errorf("start of a task whose resume never started: %v, %d runners, %q; want send named and nothing started", err, len(f.spawned), f.out.String())
 	}
 	f.out.Reset()
@@ -256,11 +267,46 @@ func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 	if err := f.send(t, "and the index"); err != nil {
 		t.Fatal(err)
 	}
-	f.h.Session = f.cv.session
+	f.h.Session, f.note = f.cv.session, "done\n"
 	if err := f.runSpawned(t); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.status(t); s.State != workspace.TaskImported || !slices.Equal(f.cv.turns, []string{"add the table", "and the index"}) {
 		t.Errorf("after the send again: %+v, turns %q; want the conversation continued and imported", s, f.cv.turns)
+	}
+}
+
+func TestARestartWhoseRunnerNeverStartedStartsAgain(t *testing.T) {
+	tk := workspace.Task{Status: workspace.TaskStatus{State: workspace.TaskRunning, Updated: time.Now().Add(-2 * time.Minute)}}
+	if got := retryOf(tk, time.Now()); got != retryStart {
+		t.Errorf("retryOf = %v, want retryStart", got)
+	}
+	tk.Session = convoID
+	if got := retryOf(tk, time.Now()); got != retrySend {
+		t.Errorf("retryOf with a conversation = %v, want retrySend", got)
+	}
+}
+
+// Starting a task again stores the issues of that start, so the suggested start names the recorded ones.
+func TestASuggestedRestartCarriesTheTasksIssues(t *testing.T) {
+	root := repo.Path{Root: "/r/app"}
+	for _, tc := range []struct {
+		issues []int
+		args   string
+	}{
+		{nil, "fix-login --prompt '<prompt>' /r/app"},
+		{[]int{187}, "fix-login --issue 187 --prompt '<prompt>' /r/app"},
+	} {
+		tk := workspace.Task{Name: taskName(t, "fix-login"), Issues: tc.issues,
+			Status: workspace.TaskStatus{State: workspace.TaskEnded, StartFailed: true}}
+		want := "emu task start " + tc.args
+		acts := actions(tk, tk.Status, root.String(), workspace.Surface(""), time.Now())
+		if len(acts) == 0 || acts[0].Action != "start" || acts[0].Command != want {
+			t.Errorf("issues %v: actions %+v, want start: %s", tc.issues, acts, want)
+		}
+		var r sys.Refusal
+		if err := checkSendable(tk, root, workspace.Surface(""), time.Now()); !errors.As(err, &r) || r.Try != want {
+			t.Errorf("issues %v: send refused with %v, want try: %s", tc.issues, err, want)
+		}
 	}
 }

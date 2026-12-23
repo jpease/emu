@@ -215,8 +215,24 @@ func (l layout) contextCommand(paths, prev []string) string {
 }
 
 func (l layout) statusCommand(patterns []string) string {
-	return bashScript([]string{"EMU_REPO=" + l.repo}, l.inGuest(wsscript.StatusScript), patterns...)
+	return bashScript([]string{"EMU_REPO=" + l.repo}, accessScript+l.inGuest(wsscript.StatusScript), patterns...)
 }
+
+// accessScript gives the agent back read access to its own files in the clone and in what homeTarScript stores, so a
+// mode it set cannot fail the export. It runs ahead of the status probe, the export's first step, after the agent's
+// processes are ended. Directories get no write permission: Go's module cache is read-only on purpose and tar only
+// reads. macOS's find skips a start directory it cannot open, so that one is opened first. Failures are ignored, as the
+// tar that follows is the judge. It prints nothing on stdout, which is the probe's.
+const accessScript = `
+u=$(id -u)
+access() {
+  if [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; then chmod u+rx "$1" || :; fi
+  find "$1" -type d -user "$u" ! -perm -0500 -exec chmod u+rx {} \; || :
+  find "$1" -type f -user "$u" ! -perm -0400 -exec chmod u+r {} + || :
+}
+if [ -d "$EMU_REPO" ]; then access "$EMU_REPO"; fi
+while IFS= read -r -d '' e; do access "$e"; done < <(find "$HOME" -mindepth 1 -maxdepth 1 ! -name Library ! -name work ! -name .emu ! -user root -print0)
+`
 
 // exportCommand writes the export bundle to out/export.bundle (ExportScript prints it on stdout, which the container
 // route streams to the host); catCommand then streams it out.

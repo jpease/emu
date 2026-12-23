@@ -281,6 +281,27 @@ func cutLines(q string, n int) string {
 	return q
 }
 
+// threadEntry is one comment or review text of an item, with when it was written.
+type threadEntry struct{ at, text string }
+
+// threadEntries are it's comments and review texts in time order. A comment keeps its number in the thread. GitHub's
+// timestamps are UTC in one format, so the strings compare as the times do.
+func threadEntries(it ghItem) []threadEntry {
+	var entries []threadEntry
+	for i, c := range it.Comments {
+		entries = append(entries, threadEntry{c.CreatedAt, fmt.Sprintf("### Comment %d by %s at %s\n\n%s\n", i+1,
+			who(c.Author, c.AuthorAssociation), line(c.CreatedAt), quote(c.Body))})
+	}
+	for _, rv := range it.Reviews {
+		if strings.TrimSpace(rv.Body) != "" {
+			entries = append(entries, threadEntry{rv.SubmittedAt, fmt.Sprintf("### Review by %s [%s] at %s\n\n%s\n",
+				who(rv.Author, rv.AuthorAssociation), line(rv.State), line(rv.SubmittedAt), quote(rv.Body))})
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b threadEntry) int { return strings.Compare(a.at, b.at) })
+	return entries
+}
+
 // renderItem is one issue or pull request with its comments (and, for a pull request, its review texts). The file
 // stays within capBytes: the body is kept (cut only when it alone exceeds the room) and the newest comments and
 // reviews that fit; the header states what was left out.
@@ -310,21 +331,11 @@ func renderItem(kind string, r Repo, it ghItem, capBytes int, h Header) string {
 	}
 	room -= len(body) + 1
 
-	var entries []string
-	for i, c := range it.Comments {
-		entries = append(entries, fmt.Sprintf("### Comment %d by %s at %s\n\n%s\n", i+1, who(c.Author, c.AuthorAssociation),
-			line(c.CreatedAt), quote(c.Body)))
-	}
-	for _, rv := range it.Reviews {
-		if strings.TrimSpace(rv.Body) != "" {
-			entries = append(entries, fmt.Sprintf("### Review by %s [%s] at %s\n\n%s\n", who(rv.Author, rv.AuthorAssociation),
-				line(rv.State), line(rv.SubmittedAt), quote(rv.Body)))
-		}
-	}
+	entries := threadEntries(it)
 	first := len(entries)
-	for first > 0 && len(entries[first-1]) <= room {
+	for first > 0 && len(entries[first-1].text) <= room {
 		first--
-		room -= len(entries[first])
+		room -= len(entries[first].text)
 	}
 	if first > 0 {
 		notes = append(notes, fmt.Sprintf("TRUNCATED: the %d oldest of %d comments and reviews are left out, because the "+
@@ -336,7 +347,7 @@ func renderItem(kind string, r Repo, it ghItem, capBytes int, h Header) string {
 	b.WriteString(head.String())
 	b.WriteString(body + "\n")
 	for _, e := range entries[first:] {
-		b.WriteString(e + "\n")
+		b.WriteString(e.text + "\n")
 	}
 	writeFooter(&b, h)
 	return b.String()
