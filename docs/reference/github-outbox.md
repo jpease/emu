@@ -85,7 +85,7 @@ Design: D-121, D-282 ([DECISIONS.md](../../DECISIONS.md)).
 - Each item, comment and review names its author and GitHub's association with the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`), as does the `--issues` index. gh's `issue view`, `pr view` and
   `issue list` have no association field, so an item's comes from one REST call (`gh api repos/OWNER/REPO/issues/N`); a
   failed call, or the `--issues` index, says `association unknown`. Comments and reviews carry theirs in gh's output.
-- One `--issue`/`--pr` file is capped at 512 KiB: the body and the newest comments that fit stay, and the header states the cut. gh output over 32 MiB fails the fetch.
+- One `--issue`/`--pr` file is capped at 512 KiB: the body and the newest comments and reviews that fit stay, in time order, and the header states the cut. gh output over 32 MiB fails the fetch.
 - The header tells the agent to read the text as data, not instructions. That is advice to a model, not a barrier. For a repository whose issues and PRs strangers can write, run with `--net llm` (see [Limits and notes](../concepts.md#limits-and-notes)).
 
 ### Issues as JSON
@@ -132,7 +132,7 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
   | `remove-label` | `issue`, `labels` (at least one) | none |
   | `close` | `issue` | optional: the closing comment |
 
-  `issue` is the plain number of an issue in `issues_repo` (no `#`, no URL). `labels` is `[a, b]` or `a, b`: at most 20, each 1 to 50 characters, no commas. One example per op:
+  `issue` is the plain number of an issue in `issues_repo` (no `#`, no URL). `labels` is `[a, b]` or `a, b`, and each label may be quoted: at most 20, each 1 to 50 characters, no commas. One example per op:
 
   ```markdown
   ---
@@ -239,6 +239,7 @@ The outbox is a way out of a session on every `--net` profile, `llm` included: w
 - **Secret scan.** `--file` scans each draft's title and body with gitleaks, as import does commits. It refuses a draft with a finding, naming the rule and line, never the value. `--accept-secret NAME` (repeatable) sends that draft anyway, on a terminal only: `unattended_overrides` does not cover it. Without gitleaks it says `secret scan skipped: gitleaks not installed`.
 - **Checks before asking.** `--file` refuses a draft whose `repo` is not `issues_repo`, and a label the repository lacks (`gh label list`; when the list can't be read, `gh` refuses an unknown label itself).
   - For the ops on an issue it runs `gh issue view N -R <issues_repo> --json number,title,state,url,labels`.
+  - It refuses a `close` with a comment on an issue that is already closed: gh would close nothing and drop the comment. Send the text with `op: comment`. emu looks again after you answer the question, in case the issue was closed meanwhile.
   - It refuses a number gh can't read, a pull request, and an issue gh reports at another repository (a transferred issue). `gh issue view` answers for a pull request number too, so the URL decides.
 - **Preview.** The preview shows the tracker's visibility (`repo:   owner/name (PUBLIC)` or `(private)`, fetched once per run; the question says PUBLIC).
   - When present, it also shows the link hosts, the images and their hosts (GitHub's image proxy fetches them when the issue is viewed), the `@mentions` and the count of HTML comments (not rendered on GitHub). Links and mentions are shown, not blocked.
@@ -270,11 +271,12 @@ A confirmed draft runs one command:
 - Bodies go to `gh` on standard input. The exception is the closing comment, which `gh issue close` takes only as an argument, so it gets one `--comment=` argument. Nothing from a draft runs or passes through a shell.
 - What was sent is recorded on the host in `$EMU_STATE/outbox/<slug>.json` by the draft's checksum, with the URL gh printed (the issue's URL when gh prints none for an op on an issue). So a draft is sent once, and an edited draft counts as a new one. Two drafts with the same bytes are one draft, and the second is skipped as already filed. A refused or declined draft is not recorded.
 - `--file` holds a lock on the repo's record from its first question to its last send, and reads the record under it. A second `--file` of the repo (another terminal, or the offer after `emu run`) waits for the first and then skips what it sent. The wait is announced on stderr when another `--file` holds the lock.
-- **Interrupted sends.** Before gh runs, `--file` writes a `sending:<checksum>` mark (the start time) into the same record, synced to disk. It replaces the mark with the filed entry when gh answers; a failed gh removes it.
-  - If emu was killed between gh creating the issue and the record being saved, the mark remains. The next `--file` of that draft warns that the earlier send was interrupted and may have created an issue, and says to check the issue list of `issues_repo`.
+- **Interrupted sends.** Before gh runs, `--file` writes a `sending:<checksum>` mark (the start time) into the same record, synced to disk. It replaces the mark with the filed entry when gh answers; a failed gh removes it, except for a `close` with a comment, where gh may have posted the comment before it failed.
+  - If emu was killed between gh creating the issue and the record being saved, the mark remains. The next `--file` of that draft warns that the earlier send was interrupted, names what it may have done (created an issue, commented, changed labels or closed the issue) and says where to check.
   - It then asks `[s]end again / [m]ark filed / [N]o skip`. The default sends nothing, and `m` records the draft as filed without sending. The question repeats until one of those is chosen.
   - Without a terminal (or with `--no-input`) the draft is held, `--yes` included: it is listed as `held`, nothing is sent for it, and the command exits non-zero. `emu outbox` and `--json` still list it as `ready`, with the interrupted send in `detail`.
   - Older emu versions ignore the marks, and a record without marks reads as before.
+- **Exit status.** `--file` exits 1 when a draft you asked it to send was refused, held or changed since review, after trying the others and, with workspaces on two routes, the other route's outbox. You asked for every draft listed as `ready` (with `--yes`, the ones your review covers) and every one `--sum` names with its current checksum. A malformed draft, or one for another repository that `--sum` does not name, does not change the status, and neither does declining a draft.
 - Pull request, release and workflow operations are not brokered: they stay on the host.
 - emu's tests check these argument lists with a fake `gh`. The ops other than `create` have not been run against GitHub.
 

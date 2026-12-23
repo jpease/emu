@@ -28,7 +28,8 @@ import (
 //
 // The same file holds the write-ahead mark of a send in progress: the key "sending:" plus the checksum, with the time
 // the send began. It is written and synced before gh runs and removed when the filed entry replaces it or gh fails
-// without sending. A mark still there means an earlier send was interrupted and may have created the issue. Checksums
+// without sending; a failed close with a comment keeps it, since the comment may be posted. A mark still there means an
+// earlier send was interrupted and may have reached GitHub. Checksums
 // are hex, so a mark never collides with a draft's key; an emu without mark support keeps them when it
 // rewrites the file, and one with it reads a file without marks as having no interrupted send.
 type Filed map[string]string
@@ -283,6 +284,10 @@ func (f Filer) fileOne(ctx context.Context, d Draft, known map[string]bool, file
 		if cur, err = f.issue(ctx, d.Issue); err != nil {
 			return Outcome{d.File, "refused", err.Error()}, nil
 		}
+		// With a mark, the closed state may be the earlier send's own doing: resolveInterrupted asks first.
+		if d.commentLost(cur) && filed.Sending(d.Sum) == "" {
+			return closedOutcome(d), nil
+		}
 	}
 	if o, stop := f.scan(d); stop {
 		return o, nil
@@ -297,7 +302,20 @@ func (f Filer) fileOne(ctx context.Context, d Draft, known map[string]bool, file
 	if o, err, stop := f.resolveInterrupted(d, filed); stop {
 		return o, err
 	}
+	if d.closesWithComment() {
+		// The owner may have read the preview for minutes: look again, so a close in between does not drop the comment.
+		if cur, err = f.issue(ctx, d.Issue); err != nil {
+			return Outcome{d.File, "refused", err.Error()}, nil
+		}
+		if d.commentLost(cur) {
+			return closedOutcome(d), nil
+		}
+	}
 	return f.send(ctx, d, cur, filed)
+}
+
+func closedOutcome(d Draft) Outcome {
+	return Outcome{d.File, "refused", fmt.Sprintf("#%d is already closed, and gh would drop the comment; send it with op: comment", d.Issue)}
 }
 
 // send runs gh for d, marking the send in the record first and replacing the mark with the filed entry after.
@@ -314,8 +332,8 @@ func (f Filer) send(ctx context.Context, d Draft, cur *Issue, filed Filed) (Outc
 	raw, err := f.GH.Run(ctx, stdin, args...)
 	if err != nil {
 		// gh reported a failure: nothing was created, so the mark goes. A cancelled call may have got as far as
-		// GitHub, so its mark stays.
-		if ctx.Err() == nil {
+		// GitHub, and a commented close may have posted its comment, so their marks stay.
+		if ctx.Err() == nil && !d.closesWithComment() {
 			delete(filed, mark)
 			if serr := f.Save(filed); serr != nil {
 				_, _ = fmt.Fprintf(f.Log, "emu: could not clear the sending mark of %s (%v); the next --file will ask about it\n", d.File, serr)
@@ -363,8 +381,9 @@ func (f Filer) resolveInterrupted(d Draft, filed Filed) (o Outcome, err error, s
 	case Skip:
 		return Outcome{d.File, "skipped", "an earlier send was interrupted; not sent again"}, nil, true
 	}
-	return Outcome{d.File, "held", fmt.Sprintf("an earlier send was interrupted (%s) and may have created the issue in %s: "+
-		"check its issue list, then run emu outbox --file at a terminal to answer", since, f.Repo)}, nil, true
+	did, look := d.MayHaveDone(f.Repo)
+	return Outcome{d.File, "held", fmt.Sprintf("an earlier send was interrupted (%s) and may have %s: "+
+		"check %s, then run emu outbox --file at a terminal to answer", since, did, look)}, nil, true
 }
 
 // Scan states of AssessScan.
@@ -497,7 +516,8 @@ func Status(d Draft, target Repo, filed Filed) (string, string) {
 	}
 	detail := readyDetail(d)
 	if since := filed.Sending(d.Sum); since != "" {
-		detail = fmt.Sprintf("earlier send interrupted (%s), may already exist in %s: check its issue list; --file asks before sending again; %s", since, target, detail)
+		did, look := d.MayHaveDone(target)
+		detail = fmt.Sprintf("earlier send interrupted (%s), may have %s: check %s; --file asks before sending again; %s", since, did, look, detail)
 	}
 	return "ready", detail
 }

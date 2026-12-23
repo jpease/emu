@@ -569,8 +569,8 @@ func TestFilerSendsEachOpOnceToTheIssuesRepo(t *testing.T) {
 		}
 	}
 	lookup := []string{"issue", "view", "12", "-R", "acme/tracker", "--json", "number,title,state,url,labels"}
-	if views := gh.called("issue view"); len(views) != len(drafts) || !slices.Equal(views[0], lookup) {
-		t.Errorf("lookups %q, want %d of %q", views, len(drafts), lookup)
+	if views := gh.called("issue view"); len(views) != len(drafts)+1 || !slices.Equal(views[0], lookup) {
+		t.Errorf("lookups %q, want %d of %q", views, len(drafts)+1, lookup)
 	}
 	var sent [][]string
 	var stdin []string
@@ -1184,7 +1184,7 @@ func TestFilerDoesNotSendAnInterruptedDraftWithoutAnExplicitAnswer(t *testing.T)
 		if err != nil || len(gh.called("issue create")) != 0 || len(out) != 1 || (out[0].Status != "held" && out[0].Status != "skipped") {
 			t.Errorf("%s: %+v %v, %d creates; want not sent", name, out, err, len(gh.called("issue create")))
 		}
-		if name == "no terminal" && !strings.Contains(out[0].Detail, "check its issue list") {
+		if name == "no terminal" && !strings.Contains(out[0].Detail, "check the issue list of acme/tracker") {
 			t.Errorf("held detail %q does not say how to check", out[0].Detail)
 		}
 		if st, detail := Status(d, testRepo, filed); st != "ready" || !strings.Contains(detail, "earlier send interrupted") {
@@ -1255,5 +1255,117 @@ func TestFetchTakesTheItemAssociationFromTheRESTAPI(t *testing.T) {
 		if strings.Contains(strings.Join(gh.calls[0], " "), "authorAssociation") {
 			t.Errorf("gh issue view must not ask for authorAssociation: %q", gh.calls[0])
 		}
+	}
+}
+
+// closeGH answers issue view with the states in turn (the last one repeats) and fails issue close when closeErr is set.
+type closeGH struct {
+	fakeGH
+	states   []string
+	closeErr error
+}
+
+func (g *closeGH) Run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.fakeGH.Run(ctx, stdin, args...)
+	switch args[0] + " " + args[1] {
+	case "issue view":
+		s := g.states[0]
+		if len(g.states) > 1 {
+			g.states = g.states[1:]
+		}
+		return []byte(strings.Replace(issue12, `"OPEN"`, strconv.Quote(s), 1)), nil
+	case "issue close":
+		return nil, g.closeErr
+	}
+	return out, err
+}
+
+func TestFilerRefusesACommentedCloseOfAClosedIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, status string
+		states             []string
+		closes, asked      int
+	}{
+		{"closed before", "Done.", "refused", []string{"CLOSED"}, 0, 0},
+		{"closed while asking", "Done.", "refused", []string{"OPEN", "CLOSED"}, 0, 1},
+		{"open", "Done.", "filed", []string{"OPEN"}, 1, 1},
+		{"no comment to lose", "", "filed", []string{"CLOSED"}, 1, 1},
+	} {
+		record := filepath.Join(t.TempDir(), "slug.json")
+		gh, asked := &closeGH{states: tc.states}, 0
+		f := sendingFiler(gh, record, nil)
+		f.Confirm = func(Draft, *Issue) (bool, error) { asked++; return true, nil }
+		d := parse(t, "c.md", "---\nop: close\nissue: 12\n---\n"+tc.body)
+		filed := Filed{}
+		out, err := f.File(context.Background(), []Draft{d}, filed)
+		if err != nil || len(out) != 1 || out[0].Status != tc.status || len(gh.called("issue close")) != tc.closes || asked != tc.asked {
+			t.Errorf("%s: %+v %v, %d closes, asked %d", tc.name, out, err, len(gh.called("issue close")), asked)
+		}
+		if tc.status == "refused" && (len(filed) != 0 || !strings.Contains(out[0].Detail, "op: comment")) {
+			t.Errorf("%s: record %v, detail %q", tc.name, filed, out[0].Detail)
+		}
+	}
+}
+
+func TestFilerKeepsTheMarkOfAFailedCommentedClose(t *testing.T) {
+	for body, marked := range map[string]bool{"Done.": true, "": false} {
+		record := filepath.Join(t.TempDir(), "slug.json")
+		gh := &closeGH{states: []string{"OPEN"}, closeErr: errors.New("HTTP 502")}
+		d := parse(t, "c.md", "---\nop: close\nissue: 12\n---\n"+body)
+		if _, err := sendingFiler(gh, record, nil).File(context.Background(), []Draft{d}, Filed{}); err == nil {
+			t.Fatal("a failed gh was not reported")
+		}
+		filed, err := LoadFiled(record)
+		if err != nil || (filed.Sending(d.Sum) != "") != marked || filed[d.Sum] != "" {
+			t.Fatalf("body %q: record %v %v, want mark %v", body, filed, err, marked)
+		}
+		if !marked {
+			continue
+		}
+		for _, state := range []string{"OPEN", "CLOSED"} {
+			next := &closeGH{states: []string{state}}
+			out, err := sendingFiler(next, record, nil).File(context.Background(), []Draft{d}, filed)
+			if err != nil || out[0].Status != "held" || !strings.Contains(out[0].Detail, "commented on or closed acme/tracker#12") || len(next.called("issue close")) != 0 {
+				t.Errorf("%s: %+v %v", state, out, err)
+			}
+		}
+	}
+}
+
+func TestRenderItemDropsTheOldestOfCommentsAndReviews(t *testing.T) {
+	it := ghItem{Number: 7, Title: "t", Body: "b"}
+	for i := 1; i <= 3; i++ {
+		it.Comments = append(it.Comments, ghNote{Body: strings.Repeat("c", 1000), CreatedAt: fmt.Sprintf("2026-06-0%dT00:00:00Z", i)})
+		it.Reviews = append(it.Reviews, ghNote{Body: strings.Repeat("r", 1000), State: "COMMENTED", SubmittedAt: fmt.Sprintf("2026-01-0%dT00:00:00Z", i)})
+	}
+	it.Reviews = append(it.Reviews, ghNote{Body: strings.Repeat("r", 1000), State: "APPROVED", SubmittedAt: "2026-06-02T12:00:00Z"})
+	text := renderItem("pull request", testRepo, it, len(headerText)+1024+600+3*1100, testHeader)
+	if !strings.Contains(text, "emu: TRUNCATED: the 4 oldest of 7 comments and reviews are left out") {
+		t.Errorf("note:\n%s", text)
+	}
+	var got []string
+	for l := range strings.Lines(text) {
+		if strings.HasPrefix(l, "### Comment") || strings.HasPrefix(l, "### Review") {
+			got = append(got, l[strings.LastIndex(l, " ")+1:len(l)-1])
+		}
+	}
+	if want := []string{"2026-06-02T00:00:00Z", "2026-06-02T12:00:00Z", "2026-06-03T00:00:00Z"}; !slices.Equal(got, want) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+	if !strings.Contains(text, "### Comment 2 by") {
+		t.Error("a comment lost its number in the thread")
+	}
+}
+
+func TestParseDraftLabelQuotes(t *testing.T) {
+	want := []string{"type:task", "priority:P2"}
+	for _, v := range []string{`"type:task", "priority:P2"`, `'type:task', 'priority:P2'`, `"type:task", 'priority:P2'`,
+		`["type:task", "priority:P2"]`, `"type:task, priority:P2"`, `"[type:task, priority:P2]"`, `type:task, priority:P2`} {
+		if d := draft(t, "a.md", "title: t\nlabels: "+v); !slices.Equal(d.Labels, want) {
+			t.Errorf("labels: %s -> %q", v, d.Labels)
+		}
+	}
+	if d := draft(t, "a.md", `title: "t"`+"\n"+`labels: "one"`); d.Title != "t" || !slices.Equal(d.Labels, []string{"one"}) {
+		t.Errorf("%+v", d)
 	}
 }

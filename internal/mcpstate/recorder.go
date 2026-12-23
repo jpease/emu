@@ -26,8 +26,8 @@ type Recorder struct {
 	Session  string
 	Route    string
 	Servers  map[string]bool
-	// Token is called for a token request naming one of Servers.
-	Token func(server string)
+	// Token is called for a token request naming one of Servers, with the generation of the refused token.
+	Token func(server string, gen int)
 	// Warn reports a line the recorder refused; it never holds the line.
 	Warn func(msg string)
 	Now  func() time.Time
@@ -108,7 +108,7 @@ func (rec *Recorder) handle(line []byte) {
 	switch ev.Event {
 	case "token":
 		if rec.Token != nil && ev.Server != "" {
-			rec.Token(ev.Server)
+			rec.Token(ev.Server, ev.Gen)
 		}
 	case "queue":
 		rec.queue(ev, len(line))

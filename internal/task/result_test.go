@@ -12,6 +12,7 @@ import (
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -108,7 +109,7 @@ func TestResultReturnsTheNoteAndWhatTheSessionProduced(t *testing.T) {
 	if err := json.Unmarshal(s.out.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"name", "repo", "state", "detail", "exit_status", "branches", "conflicts", "outbox_drafts", "handoff", "allowed_actions", "untrusted", "notes"} {
+	for _, k := range []string{"name", "repo", "state", "detail", "exit_status", "branches", "conflicts", "outbox_drafts", "mcp_queued", "handoff", "allowed_actions", "untrusted", "notes"} {
 		if _, ok := raw[k]; !ok {
 			t.Errorf("result --json has no %q", k)
 		}
@@ -410,5 +411,34 @@ func TestResultShowsTheBaseBesideAFlag(t *testing.T) {
 		if want := "branch feat at abc123abc123: imported, verify " + label + "\n  | FAIL TestLogin\n  | exit status 1\n"; !strings.Contains(s.out.String(), want) {
 			t.Errorf("base %s: text lacks %q:\n%s", base, want, s.out)
 		}
+	}
+}
+
+// The queued MCP calls of a task are counted, and above none listed as the owner's step after the other actions.
+func TestResultNamesTheTasksQueuedMCPCalls(t *testing.T) {
+	s := newShown(t, workspace.TaskStatus{State: workspace.TaskEnded})
+	s.h.Drafts = func(workspace.Task) (int, error) { return 0, nil }
+	if d := s.result(t); d.MCPQueued == nil || *d.MCPQueued != 0 || len(d.AllowedActions) != 1 {
+		t.Errorf("no calls: mcp_queued %v, allowed_actions %+v", d.MCPQueued, d.AllowedActions)
+	}
+	tk, _, err := workspace.OpenTask(s.c, repo.Path{Root: s.root}, taskName(t, "fix-login"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mcpstate.SaveQueued(mcpstate.QueueDir(s.c.StateDir, tk.Slug), mcpstate.QueuedCall{ID: "mcp-c4eb278f",
+		Server: "tracker", Tool: "create_comment", Args: `{}`, Time: time.Now(), Status: mcpstate.StatusQueued}); err != nil {
+		t.Fatal(err)
+	}
+	d := s.result(t)
+	want := sys.NewOwnerAction("mcp_queue", "emu", "mcp", "queue", "--task", "fix-login", s.root)
+	if n := len(d.AllowedActions); d.MCPQueued == nil || *d.MCPQueued != 1 || n != 2 || d.AllowedActions[n-1] != want {
+		t.Errorf("one call: mcp_queued %v, allowed_actions %+v", d.MCPQueued, d.AllowedActions)
+	}
+	s.out.Reset()
+	if err := Result(s.h, s.opts(t, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "queued MCP calls: 1\n") {
+		t.Errorf("text:\n%s", s.out)
 	}
 }

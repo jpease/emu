@@ -213,6 +213,8 @@ emu land ~/src/app                                      # every finished task's 
     ran and no machine slot was held`. A runner that took its slot a moment before is cancelled as a running task.
 - **forget:** `emu task forget NAME [repo]`, `emu task forget --names NAMES [repo]` and `emu task forget --landed
   [repo]` retire finished tasks, so they leave `emu task ls` and every conflict check.
+  - Unfiled issue drafts and queued MCP calls go with the workspace, and do not stop the forget. `emu task result`
+    reports both.
   - Each task goes as `emu rm` removes a task workspace (see [Removing workspaces](../reference/workspaces.md#removing-workspaces)): its clone
     and HOME on every backend, then its record, which frees the name, and its runner log. It must not be queued, running or waiting for
     an answer (`try: emu task cancel NAME REPO`), in use, or hold work `emu import` has not brought back
@@ -569,9 +571,12 @@ no conflicts
     for none, and `null` while the task is `queued` or `running`, when its branches could not be read and when none
     of their merges could be worked out (`notes` says why). Only the merges of the task's own branches run.
   - `"outbox_drafts"` counts the drafts the agent left in its outbox, `null` when they could not be read. When it
-    is above 0, `allowed_actions` ends with `outbox`: `emu outbox --task NAME REPO`, marked `"owner_step": true`,
+    is above 0, `allowed_actions` lists `outbox`: `emu outbox --task NAME REPO`, marked `"owner_step": true`,
     which lists the task's drafts; `--show` and `--file` work on them as on a repo's outbox (see
     [A task's drafts](../reference/github-outbox.md#a-tasks-drafts-emu-outbox---task)). Text output prints it as a `next (outbox, ...)` line.
+  - `"mcp_queued"` counts the MCP write calls the task's sessions queued, `null` when they could not be read. When it
+    is above 0, `allowed_actions` ends with `mcp_queue`: `emu mcp queue --task NAME REPO`, marked `"owner_step": true`
+    (see [Remote servers through the MCP gateway](../reference/mcp-servers.md#remote-servers-through-the-mcp-gateway)).
   - `"handoff"` is `{"text", "truncated", "untrusted": true}`, or `null` when the agent wrote no note.
 
   Without `--json` it prints the same as text, with the session's text between `BEGIN`/`END SESSION-AUTHORED`

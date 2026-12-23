@@ -13,75 +13,134 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 const (
-	mcpQueueUsage = `usage: emu mcp queue [REPO] [--json]
+	mcpQueueUsage = `usage: emu mcp queue [REPO] [--task NAME] [--json]
 
 List the write calls sessions on REPO queued for you to confirm: ID, server, tool, age and status. Nothing runs until
 emu mcp file.
 
-  REPO    the git repository (default: the one containing the current directory)
-  --json  print the calls as a JSON array, arguments included as the stored text
+  REPO         the git repository (default: the one containing the current directory)
+  --task NAME  the calls of the repo's task NAME instead of the repo's own
+  --json       print the calls as a JSON array, arguments included as the stored text
 
 Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
-	mcpShowUsage = `usage: emu mcp show ID [REPO]
+	mcpShowUsage = `usage: emu mcp show ID [REPO] [--task NAME]
 
 Print one queued call with its arguments exactly as stored, the bytes emu mcp file sends.
 
-  ID    the queued call, as emu mcp queue lists it
-  REPO  the git repository (default: the one containing the current directory)
+  ID           the queued call, as emu mcp queue lists it
+  REPO         the git repository (default: the one containing the current directory)
+  --task NAME  a call of the repo's task NAME instead of the repo's own
 
 Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
-	mcpFileUsage = `usage: emu mcp file [REPO] [ID...] [--yes]
+	mcpFileUsage = `usage: emu mcp file [REPO] [ID...] [--task NAME] [--yes]
 
 Run queued calls of REPO on the host with the stored login, after asking about each at a terminal. Without a
 terminal, or with --no-input, it refuses unless every server involved sets unattended_writes = true (then only
-with --yes).
+with --yes). It refuses a quarantined repo.
 
-  REPO   the git repository (default: the one containing the current directory)
-  ID     the queued calls to run (default: every queued call); a declined call runs only when named at a terminal
-  --yes  answer yes for queued calls; skips declined calls and any call that changed or may already have run
+  REPO         the git repository (default: the one containing the current directory)
+  ID           the queued calls to run (default: every queued call); a declined call runs only when named at a terminal
+  --task NAME  the calls of the repo's task NAME instead of the repo's own
+  --yes        answer yes for queued calls; skips declined calls and any call that changed or may already have run
 
 Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
-	mcpDropUsage = `usage: emu mcp drop ID [REPO]
+	mcpDropUsage = `usage: emu mcp drop ID [REPO] [--task NAME]
 
 Delete one queued call without running it. A call sent without an outcome may have run, so it is dropped only after
 a yes at a terminal.
 
-  ID    the queued call, as emu mcp queue lists it
-  REPO  the git repository (default: the one containing the current directory)
+  ID           the queued call, as emu mcp queue lists it
+  REPO         the git repository (default: the one containing the current directory)
+  --task NAME  a call of the repo's task NAME instead of the repo's own
 
 Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 )
 
-// mcpRepo is the repo a queue command names: its work tree (what messages call it), its slug and its state paths.
+// mcpRepo is the workspace a queue command names, the repo's own or one of its tasks': the repo's work tree (what
+// messages call it), the workspace's slug and its state paths.
 type mcpRepo struct {
 	root                   string
+	task                   *repo.TaskName // the task whose queue this is; nil for the repo's own
 	slug                   repo.Slug
+	marks                  []repo.Slug // the workspaces whose quarantine refuses emu mcp file (D-340)
 	queue, filed, auditDir string
 }
 
-func mcpRepoOf(c *config.Config, arg string) (mcpRepo, error) {
+// takeTask removes --task NAME from args: a queue command then acts on that task's workspace.
+func takeTask(args []string) ([]string, *repo.TaskName, error) {
+	var rest []string
+	var task *repo.TaskName
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] != "--task":
+			rest = append(rest, args[i])
+			continue
+		case task != nil:
+			return nil, nil, sys.UsageError{Msg: "--task given twice"}
+		case i+1 >= len(args):
+			return nil, nil, sys.UsageError{Msg: "--task needs a value"}
+		}
+		i++
+		n, err := repo.ParseTaskName(args[i])
+		if err != nil {
+			return nil, nil, sys.UsageError{Msg: err.Error()}
+		}
+		task = &n
+	}
+	return rest, task, nil
+}
+
+func mcpRepoOf(c *config.Config, arg string, task *repo.TaskName) (mcpRepo, error) {
 	root, err := repo.ResolveRepo(context.Background(), arg)
 	if err != nil {
 		return mcpRepo{}, err
 	}
-	slug, err := repo.SlugOf(root)
+	var slug repo.Slug
+	var marks []repo.Slug
+	if task == nil {
+		slug, err = repo.SlugOf(root)
+		marks = []repo.Slug{slug}
+	} else {
+		var t workspace.Task
+		t, root, err = emu.FindTask(c, root, *task)
+		slug, marks = t.Slug, []repo.Slug{t.Parent, t.Slug}
+	}
 	if err != nil {
 		return mcpRepo{}, err
 	}
-	return mcpRepo{root: root.String(), slug: slug, queue: mcpstate.QueueDir(c.StateDir, slug), filed: mcpstate.FiledPath(c.StateDir, slug),
-		auditDir: mcpstate.AuditDir(c.StateDir, slug)}, nil
+	return mcpRepo{root: root.String(), task: task, slug: slug, marks: marks, queue: mcpstate.QueueDir(c.StateDir, slug),
+		filed: mcpstate.FiledPath(c.StateDir, slug), auditDir: mcpstate.AuditDir(c.StateDir, slug)}, nil
+}
+
+// owner names whose queue this is: the repo, or its task.
+func (r mcpRepo) owner() string {
+	if r.task == nil {
+		return r.root
+	}
+	return "task " + r.task.String() + " of " + r.root
+}
+
+// command is the emu mcp command line verb args for this queue: for a task's, --task NAME and then the repo.
+func (r mcpRepo) command(verb string, args ...string) string {
+	words := append([]string{"emu", "mcp", verb}, args...)
+	if r.task != nil {
+		words = append(words, "--task", r.task.String(), r.root)
+	}
+	return sys.NewAction("", words...).Command
 }
 
 // audit appends one entry for a queued call the owner acted on; a failure is a warning.
@@ -97,16 +156,21 @@ func (r mcpRepo) audit(now time.Time, qc mcpstate.QueuedCall, class mcpgw.Class,
 
 type mcpQueueCommand struct {
 	repo string
+	task *repo.TaskName
 	json bool
 }
 
 func parseMCPQueue(args []string) (Command, error) {
+	args, task, err := takeTask(args)
+	if err != nil {
+		return nil, err
+	}
 	rest, asJSON := sys.TakeFlag(args, "--json")
 	pos, err := operands(rest, 1)
 	if err != nil {
 		return nil, err
 	}
-	o := mcpQueueCommand{json: asJSON}
+	o := mcpQueueCommand{task: task, json: asJSON}
 	if len(pos) == 1 {
 		o.repo = pos[0]
 	}
@@ -114,7 +178,7 @@ func parseMCPQueue(args []string) (Command, error) {
 }
 
 func (o mcpQueueCommand) Exec(c *config.Config) error {
-	r, err := mcpRepoOf(c, o.repo)
+	r, err := mcpRepoOf(c, o.repo, o.task)
 	if err != nil {
 		return err
 	}
@@ -129,7 +193,7 @@ func (o mcpQueueCommand) Exec(c *config.Config) error {
 		return sys.WriteJSON(os.Stdout, calls)
 	}
 	if len(calls) == 0 {
-		sys.Info("no queued MCP calls for %s", r.root)
+		sys.Info("no queued MCP calls for %s", r.owner())
 		return nil
 	}
 	return writeMCPQueue(os.Stdout, calls, time.Now())
@@ -169,9 +233,16 @@ func queueAge(d time.Duration) string {
 	return fmt.Sprintf("%dm", max(d, 0)/time.Minute)
 }
 
-type mcpShowCommand struct{ id, repo string }
+type mcpShowCommand struct {
+	id, repo string
+	task     *repo.TaskName
+}
 
 func parseMCPShow(args []string) (Command, error) {
+	args, task, err := takeTask(args)
+	if err != nil {
+		return nil, err
+	}
 	pos, err := operands(args, 2)
 	if err != nil {
 		return nil, err
@@ -179,7 +250,7 @@ func parseMCPShow(args []string) (Command, error) {
 	if len(pos) == 0 {
 		return nil, sys.UsageError{Msg: "emu mcp show needs a queued call ID"}
 	}
-	o := mcpShowCommand{id: pos[0]}
+	o := mcpShowCommand{id: pos[0], task: task}
 	if len(pos) == 2 {
 		o.repo = pos[1]
 	}
@@ -187,7 +258,7 @@ func parseMCPShow(args []string) (Command, error) {
 }
 
 func (o mcpShowCommand) Exec(c *config.Config) error {
-	r, err := mcpRepoOf(c, o.repo)
+	r, err := mcpRepoOf(c, o.repo, o.task)
 	if err != nil {
 		return err
 	}
@@ -203,7 +274,7 @@ func (o mcpShowCommand) Exec(c *config.Config) error {
 func loadQueuedCall(r mcpRepo, id string) (mcpstate.QueuedCall, error) {
 	qc, err := mcpstate.LoadQueued(r.queue, id)
 	if errors.Is(err, os.ErrNotExist) {
-		return qc, sys.Refuse(fmt.Sprintf("%s has no queued MCP call %s", r.root, id), "emu mcp queue")
+		return qc, sys.Refuse(fmt.Sprintf("%s has no queued MCP call %s", r.owner(), id), r.command("queue"))
 	}
 	return qc, err
 }
@@ -229,9 +300,16 @@ func orNone(s string) string {
 	return s
 }
 
-type mcpDropCommand struct{ id, repo string }
+type mcpDropCommand struct {
+	id, repo string
+	task     *repo.TaskName
+}
 
 func parseMCPDrop(args []string) (Command, error) {
+	args, task, err := takeTask(args)
+	if err != nil {
+		return nil, err
+	}
 	pos, err := operands(args, 2)
 	if err != nil {
 		return nil, err
@@ -239,7 +317,7 @@ func parseMCPDrop(args []string) (Command, error) {
 	if len(pos) == 0 {
 		return nil, sys.UsageError{Msg: "emu mcp drop needs a queued call ID"}
 	}
-	o := mcpDropCommand{id: pos[0]}
+	o := mcpDropCommand{id: pos[0], task: task}
 	if len(pos) == 2 {
 		o.repo = pos[1]
 	}
@@ -247,7 +325,7 @@ func parseMCPDrop(args []string) (Command, error) {
 }
 
 func (o mcpDropCommand) Exec(c *config.Config) error {
-	r, err := mcpRepoOf(c, o.repo)
+	r, err := mcpRepoOf(c, o.repo, o.task)
 	if err != nil {
 		return err
 	}
@@ -298,17 +376,22 @@ func dropQueued(r mcpRepo, id string, con sys.Console, lock func(string) (func()
 
 type mcpFileCommand struct {
 	repo string
+	task *repo.TaskName
 	ids  []string
 	yes  bool
 }
 
 func parseMCPFile(args []string) (Command, error) {
+	args, task, err := takeTask(args)
+	if err != nil {
+		return nil, err
+	}
 	rest, yes := sys.TakeFlag(args, "--yes")
 	pos, err := operands(rest, len(rest))
 	if err != nil {
 		return nil, err
 	}
-	o := mcpFileCommand{yes: yes}
+	o := mcpFileCommand{task: task, yes: yes}
 	if len(pos) > 0 && mcpstate.CheckID(pos[0]) != nil {
 		o.repo, pos = pos[0], pos[1:]
 	}
@@ -322,8 +405,12 @@ func parseMCPFile(args []string) (Command, error) {
 }
 
 func (o mcpFileCommand) Exec(c *config.Config) error {
-	r, err := mcpRepoOf(c, o.repo)
+	r, err := mcpRepoOf(c, o.repo, o.task)
 	if err != nil {
+		return err
+	}
+	// Here and not in mcpRepoOf: reading and dropping a suspect call is part of the investigation.
+	if err := refuseQuarantinedAny(c, r.marks); err != nil {
 		return err
 	}
 	p, err := policy.LoadPolicy(c.ConfigDir)
@@ -363,14 +450,14 @@ func (f *mcpFiler) file(ids []string, yes bool) error {
 		return err
 	}
 	if len(sel) == 0 {
-		sys.Info("no queued MCP calls to file for %s", f.repo.root)
+		sys.Info("no queued MCP calls to file for %s", f.repo.owner())
 		return nil
 	}
 	if yes {
-		if err := f.con.Override("emu mcp file --yes", f.unattended(sel), "emu mcp queue"); err != nil {
+		if err := f.con.Override("emu mcp file --yes", f.unattended(sel), f.repo.command("queue")); err != nil {
 			return err
 		}
-	} else if err := f.con.Gate("emu mcp file confirms every call", "emu mcp queue"); err != nil {
+	} else if err := f.con.Gate("emu mcp file confirms every call", f.repo.command("queue")); err != nil {
 		return err
 	}
 	filed, err := mcpstate.LoadFiled(f.repo.filed)
@@ -412,7 +499,7 @@ func (f *mcpFiler) stillQueued(ids []string) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf("; %d of them still queued, list them with emu mcp queue", n)
+	return fmt.Sprintf("; %d of them still queued, list them with %s", n, f.repo.command("queue"))
 }
 
 // selectCalls picks the calls to file: the named ones, which must all be queued in this repo, or every queued call.
@@ -422,7 +509,7 @@ func (f *mcpFiler) selectCalls(calls []mcpstate.QueuedCall, ids []string, yes bo
 	for _, id := range ids {
 		i := slices.IndexFunc(calls, func(qc mcpstate.QueuedCall) bool { return qc.ID == id })
 		if i < 0 {
-			return nil, sys.Refuse(fmt.Sprintf("%s has no queued MCP call %s", f.repo.root, id), "emu mcp queue")
+			return nil, sys.Refuse(fmt.Sprintf("%s has no queued MCP call %s", f.repo.owner(), id), f.repo.command("queue"))
 		}
 		if !slices.ContainsFunc(out, func(qc mcpstate.QueuedCall) bool { return qc.ID == id }) {
 			out = append(out, calls[i])
@@ -591,7 +678,8 @@ func (f *mcpFiler) run(s policy.MCPServer, qc mcpstate.QueuedCall, class mcpgw.C
 	case err != nil:
 		return false, err
 	case cur.Status != qc.Status || !cur.Sent.Equal(qc.Sent):
-		return f.skip(qc, "it changed while you were asked (another emu mcp file declined or sent it); see emu mcp show, then file it again")
+		return f.skip(qc, "it changed while you were asked (another emu mcp file declined or sent it); see "+
+			f.repo.command("show", qc.ID)+", then file it again")
 	}
 	_, _ = fmt.Fprintf(f.out, "%-9s %s  %s on %s\n", "running", qc.ID, sys.SanitizeLine(qc.Tool), qc.Server)
 	var (

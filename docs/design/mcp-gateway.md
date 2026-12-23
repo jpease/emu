@@ -189,8 +189,9 @@ The flow is the MCP authorization specification's, from a host process with a br
       application with a loopback redirect URI.
    3. *A `client_id` from policy*, for a client the owner registered by hand.
 
-   When none applies, the login stops and says why, naming the three methods. Registered client credentials are stored
-   keyed by issuer, as 2026-07-28 requires.
+   When none applies, the login stops and says why, naming the three methods. Each login that registers makes a new
+   client, for that login's callback URL, and keeps it with its issuer in the token record, as 2026-07-28 requires
+   credentials to be bound to the issuer.
 4. **Authorization request.** emu uses PKCE (Proof Key for Code Exchange) with S256, a random `state`, and
    `resource` set to the policy `url` (RFC 8707). The scopes come from policy `scopes`, else the 401's `scope`
    parameter, else none. emu never asks for the metadata's whole `scopes_supported`.
@@ -252,8 +253,14 @@ The refresh token never leaves the host. `emu run` holds it and gives the gatewa
   left, then passes the access tokens to the gateway on stdin.
 - While the session runs, `emu run` refreshes a token when 80% of its lifetime has passed, or when the gateway reports
   that the server answered 401, and writes the new access token to the gateway's stdin.
+- A 401 report names the token's generation: the number of token lines the gateway has had for that server. A report
+  for a token `emu run` has already replaced causes no refresh.
+- A refresh that has started is finished, and its record saved, before the session ends.
+- A failed timed refresh is tried again each minute, until it works or the login is missing or refused.
 - A refresh takes a `flock` on `$EMU_STATE/mcp/tokens/NAME.lock` and re-reads the record. If another process has
   already refreshed it, the request is skipped. The new refresh token is on disk before the new access token is used.
+  `emu mcp login` takes the same lock only to save its record, after the browser wait, and `emu mcp logout` holds it
+  throughout, so a running refresh cannot undo either.
 - Why the lock matters: OAuth 2.1 requires an authorization server to rotate a public client's refresh tokens or
   bind them to the client. Some servers revoke the whole grant when a spent refresh token is reused
   [INFERENCE: server-dependent]. So two sessions of different repos that use the same server must not refresh at the
@@ -467,6 +474,12 @@ with a 4 MiB limit per message. Then it does the following.
   request once. If that fails, it answers with a JSON-RPC error that says the owner must run `emu mcp login NAME` on
   the host.
 
+Every request that expects a response gets one. When the server's JSON answer cannot be passed on, or its stream ends
+or passes the limit before the response, the gateway answers with a JSON-RPC error under the request's id and audits
+`refused:upstream`. One stream is left alone: it ended cleanly after the client received an event id, so the client may
+resume it with `Last-Event-ID`. A 2xx answer to a `DELETE` or a notification that holds no message passes with its
+status and no body. An event stream's headers reach the client as soon as the server sends them.
+
 Each upstream request has a 120-second limit, and each server at most 8 calls in flight. A stream that the server
 holds open (2025-11-25 `GET`, 2026-07-28 `subscriptions/listen`) has no time limit, but ends with the session.
 
@@ -588,6 +601,11 @@ holds:
 - after a run that did not end in an outcome (below): when its request went out (`sent`) and why the attempt failed
   (`error`).
 
+**A task's calls.** A task's session queues under its task workspace. `queue`, `show`, `file`, `drop` and `log` act
+there with `--task NAME`, resolved as for `emu outbox --task`, and print it in their follow-up commands.
+`emu task result` reports the number queued and, above 0, lists `emu mcp queue --task NAME` as the owner's step. Only
+the count reaches that command. `emu task forget` removes a task's queue with the task.
+
 **Listing.** `emu mcp queue [repo]` lists queued calls: ID, server, tool, age and status. `emu mcp show ID` prints the
 stored argument bytes unchanged, apart from the sanitizer for terminal control characters. The confirmation and the
 filing use the same bytes, never a second encoding.
@@ -604,6 +622,9 @@ with `tools/list`), with a note when its hash differs from the one the session w
 - `--yes` answers yes to queued calls only, and prints each call as it runs it. It never files a call that was
   already filed, that was sent without an outcome (below), whose current definition hash differs from the queued
   one, or whose tool policy no longer lists as `write`.
+
+While the repo's workspace is quarantined, or for `--task` the task's, `emu mcp file` refuses before it asks
+anything. The other queue commands still read and drop.
 
 **Running.** The host runs a call through the `mcp` Squid listener with the stored token (refreshed under the lock if
 needed), using the gateway's own client code in the same process.
@@ -647,7 +668,8 @@ The audit log records what the gateway and the `emu mcp` commands did. Each of t
 - every login and refresh.
 
 Lines go to `$EMU_STATE/mcp/audit/<slug>/YYYY-MM.jsonl` (mode 600). Login and refresh entries belong to no repo and
-go to `$EMU_STATE/mcp/audit/auth/YYYY-MM.jsonl`.
+go to `$EMU_STATE/mcp/audit/auth/YYYY-MM.jsonl`. A task's session logs under its task workspace, which
+`emu mcp log --task NAME` reads.
 
 - **Fields:**
   - time (RFC 3339), session ID, route, server, JSON-RPC method, tool name;

@@ -947,6 +947,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - Rotating the audit log, which lets a session erase its trail.
 - **Amended (#112, D-511):** on both VM routes the gateway runs in the instance's proxy VM (D-463), no longer as a
   host process, and leaves through that Squid's `mcp` listener.
+- **Amended (#315):** `emu mcp queue`, `show`, `file`, `drop` and `log` take `--task NAME` for the calls a task's
+  session queued, and `emu task result` reports their number. `emu task forget` still removes them unasked, as it does
+  unfiled drafts.
 
 ## Import
 
@@ -2351,6 +2354,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A session lock during review: the outbox is the session's to write.
   - Sending the first of two same-named entries: nothing tells which one was read.
+- **Amended (#326):** a refused draft that was asked for also makes `--file` exit non-zero, and every route is worked
+  through, so `--sum` reaches a draft on the second.
 
 ### The guest's sshd takes only root-owned public keys; the admin's password is discarded (#199) {#D-083}
 
@@ -3046,6 +3051,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#312):** every change to a workspace record reads and writes it under `workspaces/<slug>.lock`, so no
   command erases a mark. `emu gc` reads the record again with the workspace lock held, and checks the mark and deletes
   under the repo's tasks lock, which `emu quarantine` holds while it marks. Lock order: workspace, tasks, record.
+- **Amended (#316):** `emu mcp file` refuses while quarantined too, with `--task` for the repo's or the task's mark.
 
 ### Host secrets encrypted at rest with dotenvx, key in the login Keychain (#173) {#D-105}
 
@@ -5439,6 +5445,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a hard block until cleared by hand (strands unattended use); documenting the gap (a duplicate stays
   possible); a try-lock that refuses a second `--file` (the existing lock waits, as `emu mcp file` does, so emu states
   the wait instead).
+- **Amended (#325):** a gh failure keeps the mark of a `close` draft with a comment: gh posts the comment and then
+  closes, so the comment may be there.
 
 ### `owner_step` marks the branch-level import, verify and land; an `oom` end names the cap it applied (#420) {#D-177}
 

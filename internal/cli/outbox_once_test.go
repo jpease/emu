@@ -303,3 +303,66 @@ func TestMCPLockerSaysItWaits(t *testing.T) {
 	hold()
 	<-done
 }
+
+// offlineGH cannot read an issue.
+type offlineGH struct{ recordingGH }
+
+func (g *offlineGH) Run(ctx context.Context, in []byte, args ...string) ([]byte, error) {
+	if args[0] == "issue" && args[1] == "view" {
+		return nil, errors.New("error connecting to api.github.com")
+	}
+	return g.recordingGH.Run(ctx, in, args...)
+}
+
+func TestOutboxFileFailsWhenAReviewedDraftIsRefused(t *testing.T) {
+	d := ghctx.Draft{File: "c.md", Op: ghctx.Comment, Issue: 12, Body: "b", Sum: strings.Repeat("c", 64)}
+	ready := newDraft("d.md", "create")
+	ob := yesOutbox(t, nil, d, ready)
+	gh := &offlineGH{}
+	ob.gh = gh
+	err := ob.file(true, reviewedSet{sums: map[string]string{d.File: d.Sum, ready.File: ready.Sum}}, quietConsole())
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("c.md was refused and not sent, and file returned %v", err)
+	}
+	if len(gh.created) != 1 {
+		t.Errorf("%d issues created, want d.md's", len(gh.created))
+	}
+}
+
+func TestOutboxFileIgnoresDraftsItWasNotAskedToSend(t *testing.T) {
+	good, foreign := newDraft("a.md", "one"), newDraft("b.md", "two")
+	foreign.Repo = &ghctx.Repo{Owner: "other", Name: "tracker"}
+	run := func(named ...ghctx.Draft) (int, error) {
+		gh := &recordingGH{}
+		ob := yesOutbox(t, gh, good, foreign)
+		ob.refused = []ghctx.Refused{{Name: `"c.md"`, Reason: "no title"}}
+		rv := reviewedSet{sums: map[string]string{}}
+		for _, d := range named {
+			rv.sums[d.File] = d.Sum
+		}
+		err := ob.file(true, rv, quietConsole())
+		return len(gh.created), err
+	}
+	if n, err := run(good); n != 1 || err != nil {
+		t.Errorf("%d sent, err %v; want one and no error", n, err)
+	}
+	if n, err := run(good, foreign); n != 1 || err == nil {
+		t.Errorf("%d sent, err %v; want one and the refusal of the named foreign draft", n, err)
+	}
+}
+
+func TestFileOutboxesGoesOnToTheNextRoute(t *testing.T) {
+	a, b := newDraft("a.md", "one"), newDraft("b.md", "two")
+	gh := &recordingGH{}
+	obs := []outbox{yesOutbox(t, gh, a), yesOutbox(t, gh, b)}
+	rv := reviewedSet{sums: map[string]string{b.File: b.Sum}}
+	err := fileOutboxes(obs, func(ob outbox) error { return ob.file(true, rv, quietConsole()) })
+	if err == nil || !strings.Contains(err.Error(), "changed since review") || len(gh.created) != 1 || gh.created[0] != "two\n" {
+		t.Errorf("sent %q, err %v", gh.created, err)
+	}
+	calls, broken := 0, errors.New("gh is broken")
+	err = fileOutboxes(obs, func(outbox) error { calls++; return broken })
+	if !errors.Is(err, broken) || calls != 1 {
+		t.Errorf("err %v after %d routes, want the first to stop it", err, calls)
+	}
+}
