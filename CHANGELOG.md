@@ -431,6 +431,29 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `block_paths`, even when git is set to ignore the submodule.
 - The review commands emu prints for blocked or reverted changes now show changes made in merge commits, and the
   outbox draft preview lists the hosts of upper-case links and images.
+- `emu lead claude [repo] -- "PROMPT"` opens claude on the prompt, where claude read it as a tool name and exited
+  (#322).
+- An untracked symlink to a tracked file or directory no longer hides its target from the lead agent (#323).
+- The "HOME changed" notice now names codex's `hooks.json`, `AGENTS.override.md`, `rules` and `skills`, omp's settings,
+  instructions, MCP, extension, tool and plugin files under `.omp`, and `.agent` and `.agents`. The first start after
+  the upgrade names those already in HOME, once. `home_exclude` now refuses these paths (#352).
+- `emu host check` no longer fails a confined lead when the path of `EMU_STATE` holds a space (#353).
+- On macOS a new session no longer joins a proxy VM that still allows hosts the policy has since removed. A session,
+  verify run, build, golden provisioning or `emu up` restarts an unused proxy VM, and is refused, naming `emu reload`,
+  while another emu process uses it. `emu policy check`, `emu policy show` and `emu doctor --task` warn about an older
+  proxy VM.
+- A repo's own hosts no longer stay allowed for a VM slot when its session ends while the proxy VM is booting, and a
+  session that starts then no longer lacks its hosts.
+- The MCP gateway filters tool lists and marks results on every stream, refuses repeated MCP headers, and limits its
+  answers to a server's requests.
+- The key forwarder passes only `alt=sse` in the query of a Gemini request.
+
+### Security
+
+- One import with very many blocked paths no longer makes the session record unreadable for every repo. An import's
+  line holds at most 100 paths of each branch and counts the rest, and a line too long to read is skipped with a warning.
+- A tracked `project.yml` that is a symlink, to `/dev/zero` or a huge file, no longer hangs emu or takes the host's
+  memory: language detection reads it as route detection does.
 
 ## [0.5.0] - 2026-12-16
 

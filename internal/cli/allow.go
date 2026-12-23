@@ -138,7 +138,7 @@ func (o policyCheckCommand) Exec(c *config.Config) error {
 	if err := report(os.Stdout, c, p); err != nil {
 		return err
 	}
-	warnStaleProxy(os.Stderr, c, func() (string, bool) { return proxy.RunningDigest(context.Background()) })
+	warnStaleProxy(os.Stderr, c, func() (string, bool) { return runningProxyDigest(context.Background(), c) })
 	return nil
 }
 

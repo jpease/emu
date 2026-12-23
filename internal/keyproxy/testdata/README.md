@@ -29,5 +29,5 @@ bodies, and Claude Code's 64-hex `device_id` by zeros. Nothing else changed: hea
 tool lists and every request field are as sent. The listener and its environment ran in a throwaway container, so
 paths are the session's (`/work/repo`).
 
-Capture again on every pin bump. A capture that this test refuses is a filter to review (headers.go, body.go), not a
-fixture to edit.
+Capture again on every pin bump. Leave a capture that this test refuses as it is, and review the filter
+(headers.go, body.go, the route's query in keyproxy.go).

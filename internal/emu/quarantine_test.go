@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -252,6 +253,79 @@ func TestLiveVMsChecksEveryVMBackend(t *testing.T) {
 	errs := liveVMs(&config.Config{}, slug)
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "VM app-1.bundle still running for "+slug.String()) {
 		t.Errorf("liveVMs = %v; want the Linux VM named", errs)
+	}
+}
+
+// An import's record keeps a bounded number and size of paths and counts the rest.
+func TestCapPaths(t *testing.T) {
+	paths := func(n int, p string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = p
+		}
+		return out
+	}
+	const budget = 4 << 10
+	for _, tc := range []struct {
+		name     string
+		branches int
+		paths    []string
+		kept     int // of the first branch; -1: whatever fits
+	}{
+		{"one long list", 1, paths(150, "a"), 100},
+		{"many branches of long paths", 1000, paths(3, strings.Repeat("d/", 200)), -1},
+		{"control characters", 1, paths(100, strings.Repeat("\x01", 100)), budget / 602},
+		{"few paths", 2, paths(2, "a/b"), 2},
+	} {
+		in := make([]workspace.ImportedBranch, tc.branches)
+		for i := range in {
+			in[i] = workspace.ImportedBranch{Branch: "b", Blocked: tc.paths}
+		}
+		out := capPaths(in, budget)
+		size, total := 0, 0
+		for _, b := range out {
+			for _, p := range b.Blocked {
+				enc, err := json.Marshal(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				size += len(enc)
+			}
+			total += len(b.Blocked) + b.BlockedMore
+		}
+		if size > budget || total != tc.branches*len(tc.paths) || tc.kept >= 0 && len(out[0].Blocked) != tc.kept {
+			t.Errorf("%s: %d bytes, %d counted, %d kept", tc.name, size, total, len(out[0].Blocked))
+		}
+		if j, err := json.Marshal(out); err != nil || tc.name == "few paths" && strings.Contains(string(j), "_more") {
+			t.Errorf("%s: %s, %v", tc.name, j, err)
+		}
+	}
+	if b := capPaths([]workspace.ImportedBranch{{Branch: strings.Repeat("&", 4<<10)}}, budget)[0].Branch; len(b) > recordName+len(" (cut)") {
+		t.Errorf("a long branch name keeps %d bytes", len(b))
+	}
+}
+
+// The line of an import that blocked very many paths stays under 4 MiB, and emu log says how many it left out.
+func TestImportRecordLineIsBounded(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	branches := make([]importer.BranchRecord, 1000)
+	blocked := make([]string, 150)
+	for i := range blocked {
+		blocked[i] = ".claude/" + strings.Repeat("\x01", 2000)
+	}
+	for i := range branches {
+		branches[i] = importer.BranchRecord{Branch: strings.Repeat("&", 1000), Blocked: blocked}
+	}
+	r := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport}}
+	r.branches(branches, false)
+	r.write(errors.New(strings.Repeat("\x01", 1<<20)))
+	fi, err := os.Stat(workspace.SessionsPath(c))
+	if err != nil || fi.Size() >= 4<<20 {
+		t.Fatalf("the line is %d bytes, %v", fi.Size(), err)
+	}
+	if got := LogLine(workspace.SessionEvent{Event: workspace.EventImport, Branches: []workspace.ImportedBranch{
+		{Branch: "b", Blocked: []string{"a"}, BlockedMore: 50}}}); !strings.Contains(got, "blocking a and 50 more") {
+		t.Errorf("LogLine = %q", got)
 	}
 }
 

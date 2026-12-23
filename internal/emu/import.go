@@ -2,10 +2,13 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -204,12 +207,61 @@ func (r *importRecord) branches(bs []importer.BranchRecord, imported bool) {
 		r.e.Branches = append(r.e.Branches, workspace.ImportedBranch{Branch: b.Branch, Commit: b.Commit, Accepted: b.Accepted,
 			Blocked: b.Blocked, SecretScan: b.SecretScan, Untrusted: true})
 	}
+	r.e.Branches = capPaths(r.e.Branches, recordPathBytes)
+}
+
+// The limits of an import's line in the session record, which keep it under 4 MiB whatever the session committed: its
+// paths, counted as JSON writes them (a control character takes six bytes), each branch's name and its error.
+const (
+	recordPathBytes = 256 << 10
+	recordPaths     = 100 // of each branch's accepted and blocked paths
+	recordName      = 512
+	recordError     = 4 << 10
+)
+
+// capPaths is bs as the record keeps it: each branch with the first recordPaths accepted and blocked paths while the
+// paths of all branches fit budget bytes, and the count of those left out.
+func capPaths(bs []workspace.ImportedBranch, budget int) []workspace.ImportedBranch {
+	out := slices.Clone(bs)
+	for i := range out {
+		b := &out[i]
+		b.Branch = cutRecord(b.Branch, recordName)
+		b.Accepted, b.AcceptedMore = keepPaths(b.Accepted, &budget)
+		b.Blocked, b.BlockedMore = keepPaths(b.Blocked, &budget)
+	}
+	return out
+}
+
+// keepPaths is the first paths that fit both recordPaths and budget, which it takes them from, and how many are left.
+// The first path that does not fit ends the budget.
+func keepPaths(paths []string, budget *int) ([]string, int) {
+	n := 0
+	for ; n < len(paths) && n < recordPaths; n++ {
+		b, _ := json.Marshal(paths[n]) // a string always marshals
+		if len(b) > *budget {
+			*budget = 0
+			break
+		}
+		*budget -= len(b)
+	}
+	return paths[:n], len(paths) - n
+}
+
+// cutRecord is s cut to at most n bytes on a rune boundary and marked, or s when it fits.
+func cutRecord(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + " (cut)"
 }
 
 // write appends the line, with err when the import stopped.
 func (r *importRecord) write(err error) {
 	if err != nil {
-		r.e.Error = err.Error()
+		r.e.Error = cutRecord(err.Error(), recordError)
 	}
 	workspace.NoteSession(r.c, r.e)
 }

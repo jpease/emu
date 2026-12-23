@@ -7,7 +7,7 @@ import (
 )
 
 func TestParseHomeExclude(t *testing.T) {
-	for _, ok := range []string{".npm/_cacache", ".cargo/registry/cache", "Pictures/Photos Library.photoslibrary", "Movies", ".claude/projects", ".cache/go-build"} {
+	for _, ok := range []string{".npm/_cacache", ".cargo/registry/cache", "Pictures/Photos Library.photoslibrary", "Movies", ".claude/projects", ".cache/go-build", ".omp/agent/sessions", ".codex/sessions", ".omp/natives"} {
 		if got, err := ParseHomeExclude(ok); err != nil || got != ok {
 			t.Errorf("%q: %q, %v", ok, got, err)
 		}
@@ -39,6 +39,9 @@ func TestParseHomeExclude(t *testing.T) {
 		{".claude/skills/mine", "emu itself"},
 		{".codex", "emu itself"},
 		{".codex/auth.json", "emu itself"},
+		{".codex/skills", "emu itself"},
+		{".omp/agent/extensions", "emu itself"},
+		{".agents", "emu itself"},
 		{".gemini", "emu itself"},
 		{".config", "emu itself"},
 		{".config/git", "emu itself"},

@@ -674,7 +674,8 @@ and the srt settings that confine the tool itself. emu starts a tool only under 
     interpreter.
   - Unreadable by name: the repo's untracked and ignored paths, listed with `git ls-files --others --directory`. The
     command runs again inside every initialised submodule, nested ones included. A file created after the launch, in
-    the repo or in a submodule, is not on that list. It stays readable until the next launch writes the list again.
+    the repo or in a submodule, is not on that list. It stays readable until the next launch writes the list again. An
+    untracked symlink is not denied itself, since srt would also deny what it leads to; its target keeps its own rule.
   - Writable: only the tool's own state, never under `$EMU_STATE` (an explicit deny names it).
   - Network: the provider's domain only.
   - Unix sockets: the repo's one control socket only.
@@ -693,8 +694,8 @@ Per tool:
   commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory). The same goes
   for each file `CLAUDE.md` imports with `@path`, up to Claude Code's five hops. These are resolved at each launch,
   missing files and symbolic-link targets included.
-- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --settings --tools
-  Read,Grep,Glob,AskUserQuestion`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
+- It runs with `--setting-sources "" --strict-mcp-config --mcp-config --tools
+  Read,Grep,Glob,AskUserQuestion --settings`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
   profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.
 
 **codex.**

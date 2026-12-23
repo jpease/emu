@@ -141,8 +141,33 @@ func parseMessage(b []byte) (*Object, error) {
 	return m, nil
 }
 
+// singleValued are the request headers the gateway checks or relies on: it compares one value, so a second one would
+// reach the server unchecked.
+var singleValued = []string{"MCP-Protocol-Version", "Mcp-Session-Id", "Mcp-Method", "Mcp-Name", "Last-Event-ID"}
+
+// headerRefusal is why a request with the client headers h is refused: one of singleValued repeated; "" for none.
+func headerRefusal(h http.Header) string {
+	for _, k := range singleValued {
+		if len(h.Values(k)) > 1 {
+			return "the header " + k + " is given more than once"
+		}
+	}
+	return ""
+}
+
+// versionRefusal is why a request whose MCP-Protocol-Version header names an unknown revision is refused; "" for none.
+func versionRefusal(h http.Header) string {
+	if v := h.Get("MCP-Protocol-Version"); v != "" && !slices.Contains(knownVersions, v) {
+		return "emu: MCP protocol revision " + quote(v) + " is not supported"
+	}
+	return ""
+}
+
 // decide classifies one request body for server st. h holds the client's request headers.
 func (st *serverState) decide(body []byte, h http.Header, queue *queueCounter) decision {
+	if why := headerRefusal(h); why != "" {
+		return decision{status: http.StatusBadRequest, why: why, outcome: "refused:header"}
+	}
 	m, err := parseMessage(body)
 	if err != nil {
 		return decision{status: http.StatusBadRequest, why: err.Error(), outcome: "refused:parse"}
@@ -153,8 +178,8 @@ func (st *serverState) decide(body []byte, h http.Header, queue *queueCounter) d
 	if !methods[d.method] {
 		return d.refuse(id, codeNoMethod, "refused:method", "emu: the gateway does not forward "+quote(d.method))
 	}
-	if v := h.Get("MCP-Protocol-Version"); v != "" && !slices.Contains(knownVersions, v) {
-		return d.refuse(id, codeVersion, "refused:version", "emu: MCP protocol revision "+quote(v)+" is not supported")
+	if why := versionRefusal(h); why != "" {
+		return d.refuse(id, codeVersion, "refused:version", why)
 	}
 	if v := h.Get("Mcp-Method"); v != "" && v != d.method {
 		return decision{status: http.StatusBadRequest, why: "Mcp-Method differs from the message's method",

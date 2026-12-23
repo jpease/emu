@@ -383,15 +383,23 @@ func importSummary(e workspace.SessionEvent) string {
 	parts := []string{what}
 	for _, b := range e.Branches {
 		s := sys.SanitizeLine(b.Branch) + " " + b.Commit[:min(12, len(b.Commit))] + " secrets " + b.SecretScan
-		if len(b.Accepted) > 0 {
-			s += " accepted " + sanitizeJoin(b.Accepted)
-		}
-		if len(b.Blocked) > 0 {
-			s += " blocking " + sanitizeJoin(b.Blocked)
-		}
+		s += pathList(" accepted ", b.Accepted, b.AcceptedMore) + pathList(" blocking ", b.Blocked, b.BlockedMore)
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// pathList is label, the paths the record holds and how many it left out; "" when there were none.
+func pathList(label string, paths []string, more int) string {
+	switch {
+	case more == 0 && len(paths) == 0:
+		return ""
+	case more == 0:
+		return label + sanitizeJoin(paths)
+	case len(paths) == 0:
+		return fmt.Sprintf("%s%d more", label, more)
+	}
+	return fmt.Sprintf("%s%s and %d more", label, sanitizeJoin(paths), more)
 }
 
 func sanitizeJoin(ss []string) string {

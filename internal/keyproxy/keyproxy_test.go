@@ -90,6 +90,36 @@ func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	return w
 }
 
+// A Gemini request carries no query or alt=sse once: any other parameter could replace the held key or its project, or
+// change what the checked body is read as. The refusal does not repeat a value.
+func TestGeminiQueryAllowlist(t *testing.T) {
+	const path = "/v1beta/models/gemini-2.5-pro:streamGenerateContent"
+	for _, q := range []string{"key=k-client", "$key=k-client", "%24key=k-client", "$userProject=k-client", "$ct=text/plain",
+		"access_token=k-client", "$alt=sse", "alt=proto", "alt=sse&alt=proto", "alt=sse&$key=k-client", "alt=sse;key=k-client", "%zz"} {
+		h, rec, _ := forwarder(t, Gemini)
+		w := serve(h, post(path+"?"+q, "{}"))
+		if w.Code != http.StatusForbidden || len(rec.reqs) != 0 {
+			t.Errorf("?%s: status %d, %d upstream calls", q, w.Code, len(rec.reqs))
+		}
+		if strings.Contains(w.Body.String(), "k-client") {
+			t.Errorf("?%s: the refusal repeats the value", q)
+		}
+	}
+	for _, tc := range []struct {
+		p      Provider
+		target string
+	}{{Gemini, path}, {Gemini, path + "?alt=sse"}, {Anthropic, "/v1/messages?beta=true"}, {OpenAI, "/v1/models?client_version=1&key=x"}} {
+		h, rec, _ := forwarder(t, tc.p)
+		req := post(tc.target, "{}")
+		if tc.p == OpenAI {
+			req = httptest.NewRequest(http.MethodGet, tc.target, nil)
+		}
+		if w := serve(h, req); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+			t.Errorf("%s: status %d, %d upstream calls", tc.target, w.Code, len(rec.reqs))
+		}
+	}
+}
+
 // post is a POST of body to target.
 func post(target, body string) *http.Request {
 	return httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))

@@ -267,12 +267,15 @@ func RouteOf(ctx context.Context, repo string) Route {
 	if err != nil {
 		return RouteLinux
 	}
-	return DetectRoute(files, func(p string) string {
-		return readTracked(filepath.Join(repo, filepath.FromSlash(p)))
-	})
+	return DetectRoute(files, trackedReader(repo))
 }
 
-// maxRouteFile is the most RouteOf reads of a tracked file.
+// trackedReader is readFile for DetectRoute and DetectLangs on the repo on disk (readTracked).
+func trackedReader(repo string) func(string) string {
+	return func(p string) string { return readTracked(filepath.Join(repo, filepath.FromSlash(p))) }
+}
+
+// maxRouteFile is the most RouteOf and BuildOf read of a tracked file.
 const maxRouteFile = 1 << 20
 
 // readTracked is the first maxRouteFile bytes of the regular file at path, or "" for anything else: a symlink (a

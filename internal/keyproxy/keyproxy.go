@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -80,15 +81,17 @@ func (r route) with(a Auth) (route, error) {
 // route is what the forwarder does for one provider: the fixed upstream, the header that carries the held key, the
 // paths and methods it forwards, the headers it passes on, and the body policy.
 type route struct {
-	upstream  string
-	header    string // the header that carries the held key (design §3.3)
-	scheme    string // prefix of the header value, "Bearer " for Authorization
-	paths     []pathRule
-	headers   []string // the client headers forwarded besides commonHeaders (headers.go)
-	betas     []string // the anthropic-beta values allowed (headers.go); nil: the header is not checked
-	keyQuery  bool     // refuse a `key` query parameter: the provider accepts a key there, and it would bypass the held one
-	oauthBeta string   // the beta that admits a subscription OAuth token, which AuthOAuth adds
-	beta      string   // a beta every forwarded request carries in anthropic-beta, added to the client's own
+	upstream string
+	header   string // the header that carries the held key (design §3.3)
+	scheme   string // prefix of the header value, "Bearer " for Authorization
+	paths    []pathRule
+	headers  []string // the client headers forwarded besides commonHeaders (headers.go)
+	betas    []string // the anthropic-beta values allowed (headers.go); nil: the header is not checked
+	// query is the query parameters forwarded, each with its one value; nil: the query is not checked. A provider that
+	// takes a key or a project in the query would otherwise let a client replace the held one.
+	query     map[string]string
+	oauthBeta string // the beta that admits a subscription OAuth token, which AuthOAuth adds
+	beta      string // a beta every forwarded request carries in anthropic-beta, added to the client's own
 	check     func(*checker, *object)
 	tools     toolSet // the provider-side tools the host policy allows (provider_tools)
 	// keyHeaders are headers the forwarder sets from the held key itself on every request; nil for none.
@@ -135,9 +138,9 @@ var routes = map[Provider]route{
 			{"/v1beta/models/*:streamGenerateContent", http.MethodPost},
 			{"/v1beta/models/*:countTokens", http.MethodPost},
 		},
-		headers:  geminiHeaders,
-		keyQuery: true,
-		check:    checkGemini,
+		headers: geminiHeaders,
+		query:   map[string]string{"alt": "sse"},
+		check:   checkGemini,
 	},
 	// The Codex backend of a ChatGPT login, as omp 19.3.0's openai-codex provider calls it with its base URL set to
 	// the forwarder's /backend-api (pi-ai providers/openai-codex-responses.ts; pi-catalog discovery/codex.ts): the
@@ -221,19 +224,31 @@ func (r route) refusal(w http.ResponseWriter, req *http.Request, g *bodyGate) (i
 	if req.Method != p.method {
 		return http.StatusMethodNotAllowed, "method " + quote(req.Method) + " not allowed on this path"
 	}
-	if r.keyQuery {
-		q, err := url.ParseQuery(req.URL.RawQuery)
-		if err != nil {
-			return http.StatusForbidden, "malformed query"
-		}
-		if q.Has("key") {
-			return http.StatusForbidden, "a key query parameter is not allowed"
-		}
+	if why := r.queryRefusal(req.URL.RawQuery); why != "" {
+		return http.StatusForbidden, why
 	}
 	if why := r.betaRefusal(req.Header.Values(betaHeader), r.tools); why != "" {
 		return http.StatusForbidden, why
 	}
 	return r.bodyRefusal(w, req, p, g)
+}
+
+// queryRefusal is why the query raw is not forwarded, or "" when it is. It names the parameter and never its value,
+// which may be a key.
+func (r route) queryRefusal(raw string) string {
+	if r.query == nil {
+		return ""
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return "malformed query"
+	}
+	for _, name := range slices.Sorted(maps.Keys(q)) {
+		if want, ok := r.query[name]; !ok || len(q[name]) != 1 || q[name][0] != want {
+			return "the query parameter " + quote(name) + " is not forwarded"
+		}
+	}
+	return ""
 }
 
 // bodyRefusal reads req's body up to maxBody and applies the route's body policy: a GET carries none, a POST one JSON

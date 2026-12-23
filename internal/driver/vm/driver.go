@@ -50,7 +50,7 @@ func New(c *config.Config) *Driver {
 	d := &Driver{c: c, plat: &macOS, fx: hostEffects(), pfHelper: helperPath, pfToken: pfTokenPath,
 		vmTool: emuVMProblems, pid: os.Getpid()}
 	d.ensureProxy = func(ctx context.Context, _ *config.Config) error {
-		err := d.proxyVM().start(ctx)
+		_, err := d.proxyVM().ensureCurrent(ctx)
 		return err
 	}
 	d.reconfigure = func(ctx context.Context, files map[string]string) error { return d.proxyVM().reconfigure(ctx, files) }

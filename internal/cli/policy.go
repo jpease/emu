@@ -291,7 +291,7 @@ func (o policyShowCommand) Exec(c *config.Config) error {
 		return err
 	}
 	v := buildPolicyShow(c, p, &opts, root.String(), d.Kind(), d.Defaults())
-	defer warnStaleProxy(os.Stderr, c, func() (string, bool) { return proxy.RunningDigest(context.Background()) })
+	defer warnStaleProxy(os.Stderr, c, func() (string, bool) { return runningProxyDigest(context.Background(), c) })
 	if o.json {
 		return sys.WriteJSON(os.Stdout, v.doc())
 	}

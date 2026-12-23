@@ -480,6 +480,15 @@ func (o buildCommand) extensions(c *config.Config, im imageext.Images, baseChang
 // Linux host's leave through the Docker stack (D-512).
 var macOSHost = runtime.GOOS == "darwin"
 
+// runningProxyDigest is the digest of the files this host's running proxy serves: the proxy VM's on macOS, the proxy
+// container's label on Linux.
+func runningProxyDigest(ctx context.Context, c *config.Config) (digest string, up bool) {
+	if macOSHost {
+		return vmdriver.ProxyVMDigest(c)
+	}
+	return proxy.RunningDigest(ctx)
+}
+
 func (upCommand) Exec(c *config.Config) error {
 	if macOSHost {
 		if err := vmdriver.StartProxyVM(context.Background(), c); err != nil {
