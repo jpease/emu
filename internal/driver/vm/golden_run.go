@@ -40,7 +40,7 @@ type env struct {
 }
 
 func loadEnv(c *config.Config) (*env, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
 	}

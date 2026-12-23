@@ -113,7 +113,7 @@ func StdHost(c *config.Config) (Host, error) {
 	}
 	return Host{
 		C: c, Out: os.Stdout, Exe: exe, LogDir: sys.LogDir(home),
-		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
+		Policy:  func() (*policy.Policy, error) { return policy.Load(c) },
 		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.HostStateDir) },
 		Scan:    importer.ScanText,
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
@@ -903,9 +903,28 @@ func (h Host) resetFor(t workspace.Task, o RunnerOptions) error {
 	}
 	if err != nil {
 		err = fmt.Errorf("cannot reset the workspace to host branch %s: %w", base, err)
-		h.record(t, workspace.TaskStatus{State: workspace.TaskImported, Detail: "the text sent was not delivered: " + err.Error()})
+		h.undelivered(t, "the text sent was not delivered: "+err.Error())
 	}
 	return err
+}
+
+// undelivered leaves task t imported, with what the send replaced put back (SendUndelivered), in one write, and tells
+// the owner the text was not delivered, unless the task was cancelled.
+func (h Host) undelivered(t workspace.Task, detail string) {
+	h.log(t, workspace.TaskImported+": "+detail)
+	cancelled := false
+	recorded, err := workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
+		cancelled = cur.Status.Cancel
+		cur.SendUndelivered()
+		cur.Status = workspace.TaskStatus{State: workspace.TaskImported, Detail: detail, Updated: time.Now().UTC().Truncate(time.Second)}
+	})
+	if err != nil {
+		h.log(t, "cannot record the end: "+err.Error())
+		return
+	}
+	if !cancelled {
+		h.notifyText(recorded, "the text sent was not delivered; the task is still imported")
+	}
 }
 
 // branchCommit is the commit host branch names in the repo at root; "" when it names none.
@@ -1057,7 +1076,7 @@ func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOp
 	case !ok || cur.Slug != t.Slug:
 		return sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
 	case cur.Status.Cancel:
-		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: exitOf(rc, err), Cancel: true})
+		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: cancelledDetail, Exit: exitOf(rc, err), Cancel: true})
 		return nil
 	case err != nil:
 		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
@@ -1074,7 +1093,19 @@ func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOp
 		record(end)
 		return sys.ExitError{Code: rc}
 	}
-	if h.waits(cur) {
+	return h.settleClean(t, cur, root, rc, oom, record)
+}
+
+// settleClean settles task t, read as cur, after a session that exited 0 and was not cancelled then: it waits for an
+// answer or is imported. Reading the handoff note takes long enough for a cancel to arrive, so the mark is read again
+// after it; one that lands later still is record's to keep.
+func (h Host) settleClean(t, cur workspace.Task, root repo.Path, rc int, oom string, record func(workspace.TaskStatus)) error {
+	waits := h.waits(cur)
+	if after, ok := workspace.FindTask(h.C, t.Parent, t.Name); ok && after.Slug == t.Slug && after.Status.Cancel {
+		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: cancelledDetail, Exit: &rc, Cancel: true})
+		return nil
+	}
+	if waits {
 		h.wait(cur, rc, oom)
 		return nil
 	}
@@ -1099,7 +1130,7 @@ func (h Host) waits(t workspace.Task) bool {
 	case err != nil:
 		h.log(t, "cannot read the handoff note, so the task is not held for questions: "+err.Error())
 		return false
-	case t.StaleNote != "" && ghctx.NoteDigest(raw) == t.StaleNote, !ghctx.HasQuestions(raw):
+	case t.EarlierNote(ghctx.NoteDigest(raw), time.Now()), !ghctx.HasQuestions(raw):
 		return false
 	case !tool.CanResume(tool.Tool(t.Tool)) || t.Session == "":
 		h.log(t, "the handoff note asks questions, but the task's conversation cannot be resumed (tool "+t.Tool+
@@ -1184,19 +1215,26 @@ func exitOf(rc int, err error) *int {
 	return &rc
 }
 
-// record writes s as the task's status, replacing what it held, logs its state and detail, and notifies the owner
-// (notify). A cancel the record already held keeps the task from notifying, and an ended task stays cancelled, never
-// StartFailed, when the cancel came after the caller read the record.
+// cancelledDetail is the detail of a task emu task cancel ended.
+const cancelledDetail = "cancelled (emu task cancel)"
+
+// record writes s as the task's status, replacing what it held, logs the state and detail written, and notifies the
+// owner (notify). A cancel the record already held keeps the task from notifying, turns a waiting status into an ended
+// one, and keeps an ended task cancelled, never StartFailed, when the cancel came after the caller read the record. An
+// imported or refused status stands: the import's refs may be written.
 func (h Host) record(t workspace.Task, s workspace.TaskStatus) {
-	h.log(t, strings.TrimSpace(s.State+": "+s.Detail))
 	cancelled := false
 	recorded, err := workspace.UpdateTaskStatus(h.C, t, func(cur *workspace.TaskStatus) {
 		cancelled = cur.Cancel
+		if cancelled && s.State == workspace.TaskWaiting {
+			s.State, s.Detail = workspace.TaskEnded, cancelledDetail
+		}
 		if cancelled && s.State == workspace.TaskEnded {
 			s.Cancel, s.StartFailed = true, false
 		}
 		*cur = s
 	})
+	h.log(t, strings.TrimSpace(s.State+": "+s.Detail))
 	if err != nil {
 		h.log(t, "cannot record the end: "+err.Error())
 		return
@@ -1276,7 +1314,7 @@ func Cancel(h Host, o CancelOptions) error {
 			"emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	}
 	// A runner stopped before its session began dies of the signal without recording why.
-	h.settle(t, "cancelled (emu task cancel)", false)
+	h.settle(t, cancelledDetail, false)
 	t, _ = workspace.FindTask(h.C, parent, o.Name)
 	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept: %s\n", t.Name, stateWord(t.Status.Current()), importTry)
 	return nil

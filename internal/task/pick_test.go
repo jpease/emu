@@ -136,8 +136,8 @@ func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
 	}{
 		{"", "", []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose"}},
 		{"", "sonnet", []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose", "--model", "sonnet"}},
-		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "fix the login"}},
-		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "fix the login"}},
+		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "--", "fix the login"}},
+		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "--", "fix the login"}},
 	} {
 		t.Run(string(tc.tool)+"/"+tc.model, func(t *testing.T) {
 			f := newListed(t)

@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,6 +66,23 @@ func TestWorktreeUsesMainRepoTable(t *testing.T) {
 	p.Apply(&o, wt, driver.Defaults{})
 	if o.Net != "llm" || o.Image != "web-test" {
 		t.Errorf("Apply on the worktree: net %q image %q, want llm and web-test", o.Net, o.Image)
+	}
+}
+
+// A tick for a linked worktree fails on a fault in its main repo's table: dropping it would run with the defaults.
+func TestLoadPolicyForAWorktreeKeepsItsMainReposFaults(t *testing.T) {
+	main, wt := worktreeFixture(t)
+	cfg := t.TempDir()
+	for name, bad := range repoFaults {
+		text := fmt.Sprintf("[repo.%q]\n%s\n", main, bad)
+		for _, own := range []string{"", fmt.Sprintf("[repo.%q]\nnet = \"llm\"\n", wt)} {
+			if err := os.WriteFile(filepath.Join(cfg, PolicyFile), []byte(text+own), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadPolicyFor(cfg, wt); err == nil {
+				t.Errorf("%s (own table %v): the main repo's fault was ignored", name, own != "")
+			}
+		}
 	}
 }
 

@@ -31,7 +31,7 @@ type credentialDoc struct {
 }
 
 // parseCredentials checks every [credential.NAME] table into p.credentials, and refuses a session variable or source
-// named by two tables.
+// named by two tables. A table's source may also be one of its own session variables.
 func (p *Policy) parseCredentials(name string, docs map[string]credentialDoc) []error {
 	var errs []error
 	if len(docs) > maxCredentials {
@@ -46,7 +46,7 @@ func (p *Policy) parseCredentials(name string, docs map[string]credentialDoc) []
 			continue
 		}
 		for _, v := range slices.Concat([]string{c.Source}, c.URLEnv, c.TokenEnv) {
-			if o, dup := owner[v]; dup {
+			if o, dup := owner[v]; dup && o != n { // within a table, only source may repeat a session variable
 				errs = append(errs, fmt.Errorf("%s: [credential.%s]: %s is also named by [credential.%s]", name, n, v, o))
 			}
 			owner[v] = n
@@ -146,38 +146,36 @@ func resolveCredentialRepo(s policySettings, r *settings, check func(key string,
 	}
 }
 
-// checkCredentialNames refuses a repo's credentials naming no [credential] table or one twice, and credential_paths
-// for a credential the repo does not get or wider than the table's paths.
-func (p *Policy) checkCredentialNames(name string) []error {
+// checkCredentialNames refuses the credentials of the [repo] table at path naming no [credential] table or one twice,
+// and credential_paths for a credential the repo does not get or wider than the table's paths.
+func (p *Policy) checkCredentialNames(name, path string) []error {
 	var errs []error
-	for _, path := range slices.Sorted(maps.Keys(p.repos)) {
-		r := p.repos[path]
-		at := func(key string) string { return fmt.Sprintf("%s: [repo.%q]: %s", name, path, key) }
-		seen := map[string]bool{}
-		for _, n := range r.creds {
-			if _, ok := p.credentials[n]; !ok {
-				errs = append(errs, fmt.Errorf("%s: %q names no [credential.%s] table", at("credentials"), n, n))
-			}
-			if seen[n] {
-				errs = append(errs, fmt.Errorf("%s: %q is listed twice", at("credentials"), n))
-			}
-			seen[n] = true
+	r := p.repos[path]
+	at := func(key string) string { return fmt.Sprintf("%s: [repo.%q]: %s", name, path, key) }
+	seen := map[string]bool{}
+	for _, n := range r.creds {
+		if _, ok := p.credentials[n]; !ok {
+			errs = append(errs, fmt.Errorf("%s: %q names no [credential.%s] table", at("credentials"), n, n))
 		}
-		for _, n := range slices.Sorted(maps.Keys(r.credPaths)) {
-			c, ok := p.credentials[n]
-			switch {
-			case !ok:
-				errs = append(errs, fmt.Errorf("%s: no [credential.%s] table", at("credential_paths."+n), n))
-				continue
-			case r.creds != nil && !seen[n]:
-				errs = append(errs, fmt.Errorf("%s: the repo's credentials leave %q out", at("credential_paths."+n), n))
-				continue
-			}
-			for _, q := range r.credPaths[n] {
-				if !narrows(q, c.Paths) {
-					errs = append(errs, fmt.Errorf("%s: %q is not within the table's paths (%s)", at("credential_paths."+n), q,
-						strings.Join(c.Paths, " ")))
-				}
+		if seen[n] {
+			errs = append(errs, fmt.Errorf("%s: %q is listed twice", at("credentials"), n))
+		}
+		seen[n] = true
+	}
+	for _, n := range slices.Sorted(maps.Keys(r.credPaths)) {
+		c, ok := p.credentials[n]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: no [credential.%s] table", at("credential_paths."+n), n))
+			continue
+		case r.creds != nil && !seen[n]:
+			errs = append(errs, fmt.Errorf("%s: the repo's credentials leave %q out", at("credential_paths."+n), n))
+			continue
+		}
+		for _, q := range r.credPaths[n] {
+			if !narrows(q, c.Paths) {
+				errs = append(errs, fmt.Errorf("%s: %q is not within the table's paths (%s)", at("credential_paths."+n), q,
+					strings.Join(c.Paths, " ")))
 			}
 		}
 	}

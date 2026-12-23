@@ -170,7 +170,7 @@ func taskRepoPolicyBy(c *config.Config, t workspace.Task, resolve func(string) (
 	if err != nil {
 		return "", nil, err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	return root.String(), p, err
 }
 

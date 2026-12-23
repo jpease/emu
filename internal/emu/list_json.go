@@ -214,7 +214,7 @@ func listJSON(c *config.Config, inv workspace.Inventory) error {
 func workspaceBranches(c *config.Config, ws []workspace.Info) ([][]importer.BranchStatus, []string) {
 	out := make([][]importer.BranchStatus, len(ws))
 	var notes []string
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return out, nil // workStates already reported it
 	}

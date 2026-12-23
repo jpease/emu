@@ -186,7 +186,7 @@ func (d *Driver) verifyPlan(ctx context.Context, job importer.VerifyJob) (sessio
 // shm (as the container route's verify gets it), and for a job with Docker the engine's memory and the image route as
 // its mirror, the only way its engine pulls (D-473).
 func (d *Driver) verifyLinuxPlan(ctx context.Context, p *sessionPlan, job importer.VerifyJob) error {
-	pol, err := policy.LoadPolicy(d.c.ConfigDir)
+	pol, err := policy.Load(d.c)
 	if err != nil {
 		return err
 	}

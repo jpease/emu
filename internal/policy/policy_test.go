@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -249,6 +250,22 @@ func TestLoadGlobalPolicyIgnoresRepoTables(t *testing.T) {
 	if _, err := LoadGlobalPolicy(t.TempDir()); err != nil {
 		t.Errorf("no policy file: %v", err)
 	}
+	for _, tc := range []struct {
+		text string
+		ok   bool
+	}{
+		{"vm_dir = \"/vms\"\n[repo.\"/r\"]\ntiemout = \"1h\"\n", true},
+		{"vm_dir = \"/vms\"\n[repo.\"/r\"]\nmem = 6\n", true},
+		{"vm_dir = \"/vms\"\ntiemout = \"1h\"\n", false},
+	} {
+		if err := os.WriteFile(filepath.Join(cfg, PolicyFile), []byte(tc.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := LoadGlobalPolicy(cfg)
+		if (err == nil) != tc.ok || (tc.ok && p.VMDir != "/vms") {
+			t.Errorf("%q: %v", tc.text, err)
+		}
+	}
 }
 
 func TestParsePolicyUnknownKeyIsShortAndSuggests(t *testing.T) {
@@ -386,6 +403,34 @@ func TestLoadPolicyForSkipsOtherReposFaults(t *testing.T) {
 	if _, err := LoadPolicyFor(cfg, mine); err == nil {
 		t.Error("a bad global value was ignored")
 	}
+
+	for name, bad := range repoFaults {
+		write(fmt.Sprintf("[repo.%q]\nnet = \"llm\"\n[repo.%q]\n%s\n", mine, other, bad))
+		if _, err := LoadPolicy(cfg); err == nil {
+			t.Errorf("%s: LoadPolicy accepted it", name)
+		}
+		p, err := LoadPolicyFor(cfg, mine)
+		if err != nil {
+			t.Errorf("%s: LoadPolicyFor: %v", name, err)
+		} else if _, ok := p.RepoTable(other); ok {
+			t.Errorf("%s: the faulty table was kept", name)
+		} else if _, ok := p.RepoTable(mine); !ok {
+			t.Errorf("%s: own table dropped", name)
+		}
+		if _, err := LoadGlobalPolicy(cfg); err != nil {
+			t.Errorf("%s: LoadGlobalPolicy: %v", name, err)
+		}
+		write(fmt.Sprintf("[repo.%q]\n%s\n", mine, bad))
+		if _, err := LoadPolicyFor(cfg, mine); err == nil {
+			t.Errorf("%s: ignored in the repo's own table", name)
+		}
+	}
+}
+
+// repoFaults are a [repo] table's content with each kind of fault that is still valid TOML.
+var repoFaults = map[string]string{
+	"unknown key": `tiemout = "1h"`, "wrong type": `mem = 6`, "mcp name": `mcp = ["nosuch"]`,
+	"credential name": `credentials = ["nosuch"]`, "bad value": `net = "x"`,
 }
 
 // A path with a space is one entry of a path list, and is told apart from two entries: policy show prints the list as a

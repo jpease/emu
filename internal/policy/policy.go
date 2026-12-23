@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,7 +165,7 @@ type policyDoc struct {
 	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
 	Credential map[string]credentialDoc  `toml:"credential"`
 	MachineCap *int                      `toml:"machine_cap"`
-	Repo       map[string]policySettings `toml:"repo"`
+	Repo       map[string]toml.Primitive `toml:"repo"` // each decoded by itself (decodeRepoTables)
 }
 
 // Policy is the parsed, validated policy file.
@@ -252,17 +253,41 @@ type settings struct {
 	ciPaths       []string                       // ci_paths, cleaned
 }
 
-// undecodedKeys are the keys of the file that no field of policyDoc reads, without the entries of a task_tools table:
-// its tool names are data, checked by resolveTaskTools.
-func undecodedKeys(md toml.MetaData) []toml.Key {
+// undecodedKeys are the keys that no field reads, of the [repo] table at path table, or of the rest of the file when
+// table is "". The entries of a task_tools table are left out: its tool names are data, checked by resolveTaskTools.
+func undecodedKeys(keys []toml.Key, table string) []toml.Key {
 	var out []toml.Key
-	for _, k := range md.Undecoded() {
-		if k[0] == "task_tools" || (len(k) > 3 && k[0] == "repo" && k[2] == "task_tools") {
-			continue
+	for _, k := range keys {
+		inRepo := k[0] == "repo"
+		switch {
+		case inRepo != (table != ""), inRepo && (len(k) < 3 || k[1] != table):
+		case k[0] == "task_tools", inRepo && len(k) > 3 && k[2] == "task_tools":
+		default:
+			out = append(out, k)
 		}
-		out = append(out, k)
 	}
 	return out
+}
+
+// decodeRepoTables decodes each [repo."PATH"] table by itself, so that a fault stays with its table: one with a value
+// of the wrong type or an unknown key is left out of repos, and reported, in errs or extra, only when concerns names it.
+func decodeRepoTables(name string, md toml.MetaData, tables map[string]toml.Primitive, concerns func(k ...string) bool) (repos map[string]policySettings, extra []toml.Key, errs []error) {
+	repos = map[string]policySettings{}
+	for _, path := range slices.Sorted(maps.Keys(tables)) {
+		var s policySettings
+		err := md.PrimitiveDecode(tables[path], &s)
+		unknown := undecodedKeys(md.Undecoded(), path)
+		switch {
+		case err == nil && len(unknown) == 0:
+			repos[path] = s
+		case !concerns(path):
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		default:
+			extra = append(extra, unknown...)
+		}
+	}
+	return repos, extra, errs
 }
 
 // didYouMean is "; did you mean timeout?" for the unknown keys whose last name is one edit or two from a policy key, or
@@ -307,7 +332,16 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	if extra := undecodedKeys(md); len(extra) > 0 {
+	var repos map[string]policySettings
+	var repoExtra []toml.Key
+	if withRepos {
+		var errs []error
+		repos, repoExtra, errs = decodeRepoTables(name, md, doc.Repo, concerns)
+		if err := errors.Join(errs...); err != nil {
+			return nil, err
+		}
+	}
+	if extra := append(undecodedKeys(md.Undecoded(), ""), repoExtra...); len(extra) > 0 {
 		keys := make([]string, len(extra))
 		for i, k := range extra {
 			keys[i] = k.String()
@@ -322,10 +356,6 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	}
 	for _, k := range repoOnlyKeys(doc.policySettings) {
 		errs = append(errs, fmt.Errorf("%s: %s: only allowed inside a [repo.\"PATH\"] table, never globally", name, k))
-	}
-	repos := doc.Repo
-	if !withRepos {
-		repos = nil
 	}
 	errs = append(errs, p.parseRepoTables(name, repos, concerns)...)
 	if p.AllowDev, err = proxy.ParseHosts(name+": allow_dev", strings.Join(doc.AllowDev, "\n")); err != nil {
@@ -344,8 +374,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
 	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
-	errs = append(append(append(errs, p.checkMCPNames(name)...), p.parseCredentials(name, doc.Credential)...),
-		p.checkCredentialNames(name)...)
+	errs = append(append(errs, p.parseCredentials(name, doc.Credential)...), p.checkRepoNames(name, concerns)...)
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -381,6 +410,23 @@ func (p *Policy) parseRepoTables(name string, repos map[string]policySettings, c
 		}
 		cleaned[k] = path
 		p.repos[k] = r
+	}
+	return errs
+}
+
+// checkRepoNames checks the names each [repo] table takes from the global tables. A faulty table that concerns does
+// not name is dropped from p.repos without an error.
+func (p *Policy) checkRepoNames(name string, concerns func(k ...string) bool) []error {
+	var errs []error
+	for _, path := range slices.Sorted(maps.Keys(p.repos)) {
+		found := append(p.checkMCPNames(name, path), p.checkCredentialNames(name, path)...)
+		switch {
+		case len(found) == 0:
+		case concerns(path):
+			errs = append(errs, found...)
+		default:
+			delete(p.repos, path)
+		}
 	}
 	return errs
 }
@@ -546,7 +592,7 @@ func resolveLimits(s policySettings, r *settings, check func(key string, err err
 }
 
 // LoadGlobalPolicy is LoadPolicy for a caller that needs only the global keys (vm_dir): it does not read the [repo]
-// tables, so one whose path is gone, or that is malformed, cannot fail it. The unattended reaper uses it, so the
+// tables, so one whose path is gone, or that has a bad value, an unknown key or a wrong type, cannot fail it. The unattended reaper uses it, so the
 // enforcement that outlives a killed emu run does not depend on an unrelated table (#368).
 func LoadGlobalPolicy(dir string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
@@ -565,19 +611,30 @@ func LoadGlobalPolicy(dir string) (*Policy, error) {
 func LoadPolicy(dir string) (*Policy, error) { return loadPolicy(dir, "") }
 
 // LoadPolicyFor is LoadPolicy for the unattended schedule agent, which acts for the repo at root: a [repo] table of
-// another repo whose path is gone, is not a directory, duplicates another or holds an invalid setting is skipped
-// rather than failing the load, so one repo's table cannot break another's schedule: root never reads it, and the
-// interactive commands still fail on it. A fault of root's own table still fails (#368). A file that is not valid
-// TOML, or that has a bad global key, fails for every repo.
+// another repo whose path is gone, is not a directory, duplicates another or holds an unknown key or an invalid setting
+// is skipped rather than failing the load, so one repo's table cannot break another's schedule: root never reads it,
+// and the interactive commands still fail on it. A fault of root's own table, or of its main repo's when root is a
+// linked worktree, still fails (#368). A file that is not valid TOML, or that has a bad global key, fails for every
+// repo.
 func LoadPolicyFor(dir, root string) (*Policy, error) { return loadPolicy(dir, filepath.Clean(root)) }
 
-// concernsRepo returns a test for whether any of the given [repo] paths is the repo at only; every path is when only
-// is empty.
+// Load is LoadPolicy of c's policy file, scoped to c.PolicyRepo (LoadPolicyFor) when that is set.
+func Load(c *config.Config) (*Policy, error) {
+	if c.PolicyRepo != "" {
+		return LoadPolicyFor(c.ConfigDir, c.PolicyRepo)
+	}
+	return LoadPolicy(c.ConfigDir)
+}
+
+// concernsRepo returns a test for whether any of the given [repo] paths is the repo at only, or the main repo of the
+// linked worktree at only; every path is when only is empty.
 func concernsRepo(only string) func(k ...string) bool {
 	if only == "" {
 		return func(...string) bool { return true }
 	}
 	real, rerr := filepath.EvalSymlinks(only)
+	ctx := context.Background()
+	common, linked := repo.LinkedCommonDir(ctx, only)
 	return func(k ...string) bool {
 		for _, x := range k {
 			if x = filepath.Clean(x); x == only || (rerr == nil && x == real) {
@@ -586,9 +643,24 @@ func concernsRepo(only string) func(k ...string) bool {
 			if e, err := filepath.EvalSymlinks(x); err == nil && rerr == nil && e == real {
 				return true
 			}
+			if linked && rerr == nil && filepath.IsAbs(x) && hasWorktree(ctx, x, common, real) {
+				return true
+			}
 		}
 		return false
 	}
+}
+
+// repoDir is the directory k of a [repo] table of the policy at path.
+func repoDir(path, k string) (os.FileInfo, error) {
+	fi, err := os.Stat(k)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf(`%s: [repo.%q]: the path does not exist; fix the path or remove the table`, path, k)
+	case !fi.IsDir():
+		return nil, fmt.Errorf(`%s: [repo.%q]: the path is not a directory; name the repo's root directory`, path, k)
+	}
+	return fi, nil
 }
 
 // loadPolicy does LoadPolicy's work; a non-empty only names the one repo whose table faults are reported.
@@ -601,7 +673,8 @@ func loadPolicy(dir, only string) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := parsePolicy(path, string(b), true, concernsRepo(only))
+	concerns := concernsRepo(only)
+	p, err := parsePolicy(path, string(b), true, concerns)
 	if err != nil {
 		return nil, err
 	}
@@ -609,16 +682,10 @@ func loadPolicy(dir, only string) (*Policy, error) {
 	var errs []error
 	seen := map[string]os.FileInfo{} // resolved path -> its info, to catch two tables naming one directory
 	for _, k := range slices.Sorted(maps.Keys(p.repos)) {
-		fi, err := os.Stat(k)
-		switch {
-		case err != nil:
-			if concernsRepo(only)(k) {
-				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the path does not exist; fix the path or remove the table`, path, k))
-			}
-			continue
-		case !fi.IsDir():
-			if concernsRepo(only)(k) {
-				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the path is not a directory; name the repo's root directory`, path, k))
+		fi, err := repoDir(path, k)
+		if err != nil {
+			if concerns(k) {
+				errs = append(errs, err)
 			}
 			continue
 		}
@@ -629,7 +696,7 @@ func loadPolicy(dir, only string) (*Policy, error) {
 			}
 		}
 		if dup != "" {
-			if concernsRepo(only)(dup, k) {
+			if concerns(dup, k) {
 				errs = append(errs, fmt.Errorf(`%s: [repo.%q] and [repo.%q] name the same directory; merge them into one table`, path, dup, k))
 			}
 			continue
@@ -966,7 +1033,7 @@ func FormatEffective(es []Effective) string {
 // ApplyPolicy fills o from the policy for repo (the resolved root) and refuses a run that still has no tool. def is
 // the defaults of the backend the session takes.
 func ApplyPolicy(c *config.Config, o *driver.RunOptions, repo string, def driver.Defaults) error {
-	p, err := LoadPolicy(c.ConfigDir)
+	p, err := Load(c)
 	if err != nil {
 		return err
 	}

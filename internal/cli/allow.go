@@ -124,7 +124,7 @@ func parsePolicyCheck(args []string) (Command, error) {
 }
 
 func (o policyCheckCommand) Exec(c *config.Config) error {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}
@@ -430,7 +430,7 @@ func (o deniedAllowCommand) Exec(c *config.Config) error {
 func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) error {
 	key := policy.AllowKey(o.net)
 	path := filepath.Join(c.ConfigDir, policy.PolicyFile)
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 		return nil
 	}
 	if o.root != "" {
-		table, err := policy.AddRepoAllowHost(c.ConfigDir, o.root, key, o.host)
+		table, err := policy.AddRepoAllowHost(c, o.root, key, o.host)
 		if err != nil {
 			return err
 		}
@@ -474,7 +474,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 		_, _ = fmt.Fprintln(w, "no reload needed: each session of the repo gets it when it starts, and sessions already running keep the hosts they started with")
 		return nil
 	}
-	if err := policy.AddAllowHost(c.ConfigDir, key, o.host); err != nil {
+	if err := policy.AddAllowHost(c, key, o.host); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "added %s to %s in %s\n", o.host, key, path)

@@ -73,7 +73,8 @@ emu land ~/src/app                                      # every finished task's 
     (`it was cancelled: send it text to continue ...`). A lead agent is told that only the owner continues a task
     the owner cancelled.
   - The exception is a task whose session never started for a reason of emu's or the machine's: the proxy did
-    not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued, or
+    not come up, docker refused the container (exit 125 or 127), its runner could not start or died while queued,
+    a start or send was interrupted before its runner was recorded (a minute later the task reads `ended`), or
     an error of emu's came before the session. Its record has `start_failed`, and its `detail` starts
     `the session did not start`. A start of its name starts it again on the same workspace and base branch, with the
     new prompt, tool and model, after the line `task NAME: its last start's session never started; starting it again under its name`.
@@ -257,7 +258,7 @@ emu land ~/src/app                                      # every finished task's 
   - The new session keeps the first one's options: the tool the first session ran (not the policy's current one),
     the repo's caps, `--net llm` unless `task_net`, and the no-prompt mode unless `task_yolo = false`.
   - The resume forms are `claude -p --resume ID TEXT --output-format stream-json --verbose`, `codex exec resume ID
-    --json TEXT` and `omp -p --mode json -r ID TEXT`; the live per-tool check is tracked separately.
+    --json TEXT` and `omp -p --mode json -r ID -- TEXT`; the live per-tool check is tracked separately.
   - When the session exits 0 its work is imported again (the branch tip moves, so the branch state drops back to
     `imported`), or the task waits again if it asked more.
   - A send to a task whose `retry_at` has not come is accepted, with a line saying until when the provider's limit
@@ -596,7 +597,8 @@ no conflicts
   - A note from an earlier session of the same workspace stays until the agent writes a new one. For a task
     resumed by `send`, emu versions it: it stores the note's SHA-256 on resuming. A note with that digest
     when the resumed session ends is the earlier session's, so it neither holds the task waiting nor appears in
-    `result` (`notes` says it is withheld). Nothing is written into HOME.
+    `result` (`notes` says it is withheld). A send that never ran a session withholds no note: `result` shows what
+    it showed before that send. Nothing is written into HOME.
 - **Session end:** at a terminal, `emu run` prints the note after its end-of-session lines and before it offers the
   import (`==> the agent's handoff note (its words, not emu's; ~/emu-handoff.md):`). With stdout piped it prints
   none of it; a program reads it with `emu task result`. A note that could not be read is reported as such, never
@@ -611,6 +613,9 @@ no conflicts
 - `imported`;
 - `refused`: naming `emu import --task NAME`;
 - `ended`: without an import.
+
+It also notifies when a `send --base` could not reset the workspace: the text sent was not delivered, and the task is
+still imported.
 
 - The title is `emu task NAME` and the text starts with the repo directory's name. The rest is emu's own words: no
   handoff note, question, branch name, output or error text reaches a notification.

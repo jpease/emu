@@ -952,7 +952,7 @@ func TestTaskStartTakesOnlyAListedToolAndModel(t *testing.T) {
 		t.Fatalf("task_start = %v; want the running task", started)
 	}
 	f.runRunner(t, f.runners()[0])
-	if s := f.ranSessions(); len(s) != 1 || s[0].Tool != "codex" || !slices.Equal(s[0].Extra, []string{"exec", "--json", "--model", "gpt-5.2", "fix the login"}) {
+	if s := f.ranSessions(); len(s) != 1 || s[0].Tool != "codex" || !slices.Equal(s[0].Extra, []string{"exec", "--json", "--model", "gpt-5.2", "--", "fix the login"}) {
 		t.Fatalf("sessions %+v; want one on codex with --model gpt-5.2", s)
 	}
 	for i, args := range []string{

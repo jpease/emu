@@ -282,7 +282,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 	if err != nil {
 		return taskDoctor{}, err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return taskDoctor{}, err
 	}

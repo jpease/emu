@@ -65,7 +65,7 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

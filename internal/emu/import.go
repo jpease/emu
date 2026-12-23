@@ -24,6 +24,7 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 	if err != nil {
 		return err
 	}
+	c = tickConfig(c, root)
 	slug, err := repopkg.SlugOf(root)
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ func taskRootBy(c *config.Config, t workspace.Task, resolve func(string) (repopk
 // findTask is task name of the repo whose tasks the work tree at root names: root's own, or its main checkout's when
 // root is a linked worktree with no [repo] table of its own (Policy.TaskRepo, D-240).
 func findTask(c *config.Config, root repopkg.Path, name repopkg.TaskName) (workspace.Task, error) {
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return workspace.Task{}, err
 	}
@@ -125,7 +126,7 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 	if err := workspace.Admit(context.Background(), c, slug, root, false, false); err != nil {
 		return err
 	}
-	p, err := policy.LoadPolicy(c.ConfigDir)
+	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}

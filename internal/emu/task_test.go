@@ -44,7 +44,7 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 		t.Errorf("default task_yolo: tool args %q lack claude's no-prompt flag", args)
 	}
 	p = taskPolicy(t, root, "", "tool = \"codex\"\ntask_net = \"dev\"\ntask_yolo = false\n")
-	if o, err = TaskOptions(p, root, "fix it", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "fix it"}) {
+	if o, err = TaskOptions(p, root, "fix it", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "--", "fix it"}) {
 		t.Fatalf("task_net = dev, task_yolo = false: %+v, %v", o, err)
 	}
 	if args := driver.ToolArgs(o); slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
@@ -190,8 +190,8 @@ func TestTaskOptionsPick(t *testing.T) {
 		want  []string
 	}{
 		{"", "opus", []string{"-p", "p", "--output-format", "stream-json", "--verbose", "--model", "opus"}},
-		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "p"}},
-		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "p"}},
+		{tool.ToolCodex, "gpt-5.2", []string{"exec", "--json", "--model", "gpt-5.2", "--", "p"}},
+		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "--", "p"}},
 		{tool.ToolClaude, "", []string{"-p", "p", "--output-format", "stream-json", "--verbose"}},
 	} {
 		o, err := TaskOptions(list, root, "p", tc.tool, tc.model, nil)

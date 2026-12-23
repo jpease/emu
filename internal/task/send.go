@@ -120,8 +120,8 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string, surfac
 			return
 		}
 		prev = *cur
+		cur.BeginSend(digest, now)
 		cur.Status = workspace.TaskStatus{State: workspace.TaskRunning, Detail: "resuming the conversation on text from emu task send", Updated: now}
-		cur.StaleNote, cur.CancelBy = digest, ""
 		moved = true
 	})
 	if err == nil && !moved {
@@ -140,7 +140,8 @@ func (h Host) resume(t, prev workspace.Task, root repo.Path, o SendOptions, slot
 		// Nothing was sent, so a failed send does not extend the waiting cap.
 		_, _ = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
 			if cur.Status.State == workspace.TaskRunning && cur.Status.PID == 0 {
-				cur.Status, cur.CancelBy = prev.Status, prev.CancelBy
+				cur.SendUndelivered()
+				cur.Status = prev.Status
 			}
 		})
 		return fmt.Errorf("cannot start the runner that resumes task %s: %w", t.Name, err)

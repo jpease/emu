@@ -57,6 +57,50 @@ type Task struct {
 	// Issues are the numbers of the repo's issues_repo issues the caller named at start (emu task start --issue,
 	// task_start issues, D-522): never their text. Every session of the task stages them afresh as $EMU_CONTEXT/issue-N.md.
 	Issues []int
+	// Before is what the latest emu task send replaced in this record, kept until it is known whether that send ran a
+	// session; nil before the first send and after an undelivered one.
+	Before *BeforeSend
+}
+
+// BeforeSend is the StaleNote and CancelBy a task had before emu task send replaced them.
+type BeforeSend struct {
+	StaleNote string  `json:"stale_note,omitempty"`
+	CancelBy  Surface `json:"cancel_by,omitempty"`
+}
+
+// BeginSend records that a send begins at now, with digest as the version of the note in HOME: a cancel that stopped
+// the task is over. It reads the status the send finds, so it runs before the status changes. After a send that never
+// ran a session, the note to withhold stays the one that send found.
+func (t *Task) BeginSend(digest string, now time.Time) {
+	before := &BeforeSend{StaleNote: t.StaleNote, CancelBy: t.CancelBy}
+	if t.Before != nil && t.Status.CurrentAt(now).StartFailed {
+		before.StaleNote = t.Before.StaleNote
+	}
+	t.Before = before
+	t.StaleNote, t.CancelBy = digest, ""
+}
+
+// SendUndelivered puts back what BeginSend replaced, for a send whose text never reached a session. A cancel that
+// arrived meanwhile is kept, and the owner's hold always wins. Without a BeforeSend it does nothing.
+func (t *Task) SendUndelivered() {
+	if t.Before == nil {
+		return
+	}
+	t.StaleNote = t.Before.StaleNote
+	if t.CancelBy == "" || t.Before.CancelBy == SurfaceTerminal {
+		t.CancelBy = t.Before.CancelBy
+	}
+	t.Before = nil
+}
+
+// EarlierNote reports whether the handoff note with digest is one an earlier session wrote, as a reader takes the task
+// at now. While the task is StartFailed the latest send ran no session, so only what was stale before it is.
+func (t Task) EarlierNote(digest string, now time.Time) bool {
+	stale := t.StaleNote
+	if t.Before != nil && t.Status.CurrentAt(now).StartFailed {
+		stale = t.Before.StaleNote
+	}
+	return stale != "" && stale == digest
 }
 
 // AtSeed reports whether commit is one the task's workspace was seeded with (Seed or TrunkSeed) or reset to
@@ -169,13 +213,15 @@ func (s TaskStatus) Current() TaskStatus { return s.CurrentAt(time.Now()) }
 
 // CurrentAt is s as a reader should take it at now: a running or queued task whose runner is gone ended without
 // recording why (a task a send just moved to running, or a start just queued, has no runner yet, which it gets a minute
-// to record), and a waiting task past WaitingCap ended without an answer.
+// to record; a running task that recorded none by then ran no session and is StartFailed, unless cancelled), and a waiting task past WaitingCap ended without an answer.
 func (s TaskStatus) CurrentAt(now time.Time) TaskStatus {
 	switch {
 	case (s.State == TaskRunning || s.State == TaskQueued) && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
 		// moved by a send or queued by a start; its runner has not recorded itself yet
 	case s.State == TaskQueued && !s.Live():
 		s.State, s.Detail, s.PID, s.PIDStart, s.StartFailed = TaskEnded, "the task's runner exited while it was queued for a machine slot; its session never started", 0, 0, true
+	case s.State == TaskRunning && s.PID == 0:
+		s.State, s.Detail, s.StartFailed = TaskEnded, "the session did not start: no runner was recorded for it", !s.Cancel
 	case s.State == TaskRunning && !s.Live():
 		s.State, s.Detail, s.PID, s.PIDStart = TaskEnded, "the task's runner exited without recording an end", 0, 0
 	case s.State == TaskWaiting && now.Sub(s.Updated) > WaitingCap:
@@ -205,6 +251,8 @@ type taskRecord struct {
 	ResetSeed string  `json:"reset_seed,omitempty"`
 	Issues    []int   `json:"issues,omitempty"`
 	CancelBy  Surface `json:"cancel_by,omitempty"`
+	// Before is Task's field of the same name.
+	Before *BeforeSend `json:"before_send,omitempty"`
 }
 
 func tasksDir(c *config.Config) string { return filepath.Join(c.StateDir, "tasks") }
@@ -230,7 +278,7 @@ func parseTask(b []byte, parent repo.Slug, name repo.TaskName) (Task, error) {
 	}
 	t := Task{Name: name, Repo: r.Repo, Parent: parent, Slug: slug, Base: r.Base, Created: r.Created, Tool: r.Tool, Session: r.Session,
 		StaleNote: r.StaleNote, Model: r.Model, Seed: r.Seed, TrunkSeed: r.TrunkSeed, ResetBase: r.ResetBase, ResetSeed: r.ResetSeed,
-		Issues: r.Issues, CancelBy: r.CancelBy}
+		Issues: r.Issues, CancelBy: r.CancelBy, Before: r.Before}
 	if r.Status != nil {
 		switch r.Status.State {
 		case "", TaskQueued, TaskRunning, TaskWaiting, TaskEnded, TaskImported, TaskRefused:
@@ -262,7 +310,7 @@ func validRecordRefs(r taskRecord) bool {
 func writeTask(c *config.Config, t Task) error {
 	rec := taskRecord{Name: t.Name.String(), Repo: t.Repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Base: t.Base,
 		Created: t.Created, Tool: t.Tool, Session: t.Session, StaleNote: t.StaleNote, Model: t.Model, Seed: t.Seed, TrunkSeed: t.TrunkSeed,
-		ResetBase: t.ResetBase, ResetSeed: t.ResetSeed, Issues: t.Issues, CancelBy: t.CancelBy}
+		ResetBase: t.ResetBase, ResetSeed: t.ResetSeed, Issues: t.Issues, CancelBy: t.CancelBy, Before: t.Before}
 	if t.Status != (TaskStatus{}) {
 		rec.Status = &t.Status
 	}

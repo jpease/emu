@@ -84,12 +84,16 @@ func (p *Policy) matchWorktree(root string) string {
 		return ""
 	}
 	for _, k := range slices.Sorted(maps.Keys(p.repos)) {
-		if g, err := filepath.EvalSymlinks(filepath.Join(k, ".git")); err != nil || g != common {
-			continue
-		}
-		if repo.ListsWorktree(ctx, k, realRoot) {
+		if hasWorktree(ctx, k, common, realRoot) {
 			return k
 		}
 	}
 	return ""
+}
+
+// hasWorktree reports whether the repo at table is the main repo of the linked worktree at realRoot, whose common git
+// directory is common: table/.git resolves to common, and the repo's own `git worktree list` names realRoot.
+func hasWorktree(ctx context.Context, table, common, realRoot string) bool {
+	g, err := filepath.EvalSymlinks(filepath.Join(table, ".git"))
+	return err == nil && g == common && repo.ListsWorktree(ctx, table, realRoot)
 }
