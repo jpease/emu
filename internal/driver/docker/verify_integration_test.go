@@ -20,7 +20,7 @@ import (
 // Its non-zero exit flags the branch in the import summary and in emu review (text and --json), the import still
 // writes the ref, and the run's network is gone afterwards.
 func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
 		`echo agent > from-agent.txt && git add -A && git commit -qm "from agent"`)
@@ -90,7 +90,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 // with the base's report (the same command run on the branch's base) decides the flag. The command copies a tracked
 // results file to the report path and always exits 1, so the exit status alone would flag every branch.
 func TestContainerVerifyReportDecidesFlag(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	junit := func(failing ...string) string {
 		var b strings.Builder
@@ -164,7 +164,7 @@ func TestContainerVerifyReportDecidesFlag(t *testing.T) {
 // registry proxy, and nothing else: an unlisted host (GitHub) is refused by the proxy, a direct connection fails, and
 // the report names the hosts. The run's network and its entry of per-session hosts are gone afterwards.
 func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
 		`echo agent > from-agent.txt && git add -A && git commit -qm "from agent"`)

@@ -302,7 +302,7 @@ func mcpTestState(t *testing.T, repoPath, token string) (cfg, state string) {
 // enable gets 404, and the fake server named directly does not connect. The token is in none of the session's
 // processes, the containers' inspect output, the gateway's log, the audit log, the queue or emu's output.
 func TestMCPGatewayDockerSession(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	image := mcpTestGatewayImage(t)
 	startMCPServer(t)
 	repoPath := newRepo(t, "go.mod")

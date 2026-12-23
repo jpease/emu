@@ -10,6 +10,6 @@ import (
 func needDocker(t *testing.T) {
 	t.Helper()
 	if exec.Command("docker", "info").Run() != nil {
-		t.Skip("Docker is not running")
+		t.Fatal("Docker is not running: these tests need a Docker engine")
 	}
 }

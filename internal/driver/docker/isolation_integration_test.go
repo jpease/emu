@@ -19,7 +19,7 @@ func slugString(repo string) (string, error) {
 // A session on one repo must not change what a session on another repo works on or runs. Containers: each repo has
 // its own workspace and HOME volume, and the agent CLIs on the read-only root come before anything HOME puts on PATH.
 func TestContainerStateIsolatedPerRepo(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	a, b := newRepo(t, "go.mod"), newRepo(t, "go.mod")
 	plant := `
 echo planted > ~/planted
@@ -43,7 +43,7 @@ if touch "$(readlink -f /usr/local/bin/claude)" 2>/dev/null; then echo cli=writa
 // The status probe runs the workspace's git filters (D-007). A clean filter planted in repo A's workspace that lists
 // /ws must find only A's workspace there, though repo B has a workspace too and emu ls probes both.
 func TestContainerStatusProbeSeesOnlyItsWorkspace(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	a, b := newRepo(t, "go.mod"), newRepo(t, "go.mod")
 	for _, r := range []string{a, b} {
 		if res := run(t, r, "run", "--timeout", "5m", "shell", "--", "true"); res.rc != 0 {

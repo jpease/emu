@@ -173,8 +173,8 @@ a confinement failure: check the host's network connection and start the session
 same when an allowed host's CONNECT gets 503 within the helper's 8 s wait (the proxy has no route out, so the lookup
 fails at once); a lookup or connection that takes longer than the wait shows as no answer, which stays a confinement
 failure. `emu run` notes when the running engine's version differs from the one in `$EMU_STATE/verified.json`.
-`just integration`, which runs as its own emu instance, records the version it passed on in the default instance's
-`verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
+On a Linux host `just integration`, which runs as its own emu instance, records the version it passed on in the default
+instance's `verified.json` (`~/.local/state/emu`): the only file a test run writes outside its instance.
 
 Design: D-460 to D-467, D-512 ([DECISIONS.md](../DECISIONS.md)).
 

@@ -5,13 +5,13 @@ package testinstance
 
 import (
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -82,6 +82,9 @@ func OnlyIntegrationTests(dir string) (filtered bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	if len(names) == 0 {
+		return false, fmt.Errorf("no integration test found in %s", dir)
+	}
 	for i, n := range names {
 		names[i] = regexp.QuoteMeta(n)
 	}
@@ -128,23 +131,13 @@ func hasIntegrationConstraint(f *ast.File) bool {
 }
 
 // Image is the instance's own session image (config.EmuEnv's default for it), which BuildCommand builds. The tests
-// never run the default instance's image: a session refuses an image built from other assets than its binary's.
+// never run the default instance's image: a session refuses an image built from other assets than its binary's. The
+// tests build nothing themselves.
 var Image = "emu-" + Name + ".emu:latest"
 
-// BuildCommand builds the instance's images with the branch's binary, run from the checkout's root. The tests build
-// nothing themselves.
-func BuildCommand() string {
-	words := []string{"EMU_INSTANCE=" + Name}
-	keys := make([]string, 0, len(Settings))
-	for k := range Settings {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		words = append(words, k+"="+Settings[k])
-	}
-	return strings.Join(append(words, "bin/emu", "build", "all"), " ")
-}
+// BuildCommand builds the instance's images in the host's Docker, run from the checkout's root with the same
+// environment as the tests (OverrideEnv).
+const BuildCommand = "just integration-images"
 
 // Enter makes this process, and every emu it starts, the instance: EMU_INSTANCE, Settings and EMU_IMAGE (Image)
 // whatever the environment says, and EMU_STATE and EMU_TMP in a new directory under the system temp directory. The

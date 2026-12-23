@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,9 @@ import (
 
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
+	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 )
@@ -53,45 +56,59 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if missing := missingInstanceImage(); missing != "" {
-		fmt.Fprintln(os.Stderr, missing)
+	c, err := instanceReady()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		_ = os.RemoveAll(cfg)
 		leave()
 		os.Exit(1)
 	}
 	code := m.Run()
-	_ = os.RemoveAll(cfg)
-	if code == 0 {
+	if len(linuxOnly) > 0 {
+		fmt.Fprintf(os.Stderr, "NOT RUN on this %s host, which has no container route (DECISIONS D-512); the linux workflow's integration "+
+			"job runs these (%d):\n  %s\n", runtime.GOOS, len(linuxOnly), strings.Join(linuxOnly, "\n  "))
+		if code == 0 && !dockerUsed {
+			fmt.Fprintln(os.Stderr, "FAIL: no selected test can run on this host")
+			code = 1
+		}
+	}
+	if code == 0 && len(linuxOnly) == 0 {
 		recordVerified(filtered)
 	}
-	stopInstanceProxy()
+	// In this process, not with `emu down`, which on macOS stops the instance's proxy VM and leaves its Docker stack.
+	if err := proxy.DockerCompose(c, "down"); err != nil {
+		fmt.Fprintln(os.Stderr, "stopping the tests' proxy:", err)
+	}
+	_ = os.RemoveAll(cfg)
 	leave()
 	os.Exit(code)
 }
 
-// missingInstanceImage is why the tests cannot run: the instance's image is not built, naming the command that builds
-// it; "" when it is, or when Docker does not answer (each test then skips on its own).
-func missingInstanceImage() string {
-	if exec.Command("docker", "info").Run() != nil || exec.Command("docker", "image", "inspect", testinstance.Image).Run() == nil {
-		return ""
+// instanceReady is the tests' instance's config, or why no test can run: Docker does not answer, or the instance's
+// image is missing or was built from other assets, which every session refuses.
+func instanceReady() (*config.Config, error) {
+	c, err := config.LoadConfig()
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Sprintf("%s is not built; build the tests' instance's images from the checkout's root first:\n  %s",
-		testinstance.Image, testinstance.BuildCommand())
-}
-
-// stopInstanceProxy runs `emu down` for the tests' instance, whose proxy and Go module proxy the tests' sessions
-// started; nothing when bin/emu is missing.
-func stopInstanceProxy() {
-	_, file, _, _ := runtime.Caller(0)
-	cmd := exec.Command(filepath.Join(filepath.Dir(file), "..", "..", "..", "bin", "emu"), "down")
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	_ = cmd.Run()
+	if err := dockercli.NeedDocker(context.Background()); err != nil {
+		return nil, err
+	}
+	if err := ensureImage(context.Background(), c); err != nil {
+		why := err.Error()
+		var r sys.Refusal
+		if errors.As(err, &r) {
+			why = r.What // its Try rebuilds the default instance's image
+		}
+		return nil, fmt.Errorf("%s\n  for the tests' own image, from the checkout's root: %s", why, testinstance.BuildCommand)
+	}
+	return c, nil
 }
 
 // recordVerified writes the Docker version and asset digest to verified.json in the default instance's state
-// directory (as emu resolves it with EMU_INSTANCE and EMU_STATE unset) after a full passing run: the default instance's
-// emu run compares the engine's version with it. It is the only file a test run writes outside its own instance. A
-// filtered run (-run) or a missing engine records nothing.
+// directory (as emu resolves it with EMU_INSTANCE and EMU_STATE unset) after a full passing run on a Linux host: the
+// default instance's emu run compares the engine's version with it. It is the only file a test run writes outside its
+// own instance. A filtered run (-run) or a missing engine records nothing.
 func recordVerified(filtered bool) {
 	if filtered || testing.Short() {
 		return
@@ -183,11 +200,32 @@ func newRepo(t *testing.T, marker string) string {
 	return repo
 }
 
+// linuxOnly are the tests needContainerRoute kept from running on this host, and dockerUsed whether any test ran:
+// TestMain reports the first and fails a run that has only those.
+var (
+	linuxOnly  []string
+	dockerUsed bool
+)
+
+// needDocker is the gate of a test that calls the driver or its containers directly, which any host with a Docker
+// engine runs, a Mac included.
 func needDocker(t *testing.T) {
 	t.Helper()
+	dockerUsed = true
 	if exec.Command("docker", "info").Run() != nil {
-		t.Skip("Docker is not running")
+		t.Fatal("Docker is not running")
 	}
+}
+
+// needContainerRoute is the gate of a test that goes through the emu command (run, import, reap): emu has its container
+// route only on a Linux host, and on macOS runs the same commands in Linux VMs (DECISIONS D-512).
+func needContainerRoute(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		linuxOnly = append(linuxOnly, t.Name())
+		t.Skip("emu's container route needs a Linux host (D-512)")
+	}
+	needDocker(t)
 }
 
 func line(out, prefix string) string {
@@ -203,7 +241,7 @@ func line(out, prefix string) string {
 // documented memory/pids limits, and the tool's exit status must propagate. A shell session reaches no vendor host, so the
 // allowed probe is a dev-list host.
 func TestContainerHardening(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	script := `
 echo "uid=$(id -u)"
@@ -233,7 +271,7 @@ exit 7`
 
 // A commit made in the sandbox must come back as refs/agent/<slug>/main without touching the working branch.
 func TestContainerImportRoundTrip(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	before := gitIn(t, repo, "rev-parse", "HEAD")
 	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
@@ -266,7 +304,7 @@ func TestContainerImportRoundTrip(t *testing.T) {
 
 // Commits on a detached HEAD belong to no branch; they must still come back, under a named ref, with a warning.
 func TestContainerImportDetachedHead(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
 		`git checkout -q --detach && git commit -q --allow-empty -m "detached work"`)
@@ -291,7 +329,7 @@ func TestContainerImportDetachedHead(t *testing.T) {
 
 // The timeout must stop the container, and the repo default must work from a subdirectory.
 func TestContainerTimeoutAndRepoFromSubdir(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	sub := filepath.Join(repo, "deep", "dir")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -313,7 +351,7 @@ func TestContainerTimeoutAndRepoFromSubdir(t *testing.T) {
 func checkDiskFloor(t *testing.T, repo, bash string, free sys.Size) {
 	t.Helper()
 	if free < 16*sys.GiB {
-		t.Skipf("only %s free; the test may write 8g", free)
+		t.Fatalf("only %s free on Docker's disk; the test may write 8 GiB and needs 16 GiB free", free)
 	}
 	r := run(t, repo, "run", "--timeout", "4m", "--min-free", (free + 10*sys.GiB).String(), "shell", "--", bash, "-c", "echo STARTED")
 	if r.rc == 0 || strings.Contains(r.out, "STARTED") || !strings.Contains(r.out, "below --min-free") {
@@ -330,7 +368,7 @@ func checkDiskFloor(t *testing.T, repo, bash string, free sys.Size) {
 }
 
 func TestContainerDiskFloor(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	free, err := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest")).Free()
 	if err != nil {
@@ -423,7 +461,7 @@ func (s survivor) checkWatcherCleanup(t *testing.T) {
 // SIGKILLing emu run alone leaves the container running with its docker client attached; the watcher emu run
 // started must stop it within seconds of its deadline, with no `emu reap` to do it.
 func TestContainerDeadlineSurvivesKill(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	s := startSurvivor(t, repo, "--timeout", "25s", "shell", "--", "sleep", "600")
 	out, err := exec.Command("docker", "inspect", "--format", `{{index .Config.Labels "emu.deadline"}}`, s.name).Output()
@@ -451,7 +489,7 @@ func TestContainerDeadlineSurvivesKill(t *testing.T) {
 // the watcher, with no `emu reap`. emu run refuses a floor above the free space, so the floor sits 256 MiB under
 // it and the session, once emu run is dead, writes 640 MiB: enough to cross it, nowhere near a real disk fill.
 func TestContainerFloorSurvivesKill(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
 	disk := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest"))
 	free, err := disk.Free()
@@ -459,7 +497,7 @@ func TestContainerFloorSurvivesKill(t *testing.T) {
 		t.Fatalf("measuring Docker's disk (is the proxy up? emu up): %v", err)
 	}
 	if free < 4*sys.GiB {
-		t.Skipf("only %s free", free)
+		t.Fatalf("only %s free on Docker's disk; the test needs 4 GiB", free)
 	}
 	floor := (free - 256*sys.MiB) / sys.MiB * sys.MiB // whole MiB, as --min-free spells it
 	script := "while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 2>/dev/null; sleep 600"
@@ -542,19 +580,19 @@ func waitServed(t *testing.T, url, want, logPath string) {
 	t.Fatalf("%s never served %q (last: %s)\n%s", url, want, last, log)
 }
 
-// listeners returns lsof's listing of TCP sockets bound to addr:port; empty means nothing holds it.
-func listeners(addr string, port int) string {
-	out, _ := exec.Command("lsof", "-nP", "-iTCP@"+addr+":"+strconv.Itoa(port)).Output()
-	return strings.TrimSpace(string(out))
+// bindErr is why addr:port cannot be listened on, nil when nothing holds it.
+func bindErr(addr string, port int) error {
+	l, err := net.Listen("tcp4", net.JoinHostPort(addr, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	return l.Close()
 }
 
 // A published port must answer on the session's own address through the relay, a concurrent publishing session must
 // get the next address and a different server, and SIGKILL of emu run must free the binding at once.
 func TestContainerPublish(t *testing.T) {
-	needDocker(t)
-	if out, _ := exec.Command("ifconfig", "lo0").Output(); !strings.Contains(string(out), "inet 127.0.0.3 ") {
-		t.Skip("127.0.0.3 is not aliased on lo0; run `sudo ifconfig lo0 alias 127.0.0.3` to run this test")
-	}
+	needContainerRoute(t)
 	const serve = "python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 & "
 	repoA := newRepo(t, "marker-a")
 	a, logA := startRun(t, repoA, "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", serve+"wait")
@@ -577,11 +615,12 @@ func TestContainerPublish(t *testing.T) {
 	start := time.Now()
 	for {
 		_, err := httpGet("http://127.0.0.2:8000/")
-		if err != nil && listeners("127.0.0.2", 8000) == "" {
+		held := bindErr("127.0.0.2", 8000)
+		if err != nil && held == nil {
 			break
 		}
 		if time.Since(start) > time.Second {
-			t.Fatalf("127.0.0.2:8000 still bound %s after SIGKILL of emu run (curl err %v)\n%s", time.Since(start), err, listeners("127.0.0.2", 8000))
+			t.Fatalf("127.0.0.2:8000 still bound %s after SIGKILL of emu run (curl err %v, bind err %v)", time.Since(start), err, held)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
