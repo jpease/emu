@@ -3,7 +3,7 @@
 # Adds the native headers nih-plug style crates link even without an editor (ALSA, JACK, OpenGL, X11/XCB, xkbcommon)
 # and python3-dev for Python C extensions (pyworld). cargo-nextest, cargo-deny, just and gitleaks come from the base
 # image. The packages come from the base image's Debian release at build time, like the base image's own apt line.
-# Build: emu build --image <name>.
+# Build: emu build <name>.
 ARG BASE
 FROM ${BASE}
 USER root

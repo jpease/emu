@@ -3,7 +3,7 @@
 # Adds moon (upstream glibc build) for repos whose justfile or gate runs `moon run ...`. cargo, nextest, cargo-deny,
 # cargo-audit and cargo-machete, which such a repo's moon tasks call, come from the base image. The download is pinned
 # in `pins` by version and sha256.
-# Build: emu build --image <name>.
+# Build: emu build <name>.
 ARG BASE
 FROM ${BASE}
 USER root

@@ -2,7 +2,7 @@
 # emu image extension template: a Neovim plugin's gate toolset (#179).
 # Adds neovim (upstream build), Lua 5.4, luarocks, busted, luacheck and stylua. Neovim, stylua and the luarocks source
 # are pinned in `pins` by version and sha256; the rocks are pinned by version and fetched from luarocks.org at build
-# time (luarocks does not check a hash for them). Build: emu build --image <name>.
+# time (luarocks does not check a hash for them). Build: emu build <name>.
 ARG BASE
 FROM ${BASE}
 USER root
