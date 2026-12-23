@@ -50,6 +50,10 @@ func stagePrecheck(ctx context.Context, c *config.Config, p *importer.PrecheckPo
 		cleanup()
 		return "", func() {}, err
 	}
+	if err := shareTree(dir); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
 	return dir, cleanup, nil
 }
 

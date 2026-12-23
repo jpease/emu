@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -134,4 +135,35 @@ func TestRefreshSiblingsStagesAndReplaces(t *testing.T) {
 	if _, err := os.Stat(siblingStage(c, slug)); !os.IsNotExist(err) {
 		t.Errorf("a policy without siblings leaves the old copies: %v", err)
 	}
+}
+
+// Under a strict umask the bind mount's source and what lies below it are readable by any uid; the stage and its
+// parent stay the owner's alone.
+func TestSiblingStageUnderAStrictUmask(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	root := filepath.Join(base, "org", "repo")
+	sub := filepath.Join(base, "org", "scripts", "lib")
+	for _, d := range []string{root, sub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sub, "gate.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.Config{StateDir: filepath.Join(base, "state")}
+	slug := repo.SlugFor(root)
+	plan, err := siblings.Check(root, t.TempDir(), nil, []string{"../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Umask(syscall.Umask(0o077))
+	if err := refreshSiblings(c, nil, slug, plan); err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(siblingStage(c, slug), "0")
+	wantPerm(t, leaf, 0o755)
+	wantPerm(t, filepath.Join(leaf, "lib"), 0o755)
+	wantPerm(t, filepath.Join(c.StateDir, "siblings"), 0o700)
+	wantPerm(t, siblingStage(c, slug), 0o700)
 }

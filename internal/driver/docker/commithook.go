@@ -30,6 +30,10 @@ func stageHooks(c *config.Config, o *driver.RunOptions) (string, func(), error) 
 			return "", func() {}, err
 		}
 	}
+	if err := shareTree(dir); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
 	return dir, cleanup, nil
 }
 

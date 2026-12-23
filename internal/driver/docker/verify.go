@@ -141,6 +141,9 @@ func (d Driver) verifyMounts(ctx context.Context, job importer.VerifyJob, stage 
 		}
 	}()
 	if job.Seed.Dir != "" {
+		if err := shareTree(job.Seed.Dir); err != nil {
+			return nil, release, err
+		}
 		mounts = append(mounts, "-v", job.Seed.Dir+":/seed:ro")
 	}
 	lfs, err := repo.LFSTreePointers(ctx, job.Repo, job.Commit)

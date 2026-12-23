@@ -16,6 +16,10 @@ import (
 // maxRelays caps the connections one published port relays at once; a connection past it is closed unserved.
 const maxRelays = 64
 
+// relayLinger is how many seconds socat waits for more of the reply once the client has stopped sending. A client that
+// has gone looks the same to socat, so this also bounds how long an idle abandoned connection keeps its slot.
+const relayLinger = "30"
+
 // relayCmd builds the command that carries one connection to the session's port: its stdin is the connection's
 // bytes to the port and its stdout the port's reply.
 type relayCmd func(ctx context.Context, port int) *exec.Cmd
@@ -24,7 +28,7 @@ type relayCmd func(ctx context.Context, port int) *exec.Cmd
 // session's own port and opens no egress.
 func execRelay(session string) relayCmd {
 	return func(ctx context.Context, port int) *exec.Cmd {
-		return dockercli.DockerContext(ctx, "exec", "-i", session, "/usr/bin/socat", "-", "TCP:127.0.0.1:"+strconv.Itoa(port))
+		return dockercli.DockerContext(ctx, "exec", "-i", session, "/usr/bin/socat", "-t", relayLinger, "-", "TCP:127.0.0.1:"+strconv.Itoa(port))
 	}
 }
 
@@ -113,8 +117,8 @@ func serve(ctx context.Context, l net.Listener, port int, cmd relayCmd) {
 }
 
 // relay joins conn to c's stdin and stdout until the port's side ends or c is killed (its context cancelled), then closes both
-// directions and reaps c. A client that stops sending closes only c's stdin: socat then lets the reply finish, and
-// the relay ends when it exits.
+// directions and reaps c. A client that stops sending closes only c's stdin: socat then lets the reply finish, ending
+// once it has been silent for relayLinger seconds, and the relay ends when it exits.
 func relay(conn net.Conn, c *exec.Cmd) {
 	defer func() { _ = conn.Close() }()
 	in, err := c.StdinPipe()
@@ -133,6 +137,7 @@ func relay(conn net.Conn, c *exec.Cmd) {
 		_ = in.Close()
 	}()
 	_, _ = io.Copy(conn, out)
+	_ = out.Close() // a client that left early: docker's next write fails instead of blocking on a pipe nobody reads
 	_ = conn.Close()
 	_ = in.Close()
 	_ = c.Wait()

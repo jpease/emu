@@ -593,3 +593,20 @@ func TestLiveMembers(t *testing.T) {
 		t.Errorf("liveMembers(nil) = %d", got)
 	}
 }
+
+// A step may hand back a nil error for work that went well, which is no failure: the look is spent.
+func TestReapStepWithANilErrorSpendsTheDay(t *testing.T) {
+	state := t.TempDir()
+	p := newReapProbe()
+	h := p.host()
+	networks := h.steps[2]
+	h.steps[2] = func() (int, []error) { n, _ := networks(); return n, []error{nil} } // as newReapHost's network step
+	for i := range 2 {
+		if err := reapRun(h, state, reapNow.Add(time.Duration(i)*10*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.calls) != len(allCalls) || !present(reapPath(state, reapSwept)) {
+		t.Errorf("two idle ticks made the calls %q; want one look, then none for a day", p.calls)
+	}
+}

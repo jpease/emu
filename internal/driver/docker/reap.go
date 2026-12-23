@@ -282,9 +282,9 @@ func reapRun(h reapHost, stateDir string, now time.Time) error {
 	if expired.Load() { // abort returned: the run is cut short, so the marker stays as it is
 		return sys.Errorf("emu reap ran longer than %s and was stopped", h.limit)
 	}
-	err = errors.Join(errs...)
-	err = errors.Join(err, g.finish(listed > 0 || err != nil))
-	if len(errs) == 0 {
+	failed := errors.Join(errs...) // nil when every element is: a step may hand back a nil error
+	err = errors.Join(failed, g.finish(listed > 0 || failed != nil))
+	if failed == nil {
 		err = errors.Join(err, driver.Stamp(g.swept, g.now))
 	}
 	return err

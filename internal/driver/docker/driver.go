@@ -378,6 +378,11 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 	}
 	h := containerHost{env: env, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid()}
 	h.ghContext, h.login, h.loginKey = s.GitHubContext, s.Login, s.LoginKey
+	if h.ghContext != "" { // emu run has written everything it puts there
+		if err := shareTree(h.ghContext); err != nil {
+			return h, err
+		}
+	}
 	_, span = sys.StartSpan(ctx, spanPlanSiblings)
 	h.siblings, err = siblingArgsFor(d.Config, s.Slug, o.Siblings)
 	span.End(err)
