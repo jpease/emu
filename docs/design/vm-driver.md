@@ -286,7 +286,8 @@ Building a golden has these stages:
    - Set the system web and secure web proxy (`networksetup -setwebproxy/-setsecurewebproxy`), plus
      `HTTPS_PROXY`/`HTTP_PROXY` and their lower-case forms in a root-owned `/etc/zshenv` block. Both point at the
      guest-side address of the chosen proxy path: `127.0.0.1:3128` for the `ssh -R` tunnel, `192.168.64.1:3128` for
-     pf rdr (section 5).
+     pf rdr (section 5). The system settings bypass the proxy for `localhost`, `127.0.0.1` and `::1`: `URLSession`
+     reads them and not `NO_PROXY`, and without the bypass sends `http://localhost` to the proxy (#267).
    - Create user `agent`: `dscl` with `UniqueID 601`, `PrimaryGroupID 20`, shell `/bin/zsh`, `Password '*'`, then
      `createhomedir`, and add it to `com.apple.access_ssh`. No admin rights, sudo, `_developer` group or
      `DevToolsSecurity`. Its desktop login at boot is the one exception (`agent-login`, #174).

@@ -187,6 +187,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- In a macOS VM, `URLSession` sent requests for `localhost` to emu's proxy, which answered 403, so an app test that
+  reaches a local server by name failed (`127.0.0.1` worked). The guest's system proxy settings now bypass
+  `localhost`, `127.0.0.1` and `::1`. The fix is in the golden: run `emu vm golden provision` to get it (#267).
 - On a loaded host, where listing processes is slow, the second and third Ctrl-C in `emu lead` could be counted as
   first presses, leaving a tool that ignores Ctrl-C running (#274).
 - A task's log, `~/Library/Logs/emu-task-<task workspace>.log`, is bounded as a schedule's is: a session's output is
