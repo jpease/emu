@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -17,8 +18,8 @@ import (
 // Outcome kinds a tick leaves in <name>.last.json.
 const (
 	OutcomeImported      = "imported"       // emu run and emu import both exited 0
-	OutcomeRunFailed     = "run-failed"     // emu run exited nonzero, or exited 0 after an abnormal ending; nothing was imported
-	OutcomeImportRefused = "import-refused" // emu import exited nonzero: the schedule is paused
+	OutcomeRunFailed     = "run-failed"     // emu run exited nonzero or ended abnormally, or emu import was told to stop; nothing was imported
+	OutcomeImportRefused = "import-refused" // emu import exited nonzero otherwise: the schedule is paused
 	OutcomeAbnormalPause = "abnormal-pause" // MaxAbnormal consecutive abnormal session endings: the schedule is paused
 )
 
@@ -77,7 +78,21 @@ func abnormalMessage(name string, o Outcome) string {
 
 func (h Host) outcomePath(name string) string { return filepath.Join(h.recordDir(), name+".last.json") }
 
-// outcome reads the last outcome of schedule name; the zero Outcome when none was recorded.
+// badOutcome is an outcome file that was read and does not parse: it counts as a pause until emu schedule resume
+// deletes it, since it may have held one.
+type badOutcome struct {
+	name, path string
+	err        error
+}
+
+func (e badOutcome) Error() string {
+	return fmt.Sprintf("%s: %v; emu schedule resume %s deletes it", e.path, e.err, e.name)
+}
+
+func (e badOutcome) Unwrap() error { return e.err }
+
+// outcome reads the last outcome of schedule name; the zero Outcome when none was recorded, and a badOutcome error
+// when the file does not parse.
 func (h Host) outcome(name string) (Outcome, error) {
 	data, err := os.ReadFile(h.outcomePath(name))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -88,12 +103,14 @@ func (h Host) outcome(name string) (Outcome, error) {
 	}
 	var o Outcome
 	if err := json.Unmarshal(data, &o); err != nil {
-		return Outcome{}, sys.Errorf("%s: %v", h.outcomePath(name), err)
+		return Outcome{}, badOutcome{name: name, path: h.outcomePath(name), err: err}
 	}
 	return o, nil
 }
 
-// saveOutcome records the tick's outcome, replacing the earlier one.
+// saveOutcome records the tick's outcome, replacing the earlier one whole or not at all. A pausing outcome that cannot
+// be written leaves an empty file, which is unreadable and so stops every tick: the earlier outcome must not let the
+// next one run.
 func (h Host) saveOutcome(name string, o Outcome) error {
 	data, err := json.MarshalIndent(o, "", "  ")
 	if err != nil {
@@ -102,7 +119,11 @@ func (h Host) saveOutcome(name string, o Outcome) error {
 	if err := os.MkdirAll(h.recordDir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(h.outcomePath(name), append(data, '\n'), 0o600)
+	err = config.WriteAtomic(h.outcomePath(name), append(data, '\n'), 0o600)
+	if err != nil && o.Paused() {
+		return errors.Join(err, os.WriteFile(h.outcomePath(name), nil, 0o600))
+	}
+	return err
 }
 
 // clearOutcome deletes the schedule's outcome; a missing one is fine.
@@ -118,16 +139,17 @@ func pausedMessage(name, repo string) string {
 	return "the last import was refused; run emu import " + sys.ShellQuote(repo) + " or emu schedule resume " + name
 }
 
-// Resume clears a schedule's refused-import state so its next tick runs again.
+// Resume clears a schedule's pause, an unreadable outcome included, so its next tick runs again.
 func Resume(h Host, name string) error {
 	if _, err := h.record(name); err != nil {
 		return err
 	}
 	o, err := h.outcome(name)
-	if err != nil {
+	var bad badOutcome
+	if err != nil && !errors.As(err, &bad) {
 		return err
 	}
-	if !o.Paused() {
+	if err == nil && !o.Paused() {
 		sys.Info("schedule %s is not paused", name)
 		return nil
 	}

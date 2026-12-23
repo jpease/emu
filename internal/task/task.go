@@ -775,7 +775,8 @@ func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path
 	if relayErr := h.relay(logged, func() { rc, reason, err = h.Session(ctx, t, opts) }); relayErr != nil {
 		err = relayErr
 	}
-	// The session is over: a cancel from here on must not kill the runner half way through its import.
+	// The session is over: a cancel from here on leaves the runner to its import. Before the import has its objects the
+	// cancel still ends the runner, with nothing imported; after that it only cuts the import's verify run short.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	if err := stopActivity(); err != nil {
 		h.log(t, "could not keep the session's recent activity for emu task status: "+err.Error())

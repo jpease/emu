@@ -186,7 +186,7 @@ func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRi
 		a.Retry = "the bundle was made when the session ended, so importing again cannot fix it: start another session (emu run) and import then"
 	}
 	a.Override = AcceptRiskyOverride(sys.StdConsole(), p, repo)
-	a.LFS = func(oids []string, w io.Writer) error { return d.ExportLFS(context.Background(), slug, oids, w) }
+	a.LFS = func(ctx context.Context, oids []string, w io.Writer) error { return d.ExportLFS(ctx, slug, oids, w) }
 	return a
 }
 

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -282,24 +283,35 @@ func largeFiles(repo, revs string) ([]largeFile, error) {
 	return n.large, err
 }
 
-// cleanOnSignal makes SIGINT and SIGTERM remove the quarantine (unless a blocked import keeps it) before the process
-// exits with the conventional status; the returned function stops watching.
+// cleanOnSignal makes SIGINT, SIGTERM and SIGHUP remove the quarantine (unless a blocked import keeps it) before the
+// process exits with 128 plus the signal's number; the returned function stops watching. Once it has returned, a
+// signal no longer exits, and it may be called again.
 func (q *quarantine) cleanOnSignal(restore func()) (stop func()) {
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	done := make(chan struct{})
+	var mu sync.Mutex
+	stopped := false
 	go func() {
 		select {
 		case s := <-ch:
-			restore()
-			q.close()
-			code := 130
-			if s == syscall.SIGTERM {
-				code = 143
+			mu.Lock()
+			if !stopped {
+				restore()
+				q.close()
+				os.Exit(128 + int(s.(syscall.Signal)))
 			}
-			os.Exit(code)
+			mu.Unlock()
 		case <-done:
 		}
 	}()
-	return func() { signal.Stop(ch); close(done) }
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			stopped = true
+			signal.Stop(ch)
+			close(done)
+		}
+	}
 }

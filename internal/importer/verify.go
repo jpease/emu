@@ -339,10 +339,14 @@ func (v Verification) Key() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// verifyInterrupted is why a run ctx cut short, or never started, has no result.
+const verifyInterrupted = "the import was interrupted; the next import runs it"
+
 // run is v's backend's result for job, or the reason the policy inputs could not be made, with the key and tree stored.
-func (v Verification) run(job VerifyJob) VerifyResult {
+// ctx ending makes it not run, whatever the backend returned: a killed client looks like a failing command.
+func (v Verification) run(ctx context.Context, job VerifyJob) VerifyResult {
 	r := job.NotRun(v.Unready)
-	if v.Unready == "" {
+	if ctx.Err() == nil && v.Unready == "" {
 		stop := progressEvery(verifyProgress, func(elapsed time.Duration) {
 			sys.Info("verify %s: still running the policy's verify command (%s so far)", sys.SanitizeLine(job.Branch), elapsed.Round(time.Second))
 		})
@@ -350,9 +354,12 @@ func (v Verification) run(job VerifyJob) VerifyResult {
 			r = job.CouldNotStart("cannot prepare the history the verify run starts from: "+err.Error(), -1)
 		} else {
 			job.Seed = seed
-			r = v.Verifier.Verify(context.Background(), job)
+			r = v.Verifier.Verify(ctx, job)
 		}
 		stop()
+	}
+	if ctx.Err() != nil {
+		r = job.NotRun(verifyInterrupted)
 	}
 	r.Key, r.Tree = job.Key, job.Tree
 	if r.Ran {
@@ -479,8 +486,9 @@ func writeJSONFile(path string, v any) error {
 // is kept when the store holds a run with the same key (Key: command, image and policy inputs) on the same commit, or
 // on a commit with the same tree (resultFor); its base result is run if it has none. Anything else (a moved branch
 // with a new tree, a changed command, an earlier "not run") runs again. The store is then rewritten to hold exactly
-// these results, so results for commits no branch points at any more are dropped.
-func verifyBranches(repo string, slug repopkg.Slug, ns string, heads []head, v Verification) ([]VerifyResult, []bool) {
+// these results, so results for commits no branch points at any more are dropped. Once ctx ends, the runs still to do
+// are not run.
+func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns string, heads []head, v Verification) ([]VerifyResult, []bool) {
 	if v.Command == "" {
 		return nil, nil
 	}
@@ -497,10 +505,10 @@ func verifyBranches(repo string, slug repopkg.Slug, ns string, heads []head, v V
 		if r, ok := resultFor(prev, h.sha, job.Tree, job.Key); ok && r.reusable() && !r.Manual {
 			out[i], kept[i] = r, true
 		} else {
-			out[i] = v.run(job)
+			out[i] = v.run(ctx, job)
 		}
 		if out[i].Executed() && (out[i].Base == nil || !out[i].Base.reusable()) {
-			out[i].Base = v.baseOf(job, headBase)
+			out[i].Base = v.baseOf(ctx, job, headBase)
 		}
 		if out[i].Ran {
 			prev[h.sha] = out[i]

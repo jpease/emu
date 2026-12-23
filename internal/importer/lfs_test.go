@@ -2,6 +2,7 @@ package importer
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -59,7 +60,7 @@ func lfsAgent(t *testing.T, content string) (host, agent, bundle string, p repo.
 func TestImportRetriesFailedLFSCopy(t *testing.T) {
 	host, _, bundle, p := lfsAgent(t, "model weights")
 	calls := 0
-	src := func(_ []string, w io.Writer) error {
+	src := func(_ context.Context, _ []string, w io.Writer) error {
 		if calls++; calls == 1 {
 			return errors.New("no answer from docker")
 		}
@@ -94,7 +95,7 @@ func TestImportRetriesFailedLFSCopy(t *testing.T) {
 func TestImportRetriesLFSCopyOverBudget(t *testing.T) {
 	host, _, bundle, p := lfsAgent(t, strings.Repeat("x", 1<<20))
 	var asked []string
-	src := func(oids []string, w io.Writer) error {
+	src := func(_ context.Context, oids []string, w io.Writer) error {
 		asked = append(asked, oids...)
 		return tar.NewWriter(w).Close()
 	}
@@ -117,7 +118,7 @@ func TestImportRetriesLFSCopyOverBudget(t *testing.T) {
 func TestImportDoesNotAskForAnotherWorkspacesLFSObjects(t *testing.T) {
 	host, agent, bundle, _ := lfsAgent(t, "model weights")
 	gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/other/main")
-	src := func(oids []string, w io.Writer) error {
+	src := func(_ context.Context, oids []string, w io.Writer) error {
 		t.Errorf("the workspace was asked for %q", oids)
 		return tar.NewWriter(w).Close()
 	}
@@ -153,7 +154,7 @@ func TestImportCopiesOnlyReferencedLFSObjects(t *testing.T) {
 	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
 
 	var asked []string
-	workspace := func(oids []string, w io.Writer) error {
+	workspace := func(_ context.Context, oids []string, w io.Writer) error {
 		asked = slices.Clone(oids)
 		tw := tar.NewWriter(w)
 		for _, e := range []struct{ oid, body string }{

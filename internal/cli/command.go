@@ -363,10 +363,14 @@ func (o runCommand) ExecSession(ctx context.Context, c *config.Config) error {
 	return err
 }
 
-// Exec imports, then lets the schedules of that repo that a refused import paused run again: the owner has dealt with
-// what the import refused.
+// resumesSchedules is whether a successful import o ends a schedule's refused-import pause: a schedule imports the
+// repo's own workspace, so a task's import deals with nothing it refused.
+func resumesSchedules(o importCommand) bool { return o.Task == nil }
+
+// Exec imports, then, for an import of the repo's own workspace, lets the schedules of that repo that a refused import
+// paused run again: the owner has dealt with what the import refused.
 func (o importCommand) Exec(c *config.Config) error {
-	if err := emu.Import(c, importer.ImportOptions(o)); err != nil {
+	if err := emu.Import(c, importer.ImportOptions(o)); err != nil || !resumesSchedules(o) {
 		return err
 	}
 	if root, err := repo.ResolveRepo(context.Background(), o.RepoArg); err == nil {

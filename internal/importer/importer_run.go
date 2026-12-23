@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	repopkg "github.com/jpease/emu/internal/repo"
@@ -44,6 +46,9 @@ func updateRefs(repo, script string) error {
 // changes hooks or agent/editor config that a doesn't accept or carries a secret, or a.All is set. Nothing is checked
 // out or merged. Once the refs are written, v's verify command runs against each branch tip in v.Verifier's
 // boundary; its result flags a branch and never changes which refs were written.
+//
+// SIGINT, SIGTERM or SIGHUP before the objects are kept ends the process with nothing written. After that it never
+// does: it cancels the verify run and an LFS copy in progress, and the import runs to its end.
 func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v Verification) error {
 	out := io.Writer(os.Stdout)
 	if a.Doc != nil {
@@ -60,18 +65,10 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	defer restore()
 	stop := q.cleanOnSignal(restore)
 	defer stop()
-	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintln(out)
-	if err := refuseCaseCollisions(repo, heads); err != nil {
-		return err
-	}
-	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
-		return err
-	}
-	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
+	// Deferred before the record below, so it runs after it: a later signal does not cut off the record either.
+	release := func() {}
+	defer func() { release() }()
+	heads, blocked, cause, reports, err := assessBundle(out, repo, bundle, a)
 	if err != nil {
 		return err
 	}
@@ -89,12 +86,39 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	}
 	q.keep = false
 	restore()
+	ctx, cancel := takeOverSignals(stop)
+	release = cancel
 	// The LFS objects are copied before the refs are written, since verify reads them.
-	if err := writeAndReport(out, repo, slug, heads, a, v, a.copyLFS(repo, "refs/agent/"+slug.String(), heads)); err != nil {
+	lfs := a.copyLFS(ctx, repo, "refs/agent/"+slug.String(), heads)
+	if err := writeAndReport(ctx, out, repo, slug, heads, a, v, lfs); err != nil {
 		return err
 	}
 	imported = true
 	return nil
+}
+
+// takeOverSignals ends stop's handler, which exits, in favour of a context that SIGINT, SIGTERM or SIGHUP cancels.
+func takeOverSignals(stop func()) (context.Context, context.CancelFunc) {
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	stop() // after the context listens, so no signal in between finds only the default action
+	return ctx, cancel
+}
+
+// assessBundle fetches the bundle's objects, refuses what no import may take and writes each branch's report to out.
+func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []head, blockCause, []branchReport, error) {
+	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
+	if err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	_, _ = fmt.Fprintln(out)
+	if err := refuseCaseCollisions(repo, heads); err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
+	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
+	return heads, blocked, cause, reports, err
 }
 
 // refuseBlocked is ImportBundle's refusal of the blocked branches, nil when the import goes ahead: without a.All it
@@ -117,8 +141,8 @@ func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, ca
 }
 
 // writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
-// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that.
-func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
+// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that. ctx ending cuts verify short.
+func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
 	ns := "refs/agent/" + slug.String()
 	drivers, err := hostDrivers(repo)
 	if err != nil {
@@ -132,7 +156,7 @@ func writeAndReport(out io.Writer, repo string, slug repopkg.Slug, heads []head,
 		return err
 	}
 	_, _ = fmt.Fprint(out, lfs)
-	rs, kept := verifyBranches(repo, slug, ns, heads, v)
+	rs, kept := verifyBranches(ctx, repo, slug, ns, heads, v)
 	_, _ = fmt.Fprint(out, verifyText(heads, rs, kept, v)+"\n")
 	refs := importedRefs(repo, ns)
 	notes := changesText(before.changesTo(heads))

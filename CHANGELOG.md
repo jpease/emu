@@ -326,6 +326,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   with `has no branch "heads/main"`, and `verify`, `import` and `review` name the branch without `heads/` (#310).
 - emu started from a git alias or hook no longer reads the repository in `GIT_DIR` in place of the one it was given,
   and no longer sets `core.bare` in yours. It ignores `GIT_DIR` and the related variables (#311).
+- Ctrl-C, SIGTERM or SIGHUP during an import's verify run no longer kills `emu` after the refs are written. The run is
+  cancelled and reported as not run, the results and the session record are saved, and a schedule is not paused by an
+  import that was told to stop (#295).
+- A schedule's saved outcome no longer survives `emu schedule rm`, a truncated outcome file pauses only its own schedule
+  until `emu schedule resume` deletes it, and `emu import --task` no longer clears a refused-import pause (#344).
+- A scheduled tick no longer judges its run by a task's session, and `emu schedule ls` no longer says a running
+  schedule has not run yet after 64 KiB of session output (#345).
 
 ## [0.5.0] - 2026-12-16
 

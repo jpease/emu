@@ -204,7 +204,8 @@ emu land ~/src/app                                      # every finished task's 
     counts as cancelled by you.
   - A task that is not queued, running or waiting is left alone (`nothing to stop`). If the lead agent had cancelled it,
     your cancel still makes the stop yours: `...; the lead agent had cancelled it, and now only you can continue it`.
-  - A runner already importing finishes its import.
+  - A runner already importing finishes its import, with its verify run cut short and reported as not run. A cancel
+    that arrives before the import has its objects imports nothing.
   - A waiting task has no session or runner, so cancel ends it at once, keeping its workspace.
   - A queued task is ended (`detail`: `cancelled (emu task cancel) while queued for a machine slot; its session never
     started`) before its runner can take a slot, and its runner is stopped and waited for. It held no slot, so none

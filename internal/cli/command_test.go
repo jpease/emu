@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -402,5 +403,15 @@ func TestRefuseRootBeforeConfig(t *testing.T) {
 	}
 	if err := refuseRoot(vm.DoctorCommand{}, 0); err != nil {
 		t.Errorf("a command not marked userOnly refused: %v", err)
+	}
+}
+
+// Only an import of the repo's own workspace deals with what a schedule's import refused.
+func TestResumesSchedules(t *testing.T) {
+	if !resumesSchedules(importCommand{}) {
+		t.Error("an import of the repo's workspace does not resume its schedules")
+	}
+	if resumesSchedules(importCommand{Task: &repo.TaskName{}}) {
+		t.Error("an import of a task resumes the repo's schedules")
 	}
 }

@@ -78,13 +78,13 @@ func VerifyManualTo(w io.Writer, asJSON bool, repo string, slug repopkg.Slug, ta
 	}
 	v.seed = newVerifySeed(v.SeedDir)
 	defer v.seed.remove()
-	r := v.run(job)
+	r := v.run(context.Background(), job)
 	if !r.Ran {
 		return notRunRefusal(r.Reason)
 	}
 	r.Manual = true
 	if r.Executed() {
-		r.Base = v.baseOf(job, against)
+		r.Base = v.baseOf(context.Background(), job, against)
 	}
 	recordManual(v.Store, r)
 	if asJSON {

@@ -499,7 +499,7 @@ func TestList(t *testing.T) {
 
 func TestLastResultReadsOnlyTheTail(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "x.log")
-	data := "2026-01-01T00:00:00Z emu schedule x: old\n" + strings.Repeat("y", lastTail) + "\n" +
+	data := "2026-01-01T00:00:00Z emu schedule x: old\n" + strings.Repeat("y", sessionCap+lastTail) + "\n" +
 		"2026-01-02T00:00:00Z emu schedule other: not this schedule's\n"
 	if err := os.WriteFile(log, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
@@ -616,5 +616,36 @@ func TestAddWarnsOrRefusesOnPublicTracker(t *testing.T) {
 				t.Errorf("Add: %v", err)
 			}
 		})
+	}
+}
+
+// ls shows emu's last line however much session output followed it in the run.
+func TestListShowsTheRunInProgress(t *testing.T) {
+	h, out := sessionTickHost(t, "")
+	log := h.logPath("nightly")
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "2026-11-28T03:00:00Z emu schedule nightly: starting emu run\n" + strings.Repeat("  | session output\n", 5000)
+	if err := os.WriteFile(log, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := List(h, false); err != nil || !strings.Contains(out.String(), "nightly: starting emu run") {
+		t.Errorf("ls: %v\n%s", err, out)
+	}
+}
+
+// A searched window that starts inside a session line, right after its prefix, must not take the rest for emu's.
+func TestLastResultDropsACutLine(t *testing.T) {
+	const forged = "2026-01-01T00:00:00Z emu schedule x: forged\n"
+	for _, window := range []int{lastTail, sessionCap + lastTail} {
+		log := filepath.Join(t.TempDir(), "x.log")
+		data := strings.Repeat("y\n", (sessionCap+lastTail)/2+1) + "  | " + forged + strings.Repeat("y", window-len(forged))
+		if err := os.WriteFile(log, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := lastResult(log, "x"); err != nil || got != "" {
+			t.Errorf("window %d: lastResult = %q, %v; want nothing", window, got, err)
+		}
 	}
 }
