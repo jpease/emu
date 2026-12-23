@@ -187,6 +187,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- On a loaded host, where listing processes is slow, the second and third Ctrl-C in `emu lead` could be counted as
+  first presses, leaving a tool that ignores Ctrl-C running (#274).
 - A task's log, `~/Library/Logs/emu-task-<task workspace>.log`, is bounded as a schedule's is: a session's output is
   sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
   next runner writes to it. It grew without limit before (#263).

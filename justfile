@@ -178,16 +178,16 @@ integration-images: go-bins
     bin/emu build base
     env -u BUILDX_BUILDER bin/emu build shell-prompt
 
-# On macOS `emu build` puts images in emu's own cache, not in Docker (D-512), so this is the docker build it runs on a
-# Linux host. The tests that run on macOS build the helper image they need themselves.
+# On macOS `emu build` puts images in emu's own cache, not in Docker (D-512), so this runs the docker build it runs on a
+# Linux host, with an active agent CLI override too (D-556). The tests that run on macOS build the helper image they
+# need themselves.
 # Build the integration tests' image; run it before `just integration` and after a change to image/.
 [macos]
 integration-images:
     #!/usr/bin/env bash
     set -euo pipefail
-    name="${EMU_IT_INSTANCE:-it}"
-    assets="$(go run ./ci/image-assets emu)"
-    docker build --load --label emu=1 --label "emu.assets=$assets" --label "emu.instance.name=$name" -t "emu-$name.emu:latest" image
+    unset EMU_IMAGE
+    EMU_INSTANCE="${EMU_IT_INSTANCE:-it}" go run ./ci/image-assets -build
 
 # Opt-in: starts real containers and, on macOS, VM sessions (needs Docker, `just integration-images` and, for the VM
 # tests, the macOS VM route set up: emu vm install and a golden image). The docker and proxy packages run as their own
