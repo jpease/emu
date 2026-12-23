@@ -21,8 +21,11 @@ commands:
   clone GOLDEN SESSION [--mac MAC]
       Copy GOLDEN to SESSION as an APFS clone with a fresh machine identifier for its platform. A macOS clone also
       gets MAC, or a random one; a Linux bundle takes none.
+  can-provision [BUNDLE]
+      Print yes when run --provision can set up the macOS that install put into BUNDLE, or "no: REASON". Without
+      BUNDLE, answer for this emu-vm and this host only.
   run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] [--slot-fd FD]
-             [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui]
+             [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] [--provision USER]
              [--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]
       Boot BUNDLE, or resume it from STATE with --restore, and wait for the guest to stop.
   ssh-connect PATH
@@ -42,6 +45,9 @@ run:
 macOS only:
   --share TAG=PATH  a virtiofs share; the guest mounts it with mount_virtiofs TAG DIR (:ro for read-only)
   --gui             show the display in a window
+  --provision USER  on the first boot after install, have macOS make the administrator USER itself, with Remote Login
+                    on, instead of showing Setup Assistant. The password is the first line of standard input. Needs
+                    macOS 27 on the host and in the guest, and an emu-vm built with the macOS 27 SDK (can-provision)
 Linux only:
   --console FILE    write the guest's virtio console (hvc0, output only) to FILE, created 0600 and appended to
   --console-max BYTES
@@ -125,6 +131,8 @@ public struct RunOptions: Equatable {
     public var save: String?
     public var restore: String?
     public var gui = false
+    /// The administrator account macOS makes on its first boot; its password comes on standard input.
+    public var provision: String?
     public var console: String?
     public var consoleMax: UInt64 = 8 << 20
     public var balloon: String?
@@ -143,6 +151,7 @@ public func checkPlatformFlags(_ o: RunOptions, _ p: Platform) throws {
     case .linux:
         if !o.shares.isEmpty { wrong.append("--share") }
         if o.gui { wrong.append("--gui") }
+        if o.provision != nil { wrong.append("--provision") }
     }
     guard wrong.isEmpty else {
         let name = p == .linux ? "a Linux bundle" : "a macOS bundle"
@@ -158,14 +167,16 @@ public enum Command: Equatable {
     case clone(CloneOptions)
     case run(RunOptions)
     case sshConnect(String)
+    case canProvision(String?)
 }
 
 let installUsage = "usage: emu-vm install BUNDLE IPSW [--disk-gb N] [--cpus N] [--mem-gb N]"
 let linuxCreateUsage = "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--seed ISO]"
 let cloneUsage = "usage: emu-vm clone GOLDEN SESSION [--mac MAC]"
 let runUsage = "usage: emu-vm run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] " +
-    "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] " +
+    "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] [--provision USER] " +
     "[--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]"
+let canProvisionUsage = "usage: emu-vm can-provision [BUNDLE]"
 let sshConnectUsage = "usage: emu-vm ssh-connect PATH"
 
 /// Parses emu-vm's arguments, without the program name.
@@ -206,7 +217,8 @@ public func parse(_ args: [String]) throws -> Command {
     case "run":
         let f = try Flags(rest, command: cmd,
                           valued: ["--cpus", "--mem-gb", "--deadline", "--min-free", "--grace", "--slot-fd", "--share",
-                                   "--save", "--restore", "--console", "--console-max", "--balloon", "--ssh-socket"],
+                                   "--save", "--restore", "--console", "--console-max", "--balloon", "--ssh-socket",
+                                   "--provision"],
                           switches: ["--gui"])
         if f.help { return .help }
         guard f.positional.count == 1 else { throw UsageError(runUsage) }
@@ -233,7 +245,16 @@ public func parse(_ args: [String]) throws -> Command {
         }
         o.balloon = try f.one("--balloon")
         o.sshSocket = try f.one("--ssh-socket")
+        o.provision = try f.one("--provision")
+        guard o.provision == nil || o.restore == nil else {
+            throw UsageError("--provision is for a first boot; it does not go with --restore")
+        }
         return .run(o)
+    case "can-provision":
+        let f = try Flags(rest, command: cmd, valued: [], switches: [])
+        if f.help { return .help }
+        guard f.positional.count <= 1 else { throw UsageError(canProvisionUsage) }
+        return .canProvision(f.positional.first)
     case "ssh-connect":
         let f = try Flags(rest, command: cmd, valued: [], switches: [])
         if f.help { return .help }

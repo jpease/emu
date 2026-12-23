@@ -9,10 +9,11 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// scratchPattern matches images.scratchOf's output: provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle and
+// scratchPattern matches images.scratchOf's output: setup-PID.bundle (a base image being set up, golden_setup.go),
+// provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle and
 // linux-verify-PID.bundle (a verify run's clone, verify.go), linux-PID.bundle (a Linux golden until its first boot
 // is done, linux_golden.go) or linux-builder-PID.bundle (a build VM, or a build bundle being cloned, build_vm.go).
-var scratchPattern = regexp.MustCompile(`^(?:provision|doctor|verify|linux|linux-verify|linux-builder)-([1-9][0-9]{0,8})\.bundle$`)
+var scratchPattern = regexp.MustCompile(`^(?:setup|provision|doctor|verify|linux|linux-verify|linux-builder)-([1-9][0-9]{0,8})\.bundle$`)
 
 // scratches lists the scratch bundles in vm_dir by name. Only the process that made one deletes it, so one left by a
 // provision, doctor or verify run that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.
@@ -52,7 +53,7 @@ func scratchStatus(m images, name string, alive func(pid int) (bool, error), hel
 	case on:
 		return false, fmt.Sprintf("pid %d is gone but its VM still runs", pid)
 	}
-	return true, fmt.Sprintf("stray: pid %d is gone; the next emu reap, provision or doctor deletes it", pid)
+	return true, fmt.Sprintf("stray: pid %d is gone; the next emu reap, golden create, provision or doctor deletes it", pid)
 }
 
 // sweepScratch deletes the scratch bundles scratchStatus finds stray, saying what it did. A failure is reported, not

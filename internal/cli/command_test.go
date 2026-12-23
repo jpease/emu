@@ -250,6 +250,7 @@ func TestParseCommand(t *testing.T) {
 		{[]string{"vm", "doctor"}, vm.DoctorCommand{}},
 		{[]string{"vm", "golden", "create"}, vm.GoldenCreateCommand{}},
 		{[]string{"vm", "golden", "create", "/x/m.ipsw"}, vm.GoldenCreateCommand{IPSW: "/x/m.ipsw"}},
+		{[]string{"vm", "golden", "create", "--manual", "/x/m.ipsw"}, vm.GoldenCreateCommand{IPSW: "/x/m.ipsw", Manual: true}},
 		{[]string{"vm", "golden", "provision"}, vm.GoldenProvisionCommand{}},
 		{[]string{"vm", "golden", "ls"}, vm.GoldenLsCommand{}},
 		{[]string{"schedule", "ls", "--json"}, scheduleLsCommand{json: true}},

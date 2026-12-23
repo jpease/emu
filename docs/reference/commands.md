@@ -92,7 +92,7 @@ Contents:
 | `vm install` | Installs the macOS VMs' root-owned pf helper `vm-pf` and the sudoers rule that runs it (needs sudo; run once; the Linux route needs neither). | [Setup](../apple.md#setup) |
 | `vm uninstall` | Removes them; refused while `vm-pf`'s pf rules are loaded. | [Uninstalling](../install.md#uninstalling) |
 | `vm doctor` | Verifies `vm-pf` and its sudoers rule against this binary, shows the pf state, checks `emu-vm`'s entitlement, then checks the golden image. | [Setup](../apple.md#setup) |
-| `vm golden create [IPSW]` | Installs macOS into `vm_dir/base.bundle` and boots it for the manual Setup Assistant step. | [Setup](../apple.md#setup) |
+| `vm golden create [--manual] [IPSW]` | Installs macOS into `vm_dir/base.bundle` and sets up its admin account; `--manual` does the Setup Assistant step by hand. | [Setting up the base image](../apple.md#setting-up-the-base-image) |
 | `vm golden provision [--trial NAME]` | Provisions a clone of the base over ssh and publishes it as the newest golden (`--trial`: builds a trial golden instead). | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |
 | `vm golden rm NAME` | Deletes a trial golden, or an older golden. | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |
 | `vm golden ls` | Lists the golden images in `vm_dir` and marks the one sessions clone. | [Trying a golden without replacing the current one](../apple.md#trying-a-golden-without-replacing-the-current-one) |

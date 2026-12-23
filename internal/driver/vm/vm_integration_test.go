@@ -20,7 +20,7 @@
 //     proxy VM, which every macOS session leaves through.
 //
 // No emu command puts a macOS golden into another instance. `emu vm golden create` and `emu vm golden provision` as
-// the instance make one from the IPSW (60 GiB, with the manual Setup Assistant step); a golden made by the default
+// the instance make one from the IPSW (60 GiB); a golden made by the default
 // instance serves too, as an APFS clone of its bundle, its sidecar files and the keys it trusts. What a golden is
 // bound to is the keys of the config directory that made it: the admin and agent public keys in the guest's
 // authorized_keys, the base's host key (the config directory's vm/known_hosts pins it, until a session's boot

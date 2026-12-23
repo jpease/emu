@@ -39,8 +39,9 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
   `just install` first.
 - **macOS VM route, base image.** A base image that still keeps the admin password typed in Setup Assistant fails `emu
   vm golden provision` and `emu vm doctor`, which name the marker `/etc/emu/admin-password-kept`. Delete `base.bundle`
-  in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This repeats the manual Setup
-  Assistant step ([apple.md](../apple.md)).
+  in `vm_dir`, run `emu vm golden create IPSW` again and then `emu vm golden provision`. This needs the
+  manual Setup Assistant step only where emu cannot set the image up by itself
+  ([apple.md](../apple.md#setting-up-the-base-image)).
 - **`emu host run` is now `emu lead`.** Change scripts, notes and shell history: `emu lead claude|codex|omp REPO`. Profiles
   you already wrote stay valid and are rewritten at each launch; with none, `emu lead` writes the default.
 - **`emu policy show --json` path lists.** `settings[].value` is an array of paths for `include`, `context`, `siblings`

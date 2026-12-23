@@ -39,10 +39,12 @@ type sshMode struct {
 	// left by an earlier ssh is replaced, and each is made mode 600.
 	local []string
 	// remote are -R forwards beside local's: the proxy VM's DNS answers (proxyvm_dns.go).
-	remote  []string
-	mux     string // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
-	muxExit bool   // with mux: ask that connection to exit (-O exit) instead of running a command
-	via     string // the ProxyCommand that hands ssh a connection to a Linux guest (sshVia); "" for a guest at an address
+	remote []string
+	// password logs in with the password that the guest's askpass program prints, not with l.key.
+	password bool
+	mux      string // the control socket of a shared connection to this login (sshMux): the command rides it, or starts it
+	muxExit  bool   // with mux: ask that connection to exit (-O exit) instead of running a command
+	via      string // the ProxyCommand that hands ssh a connection to a Linux guest (sshVia); "" for a guest at an address
 }
 
 // sshArgs is the argument list of every ssh emu runs to a guest (docs/design/vm-driver.md 5.8): the owner's
@@ -66,8 +68,6 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 		"-o", "HostKeyAlgorithms=ssh-ed25519", // the only key type hostKeyLine pins; any other is refused, not negotiated
 		"-o", "CheckHostIP=no",
 		"-o", "UpdateHostKeys=no",
-		"-o", "BatchMode=yes",
-		"-o", "PasswordAuthentication=no",
 		"-o", "KbdInteractiveAuthentication=no",
 		"-o", "ConnectTimeout=5",
 		"-o", "ServerAliveInterval=15",
@@ -75,6 +75,11 @@ func sshArgs(l login, knownHosts, host string, m sshMode, remote string) []strin
 		"-o", "ForwardAgent=no",
 		"-o", "ForwardX11=no",
 		"-o", "ExitOnForwardFailure=yes",
+	}
+	if m.password {
+		a = append(a, "-o", "BatchMode=no", "-o", "PasswordAuthentication=yes", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1")
+	} else {
+		a = append(a, "-o", "BatchMode=yes", "-o", "PasswordAuthentication=no")
 	}
 	if m.mux != "" {
 		a = append(a, "-o", "ControlMaster=auto", "-o", "ControlPersist="+muxPersist, "-o", `ControlPath="`+m.mux+`"`)
@@ -144,6 +149,7 @@ func remoteCommand(words ...string) string {
 type cmdIO struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
+	env            []string // an ssh's variables beyond sshEnv's
 }
 
 // runner runs a host program to completion. The tests replace it, so nothing in them needs a VM or a network.
@@ -156,7 +162,7 @@ type execRunner struct{}
 func (execRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if name == sshPath {
-		cmd.Env = sshEnv()
+		cmd.Env = append(sshEnv(), c.env...)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.stdin, c.stdout, c.stderr
 	// Output goes above a status line when one is showing (sys.Stderr), not through it.
@@ -176,7 +182,10 @@ type guest struct {
 	host  string
 	via   string
 	known string
-	mux   *sshMux // the shared connections of the steps that run on it; nil: every call opens its own
+	// askpass is the program that prints the password of a base image being set up (askpass, golden_setup.go), whose
+	// admin has no key yet; "" logs in with the login's key.
+	askpass string
+	mux     *sshMux // the shared connections of the steps that run on it; nil: every call opens its own
 }
 
 // guestPrefix starts every line of a guest's output that emu shows, so it cannot pass for emu's own.
@@ -195,12 +204,15 @@ func (g guest) ssh(ctx context.Context, l login, remote string, c cmdIO) error {
 			*w = ls
 		}
 	}
+	if g.askpass != "" {
+		c.env = append(c.env, "SSH_ASKPASS="+g.askpass, "SSH_ASKPASS_REQUIRE=force")
+	}
 	return g.r.run(ctx, sshPath, g.args(l, sshMode{mux: g.mux.socket(l)}, remote), c)
 }
 
 // args is the ssh argument list for one connection to the guest.
 func (g guest) args(l login, m sshMode, remote string) []string {
-	m.via = g.via
+	m.via, m.password = g.via, g.askpass != ""
 	return sshArgs(l, g.known, g.host, m, remote)
 }
 
