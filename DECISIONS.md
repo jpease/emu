@@ -2482,8 +2482,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `macos VERSION BUILD` line.
   - Each golden has a `.macos` sidecar in `vm_dir`. `golden ls` and `emu vm doctor` print it with the golden's age.
   - Doctor warns, without failing, past 60 days or when the host's macOS is newer than the guest's.
-  - The IPSW download follows redirects over https only, like `fetchFile`. No digest is checked, because Apple
-    publishes none for a restore image.
+  - The IPSW download follows redirects over https only, like `fetchFile`. No digest is checked. Apple's CDN sends an
+    `x-amz-meta-digest-sha256` header for a restore image (seen for 27.3.1). That header comes from the same server as
+    the file, so it can detect a corrupted download and cannot detect a compromised server.
 - **Reason:** After a new base, provisioning reported "nothing to provision" and every session failed the host-key
   pin. Nothing showed how old the guest's OS was, though a guest privilege escalation is the route's stated
   precondition.

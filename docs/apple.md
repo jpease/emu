@@ -449,8 +449,9 @@ To upgrade:
 3. Run `emu vm golden provision`. The host key and the guest's build are part of the golden's digest, so it builds a
    new golden and deletes the old one.
 
-`golden create` downloads an IPSW URL over https only (redirects included). It checks no digest, because Apple
-publishes none for restore images.
+`golden create` downloads an IPSW URL over https only (redirects included). It checks no digest. Apple's CDN sends an
+`x-amz-meta-digest-sha256` header for a restore image (seen for 27.3.1). That header comes from the same server as the
+file, so it can detect a corrupted download and cannot detect a compromised server.
 
 ### Package dependencies
 

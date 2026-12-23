@@ -148,9 +148,11 @@ func (e *env) install(ctx context.Context, ipsw string) error {
 var ipswName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ipsw$`)
 
 // fetchIPSW returns arg when it is a file, else downloads the https URL into vm_dir/ipsw, resuming a partial download.
-// Like fetchFile it follows redirects over https only. It checks no digest: Apple publishes none for a restore image
-// (the URL comes from its software-update catalog), so the transport and the vendor's host are the trust; emu-vm
-// install refuses a file that is not a restore image.
+// Like fetchFile it follows redirects over https only. It checks no digest. Apple's CDN sends an
+// x-amz-meta-digest-sha256 header for a restore image. That header comes from the same server as the file, so it can
+// detect a corrupted download and cannot detect a compromised server. The URL comes from Apple's software-update
+// catalog, so the transport and the vendor's host are the trust; emu-vm install refuses a file that is not a restore
+// image.
 func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 	if !strings.HasPrefix(arg, "https://") {
 		st, err := os.Stat(arg)
