@@ -420,6 +420,7 @@ func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slo
 		}
 	}
 	h.noteStart(t, here, root)
+	h.rotateLog(t)
 	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, ro), Log: h.logPath(t), LogStdout: true, Extra: extra})
 	if err != nil {
 		h.settle(t, "cannot start the task's runner: "+err.Error(), true)
@@ -580,6 +581,14 @@ func (h Host) logPath(t workspace.Task) string {
 	return filepath.Join(h.LogDir, "emu-task-"+t.Slug.String()+".log")
 }
 
+// rotateLog rotates task t's log as a schedule tick rotates its own, before a new runner appends to it. A log that
+// cannot be rotated stops nothing.
+func (h Host) rotateLog(t workspace.Task) {
+	if _, err := schedule.RotateLog(h.logPath(t)); err != nil {
+		h.log(t, "cannot rotate the log: "+err.Error())
+	}
+}
+
 // slotFD is the descriptor the runner finds its machine slot on: the first of exec.Cmd.ExtraFiles.
 const slotFD = 3
 
@@ -735,8 +744,7 @@ func Runner(h Host, o RunnerOptions) error {
 	if err := h.resetFor(t, o); err != nil {
 		return err
 	}
-	capture := tool.NewCapture(opts.Tool, h.Out)
-	opts.Stdout = capture
+	capture, logged := h.captureOutput(opts)
 	// The id is recorded while the session runs, so a session that is stopped has it too.
 	kept := false
 	capture.OnID = func(id string) { kept = h.keepConversation(t, opts.Tool, id) }
@@ -747,6 +755,7 @@ func Runner(h Host, o RunnerOptions) error {
 	}
 	stopActivity := h.followActivity(t, capture)
 	rc, reason, err := h.Session(ctx, t, opts)
+	logged.Flush()
 	// The session is over: a cancel from here on must not kill the runner half way through its import.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	if err := stopActivity(); err != nil {
@@ -756,6 +765,15 @@ func Runner(h Host, o RunnerOptions) error {
 		h.keepConversation(t, opts.Tool, id)
 	}
 	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
+}
+
+// captureOutput sends the output of the session run on opts through a capture, which reads all of it, into the log,
+// which gets a bounded copy, as a schedule tick's does: it sits on the host volume. Flush logged when the session ends.
+func (h Host) captureOutput(opts *driver.RunOptions) (capture *tool.Capture, logged *schedule.SessionWriter) {
+	logged = schedule.NewSessionWriter(h.Out)
+	capture = tool.NewCapture(opts.Tool, logged)
+	opts.Stdout, opts.Stderr = capture, logged
+	return capture, logged
 }
 
 // sessionOptions are the options of the session the runner runs under ctx: the start prompt on the policy's tool, or

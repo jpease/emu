@@ -182,6 +182,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A task's log, `~/Library/Logs/emu-task-<task workspace>.log`, is bounded as a schedule's is: a session's output is
+  sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
+  next runner writes to it. It grew without limit before (#263).
 - A claude lead now has `AskUserQuestion`, so it can put a decision to you as a structured choice, and the lead's guide
   names each tool's question tool. The tool reads and writes nothing and is not pre-approved in `permissions.allow`
   (#261).

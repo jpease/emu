@@ -3981,6 +3981,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Superseded in part:** a task runs in the tool's no-prompt mode unless the repo's `task_yolo` is false (D-139).
 - **Amended (#40):** a start may queue on a full cap (D-192). There is still no daemon: the queue is the task records
   and each queued task's own detached runner, which waits for a slot instead of being handed one.
+- **Amended (#263):** the runner's log is bounded as a schedule's is (#196). The session's standard output and error
+  are copied to it sanitized, prefixed `  | ` and capped at 4 MiB a session, with the same writer; the conversation
+  id, cause and activity are still read from all of it. A log above 64 MiB is moved to `<log>.1` before a new runner
+  is started on it.
 
 ### Task actions are recorded; `send` text as its length and SHA-256 only (#259, #266) {#D-138}
 

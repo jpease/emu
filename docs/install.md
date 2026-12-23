@@ -155,7 +155,7 @@ binary, and the work in workspaces is deleted for good.
    ```
 
    The logs in `~/Library/Logs` stay (`emu-reap.log`, `emu-watch.log`, `emu-schedule-*.log`, `emu-task-*.log`):
-   `rm ~/Library/Logs/emu-*.log`.
+   `rm ~/Library/Logs/emu-*.log*`.
 
 4. On a Linux host, or a Mac where an earlier emu used Docker, remove emu's Docker objects. The volumes `emu-ws-*` and
    `emu-home-*` are labelled `emu=1`. A second emu state directory on the same daemon has its own volumes, and this

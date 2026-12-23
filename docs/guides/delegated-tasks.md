@@ -153,7 +153,9 @@ emu land ~/src/app                                      # every finished task's 
   - records itself in the task's record `$EMU_STATE/tasks/<repo slug>/<name>.json` (0600, written by emu only:
     state, detail, the runner's pid);
   - runs the session, and logs it with the session's output (text the session wrote) to
-    `~/Library/Logs/emu-task-<task workspace>.log`.
+    `~/Library/Logs/emu-task-<task workspace>.log`. As in a [schedule's log](scheduled-runs.md), session lines are
+    sanitized, prefixed `  | ` and capped at 4 MiB a session, and a log above 64 MiB is moved to `<log>.1` before the
+    next runner writes to it.
 - **Queue:** `emu task start --wait` (the control surface's `task_start` with `wait` `"true"`) queues a start that
   finds the machine cap full, instead of refusing it.
   - It records the task `queued`, starts the task's runner holding no slot, prints `task NAME: queued` and a line
