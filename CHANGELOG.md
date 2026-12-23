@@ -357,6 +357,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   its watcher to enforce the limits and remove it (#336).
 - On a Linux host, a session no longer fails to start when another session, a verify run or `emu reload` removes or
   joins a Docker network at the same moment (#337).
+- A port published with `emu run --publish` on a Linux host keeps answering after downloads the browser aborted, and no
+  longer cuts off a reply that starts more than half a second after the client stopped sending (#306).
+- Sessions and verify runs start on a Linux host whose CPUs are not numbered 0 to N-1 (Docker in an LXC container with
+  chosen cores, SMT off, offline CPUs) (#307).
+- A `COMPOSE_PROJECT_NAME` in the environment no longer moves emu's proxy to another compose project on a Linux host. If
+  a proxy was started that way, `docker rm -f emu-proxy emu-goproxy` clears it before the next `emu up` (#334).
+- `emu reap` on an idle Linux host starts no docker command between its daily looks, and it cleans up in time zones such
+  as Nepal's, whose containers it could not read (#335).
+- On a Linux host with a strict umask and a user id other than 1000, sessions can read the commit hooks, the import
+  pre-check, the MCP settings, the staged issues and the siblings, and verify runs their history (#338).
 
 ## [0.5.0] - 2026-12-16
 

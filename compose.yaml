@@ -1,7 +1,7 @@
 name: emu
 
-# A named emu instance (EMU_INSTANCE=NAME) runs this stack as compose project emu-NAME (emu sets COMPOSE_PROJECT_NAME)
-# with every container, network and volume name starting emu-NAME- instead of emu- (EMU_OBJECT_PREFIX).
+# emu always sets COMPOSE_PROJECT_NAME: emu, or emu-NAME for a named instance (EMU_INSTANCE=NAME), whose every
+# container, network and volume name starts emu-NAME- instead of emu- (EMU_OBJECT_PREFIX).
 
 # Shared egress proxy. Agent containers are started by bin/emu run (not by compose), each on its own internal
 # network that emu run creates and joins this proxy to, so their only route out is this proxy. emu renders the

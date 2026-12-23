@@ -95,6 +95,13 @@ func stageSiblings(dir string, plan siblings.Plan) error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
+	// Each leaf only: dir and its parent stay the owner's.
+	for i := range plan.Rels {
+		if err := shareTree(filepath.Join(dir, strconv.Itoa(i))); err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
+	}
 	return nil
 }
 

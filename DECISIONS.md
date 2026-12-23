@@ -1847,6 +1847,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Docker route (#145, owner-approved):** An exec relay. `emu run` listens on `127.0.0.N:PORT` itself and relays
   each connection with `docker exec -i <session> /usr/bin/socat - TCP:127.0.0.1:PORT` (socat comes from #144), at
   most 64 at once per port. Listeners close at session end. The session network stays `--internal`.
+  - **Amended (#306):** socat runs with `-t 30`. Its default stops the relay 0.5 s after the client stops sending,
+    which cut off slow replies. A client that has gone looks the same, so 30 s also bounds how long an idle abandoned
+    connection holds one of the 64 slots.
 - **Measured (#147, docker route, `--cpus 2`, shared box at load about 2):**
   - A new connection costs about 26 ms more through the relay than inside the session (median 25.8 ms, p95 27.2 ms
     over 50 requests).
@@ -2533,6 +2536,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   directory is swept.
   - `LoadConfig` creates `$EMU_STATE` with mode 0700, and chmods an existing one. `siblings/` and `siblings/<slug>`
     are 0700; each numbered leaf, the bind mount's source, stays 0755.
+    - **Amended (#338):** the container route sets the modes of everything it mounts read-only into a session or verify
+      container itself (read for all, execute where the owner has it), so the umask does not matter: the container's
+      uid need not be the owner's.
   - `materializeAssets` writes the embedded assets to disk. It removes every on-disk entry that is not embedded, and
     replaces a directory that is a symlink or not mode 0755.
   - The key forwarder's image tag is the digest of the embedded files. `docker build` receives the embedded inputs as
@@ -5723,6 +5729,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     gives two concurrent sessions different cores while the VM has enough, and spreads the overlap when it does not.
   - **Rejected:** round-robin from a stored cursor (a state file that drifts from what runs); refusing to start when
     the cores run out (the quota already bounds each session, and sharing a core only shares its time).
+  - **Amended (#307):** the core numbers come from this host's CPU list (cgroup's effective cpuset, else the online
+    CPUs) when it has as many entries as the engine reports, else they are 0 to N-1. An LXC container with chosen
+    cores, SMT off or offline CPUs leave gaps, where Docker refuses a number it does not have; a list of another
+    length belongs to another host than the engine's.
 - **Decision (implementer):** a fractional N takes ceil(N) cores (2.5 gets 3) and keeps the quota of N. When ceil(N)
   is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
   cores.

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,21 @@ func TestConnectArgs(t *testing.T) {
 	}
 	if got, want := ConnectArgs("n", GoProxyContainer(), ""), []string{"network", "connect", "--alias", GoProxyHost, "n", "emu-it-goproxy"}; !slices.Equal(got, want) {
 		t.Errorf("named Go module proxy: %q, want %q", got, want)
+	}
+}
+
+// The environment's compose project name never wins: compose reads it before compose.yaml's name.
+func TestSetInstanceEnvProject(t *testing.T) {
+	for _, tc := range []struct{ instance, want string }{{"", "emu"}, {"it", "emu-it"}} {
+		t.Setenv("EMU_INSTANCE", tc.instance)
+		t.Setenv(objectPrefixEnv, "")
+		t.Setenv(composeProjectEnv, "myapp")
+		if err := setInstanceEnv(); err != nil {
+			t.Fatal(err)
+		}
+		if got := os.Getenv(composeProjectEnv); got != tc.want {
+			t.Errorf("instance %q: compose project %q, want %q", tc.instance, got, tc.want)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -166,4 +167,16 @@ func TestPlanContainerMCPOmp(t *testing.T) {
 	if want := string(mcprun.OmpMCP(p.mcp.url, []string{"tracker"})); string(b) != want {
 		t.Errorf(".mcp.json %s, want %s", b, want)
 	}
+}
+
+// The session's user need not be the owner: the settings file is readable by any uid under a strict umask.
+func TestWriteMCPFileUnderAStrictUmask(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o077))
+	o := claudeOpts
+	o.Tool = tool.ToolGemini
+	p := mcpContainerPlan(t, o, nil)
+	if err := writeMCPFile(p.mcp); err != nil {
+		t.Fatal(err)
+	}
+	wantPerm(t, p.mcp.settings, 0o644)
 }
