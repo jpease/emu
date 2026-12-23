@@ -251,10 +251,15 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 	}{{"child running", false}, {"child exits after the first press", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			childFile, grandFile, leave := filepath.Join(dir, "child.pid"), filepath.Join(dir, "grandchild.pid"), filepath.Join(dir, "leave")
+			childFile, grandFile, listed := filepath.Join(dir, "child.pid"), filepath.Join(dir, "grandchild.pid"), filepath.Join(dir, "listed")
+			// listed appears once ps has answered: the first press has then listed the tool's descendants.
+			ps, err := exec.LookPath("ps")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fakePS(t, ps+` "$@" && : > `+listed+"\n")
 			// The bounded loop and sleeps limit what a failed run leaves behind.
-			script := "trap '' INT TERM; sh -c 'sleep 60 & echo $! > " + grandFile +
-				"; n=0; while [ ! -e " + leave + " ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done' & echo $! > " + childFile + "; wait; sleep 60"
+			script := "trap '' INT TERM; sh -c 'sleep 60 & echo $! > " + grandFile + "; wait' & echo $! > " + childFile + "; wait; sleep 60"
 			p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
 			done := make(chan error, 1)
 			go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
@@ -285,9 +290,16 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 			}
 			press()
 			if tc.parentExits {
-				if err := os.WriteFile(leave, nil, 0o600); err != nil {
-					t.Fatal(err)
+				for n := 0; ; n++ {
+					if _, err := os.Stat(listed); err == nil {
+						break
+					}
+					if n == 500 {
+						t.Fatal("the first press never listed the tool's processes")
+					}
+					time.Sleep(10 * time.Millisecond)
 				}
+				_ = syscall.Kill(pids[0], syscall.SIGKILL)
 				if !gone(pids[0]) {
 					t.Fatal("the child did not exit")
 				}
@@ -306,6 +318,39 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Presses that arrive while an earlier one is still being handled count together, however long that takes: on a loaded
+// host listing the processes can outlast the three seconds.
+func TestRelaySignalsCountsPressesQueuedBehindASlowProcessList(t *testing.T) {
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowed := filepath.Join(t.TempDir(), "slowed")
+	fakePS(t, "[ -e "+slowed+" ] || { : > "+slowed+"; sleep 3.2; }\nexec "+ps+" \"$@\"\n")
+	cmd := exec.Command("sh", "-c", "trap '' INT TERM; exec sleep 60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	sigs := make(chan os.Signal, 3)
+	for range 3 {
+		sigs <- syscall.SIGINT
+	}
+	done, exited := make(chan struct{}), make(chan struct{})
+	go relaySignals(cmd, sigs, done, &treeRecord{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	defer close(done)
+	select {
+	case <-exited:
+		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGKILL {
+			t.Errorf("the tool ended with %v, want SIGKILL", cmd.ProcessState)
+		}
+	case <-time.After(20 * time.Second):
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatal("three queued Ctrl-Cs did not kill the tool")
 	}
 }
 
