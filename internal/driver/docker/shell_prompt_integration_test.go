@@ -16,14 +16,13 @@ import (
 
 // A session of a repo whose policy selects the shell-prompt extension lists the extension's Windows target in a new
 // HOME: only a session's entrypoint seeds rustup state, and it links the image's toolchain, not the base image's.
-// It builds nothing: it is skipped unless `emu build shell-prompt`, run as the tests' instance (TestMain), has produced
-// the extension's image.
+// It builds nothing: it fails unless `just integration-images` has built the extension's image for the tests' instance.
 func TestShellPromptSessionListsWindowsTarget(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	tag := imageext.Name("shell-prompt").Tag()
 	out, err := exec.Command("docker", "image", "inspect", "--format", `{{index .Config.Labels "emu.image"}}`, tag).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "shell-prompt" {
-		t.Skipf("%s is not built (EMU_INSTANCE=%s with the tests' ports and pools: emu build shell-prompt)", tag, testinstance.Name)
+		t.Fatalf("%s is not built; from the checkout's root run: %s", tag, testinstance.BuildCommand)
 	}
 	repo := newRepo(t, "Cargo.toml")
 	cfg := t.TempDir()

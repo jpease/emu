@@ -143,7 +143,7 @@ func TestMCPListener(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if got := connect(ports[0], "api.githubcopilot.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT api.githubcopilot.com through mcp got %q", got)
+		t.Fatalf("control failed (offline?): CONNECT api.githubcopilot.com through mcp got %q", got)
 	}
 	for _, tc := range []struct {
 		what, port, host, want string
@@ -173,7 +173,7 @@ func TestProxyAllowlistIgnoresIPLiterals(t *testing.T) {
 		VMListener(0, NetLLM, ClassOf(tool.ToolClaude, false)).Port)[0]
 	// Positive control: the allowlisted name itself must work, or the checks below prove nothing (offline?).
 	if got := curlCode(port, "https://dns.google/"); got == "" || got == "000" {
-		t.Skipf("control failed (offline?): https://dns.google/ via the test proxy returned %q", got)
+		t.Fatalf("control failed (offline?): https://dns.google/ via the test proxy returned %q", got)
 	}
 	for _, url := range []string{
 		"https://8.8.8.8/",                // PTR is dns.google
@@ -203,7 +203,7 @@ func TestVMListenersPerTool(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if got := connect(ports[0], "api.anthropic.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT api.anthropic.com through vm0-llm-claude got %q", got)
+		t.Fatalf("control failed (offline?): CONNECT api.anthropic.com through vm0-llm-claude got %q", got)
 	}
 	for _, tc := range []struct {
 		what, port, host, want string
@@ -249,12 +249,12 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if got := connectCode("github.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
+		t.Fatalf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
 	}
 	out, err := exec.Command("docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}", name).Output()
 	gw, perr := netip.ParseAddr(strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(out)), " ", 2)[0]))
 	if err != nil || perr != nil {
-		t.Skipf("no gateway address for %s: %v %v", name, err, perr)
+		t.Fatalf("no gateway address for %s: %v %v", name, err, perr)
 	}
 	// A tunnel opened before the reconfigure, with its TLS session up.
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 10*time.Second)
@@ -328,7 +328,7 @@ func TestSlotHostsPerSlot(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if got := connectCode(ports[1], "github.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
+		t.Fatalf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
 	}
 	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
 		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
@@ -388,7 +388,7 @@ func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if got := connectCode(ports[1], "github.com"); got != "200" {
-		t.Skipf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
+		t.Fatalf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
 	}
 	if got := connectCode(ports[0], "github.com"); got != "403" {
 		t.Errorf("the verify listener without an entry: CONNECT github.com got %q, want 403", got)

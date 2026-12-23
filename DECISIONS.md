@@ -5897,6 +5897,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** the file records that this Docker engine passed `just integration` for these assets, and the default
     instance's `emu run` reads it to note an engine that has not; written into the scratch state it would be lost.
   - **Rejected:** the instance's own state (deleted with the run, so the note would show forever).
+- **Amended (#270):** `just integration-images` builds the instance's images in the host's Docker, since `emu build` on
+  macOS does not (D-512), and the docker package also fails before any test when the image was built from other assets.
+  It stops the instance's proxy stack itself, because `emu down` on macOS stops a proxy VM. `verified.json` is written
+  only after a run on a Linux host: the run on macOS leaves out the container route's tests, and no `emu run` reads the
+  file there.
 
 ### A repo's own hosts reach its macOS VM sessions on their VM slot's listeners (#25) {#D-188}
 
@@ -8481,6 +8486,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     with the earlier emu before upgrading (README), and `emu doctor` names what is left.
   - A macOS host needs a Linux golden for any non-Apple repo, and every session's egress goes through the proxy VM.
   - The macOS VM route's tests and the Linux route's run on the same host setup (vm-pf, emu-vm, the goldens).
+  - The container route's integration tests need a Linux host (#270). The linux workflow's `integration` job builds the
+    image and runs them on a GitHub-hosted runner. On macOS `just integration` still runs the docker package's tests
+    that call the driver directly, and lists the others as not run; selecting only such tests fails.
+    - **Rejected:** building those tests on Linux only (a Mac would not say what it left out, nor vet them); a switch
+      that gives macOS its container route back for the tests (it would test a route no macOS user has).
 - **Rejected:** a flag to keep the container route for one release (the owner chose a clean break); migrating Docker
   volume workspaces into Linux VM stores (their HOME and clone layouts differ, and the owner chose an import with the
   earlier emu instead); refusing each run on a host with leftover volumes (the doctor's report is enough).

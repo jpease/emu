@@ -168,7 +168,7 @@ func TestSessionNetworksIsolate(t *testing.T) {
 	}
 	own := func(from, port, host string) string { return viaProxy(from, proxypkg.ProxyHost, port, host) }
 	if got := own("emu-proxytest-llm-a", "3128", "dns.google"); got != "200" {
-		t.Skipf("control failed (offline?): llm session through its own listener got %q", got)
+		t.Fatalf("control failed (offline?): llm session through its own listener got %q", got)
 	}
 	for _, tc := range []struct{ what, from, port, host, want string }{
 		{"claude reaches its API host", "emu-proxytest-llm-a", "3128", "api.anthropic.com", "200"},

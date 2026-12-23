@@ -110,12 +110,25 @@ regression seed. A new parser of session bytes gets a target in the same change.
 
 ## Integration tests
 
-`just integration` runs the `integration`-tagged tests, which start real containers and macOS VM sessions. They are
+`just integration` runs the `integration`-tagged tests, which start real containers and, on macOS, VM sessions. They are
 opt-in and not part of `just check`. They need:
 
-- Docker Desktop;
+- a Docker engine (Docker Desktop on macOS);
 - the tests' instance's images (see [Your emu stays running](#your-emu-stays-running));
 - for the VM tests, the macOS VM route set up (`emu vm install`, which needs sudo, and a golden image).
+
+What runs depends on the host, because emu has its container route on a Linux host only (D-512):
+
+| Tests | macOS | Linux |
+|---|---|---|
+| docker package: the tests that call the driver or its containers directly | yes | yes |
+| docker package: the tests that go through `emu run`, `emu import` or `emu reap` | no: skipped, and listed at the end of the run | yes |
+| proxy package | yes | yes |
+| vm package | yes | no |
+
+The `integration` job of `.github/workflows/linux.yml` runs the Linux column on every pull request. A new docker test
+starts with `needContainerRoute(t)` when it runs the emu command, else with `needDocker(t)`. A docker or proxy test that
+lacks what it needs (Docker, an image, disk space, the network) fails; it does not skip.
 
 `TestImageHasNoWorldWritableFiles` and `TestImageSetuidBinariesAreKnown` run `find` over the built image in a
 network-less container. `just test` checks the Dockerfile's side of the first one statically.
@@ -133,9 +146,8 @@ emu vm golden linux                       # the golden, with those images in it
 ```
 
 The build VM counts as a Linux VM against `linux_vm_mem`. Its network is the proxy VM's dev allowlists and the Debian
-archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle. The
-docker package's integration tests below still need a Docker engine; they test the container route, which runs on
-Linux hosts.
+archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle. These
+images are in emu's cache, which Docker does not read, so the integration tests below need their own.
 
 ### Your emu stays running
 
@@ -149,21 +161,21 @@ they run. Whatever your environment says, they set:
 - `EMU_IMAGE=emu-it.emu:latest`, the instance's own image;
 - `EMU_STATE` and `EMU_TMP` in a scratch directory, removed afterwards.
 
-The tests build no image. Build the instance's images with the branch's binary first, from the checkout's root:
+The tests do not build the session image. Build it into your Docker first, from the checkout's root:
 
 ```sh
-just build
-EMU_INSTANCE=it EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_MCP=172.31.192.0/18 \
-  EMU_PORT_BASE=4128 bin/emu build all
+just integration-images
 ```
 
-Set `BUILDX_BUILDER` to a docker-container builder with a CPU cap to keep the build from taking the whole machine;
-emu then adds `--load`. With Docker up and `emu-it.emu:latest` missing, the docker package fails before any test and
-prints that command. Rebuild after a change to `image/`, as a session refuses an image built from other assets.
+On a Linux host this runs `emu build` for the instance, and builds the `shell-prompt` extension one test needs. On macOS,
+where `emu build` does not put images in Docker, it runs `docker build`. Set `BUILDX_BUILDER` to a docker-container
+builder with a CPU cap to keep the session image's build from taking the whole machine. Run it again after a change to
+`image/`: with `emu-it.emu:latest` missing or built from other assets, the docker package fails before any test and
+names this command.
 
-The docker package runs `emu down` for its instance when it ends. After a full passing run it writes `verified.json`
-into your default instance's state directory (`~/.local/state/emu`), the only file a test run writes outside its
-instance, so your `emu run` knows this Docker engine passed. The macOS VM tests run as your default instance.
+The docker package stops its instance's proxy stack when it ends. After a full passing run on a Linux host it writes
+`verified.json` into your default instance's state directory (`~/.local/state/emu`), the only file a test run writes
+outside its instance, so your `emu run` knows this Docker engine passed.
 
 ### Your config stays out
 

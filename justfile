@@ -36,7 +36,11 @@ check-checkout checkout:
 # can say when it is behind that checkout (D-550). `build` passes it; a bare `just bins`, which is what the release
 # workflow runs, records none, so a release binary never names a CI runner's directory. A CHECKOUT with a single quote is
 # refused first (check-checkout), so `build` fails there too.
-bins checkout="": (check-checkout checkout) emu-vm emu-confirm
+bins checkout="": (check-checkout checkout) emu-vm emu-confirm (go-bins checkout)
+
+# What `bins` builds without emu-vm and emu-confirm, which need Swift; the integration recipes of a Linux host use it.
+# Build the Go binaries alone, on any host.
+go-bins checkout="": (check-checkout checkout)
     checkout={{quote(checkout)}}; ld=""; [ -z "$checkout" ] || ld="-X 'github.com/jpease/emu/internal/cli.sourceCheckout=$checkout'"; go build -ldflags "$ld" -o bin/emu ./cmd/emu
     [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
@@ -151,16 +155,57 @@ uninstall mode="":
 test:
     go test ./...
 
-# Opt-in: starts real containers and macOS VM sessions (needs Docker, the image and, for the VM tests, the macOS VM
-# route set up: emu vm install and a golden image). The docker and proxy packages run as their own emu instance
-# (internal/testinstance): EMU_INSTANCE=it, EMU_PORT_BASE=4128, EMU_NET_POOL_LLM/DEV/MCP=172.31.64.0/18,
+# The images the docker package's integration tests run, built in this host's Docker for their own emu instance
+# (internal/testinstance: "it", or EMU_IT_INSTANCE with its own EMU_PORT_BASE and EMU_NET_POOL_*). BUILDX_BUILDER may
+# name a capped docker-container builder. On a Linux host emu builds them: the session image and its helpers (pulled
+# when image.pin pins this checkout's sources) and the shell-prompt extension one test needs, always on Docker's own
+# builder, as a docker-container builder cannot see the local base image.
+# Build the integration tests' images; run it before `just integration` and after a change to image/.
+[linux]
+integration-images: go-bins
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EMU_INSTANCE="${EMU_IT_INSTANCE:-it}"
+    if [ -z "${EMU_IT_INSTANCE:-}" ]; then
+      export EMU_PORT_BASE=4128 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_MCP=172.31.192.0/18
+    fi
+    unset EMU_IMAGE
+    cfg="$(mktemp -d "${TMPDIR:-/tmp}/emu-it-images.XXXXXX")"
+    trap 'rm -rf "$cfg"' EXIT
+    mkdir "$cfg/images"
+    cp -R image/extensions/shell-prompt "$cfg/images/"
+    export EMU_CONFIG="$cfg"
+    bin/emu build base
+    env -u BUILDX_BUILDER bin/emu build shell-prompt
+
+# On macOS `emu build` puts images in emu's own cache, not in Docker (D-512), so this is the docker build it runs on a
+# Linux host. The tests that run on macOS build the helper image they need themselves.
+# Build the integration tests' image; run it before `just integration` and after a change to image/.
+[macos]
+integration-images:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="${EMU_IT_INSTANCE:-it}"
+    assets="$(go run ./ci/image-assets emu)"
+    docker build --load --label emu=1 --label "emu.assets=$assets" --label "emu.instance.name=$name" -t "emu-$name.emu:latest" image
+
+# Opt-in: starts real containers and, on macOS, VM sessions (needs Docker, `just integration-images` and, for the VM
+# tests, the macOS VM route set up: emu vm install and a golden image). The docker and proxy packages run as their own
+# emu instance (internal/testinstance): EMU_INSTANCE=it, EMU_PORT_BASE=4128, EMU_NET_POOL_LLM/DEV/MCP=172.31.64.0/18,
 # 172.31.128.0/18, 172.31.192.0/18, EMU_IMAGE=emu-it.emu:latest, and EMU_STATE and EMU_TMP in a scratch directory,
-# whatever the environment says. So an installed emu keeps running untouched; only verified.json is written into its
-# state after a full passing run. They build no image: build the instance's first (BUILDX_BUILDER may name a capped
-# docker-container builder):
-#   EMU_INSTANCE=it EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_MCP=172.31.192.0/18 EMU_PORT_BASE=4128 bin/emu build all
+# whatever the environment says. So an installed emu keeps running untouched. The docker package's tests of the
+# container route need a Linux host (D-512): on macOS it skips them and lists them at the end.
+# Run the integration tests this host can run: containers, proxy and VMs on macOS.
+[macos]
 integration: build
     go test -tags integration -count=1 -timeout 15m -v ./internal/driver/docker ./internal/driver/vm ./internal/proxy
+
+# The linux workflow's integration job runs this. No test is skipped here: one that cannot run fails. A full passing
+# run writes verified.json into the default instance's state, the only thing it touches there.
+# Run the integration tests this host can run: the container route and proxy on Linux.
+[linux]
+integration: go-bins
+    go test -tags integration -count=1 -timeout 45m -v ./internal/driver/docker ./internal/proxy
 
 # N traced starts (default 20) of a no-op tool, `emu --no-input run shell <repo> -- true`, on the route's fixture
 # repo, after one warm-up run reported apart as the cold start. The fixture is $TRACE_REPO_CONTAINER or

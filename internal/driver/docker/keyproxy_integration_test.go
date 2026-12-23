@@ -647,7 +647,7 @@ func containerExists(name string) bool {
 // header, beta and body checks; for codex it is the HTTPS fallback after the forwarder refused the WebSocket.
 // The forwarder refused none of the tool's inference requests. When the session ends its sidecar and network are gone.
 func TestKeyProxySessionHoldsKey(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	for _, tc := range []struct {
 		name    string
 		tool    string
@@ -734,7 +734,7 @@ func TestKeyProxySessionHoldsKey(t *testing.T) {
 // removed with its container; the watcher then removes whatever the session left when the session ends at its deadline.
 // At no point does the key appear anywhere the session or the host can read.
 func TestKeyProxyKilledRunLeavesNoExposure(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t)
 	key := keyTestKey(t, "sk-ant-")
 	up := startKeyUpstream(t, 120)
 	repo := newRepo(t, "go.mod")
@@ -781,7 +781,7 @@ func TestKeyProxyKilledRunLeavesNoExposure(t *testing.T) {
 // a sidecar before its session container); it leaves a younger one alone. This stands in for a sidecar that outlived
 // its emu run and its watcher, which the stdin-EOF exit and the watcher make unlikely but not impossible.
 func TestKeyProxyReapRemovesOrphanSidecar(t *testing.T) {
-	needDocker(t)
+	needContainerRoute(t) // emu reap reaps containers only where the container route exists
 	// The test's own state gives it its own instance (emu.instance): the installed com.emu.reap LaunchAgent, which
 	// reaps this daemon with the owner's state, leaves the sidecar alone, and this test's reap is the only one that
 	// can remove it.

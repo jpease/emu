@@ -874,7 +874,7 @@ sections 2 to 5.
      commands. `Registry` construction is `emu.Drivers`, since `driver` cannot import its backends.
    - Tests live with the code they test. A test helper used by tests in several packages is copied into each.
      The integration tests are in `driver/docker` (container, including the import round trips), `driver/vm` and
-     `proxy`; `just integration` runs those three packages.
+     `proxy`; `just integration` runs those three packages on macOS, and `driver/docker` and `proxy` on a Linux host.
 3. **`emu-vm` in its permanent place** (decision 3), with `--deadline`, `--min-free`, parent-death stop, the bundle
    lock, the inherited slot descriptor and fixed MACs. `just build` builds and signs it.
    *Acceptance:* killing the parent stops the VM; a 60 s deadline stops it; the bundle lock is held exactly while
