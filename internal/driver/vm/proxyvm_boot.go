@@ -138,7 +138,7 @@ func (b *proxyBoot) start(ctx context.Context) (err error) {
 	d := b.p.d
 	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
 	purpose := fmt.Sprintf("proxy VM of %s, %d GiB", instanceLabel(), size.memGB)
-	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, purpose, false, nil); err != nil {
+	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, purpose, false, "", nil); err != nil {
 		return err
 	}
 	b.held = true

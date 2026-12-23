@@ -32,7 +32,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 `--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` is a whole number with an m, g or t suffix; a bare number
-  is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds.
+  is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds. On the macOS VM and Linux
+  VM routes it counts from when the session has its VM slot.
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
 - **`--fresh`** refuses while a session of the repo is live. Like `rm`, it also refuses while the workspace holds
@@ -88,7 +89,8 @@ host a Docker container.
   (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`). Precedence is `--force-linux`, then the key, then detection.
 - The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
-  unless `--wait` queues it until a slot frees, saying so once. `--wait` has no effect on the container route.
+  unless `--wait` queues it until a slot frees, saying so once. `--wait` also covers the export of a clone an earlier
+  session left unexported, which needs a slot of its own first. `--wait` has no effect on the container route.
 
 Design: D-512 ([DECISIONS.md](../../DECISIONS.md)).
 

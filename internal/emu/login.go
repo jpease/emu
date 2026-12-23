@@ -19,11 +19,12 @@ import (
 // loginClient is the host's client for the providers' auth servers; tests replace it.
 var loginClient = login.HTTPClient
 
-// stagedLogin is what stageLogin gives a session: the directory its login files are staged in, and the login's
-// access token when the key forwarder holds it instead of the session (omp).
+// stagedLogin is what stageLogin gives a session: the directory its login files are staged in, the login's access
+// token when the key forwarder holds it instead of the session (omp), and when that token ends.
 type stagedLogin struct {
-	dir string        // "" for none
-	key *tool.HeldKey // nil for none
+	dir     string        // "" for none
+	key     *tool.HeldKey // nil for none
+	expires time.Time     // zero for no login, or one the provider ends
 }
 
 // stageLogin gives a session of a tool with a shared login its private login files: it refreshes the host's
@@ -67,7 +68,7 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 		cleanup()
 		return stagedLogin{}, nil, err
 	}
-	st := stagedLogin{dir: dir}
+	st := stagedLogin{dir: dir, expires: prep.Cred.Expires}
 	if p.Held() {
 		k, ok := tool.LoginKey(o.Tool, prep.Token)
 		if !ok {

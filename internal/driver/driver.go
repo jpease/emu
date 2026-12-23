@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
@@ -71,6 +72,8 @@ type Session struct {
 	// ChatGPT login): the route's forwarder holds it beside any env-file key, and the files that point the tool
 	// at the forwarder go into Login (StageKeyFiles). nil for none.
 	LoginKey *tool.HeldKey
+	// LoginExpires is when the shared login's access token ends; zero for none.
+	LoginExpires time.Time
 	// Publish is the session's published ports on its leased address (emu run --publish, policy publish); the zero
 	// value for none. The backend stops publishing them when the session ends.
 	Publish Published

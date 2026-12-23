@@ -271,7 +271,7 @@ const linuxLoadBoot = 45 * time.Minute
 // `docker save` of the host image IDs gi records), records the guest's image IDs into gi after checking each loaded
 // image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
-	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, g.mem)
+	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, "", g.mem)
 	if err != nil {
 		return err
 	}

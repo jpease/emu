@@ -94,7 +94,7 @@ func TestLinuxLayoutCommands(t *testing.T) {
 func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, &memCap{limit: 4, mine: 6})
+	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, "", &memCap{limit: 4, mine: 6})
 	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, more than linux_vm_mem's 4 GiB") {
 		t.Fatalf("err %v (ctx %v); want the size refused at once, naming linux_vm_mem", err, ctx.Err())
 	}

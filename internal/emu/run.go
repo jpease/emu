@@ -539,7 +539,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 		return 0, "", err
 	}
 	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
-		LoginKey: staged.key, Publish: pub}, buildSize)
+		LoginKey: staged.key, LoginExpires: staged.expires, Publish: pub}, buildSize)
 }
 
 // seedSession seeds the workspace for the session and starts measuring its build size in the background; the returned
