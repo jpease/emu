@@ -170,12 +170,17 @@ func Removable(w Info, s WorkState, force bool, forceCmd string) error {
 	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); import it first, or --force deletes it", w, s), importCmd(w))
 }
 
-// importCmd brings w's work back: the repo it was seeded from when known.
+// importCmd brings w's work back: the repo it was seeded from when known, and for a task workspace the task, whose
+// work a plain import of the repo leaves where it is.
 func importCmd(w Info) string {
-	if w.Repo == "" {
-		return "emu import"
+	cmd := "emu import"
+	if w.Task != "" {
+		cmd += " --task " + w.Task
 	}
-	return "emu import " + sys.ShellQuote(w.Repo)
+	if w.Repo != "" {
+		cmd += " " + sys.ShellQuote(w.Repo)
+	}
+	return cmd
 }
 
 // gcPolicy selects workspaces matching every criterion it sets.
@@ -360,8 +365,8 @@ func GCLine(w Info, kept string, err error, del bool, now time.Time) (line strin
 }
 
 // GCDoc is `emu gc --json`: every workspace the criteria selected and what became of it. Action is would_remove (gc
-// only reports), removed, keep (Reason says why: in use, or holds unimported work) or failed (Reason is the error).
-// ReclaimedBytes adds the sizes of the would_remove or removed workspaces, and is a lower bound when ReclaimedExact is
+// only reports), removed, keep (Reason says why: in use, holds unimported work, quarantined or used since it was
+// listed) or failed (Reason is the error). ReclaimedBytes adds the sizes of the would_remove or removed workspaces, and is a lower bound when ReclaimedExact is
 // false (a size was not measured). GoModCache is what --delete pruned from the Go module proxy's cache, null when
 // nothing was. gc exits 1 when a workspace failed or the pruning did, whatever it printed.
 type GCDoc struct {

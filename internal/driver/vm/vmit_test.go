@@ -175,7 +175,7 @@ func (x *vmIT) run(root repo.Path, o *driver.RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := x.d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, HomeSeed: seed}); err != nil {
+	if _, err := x.d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, HomeSeed: seed}); err != nil {
 		return 0, err
 	}
 	return x.d.Run(ctx, idle, driver.Session{Opts: o, Slug: slug, MCP: x.mcp})

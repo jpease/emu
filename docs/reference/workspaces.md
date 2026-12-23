@@ -319,6 +319,10 @@ terminal, `--delete` needs it.
 as kept; remove those with `rm --force`. On the container route the space is freed on Docker's disk, the VM file
 system that holds every volume.
 
+`gc` reads each workspace's record again when its turn comes, so a change made while it waits for your answer counts.
+It keeps a workspace quarantined meanwhile (`quarantined`) and one that no longer matches `--older-than`
+(`used since it was listed`).
+
 ## Workspace identity
 
 A workspace follows the repository, not only the path. Seeding records the host repo's root commit ids

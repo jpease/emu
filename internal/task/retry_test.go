@@ -264,3 +264,27 @@ func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 		t.Errorf("after the send again: %+v, turns %q; want the conversation continued and imported", s, f.cv.turns)
 	}
 }
+
+// Starting a task again stores the issues of that start, so the suggested start names the recorded ones.
+func TestASuggestedRestartCarriesTheTasksIssues(t *testing.T) {
+	root := repo.Path{Root: "/r/app"}
+	for _, tc := range []struct {
+		issues []int
+		args   string
+	}{
+		{nil, "fix-login --prompt '<prompt>' /r/app"},
+		{[]int{187}, "fix-login --issue 187 --prompt '<prompt>' /r/app"},
+	} {
+		tk := workspace.Task{Name: taskName(t, "fix-login"), Issues: tc.issues,
+			Status: workspace.TaskStatus{State: workspace.TaskEnded, StartFailed: true}}
+		want := "emu task start " + tc.args
+		acts := actions(tk, tk.Status, root.String(), workspace.Surface(""), time.Now())
+		if len(acts) == 0 || acts[0].Action != "start" || acts[0].Command != want {
+			t.Errorf("issues %v: actions %+v, want start: %s", tc.issues, acts, want)
+		}
+		var r sys.Refusal
+		if err := checkSendable(tk, root, workspace.Surface(""), time.Now()); !errors.As(err, &r) || r.Try != want {
+			t.Errorf("issues %v: send refused with %v, want try: %s", tc.issues, err, want)
+		}
+	}
+}

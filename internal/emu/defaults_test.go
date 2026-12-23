@@ -75,7 +75,8 @@ func TestPolicyApplyPrecedence(t *testing.T) {
 // A schedule tick's emu run defaults --idle-timeout to 20m; the policy's idle_timeout and the flag still win, and a
 // one-off run keeps it off.
 func TestIdleTimeoutTickDefault(t *testing.T) {
-	p, err := policy.ParsePolicy("p.toml", "[repo.\"/r/app\"]\nidle_timeout = \"off\"\n")
+	p, err := policy.ParsePolicy("p.toml", "[repo.\"/r/app\"]\nidle_timeout = \"off\"\n"+
+		"[repo.\"/r/claude\"]\ntool = \"claude\"\n[repo.\"/r/claude-off\"]\ntool = \"claude\"\nidle_timeout = \"off\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,12 +96,21 @@ func TestIdleTimeoutTickDefault(t *testing.T) {
 		{"tick, policy off", []string{"shell"}, "/r/app", true, false, 0},
 		{"tick, flag", []string{"--idle-timeout", "45m", "shell"}, "/r/app", true, false, sys.Timeout(45 * time.Minute)},
 		{"flag at a terminal", []string{"--idle-timeout", "45m", "shell"}, "/r/other", false, true, sys.Timeout(45 * time.Minute)},
+		{"tick, policy tool, claude -p", []string{"--", "-p", "x"}, "/r/claude", true, false, 0},
+		{"tick, policy tool, streaming", []string{"--", "-p", "x", "--output-format", "stream-json"}, "/r/claude", true, false, ScheduleIdleTimeout},
+		{"tick, policy tool, interactive", nil, "/r/claude", true, false, ScheduleIdleTimeout},
+		{"tick, policy tool, flag", []string{"--idle-timeout", "45m", "--", "-p", "x"}, "/r/claude", true, false, sys.Timeout(45 * time.Minute)},
+		{"tick, policy tool, policy off", []string{"--"}, "/r/claude-off", true, false, 0},
 	} {
 		o, err := ParseRun(tc.args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		idleDefault(o, tc.tick, tc.tty)
+		tl := o.Tool
+		if tl == "" {
+			tl = toolOf(p, tc.repo)
+		}
+		idleDefault(o, tl, tc.tick, tc.tty)
 		p.Apply(o, tc.repo, driver.Defaults{})
 		if o.IdleTimeout != tc.want {
 			t.Errorf("%s: idle timeout %v, want %v", tc.name, o.IdleTimeout, tc.want)

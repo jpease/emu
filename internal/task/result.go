@@ -189,7 +189,8 @@ func actions(t workspace.Task, s workspace.TaskStatus, root string, surface work
 	case workspace.TaskEnded, workspace.TaskRefused:
 		imp := sys.NewOwnerAction("import", "emu", "import", "--task", name, root)
 		if s.State == workspace.TaskEnded && retryOf(t, now) == retryStart {
-			return []sys.Action{sys.NewAction("start", "emu", "task", "start", name, "--prompt", "<prompt>", root), imp}
+			start := slices.Concat([]string{"emu", "task", "start", name}, issueArgs(t.Issues), []string{"--prompt", "<prompt>", root})
+			return []sys.Action{sys.NewAction("start", start...), imp}
 		}
 		return append(send, imp)
 	case workspace.TaskImported:

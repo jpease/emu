@@ -293,7 +293,7 @@ func hookTrialArgs(root string, hp hookPolicy) ([]string, error) {
 	}
 	if len(want) == 0 {
 		return nil, sys.Refuse("the policy of "+root+" sets neither commit_hook nor commit_msg_hook, so a session runs no commit hook to try; emu doctor --task names the lines to set",
-			"emu doctor --task "+root)
+			"emu doctor --task "+sys.ShellQuote(root))
 	}
 	args := []string{"--timeout", "10m", string(tool.ToolShell), root, "--", "bash", "-c", wsscript.HookTrialScript,
 		"emu-doctor-hooks", strings.Join(want, " "), strconv.Itoa(max(1, int(hookLimit/time.Second)))}
@@ -480,11 +480,11 @@ func trialError(root string, t hookTrial) error {
 		case r.timedOut:
 			return sys.Refuse(fmt.Sprintf("the repo's %s did not finish within %ss in the session and was stopped, so a commit a worker makes there would hang (its output so far is above); "+
 				"fix the command and try again", key, r.limit),
-				"emu doctor --task "+root+" --hooks")
+				"emu doctor --task "+sys.ShellQuote(root)+" --hooks")
 		case r.exit != 0:
 			return sys.Refuse(fmt.Sprintf("the repo's %s exited %d in the session, so git refuses every commit a worker makes there (its output is above); "+
 				"fix the command, installing first any tool it needs that the session image lacks, and try again", key, r.exit),
-				"emu doctor --task "+root+" --hooks")
+				"emu doctor --task "+sys.ShellQuote(root)+" --hooks")
 		}
 	}
 	switch {

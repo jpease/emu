@@ -3,6 +3,8 @@ package task
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jpease/emu/internal/emu"
@@ -183,7 +185,8 @@ func checkSendable(t workspace.Task, root repo.Path, surface workspace.Surface, 
 		case retrySend, retryResume:
 		case retryStart:
 			return sys.Refuse(fmt.Sprintf("task %s's session never started (%s), so it has no conversation to resume: start it again under its name",
-				t.Name, sys.SanitizeLine(state.Detail)), "emu task start "+t.Name.String()+" --prompt '<prompt>' "+sys.ShellQuote(root.String()))
+				t.Name, sys.SanitizeLine(state.Detail)), strings.Join(slices.Concat([]string{"emu task start", t.Name.String()}, issueArgs(t.Issues),
+				[]string{"--prompt '<prompt>'", sys.ShellQuote(root.String())}), " "))
 		default:
 			if !state.Resumable() {
 				return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task, follows up an imported one or continues one that was cancelled or whose session exited non-zero",

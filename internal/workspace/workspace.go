@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -90,6 +91,10 @@ func (w Info) withRecord(r wsRecord, ok bool) Info {
 	}
 	return w
 }
+
+// Refresh is w with what its record says now, for a decision made a while after w was listed. Its size is not measured
+// again.
+func Refresh(c *config.Config, w Info) Info { return w.withRecord(loadRecord(c, w.Slug)) }
 
 func WithRecords(ws []Info, recs map[repo.Slug]wsRecord) []Info {
 	out := make([]Info, len(ws))

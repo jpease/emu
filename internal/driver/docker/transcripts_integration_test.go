@@ -158,10 +158,10 @@ func TestContainerSessionTranscripts(t *testing.T) {
 	if err := d.Doctor(ctx, root, sys.GiB); err != nil {
 		t.Fatal(err)
 	}
-	seed := func() {
+	seed := func(made bool) {
 		t.Helper()
-		if err := d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug}); err != nil {
-			t.Fatal(err)
+		if seeded, err := d.Seed(ctx, idle, driver.SeedSpec{Root: root, Slug: slug}); err != nil || seeded != made {
+			t.Fatalf("Seed = %v, %v; want %v", seeded, err, made)
 		}
 	}
 	session := func(script string) {
@@ -179,14 +179,14 @@ func TestContainerSessionTranscripts(t *testing.T) {
 		}
 		return s
 	}
-	seed()
+	seed(true)
 	session("cd; " + plantTranscripts)
 	checkPlanted(t, list(1)[0])
 
 	// What a killed emu run leaves: the HOME its session wrote to, and the mark.
 	inHome(t, slug, "echo late > .codex/sessions/late.jsonl")
 	markTranscripts(c, transcripts.SourceOf(c, "killed", slug, workspace.KindContainer))
-	seed()
+	seed(false)
 	s := list(2)
 	if s[1].Session != "killed" || len(s[1].Files) != 1 || s[1].Files[0].Path != ".codex/sessions/late.jsonl" {
 		t.Errorf("the killed session's snapshot: %+v", s[1])

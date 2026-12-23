@@ -136,6 +136,21 @@ func TestRemovable(t *testing.T) {
 	}
 }
 
+// A task's work is brought back by importing the task.
+func TestRemovableNamesTheTaskToImport(t *testing.T) {
+	for _, tc := range []struct{ repo, want string }{
+		{"/r/app", "emu import --task fix /r/app"},
+		{"/r/my app", "emu import --task fix '/r/my app'"},
+		{"", "emu import --task fix"},
+	} {
+		w := Info{Kind: KindContainer, Slug: repo.SlugFor("/r/app"), Repo: tc.repo, Task: "fix"}
+		var r sys.Refusal
+		if err := Removable(w, WorkState{Commits: 1}, false, "emu rm --force a"); !errors.As(err, &r) || r.Try != tc.want {
+			t.Errorf("task of %q: %v, want try: %s", tc.repo, err, tc.want)
+		}
+	}
+}
+
 // Work that exists is sent to emu import first; work that cannot be measured has only --force.
 func TestRemovableNamesTheFix(t *testing.T) {
 	w := Info{Kind: KindContainer, Slug: repo.SlugFor("/r/a"), Repo: "/r/a"}

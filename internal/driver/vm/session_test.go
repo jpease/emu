@@ -1044,7 +1044,7 @@ func TestNextRunAppliesWhatWasQueuedAfterACrash(t *testing.T) {
 	r.labels[macLayout.homeSeedCommand()] = "home seed"
 	r.labels[macLayout.siblingsCommand(dests, nil)] = "siblings"
 	spec := driver.SeedSpec{Root: root, Slug: r.slug, Include: paths("fix.env"), Context: paths("NOTES.md"), HomeSeed: home, Siblings: sib}
-	if err := r.d.Seed(context.Background(), r.idle(), spec); err != nil {
+	if _, err := r.d.Seed(context.Background(), r.idle(), spec); err != nil {
 		t.Fatal(err)
 	}
 	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
