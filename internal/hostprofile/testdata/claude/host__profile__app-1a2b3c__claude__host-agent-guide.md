@@ -38,7 +38,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   When the task's agent left issue drafts (`outbox_drafts` above 0), `allowed_actions` lists `outbox`, the owner's
   step: show the owner the command, which lets them read the drafts and file the ones they choose. Something the
   handoff note says the agent found and left alone, with no draft for it, is filed nowhere: draft it with
-  `outbox_draft` or name it to the owner.
+  `outbox_draft` or name it to the owner. When the task's agent queued MCP write calls (`mcp_queued` above 0),
+  `allowed_actions` lists `mcp_queue`, also the owner's step: show the owner the command, which lists the calls.
 - `task_list` (optional `state`, `names`, `wait_seconds`) lists every task of the repo with its state, `tool`, `model`,
   times, branch count, verify result, `superseded` and `conflicts` counts. Call it before you start anything: a task for
   the owner's issue may already exist from an earlier lead, and a second one for it wastes a slot and may conflict. Read

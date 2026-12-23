@@ -48,7 +48,7 @@ func recorder(t *testing.T, state string, max int) (*Recorder, *[]string, *[]str
 		Session:  "emu-acme-1",
 		Route:    "docker",
 		Servers:  map[string]bool{"tracker": true},
-		Token:    func(s string) { tokens = append(tokens, s) },
+		Token:    func(s string, _ int) { tokens = append(tokens, s) },
 		Warn:     func(m string) { warns = append(warns, m) },
 		Now:      func() time.Time { return t0 },
 	}

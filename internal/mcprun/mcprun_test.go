@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,5 +196,185 @@ func TestGeminiSettings(t *testing.T) {
 	if got, want := string(GeminiSettings(base, []string{"alpha"}, true)),
 		`{"mcpServers":{"emu-alpha":{"httpUrl":"http://127.0.0.1:3130/alpha/mcp"}},"security":{"auth":{"selectedType":"gemini-api-key"}}}`+"\n"; got != want {
 		t.Errorf("held key: %s", got)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func answer(r *http.Request, status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+}
+
+// rotating is the n-th answer of an authorization server that replaces both tokens on every use.
+func rotating(r *http.Request, n int32) (*http.Response, error) {
+	return answer(r, http.StatusOK, fmt.Sprintf(`{"access_token":"A%d","token_type":"bearer","expires_in":3600,"refresh_token":"R%d"}`, n, n)), nil
+}
+
+// slowStore is a token store whose writes take a while.
+type slowStore struct {
+	*memStore
+	d time.Duration
+}
+
+func (s slowStore) Set(n, v string) error {
+	time.Sleep(s.d)
+	return s.memStore.Set(n, v)
+}
+
+// refreshSession is a served gateway for alpha, logged in with A0 and R0, whose token requests go to as.
+type refreshSession struct {
+	t        *testing.T
+	st       *memStore
+	live     *Live
+	in       *syncBuffer
+	events   *io.PipeWriter
+	requests atomic.Int32
+}
+
+// serveRefresh starts the session. issued is when A0, valid for an hour, was issued; save delays each store write.
+func serveRefresh(t *testing.T, issued time.Time, save time.Duration,
+	as func(r *http.Request, n int32) (*http.Response, error)) *refreshSession {
+	t.Helper()
+	rs := &refreshSession{t: t, st: &memStore{m: map[string]string{}}, in: &syncBuffer{}}
+	s := server("alpha")
+	if err := mcpauth.Save(rs.st, "alpha", mcpauth.Record{URL: s.Auth.URL, TokenEndpoint: "https://as.example.com/token",
+		AccessToken: "A0", RefreshToken: "R0", Issued: issued, Expiry: issued.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) { return as(r, rs.requests.Add(1)) })}
+	dir := t.TempDir()
+	rf := &mcpauth.Refresher{Store: slowStore{rs.st, save}, StateDir: dir, Now: time.Now, HTTP: c}
+	p, err := Prepare(context.Background(), dir, repo.SlugFor("/r/s"), []Server{s}, false, false, rf, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Config.Session, p.Config.Route, p.retry = "s", "docker", 10*time.Millisecond
+	pr, pw := io.Pipe()
+	rs.events = pw
+	if rs.live, err = p.Serve(rs.in, pr, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	return rs
+}
+
+// refused reports a 401 for alpha's token of generation gen, and returns once the recorder has handled it.
+func (rs *refreshSession) refused(gen int) {
+	rs.t.Helper()
+	for _, line := range []string{fmt.Sprintf(`{"event":"token","server":"alpha","gen":%d}`+"\n", gen), "\n"} {
+		if _, err := io.WriteString(rs.events, line); err != nil {
+			rs.t.Fatal(err)
+		}
+	}
+}
+
+// tokens are the token lines the gateway got.
+func (rs *refreshSession) tokens() []string {
+	return strings.Split(strings.TrimSuffix(rs.in.String(), "\n"), "\n")[1:]
+}
+
+func (rs *refreshSession) waitTokens(n int) {
+	rs.t.Helper()
+	for end := time.Now().Add(5 * time.Second); len(rs.tokens()) < n; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			rs.t.Fatalf("token lines %q, want %d", rs.tokens(), n)
+		}
+	}
+}
+
+func (rs *refreshSession) stop() []string {
+	_ = rs.events.Close()
+	return rs.live.Stop()
+}
+
+// A session that ends while the authorization server answers, or while the answer is written, keeps the login.
+func TestStopKeepsTheRotatedToken(t *testing.T) {
+	for name, save := range map[string]time.Duration{"slow answer": 0, "slow save": 100 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			reached := make(chan struct{})
+			rs := serveRefresh(t, time.Now(), save, func(r *http.Request, n int32) (*http.Response, error) {
+				close(reached) // the server has replaced R0 with R1 from here on
+				select {
+				case <-time.After(100 * time.Millisecond):
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+				return rotating(r, n)
+			})
+			rs.refused(1)
+			<-reached
+			rs.stop()
+			if r, _, _ := mcpauth.Load(rs.st, "alpha"); r.RefreshToken != "R1" {
+				t.Errorf("the store holds %s; the server now takes only R1", r.RefreshToken)
+			}
+		})
+	}
+}
+
+func TestLate401CausesNoRefresh(t *testing.T) {
+	rs := serveRefresh(t, time.Now(), 0, rotating)
+	rs.refused(1)
+	rs.waitTokens(2)
+	rs.refused(1) // the token A0, already replaced
+	time.Sleep(50 * time.Millisecond)
+	if n := rs.requests.Load(); n != 1 {
+		t.Errorf("%d requests after a late 401, want 1", n)
+	}
+	rs.refused(2)
+	rs.stop()
+	if got := rs.tokens(); rs.requests.Load() != 2 || !slices.Equal(got, []string{"alpha A0", "alpha A1", "alpha A2"}) {
+		t.Errorf("%d requests, token lines %q", rs.requests.Load(), got)
+	}
+}
+
+func TestSeveral401sCauseOneRefresh(t *testing.T) {
+	release := make(chan struct{})
+	rs := serveRefresh(t, time.Now(), 0, func(r *http.Request, n int32) (*http.Response, error) {
+		<-release
+		return rotating(r, n)
+	})
+	for range 8 {
+		rs.refused(1)
+	}
+	close(release)
+	rs.stop()
+	if got := rs.tokens(); rs.requests.Load() != 1 || !slices.Equal(got, []string{"alpha A0", "alpha A1"}) {
+		t.Errorf("%d requests, token lines %q", rs.requests.Load(), got)
+	}
+}
+
+func TestFailedScheduledRefreshIsRetried(t *testing.T) {
+	// Past 80% of the lifetime with more than the margin left: the schedule refreshes after its least wait.
+	rs := serveRefresh(t, time.Now().Add(-50*time.Minute), 0, func(r *http.Request, n int32) (*http.Response, error) {
+		if n == 1 {
+			return nil, errors.New("no such host")
+		}
+		return rotating(r, n)
+	})
+	rs.waitTokens(2)
+	if failed := rs.stop(); len(failed) != 0 || rs.requests.Load() != 2 {
+		t.Errorf("Stop: %q after %d requests", failed, rs.requests.Load())
+	}
+}
+
+func TestRefusedRefreshNamesLogin(t *testing.T) {
+	rs := serveRefresh(t, time.Now(), 0, func(r *http.Request, _ int32) (*http.Response, error) {
+		return answer(r, http.StatusBadRequest, `{"error":"invalid_grant"}`), nil
+	})
+	rs.refused(1)
+	failed := rs.stop()
+	if rs.requests.Load() != 1 || len(failed) != 1 || !strings.Contains(failed[0], "emu mcp login alpha") {
+		t.Errorf("Stop: %q after %d requests", failed, rs.requests.Load())
+	}
+}
+
+func TestNoRefreshAfterStop(t *testing.T) {
+	rs := serveRefresh(t, time.Now(), 0, rotating)
+	rs.stop()
+	rs.live.requested("alpha", 1)
+	time.Sleep(50 * time.Millisecond)
+	if n := rs.requests.Load(); n != 0 {
+		t.Errorf("%d requests after Stop", n)
 	}
 }

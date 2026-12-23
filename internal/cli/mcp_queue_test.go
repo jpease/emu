@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 const fakeToolDef = `{"name":"create_comment","description":"Comment on an issue.","inputSchema":{"type":"object","properties":{"body":{"type":"string"}}}}`
@@ -288,6 +290,17 @@ func TestParseMCPFile(t *testing.T) {
 	}
 	if _, err := parseMCPFile([]string{"app", "other"}); err == nil {
 		t.Error("a second non-ID operand was accepted")
+	}
+	c, err = parseMCPFile([]string{"--task", "fix-login", "app", "mcp-0123abcd"})
+	if o, _ := c.(mcpFileCommand); err != nil || o.task == nil || o.task.String() != "fix-login" || o.repo != "app" ||
+		len(o.ids) != 1 || o.ids[0] != "mcp-0123abcd" {
+		t.Errorf("--task: %+v %v", c, err)
+	}
+	for _, args := range [][]string{{"--task"}, {"--task", "../x"}, {"--task", "a", "--task", "b"}} {
+		var usage sys.UsageError
+		if _, err := parseMCPFile(args); !errors.As(err, &usage) {
+			t.Errorf("%q: %v, want a usage error", args, err)
+		}
 	}
 }
 
@@ -670,5 +683,118 @@ func TestDropWaitsForRunLock(t *testing.T) {
 	unlock()
 	if err := wait(t, done, "the drop"); err != nil || len(r.queued()) != 0 {
 		t.Errorf("drop: %v, queue %+v", err, r.queued())
+	}
+}
+
+// taskRepo is a repo with a task fix-login, under a state of its own.
+func taskRepo(t *testing.T) (*config.Config, string, workspace.Task) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", root}, {"-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	c := &config.Config{StateDir: filepath.Join(base, "state"), TmpDir: filepath.Join(base, "tmp"), ConfigDir: filepath.Join(base, "config")}
+	name, err := repo.ParseTaskName("fix-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _, err := workspace.OpenTask(c, repo.Path{Root: root}, name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, root, tk
+}
+
+func TestMCPQueueOfATask(t *testing.T) {
+	c, root, tk := taskRepo(t)
+	call := mcpstate.QueuedCall{ID: "mcp-c4eb278f", Server: "tracker", Tool: "create_comment", Args: `{"a":"b"}`,
+		Time: time.Now(), Status: mcpstate.StatusQueued}
+	if _, err := mcpstate.SaveQueued(mcpstate.QueueDir(c.StateDir, tk.Slug), call); err != nil {
+		t.Fatal(err)
+	}
+	if err := (mcpShowCommand{id: call.ID, repo: root, task: &tk.Name}).Exec(c); err != nil {
+		t.Errorf("the task's call: %v", err)
+	}
+	var r sys.Refusal
+	err := (mcpShowCommand{id: call.ID, repo: root}).Exec(c)
+	if !errors.As(err, &r) || !strings.Contains(err.Error(), "has no queued MCP call "+call.ID) || r.Try != "emu mcp queue" {
+		t.Errorf("without --task: %v (try %q)", err, r.Try)
+	}
+	unknown, err := repo.ParseTaskName("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (mcpShowCommand{id: call.ID, repo: root, task: &unknown}).Exec(c); err == nil || !strings.Contains(err.Error(), "has no task") {
+		t.Errorf("an unknown task: %v", err)
+	}
+}
+
+func TestMCPTaskCommandsNameTheTask(t *testing.T) {
+	r := newFilerRig(t)
+	name, err := repo.ParseTaskName("fix-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.repo.task = &name
+	var refusal sys.Refusal
+	if err := r.filer("", false).file(nil, false); !errors.As(err, &refusal) || refusal.Try != "emu mcp queue --task fix-login /r/app" {
+		t.Errorf("%v (try %q)", err, refusal.Try)
+	}
+}
+
+// A quarantined repo's queued calls are not filed; they can still be listed, shown and dropped.
+func TestMCPFileRefusedWhileQuarantined(t *testing.T) {
+	c, dir, _ := taskRepo(t)
+	root := repo.Path{Root: dir}
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(c.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pol := "[mcp_server.tracker]\nurl = \"https://mcp.example.com/mcp\"\nwrite = [\"create_comment\"]\nunattended_writes = true\n"
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The arguments do not decode, so nothing would be sent without the check either.
+	call := mcpstate.QueuedCall{ID: "mcp-0a1b2c3d", Server: "tracker", Tool: "create_comment", Args: "not json", Time: time.Now(),
+		Status: mcpstate.StatusQueued}
+	queue := mcpstate.QueueDir(c.StateDir, slug)
+	if _, err := mcpstate.SaveQueued(queue, call); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.SetQuarantine(c, slug, root); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []mcpFileCommand{{repo: dir, yes: true}, {repo: dir}, {repo: dir, yes: true, ids: []string{call.ID}}} {
+		var r sys.Refusal
+		if err := cmd.Exec(c); !errors.As(err, &r) || r.Try != "emu log "+sys.ShellQuote(root.String()) {
+			t.Errorf("%+v: %v; want the quarantine refusal", cmd, err)
+		}
+		if got, err := mcpstate.ListQueued(queue); err != nil || len(got) != 1 || got[0].Status != call.Status || !got[0].Sent.IsZero() || got[0].Error != "" {
+			t.Errorf("%+v changed the queue: %+v %v", cmd, got, err)
+		}
+		if _, err := os.Stat(mcpstate.FiledPath(c.StateDir, slug)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%+v wrote the filed record: %v", cmd, err)
+		}
+	}
+	if err := (mcpQueueCommand{repo: dir}).Exec(c); err != nil {
+		t.Errorf("queue: %v", err)
+	}
+	if err := (mcpShowCommand{id: call.ID, repo: dir}).Exec(c); err != nil {
+		t.Errorf("show: %v", err)
+	}
+	if err := (mcpDropCommand{id: call.ID, repo: dir}).Exec(c); err != nil {
+		t.Errorf("drop: %v", err)
+	}
+	if got, err := mcpstate.ListQueued(queue); err != nil || len(got) != 0 {
+		t.Errorf("after drop: %+v %v", got, err)
 	}
 }

@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -543,11 +545,13 @@ func TestGatewayRefreshOn401(t *testing.T) {
 	defer up.Close()
 	pr, pw := io.Pipe()
 	g, tokens := newTestGateway(t, up, pw)
+	var named atomic.Bool // the report names the refused token's generation
 	go func() {
 		buf := make([]byte, 4096)
 		for {
 			n, err := pr.Read(buf)
 			if bytes.Contains(buf[:n], []byte(`"event":"token"`)) {
+				named.Store(bytes.Contains(buf[:n], []byte(`"gen":1`)))
 				tokens.Set("tracker", "fresh-token")
 			}
 			if err != nil {
@@ -559,6 +563,9 @@ func TestGatewayRefreshOn401(t *testing.T) {
 	_ = pw.Close()
 	if !strings.Contains(w.Body.String(), "get_issue") {
 		t.Errorf("after refresh: %d %s", w.Code, w.Body.String())
+	}
+	if !named.Load() {
+		t.Error(`the token event lacks "gen":1`)
 	}
 	if strings.Contains(w.Body.String(), fakeToken) {
 		t.Error("token in the answer")
@@ -764,5 +771,126 @@ func TestGatewayRefusedRequestWithStalledBodyReleased(t *testing.T) {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if _, err := c.Read(make([]byte, 1)); err != io.EOF {
 		t.Errorf("connection still open: %v", err)
+	}
+}
+
+// answering is a gateway in front of a server that answers as h does, after reading the request body so that it
+// notices the gateway hang up.
+func answering(t *testing.T, events io.Writer, h http.HandlerFunc) *Gateway {
+	t.Helper()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		h(w, r)
+	}))
+	t.Cleanup(up.Close)
+	g, _ := newTestGateway(t, up, events)
+	return g
+}
+
+// sends answers with a body of the content type and then returns.
+func sends(contentType, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+const progressEvent = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n"
+
+var getIssue = call(9, "get_issue", `{"repository":"jpease/emu"}`)
+
+func TestCutCallIsAnswered(t *testing.T) {
+	var events bytes.Buffer
+	g := answering(t, &events, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, progressEvent)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler) // the connection breaks before the result
+	})
+	w := post(g, "/tracker/mcp", getIssue, nil)
+	if !strings.Contains(w.Body.String(), `"id":9,"error"`) {
+		t.Errorf("no answer to call 9: %d %q", w.Code, w.Body.String())
+	}
+	if !strings.Contains(events.String(), `"outcome":"refused:upstream"`) {
+		t.Errorf("events: %s", events.String())
+	}
+}
+
+func TestIdleStreamSendsHeaders(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer up.Close()
+	g, _ := newTestGateway(t, up, io.Discard)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, gatewayServer(t, g).URL+"/tracker/mcp", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no response headers: %v", err)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestEmptySuccessPasses(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
+		g := answering(t, io.Discard, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		del := httptest.NewRecorder()
+		g.ServeHTTP(del, httptest.NewRequest(http.MethodDelete, "/tracker/mcp", nil))
+		note := post(g, "/tracker/mcp", []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`), nil)
+		for name, w := range map[string]*httptest.ResponseRecorder{"DELETE": del, "notification": note} {
+			if w.Code != status || w.Body.Len() != 0 {
+				t.Errorf("%s answered %d: got %d %q", name, status, w.Code, w.Body.String())
+			}
+		}
+		w := post(g, "/tracker/mcp", getIssue, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":9,"error"`) {
+			t.Errorf("tools/call answered %d: got %d %q", status, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestCallPastTheLimitIsAnswered(t *testing.T) {
+	for name, c := range map[string]struct{ contentType, start string }{
+		"event stream":      {"text/event-stream", progressEvent},
+		"JSON stalled body": {"application/json", `{"jsonrpc"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := answering(t, io.Discard, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				_, _ = io.WriteString(w, c.start)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			})
+			g.callFor = 100 * time.Millisecond
+			w := post(g, "/tracker/mcp", getIssue, nil)
+			if b := w.Body.String(); !strings.Contains(b, `"id":9,"error"`) || !strings.Contains(b, "did not answer within 100ms") {
+				t.Errorf("%d %q", w.Code, b)
+			}
+		})
+	}
+}
+
+// No error is added where the client has its response, can resume the stream, or waits for none.
+func TestEndedStreamLeftAlone(t *testing.T) {
+	result := "data: {\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[]}}\n\n"
+	listen := []byte(`{"jsonrpc":"2.0","id":9,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true}}}`)
+	for name, c := range map[string]struct {
+		request []byte
+		stream  string
+	}{
+		"clean end after an event id": {getIssue, "id: e1\n" + progressEvent},
+		"streamed answer":             {getIssue, progressEvent + result},
+		"subscriptions/listen":        {listen, progressEvent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := answering(t, io.Discard, sends("text/event-stream", c.stream))
+			b := post(g, "/tracker/mcp", c.request, nil).Body.String()
+			if !strings.Contains(b, "data: ") || strings.Contains(b, `"error"`) {
+				t.Errorf("%q", b)
+			}
+		})
 	}
 }

@@ -29,6 +29,7 @@ type Event struct {
 	Session   string        `json:"session,omitempty"`
 	Route     string        `json:"route,omitempty"`
 	Server    string        `json:"server,omitempty"`
+	Gen       int           `json:"gen,omitempty"` // token event: the generation of the refused token
 	Method    string        `json:"method,omitempty"`
 	Tool      string        `json:"tool,omitempty"`
 	Class     Class         `json:"class,omitempty"`

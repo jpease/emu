@@ -77,11 +77,11 @@ Contents:
 | `mcp logout NAME` | Revokes and deletes an MCP server's login. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp status` | Lists the policy's MCP servers and their logins, never a token. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp tools NAME [--approve [TOOL...]]` | Lists an MCP server's tools, their policy class and approval; `--approve` approves the current definitions. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp log [repo] [--json]` | Prints the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp queue [repo] [--json]` | Lists the MCP write calls sessions queued for you to confirm. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp show ID [repo]` | Prints one queued MCP call with its arguments exactly as stored. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp file [repo] [ID...] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp drop ID [repo]` | Deletes one queued MCP call without running it. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp log [repo] [--task NAME] [--json]` | Prints the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp queue [repo] [--task NAME] [--json]` | Lists the MCP write calls sessions queued for you to confirm. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp show ID [repo] [--task NAME]` | Prints one queued MCP call with its arguments exactly as stored. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp file [repo] [ID...] [--task NAME] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp drop ID [repo] [--task NAME]` | Deletes one queued MCP call without running it. | [Remote servers through the MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 
 ## VM and images
 

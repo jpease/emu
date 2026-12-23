@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -40,6 +41,12 @@ func NewRefresher(c *config.Config, st mcpauth.SecretStore) *mcpauth.Refresher {
 		Audit: func(server, outcome string) { mcpstate.AuthEvent(c.StateDir, server, outcome, time.Now()) }}
 }
 
+// refreshRetry is how long after a failed scheduled refresh the next one runs.
+const refreshRetry = time.Minute
+
+// errNotTaken is a token line the gateway did not take.
+var errNotTaken = errors.New("the MCP gateway did not take the token for")
+
 // Plan is a session's gateway as emu run decided it before the session starts: the servers with a valid login, their
 // policy and approvals, and the access tokens to start with.
 type Plan struct {
@@ -51,6 +58,7 @@ type Plan struct {
 	auth     map[string]mcpauth.Server
 	records  map[string]mcpauth.Record
 	rf       *mcpauth.Refresher
+	retry    time.Duration // refreshRetry; a test shortens it
 }
 
 // Names are the session's server names, sorted.
@@ -74,7 +82,8 @@ func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Ser
 		note("MCP servers are not started for a --net dev session: the repo's policy does not set mcp_dev = true")
 		return nil, nil
 	}
-	plan := &Plan{stateDir: stateDir, slug: slug, auth: map[string]mcpauth.Server{}, records: map[string]mcpauth.Record{}, rf: rf}
+	plan := &Plan{stateDir: stateDir, slug: slug, auth: map[string]mcpauth.Server{}, records: map[string]mcpauth.Record{},
+		rf: rf, retry: refreshRetry}
 	for _, s := range servers {
 		name := s.Gateway.Name
 		rec, err := rf.Fresh(ctx, s.Auth, "")
@@ -104,13 +113,16 @@ func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Ser
 
 // Live is a running gateway's host side.
 type Live struct {
-	plan     *Plan
-	mu       sync.Mutex // guards stdin and failed
-	stdin    io.Writer
-	failed   []string
-	cancel   context.CancelFunc
-	recorded chan error
-	timers   sync.WaitGroup
+	plan      *Plan
+	mu        sync.Mutex // guards stdin, sent, stopped, failed and plan.records
+	stdin     io.Writer
+	sent      map[string]int // token lines written per server, the gateway's token generation
+	stopped   bool           // Stop has begun: no refresh starts
+	failed    map[string]string
+	cancel    context.CancelFunc
+	recorded  chan error
+	timers    sync.WaitGroup
+	refreshes sync.WaitGroup // Add only under mu while stopped is false
 }
 
 // Serve feeds the gateway: the configuration line, then a token line per server; it then records stdout until its
@@ -122,7 +134,8 @@ func (p *Plan) Serve(stdin io.Writer, stdout io.Reader, warn func(string)) (*Liv
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Live{plan: p, stdin: stdin, cancel: cancel, recorded: make(chan error, 1)}
+	l := &Live{plan: p, stdin: stdin, sent: map[string]int{}, failed: map[string]string{}, cancel: cancel,
+		recorded: make(chan error, 1)}
 	if _, err := io.WriteString(stdin, line); err != nil {
 		cancel()
 		return nil, fmt.Errorf("the MCP gateway did not take its configuration: %w", err)
@@ -144,7 +157,7 @@ func (p *Plan) Serve(stdin io.Writer, stdout io.Reader, warn func(string)) (*Liv
 		Session:  p.Config.Session,
 		Route:    p.Config.Route,
 		Servers:  servers,
-		Token:    func(name string) { go l.refresh(ctx, name) },
+		Token:    l.requested,
 		Warn:     warn,
 		Now:      time.Now,
 	}
@@ -165,67 +178,119 @@ func configLine(c mcpgw.Config) (string, error) {
 	return string(b), err
 }
 
-// sendToken writes one token line; the token goes nowhere else.
+// sendToken writes one token line and counts it; the token goes nowhere else. The caller holds mu, or no other
+// goroutine runs yet.
 func (l *Live) sendToken(name, token string) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if _, err := io.WriteString(l.stdin, name+" "+token+"\n"); err != nil {
-		return fmt.Errorf("the MCP gateway did not take the token for %s", name)
+		return fmt.Errorf("%w %s", errNotTaken, name)
 	}
+	l.sent[name]++
 	return nil
 }
 
-// schedule refreshes name's token each time 80% of its lifetime has passed, until the session ends.
+// requested starts a refresh for a 401 the gateway reports for name's token of generation gen. A token already
+// replaced needs none. The gateway is not trusted, so only the current generation counts.
+func (l *Live) requested(name string, gen int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped || gen != l.sent[name] {
+		return
+	}
+	stale := l.plan.records[name].AccessToken
+	l.refreshes.Add(1)
+	go func() {
+		defer l.refreshes.Done()
+		_ = l.refresh(name, stale) // a failure is kept for Stop
+	}()
+}
+
+// schedule refreshes name's token each time 80% of its lifetime has passed, until the session ends, the login is
+// missing or refused, or the gateway takes no more tokens. Any other failure is tried again after plan.retry.
 func (l *Live) schedule(ctx context.Context, name string) {
 	defer l.timers.Done()
+	var retry time.Duration
 	for {
+		// The token belongs to the due time: when a 401 replaces it during the wait, Fresh sends no request.
 		l.mu.Lock()
-		due := mcpauth.DueAt(l.plan.records[name])
+		due, stale := mcpauth.DueAt(l.plan.records[name]), l.plan.records[name].AccessToken
 		l.mu.Unlock()
 		if due.IsZero() {
 			return
 		}
-		t := time.NewTimer(max(time.Until(due), time.Second))
+		wait := retry
+		if wait == 0 {
+			wait = max(time.Until(due), time.Second)
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
 		case <-t.C:
 		}
-		if !l.refresh(ctx, name) {
+		if !l.begin() {
 			return
 		}
+		err := l.refresh(name, stale)
+		l.refreshes.Done()
+		switch {
+		case err == nil:
+			retry = 0
+		case errors.Is(err, mcpauth.ErrNeedsLogin), errors.Is(err, errNotTaken):
+			return
+		default:
+			retry = l.plan.retry
+		}
 	}
 }
 
-// refresh gets name a fresh token under the store's lock and sends it to the gateway: at 80% of the token's lifetime,
-// or when the server answered 401. The current token is passed as stale, so the store's record is refreshed unless
-// another process already replaced it. It reports whether a token was sent; a failure is kept for the end of the
-// session.
-func (l *Live) refresh(ctx context.Context, name string) bool {
+// begin counts a refresh that Stop waits for, unless Stop has begun.
+func (l *Live) begin() bool {
 	l.mu.Lock()
-	cur := l.plan.records[name]
-	l.mu.Unlock()
-	r, err := l.plan.rf.Fresh(ctx, l.plan.auth[name], cur.AccessToken)
-	if err != nil {
-		if ctx.Err() == nil {
-			l.mu.Lock()
-			l.failed = append(l.failed, fmt.Sprintf("%s: %v; run: emu mcp login %s", name, err, name))
-			l.mu.Unlock()
-		}
+	defer l.mu.Unlock()
+	if l.stopped {
 		return false
 	}
-	l.mu.Lock()
-	l.plan.records[name] = r
-	l.mu.Unlock()
-	return l.sendToken(name, r.AccessToken) == nil
+	l.refreshes.Add(1)
+	return true
 }
 
-// Stop ends the refreshes, waits for the gateway's stdout to end (its caller has closed stdin and the gateway has
-// exited) and returns the failures the owner should hear about, sorted. Stop never prints a token.
+// refresh gets name a token newer than stale under the store's lock and sends it to the gateway, unless the gateway
+// already has it. A failure is kept for the end of the session until a later refresh works.
+func (l *Live) refresh(name, stale string) error {
+	// Not the timers' context: once sent, the request has spent the refresh token, so its answer must be saved. The
+	// HTTP client's timeout bounds it.
+	r, err := l.plan.rf.Fresh(context.Background(), l.plan.auth[name], stale)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if errors.Is(err, mcpauth.ErrNeedsLogin) {
+		l.failed[name] = fmt.Sprintf("%s: %v; run: emu mcp login %s", name, err, name)
+		return err
+	}
+	if err != nil {
+		l.failed[name] = fmt.Sprintf("%s: the last token refresh failed: %v", name, err)
+		return err
+	}
+	delete(l.failed, name)
+	// The record and the generation change together, so a second 401 report cannot slip between them.
+	old := l.plan.records[name].AccessToken
+	l.plan.records[name] = r
+	if r.AccessToken == old {
+		return nil
+	}
+	return l.sendToken(name, r.AccessToken)
+}
+
+// Stop ends the refreshes, waits for a started one to be saved and for the gateway's stdout to end (its caller has
+// closed stdin and the gateway has exited), and returns the failures the owner should hear about, sorted. Stop never
+// prints a token.
 func (l *Live) Stop() []string {
+	l.mu.Lock()
+	l.stopped = true
+	l.mu.Unlock()
 	l.cancel()
 	l.timers.Wait()
+	l.refreshes.Wait()
 	var out []string
 	select {
 	case err := <-l.recorded:
@@ -237,7 +302,7 @@ func (l *Live) Stop() []string {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append(out, slices.Sorted(slices.Values(l.failed))...)
+	return append(out, slices.Sorted(maps.Values(l.failed))...)
 }
 
 // jsonLine is v as one JSON line.

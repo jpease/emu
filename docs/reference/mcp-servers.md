@@ -53,10 +53,11 @@ Design: D-119 ([DECISIONS.md](../../DECISIONS.md)).
 - **Calls.** What happens to a call depends on the tool's class:
   - `read` calls are forwarded.
   - `auto` calls are forwarded within the budget and queue after it.
-  - `write` calls are never forwarded. The agent gets an `isError` result "emu: NOT RUN ... queued this call as mcp-XXXXXXXX", and `emu run` records the call in `$EMU_STATE/mcp/queue/<slug>/<id>.json` (mode 600; at most 200 per session, 64 KiB of arguments each).
+  - `write` calls are never forwarded. The agent gets an `isError` result "emu: NOT RUN ... queued this call as mcp-XXXXXXXX", and `emu run` records the call in `$EMU_STATE/mcp/queue/<slug>/<id>.json` (mode 600; at most 200 per session, 64 KiB of arguments each). A task's session records its calls and its audit log under the task's own workspace.
 
   Every request is logged to `$EMU_STATE/mcp/audit/<slug>/YYYY-MM.jsonl`, without arguments, results or tokens, and kept 90 days. `emu mcp log [REPO] [--json]` prints it, oldest first: one line per request a session's gateway handled and per queued call filed, declined or dropped, with the time, the session, the server, the method, the tool, its class and the outcome. `--json` prints the entries as a JSON array. It first deletes the month files whose month ended more than 90 days ago. Logins and token refreshes are logged in `$EMU_STATE/mcp/audit/auth/`, kept the same 90 days, and pruned with the repo's log, also at every session with a gateway.
 - **Filing.** Queued calls wait for you on the host. REPO defaults to the repo of the current directory.
+  - `queue`, `show`, `file`, `drop` and `log` take `--task NAME` for the calls a task's session queued: its own queue, filed record and audit log. `emu task result` reports how many it holds. The commands then print `--task NAME` and the repo in their follow-ups.
   - `emu mcp queue [REPO] [--json]` lists queued calls (ID, server, tool, age, status). `--json` prints them as a JSON array, each call's arguments included as the stored text. Nothing runs until `emu mcp file`.
   - `emu mcp show ID [REPO]` prints one: its server, tool, the session that queued it, when, its status, the SHA-256 of the tool definition the session was shown, and the arguments exactly as stored, with only terminal control characters made visible. A call whose last run was sent without an outcome, or failed, also shows when and why.
   - `emu mcp drop ID [REPO]` deletes one under the run lock. A call sent without an outcome may have run, so it is dropped only after a yes at a terminal.
@@ -68,6 +69,7 @@ Design: D-119 ([DECISIONS.md](../../DECISIONS.md)).
   - A run that fails stays in the queue with the error recorded. `emu mcp queue` lists it as `queued, last attempt failed` when the request never went out (the login can't refresh, the connection is refused). It lists it as `queued, sent without an outcome` when the request went out and no answer came back, or when `emu mcp file` was killed meanwhile. Such a call may have run, so the next `emu mcp file` says so when it asks, and `--yes` leaves it.
   - One call at a time runs per repo, so two `emu mcp file` never run the same call.
   - `emu outbox` never files an MCP call.
+  - While the repo is quarantined (`emu quarantine`), `emu mcp file` refuses; the other queue commands still work.
   - `emu rm` and `emu gc --delete` of a repo's last workspace remove its queue and filed record. The audit log stays.
 
 Design: D-113 ([DECISIONS.md](../../DECISIONS.md)).

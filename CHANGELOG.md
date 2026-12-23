@@ -348,6 +348,22 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - A failed `emu login add omp` no longer leaves a ChatGPT refresh token that `emu login ls` and `emu login rm` cannot
   see (#348).
 - The log of MCP logins and token refreshes is now deleted after 90 days, like the rest of the MCP audit log (#349).
+- Ending a session during an MCP token refresh no longer loses the login, a late 401 no longer refreshes a new token
+  again, and a short network failure no longer stops refreshes (#318).
+- An MCP call that is cut off or runs past 120 seconds now returns an error to the agent, idle MCP streams open at once,
+  and ending an MCP session no longer reports a 502 (#319).
+- `emu mcp login` works again after a logout with servers that check the callback URL exactly, and a running session no
+  longer undoes a login or logout (#320).
+- MCP write calls a task queued can now be listed, filed and dropped, with `emu mcp queue|show|file|drop|log
+  --task NAME`, and `emu task result` reports them (#315).
+- `emu mcp file` refuses a quarantined repo, so the write calls a suspect session queued are not sent (#316).
+- `emu outbox --file` refuses a `close` draft with a comment when the issue is already closed. It used to drop the
+  comment and record the draft as filed. When gh fails on such a draft, the next `--file` asks before sending it
+  again, since the comment may be posted (#325).
+- `emu outbox --file` exits 1 when a draft it was asked to send is refused, and drafts left unsent on one route no longer
+  keep it from the other route's outbox (#326).
+- `emu run --pr` leaves out the oldest comments and reviews of a pull request over 512 KiB, where comments went before
+  older reviews. An outbox draft's `labels` may be a quoted list without brackets (#355).
 
 ## [0.5.0] - 2026-12-16
 

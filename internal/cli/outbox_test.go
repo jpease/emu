@@ -318,7 +318,10 @@ func TestOutboxScanRefusalIsNotSent(t *testing.T) {
 		return ghctx.ScanResult{Findings: []ghctx.ScanFinding{{Rule: "github-pat", Line: 2}}}
 	}
 	con := sys.Console{In: strings.NewReader(""), Out: &bytes.Buffer{}}
-	_ = ob.file(true, reviewedSet{sums: map[string]string{"a.md": ob.drafts[0].Sum}}, con)
+	err := ob.file(true, reviewedSet{sums: map[string]string{"a.md": ob.drafts[0].Sum}}, con)
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("err = %v, want the refusal", err)
+	}
 	if len(gh.created) != 0 {
 		t.Errorf("a flagged draft was sent: %v", gh.created)
 	}

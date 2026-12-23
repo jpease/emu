@@ -9,9 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,13 +68,6 @@ func VarName(name string) string {
 	return "MCP_TOKEN_" + strings.ReplaceAll(strings.ToUpper(name), "-", "_")
 }
 
-// clientVar is the store variable of a registered client's credentials, keyed by issuer as revision 2026-07-28
-// requires.
-func clientVar(issuer string) string {
-	h := sha256.Sum256([]byte(issuer))
-	return "MCP_CLIENT_" + strings.ToUpper(hex.EncodeToString(h[:8]))
-}
-
 // Values are base64url of the JSON, so a store line never needs quoting and dotenvx can encrypt a plaintext store.
 func encodeValue(v any) string {
 	b, _ := json.Marshal(v) // records and clients always marshal
@@ -123,7 +114,7 @@ func Void(r Record, s Server) string {
 	return ""
 }
 
-// client is one registered OAuth client, stored per issuer.
+// client is one OAuth client, as a registration answers.
 type client struct {
 	ID     string `json:"client_id"`
 	Secret string `json:"client_secret,omitempty"`

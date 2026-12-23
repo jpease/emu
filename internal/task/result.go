@@ -8,6 +8,7 @@ import (
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -108,9 +109,10 @@ type ResultDoc struct {
 	// running, and when its branches could not be read or no merge could be worked out.
 	Conflicts    []Conflict  `json:"conflicts"`
 	OutboxDrafts *int        `json:"outbox_drafts"` // drafts the agent wrote for emu outbox; null when they could not be read
+	MCPQueued    *int        `json:"mcp_queued"`    // MCP write calls queued for emu mcp file; null when they could not be read
 	Handoff      *ghctx.Note `json:"handoff"`       // the agent's note; null when it wrote none or it could not be read
 	// AllowedActions are the status's, then outbox (emu outbox --task NAME REPO, the owner's step) while OutboxDrafts
-	// is above 0.
+	// is above 0, then mcp_queue (emu mcp queue --task NAME REPO, also the owner's) while MCPQueued is.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 	Untrusted      bool         `json:"untrusted"`
 	Notes          []string     `json:"notes"`
@@ -286,6 +288,13 @@ func Result(h Host, o ShowOptions) error {
 		d.OutboxDrafts = &n
 		d.AllowedActions = append(d.AllowedActions, outboxActions(n, d.Name, root.String())...)
 	}
+	if calls, err := mcpstate.ListQueued(mcpstate.QueueDir(h.C.StateDir, t.Slug)); err != nil {
+		note("the task's queued MCP calls", err)
+	} else {
+		n := len(calls)
+		d.MCPQueued = &n
+		d.AllowedActions = append(d.AllowedActions, mcpQueueActions(n, d.Name, root.String())...)
+	}
 	if raw, err := h.Handoff(t); err != nil {
 		note("the task's handoff note", err)
 	} else if t.StaleNote != "" && ghctx.NoteDigest(raw) == t.StaleNote {
@@ -309,6 +318,15 @@ func outboxActions(n int, name, root string) []sys.Action {
 		return nil
 	}
 	return []sys.Action{sys.NewOwnerAction("outbox", "emu", "outbox", "--task", name, root)}
+}
+
+// mcpQueueActions is how the owner reads n MCP write calls a task's agent queued. As for outboxActions, only the
+// count decides whether the fixed command is listed; no tool name or argument reaches it (rule R5).
+func mcpQueueActions(n int, name, root string) []sys.Action {
+	if n == 0 {
+		return nil
+	}
+	return []sys.Action{sys.NewOwnerAction("mcp_queue", "emu", "mcp", "queue", "--task", name, root)}
 }
 
 // head is the lines the text forms share: emu's own words about the task (a cause is one of emu's words, its time a
@@ -432,6 +450,9 @@ func (d ResultDoc) text() string {
 	}
 	if d.OutboxDrafts != nil {
 		fmt.Fprintf(&out, "outbox drafts: %d\n", *d.OutboxDrafts)
+	}
+	if d.MCPQueued != nil {
+		fmt.Fprintf(&out, "queued MCP calls: %d\n", *d.MCPQueued)
 	}
 	for _, b := range d.Branches {
 		out.WriteString(nextLines(b.AllowedActions))
