@@ -15,43 +15,81 @@ import (
 // commits: rebased (each commit copied, with the same change) or squashed (one commit with the branch's whole change).
 // A patch id is git patch-id --stable of a diff with no context lines, renames and the host's diff drivers off and
 // binary changes in full: a change keeps its id when it is rebased past nearby edits, and the id depends on the
-// commits alone.
+// commits alone. An id says which lines changed in which file and nothing of where, so a match counts only once a
+// merge at the matching commit confirms the place (PatchesIn).
 var patchDiffArgs = []string{"-p", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--binary", "--no-color"}
 
 // maxPatchPaths is how many paths a patch id check limits the other side's commits to (PatchesHeld); a branch that
 // changes more is checked against every commit of the other side, whole.
 const maxPatchPaths = 256
 
+// PatchCommit is one commit's patch id and the commit it is the id of.
+type PatchCommit struct {
+	ID     string `json:"id"`
+	Commit string `json:"commit"`
+}
+
 // Patches is what the patch-id checks know of a branch tip against another commit: the patch id of each non-merge
 // commit the tip reaches and the other does not (a commit that changes nothing has none), the id of the tip's whole
 // change since their merge base ("" for none), and whether those commits include a merge with a change of its own
-// (one that differs from each of its parents in the paths checked): its change has no patch id of its own.
+// (one that differs from each of its parents in the paths checked): its change has no patch id of its own. Base is the
+// merge base the change is measured from.
 type Patches struct {
-	Commits  []string `json:"commits,omitempty"`
-	Combined string   `json:"combined,omitempty"`
-	Merges   bool     `json:"merges,omitempty"`
+	Commits  []PatchCommit `json:"commits,omitempty"`
+	Combined string        `json:"combined,omitempty"`
+	Merges   bool          `json:"merges,omitempty"`
+	Base     string        `json:"base,omitempty"`
 }
 
-// HeldBy reports whether commits, the patch ids of another line of history's own commits, hold p's work: every one of
-// p's commits has a commit of the same id there (a rebase or cherry-pick), or one commit there has the id of p's whole
-// change (a squash). With a merge among p's commits only the squash counts: copies of the other commits would not hold
-// the merge's own change (a conflict resolved in it). Patches of no commit are held by nothing.
-func (p Patches) HeldBy(commits []string) bool {
+// HeldBy reports whether commits, the patch ids of another line of history's own commits (newest first), hold p's
+// work: every one of p's commits has a commit of the same id there (a rebase or cherry-pick), or one commit there has
+// the id of p's whole change (a squash). With a merge among p's commits only the squash counts: copies of the other
+// commits would not hold the merge's own change (a conflict resolved in it). Patches of no commit are held by nothing.
+// at is the newest commit there that has the id of the whole change, or else the newest that has the id of one of p's
+// commits.
+func (p Patches) HeldBy(commits []PatchCommit) (at string, held bool) {
 	if len(commits) == 0 || (len(p.Commits) == 0 && p.Combined == "") {
-		return false
+		return "", false
 	}
-	if p.Combined != "" && slices.Contains(commits, p.Combined) {
-		return true
+	newest := func(id string) int {
+		return slices.IndexFunc(commits, func(c PatchCommit) bool { return c.ID == id })
 	}
-	if p.Merges {
-		return false
-	}
-	for _, id := range p.Commits {
-		if !slices.Contains(commits, id) {
-			return false
+	if p.Combined != "" {
+		if i := newest(p.Combined); i >= 0 {
+			return commits[i].Commit, true
 		}
 	}
-	return len(p.Commits) > 0
+	if p.Merges || len(p.Commits) == 0 {
+		return "", false
+	}
+	first := len(commits)
+	for _, own := range p.Commits {
+		i := newest(own.ID)
+		if i < 0 {
+			return "", false
+		}
+		first = min(first, i)
+	}
+	return commits[first].Commit, true
+}
+
+// PatchesIn reports whether the work of sha, whose patches are p, is among commits: their patch ids match (HeldBy) and
+// the change is at the same place. The second is asked of a merge of sha into the matching commit, where a copy of the
+// work has just arrived: the merge leaves that commit's tree. A clean merge that leaves another tree adds something,
+// so the branch's change is not in place; a conflict means a neighbouring line differs, where only the patch id can
+// tell, so it counts as held. The explicit base keeps commits that only the branch has out of the merge. False when
+// git cannot tell, a git older than 2.40 (no --merge-base) included.
+func PatchesIn(repo, sha string, p Patches, commits []PatchCommit) bool {
+	at, held := p.HeldBy(commits)
+	if !held {
+		return false
+	}
+	drivers, err := hostDrivers(repo)
+	if err != nil {
+		return false
+	}
+	m, err := mergeTree(repo, drivers, p.Base, at, sha)
+	return err == nil && (m.conflicted || m.tree == treeOf(repo, at))
 }
 
 // BranchPatches is the patches of branch tip tip against other, a commit of the host repo: those of tip's commits that
@@ -65,7 +103,7 @@ func BranchPatches(repo, other, tip string) (Patches, error) {
 }
 
 // patchesVersion is the version of the rule BranchPatches answers by and of its cache's layout.
-const patchesVersion = 1
+const patchesVersion = 2
 
 // PatchCache keeps BranchPatches' answers by the pair (other, tip) in a file, as the landed check's are (D-158): an
 // answer is a function of the two commits under a fixed rule. A failure is not kept. The zero value keeps nothing.
@@ -114,18 +152,18 @@ func patchesOf(repo, base, tip, other string, paths []string) (Patches, error) {
 	if err != nil {
 		return Patches{}, err
 	}
-	p := Patches{Commits: commits, Merges: len(bytes.TrimSpace(merges)) > 0}
+	p := Patches{Commits: commits, Merges: len(bytes.TrimSpace(merges)) > 0, Base: base}
 	if len(combined) > 0 {
-		p.Combined = combined[0]
+		p.Combined = combined[0].ID
 	}
 	return p, nil
 }
 
 // PatchesHeld reports whether tip holds sha's work as other commits: sha's own commits (those tip does not reach),
 // limited to the paths sha changes since its merge base with tip, are each a commit of tip's own with the same patch
-// id, or one commit of tip's own has the id of sha's whole change (Patches.HeldBy). It is the landed check's third
-// rule (inBranchNow), after ancestry and the merge: it finds a rebased or squashed landing that later host commits
-// changed again, which the merge sees as a conflict. False when git cannot tell.
+// id, or one commit of tip's own has the id of sha's whole change, at the same place (PatchesIn). It is the landed
+// check's third rule (inBranchNow), after ancestry and the merge: it finds a rebased or squashed landing that later
+// host commits changed again, which the merge sees as a conflict. False when git cannot tell.
 func PatchesHeld(repo, sha, tip string) bool {
 	base, err := commonBase(repo, sha, tip)
 	if err != nil || base == "" {
@@ -147,12 +185,12 @@ func PatchesHeld(repo, sha, tip string) bool {
 		return false
 	}
 	held, err := patchIDs(repo, paths, tip, "^"+sha)
-	return err == nil && own.HeldBy(held)
+	return err == nil && PatchesIn(repo, sha, own, held)
 }
 
 // patchIDs is the patch id of each non-merge commit revs name (git log's revisions), limited to paths (nil: every
 // path), newest first; a commit with no change in them has none.
-func patchIDs(repo string, paths []string, revs ...string) ([]string, error) {
+func patchIDs(repo string, paths []string, revs ...string) ([]PatchCommit, error) {
 	args := append(append([]string{"log", "--no-merges", "--format=commit %H"}, patchDiffArgs...), revs...)
 	log, err := gitOutput(repo, nil, pathArgs(args, paths), "log")
 	if err != nil {
@@ -170,8 +208,9 @@ func pathArgs(args, paths []string) []string {
 	return append(append(append([]string{"--literal-pathspecs"}, args...), "--"), paths...)
 }
 
-// patchIDsOfDiff runs git patch-id --stable over diff (a git log -p or git diff output) and returns the ids in order.
-func patchIDsOfDiff(repo string, diff []byte) ([]string, error) {
+// patchIDsOfDiff runs git patch-id --stable over diff (a git log -p or git diff output) and returns the ids in order,
+// each with the commit git names for it (zeros for a diff with no "commit" line).
+func patchIDsOfDiff(repo string, diff []byte) ([]PatchCommit, error) {
 	if len(bytes.TrimSpace(diff)) == 0 {
 		return nil, nil
 	}
@@ -179,10 +218,10 @@ func patchIDsOfDiff(repo string, diff []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	var ids []PatchCommit
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		if id, _, _ := strings.Cut(line, " "); repopkg.ObjectID.MatchString(id) {
-			ids = append(ids, id)
+		if id, commit, _ := strings.Cut(line, " "); repopkg.ObjectID.MatchString(id) {
+			ids = append(ids, PatchCommit{ID: id, Commit: commit})
 		}
 	}
 	return ids, nil

@@ -21,6 +21,47 @@ func patchRepo(t *testing.T) (string, string) {
 	return r, feat
 }
 
+func heldBy(p Patches, commits []PatchCommit) bool {
+	_, held := p.HeldBy(commits)
+	return held
+}
+
+// The same line added at another place in the file has the same patch id and is not the branch's change.
+func TestPatchesHeldOnlyInPlace(t *testing.T) {
+	r := initRepo(t)
+	gitT(t, r, "checkout", "-q", "-b", "main")
+	commitFile(t, r, "f", lines(nil))
+	gitT(t, r, "checkout", "-q", "-b", "feat")
+	commitFile(t, r, "f", "1\n2\n3\n4\n5\n6\n7\nnew\n8\n9\n")
+	feat := gitT(t, r, "rev-parse", "HEAD")
+	gitT(t, r, "checkout", "-q", "main")
+	commitFile(t, r, "f", "1\n2\nnew\n3\n4\n5\n6\n7\n8\n9\n")
+	tip := gitT(t, r, "rev-parse", "HEAD")
+	if PatchesHeld(r, feat, tip) {
+		t.Error("PatchesHeld: main lacks feat's line after 7")
+	}
+	if inBranchNow(r, feat, tip, "") {
+		t.Error("feat reads as landed; main lacks its line after 7")
+	}
+}
+
+// A copy rebased past an edit to the line above is held: the merge at the copy conflicts, and the patch id decides.
+func TestPatchesHeldPastANeighbouringEdit(t *testing.T) {
+	r := initRepo(t)
+	gitT(t, r, "checkout", "-q", "-b", "main")
+	commitFile(t, r, "f", lines(nil))
+	gitT(t, r, "checkout", "-q", "-b", "feat")
+	commitFile(t, r, "f", lines(map[int]string{5: "five"}))
+	feat := gitT(t, r, "rev-parse", "HEAD")
+	gitT(t, r, "checkout", "-q", "main")
+	commitFile(t, r, "f", lines(map[int]string{4: "four"}))
+	commitFile(t, r, "f", lines(map[int]string{4: "four", 5: "five"}))
+	commitFile(t, r, "f", lines(map[int]string{4: "four", 5: "FIVE"}))
+	if !PatchesHeld(r, feat, gitT(t, r, "rev-parse", "HEAD")) {
+		t.Error("PatchesHeld = false; main took feat's change next to its own")
+	}
+}
+
 // lines is f's nine lines, "1" to "9", with the lines in set replaced.
 func lines(set map[int]string) string {
 	var b strings.Builder
@@ -63,7 +104,7 @@ func TestPatchesHeld(t *testing.T) {
 			ls[1] = "TWO"
 			commitFile(t, r, "f", strings.Join(ls, "\n")+"\n")
 			tip := gitT(t, r, "rev-parse", "HEAD")
-			if m, err := mergeTree(r, nil, tip, feat); c.want && (err != nil || !m.conflicted) {
+			if m, err := mergeTree(r, nil, "", tip, feat); c.want && (err != nil || !m.conflicted) {
 				t.Fatalf("the merge of feat does not conflict (%v), so the case does not reach the patch ids", err)
 			}
 			if got := PatchesHeld(r, feat, tip); got != c.want {
@@ -96,13 +137,13 @@ func TestBranchPatchesHeldBy(t *testing.T) {
 	if len(a.Commits) != 2 || len(b.Commits) != 3 || a.Combined == "" {
 		t.Fatalf("patches: %+v and %+v", a, b)
 	}
-	if !a.HeldBy(b.Commits) {
+	if !heldBy(a, b.Commits) {
 		t.Error("feat's patches are not held by next, which rebased them")
 	}
-	if b.HeldBy(a.Commits) {
+	if heldBy(b, a.Commits) {
 		t.Error("next's patches are held by feat, which lacks g")
 	}
-	if (Patches{}).HeldBy(b.Commits) || a.HeldBy(nil) {
+	if heldBy(Patches{}, b.Commits) || heldBy(a, nil) {
 		t.Error("empty patches held, or patches held by nothing")
 	}
 	if _, err := BranchPatches(r, main, strings.Repeat("0", 40)); err == nil {
@@ -148,10 +189,10 @@ func TestPatchesWithAMergeNeedTheSquash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Merges || len(a.Commits) != 2 || a.HeldBy(b.Commits) {
+	if !a.Merges || len(a.Commits) != 2 || heldBy(a, b.Commits) {
 		t.Errorf("patches %+v held by the copies %+v; want a merge noted and not held", a, b)
 	}
-	if plain := (Patches{Commits: a.Commits}); !plain.HeldBy(b.Commits) {
+	if plain := (Patches{Commits: a.Commits}); !heldBy(plain, b.Commits) {
 		t.Fatal("the copies do not hold feat's other commits, so the case does not reach the merge rule")
 	}
 	// The host takes the copies and changes line 2 again, so the merge of feat conflicts.

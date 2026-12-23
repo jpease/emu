@@ -187,7 +187,9 @@ func undoneLater(repo, commit, tip string, paths []string) bool {
 		return true
 	}
 	ids, err := patchIDsOfDiff(repo, filePatches(later, commit))
-	return err != nil || slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(undo, id) })
+	return err != nil || slices.ContainsFunc(ids, func(l PatchCommit) bool {
+		return slices.ContainsFunc(undo, func(u PatchCommit) bool { return u.ID == l.ID })
+	})
 }
 
 // filePatches is diff (git diff, or git log -p with --format="commit %H") with each file's section made a patch of
@@ -246,7 +248,7 @@ func landedNamed(repo, name, sha, tip string) bool {
 }
 
 // heldVersion is the version of the rule Landed answers by and of its cache's layout.
-const heldVersion = 1
+const heldVersion = 2
 
 // LandedCache keeps Landed's answers by the pair (branch tip, checked tip) and the name the closing-reference rule
 // matched by in a file, as the landed check's are (D-158): the answer is a function of those under a fixed rule, so a

@@ -166,7 +166,8 @@ const stagedLabel = "the commit being made"
 
 // PrecheckStaged checks the commit being made, git's index on top of HEAD as a pre-commit hook sees it, as emu import
 // checks each commit, and returns whether it would block the import. A flagged path the branch, with this commit,
-// leaves as the host's HEAD at session start has it is dropped: an amend that takes a change back out clears it.
+// leaves as the host's HEAD at session start has it is dropped: an amend that takes a change back out clears it. So is
+// what a merge being concluded takes unchanged from that history (withoutMergeHead).
 // It writes nothing when the commit is flagged for nothing.
 func PrecheckStaged(w io.Writer, repo string, p PrecheckPolicy) (bool, error) {
 	parent := ""
@@ -183,12 +184,11 @@ func PrecheckStaged(w io.Writer, repo string, p PrecheckPolicy) (bool, error) {
 	}
 	if p.HostHead != "" {
 		if base, commit, err := mergeBase(repo, p.HostHead, pending); err == nil && commit {
-			raw, err := rawDiff(repo, base, pending)
-			cs, perr := parseRawDiff(raw)
-			if err == nil && perr == nil {
+			if cs, err := diffChanges(repo, base, pending); err == nil {
 				r.v = r.v.within(cs)
 			}
 		}
+		withoutMergeHead(repo, p.HostHead, pending, &r)
 	}
 	if !r.flagged() {
 		return false, nil

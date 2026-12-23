@@ -80,7 +80,8 @@ emu computes each branch's state on the host from refs and its own records, neve
     as after a cherry-pick or after you commit an `emu land --apply`, or the branch holds its commits as other commits
     with the same patch ids: each of the branch's own commits rebased or cherry-picked there, or one commit there that
     squashes them, though later commits changed the same lines again (see **Superseded branches** for the
-    patch ids). Or one commit there since their merge base carries a closing line for an issue the branch's own
+    patch ids). The change must be at the same place in the file: the same lines changed elsewhere in it do not
+    count. Or one commit there since their merge base carries a closing line for an issue the branch's own
     commits close by such a line, or is a merge of the branch, and changes every file the branch changes, whatever
     else it changes, and no later commit there reverts it: a squash of a version you rebased and resolved a
     conflict in.
@@ -291,7 +292,8 @@ committed, and so does the export's commit of uncommitted work.
   ```
 
 - Copying never blocks an import. When the objects together take more than the free-space budget of the bundle, none
-  is copied.
+  is copied. The next `emu import` asks again for what was not copied, until the branch lands, so import again before
+  you land the branch or remove the workspace.
 - `emu land` writes the pointers. `git lfs checkout` then writes their content from the objects import copied, and
   `git lfs fsck` finds them.
 

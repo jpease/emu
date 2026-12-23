@@ -328,7 +328,7 @@ secrets with the host's `gitleaks`. The scan uses gitleaks' default rules from a
 **Every commit is checked.** The assessment covers every commit of the imported range, not only the diff from the base
 to the tip. A hook or build script added in one commit and removed in a later one is still in the history the owner
 merges, and is checked out on a rebase, bisect or cherry-pick. So it blocks, or is listed with `; only in commit <sha12>`,
-and `emu review --branch` names such paths.
+and `emu review --branch` names such paths. What a merge takes unchanged from the host's own history is left out.
 
 The lists are not exhaustive. A repo's `block_paths` key adds paths to the blocking list, and omp's `.omp/`, a root
 `.env` and other agent harness files are on it. Any file can run on the host through a tool that reads it.

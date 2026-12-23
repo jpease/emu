@@ -64,7 +64,7 @@ One blocking change stops the whole import (exit 1, no refs written), even when 
      AGENTS.md  (agent config; accept_risky_paths AGENTS.md)
 ```
 
-The assessment reads every commit of the imported range with one `git log --raw -m`, not only the diff from where the branch left `HEAD`. A path that blocks or needs review in any commit is listed even if a later commit undoes it. When the final diff does not show that flag, the entry adds `; only in commit <sha12>` (the oldest commit carrying it). A blocking one blocks the import. Merge commits are read against each parent.
+The assessment reads every commit of the imported range with one `git log --raw -m`, not only the diff from where the branch left `HEAD`. A path that blocks or needs review in any commit is listed even if a later commit undoes it. When the final diff does not show that flag, the entry adds `; only in commit <sha12>` (the oldest commit carrying it). A blocking one blocks the import. Merge commits are read against each parent. A path a merge takes unchanged (content and mode, or absence) from a parent the host's own history holds is left out, with its secret findings: merging the host's branch does not flag the owner's changes. The branch's final state is compared with every merge base it has with `HEAD`.
 
 Between the flags and the secret scan, the report lists each file whose added lines carry hidden or bidi characters anywhere in the imported range (`git log -p`, streamed). Each file appears once, with the number of such characters. This flags the branch for review and never blocks the import:
 
