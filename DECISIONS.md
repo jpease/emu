@@ -7562,6 +7562,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   streamed into the guest as an OCI archive. With no session image for this binary's sources the run makes only the
   build bundle (the scratch golden after its first boot, before this load, cloned to `linux-build-<digest>.bundle`)
   and names `emu build base`; every run keeps that bundle beside the golden.
+- **Amended (#300):** one `emu vm golden linux` works in a `vm_dir` at a time, under `golden-linux.lock` there (each
+  instance keeps its own goldens, D-189). A golden or build bundle counts as made only with its host key pin.
+- **Amended (#303):** the names of the golden and the build bundle cover a disk size other than 32 GB (default-size
+  names are unchanged), and a bundle counts as made only with a disk of the size asked for. Without `--disk-gb`, a plain
+  run too, the size is the newest golden's, else the newest build bundle's, else 32 GB: emu's refusals name the plain
+  command, which must not shrink the owner's disk.
 
 ### A Linux VM session runs its tool in the session image's container, started through the admin's sudo (#120) {#D-411}
 
@@ -7619,6 +7625,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the asset digest, not an image ID, says which sources an image was built from: a pinned pull and a
   local build of the same sources pass the container route alike, and the guest's image ID differs from the host's
   (D-410).
+- **Amended (#302):** an extension's `emu.assets` must be the golden's base's. `emu vm golden linux` leaves another one
+  out, and a session refuses a golden that holds one, with `emu build refresh, then emu vm golden linux`. The refusal
+  for a golden without the extension is now `emu build refresh, then emu build NAME, then emu vm golden linux`.
 
 ### A Linux VM verify run runs its command in the session image's container (#120) {#D-413}
 
@@ -8176,6 +8185,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `emu reap` (the Linux driver's part) clears what a killed supervisor left: its sockets and its ready state.
 - **Reason:** the proxy VM is a long-lived VM that sessions depend on; each place that already covers emu's proxy and
   VMs covers it too.
+- **Amended (#304):** `emu down`'s mark is the file `down` in the proxy VM's state directory, written before the
+  supervisor is signalled and removed only by a new start. A stop waits for the signalled process: a running session's
+  watch may take the run lock for a new supervisor before the stop sees it free.
 
 ### A Linux VM session's agent gets a rootless Docker Engine of its own in its VM when the repo sets `docker` (#111) {#D-470}
 
@@ -9321,6 +9333,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     base until `emu build refresh`. The write is refused (a `MatchError`, nothing written) when the pins in use changed
     since the match began (another instance's match, or a reset: the store is host-wide). On the VM routes the golden
     is then already rebuilt, which the message says; the next `emu run` offers to rebuild it.
+  - **Amended (#301):** on the Linux VM route a failure before the golden is made also puts the run's `emu-NAME:latest`
+    back (or removes it when there was none), since a session refuses a golden whose copy differs (D-412). After a
+    failed write of the override the extension stays on the image the new golden holds.
   - **Other routes.** An artifact behind the active pins (another route's, or after `emu pins reset`) is not
     rebuilt by the match. The next attended `emu run` that uses it offers its rebuild. Without a terminal the
     container and Linux VM routes refuse with the command, as before; the macOS VM route, which never compared its

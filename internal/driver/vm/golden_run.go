@@ -90,6 +90,12 @@ func exists(p string) bool {
 // pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
 // the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
 func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
+	// Before the check for the base: two runs would download into one file and replace each other's host key pin.
+	release, err := e.img.lockGolden("create", "emu vm golden create")
+	if err != nil {
+		return err
+	}
+	defer release()
 	e.img.sweepScratch(pidAlive, lockHeld)
 	if exists(e.img.base()) {
 		return sys.Errorf("%s exists; run: emu vm golden provision (delete it first to make a new base image)", e.img.base())
@@ -186,8 +192,13 @@ func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 		return "", sys.Errorf("%s does not name an .ipsw file", arg)
 	}
 	dst := filepath.Join(e.img.dir, ipswDir, name)
-	if exists(dst + ".done") {
+	done := dst + ".done"
+	if exists(done) && exists(dst) {
 		return dst, nil
+	}
+	// The marker goes first: a download interrupted halfway must not leave a partial file beside it.
+	if err := os.Remove(done); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", err
@@ -196,7 +207,7 @@ func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 		"--proto-redir", "=https", "--continue-at", "-", "--output", dst, "--", arg}, cmdIO{}); err != nil {
 		return "", fmt.Errorf("download %s: %w", arg, err)
 	}
-	return dst, os.WriteFile(dst+".done", nil, 0o644)
+	return dst, os.WriteFile(done, nil, 0o644)
 }
 
 const setupSteps = `
@@ -356,6 +367,13 @@ func readShared(p string) (string, error) {
 // A trial (trial != "") is built under trial-NAME.bundle instead: it is not the newest golden, nothing is pruned, and
 // a golden of the same inputs does not stop it.
 func (e *env) provision(ctx context.Context, trial string) error {
+	if trial != "" { // two runs of one trial would write and remove each other's files
+		release, err := e.img.lockGolden("trial-"+trial, "emu vm golden provision --trial "+trial)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	return sys.InSpan(ctx, "golden.provision", func(ctx context.Context) error { return e.runProvision(ctx, trial) })
 }
 

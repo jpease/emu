@@ -266,7 +266,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(r.vmDir, testLinuxGolden)); err != nil {
 		t.Fatal(err)
 	}
-	build := filepath.Join(r.vmDir, linuxBuildName("sha256:0123456789abcdef"))
+	build := filepath.Join(r.vmDir, linuxBuildName("sha256:0123456789abcdef", 32))
 	writeFile(t, linuxKnownHosts(build), "PIN")
 	writeFile(t, filepath.Join(build, vsockFile), "")
 	p, err := d.buildPlan(context.Background())
@@ -320,6 +320,17 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	}
 }
 
+// The default size keeps the build bundle's name of the archive digest alone; another size has a name of its own.
+func TestLinuxBuildName(t *testing.T) {
+	digest := "sha256:0123456789abcdef"
+	if got := linuxBuildName(digest, 32); got != "linux-build-0123456789ab.bundle" {
+		t.Errorf("32 GB: %q", got)
+	}
+	if got := linuxBuildName(digest, 64); got == linuxBuildName(digest, 32) || !linuxBuildPattern.MatchString(got) {
+		t.Errorf("64 GB: %q", got)
+	}
+}
+
 // A build VM clones the build bundle whose host key pin is newest; one without its pin is not a build bundle yet.
 func TestNewestBuildBundle(t *testing.T) {
 	m := images{dir: t.TempDir()}
@@ -327,7 +338,7 @@ func TestNewestBuildBundle(t *testing.T) {
 		t.Fatalf("empty vm_dir: %q %v", got, err)
 	}
 	now := time.Now()
-	for i, n := range []string{linuxBuildName("sha256:aaaaaaaaaaaa1"), linuxBuildName("sha256:bbbbbbbbbbbb2"), linuxBuildName("sha256:cccccccccccc3")} {
+	for i, n := range []string{linuxBuildName("sha256:aaaaaaaaaaaa1", 32), linuxBuildName("sha256:bbbbbbbbbbbb2", 32), linuxBuildName("sha256:cccccccccccc3", 32)} {
 		b := m.golden(n)
 		if err := os.MkdirAll(b, 0o700); err != nil {
 			t.Fatal(err)

@@ -367,6 +367,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   as Nepal's, whose containers it could not read (#335).
 - On a Linux host with a strict umask and a user id other than 1000, sessions can read the commit hooks, the import
   pre-check, the MCP settings, the staged issues and the siblings, and verify runs their history (#338).
+- A second `emu vm golden linux` for the same images no longer breaks the golden sessions use, and a golden broken that
+  way is replaced by the next run (#300).
+- `emu vm golden linux --disk-gb N` makes a golden of that size when one of another size exists, and later runs keep it
+  (#303).
+- `emu vm golden create` downloads a deleted restore image again, and refuses to run twice at once (#332).
+- A failed CLI match on the Linux VM route no longer leaves a repo with an image extension refused (#301).
+- The Linux golden no longer takes image extensions built on an earlier session image (#302).
+- `emu down`, `emu reload` and `emu vm proxy stop` no longer time out while a VM session runs, and `emu down` keeps the
+  proxy VM down (#304).
+- The proxy VM's egress forward answers 502 when a host stays unreachable for its whole retry time (#333).
 
 ## [0.5.0] - 2026-12-16
 

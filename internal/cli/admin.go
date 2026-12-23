@@ -373,7 +373,7 @@ Pull and verify the pinned Linux guest image and make the Linux golden from it, 
 image extensions loaded. Run it again after emu build refresh or emu build NAME.
 
   --file ARCHIVE  use a disk archive built locally (just linux-image OUT makes OUT/disk.tar.xz); no pin checks it
-  --disk-gb N     the golden's disk size in GB, sparse (default 32)
+  --disk-gb N     the golden's disk size in GB, sparse (default: the current golden's, else 32)
 
 Docs: {docs}/reference/linux-vm-route.md#linux-guest-image
 `

@@ -347,6 +347,25 @@ func proxySlotPath(hostState string, n int) string {
 	return macSlots.path(hostState, n)
 }
 
+// lockGolden takes vm_dir's lock for the command that makes what (golden-WHAT.lock) without waiting, refusing with the
+// holder named while another process holds it. The kernel drops it with its holder.
+func (m images) lockGolden(what, command string) (release func(), err error) {
+	path := filepath.Join(m.dir, "golden-"+what+".lock")
+	f, ok, err := tryLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		b, _ := os.ReadFile(path) // best effort: only words the refusal
+		return nil, sys.Errorf("%s is running already (%s); run it again when that one ends", command, strings.TrimSpace(string(b)))
+	}
+	if err := writeHolder(f, fmt.Sprintf("pid %d", os.Getpid())); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // tryLock takes an exclusive flock on path, creating it, without waiting; ok is false while another holds it.
 func tryLock(path string) (f *os.File, ok bool, err error) {
 	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)

@@ -56,19 +56,22 @@ sessions clone the golden made from it ([Linux VM route](#linux-vm-route)).
   sources give the same asset digest, manifest and package list and the same files, but not the same disk bytes.
 - **`emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.** Pulls the pinned image by digest, refuses it unless the
   manifest, its assets annotation and the disk match, and makes `vm_dir/linux-golden-<digest>.bundle` with
-  `emu-vm linux-create`: a sparse disk of N GB (default 32), and a seed with a host key made on the host (pinned in
+  `emu-vm linux-create`: a sparse disk of N GB (default: the current golden's, else 32), and a seed with a host key made on the host (pinned in
   `linux-golden-<digest>.bundle.known_hosts` before the guest first runs) and the `admin` and `agent` keys from
-  `~/.config/emu/vm/linux/`. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
+  `~/.config/emu/vm/linux/`. One run works in a `vm_dir` at a time: a second is refused. The guest boots once (2 CPUs, 2 GB, at most 10 minutes), installs the keys, disables
   cloud-init and powers itself off. A second boot, in a Linux slot of its own (2 CPUs, 2 GB, under `linux_vm_mem`, at
   most 45 minutes), loads the session images into the guest's Docker over the admin's ssh (`docker load` in the guest).
   The session image (`emu:latest`) is the one `image.pin` pins for this emu's `image/` sources, pulled by
   digest with emu's own registry client into the image cache, `~/.local/state/emu-host-shared/images/`: no
   Docker is needed on the host. When no pin names this emu's sources (a checkout whose `image/` changed since the
   release), it is the host Docker's `emu:latest` instead, by `docker save`. Every image extension built on the host's
-  base (`emu build NAME`) is loaded too, from the host's Docker (one built on an earlier base is named and left out;
-  all of them when Docker is not running). They are recorded in `linux-golden-<digest>.bundle.images` (tag, the host
+  base (`emu build NAME`) is loaded too, from the host's Docker. One built on an earlier base, which here means from
+  other image sources than the golden's base, is named and left out (`emu build refresh, then emu vm golden linux`);
+  all of them are left out when Docker is not running. They are recorded in `linux-golden-<digest>.bundle.images` (tag, the host
   image's ID or a pulled image's config digest and its pinned reference, the guest's image ID, the base's asset
-  digest, an extension's definition). The digest in the name covers the archive and those IDs: the same inputs find
+  digest, an extension's definition). Without `--disk-gb` the size is the newest golden's, else the newest build
+  bundle's, else 32 GB. The digest in the name covers the archive, those IDs and a size other than 32 GB, so another
+  size makes a new golden. The same inputs find
   the golden made already, and a new golden deletes the older Linux goldens. Once a golden is published, the image
   cache loses what no image this emu pins uses and nothing used for 7 days. `--file` takes an archive from `just
   linux-image` instead, which no pin checks. It refuses when `linux-image.pin` names no image for the binary's sources,
@@ -126,6 +129,9 @@ How a session runs (docs/design/vm-driver.md section 11):
   or that records none, and one that lacks the repo's image extension or holds another build of it than the host's
   (or when the host's Docker cannot report that extension), each with `emu vm golden linux`: after `emu build
   refresh` or `emu build NAME`, make the golden again.
+- It also refuses a golden whose copy of the extension was built from other image sources than the golden's base, with
+  `emu build refresh, then emu vm golden linux`. When the golden holds no copy, the refusal names
+  `emu build refresh, then emu build NAME, then emu vm golden linux`.
 - A session, a verify run, `emu build` and the proxy VM refuse a golden or build bundle made from an image without ssh
   over vsock (any made by v0.5.0 or before), before anything boots, with `emu vm golden linux`. See
   [Upgrading](upgrading.md) for what else that change needs, and for a killed session's clone from before it.

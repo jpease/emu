@@ -60,12 +60,13 @@ func egressPublic(a netip.Addr) bool {
 
 // The forward's limits.
 const (
-	egressPort      = "443"            // the one port it dials: Squid's SSL_ports
-	egressHeaderMax = 16 << 10         // bytes of one CONNECT request, its headers included
-	egressHeaderAge = 10 * time.Second // to read that request
-	egressDialWait  = 20 * time.Second // to look the name up and connect, every try included
-	egressAddrWait  = 5 * time.Second  // to connect to one address: a black-holed one must not use up egressDialWait (#153)
-	egressRetryGap  = time.Second      // from a try that failed to the next
+	egressPort       = "443"            // the one port it dials: Squid's SSL_ports
+	egressHeaderMax  = 16 << 10         // bytes of one CONNECT request, its headers included
+	egressHeaderAge  = 10 * time.Second // to read that request
+	egressAnswerWait = 5 * time.Second  // to write a refusal
+	egressDialWait   = 20 * time.Second // to look the name up and connect, every try included
+	egressAddrWait   = 5 * time.Second  // to connect to one address: a black-holed one must not use up egressDialWait (#153)
+	egressRetryGap   = time.Second      // from a try that failed to the next
 )
 
 // errNoPublic is why a name gets 403: none of its addresses is one the forward dials.
@@ -76,6 +77,7 @@ type egressServer struct {
 	ln     net.Listener
 	lookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	dial   func(ctx context.Context, network, address string) (net.Conn, error)
+	head   time.Duration      // egressHeaderAge
 	wait   time.Duration      // egressDialWait
 	addr   time.Duration      // egressAddrWait
 	gap    time.Duration      // egressRetryGap
@@ -90,7 +92,7 @@ type egressServer struct {
 func newEgress(lookup func(context.Context, string, string) ([]netip.Addr, error),
 	dial func(context.Context, string, string) (net.Conn, error)) *egressServer {
 	ctx, stop := context.WithCancel(context.Background())
-	return &egressServer{lookup: lookup, dial: dial, wait: egressDialWait, addr: egressAddrWait, gap: egressRetryGap,
+	return &egressServer{lookup: lookup, dial: dial, head: egressHeaderAge, wait: egressDialWait, addr: egressAddrWait, gap: egressRetryGap,
 		ctx: ctx, stop: stop, open: map[net.Conn]struct{}{}}
 }
 
@@ -173,13 +175,14 @@ func (s *egressServer) serve() {
 // any other request gets an error status and the connection ends. The upstream's end of data reaches Squid as its
 // own (a half close), and Squid's end closes the upstream: Squid ends a tunnel whole when either side does.
 func (s *egressServer) serveConn(c net.Conn) {
-	_ = c.SetDeadline(time.Now().Add(egressHeaderAge))
+	_ = c.SetReadDeadline(time.Now().Add(s.head))
 	head := &io.LimitedReader{R: c, N: egressHeaderMax}
 	br := bufio.NewReader(head)
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		return
 	}
+	_ = c.SetReadDeadline(time.Time{}) // the dial has its own budget, and a tunnel none
 	host, status := egressTarget(req)
 	var up net.Conn
 	var why error
@@ -195,6 +198,7 @@ func (s *egressServer) serveConn(c net.Conn) {
 			reason = ": " + sys.SanitizeLine(why.Error())
 		}
 		sys.Info("the proxy VM's egress forward refused CONNECT %s: %d %s%s", sys.SanitizeLine(req.Host), status, http.StatusText(status), reason)
+		_ = c.SetWriteDeadline(time.Now().Add(egressAnswerWait)) // a peer that does not read it cannot hold the connection
 		_, _ = io.WriteString(c, "HTTP/1.1 "+strconv.Itoa(status)+" "+http.StatusText(status)+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return
 	}
@@ -202,7 +206,6 @@ func (s *egressServer) serveConn(c net.Conn) {
 		return
 	}
 	defer s.untrack(up)
-	_ = c.SetDeadline(time.Time{})
 	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}

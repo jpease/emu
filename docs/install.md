@@ -105,8 +105,8 @@ migrate or import workspaces kept in Docker volumes. **Before upgrading, bring y
 run `emu import` (or `emu import --all`) in every repo with a container session, and land or push what you need.
 Then upgrade and:
 
-1. Run `emu vm golden linux`, then `emu build refresh` if you use image extensions. For the macOS VM route, also run
-   `sudo emu vm install` once.
+1. Run `emu vm golden linux`. If you use image extensions, run `emu build refresh` and then `emu vm golden linux`
+   again. For the macOS VM route, also run `sudo emu vm install` once.
 2. Run `emu doctor`. It names any Docker volumes the earlier emu left, with the `docker volume rm` command that
    removes them once their work is back.
 

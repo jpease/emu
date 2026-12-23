@@ -477,7 +477,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				parse: parseGoldenLinux,
 				flags: []flagSpec{
 					{"--file", file("ARCHIVE"), "use a locally built disk archive instead of the published image (no pin checks it)"},
-					{"--disk-gb", text("N"), "the golden's disk size in GB (default 32)"},
+					{"--disk-gb", text("N"), "the golden's disk size in GB (default: the current golden's, else 32)"},
 				},
 			},
 		}},

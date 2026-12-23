@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/sys"
@@ -66,30 +68,35 @@ func TestCheckGoldenImages(t *testing.T) {
 // cannot report, is refused with the build and golden commands; a golden copy that is not the host's image now is
 // refused; one built from an earlier definition runs with the container route's note.
 func TestSessionImageExtension(t *testing.T) {
+	const assets = "0123456789abcdef"
 	gi := goldenImages{
-		Base:       goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: "0123456789abcdef"},
+		Base:       goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: assets},
 		Extensions: []goldenImage{{Ref: "emu-web-test:latest", Host: testImageID("3"), Guest: testImageID("4"), Ext: "web-test", Def: "sha256:def"}},
 	}
-	if id, note, err := sessionImage(gi, "", "", ""); id != testImageID("2") || note != "" || err != nil {
+	if id, note, err := sessionImage(gi, "", "", "", ""); id != testImageID("2") || note != "" || err != nil {
 		t.Errorf("base: %q %q %v", id, note, err)
 	}
-	if id, note, err := sessionImage(gi, "web-test", testImageID("3"), "sha256:def"); id != testImageID("4") || note != "" || err != nil {
+	if id, note, err := sessionImage(gi, "web-test", testImageID("3"), assets, "sha256:def"); id != testImageID("4") || note != "" || err != nil {
 		t.Errorf("extension: %q %q %v", id, note, err)
 	}
-	_, _, err := sessionImage(gi, "web-test", "", "sha256:def")
+	_, _, err := sessionImage(gi, "web-test", "", "", "sha256:def")
 	if err == nil || !strings.Contains(err.Error(), "image cache holds no emu-web-test:latest") ||
 		sys.RefusalOf(err.Error()).Try != "emu build web-test, then emu vm golden linux" {
 		t.Errorf("extension the host cannot report: %v", err)
 	}
-	if _, note, err := sessionImage(gi, "web-test", testImageID("3"), "sha256:edited"); err != nil || !strings.Contains(note, "earlier definition") {
+	if _, note, err := sessionImage(gi, "web-test", testImageID("3"), assets, "sha256:edited"); err != nil || !strings.Contains(note, "earlier definition") {
 		t.Errorf("edited extension: %q %v", note, err)
 	}
-	_, _, err = sessionImage(gi, "web-test", testImageID("5"), "sha256:def")
+	_, _, err = sessionImage(gi, "web-test", testImageID("5"), assets, "sha256:def")
 	if err == nil || sys.RefusalOf(err.Error()).Try != "emu vm golden linux" {
 		t.Errorf("extension rebuilt on the host since: %v", err)
 	}
-	_, _, err = sessionImage(gi, imageext.Name("audio-rust"), "", "")
-	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build audio-rust, then emu vm golden linux" {
+	_, _, err = sessionImage(gi, "web-test", testImageID("3"), "fedcba9876543210", "sha256:def")
+	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh, then emu vm golden linux" {
+		t.Errorf("extension built on other image sources: %v", err)
+	}
+	_, _, err = sessionImage(gi, imageext.Name("audio-rust"), "", "", "")
+	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh, then emu build audio-rust, then emu vm golden linux" {
 		t.Errorf("extension not in the golden: %v", err)
 	}
 }
@@ -141,21 +148,22 @@ func TestRecordGuestIDs(t *testing.T) {
 }
 
 // A golden's name covers its disk archive and the host images loaded into it: another session image makes another
-// golden, the same ones the same name.
+// golden, as another disk size does, the same ones the same name.
 func TestLinuxGoldenNameCoversImages(t *testing.T) {
 	gi := goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1")}}
-	a := linuxGoldenName("sha256:"+strings.Repeat("a", 64), gi)
-	if !linuxGoldenPattern.MatchString(a) || a != linuxGoldenName("sha256:"+strings.Repeat("a", 64), gi) {
-		t.Errorf("name %q", a)
+	a := linuxGoldenName("sha256:"+strings.Repeat("a", 64), gi, 32)
+	if !linuxGoldenPattern.MatchString(a) || a != "linux-golden-c3608847ce05.bundle" {
+		t.Errorf("name %q; the default size keeps the name it had before the size counted", a)
 	}
 	other := gi
 	other.Base.Host = testImageID("9")
 	ext := gi
 	ext.Extensions = []goldenImage{{Ref: "emu-web-test:latest", Host: testImageID("3"), Ext: "web-test"}}
-	for _, n := range []string{linuxGoldenName("sha256:"+strings.Repeat("a", 64), other), linuxGoldenName("sha256:"+strings.Repeat("a", 64), ext),
-		linuxGoldenName("sha256:"+strings.Repeat("b", 64), gi)} {
-		if n == a {
-			t.Errorf("%q named like another golden", n)
+	for _, n := range []string{linuxGoldenName("sha256:"+strings.Repeat("a", 64), other, 32), linuxGoldenName("sha256:"+strings.Repeat("a", 64), ext, 32),
+		linuxGoldenName("sha256:"+strings.Repeat("b", 64), gi, 32),
+		linuxGoldenName("sha256:"+strings.Repeat("a", 64), gi, 64)} {
+		if n == a || !linuxGoldenPattern.MatchString(n) {
+			t.Errorf("%q: not a golden's name of its own", n)
 		}
 	}
 }
@@ -349,5 +357,36 @@ func TestContainerToolScript(t *testing.T) {
 	}
 	if exists(env) {
 		t.Error("the env file outlived the tool's start")
+	}
+}
+
+// The golden takes an extension only when it was built from the image sources of the golden's base (emu.assets), which
+// may be another image than the host's base: a pinned pull beside a local build of the same sources.
+func TestSessionExtensionsNeedTheGoldensBase(t *testing.T) {
+	const golden = "0123456789abcdef"
+	for _, tc := range []struct {
+		local string
+		want  int
+	}{{"fedcba9876543210", 0}, {golden, 1}} {
+		c := &config.Config{HostStateDir: t.TempDir(), ConfigDir: t.TempDir(), Image: "emu:latest"}
+		st, web := imageStore(c), imageext.Name("web")
+		dir := imageext.Dir(c.ConfigDir, web)
+		writeFile(t, filepath.Join(dir, "Dockerfile"), "ARG BASE\nFROM ${BASE}\n")
+		writeFile(t, filepath.Join(dir, "pins"), "")
+		def, err := imageext.DefDigest(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := storeImage(t, st, map[string]string{dockerdriver.LabelAssets: tc.local}, "base")
+		ext := storeImage(t, st, map[string]string{dockerdriver.LabelAssets: tc.local, "emu.image": "web",
+			imageext.LabelBase: base.ID(), imageext.LabelDef: def}, "base", "extension")
+		if err := errors.Join(st.Tag(c.Image, base), st.Tag(web.Tag(), ext)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := sessionExtensions(context.Background(), c, st, []string{"web"},
+			goldenImage{Ref: c.Image, Host: testImageID("9"), Assets: golden})
+		if err != nil || len(got) != tc.want {
+			t.Errorf("an extension on a base of assets %s: %+v, %v; want %d", tc.local, got, err, tc.want)
+		}
 	}
 }

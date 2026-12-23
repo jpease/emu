@@ -2,6 +2,8 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -42,9 +44,15 @@ const linuxBuildPrefix = "linux-build-"
 
 var linuxBuildPattern = regexp.MustCompile(`^` + linuxBuildPrefix + `[0-9a-f]{12}\.bundle$`)
 
-// linuxBuildName names the build bundle of the Linux image whose disk archive has digest archiveDigest.
-func linuxBuildName(archiveDigest string) string {
-	return linuxBuildPrefix + strings.TrimPrefix(archiveDigest, "sha256:")[:12] + ".bundle"
+// linuxBuildName names the build bundle of the Linux image whose disk archive has digest archiveDigest and whose disk
+// is diskGB: of the digest alone for the default size, else of the digest and the size.
+func linuxBuildName(archiveDigest string, diskGB int) string {
+	id := strings.TrimPrefix(archiveDigest, "sha256:")
+	if key := diskKey(diskGB); key != "" {
+		sum := sha256.Sum256([]byte(archiveDigest + key))
+		id = hex.EncodeToString(sum[:])
+	}
+	return linuxBuildPrefix + id[:12] + ".bundle"
 }
 
 // newestBuildBundle is the build bundle build VMs clone, "" when vm_dir has none: the newest by its host key pin, as

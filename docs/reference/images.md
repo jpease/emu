@@ -133,7 +133,9 @@ export, status and clean helpers keep the base image.
 - `emu run` refuses when the image is not built, or was not built by `emu build NAME`, and notes when the base was
   rebuilt after it.
 - The Linux VM route runs the Linux golden's copy of the image: `emu vm golden linux` loads every extension built
-  on the current base, and a session refuses a golden that lacks it or holds another build than the host's.
+  on the current base, and a session refuses a golden that lacks it or holds another build than the host's. An
+  extension built from other image sources than the golden's base is left out, and a golden that holds one is refused:
+  run `emu build refresh`, then `emu vm golden linux`.
 - The macOS VM route ignores the key, with a note.
 - `emu policy show` prints the image (`image ... # default` or `# policy [repo]`), and `emu ls` lists each container
   workspace's extension image and whether it is built.

@@ -60,7 +60,8 @@ What each step does:
   image file or an https URL downloaded into `vm_dir/ipsw` (`emu-vm ipsw-url` prints the newest), then sets up its admin
   account, by itself where it can ([Setting up the base image](#setting-up-the-base-image)). It pins the guest's SSH
   host key in `~/.config/emu/vm/known_hosts` and shuts the guest down. A run that stopped after the install resumes
-  without IPSW. It takes a VM slot.
+  without IPSW. It takes a VM slot. One run works in a `vm_dir` at a time: a second is refused. The `.ipsw` in
+  `vm_dir/ipsw` may be deleted once `base.bundle` exists, and is downloaded again when needed.
 - **`emu vm golden provision`** clones the base, boots the clone and provisions it over ssh as the admin: `chmod 700`
   on the admin's home, the search domain and proxy settings, ad-hoc signing, the unprivileged user `agent` with its
   own key and simulator device, and the host's Xcode and iOS simulator runtime. It then checks the clone as `agent`,
@@ -454,6 +455,7 @@ How trials behave:
 - A trial's NAME is lower-case letters, digits and hyphens.
 - A trial is never the golden that sessions clone by default, and no provision prunes it.
 - A golden built from the same inputs does not stop a trial from being built.
+- Two runs that build the same NAME do not run together: the second is refused.
 - `--golden` applies to the macOS VM route only. The container route refuses it.
 - `emu vm golden rm` also deletes an older golden by its bundle name (`golden-<time>-<digest>.bundle`), but never the
   newest one. A bundle a VM is running stays.

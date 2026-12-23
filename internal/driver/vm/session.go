@@ -173,7 +173,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if p.size, err = d.sizeFor(*o, m.Repo); err != nil {
 		return sessionPlan{}, err
 	}
-	if err := d.planImage(ctx, &p, o); err != nil {
+	if err := d.planImage(&p, o); err != nil {
 		return sessionPlan{}, err
 	}
 	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
@@ -210,14 +210,14 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 // planImage sets a Linux VM session's container image (D-411, D-412): the golden's copy of the session image, or of the
 // policy's image extension, with the container's /dev/shm size. The macOS VM route runs no image and has no /dev/shm
 // to size.
-func (d *Driver) planImage(ctx context.Context, p *sessionPlan, o *driver.RunOptions) error {
+func (d *Driver) planImage(p *sessionPlan, o *driver.RunOptions) error {
 	if !d.plat.linux {
 		if o.Given["--shm"] {
 			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
 		}
 		return nil
 	}
-	id, note, err := resolveSessionImage(ctx, d.c, p.golden, o.Image)
+	id, note, err := resolveSessionImage(d.c, p.golden, o.Image)
 	if err != nil {
 		return err
 	}

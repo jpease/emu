@@ -91,8 +91,10 @@ The steps:
 
 A match that fails before the override is written writes nothing and puts `emu:latest` back on the image it named.
 The Linux golden and the macOS golden sessions use are replaced only when a new one is made. The session then runs
-the version it would have run, and emu says why. An image extension rebuilt before the failure reads as built on an
-earlier base until `emu build refresh`.
+the version it would have run, and emu says why. On the Linux VM route a match that fails before the golden is made
+also puts the repo's image extension back, so sessions start on the golden there is. An extension rebuilt before
+another failure reads as built on an earlier base until `emu build refresh`: on the container route, or on the Linux
+VM route when the override cannot be written.
 
 If the override cannot be written because the pins changed meanwhile (see below), a Linux or macOS golden made for
 the match stays, and emu says so: the next `emu run` on that route finds it behind the pins in use and offers to
