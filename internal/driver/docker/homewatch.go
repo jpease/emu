@@ -27,7 +27,8 @@ func watchHome(c *config.Config, ctx context.Context, slug repo.Slug) {
 	h := newHelper(ctx, homeWatchArgs(c.Image, slug))
 	out, err := h.Output(homeManifestLimit)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", h.Fail("listing HOME's tool config"))
+		// A session can cause this: long names overrun the output limit, a huge tree the time limit.
+		homewatch.Unchecked(os.Stderr, h.Fail("listing HOME's tool config"))
 		return
 	}
 	seeded, err := homeseed.ReadRecord(homeSeedRecord(c, slug))

@@ -4,6 +4,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/jpease/emu/internal/foldpath"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -81,14 +82,14 @@ func prefixLen(p, prefix []string) int {
 	return len(prefix)
 }
 
-// blockLen is prefixLen for what blocks: components are compared by foldPath, so other spellings of a name match too.
+// blockLen is prefixLen for what blocks: components are compared by foldpath.Fold, so other spellings of a name match too.
 // Never for accepting a path.
 func blockLen(p, prefix []string) int {
 	if len(prefix) == 0 || len(prefix) > len(p) {
 		return 0
 	}
 	for i, c := range prefix {
-		if foldPath(p[i]) != foldPath(c) {
+		if foldpath.Fold(p[i]) != foldpath.Fold(c) {
 			return 0
 		}
 	}

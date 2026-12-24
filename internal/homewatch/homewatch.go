@@ -7,6 +7,7 @@ package homewatch
 
 import (
 	"archive/tar"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jpease/emu/internal/foldpath"
 )
 
 // Watched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
@@ -45,39 +48,86 @@ var Watched = []string{
 
 const (
 	// MaxDepth is how deep a watched directory is walked; MaxEntries caps the entries recorded per watched root, so a
-	// flooded directory cannot hide the others. wsscript.HomeWatchScript carries the same number.
-	MaxDepth   = 3
+	// flooded directory cannot hide the others. wsscript.HomeWatchScript carries the same numbers.
+	MaxDepth   = 8
 	MaxEntries = 500
 	// MaxHashed is the largest file hashed; a larger one is compared by size.
 	MaxHashed = 1 << 20
 )
 
 // Manifest maps a HOME-relative path to what it held: "f <sha256> <size>" for a file, "l <sha256>" for a link (the
-// hash of its target and a newline, as `readlink | sha256sum` gives).
+// hash of its target and a newline, as `readlink | sha256sum` gives). A directory above watched paths has an entry
+// only when it is a link. A key starting with "!" records something about the walk instead: no watched path starts
+// so, hence none collides with a file.
 type Manifest map[string]string
 
-// truncKey prefixes the manifest key that records a watched root holding more than MaxEntries entries: "t <entries
-// seen>". No watched path starts with "!", so it never collides with a file; Changed skips it and Report prints it.
-const truncKey = "!truncated "
+const (
+	// truncKey prefixes the key of a watched root holding more than MaxEntries entries: "t <entries seen>".
+	truncKey = "!truncated "
+	// deeperKey prefixes the key of a watched root holding a directory MaxDepth levels down, whose content is not
+	// walked.
+	deeperKey = "!deeper "
+	// unlistedKey prefixes the key of a watched root the script could not list in full.
+	unlistedKey = "!unlisted "
+	// depthKey holds the MaxDepth of a stored manifest. One without it was walked to oldDepth levels only.
+	depthKey = "!depth"
+	oldDepth = 3
+)
 
-// builder collects a manifest with at most MaxEntries entries per watched root and counts what it saw, so a root
-// cut short is recorded in the manifest and its change shows.
+// entry is one file or link at or below a watched root, before the cap picks the ones recorded.
+type entry struct {
+	path, value string
+	from        string // in a tar, the member whose content gives the value; "" when value holds it
+	depth       int
+}
+
+// shallower orders entries by depth, then name bytes: the order in which the cap keeps them.
+func shallower(a, b entry) int {
+	return cmp.Or(cmp.Compare(a.depth, b.depth), strings.Compare(a.path, b.path))
+}
+
+// builder collects a manifest with at most MaxEntries entries per watched root, the shallowest ones, and records each
+// root whose walk was cut short, by that count or by MaxDepth. It holds under twice MaxEntries per root.
 type builder struct {
+	fold bool // the HOME's volume folds case, so a watched path is matched however it is spelled
 	m    Manifest
+	kept map[string][]entry
 	seen map[string]int
 }
 
-func newBuilder() *builder { return &builder{m: Manifest{}, seen: map[string]int{}} }
+func newBuilder() *builder {
+	return &builder{m: Manifest{}, kept: map[string][]entry{}, seen: map[string]int{}}
+}
 
-func (b *builder) add(p, v string) {
-	root := rootOf(p)
+// deeper records that root holds a directory whose content is not walked.
+func (b *builder) deeper(root string) { b.m[deeperKey+root] = "d" }
+
+func (b *builder) add(root string, e entry) {
+	e.depth = depthBelow(root, e.path)
 	b.seen[root]++
-	if b.seen[root] <= MaxEntries {
-		b.m[p] = v
+	b.kept[root] = append(b.kept[root], e)
+	if len(b.kept[root]) == 2*MaxEntries {
+		b.trim(root)
 	}
 }
 
+func (b *builder) trim(root string) {
+	if k := b.kept[root]; len(k) > MaxEntries {
+		slices.SortFunc(k, shallower)
+		b.kept[root] = k[:MaxEntries]
+	}
+}
+
+// done records the kept entries that have a value and the roots that held more.
 func (b *builder) done() Manifest {
+	for root := range b.kept {
+		b.trim(root)
+		for _, e := range b.kept[root] {
+			if e.from == "" {
+				b.m[e.path] = e.value
+			}
+		}
+	}
 	for root, n := range b.seen {
 		if n > MaxEntries {
 			b.m[truncKey+root] = "t " + strconv.Itoa(n)
@@ -86,63 +136,113 @@ func (b *builder) done() Manifest {
 	return b.m
 }
 
+// foldedWatched is Watched as foldpath.Fold spells it, index for index.
+var foldedWatched = func() []string {
+	out := make([]string, len(Watched))
+	for i, w := range Watched {
+		out[i] = foldpath.Fold(w)
+	}
+	return out
+}()
+
+// compared gives p and the Watched names as they compare: folded where the volume folds case.
+func compared(p string, fold bool) (string, []string) {
+	if fold {
+		return foldpath.Fold(p), foldedWatched
+	}
+	return p, Watched
+}
+
 // rootOf returns the Watched entry that p is or lies inside ("" for an unwatched path).
-func rootOf(p string) string {
-	for _, w := range Watched {
-		if p == w || strings.HasPrefix(p, w+"/") {
-			return w
+func rootOf(p string, fold bool) string {
+	n, names := compared(p, fold)
+	for i, w := range names {
+		if n == w || strings.HasPrefix(n, w+"/") {
+			return Watched[i]
 		}
 	}
 	return ""
 }
 
-// watched reports whether a HOME-relative path is one of Watched or lies at most MaxDepth levels inside one.
-func watched(p string) bool {
-	for _, w := range Watched {
-		if p == w {
-			return true
-		}
-		if rest, ok := strings.CutPrefix(p, w+"/"); ok && strings.Count(rest, "/") < MaxDepth {
+// isAncestor reports whether p is a directory above a Watched entry. A link there redirects what a tool loads, so
+// the link is recorded itself.
+func isAncestor(p string, fold bool) bool {
+	n, names := compared(p, fold)
+	for _, w := range names {
+		if len(w) > len(n) && w[len(n)] == '/' && w[:len(n)] == n {
 			return true
 		}
 	}
 	return false
 }
 
+// depthBelow is how many levels p lies inside root, which is rootOf(p): 0 for the root itself.
+func depthBelow(root, p string) int { return strings.Count(p, "/") - strings.Count(root, "/") }
+
 // Parse reads the records wsscript.HomeWatchScript prints: kind TAB digest TAB size TAB path, NUL-terminated.
-// Malformed records and paths outside Watched are dropped; past MaxEntries a root's records are dropped too and the
-// manifest says so. A "t" record (size: entries found, path: the root) is the script's own report of that.
+// Malformed records and paths neither in Watched nor above it are dropped; past MaxEntries a root's records are
+// dropped too and the manifest says so. A "t" record (size: entries found, path: the root) is the script's own report
+// of that, a "d" record (path: the root) says the root holds a directory at MaxDepth, and a "u" record (path: the root)
+// that it could not all be listed.
 func Parse(out string) Manifest {
 	b := newBuilder()
 	for _, rec := range strings.Split(out, "\x00") {
-		f := strings.SplitN(rec, "\t", 4)
-		if len(f) != 4 {
-			continue
-		}
-		p := path.Clean(f[3])
-		if !watched(p) {
-			continue
-		}
-		switch f[0] {
-		case "f":
-			if _, err := strconv.ParseInt(f[2], 10, 64); err == nil {
-				b.add(p, "f "+f[1]+" "+f[2])
-			}
-		case "l":
-			b.add(p, "l "+f[1])
-		case "t":
-			if n, err := strconv.Atoi(f[2]); err == nil && p == rootOf(p) {
-				b.seen[p] = max(b.seen[p], n)
-			}
+		if f := strings.SplitN(rec, "\t", 4); len(f) == 4 {
+			b.record(f[0], f[1], f[2], path.Clean(f[3]))
 		}
 	}
 	return b.done()
 }
 
+func (b *builder) record(kind, digest, size, p string) {
+	if isAncestor(p, false) {
+		b.recordAncestor(kind, digest, p)
+		return
+	}
+	root := rootOf(p, false)
+	if root == "" || depthBelow(root, p) > MaxDepth {
+		return
+	}
+	switch kind {
+	case "f":
+		if _, err := strconv.ParseInt(size, 10, 64); err == nil {
+			b.add(root, entry{path: p, value: "f " + digest + " " + size})
+		}
+	case "l":
+		b.add(root, entry{path: p, value: "l " + digest})
+	case "t":
+		if n, err := strconv.Atoi(size); err == nil && p == root {
+			b.seen[p] = max(b.seen[p], n)
+		}
+	case "d":
+		if p == root {
+			b.deeper(p)
+		}
+	case "u":
+		if p == root {
+			b.m[unlistedKey+p] = "u"
+		}
+	}
+}
+
+// recordAncestor takes a record of p, a directory above watched paths: that it is a link, or cannot be searched.
+func (b *builder) recordAncestor(kind, digest, p string) {
+	switch kind {
+	case "l":
+		b.m[p] = "l " + digest
+	case "u":
+		b.m[unlistedKey+p] = "u"
+	}
+}
+
 // FromTar builds the manifest of a HOME archived as a tar (the macOS VM route's home.tar, entries named ./path). A
-// missing archive is an empty HOME.
-func FromTar(file string) (Manifest, error) {
+// missing archive is an empty HOME. It reads the headers first, to pick what the manifest holds, then the archive
+// again for the content of the picked files: a hard link names an earlier member, which may be any file in HOME, so
+// only the second reading knows that member is wanted. foldCase says HOME's volume folds case: a watched path then
+// matches in any spelling, and is recorded as found.
+func FromTar(file string, foldCase bool) (Manifest, error) {
 	b := newBuilder()
+	b.fold = foldCase
 	f, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return b.m, nil
@@ -151,47 +251,141 @@ func FromTar(file string) (Manifest, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	wanted := map[string][]string{} // member name to the manifest paths that take its value
+	err = scan(f, func(p string, h *tar.Header, _ io.Reader) error {
+		b.header(p, h, wanted)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	m := b.done()
+	b.addUnread(wanted)
+	if err := fill(f, m, wanted, foldCase); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return m, nil
+}
+
+// addUnread adds the kept entries whose value needs content to wanted.
+func (b *builder) addUnread(wanted map[string][]string) {
+	for _, kept := range b.kept {
+		for _, e := range kept {
+			if e.from != "" {
+				wanted[e.from] = append(wanted[e.from], e.path)
+			}
+		}
+	}
+}
+
+// fill reads the tar f for the members wanted names and records their values in m.
+func fill(f *os.File, m Manifest, wanted map[string][]string, fold bool) error {
+	if len(wanted) == 0 {
+		return nil
+	}
+	return scan(f, func(p string, h *tar.Header, body io.Reader) error {
+		if len(wanted[p]) == 0 {
+			return nil
+		}
+		v, err := valueOf(h, body)
+		for _, q := range wanted[p] {
+			// Above the watched paths only a link counts.
+			if v != "" && (v[0] == 'l' || !isAncestor(q, fold)) {
+				m[q] = v
+			}
+		}
+		return err
+	})
+}
+
+// scan calls visit for each member of the tar f, from its start. The bodies visit leaves unread are seeked over.
+func scan(f *os.File, visit func(p string, h *tar.Header, body io.Reader) error) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	tr := tar.NewReader(f)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
+			return err
 		}
-		p := path.Clean(strings.TrimPrefix(h.Name, "./"))
-		if !watched(p) {
-			continue
-		}
-		switch h.Typeflag {
-		case tar.TypeReg:
-			digest := "-"
-			if h.Size <= MaxHashed && b.seen[rootOf(p)] < MaxEntries {
-				s := sha256.New()
-				if _, err := io.Copy(s, tr); err != nil {
-					return nil, fmt.Errorf("%s: %w", file, err)
-				}
-				digest = hex.EncodeToString(s.Sum(nil))
-			}
-			b.add(p, "f "+digest+" "+strconv.FormatInt(h.Size, 10))
-		case tar.TypeSymlink:
-			s := sha256.Sum256([]byte(h.Linkname + "\n"))
-			b.add(p, "l "+hex.EncodeToString(s[:]))
+		if err := visit(memberPath(h.Name), h, tr); err != nil {
+			return err
 		}
 	}
-	return b.done(), nil
+}
+
+func memberPath(name string) string { return path.Clean(strings.TrimPrefix(name, "./")) }
+
+// header takes what the member p's header alone says; a value that needs content is asked for later.
+func (b *builder) header(p string, h *tar.Header, wanted map[string][]string) {
+	root := rootOf(p, b.fold)
+	if root == "" {
+		if !isAncestor(p, b.fold) {
+			return
+		}
+		switch h.Typeflag {
+		case tar.TypeSymlink:
+			b.m[p] = linkValue(h.Linkname)
+		case tar.TypeLink:
+			target := memberPath(h.Linkname)
+			wanted[target] = append(wanted[target], p)
+		}
+		return
+	}
+	// An entry past the limit implies a directory at it, for an archive that does not list directories.
+	if depth := depthBelow(root, p); depth > MaxDepth || depth == MaxDepth && h.Typeflag == tar.TypeDir {
+		b.deeper(root)
+		if depth > MaxDepth {
+			return
+		}
+	}
+	switch h.Typeflag {
+	case tar.TypeReg:
+		b.add(root, entry{path: p, from: p})
+	case tar.TypeLink:
+		b.add(root, entry{path: p, from: memberPath(h.Linkname)})
+	case tar.TypeSymlink:
+		b.add(root, entry{path: p, value: linkValue(h.Linkname)})
+	}
+}
+
+// valueOf is the manifest value of a member that a hard link can name: "" for one that is neither file nor link.
+func valueOf(h *tar.Header, body io.Reader) (string, error) {
+	switch h.Typeflag {
+	case tar.TypeSymlink:
+		return linkValue(h.Linkname), nil
+	case tar.TypeReg:
+		digest := "-"
+		if h.Size <= MaxHashed {
+			s := sha256.New()
+			if _, err := io.Copy(s, body); err != nil {
+				return "", err
+			}
+			digest = hex.EncodeToString(s.Sum(nil))
+		}
+		return "f " + digest + " " + strconv.FormatInt(h.Size, 10), nil
+	}
+	return "", nil
+}
+
+func linkValue(target string) string {
+	s := sha256.Sum256([]byte(target + "\n"))
+	return "l " + hex.EncodeToString(s[:])
 }
 
 // Changed lists the paths now holds that prev did not hold, or held otherwise, sorted, leaving out seeded (the
-// paths home_seed placed: emu wrote them) and the truncation records. With no prev (the first start) nothing is listed.
+// paths home_seed placed: emu wrote them) and the "!" records. With no prev (the first start) nothing is listed.
 func Changed(prev, now Manifest, seeded []string) []string {
 	if prev == nil {
 		return nil
 	}
 	var out []string
 	for p, v := range now {
-		if prev[p] != v && !strings.HasPrefix(p, truncKey) && !slices.Contains(seeded, p) {
+		if prev[p] != v && !strings.HasPrefix(p, "!") && !slices.Contains(seeded, p) {
 			out = append(out, p)
 		}
 	}
@@ -199,9 +393,16 @@ func Changed(prev, now Manifest, seeded []string) []string {
 	return out
 }
 
-// Report prints one line for each watched file in HOME that changed since the last session start on route kind,
-// then records now as that route's manifest in file (mode 0600). It never refuses: failures come back for the
-// caller to warn about.
+// Unchecked says that HOME could not be read for its manifest, because of err. A session can bring that about, so it
+// reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison.
+func Unchecked(out io.Writer, err error) {
+	_, _ = fmt.Fprintf(out, "warning: %v\nnote: HOME: could not check what changed; treat HOME as changed (emu clean --home resets it)\n", err)
+}
+
+// Report prints one line for each watched file in HOME that changed since the last session start on route kind, and
+// one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600). It
+// never refuses: failures come back for the caller to warn about. It matches the manifest's paths folding case for
+// every route: a case-sensitive one holds only the watched spellings, which folding leaves matching as before.
 func Report(out io.Writer, file, kind string, now Manifest, seeded []string) error {
 	all := map[string]Manifest{}
 	b, err := os.ReadFile(file)
@@ -212,17 +413,58 @@ func Report(out io.Writer, file, kind string, now Manifest, seeded []string) err
 	default:
 		_ = json.Unmarshal(b, &all) // a damaged manifest is a first start
 	}
-	for _, root := range slices.Sorted(maps.Keys(now)) {
-		if v, ok := strings.CutPrefix(now[root], "t "); ok && strings.HasPrefix(root, truncKey) {
-			n, _ := strconv.Atoi(v)
-			_, _ = fmt.Fprintf(out, "note: HOME: manifest truncated at %d entries under ~/%s; %d more watched paths there not checked\n", MaxEntries, strings.TrimPrefix(root, truncKey), n-MaxEntries)
+	printCuts(out, now)
+	printChanges(out, all[kind], now, seeded)
+	now[depthKey] = strconv.Itoa(MaxDepth)
+	all[kind] = now
+	return write(file, all)
+}
+
+// printCuts names each watched root of now that holds something the walk left out, and each linked directory above
+// the watched paths, which it did not follow.
+func printCuts(out io.Writer, now Manifest) {
+	for _, key := range slices.Sorted(maps.Keys(now)) {
+		if isAncestor(key, true) {
+			_, _ = fmt.Fprintf(out, "note: HOME: ~/%s is a symlink; emu did not check what is behind it\n", key)
+		}
+		if root, ok := strings.CutPrefix(key, deeperKey); ok {
+			_, _ = fmt.Fprintf(out, "note: HOME: ~/%s holds directories %d levels down; emu did not check what is in them\n", root, MaxDepth)
+		}
+		if root, ok := strings.CutPrefix(key, unlistedKey); ok {
+			_, _ = fmt.Fprintf(out, "note: HOME: could not list all of ~/%s; emu did not check the rest\n", root)
+		}
+		if root, ok := strings.CutPrefix(key, truncKey); ok {
+			n, _ := strconv.Atoi(strings.TrimPrefix(now[key], "t "))
+			_, _ = fmt.Fprintf(out, "note: HOME: manifest truncated at %d entries under ~/%s; %d more watched paths there not checked\n", MaxEntries, root, n-MaxEntries)
 		}
 	}
-	for _, p := range Changed(all[kind], now, seeded) {
+}
+
+// printChanges names what Changed lists. A prev walked to oldDepth holds nothing deeper, so there is nothing to
+// compare those paths with: they are counted per root instead of each being called changed.
+func printChanges(out io.Writer, prev, now Manifest, seeded []string) {
+	shallow := prev != nil && prev[depthKey] == ""
+	uncompared := map[string]int{}
+	var changed []string
+	for _, p := range Changed(prev, now, seeded) {
+		if root := rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
+			uncompared[root]++
+			continue
+		}
+		changed = append(changed, p)
+	}
+	for _, root := range slices.Sorted(maps.Keys(uncompared)) {
+		_, _ = fmt.Fprintf(out, "note: HOME: %d watched path(s) more than %d levels below ~/%s are checked from this start on; emu cannot tell whether they changed before it\n", uncompared[root], oldDepth, root)
+	}
+	for _, p := range changed {
 		_, _ = fmt.Fprintf(out, "note: HOME: ~/%s changed since the last session start; this session loads it\n", strings.Trim(strconv.Quote(p), `"`))
 	}
-	all[kind] = now
-	if b, err = json.Marshal(all); err != nil {
+}
+
+// write replaces file with all, mode 0600.
+func write(file string, all map[string]Manifest) error {
+	b, err := json.Marshal(all)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {

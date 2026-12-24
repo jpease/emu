@@ -2,16 +2,20 @@ package vm
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 // homeSeedGuest is the rig's runner with a guest that reports placing out when the home_seed refresh runs.
@@ -138,5 +142,60 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	session(homeseed.Seed{})
 	if slices.Contains(r.log(), "ssh home seed") {
 		t.Errorf("a host without home_seed refreshed it: %q", r.log())
+	}
+}
+
+// A home.tar emu cannot read (a session wrote what it holds) is said at every start to leave HOME to be treated as
+// changed, and the stored manifest stays for the next comparison.
+func TestWatchHomeUnreadableTarSaysSo(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	d, slug, w := New(c), repo.Slug{S: "app-abc123"}, wsDir(t.TempDir())
+	if err := os.WriteFile(w.path(homeTar), []byte(strings.Repeat("not a tar", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := workspace.HomeManifestPath(c, slug)
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const stored = `{"macos":{".bashrc":"f a 1"}}`
+	if err := os.WriteFile(manifest, []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStderr(t, func() {
+		d.watchHome(w, slug)
+		d.watchHome(w, slug)
+	})
+	if n := strings.Count(out, "note: HOME: could not check what changed; treat HOME as changed"); n != 2 {
+		t.Errorf("%d notes in:\n%s", n, out)
+	}
+	if b, err := os.ReadFile(manifest); err != nil || string(b) != stored {
+		t.Errorf("manifest %q, %v", b, err)
+	}
+}
+
+// The macOS guest's volume folds case, so its HOME is watched under any spelling; the Linux guest's is not.
+func TestWatchHomeFoldsCaseOnMacOSOnly(t *testing.T) {
+	var home bytes.Buffer
+	tw := tar.NewWriter(&home)
+	if err := tw.WriteHeader(&tar.Header{Name: "./.Claude/settings.json", Typeflag: tar.TypeReg, Mode: 0o600}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		newDriver func(*config.Config) *Driver
+		want      bool
+	}{{New, true}, {NewLinux, false}} {
+		c := &config.Config{StateDir: t.TempDir()}
+		d, slug, w := tc.newDriver(c), repo.Slug{S: "app-abc123"}, wsDir(t.TempDir())
+		if err := os.WriteFile(w.path(homeTar), home.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d.watchHome(w, slug)
+		b, err := os.ReadFile(workspace.HomeManifestPath(c, slug))
+		if err != nil || strings.Contains(string(b), ".Claude/settings.json") != tc.want {
+			t.Errorf("%s: manifest %s, %v; want the file recorded: %v", d.plat.name, b, err, tc.want)
+		}
 	}
 }

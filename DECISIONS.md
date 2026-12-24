@@ -2943,6 +2943,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `.omp/plugins`; and `.agent` and `.agents`. Sessions, databases and logins stay unwatched. Two paths are left out on
   purpose: omp's `models.yml`, which emu links into HOME for a shared login, and codex's `NAME.config.toml` profiles,
   which a list of literal paths cannot name.
+- **Amended:** a watched directory is walked 8 levels down (was 3), and the 500-entry cap is the other bound. A watched
+  path holding a directory at the limit is recorded and named at each start, since its content is not checked. A stored
+  manifest records its depth. Against one without it, the files below 3 levels are counted in one line per watched path:
+  nothing exists to compare them with, and naming each as changed would bury the real changes.
+- **Amended:** the cap keeps the shallowest entries, then by name. A linked directory above a watched path is recorded
+  itself and never followed. A hard link counts as the file it names. A HOME that cannot be read for the listing prints
+  that it is to be treated as changed. The container script names a watched path it could not list in full and leaves
+  modes alone. The macOS guest's volume folds case, so its paths match in any spelling (`foldpath.Fold`). Known limits: edits behind a linked watched directory are not seen; deletions,
+  permission changes and same-size edits above 1 MiB are not compared; scripts in unwatched paths that a watched file
+  runs are not listed; the first start after the depth change only counts the files below 3 levels.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -9893,7 +9903,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### Blocking rules compare names as a case-insensitive macOS volume does {#D-570}
 
 - **Decision (implementer):** the built-in rules, `block_paths`, `context`, the CI configuration paths (`ci_paths`
-  included) and the depth of an executable path match a name as committed or folded (`foldPath`): ASCII lower-cased,
+  included) and the depth of an executable path match a name as committed or folded (`foldpath.Fold`): ASCII lower-cased,
   the 13 code points below written out, invisible characters dropped, and every run of other characters, composed or
   decomposed accents included, reduced to one U+FFFD. `accept_risky_paths` keeps simple case folding. Reports show the
   committed bytes.

@@ -1,4 +1,5 @@
-package importer
+// Package foldpath gives the form of a path under which names compare as on a case-insensitive macOS volume.
+package foldpath
 
 import (
 	"strings"
@@ -15,12 +16,12 @@ var asciiFolds = map[rune]string{
 	0xfb00: "ff", 0xfb01: "fi", 0xfb02: "fl", 0xfb03: "ffi", 0xfb04: "ffl", 0xfb05: "st", 0xfb06: "st",
 }
 
-// foldPath is the form of p under which the blocking rules compare names: the spellings a case-insensitive macOS
-// volume opens as one file come out equal. ASCII is lower-cased, asciiFolds are written out, characters that draw as
+// Fold is the form of p under which names are compared: the spellings a case-insensitive macOS volume opens as one
+// file come out equal. ASCII is lower-cased, asciiFolds are written out, characters that draw as
 // nothing are dropped, and every run of other characters, accented letters composed or not included, becomes one
-// U+FFFD. So two different non-ASCII names can compare equal: it only ever widens what blocks, and must never be used
+// U+FFFD. So two different non-ASCII names can compare equal: it only ever widens what matches, and must never be used
 // to accept a path.
-func foldPath(p string) string {
+func Fold(p string) string {
 	if strings.IndexFunc(p, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
 		return strings.ToLower(p)
 	}

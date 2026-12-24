@@ -420,7 +420,15 @@ emu narrows this three ways. None of them refuses a session:
 - **It lists changed config.** At each session start emu lists, one line each, the shell, git and CLI config files in
   HOME that changed since the last session start, leaving out what `home_seed` placed. It compares names, sizes and
   hashes with a manifest the host keeps. The manifest is taken by a network-less helper on the container route, and
-  read from `home.tar` on the macOS VM route. It is agent-written data and is only printed.
+  read from `home.tar` on the macOS VM route. It is agent-written data and is only printed. A watched directory is
+  walked 8 levels down, up to 500 entries. A line names each watched path that holds directories at the depth limit,
+  whose content is not checked, or more entries than the cap. On the first start after upgrading from 0.6.0, which
+  walked 3 levels, one line per watched path counts the deeper files, which have nothing to compare with. Past the
+  cap the shallowest entries are the ones checked. A linked directory above a watched path is named and not followed.
+  The container route names a watched path it could not list in full. If emu cannot read HOME for the listing, it says
+  to treat HOME as changed. On the macOS VM route names match in any letter case. Not noticed: edits behind a linked watched
+  directory, deletions, permission changes, same-size edits above 1 MiB, edits to unwatched scripts that a watched
+  file runs, and files below 3 levels on the first start after the upgrade.
 - **It restores Rust links.** The image's Rust toolchain links in `~/.rustup/toolchains/<image toolchain>/bin` are
   restored at every container start, so `cargo` and `rustc` stay the image's. A `rust-toolchain.toml` or
   `rustup default` can still select another toolchain installed in HOME, which runs as installed. A toolchain an

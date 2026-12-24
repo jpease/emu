@@ -6,8 +6,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
 ### Fixed
 
+- The "HOME changed" notice now checks watched directories 8 levels down, up from 3, and says which watched path holds
+  directories at that limit that it did not look into. The first start after the upgrade counts the newly reached files
+  once, one line per watched path.
+- The "HOME changed" notice on macOS now names hard-linked files. On both routes it names a linked directory above a
+  watched path, and past 500 entries it checks the shallowest ones. On macOS it matches names in any letter case. It
+  says when a watched path could not be listed, and says to treat HOME as changed when the check fails.
 - The boot that exports a leftover VM clone now has a disk floor: `emu run`'s `--min-free`, else the 10 GiB default.
   Below it the VM stops, the clone is kept and the message names `--min-free` (#359).
 - A VM session's end no longer hangs while another process, such as a booting proxy VM, holds the sessions lock. It
@@ -589,7 +597,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - First release: emu runs Claude Code, Codex, Gemini CLI and omp in a locked-down container or macOS VM against a
   private clone of a repo, with egress limited to an allowlist proxy and hard CPU and memory caps.
 
-[Unreleased]: https://github.com/jpease/emu/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jpease/emu/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/jpease/emu/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/jpease/emu/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jpease/emu/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jpease/emu/compare/v0.3.0...v0.4.0
