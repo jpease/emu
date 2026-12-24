@@ -49,13 +49,14 @@ const (
 	keyTestPort     = "8080"
 )
 
-// upstreamScript is the test upstream: it prints one JSON line per request (method, target, lower-cased headers),
+// upstreamScript is the test upstream: it records one JSON line per request (method, target, lower-cased headers),
 // waits DELAY seconds and answers 401 in the provider error shape, so a tool gives up quickly when DELAY is 0.
 const upstreamScript = `
 import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DELAY = float(os.environ.get("DELAY", "0"))
+open("/tmp/requests", "w").close()
 
 class H(BaseHTTPRequestHandler):
     def any(self):
@@ -63,7 +64,8 @@ class H(BaseHTTPRequestHandler):
         if n:
             self.rfile.read(n)
         rec = {"method": self.command, "target": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}}
-        print(json.dumps(rec), flush=True)
+        with open("/tmp/requests", "a") as f:
+            f.write(json.dumps(rec) + "\n")
         time.sleep(DELAY)
         body = b'{"type":"error","error":{"type":"authentication_error","message":"emu key test upstream"}}'
         self.send_response(401)
@@ -216,14 +218,23 @@ func startKeyUpstream(t *testing.T, delay int) *keyUpstream {
 	return &keyUpstream{name: keyTestUpstream}
 }
 
+// recordedRequests are the lines the test server in container wrote to /tmp/requests, one per request, each written
+// before the request is answered. Its standard output would not do: Docker copies that to `docker logs` a little
+// later, so a request already answered can be missing there.
+func recordedRequests(t *testing.T, container string) []string {
+	t.Helper()
+	out, err := exec.Command("docker", "exec", container, "cat", "/tmp/requests").CombinedOutput()
+	if err != nil {
+		t.Fatalf("reading the requests %s recorded: %v\n%s", container, err, out)
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' })
+}
+
 // records is every request the upstream has received, oldest first.
 func (u *keyUpstream) records(t *testing.T) []upReq {
 	t.Helper()
 	var rs []upReq
-	for _, l := range strings.Split(dockerOut("logs", u.name), "\n") {
-		if !strings.HasPrefix(l, "{") {
-			continue
-		}
+	for _, l := range recordedRequests(t, u.name) {
 		var r upReq
 		if err := json.Unmarshal([]byte(l), &r); err != nil {
 			t.Fatalf("bad upstream record %q: %v", l, err)

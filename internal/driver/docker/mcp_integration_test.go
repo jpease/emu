@@ -58,7 +58,7 @@ const mcpTestTools = `[{"name":"get_item","description":"Read an item.","inputSc
 	`{"name":"create_item","description":"Create an item.","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}}}]`
 
 // mcpServerScript is the fake MCP server: HTTPS on 443 with the certificate in CERT and KEY, the tools of TOOLS, and
-// a fixed result for any call. It prints one JSON line per request: the method, the tool, and the SHA-256 of the
+// a fixed result for any call. It records one JSON line per request: the method, the tool, and the SHA-256 of the
 // Authorization header, so the test can check the token arrived without the token reaching any log.
 const mcpServerScript = `
 import hashlib, json, os, ssl, sys
@@ -67,6 +67,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 open("/tmp/cert.pem", "w").write(os.environ["CERT"])
 open("/tmp/key.pem", "w").write(os.environ["KEY"])
 TOOLS = json.loads(os.environ["TOOLS"])
+open("/tmp/requests", "w").close()
 
 class H(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -74,7 +75,8 @@ class H(BaseHTTPRequestHandler):
         msg = json.loads(self.rfile.read(n) or b"{}")
         auth = hashlib.sha256((self.headers.get("Authorization") or "").encode()).hexdigest()
         tool = (msg.get("params") or {}).get("name", "")
-        print(json.dumps({"method": msg.get("method"), "tool": tool, "auth": auth}), flush=True)
+        with open("/tmp/requests", "a") as f:
+            f.write(json.dumps({"method": msg.get("method"), "tool": tool, "auth": auth}) + "\n")
         if "id" not in msg:
             self.send_response(202)
             self.end_headers()
@@ -247,10 +249,7 @@ type mcpServerRequest struct {
 func mcpServerRequests(t *testing.T) []mcpServerRequest {
 	t.Helper()
 	var rs []mcpServerRequest
-	for _, l := range strings.Split(dockerOut("logs", mcpTestServer), "\n") {
-		if !strings.HasPrefix(l, "{") {
-			continue
-		}
+	for _, l := range recordedRequests(t, mcpTestServer) {
 		var r mcpServerRequest
 		if err := json.Unmarshal([]byte(l), &r); err != nil {
 			t.Fatalf("bad fake server record %q: %v", l, err)
