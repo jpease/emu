@@ -30,6 +30,7 @@ func decodeList(t *testing.T, d ListDoc) ListDoc {
 }
 
 func TestListDocEmptyHasEmptyArrays(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	if err := sys.WriteJSON(&b, buildListDoc(workspace.Inventory{Complete: true}, nil, nil, nil, nil)); err != nil {
 		t.Fatal(err)
@@ -49,6 +50,7 @@ func TestListDocEmptyHasEmptyArrays(t *testing.T) {
 }
 
 func TestListDocWorkspaces(t *testing.T) {
+	t.Parallel()
 	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	inv := workspace.Inventory{
 		WS: []workspace.Info{
@@ -77,6 +79,7 @@ func TestListDocWorkspaces(t *testing.T) {
 }
 
 func TestParseContainers(t *testing.T) {
+	t.Parallel()
 	got := parseContainers("emu-proxy\tUp 2 hours\nemu-x\tExited (0) 1 minute ago\n")
 	if len(got) != 2 || got[1] != (ContainerDoc{"emu-x", "Exited (0) 1 minute ago"}) {
 		t.Errorf("got %+v", got)
@@ -103,6 +106,7 @@ func assertSafeActions(t *testing.T, acts []sys.Action) {
 }
 
 func TestWorkspaceActions(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		repo  string
@@ -140,6 +144,7 @@ func TestWorkspaceActions(t *testing.T) {
 }
 
 func TestListDocTaskWorkspace(t *testing.T) {
+	t.Parallel()
 	inv := workspace.Inventory{WS: []workspace.Info{
 		{Kind: "docker", Slug: repo.Slug{S: "app-1-t-fix-abc123"}, Repo: "/r/app", Task: "fix", Parent: repo.Slug{S: "app-1"}},
 		{Kind: "docker", Slug: repo.Slug{S: "app-1"}, Repo: "/r/app"},
@@ -155,6 +160,7 @@ func TestListDocTaskWorkspace(t *testing.T) {
 
 // ls lists a flagged branch with its base's result beside the flag, and --json carries verify_base.
 func TestBranchesTextShowsFlagBase(t *testing.T) {
+	t.Parallel()
 	ws := []workspace.Info{{Slug: repo.Slug{S: "app-1"}}}
 	bs := [][]importer.BranchStatus{{{Branch: "feat", State: importer.StateImported, Verify: importer.VerifyFlagged, VerifyBase: "failed"}}}
 	if got, want := branchesText(ws, bs), "  app-1  feat  imported  verify flagged (base fails too)\n"; !strings.HasSuffix(got, want) {

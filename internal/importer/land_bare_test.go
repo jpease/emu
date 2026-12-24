@@ -16,6 +16,7 @@ import (
 // The repo's own branches land first, then each task's in the order the tasks finished; a branch built on another
 // waits for it, wherever the finish order put it.
 func TestOrderLand(t *testing.T) {
+	t.Parallel()
 	at := func(h int) time.Time { return time.Date(2026, 12, 18, h, 0, 0, 0, time.UTC) }
 	cs := []LandCandidate{
 		{Task: "early", Branch: "top", Commit: "c2", Finished: at(0)}, // built on late's base
@@ -49,6 +50,7 @@ func TestOrderLand(t *testing.T) {
 // failed too or has no result leaves the branch in, still flagged. The export's snapshots of uncommitted and stashed
 // changes are never taken; its branches that hold the session's commits are.
 func TestLandablesTake(t *testing.T) {
+	t.Parallel()
 	imported := BranchStatus{State: StateImported}
 	for _, tc := range []struct {
 		s      BranchStatus
@@ -89,6 +91,7 @@ func TestLandablesTake(t *testing.T) {
 // with a branch planned before it (named, with the paths), and one that changes nothing once those land, and works the
 // rest out on each other; the plan lands them. Planned again, every one is left out as landed.
 func TestPrepareLandableLeavesOutWhatCannotLand(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	base := gitT(t, s.agent, "rev-parse", "a^")
 	gitT(t, s.agent, "checkout", "-q", "-b", "d", base)
@@ -106,7 +109,7 @@ func TestPrepareLandableLeavesOutWhatCannotLand(t *testing.T) {
 	for _, n := range []string{"a", "d", "a2", "e", "b", "c"} {
 		ts = append(ts, LandTarget{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: n, RepoArg: s.host})
 	}
-	p, left, err := PrepareLandable(ts, Acceptance{}, s.verification)
+	p, left, err := PrepareLandable(ts, noScan, s.verification)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,12 +136,12 @@ func TestPrepareLandableLeavesOutWhatCannotLand(t *testing.T) {
 	if got := gitT(t, s.host, "rev-parse", "HEAD^{tree}"); got != p.Confirmation.Tree || s.has("a.txt", "b.txt", "c.txt") != "a.txt b.txt c.txt" {
 		t.Errorf("tree %s, want %s; files %q", got, p.Confirmation.Tree, s.has("a.txt", "b.txt", "c.txt"))
 	}
-	p, left, err = PrepareLandable(ts[:1], Acceptance{}, s.verification)
+	p, left, err = PrepareLandable(ts[:1], noScan, s.verification)
 	if err != nil || len(p.Steps) != 0 || len(left) != 1 || left[0].Reason != LeftLanded {
 		t.Errorf("planned again: steps %+v, left out %+v, %v; want a left out as landed", p.Steps, left, err)
 	}
 	// An explicit series still refuses the conflict, with the refusal it always gave.
-	_, err = PrepareLand(ts[3:4], Acceptance{}, s.verification)
+	_, err = PrepareLand(ts[3:4], noScan, s.verification)
 	var r sys.Refusal
 	if !errors.As(err, &r) || !strings.Contains(r.What, "conflicts with the checked-out branch") {
 		t.Errorf("explicit series: err = %v; want the conflict refusal", err)
@@ -147,6 +150,7 @@ func TestPrepareLandableLeavesOutWhatCannotLand(t *testing.T) {
 
 // A branch that turns a file into a directory does not refuse the series emu land plans: it is planned with the rest.
 func TestPrepareLandablePlansAFileThatBecomesADirectory(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	gitT(t, s.agent, "checkout", "-q", "-b", "d", gitT(t, s.agent, "rev-parse", "a^"))
 	gitT(t, s.agent, "rm", "-q", "f.txt")
@@ -156,7 +160,7 @@ func TestPrepareLandablePlansAFileThatBecomesADirectory(t *testing.T) {
 	for _, n := range []string{"d", "a"} {
 		ts = append(ts, LandTarget{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: n, RepoArg: s.host})
 	}
-	p, left, err := PrepareLandable(ts, Acceptance{}, s.verification)
+	p, left, err := PrepareLandable(ts, noScan, s.verification)
 	if err != nil || len(left) != 0 || !slices.Equal(p.commits(), []string{d, s.tips[0]}) {
 		t.Fatalf("planned %q, left out %+v, %v; want d and a", p.commits(), left, err)
 	}
@@ -165,6 +169,7 @@ func TestPrepareLandablePlansAFileThatBecomesADirectory(t *testing.T) {
 // A conflict of a task's branch gets the emu task send --base that asks the task to rebase onto the branch the series
 // lands into; the repo's own branch has no task to ask.
 func TestConflictFixes(t *testing.T) {
+	t.Parallel()
 	left := []LeftOutDoc{{Task: "fix", Reason: LeftConflict}, {Reason: LeftConflict}, {Task: "x", Reason: LeftLanded}}
 	ConflictFixes(left, "land/205", "/r")
 	want := "emu task send fix --base land/205 --text 'rebase onto land/205 and resolve the conflicts with it' /r"
@@ -176,6 +181,7 @@ func TestConflictFixes(t *testing.T) {
 // The text lists in words only the branches left out that need the owner, a conflict with its fix under it, and
 // counts the rest by reason; with none to list it is the count alone. Nothing to land counts every reason.
 func TestLeftOutText(t *testing.T) {
+	t.Parallel()
 	fix := sys.NewOwnerAction("send", "emu", "task", "send", "c")
 	left := []LeftOutDoc{
 		{Task: "a", Branch: "x", Commit: strings.Repeat("1", 40), Reason: LeftPushed, Detail: "the checked-out branch's upstream holds it"},
@@ -216,6 +222,7 @@ func TestLeftOutText(t *testing.T) {
 // A --new-branch name is land/ and the planned tasks' issues, ascending and once each, then the names of the tasks
 // that have none; the repo's own branches alone are named by their first commit.
 func TestNewBranchName(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("ab", 20)
 	p := LandPlan{Steps: []LandStep{
 		{Target: LandTarget{Task: "zeta", Issues: []int{210, 205}}},
@@ -249,6 +256,7 @@ func TestNewBranchName(t *testing.T) {
 // A series that stopped with nothing landed had its new branch removed, so its retry command makes it again; one that
 // stopped later left the branch checked out.
 func TestSeriesStoppedKeepsNewBranch(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	p := s.plan(t, "a", "b")
 	for i := range p.Steps {
@@ -270,6 +278,7 @@ func TestSeriesStoppedKeepsNewBranch(t *testing.T) {
 // git cannot hold a branch beside one above or below it, so either refuses the name; a branch that only shares a
 // prefix of its spelling does not.
 func TestCheckNewBranchFindsAClash(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ branch, named string }{
 		{"land", "land"},
 		{"land/x/y", "land/x/y"},
@@ -293,6 +302,7 @@ func TestCheckNewBranchFindsAClash(t *testing.T) {
 // The checked-out branch's upstream is fetched: behind it, emu land with no --branch refuses and names git pull
 // --ff-only; level with it, or with no upstream, it goes ahead.
 func TestCheckUpstream(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, false)
 	if err := CheckUpstream(s.host); err != nil {
 		t.Fatalf("level with the upstream: %v", err)
@@ -337,6 +347,7 @@ func TestCheckUpstream(t *testing.T) {
 // --new-branch's branch is made at the checked-out commit and checked out without touching the tree; a landing that
 // landed nothing puts HEAD back and removes it, and one that landed keeps it.
 func TestSwitchNewBranch(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	p := f.plan(t, false)
 	undo, err := SwitchNewBranch(&p, "land/x", f.journal)

@@ -48,6 +48,7 @@ var ends = []struct {
 // With task_notify on, each state a runner records notifies once, quiet hours or not; with it off, none does; a repo's
 // value wins over the global one either way.
 func TestRunnerNotifiesEachRecordedState(t *testing.T) {
+	t.Parallel()
 	for _, pol := range []struct {
 		name, keys, table string
 		on                bool
@@ -83,6 +84,7 @@ func TestRunnerNotifiesEachRecordedState(t *testing.T) {
 
 // A waiting notification says when the waiting cap runs out.
 func TestWaitingNotificationNamesTheCap(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	notes := notesOf(t, f, "task_notify = true\n", "")
 	f.note = askNote
@@ -94,6 +96,7 @@ func TestWaitingNotificationNamesTheCap(t *testing.T) {
 }
 
 func TestACancelledTaskDoesNotNotify(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		rc   int
@@ -136,6 +139,7 @@ func TestACancelledTaskDoesNotNotify(t *testing.T) {
 
 // A cancel that arrives during the import leaves the task imported; the owner stopped it, so nothing notifies.
 func TestACancelDuringTheImportDoesNotNotify(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	notes := notesOf(t, f, "task_notify = true\n", "")
 	f.h.Import = func(tk workspace.Task) error {
@@ -151,6 +155,7 @@ func TestACancelDuringTheImportDoesNotNotify(t *testing.T) {
 // Nothing a session wrote reaches the title or body: not its handoff note, a branch name, its output or the provider's
 // error, nor an error that quotes them.
 func TestNotificationsCarryNoSessionText(t *testing.T) {
+	t.Parallel()
 	const evil = "EVIL-session-text"
 	output := `{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"` + convoID +
 		`","result":"API Error: 429 ` + evil + `"}` + "\n"
@@ -185,6 +190,7 @@ func TestNotificationsCarryNoSessionText(t *testing.T) {
 
 // A task a lead agent started notifies from the runner start spawned for it.
 func TestALeadStartedTaskNotifies(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	notes := notesOf(t, f, "task_notify = true\n", "")
 	err := Start(f.h, StartOptions{Name: taskName(t, "from-lead"), RepoArg: f.root, Prompt: "add the table", Surface: workspace.SurfaceControl})
@@ -209,6 +215,7 @@ func TestALeadStartedTaskNotifies(t *testing.T) {
 }
 
 func TestAFailedNotificationChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	notesOf(t, f, "task_notify = true\n", "")
 	f.h.Notify = func(string, string) error { return errors.New("osascript: no display") }

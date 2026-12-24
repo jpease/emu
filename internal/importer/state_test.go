@@ -66,6 +66,7 @@ func actionNames(s BranchStatus) string {
 }
 
 func TestBranchStateWalk(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	if s := f.state(t); s.State != StateUnimported || actionNames(s) != "import" {
 		t.Fatalf("no imported ref: %+v", s)
@@ -105,6 +106,7 @@ func TestBranchStateWalk(t *testing.T) {
 }
 
 func TestBranchStateLandedWithoutUpstream(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	f.commit(t, "a.txt")
 	gitT(t, f.host, "merge", "-q", "--ff-only", "refs/agent/"+f.slug.String()+"/feat")
@@ -120,6 +122,7 @@ func TestBranchStateLandedWithoutUpstream(t *testing.T) {
 }
 
 func TestBranchStateVerifyNotRunIsNeverPassed(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	tip := f.commit(t, "a.txt")
 	verify := func() BranchStatus { return f.state(t) }
@@ -168,6 +171,7 @@ func TestBranchStateVerifyNotRunIsNeverPassed(t *testing.T) {
 }
 
 func TestBranchStateActionsNeverOverride(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	f.commit(t, "a.txt")
 	f.v.Command = "make test"
@@ -183,6 +187,7 @@ func TestBranchStateActionsNeverOverride(t *testing.T) {
 // A workspace emu has no command for lists no action; a task's branches list review (the task's own record of what
 // was shown) and, unimported, import of the task's workspace: a verify run of the tip, and never an override.
 func TestBranchStatesOfTaskAddressTheTask(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	f.commit(t, "a.txt")
 	slug := repopkg.Slug{S: "other-123456"}
@@ -228,14 +233,14 @@ func TestBranchStatesOfTaskAddressTheTask(t *testing.T) {
 }
 
 func TestTaskReportNamesTheTaskInItsActions(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
-	useScanner(t, &fakeScanner{missing: true})
 	f.commit(t, "a.txt")
 	slug := repopkg.Slug{S: "other-123456"}
 	gitT(t, f.host, "fetch", "-q", f.agent, "+HEAD:refs/agent/"+slug.String()+"/feat")
 	task, _ := repopkg.ParseTaskName("fix-login")
 
-	doc, err := TaskReport(f.host, slug, task, Acceptance{}, f.v)
+	doc, err := TaskReport(f.host, slug, task, noScan, f.v)
 	if err != nil || len(doc.Branches) != 1 || doc.Branches[0].Branch != "feat" || len(doc.Branches[0].Commits) == 0 {
 		t.Fatalf("TaskReport = %+v, %v", doc, err)
 	}
@@ -246,7 +251,7 @@ func TestTaskReportNamesTheTaskInItsActions(t *testing.T) {
 		t.Errorf("branch action = %q, want %q", got, want)
 	}
 
-	none, err := TaskReport(f.host, repopkg.Slug{S: "empty-654321"}, task, Acceptance{}, f.v)
+	none, err := TaskReport(f.host, repopkg.Slug{S: "empty-654321"}, task, noScan, f.v)
 	if err != nil || len(none.Branches) != 0 || none.Branches == nil {
 		t.Errorf("a task with nothing imported = %+v, %v; want an empty list", none, err)
 	}
@@ -255,8 +260,8 @@ func TestTaskReportNamesTheTaskInItsActions(t *testing.T) {
 // WriteTaskBranch shows one task's branch and only that task's: a branch imported under another workspace's slug is
 // not found.
 func TestWriteTaskBranchReadsOnlyItsTasksRefs(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
-	useScanner(t, &fakeScanner{missing: true})
 	writeFile(t, f.agent, "login.go")
 	gitT(t, f.agent, "add", "-A")
 	gitT(t, f.agent, "commit", "-qm", "agent login")
@@ -266,19 +271,20 @@ func TestWriteTaskBranchReadsOnlyItsTasksRefs(t *testing.T) {
 	feat, _ := repopkg.ParseBranchName("feat")
 	fix, _ := repopkg.ParseTaskName("fix")
 	var b strings.Builder
-	if err := WriteTaskBranch(&b, f.host, mine, fix, feat, Acceptance{}); err != nil || !strings.Contains(b.String(), "login.go") {
+	if err := WriteTaskBranch(&b, f.host, mine, fix, feat, noScan); err != nil || !strings.Contains(b.String(), "login.go") {
 		t.Fatalf("WriteTaskBranch = %v:\n%s", err, b.String())
 	}
 	if want := "Land:    emu land --task fix --branch feat " + sys.ShellQuote(f.host); landAvailable && !strings.Contains(b.String(), want) {
 		t.Errorf("no task land line %q:\n%s", want, b.String())
 	}
 	secret, _ := repopkg.ParseBranchName("secret")
-	if err := WriteTaskBranch(io.Discard, f.host, mine, fix, secret, Acceptance{}); err == nil {
+	if err := WriteTaskBranch(io.Discard, f.host, mine, fix, secret, noScan); err == nil {
 		t.Error("another workspace's branch was shown")
 	}
 }
 
 func TestParseReviewTask(t *testing.T) {
+	t.Parallel()
 	o, err := ParseReview([]string{"--task", "fix-login", "--branch", "feat", "--json", "/r"})
 	if err != nil || o.Task == nil || o.Task.String() != "fix-login" || o.Branch == nil || !o.JSON || o.RepoArg != "/r" {
 		t.Errorf("ParseReview = %+v, %v", o, err)
@@ -294,9 +300,9 @@ func TestParseReviewTask(t *testing.T) {
 }
 
 func TestReviewShowsState(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	tip := f.commit(t, "a.txt")
-	useScanner(t, &fakeScanner{missing: true})
 	saveReviewed(f.v.Reviewed, "feat", tip, time.Now())
 	heads, err := importedHeads(f.host, "refs/agent/"+f.slug.String())
 	if err != nil {
@@ -304,14 +310,14 @@ func TestReviewShowsState(t *testing.T) {
 	}
 	heads = withStatus(f.host, withVerify(heads, f.v), loadReviewed(f.v.Reviewed), ownScope)
 	var out strings.Builder
-	if err := reviewJSON(&out, f.host, "main", heads, Acceptance{}, loadReviewed(f.v.Reviewed), ownScope); err != nil {
+	if err := reviewJSON(&out, f.host, "main", heads, noScan, loadReviewed(f.v.Reviewed), ownScope); err != nil {
 		t.Fatal(err)
 	}
 	b := decodeReview(t, []byte(out.String())).Branches[0]
 	if b.State != StateReviewed || b.VerifyResult != VerifyNotRun || len(b.AllowedActions) != 1 || b.AllowedActions[0].Action != "land" {
 		t.Errorf("json branch = state %q verify %q actions %+v", b.State, b.VerifyResult, b.AllowedActions)
 	}
-	r, err := readBranch(f.host, heads[0], "main", Acceptance{})
+	r, err := readBranch(f.host, heads[0], "main", noScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +329,7 @@ func TestReviewShowsState(t *testing.T) {
 // A reviewed branch is offered for landing unless its verify result flags it; a configured command that has not run
 // is offered first.
 func TestBranchStateLandFollowsVerify(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	tip := f.commit(t, "a.txt")
 	saveReviewed(f.v.Reviewed, "feat", tip, time.Now())
@@ -344,6 +351,7 @@ func TestBranchStateLandFollowsVerify(t *testing.T) {
 // A verify result follows the tree: a commit with the tree of one that ran (the same change committed again, as after
 // emu land --apply, or signed again) shows that result, naming where it ran; a commit with another tree shows none.
 func TestVerifyResultFollowsTheTree(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	first := f.commit(t, "a.txt")
 	f.v.Command = "make test"
@@ -374,6 +382,7 @@ func TestVerifyResultFollowsTheTree(t *testing.T) {
 // A result whose flag comes from comparing its test report with its own commit's base is never taken for another
 // commit with the same tree, whose base may differ; one without a report is.
 func TestResultForTreeSkipsReportComparisons(t *testing.T) {
+	t.Parallel()
 	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	plain := VerifyResult{Commit: a, Tree: "t", Key: "k", Ran: true}
 	if r, ok := resultFor(map[string]VerifyResult{a: plain}, b, "t", "k"); !ok || r.Commit != b || r.From != a {
@@ -393,6 +402,7 @@ func TestResultForTreeSkipsReportComparisons(t *testing.T) {
 // kept answer decides without git, a tip that moves is asked again, and a run keeps only the pairs it asked about
 // (D-158, D-440).
 func TestBranchStateLandedCache(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	f.v.Landed = filepath.Join(t.TempDir(), "landed", "x.json")
 	tip := f.commit(t, "a.txt")
@@ -430,6 +440,7 @@ func TestBranchStateLandedCache(t *testing.T) {
 // A file of the landed cache that another version wrote (the bare answers, kept before merge drivers were turned off)
 // is an empty cache: its answers are asked again, and the file is replaced by the current layout.
 func TestLandedCacheDiscardsOtherVersion(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "landed.json")
 	if err := os.WriteFile(path, []byte(`{"aaa bbb":true}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -451,6 +462,7 @@ func TestLandedCacheDiscardsOtherVersion(t *testing.T) {
 
 // A flagged branch's state line words the base's result as every other view does.
 func TestStateLineShowsFlagBase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ verify, base, want string }{
 		{VerifyFlagged, "failed", "   state: imported; verify flagged (base fails too)\n"},
 		{VerifyFlagged, "passed", "   state: imported; verify flagged (base passed)\n"},

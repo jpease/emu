@@ -55,6 +55,7 @@ func (f *flow) sendBase(t *testing.T, text, base string) error {
 // resumed session starts and records the branch and its commit, which then counts as a seed; the session record
 // names the branch.
 func TestSendBaseResetsTheWorkspaceBeforeTheResume(t *testing.T) {
+	t.Parallel()
 	f, rebased, calls := baseFlow(t)
 	if err := f.sendBase(t, "go on from the rebased branch", "rebased"); err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ func TestSendBaseResetsTheWorkspaceBeforeTheResume(t *testing.T) {
 // A reset that fails leaves the task imported, its work as it was, with a detail that says the text was not delivered,
 // so a send with --base may try again; nothing is recorded as reset.
 func TestSendBaseResetFailureLeavesTheTaskImported(t *testing.T) {
+	t.Parallel()
 	f, _, calls := baseFlow(t)
 	f.h.Reset = func(workspace.Task, repo.BranchName) (string, error) {
 		*calls = append(*calls, "reset")
@@ -119,6 +121,7 @@ func TestSendBaseResetFailureLeavesTheTaskImported(t *testing.T) {
 
 // --base is refused, sending nothing, for a branch the host repo lacks and for a task whose work is not imported.
 func TestSendBaseRefusals(t *testing.T) {
+	t.Parallel()
 	f, _, _ := baseFlow(t)
 	err := f.sendBase(t, "go on", "nowhere")
 	var r sys.Refusal
@@ -145,6 +148,7 @@ func TestSendBaseRefusals(t *testing.T) {
 // session that never started) is refused with the owner's import as the way on, while allowed_actions still offer the
 // send, which goes through without --base.
 func TestSendBaseNarrowsTheSendGateToAnImportedTask(t *testing.T) {
+	t.Parallel()
 	exit1, exit143 := 1, 143
 	for _, tc := range []struct {
 		name    string
@@ -216,6 +220,7 @@ func TestSendBaseNarrowsTheSendGateToAnImportedTask(t *testing.T) {
 
 // The runner's --base comes only after --resume and parses back to the branch.
 func TestRunnerArgsCarryTheBase(t *testing.T) {
+	t.Parallel()
 	tk := workspace.Task{Name: taskName(t, "fix-login"), Repo: "/r/app"}
 	b := repo.BranchName{Name: "rebased"}
 	o, err := ParseRunner(RunnerArgs(tk, RunnerOptions{Prompt: "p", Resume: true, Base: &b})[3:])

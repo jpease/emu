@@ -50,6 +50,7 @@ func hostRepo(t *testing.T, tracked ...string) repo.Path {
 
 // A policy include is applied like --include, before it: same checks, and a flag adds to it.
 func TestPolicyIncludeIsCheckedLikeTheFlag(t *testing.T) {
+	t.Parallel()
 	root := hostRepo(t, "Cargo.toml", ".gitignore")
 	dir, outside := root.String(), t.TempDir()
 	writeAll(t, dir, "vendor/serde/lib.rs", "data/x.csv", "target/debug/app", ".claude/settings.json")
@@ -119,6 +120,7 @@ func readText(t *testing.T, path string) string {
 
 // A refresh replaces old copies although the copy, what it holds or its destination is read-only.
 func TestContextRefreshOverReadOnlyDirectories(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	writeAll(t, host, "ref/ro/f")
 	ref, ro := filepath.Join(host, "ref"), filepath.Join(host, "ref/ro")
@@ -142,6 +144,7 @@ func TestContextRefreshOverReadOnlyDirectories(t *testing.T) {
 // Context paths reach the clone, git ignores them, export and the status probe never see them, and every refresh
 // replaces the session's edits with the host's copy.
 func TestContextIsOneWayAndIgnored(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	host, agent := agentClone(t)
 	writeAll(t, host, "AGENTS.md", ".claude/settings.json", ".claude/rules/go.md", "NOTES.md")
 	ctx := []string{"AGENTS.md", ".claude"}
@@ -266,6 +269,7 @@ func seedClone(t *testing.T, host string, src repo.SeedSource) string {
 // With base set, the host's trunk is in the clone as origin/<base> and nowhere else: no remote, no local branch,
 // not exported, not imported, not unimported work; emu sync moves it.
 func TestBaseRefIsSeededNeverExported(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	host, _ := agentClone(t)
 	gitT(t, host, "checkout", "-qb", "feature")
 	gitT(t, host, "commit", "-q", "--allow-empty", "-m", "feature work")
@@ -365,6 +369,7 @@ func (d *seedSpecDriver) Seed(_ context.Context, _ workspace.Idle, s driver.Seed
 // the trunk has moved past can rebase it onto origin/<trunk>, which holds the host's trunk; the trunk is no local
 // branch of the clone. A policy base wins over the trunk, and only the trunk's refusal names origin/HEAD.
 func TestTaskSeedCarriesTheTrunkForARebase(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	gitT(t, host, "checkout", "-qb", "fix")
 	writeFile(t, host, "fix.txt")
@@ -410,6 +415,7 @@ func TestTaskSeedCarriesTheTrunkForARebase(t *testing.T) {
 // A policy build_output pattern counts in the --max-build measure, is deleted by emu clean, and is neither
 // exported nor unimported work; so is a nested crate's target/ with no policy at all.
 func TestPolicyBuildOutputAndNestedCrate(t *testing.T) {
+	t.Parallel()
 	root := hostRepo(t, "engine/Cargo.toml", "src/output/keep.rs")
 	host := root.String()
 	agent := filepath.Join(t.TempDir(), "agent")
@@ -483,6 +489,7 @@ func TestPolicyBuildOutputAndNestedCrate(t *testing.T) {
 // the refusal naming emu's engine VM (D-360); docker = false runs as before. The Linux VM route takes it (D-470), with
 // docker_mem for its engine.
 func TestDockerSessionRefused(t *testing.T) {
+	t.Parallel()
 	root := hostRepo(t, "go.mod")
 	for _, tc := range []struct {
 		table   string

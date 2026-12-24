@@ -98,6 +98,7 @@ func entryStates(d WaitDoc) (names, states []string) {
 // A wait on two running tasks returns as soon as one of them ends, names it in finished and exits 0; without names it
 // watches every task that was running, and not one that had already ended.
 func TestListWaitReturnsWhenOneOfTwoRunningTasksEnds(t *testing.T) {
+	// Serial: endLater ends a task 300ms on, and the wait must have started by then.
 	w := newWaited(t)
 	w.endLater(t, "two")
 	took, out, code := w.list(t, ListOptions{Names: []repo.TaskName{taskName(t, "one"), taskName(t, "two")},
@@ -119,6 +120,7 @@ func TestListWaitReturnsWhenOneOfTwoRunningTasksEnds(t *testing.T) {
 // The exit status says whether a task finished: 3 when the wait runs out with the watched tasks still running, 4 at
 // once when no selected task is queued or running, whatever --state leaves in the list.
 func TestListWaitExitStatusSaysWhetherOneFinished(t *testing.T) {
+	// Serial: a 1s limit on returning, and endLater's 300ms head start for the wait.
 	w := newWaited(t)
 	took, out, code := w.list(t, ListOptions{Names: []repo.TaskName{taskName(t, "one")}, Wait: sys.Timeout(time.Second)})
 	if code != ExitWaitOver || took < 900*time.Millisecond || took > 5*time.Second ||
@@ -144,6 +146,7 @@ func TestListWaitExitStatusSaysWhetherOneFinished(t *testing.T) {
 // Without --wait, --names only selects: the object has no finished, the exit status is 0 with tasks running, and a
 // name the repo lacks is refused before anything is printed.
 func TestListNamesWithoutWait(t *testing.T) {
+	// Serial: a 1s limit on returning, to tell no wait from a wait.
 	w := newWaited(t)
 	took, out, code := w.list(t, ListOptions{Names: []repo.TaskName{taskName(t, "idle"), taskName(t, "one")}, JSON: true})
 	d, raw := waitDoc(t, out)
@@ -163,6 +166,7 @@ func TestListNamesWithoutWait(t *testing.T) {
 }
 
 func TestParseNames(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string][]string{"a": {"a"}, "b,a": {"b", "a"}, " a ,\tb\n a": {"a", "b"}} {
 		got, err := ParseNames(raw)
 		var s []string

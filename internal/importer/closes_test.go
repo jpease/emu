@@ -42,6 +42,7 @@ func closesRepo(t *testing.T) (string, string) {
 // A squash the host rebased and resolved DECISIONS.md in is landed when its message closes the branch's issue or
 // names the branch and it changes every file the branch changes; an exact squash is still landed by its patch id.
 func TestLandedByClosingReference(t *testing.T) {
+	t.Parallel()
 	resolved := map[string]string{"a.txt": "a2\n", "b.txt": "b2\n", "DECISIONS.md": lines(map[int]string{2: "host entry", 8: "task entry, resolved"})}
 	cases := []struct {
 		name    string
@@ -127,6 +128,7 @@ func TestLandedByClosingReference(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r, feat := closesRepo(t)
 			c.land(t, r)
 			tip := gitT(t, r, "rev-parse", "HEAD")
@@ -142,6 +144,7 @@ func TestLandedByClosingReference(t *testing.T) {
 
 // The landed state takes the closing-reference rule, and the name form never matches the checked-out branch's name.
 func TestBranchStatesClosingReference(t *testing.T) {
+	t.Parallel()
 	r, feat := closesRepo(t)
 	gitT(t, r, "update-ref", "refs/agent/s/feat/98-forget", feat)
 	gitT(t, r, "update-ref", "refs/agent/s/main", feat)
@@ -168,6 +171,7 @@ func TestBranchStatesClosingReference(t *testing.T) {
 }
 
 func TestNamesBranch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		msg, name string
 		want      bool
@@ -201,6 +205,7 @@ func TestNamesBranch(t *testing.T) {
 }
 
 func TestClosedNumbers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		msg  string
 		want []string
@@ -228,6 +233,7 @@ func TestClosedNumbers(t *testing.T) {
 // emu land's list of the issues a landing closes still takes a keyword anywhere in a message, as GitHub does: it warns,
 // and the landed check's anchored rule must not narrow it.
 func TestClosingRefsTakesAKeywordAnywhere(t *testing.T) {
+	t.Parallel()
 	got := closingRefs("aaaaaaaaaaaaaaaa\x00feat: x\n\nThis does not close #98\n> Fixes other/repo#3\x00")
 	want := []string{"#98  (close, commit aaaaaaaaaaaa)", "other/repo#3  (Fixes, commit aaaaaaaaaaaa)"}
 	if !slices.Equal(got, want) {
@@ -238,6 +244,7 @@ func TestClosingRefsTakesAKeywordAnywhere(t *testing.T) {
 // DropImported deletes the refs it was given that still name the commit read, takes one already deleted as done, and
 // deletes none when one moved.
 func TestDropImported(t *testing.T) {
+	t.Parallel()
 	r, feat := closesRepo(t)
 	main := gitT(t, r, "rev-parse", "HEAD")
 	bs := []BranchStatus{{Ref: "a", Commit: feat}, {Ref: "b", Commit: feat}}
@@ -258,6 +265,7 @@ func TestDropImported(t *testing.T) {
 
 // A tag named like the checked-out branch does not turn the branch into "heads/NAME" for reports or the name rule.
 func TestCheckedOutBranchNameBesideATagOfTheSameName(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "checkout", "-qb", "main")
 	commitMsg(t, r, map[string]string{"f": "x\n"}, "one")

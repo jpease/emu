@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseRunPublish(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"--publish", "3000", "shell", "--publish", "8080"})
 	if err != nil {
 		t.Fatal(err)

@@ -56,6 +56,7 @@ func linuxBackend(t *testing.T, reg driver.Registry) driver.Driver {
 
 // An Apple repo takes the VM driver, and --force-linux takes it to the host's Linux route.
 func TestAppleReposRouteToTheVM(t *testing.T) {
+	t.Parallel()
 	root := commitRepo(t, "Package.swift")
 	reg := Drivers(&config.Config{})
 	if d := mustFor(t, reg, root, false); !isVM(d) || d.Kind() != workspace.KindMacOS {
@@ -68,6 +69,7 @@ func TestAppleReposRouteToTheVM(t *testing.T) {
 
 // The policy's route key beats detection both ways, and --force-linux beats the key.
 func TestRouteKeyPrecedence(t *testing.T) {
+	t.Parallel()
 	resolved := func(p repo.Path) repo.Path { // policy keys are resolved roots, as ResolveRepo returns
 		r, err := filepath.EvalSymlinks(p.String())
 		if err != nil {
@@ -112,6 +114,7 @@ func isVM(d driver.Driver) bool { _, ok := d.(*vm.Driver); return ok }
 // A policy that cannot be loaded stops For and ExportOrder with its error, never routing by detection. --force-linux
 // reads no policy: the host decides the Linux route (D-512).
 func TestBrokenPolicyFailsRouting(t *testing.T) {
+	t.Parallel()
 	root := commitRepo(t, "Package.swift")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "policy.toml"), []byte("route = \"macos\"\n"), 0o644); err != nil {
@@ -132,6 +135,7 @@ func TestBrokenPolicyFailsRouting(t *testing.T) {
 // The host lists only the backends it has: a macOS host the two VM drivers, a Linux host the container driver and the
 // macOS VM driver, which refuses (D-512).
 func TestHostBackends(t *testing.T) {
+	t.Parallel()
 	reg := Drivers(&config.Config{ConfigDir: t.TempDir()})
 	linux := linuxBackend(t, reg)
 	all := reg.All()
@@ -145,6 +149,7 @@ func TestHostBackends(t *testing.T) {
 
 // A repo with no Apple marker takes the host's Linux route.
 func TestNonAppleRepoRoute(t *testing.T) {
+	t.Parallel()
 	root := commitRepo(t, "main.go")
 	reg := Drivers(&config.Config{})
 	for _, force := range []bool{false, true} {
@@ -169,6 +174,7 @@ func (f fakeMacOS) Live(_ context.Context, s repo.Slug) ([]string, error) {
 
 // emu ls lists a live VM session (route macos) beside the containers, and only the macOS backend's workspaces.
 func TestLiveSessionsListsTheVM(t *testing.T) {
+	t.Parallel()
 	ws := []workspace.Info{
 		{Kind: workspace.KindContainer, Slug: repo.Slug{S: "web-1"}},
 		{Kind: workspace.KindMacOS, Slug: repo.Slug{S: "app-9f7576"}},

@@ -108,6 +108,7 @@ func statebloom237() ([]prStep, string) {
 // tasks' records, each file two commits change listed once with both, the breaking commits (a "!" subject and a
 // **Breaking:** changeset), the commit that changes packages with no changeset, and each commit's verify result.
 func TestPRDraftLikeStatebloom237(t *testing.T) {
+	t.Parallel()
 	steps, _ := statebloom237()
 	head := "land/205-210-211-212-214-232-235"
 	p, sets := prPlan(head, steps)
@@ -164,6 +165,7 @@ func TestPRDraftLikeStatebloom237(t *testing.T) {
 // Every subject, path, package and changeset line in the draft is a code span: outside them the draft holds no
 // mention, link, HTML or issue reference but emu's own Closes lines, whatever the sessions wrote.
 func TestPRDraftQuotesSessionText(t *testing.T) {
+	t.Parallel()
 	steps, hostile := statebloom237()
 	steps[0].paths = append(steps[0].paths, "packages/ui/@owner <b>#7</b>.md")
 	steps[5].paths = append(steps[5].paths, "packages/ui/@owner <b>#7</b>.md")
@@ -190,6 +192,7 @@ func TestPRDraftQuotesSessionText(t *testing.T) {
 // A repo without a .changeset directory gets no changeset lines and names no package change; a "!" subject is still
 // breaking.
 func TestPRDraftWithoutChangesets(t *testing.T) {
+	t.Parallel()
 	steps, _ := statebloom237()
 	p, sets := prPlan("land/x", steps)
 	d := buildPRDraft(p, make([][]ChangesetDoc, len(sets)), treeFacts([]string{"packages/ui/package.json"}), prTarget{remote: "origin"}, "/d.md")
@@ -201,6 +204,7 @@ func TestPRDraftWithoutChangesets(t *testing.T) {
 }
 
 func TestMdCode(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"feat: x":      "`feat: x`",
 		"a`b":          "``a`b``",
@@ -217,6 +221,7 @@ func TestMdCode(t *testing.T) {
 }
 
 func TestParseChangeset(t *testing.T) {
+	t.Parallel()
 	d := parseChangeset(".changeset/a.md", "---\r\n'@s/view': minor\r\n\"@s/ui\": patch\r\nplain: major\r\n'@s/x': huge\r\n---\r\n\r\n**Breaking:** drops `foo`.\r\nMore.\r\n")
 	want := []BumpDoc{{"@s/view", "minor"}, {"@s/ui", "patch"}, {"plain", "major"}}
 	if !slices.Equal(d.Bumps, want) || !d.Breaking || d.Summary != "**Breaking:** drops `foo`." {
@@ -231,6 +236,7 @@ func TestParseChangeset(t *testing.T) {
 }
 
 func TestPRTargetOf(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, head, from string
 		cfg              map[string]string
@@ -262,6 +268,7 @@ func TestPRTargetOf(t *testing.T) {
 }
 
 func TestPRDraftPath(t *testing.T) {
+	t.Parallel()
 	// A name the sanitising leaves alone is the file name as it is.
 	for in, want := range map[string]string{
 		"landx":      "pr-landx.md",
@@ -284,6 +291,7 @@ func TestPRDraftPath(t *testing.T) {
 
 // Branches that sanitise to the same name get different drafts, so one series' --body-file cannot be another's body (#233).
 func TestPRDraftPathKeepsBranchesApart(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 250)
 	for _, pair := range [][2]string{
 		{"land/x", "land-x"},
@@ -300,7 +308,7 @@ func TestPRDraftPathKeepsBranchesApart(t *testing.T) {
 // bumps, one starting **Breaking:**), the package a commit changes with none, and a file both change. emu prints the
 // git push and gh pr create with the branch the series started from as the base, and pushes nothing.
 func TestDraftPRFromALandedSeries(t *testing.T) {
-	useScanner(t, &fakeScanner{missing: true})
+	t.Parallel()
 	f := &landFixture{stateFixture: newStateFixture(t)}
 	readme := "# ui\n\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\n"
 	files := map[string]string{".changeset/README.md": "changesets\n", "package.json": "{}\n", "packages/ui/package.json": "{}\n",
@@ -334,7 +342,7 @@ func TestDraftPRFromALandedSeries(t *testing.T) {
 	}
 	ts := []LandTarget{{Root: f.host, Parent: f.slug, Slug: f.slug, Task: "i205", Branch: "a", Issues: []int{205}},
 		{Root: f.host, Parent: f.slug, Slug: f.slug, Task: "i232", Branch: "b", Issues: []int{232}}}
-	p, err := PrepareLand(ts, Acceptance{}, f.verification)
+	p, err := PrepareLand(ts, noScan, f.verification)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,6 +398,7 @@ func write(t *testing.T, dir, name, content string) {
 // A fork as the push remote gets --repo and --head OWNER:BRANCH; the same repository on both keeps the plain line; a URL
 // emu cannot read keeps it too, with a note.
 func TestPRCreateNamesAFork(t *testing.T) {
+	t.Parallel()
 	p, sets := prPlan("land/1", []prStep{{task: "a"}, {task: "b"}})
 	for _, tc := range []struct {
 		name         string

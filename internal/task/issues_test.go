@@ -53,6 +53,7 @@ func (f fixture) trackerPolicy(t *testing.T, extra string) {
 // the list is over the cap or names an issue twice; an accepted start records the numbers (never text) in the task and
 // on its start line.
 func TestStartWithIssuesIsRefusedEarlyOrRecordsTheNumbers(t *testing.T) {
+	t.Parallel()
 	over := make([]int, ghctx.MaxTaskIssues+1)
 	for i := range over {
 		over[i] = i + 1
@@ -113,6 +114,7 @@ func TestStartWithIssuesIsRefusedEarlyOrRecordsTheNumbers(t *testing.T) {
 // the resumed session of each send (a fresh $EMU_CONTEXT each time). A send re-checks the tracker rule, so a policy
 // that has since lost its issues_repo or put the task on dev against a public tracker refuses it before any runner.
 func TestEverySessionOfATaskStagesItsIssues(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.trackerPolicy(t, "issues_repo = \"acme/tracker\"\n")
 	f.h = withTracker(f.h, "PRIVATE")
@@ -154,6 +156,7 @@ func TestEverySessionOfATaskStagesItsIssues(t *testing.T) {
 
 // A task with no issues stages none, whatever the policy's issues_repo, and needs no tracker check.
 func TestATaskWithoutIssuesStagesNone(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.trackerPolicy(t, "issues_repo = \"acme/tracker\"\n")
 	var staged [][]int
@@ -171,6 +174,7 @@ func TestATaskWithoutIssuesStagesNone(t *testing.T) {
 // A start again of a task whose session never started takes the issues of this start: the earlier ones are replaced,
 // and none clears them.
 func TestARestartTakesTheIssuesOfThisStart(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 4)
 	f.trackerPolicy(t, "issues_repo = \"acme/tracker\"\n")
 	h := withTracker(testHost(f.c), "PRIVATE")

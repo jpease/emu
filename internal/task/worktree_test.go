@@ -32,6 +32,7 @@ func (f fixture) addWorktree(t *testing.T, name, branch string) string {
 // ls, status and result run in a linked worktree, or a directory in it, show the tasks recorded under the main
 // checkout, and name the main checkout as the repo, so the commands they offer reach the task from anywhere (D-240).
 func TestTaskCommandsInALinkedWorktreeShowTheMainCheckoutsTasks(t *testing.T) {
+	t.Parallel()
 	s := newShown(t, importedClean())
 	wt := s.addWorktree(t, "app-review", "review")
 	sub := filepath.Join(wt, "docs")
@@ -88,6 +89,7 @@ func TestTaskCommandsInALinkedWorktreeShowTheMainCheckoutsTasks(t *testing.T) {
 // A task started in a linked worktree is recorded under the main checkout and starts from the worktree's branch,
 // unless --base names another; a detached worktree must name one (D-240).
 func TestStartInALinkedWorktreeRecordsTheTaskUnderTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 4)
 	wt := f.addWorktree(t, "app-fix", "fix")
 	var spawned []sys.Detached
@@ -138,6 +140,7 @@ func TestStartInALinkedWorktreeRecordsTheTaskUnderTheMainCheckout(t *testing.T) 
 // A quarantined linked worktree starts no task and sends no text, though the tasks are its main checkout's, which is
 // not marked; the main checkout still does both (D-240).
 func TestAQuarantinedWorktreeStartsAndSendsNothing(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.start(t)
 	wt := f.addWorktree(t, "app-fix", "fix")
@@ -165,6 +168,7 @@ func TestAQuarantinedWorktreeStartsAndSendsNothing(t *testing.T) {
 // task_tools does not list is refused though the main checkout's lists it, and a task it starts is recorded under it,
 // not under the main checkout, so the session runs on the table its start was checked against (D-240).
 func TestAWorktreeWithItsOwnTableKeepsItsOwnTasks(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 4)
 	wt := f.addWorktree(t, "app-fix", "fix")
 	f.policy(t, fmt.Sprintf("machine_cap = 4\n[repo.%q]\ntool = \"claude\"\n[repo.%[1]q.task_tools]\nclaude = [\"opus\"]\n[repo.%q]\ntool = \"claude\"\n", f.root, wt))
@@ -196,6 +200,7 @@ func TestAWorktreeWithItsOwnTableKeepsItsOwnTasks(t *testing.T) {
 // checkout's record and workspace, from the task's own base, with a runner that names the main checkout. A quarantined
 // worktree starts it again no more than it starts a new task, and leaves it to be started again (D-231, D-240).
 func TestStartAgainFromALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.h.Session = proxyDown
 	_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
@@ -247,6 +252,7 @@ func TestStartAgainFromALinkedWorktree(t *testing.T) {
 // The refusal of a start on a full machine repeats every --issue and names the work tree the start ran in, whose
 // branch the task would start from.
 func TestAFullMachineRefusalRepeatsTheStart(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 1)
 	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\nissues_repo = \"acme/tracker\"\n", f.root))
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)

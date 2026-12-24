@@ -22,6 +22,7 @@ func mustSlug(t *testing.T, s string) repopkg.Slug {
 }
 
 func TestReposNamed(t *testing.T) {
+	t.Parallel()
 	a := mustSlug(t, "emu-1a2b3c")
 	b := mustSlug(t, "emu-4d5e6f")
 	other := mustSlug(t, "web-aaaaaa")
@@ -48,6 +49,7 @@ func TestReposNamed(t *testing.T) {
 }
 
 func TestResolveTargetRepoName(t *testing.T) {
+	t.Parallel()
 	a := mustSlug(t, "emu-1a2b3c")
 	b := mustSlug(t, "emu-4d5e6f")
 	one := workspace.Inventory{Complete: true, WS: []workspace.Info{{Slug: a, Repo: "/work/one/emu"}}}
@@ -85,6 +87,7 @@ func TestResolveTargetRepoName(t *testing.T) {
 
 // The destructive decisions use the inventory read under the lock, not the one read to resolve the target.
 func TestLockedTargetUsesFreshRead(t *testing.T) {
+	t.Parallel()
 	a := mustSlug(t, "emu-1a2b3c")
 	b := mustSlug(t, "emu-4d5e6f")
 	stale := workspace.Inventory{Complete: true, WS: []workspace.Info{{Slug: a, Repo: "/work/one/emu"}}}
@@ -183,6 +186,7 @@ func TestResolveTargetAmbiguousDirectory(t *testing.T) {
 // A repo that has task workspaces is still one repo by bare name, and the name resolves to the repo's slug, not a
 // task workspace's.
 func TestBareNameWithTaskWorkspaces(t *testing.T) {
+	t.Parallel()
 	parent := mustSlug(t, "emu-1a2b3c")
 	task1 := mustSlug(t, "emu-1a2b3c.fix-aabbcc")
 	task2 := mustSlug(t, "emu-1a2b3c.doc-ddeeff")

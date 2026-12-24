@@ -18,6 +18,7 @@ import (
 // Every session gets the guide: in the directory the run already staged (beside the issues, which stay), or in one of
 // its own that the cleanup removes.
 func TestStageGuide(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{TmpDir: t.TempDir()}
 	existing := t.TempDir()
 	if err := os.WriteFile(filepath.Join(existing, "issue-1.md"), []byte("x"), 0o644); err != nil {
@@ -50,6 +51,7 @@ func TestStageGuide(t *testing.T) {
 // The end-of-session import question is asked only at a terminal, with work the host lacks, and "no" (or a bare
 // Enter) leaves the workspace and its lock alone.
 func TestOfferImportAsksOnlyWhenItCanAndShould(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	work := workspace.WorkState{Commits: 2}
 	for _, tc := range []struct {
 		name    string
@@ -76,6 +78,7 @@ func TestOfferImportAsksOnlyWhenItCanAndShould(t *testing.T) {
 // Each imported branch is asked about on its own; only a yes runs the review, and a failed review does not stop the
 // next branch's offer.
 func TestOfferReviewsAsksPerBranch(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	con := sys.Console{TTY: true, OutTTY: true, In: iotest.OneByteReader(strings.NewReader("y\n\ny\n")), Out: &out} // one byte per read, as a terminal gives one line
 	var reviewed []string

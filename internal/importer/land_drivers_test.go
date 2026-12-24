@@ -78,6 +78,7 @@ func TestLandRunsNoHostFilter(t *testing.T) {
 // A merge driver the owner's git config defines and the host's .gitattributes selects does not run: the path it would
 // merge is a conflict, and nothing lands.
 func TestLandRunsNoHostMergeDriver(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	marks := t.TempDir()
 	gitT(t, f.host, "config", "merge.drv.driver", "touch '"+marks+"/merge'; cp %B %A")
@@ -89,7 +90,7 @@ func TestLandRunsNoHostMergeDriver(t *testing.T) {
 	}
 	gitT(t, f.host, "add", "-A")
 	gitT(t, f.host, "commit", "-qm", "host merge driver")
-	_, err := PrepareLand([]LandTarget{f.target(false)}, Acceptance{}, f.verification)
+	_, err := PrepareLand([]LandTarget{f.target(false)}, noScan, f.verification)
 	if err == nil || !strings.Contains(err.Error(), "conflicts with the checked-out branch") || !strings.Contains(err.Error(), "f.txt") {
 		t.Errorf("err = %v, want a conflict in f.txt", err)
 	}
@@ -125,6 +126,7 @@ func TestPrintedMergeRunsNoHostFilter(t *testing.T) {
 
 // A driver name git -c cannot carry is refused rather than left on.
 func TestHostDriversRefusesAnUnnamableDriver(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	gitT(t, host, "config", "filter.a=b.smudge", "tr a-z A-Z")
 	if _, err := hostDrivers(host); err == nil || !strings.Contains(err.Error(), "cannot turn off") {
@@ -135,6 +137,7 @@ func TestHostDriversRefusesAnUnnamableDriver(t *testing.T) {
 // The check after a landing catches a landed file that is not its blob, and takes back git's own conversions (end of
 // line, ident) so a repo using them still lands; a path git would have to quote is checked too.
 func TestCheckLandedFiles(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	files := map[string]string{".gitattributes": "*.bat text eol=crlf\n*.id ident\n", "w.bat": "a\nb\n", "v.id": "$Id$\n", "q\"é.txt": "q\n"}
 	for name, body := range files {
@@ -195,6 +198,7 @@ func newCRLFFixture(t *testing.T, setting func(t *testing.T, f *landFixture)) *l
 // A file stored with CRLF is its blob byte for byte, so it lands whatever git's line-ending settings; rewritten to
 // content that is neither the blob nor converts to it, it fails the check.
 func TestLandCRLFFile(t *testing.T) {
+	t.Parallel()
 	for name, setting := range crlfSettings {
 		t.Run(name, func(t *testing.T) {
 			landModes(t, func(t *testing.T, apply bool) {
@@ -218,6 +222,7 @@ func TestLandCRLFFile(t *testing.T) {
 
 // The rerun's check takes a CRLF file as landed too.
 func TestLandCRLFFileRerun(t *testing.T) {
+	t.Parallel()
 	for name, setting := range crlfSettings {
 		t.Run(name, func(t *testing.T) {
 			landModes(t, func(t *testing.T, apply bool) {

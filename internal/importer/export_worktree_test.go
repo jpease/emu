@@ -109,6 +109,7 @@ func TestExportLinkedWorktrees(t *testing.T) {
 // A worktree whose directory is gone (made outside the workspace) is named, its detached commits are still exported,
 // and its metadata is pruned.
 func TestExportMissingWorktree(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	gone := filepath.Join(t.TempDir(), "gone")
 	gitT(t, agent, "worktree", "add", "-q", "--detach", gone)
@@ -135,6 +136,7 @@ func TestExportMissingWorktree(t *testing.T) {
 
 // A worktree that cannot be exported fails the export with its path named, never dropped silently.
 func TestExportWorktreeFailureNamesPath(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	w := filepath.Join(agent, ".worktrees", "w")
 	gitT(t, agent, "worktree", "add", "-q", "-b", "wt/w", w)

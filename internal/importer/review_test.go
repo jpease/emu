@@ -10,6 +10,7 @@ import (
 // An imported branch is shown without running anything the repo controls: a textconv driver configured for every
 // path never runs, and bidi and C1 controls in the agent's text are shown as <U+XXXX>.
 func TestReviewTextRunsNothingAndShowsControls(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	gitT(t, repo, "init", "-q", "-b", "main")
 	writeFile(t, repo, "README")
@@ -38,7 +39,7 @@ func TestReviewTextRunsNothingAndShowsControls(t *testing.T) {
 	if err != nil || len(heads) != 1 || heads[0].branch != "agent" || heads[0].sha != sha {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
-	text, err := reviewText(repo, heads[0])
+	text, err := reviewText(repo, heads[0], Acceptance{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +58,7 @@ func TestReviewTextRunsNothingAndShowsControls(t *testing.T) {
 
 // A branch with no common history with HEAD lists every commit and diffs against the empty tree.
 func TestReviewTextOrphanBranch(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	gitT(t, repo, "init", "-q", "-b", "main")
 	writeFile(t, repo, "README")
@@ -80,7 +82,7 @@ func TestReviewTextOrphanBranch(t *testing.T) {
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
-	text, err := reviewText(repo, heads[0])
+	text, err := reviewText(repo, heads[0], Acceptance{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,13 +95,13 @@ func TestReviewTextOrphanBranch(t *testing.T) {
 
 // The header names the full tip and the merge line is pinned to it, never to the ref name.
 func TestReviewTextPinsMergeToTip(t *testing.T) {
+	t.Parallel()
 	host, sha := importedBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
-	text, err := reviewText(host, heads[0])
+	text, err := reviewText(host, heads[0], noScan)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,7 @@ func repoWith(t *testing.T, files map[string]string) string {
 }
 
 func TestPinDrift(t *testing.T) {
+	t.Parallel()
 	compose := "services:\n  db:\n    image: postgres:18-alpine\n"
 	pnpm := "packages:\n  '@playwright/test@1.64.1':\n    resolution: {integrity: x}\n"
 	npm := `{"packages":{"node_modules/@playwright/test":{"version":"1.64.1","dev":true}}}`
@@ -67,6 +68,7 @@ func TestPinDrift(t *testing.T) {
 }
 
 func TestRefuseShellFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		tool  tool.Tool

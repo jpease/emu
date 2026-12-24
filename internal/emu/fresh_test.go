@@ -30,6 +30,7 @@ func (f *scopeDriver) Destroy(_ context.Context, _ workspace.Idle, s driver.Scop
 // workspace it drops HOME too and starts the record over, but only once the driver deleted it: a failed Destroy
 // leaves the record naming the old repository, so the next --fresh does it again.
 func TestFreshDiscardsAnotherRepoHomeToo(t *testing.T) {
+	t.Parallel()
 	a, b := commitRepo(t, "a.go"), commitRepo(t, "b.go")
 	c := &config.Config{StateDir: t.TempDir()}
 	slug := repo.SlugFor(a.String())
@@ -82,6 +83,7 @@ func TestFreshDiscardsAnotherRepoHomeToo(t *testing.T) {
 
 // The question names the HOME and the other repository only when they go.
 func TestFreshAskNamesTheHomeOfAnotherRepo(t *testing.T) {
+	t.Parallel()
 	w := workspace.Info{Kind: workspace.KindContainer, Slug: repo.Slug{S: "app-1"}}
 	q, what := freshAsk(w, "")
 	if strings.Contains(q, "HOME") || strings.Contains(what, "another") {
@@ -100,6 +102,7 @@ func TestFreshAskNamesTheHomeOfAnotherRepo(t *testing.T) {
 
 // Work left by another repository cannot be imported into this one: --fresh's refusal names --force, not emu import.
 func TestFreshRemovableSendsAnotherRepoWorkToForce(t *testing.T) {
+	t.Parallel()
 	w := workspace.Info{Kind: workspace.KindContainer, Slug: repo.Slug{S: "app-1"}}
 	work := workspace.WorkState{Commits: 1}
 	var r sys.Refusal

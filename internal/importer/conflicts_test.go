@@ -12,6 +12,7 @@ import (
 // git reported is kept too, and a save keeps only the pairs asked about since the Merger was made. A clean merge into
 // a commit that already holds the other is held.
 func TestMergerMergesAndKeepsItsAnswers(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	base := gitT(t, host, "rev-parse", "HEAD")
 	commit := func(name, text string) string {

@@ -20,6 +20,7 @@ func noteReader(raw string, err error) func() ([]byte, error) {
 // At a terminal the session's end prints the agent's note, labelled as its words; the control and invisible
 // characters it carries are shown as review shows them, and a note over the limit is cut and says so.
 func TestShowHandoffAtATerminal(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	con := sys.Console{Out: &out, OutTTY: true}
 	showHandoff(con, noteReader("done: a.go\x1b[2J\nneeds host: sign\u202eevil\n", nil))
@@ -42,6 +43,7 @@ func TestShowHandoffAtATerminal(t *testing.T) {
 // With stdout piped, or with no note, the end of a session prints nothing of it; an unreadable note is said, never
 // shown as empty.
 func TestShowHandoffOtherwise(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		outTTY bool
@@ -64,6 +66,7 @@ func TestShowHandoffOtherwise(t *testing.T) {
 
 // The guide tells the agent where to write the note and how long it may be.
 func TestGuideTellsTheAgentToWriteTheHandoffNote(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{"~/" + ghctx.HandoffName, "at most 16 KiB", "what you finished", "which step needs the host"} {
 		if !strings.Contains(guide.Text, want) {
 			t.Errorf("guide lacks %q", want)
@@ -77,6 +80,7 @@ func TestGuideTellsTheAgentToWriteTheHandoffNote(t *testing.T) {
 // The guide's default caps are the ones emu run applies and emu policy init writes: a number changed there must change
 // the guide.
 func TestGuideStatesTheRunDefaults(t *testing.T) {
+	t.Parallel()
 	o, _, err := ScanRunArgs(nil)
 	if err != nil {
 		t.Fatal(err)

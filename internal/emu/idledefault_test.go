@@ -28,6 +28,7 @@ func writePolicy(t *testing.T, text string) *config.Config {
 }
 
 func TestPolicyTool(t *testing.T) {
+	t.Parallel()
 	claude, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

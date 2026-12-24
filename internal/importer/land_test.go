@@ -25,11 +25,22 @@ type landFixture struct {
 	tip, head string
 	journal   string
 	recorded  []LandJournal
+	interrupt func(point string) error // what a landing of a plan from this fixture is interrupted by
+}
+
+// interruptible is p asking f.interrupt at each of its points, as it is set when the landing runs.
+func (f *landFixture) interruptible(p LandPlan) LandPlan {
+	p.interrupt = func(at string) error {
+		if f.interrupt == nil {
+			return nil
+		}
+		return f.interrupt(at)
+	}
+	return p
 }
 
 func newLandFixture(t *testing.T) *landFixture {
 	t.Helper()
-	useScanner(t, &fakeScanner{missing: true})
 	f := &landFixture{stateFixture: newStateFixture(t)}
 	if err := os.WriteFile(filepath.Join(f.agent, "f.txt"), []byte("changed by the agent\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -50,11 +61,11 @@ func (f *landFixture) target(apply bool) LandTarget {
 
 func (f *landFixture) plan(t *testing.T, apply bool) LandPlan {
 	t.Helper()
-	p, err := PrepareLand([]LandTarget{f.target(apply)}, Acceptance{}, f.verification)
+	p, err := PrepareLand([]LandTarget{f.target(apply)}, noScan, f.verification)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return f.interruptible(p)
 }
 
 func (f *landFixture) verification(repopkg.Slug) Verification { return f.v }
@@ -89,6 +100,7 @@ func (f *landFixture) untouched(t *testing.T) {
 }
 
 func TestLandMerge(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	p := f.plan(t, false)
 	if s := p.Steps[0]; len(p.Steps) != 1 || s.Commit != f.tip || p.Head != f.head || p.Ref != "refs/heads/main" || !slices.Equal(s.Paths, []string{"dir/sub/new.txt", "f.txt"}) {
@@ -114,6 +126,7 @@ func TestLandMerge(t *testing.T) {
 }
 
 func TestLandApplyStagesTheChanges(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	p := f.plan(t, true)
 	if p.Confirmation.Mode != workspace.LandApply {
@@ -138,6 +151,7 @@ func TestLandApplyStagesTheChanges(t *testing.T) {
 
 // A refusal before the landing changes nothing and leaves no journal.
 func TestLandRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, want string
 		setup      func(t *testing.T, f *landFixture)
@@ -174,7 +188,7 @@ func TestLandRefusals(t *testing.T) {
 			f := newLandFixture(t)
 			tc.setup(t, f)
 			head := gitT(t, f.host, "rev-parse", "HEAD")
-			_, err := PrepareLand([]LandTarget{f.target(false)}, Acceptance{}, f.verification)
+			_, err := PrepareLand([]LandTarget{f.target(false)}, noScan, f.verification)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -188,6 +202,7 @@ func TestLandRefusals(t *testing.T) {
 // What lands is what the confirmation showed: a tip that moved after it, a checked-out branch that moved, and an
 // answer for another commit are refused with nothing changed.
 func TestLandChecksAgainAfterTheConfirmation(t *testing.T) {
+	t.Parallel()
 	t.Run("the tip moved", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
@@ -233,12 +248,12 @@ func TestLandChecksAgainAfterTheConfirmation(t *testing.T) {
 // The confirmation carries every list of the import report, empty or not, and a branch whose only change is an
 // AGENTS.md that host policy accepts shows it there.
 func TestConfirmationShowsEveryList(t *testing.T) {
-	useScanner(t, &fakeScanner{missing: true})
+	t.Parallel()
 	f := newStateFixture(t)
 	tip := f.commit(t, "AGENTS.md")
 	saveReviewed(f.v.Reviewed, "feat", tip, time.Now())
 	p, err := PrepareLand([]LandTarget{{Root: f.host, Parent: f.slug, Slug: f.slug, Branch: "feat", RepoArg: "."}},
-		Acceptance{Paths: []string{"AGENTS.md"}}, func(repopkg.Slug) Verification { return f.v })
+		Acceptance{Paths: []string{"AGENTS.md"}, scanner: noScanner}, func(repopkg.Slug) Verification { return f.v })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +288,7 @@ var errKilled = errors.New("killed")
 // A landing killed after any journal write, including one stopped inside git with the work tree half written, is put
 // back whole by emu land --abort: HEAD, the index and every path as before, and the journal gone.
 func TestLandKilledThenAborted(t *testing.T) {
+	t.Parallel()
 	for _, apply := range []bool{false, true} {
 		for _, point := range []string{landStarted, "half-written", "mid-merge", "applied", landLanded} {
 			if apply && point == "mid-merge" {
@@ -283,6 +299,7 @@ func TestLandKilledThenAborted(t *testing.T) {
 				name += " apply"
 			}
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := newLandFixture(t)
 				p := f.plan(t, apply)
 				killAt(t, f, point)
@@ -301,7 +318,7 @@ func TestLandKilledThenAborted(t *testing.T) {
 					t.Errorf("recorded %+v", f.recorded)
 				}
 				// A landing after the abort goes through.
-				landInterrupt = func(string) error { return nil }
+				f.interrupt = nil
 				if err := f.land(f.plan(t, apply)); err != nil {
 					t.Fatalf("landing again: %v", err)
 				}
@@ -314,9 +331,7 @@ func TestLandKilledThenAborted(t *testing.T) {
 // write with the work tree as a git killed while writing it would leave it.
 func killAt(t *testing.T, f *landFixture, point string) {
 	t.Helper()
-	old := landInterrupt
-	t.Cleanup(func() { landInterrupt = old })
-	landInterrupt = func(at string) error {
+	f.interrupt = func(at string) error {
 		switch {
 		case point == "half-written" && at == landStarted:
 			writeFile(t, f.host, "dir/sub/new.txt")
@@ -334,6 +349,7 @@ func killAt(t *testing.T, f *landFixture, point string) {
 
 // A rerun after a kill finishes a landing that had completed, recording it, and undoes one that had not.
 func TestLandRerunAfterKill(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	killAt(t, f, landLanded)
 	if err := f.land(f.plan(t, false)); !errors.Is(err, errKilled) {
@@ -363,6 +379,7 @@ func TestLandRerunAfterKill(t *testing.T) {
 // A landing killed after its record was written and before its journal went is recorded once by the rerun: the
 // record line carries the journal's id and the rerun finds it.
 func TestLandRerunAfterRecordRecordsOnce(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	c := &config.Config{StateDir: t.TempDir()}
 	note := func(j LandJournal) {
@@ -385,6 +402,7 @@ func TestLandRerunAfterRecordRecordsOnce(t *testing.T) {
 
 // An abort never throws away a commit made after the landing: the branch moved on, so nothing is undone.
 func TestLandAbortRefusesAMovedBranch(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	killAt(t, f, landLanded)
 	if err := f.land(f.plan(t, false)); !errors.Is(err, errKilled) {
@@ -405,6 +423,7 @@ func TestLandAbortRefusesAMovedBranch(t *testing.T) {
 // An abort removes only what the landing added: a symlink a half-written tree left where a directory belongs is not
 // followed.
 func TestRemoveLandedDoesNotFollowLinks(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	writeFile(t, outside, "x.txt")
 	if err := os.Symlink(outside, filepath.Join(root, "d")); err != nil {
@@ -419,6 +438,7 @@ func TestRemoveLandedDoesNotFollowLinks(t *testing.T) {
 }
 
 func TestParseLand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		ok   bool
@@ -481,6 +501,7 @@ func TestParseLand(t *testing.T) {
 // The confirmation is the review a landing needs: a tip emu review --branch never showed still lands once confirmed,
 // and the confirmation says whether the diff was shown at a terminal.
 func TestLandWithoutATerminalReview(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	if !f.plan(t, false).Confirmation.Landings[0].Reviewed {
 		t.Error("a tip emu review --branch showed is not marked reviewed")
@@ -498,6 +519,7 @@ func TestLandWithoutATerminalReview(t *testing.T) {
 // A landing by --apply that the owner committed is landed, though the tip is not in the branch's history: land is not
 // offered again, and a second landing is refused.
 func TestLandApplyCommittedIsLanded(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	if err := f.land(f.plan(t, true)); err != nil {
 		t.Fatal(err)
@@ -509,7 +531,7 @@ func TestLandApplyCommittedIsLanded(t *testing.T) {
 	if s := f.state(t); s.State != StateLanded || len(s.AllowedActions) != 0 {
 		t.Errorf("after the owner's commit: %+v", s)
 	}
-	if _, err := PrepareLand([]LandTarget{f.target(true)}, Acceptance{}, f.verification); err == nil || !strings.Contains(err.Error(), "already in the checked-out branch") {
+	if _, err := PrepareLand([]LandTarget{f.target(true)}, noScan, f.verification); err == nil || !strings.Contains(err.Error(), "already in the checked-out branch") {
 		t.Errorf("a second landing: %v", err)
 	}
 }
@@ -525,7 +547,6 @@ type seriesFixture struct {
 // merge commit rather than a fast-forward.
 func newSeriesFixture(t *testing.T, hostWork bool) *seriesFixture {
 	t.Helper()
-	useScanner(t, &fakeScanner{missing: true})
 	f := &landFixture{stateFixture: newStateFixture(t)}
 	s := &seriesFixture{landFixture: f}
 	base := gitT(t, f.agent, "rev-parse", "HEAD")
@@ -564,11 +585,11 @@ func (s *seriesFixture) plan(t *testing.T, names ...string) LandPlan {
 	for _, n := range names {
 		ts = append(ts, LandTarget{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: n, RepoArg: s.host})
 	}
-	p, err := PrepareLand(ts, Acceptance{Paths: []string{"AGENTS.md"}}, s.verification)
+	p, err := PrepareLand(ts, Acceptance{Paths: []string{"AGENTS.md"}, scanner: noScanner}, s.verification)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return s.interruptible(p)
 }
 
 // has reports which of files the host's work tree holds.
@@ -586,6 +607,7 @@ func (s *seriesFixture) has(files ...string) string {
 // AGENTS.md at b's, and only there), and the combined diff stat; each is recorded with the list the confirmation
 // covered. The merge each later commit makes is the one worked out before the window opened, on a fast-forward too.
 func TestLandSeries(t *testing.T) {
+	t.Parallel()
 	for _, hostWork := range []bool{true, false} {
 		t.Run(fmt.Sprintf("host work %v", hostWork), func(t *testing.T) {
 			s := newSeriesFixture(t, hostWork)
@@ -635,6 +657,7 @@ func TestLandSeries(t *testing.T) {
 // A tip that moved after the confirmation stops the series at that commit: the one before it stays landed and
 // recorded with the list the confirmation covered, and the one after it is not attempted.
 func TestLandSeriesStopsWhereATipMoved(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	p := s.plan(t, "a", "b", "c")
 	gitT(t, s.agent, "checkout", "-q", "b")
@@ -659,6 +682,7 @@ func TestLandSeriesStopsWhereATipMoved(t *testing.T) {
 // A confirmation covers exactly the list it showed, in order: an answer that leaves one out, adds one, reorders them
 // or names another commit lands nothing.
 func TestLandSeriesCoversExactlyTheConfirmedList(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	p := s.plan(t, "a", "b", "c")
 	a, b, c := s.tips[0], s.tips[1], s.tips[2]
@@ -675,6 +699,7 @@ func TestLandSeriesCoversExactlyTheConfirmedList(t *testing.T) {
 
 // A commit that conflicts only with one before it in the series is refused before the window opens.
 func TestLandSeriesConflict(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	gitT(t, s.agent, "checkout", "-q", "-b", "d", gitT(t, s.agent, "rev-parse", "a^"))
 	if err := os.WriteFile(filepath.Join(s.agent, "a.txt"), []byte("not a's\n"), 0o644); err != nil {
@@ -682,7 +707,7 @@ func TestLandSeriesConflict(t *testing.T) {
 	}
 	s.agentCommit(t, "d")
 	ts := []LandTarget{{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: "a", RepoArg: "."}, {Root: s.host, Parent: s.slug, Slug: s.slug, Branch: "d", RepoArg: "."}}
-	_, err := PrepareLand(ts, Acceptance{}, s.verification)
+	_, err := PrepareLand(ts, noScan, s.verification)
 	if err == nil || !strings.Contains(err.Error(), "conflicts with the checked-out branch") || !strings.Contains(err.Error(), "before it in the series") {
 		t.Fatalf("err = %v", err)
 	}
@@ -691,11 +716,10 @@ func TestLandSeriesConflict(t *testing.T) {
 // A series killed while it lands its second commit leaves that one in the journal with the list: an abort undoes
 // it alone, and a rerun records it once it had completed; the first stays landed, and the third needs a new emu land.
 func TestLandSeriesKilledMidway(t *testing.T) {
-	killSecond := func(t *testing.T, point string) {
-		old := landInterrupt
-		t.Cleanup(func() { landInterrupt = old })
+	t.Parallel()
+	killSecond := func(s *seriesFixture, point string) {
 		n := 0
-		landInterrupt = func(at string) error {
+		s.interrupt = func(at string) error {
 			if at == landStarted {
 				n++
 			}
@@ -707,7 +731,7 @@ func TestLandSeriesKilledMidway(t *testing.T) {
 	}
 	t.Run("aborted", func(t *testing.T) {
 		s := newSeriesFixture(t, true)
-		killSecond(t, "applied")
+		killSecond(s, "applied")
 		if err := s.land(s.plan(t, "a", "b", "c")); !errors.Is(err, errKilled) {
 			t.Fatalf("err = %v", err)
 		}
@@ -724,7 +748,7 @@ func TestLandSeriesKilledMidway(t *testing.T) {
 	})
 	t.Run("rerun", func(t *testing.T) {
 		s := newSeriesFixture(t, true)
-		killSecond(t, landLanded)
+		killSecond(s, landLanded)
 		if err := s.land(s.plan(t, "a", "b", "c")); !errors.Is(err, errKilled) {
 			t.Fatalf("err = %v", err)
 		}
@@ -741,6 +765,7 @@ func TestLandSeriesKilledMidway(t *testing.T) {
 // A rerun after a kill between the merge and the check of the landed files records the landing, and says what the
 // branch is now: the journal had no result yet, so it is the merge HEAD is at.
 func TestLandRerunAfterMergeNamesResult(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	killAt(t, f, "applied")
 	if err := f.land(f.plan(t, false)); !errors.Is(err, errKilled) {
@@ -761,6 +786,7 @@ func TestLandRerunAfterMergeNamesResult(t *testing.T) {
 // The rerun makes the byte check too: a landing whose file differs from its blob, with the same size and time so
 // that git's own checks see no change, is not recorded but put back.
 func TestLandRerunChecksLandedBytes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"merge", "apply"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newLandFixture(t)
@@ -791,20 +817,21 @@ func TestLandRerunChecksLandedBytes(t *testing.T) {
 	}
 }
 
-// landModes runs test for a landing by merge and by --apply.
+// landModes runs test for a landing by merge and by --apply, side by side: only a test that may run in parallel uses it.
 func landModes(t *testing.T, test func(t *testing.T, apply bool)) {
 	t.Helper()
 	for name, apply := range map[string]bool{"merge": false, "apply": true} {
-		t.Run(name, func(t *testing.T) { test(t, apply) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t, apply)
+		})
 	}
 }
 
 // atStart runs do once the landing's journal is written, after emu's checks and before git's.
-func atStart(t *testing.T, do func()) {
+func atStart(t *testing.T, f *landFixture, do func()) {
 	t.Helper()
-	old := landInterrupt
-	t.Cleanup(func() { landInterrupt = old })
-	landInterrupt = func(at string) error {
+	f.interrupt = func(at string) error {
 		if at == landStarted {
 			do()
 		}
@@ -839,8 +866,10 @@ func (f *landFixture) kept(t *testing.T, err error, want, name string) {
 
 // A file that appears at a path the landing adds, after the plan, refuses the landing and is kept, ignored or not.
 func TestLandRefusesALateFile(t *testing.T) {
+	t.Parallel()
 	for name, ignored := range map[string]bool{"untracked": false, "ignored": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			landModes(t, func(t *testing.T, apply bool) {
 				f := newLandFixture(t)
 				if ignored {
@@ -856,11 +885,12 @@ func TestLandRefusesALateFile(t *testing.T) {
 
 // What appears between emu's check and git's is refused by git, which writes nothing: emu touches no file.
 func TestLandGitRefusalTouchesNothing(t *testing.T) {
+	t.Parallel()
 	t.Run("a late file", func(t *testing.T) {
 		landModes(t, func(t *testing.T, apply bool) {
 			f := newLandFixture(t)
 			p := f.plan(t, apply)
-			atStart(t, func() { writeContent(t, f.host, "dir/sub/new.txt", "mine\n") })
+			atStart(t, f, func() { writeContent(t, f.host, "dir/sub/new.txt", "mine\n") })
 			f.kept(t, f.land(p), "nothing landed", "dir/sub/new.txt")
 		})
 	})
@@ -869,7 +899,7 @@ func TestLandGitRefusalTouchesNothing(t *testing.T) {
 		f := newLandFixture(t)
 		gitT(t, f.host, "update-index", "--assume-unchanged", "f.txt")
 		p := f.plan(t, true)
-		atStart(t, func() { writeContent(t, f.host, "f.txt", "mine\n") })
+		atStart(t, f, func() { writeContent(t, f.host, "f.txt", "mine\n") })
 		f.kept(t, f.land(p), "nothing landed", "f.txt")
 	})
 }
@@ -879,21 +909,24 @@ var indexMarks = []string{"--assume-unchanged", "--skip-worktree"}
 // A marked file that holds local edits, which git status does not report, refuses the landing before the window and
 // after it; unmodified it lands.
 func TestLandMarkedFile(t *testing.T) {
+	t.Parallel()
 	for _, mark := range indexMarks {
 		t.Run(mark, func(t *testing.T) {
+			t.Parallel()
 			landModes(t, func(t *testing.T, apply bool) {
 				f := newLandFixture(t)
 				gitT(t, f.host, "update-index", mark, "f.txt")
 				p := f.plan(t, apply)
 				writeContent(t, f.host, "f.txt", "mine\n")
 				f.kept(t, f.land(p), "f.txt in "+f.host, "f.txt")
-				_, err := PrepareLand([]LandTarget{f.target(apply)}, Acceptance{}, f.verification)
+				_, err := PrepareLand([]LandTarget{f.target(apply)}, noScan, f.verification)
 				var r sys.Refusal
 				if !errors.As(err, &r) || !strings.Contains(r.What, "f.txt in ") || !strings.Contains(r.Try, "update-index --no-"+mark[2:]) {
 					t.Errorf("planned over the edit: %v", err)
 				}
 			})
 			t.Run("unmodified", func(t *testing.T) {
+				t.Parallel()
 				landModes(t, func(t *testing.T, apply bool) {
 					f := newLandFixture(t)
 					gitT(t, f.host, "update-index", mark, "f.txt")
@@ -911,8 +944,10 @@ func TestLandMarkedFile(t *testing.T) {
 
 // An abort after git wrote a marked file puts it back and keeps the skip-worktree mark.
 func TestLandAbortRestoresAMarkedFile(t *testing.T) {
+	t.Parallel()
 	for _, mark := range indexMarks {
 		t.Run(mark, func(t *testing.T) {
+			t.Parallel()
 			landModes(t, func(t *testing.T, apply bool) {
 				f := newLandFixture(t)
 				gitT(t, f.host, "update-index", mark, "f.txt")
@@ -938,6 +973,7 @@ func TestLandAbortRestoresAMarkedFile(t *testing.T) {
 // The check of a marked file runs the host's own clean filter, so a file a filter rewrote at checkout, as git-lfs
 // does, is not an edit; content the filter does not take back is.
 func TestLandMarkedFileThroughHostFilter(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	writeContent(t, f.host, ".git/info/attributes", "f.txt filter=demo\n")
 	gitT(t, f.host, "config", "filter.demo.clean", "sed s/^smudged$/f.txt/")
@@ -945,13 +981,14 @@ func TestLandMarkedFileThroughHostFilter(t *testing.T) {
 	gitT(t, f.host, "update-index", "--assume-unchanged", "f.txt")
 	f.plan(t, false)
 	writeContent(t, f.host, "f.txt", "mine\n")
-	if _, err := PrepareLand([]LandTarget{f.target(false)}, Acceptance{}, f.verification); err == nil || !strings.Contains(err.Error(), "f.txt in ") {
+	if _, err := PrepareLand([]LandTarget{f.target(false)}, noScan, f.verification); err == nil || !strings.Contains(err.Error(), "f.txt in ") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 // Each step of a series is checked against the work tree the steps before it left.
 func TestLandSeriesRefusesALateFile(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	p := s.plan(t, "a", "b")
 	err := Land(p, Confirmed{Commits: p.commits(), Method: workspace.ConfirmedTouchID, Target: TargetLocal}, s.journal, noCheck, func(j LandJournal) {
@@ -987,6 +1024,7 @@ func newSparseFixture(t *testing.T) *landFixture {
 
 // A commit that changes files outside the sparse checkout lands without bringing them into the work tree.
 func TestLandSparseCheckout(t *testing.T) {
+	t.Parallel()
 	landModes(t, func(t *testing.T, apply bool) {
 		f := newSparseFixture(t)
 		if err := f.land(f.plan(t, apply)); err != nil {
@@ -1003,8 +1041,10 @@ func TestLandSparseCheckout(t *testing.T) {
 
 // A landing killed in a sparse checkout is put back with the checkout as it was.
 func TestLandSparseCheckoutAborted(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{landStarted, "applied"} {
 		t.Run(point, func(t *testing.T) {
+			t.Parallel()
 			landModes(t, func(t *testing.T, apply bool) {
 				f := newSparseFixture(t)
 				marks := gitT(t, f.host, "ls-files", "-v")
@@ -1118,8 +1158,10 @@ func listing(t *testing.T, root string) []string {
 }
 
 func TestLandChangesAPathsShape(t *testing.T) {
+	t.Parallel()
 	for _, s := range shapes {
 		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
 			landModes(t, func(t *testing.T, apply bool) {
 				f := newShapeFixture(t, s)
 				want := slices.DeleteFunc(listing(t, f.host), func(p string) bool { return p == s.gone })
@@ -1137,9 +1179,11 @@ func TestLandChangesAPathsShape(t *testing.T) {
 }
 
 func TestLandChangedShapeAborted(t *testing.T) {
+	t.Parallel()
 	for _, s := range shapes {
 		for _, point := range []string{landStarted, "applied"} {
 			t.Run(s.name+" "+point, func(t *testing.T) {
+				t.Parallel()
 				landModes(t, func(t *testing.T, apply bool) {
 					f := newShapeFixture(t, s)
 					before := listing(t, f.host)
@@ -1165,6 +1209,7 @@ func TestLandChangedShapeAborted(t *testing.T) {
 
 // A directory the landing replaces with a file still refuses while it holds a file git does not track.
 func TestLandRefusesAReplacedDirectoryWithUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	for name, ignored := range map[string]bool{"untracked": false, "ignored": true} {
 		t.Run(name, func(t *testing.T) {
 			landModes(t, func(t *testing.T, apply bool) {
@@ -1173,7 +1218,7 @@ func TestLandRefusesAReplacedDirectoryWithUntrackedFiles(t *testing.T) {
 					writeContent(t, f.host, ".git/info/exclude", "mine.txt\n")
 				}
 				writeContent(t, f.host, "d/mine.txt", "mine\n")
-				_, err := PrepareLand([]LandTarget{f.target(apply)}, Acceptance{}, f.verification)
+				_, err := PrepareLand([]LandTarget{f.target(apply)}, noScan, f.verification)
 				f.kept(t, err, "already holds d,", "d/mine.txt")
 			})
 		})
@@ -1205,12 +1250,10 @@ func submoduleSeries(t *testing.T) (s *seriesFixture, one, two string) {
 }
 
 // killAtApplied makes the landing stop, as a kill would, once git applied its nth commit.
-func killAtApplied(t *testing.T, n int) {
+func killAtApplied(t *testing.T, f *landFixture, n int) {
 	t.Helper()
-	old := landInterrupt
-	t.Cleanup(func() { landInterrupt = old })
 	seen := 0
-	landInterrupt = func(at string) error {
+	f.interrupt = func(at string) error {
 		if at != "applied" {
 			return nil
 		}
@@ -1224,6 +1267,7 @@ func killAtApplied(t *testing.T, n int) {
 // A commit that moves a checked-out submodule leaves its checkout behind, and emu neither takes that for the owner's
 // change between commits, at an undo or at a rerun, nor moves the checkout.
 func TestLandMovesASubmodulePointer(t *testing.T) {
+	t.Parallel()
 	checkout := func(t *testing.T, s *seriesFixture, one string) {
 		t.Helper()
 		if got := gitT(t, filepath.Join(s.host, "lib"), "rev-parse", "HEAD"); got != one {
@@ -1231,6 +1275,7 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		}
 	}
 	t.Run("series", func(t *testing.T) {
+		t.Parallel()
 		s, one, _ := submoduleSeries(t)
 		if err := s.land(s.plan(t, "bump", "a")); err != nil || len(s.recorded) != 2 {
 			t.Fatalf("err %v, recorded %d", err, len(s.recorded))
@@ -1238,14 +1283,16 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		checkout(t, s, one)
 	})
 	t.Run("modified before planning", func(t *testing.T) {
+		t.Parallel()
 		s, _, two := submoduleSeries(t)
 		gitT(t, filepath.Join(s.host, "lib"), "checkout", "-q", two)
 		ts := []LandTarget{{Root: s.host, Parent: s.slug, Slug: s.slug, Branch: "a", RepoArg: s.host}}
-		if _, err := PrepareLand(ts, Acceptance{}, s.verification); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		if _, err := PrepareLand(ts, noScan, s.verification); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
 			t.Errorf("err = %v, want the uncommitted change refused", err)
 		}
 	})
 	t.Run("another file changed between commits", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := submoduleSeries(t)
 		p := s.plan(t, "bump", "a")
 		recorded := 0
@@ -1258,8 +1305,9 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		}
 	})
 	t.Run("killed and recorded", func(t *testing.T) {
+		t.Parallel()
 		s, one, _ := submoduleSeries(t)
-		killAtApplied(t, 2)
+		killAtApplied(t, s.landFixture, 2)
 		if err := s.land(s.plan(t, "bump", "a")); !errors.Is(err, errKilled) {
 			t.Fatalf("err = %v, want the kill", err)
 		}
@@ -1270,8 +1318,9 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		checkout(t, s, one)
 	})
 	t.Run("killed and aborted", func(t *testing.T) {
+		t.Parallel()
 		s, one, _ := submoduleSeries(t)
-		killAtApplied(t, 2)
+		killAtApplied(t, s.landFixture, 2)
 		if err := s.land(s.plan(t, "bump", "a")); !errors.Is(err, errKilled) {
 			t.Fatalf("err = %v, want the kill", err)
 		}
@@ -1284,8 +1333,9 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 		checkout(t, s, one)
 	})
 	t.Run("single landing killed", func(t *testing.T) {
+		t.Parallel()
 		s, one, _ := submoduleSeries(t)
-		killAtApplied(t, 1)
+		killAtApplied(t, s.landFixture, 1)
 		if err := s.land(s.plan(t, "bump")); !errors.Is(err, errKilled) {
 			t.Fatalf("err = %v, want the kill", err)
 		}
@@ -1298,8 +1348,10 @@ func TestLandMovesASubmodulePointer(t *testing.T) {
 }
 
 func TestLandShowsAnIgnoredSubmodule(t *testing.T) {
+	t.Parallel()
 	for _, ig := range submoduleIgnores {
 		t.Run(ig.name, func(t *testing.T) {
+			t.Parallel()
 			f := newLandFixture(t)
 			// bump commits lib, with file when it is named, in the agent's clone and imports the branch.
 			bump := func(digit, file string) {

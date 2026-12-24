@@ -28,6 +28,7 @@ func heldBy(p Patches, commits []PatchCommit) bool {
 
 // The same line added at another place in the file has the same patch id and is not the branch's change.
 func TestPatchesHeldOnlyInPlace(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "checkout", "-q", "-b", "main")
 	commitFile(t, r, "f", lines(nil))
@@ -47,6 +48,7 @@ func TestPatchesHeldOnlyInPlace(t *testing.T) {
 
 // A copy rebased past an edit to the line above is held: the merge at the copy conflicts, and the patch id decides.
 func TestPatchesHeldPastANeighbouringEdit(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "checkout", "-q", "-b", "main")
 	commitFile(t, r, "f", lines(nil))
@@ -78,6 +80,7 @@ func lines(set map[int]string) string {
 // A branch rebased or squashed onto the checked-out branch, and changed again there, conflicts in a merge but is
 // held under its patch ids; a branch only part of whose work is there, or none of it, is not.
 func TestPatchesHeld(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		land func(t *testing.T, r, feat string)
@@ -120,6 +123,7 @@ func TestPatchesHeld(t *testing.T) {
 // A branch's patches against the checked-out branch are held by another branch that rebased them and added its own
 // work, and not the other way round.
 func TestBranchPatchesHeldBy(t *testing.T) {
+	t.Parallel()
 	r, feat := patchRepo(t)
 	main := gitT(t, r, "rev-parse", "main")
 	gitT(t, r, "checkout", "-q", "-b", "next")
@@ -175,6 +179,7 @@ func mergedFeat(t *testing.T) (string, string) {
 // A branch with a merge of its own change is not held by copies of its other commits, which leave that change out:
 // neither landed nor superseded; a squash of its whole change still holds it.
 func TestPatchesWithAMergeNeedTheSquash(t *testing.T) {
+	t.Parallel()
 	r, feat := mergedFeat(t)
 	main := gitT(t, r, "rev-parse", "main")
 	gitT(t, r, "checkout", "-q", "-b", "copies")
@@ -212,6 +217,7 @@ func TestPatchesWithAMergeNeedTheSquash(t *testing.T) {
 
 // A branch whose file main took, but not its submodule pointer, is not held.
 func TestPatchesHeldCountsAnIgnoredSubmodule(t *testing.T) {
+	t.Parallel()
 	for _, ig := range append(submoduleIgnores, struct{ name, gitmodules, config string }{name: "diff.submodule=log"}) {
 		t.Run(ig.name, func(t *testing.T) {
 			r := initRepo(t)

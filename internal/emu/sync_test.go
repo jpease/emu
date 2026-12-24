@@ -29,6 +29,7 @@ func runSync(t *testing.T, host, clone string, src repo.SeedSource, env ...strin
 // commit tracks included, and ignored files where they are; a commit the bundle does not hold, or a RESET that is not
 // a full object name, resets nothing.
 func TestSyncResetMovesTheCheckedOutBranch(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	feature := repo.BranchName{Name: "feature"}
 	gitT(t, host, "checkout", "-qb", "feature")
@@ -116,6 +117,7 @@ func TestSyncResetMovesTheCheckedOutBranch(t *testing.T) {
 // A branch renamed on the host to a name above or below the old one replaces the old ref, for the synced branch and
 // the policy base; other refs stay.
 func TestSyncReplacesARefThatBlocksTheNewName(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, old, renamed string }{{"deeper", "rel", "rel/1.0"}, {"shallower", "rel/1.0", "rel"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, clone := agentClone(t)
@@ -151,6 +153,7 @@ func TestSyncReplacesARefThatBlocksTheNewName(t *testing.T) {
 
 // A reset over an unfinished merge keeps the conflicted files in its stash entry and leaves a clean clone.
 func TestSyncResetOverAnUnfinishedMerge(t *testing.T) {
+	t.Parallel()
 	host, clone := agentClone(t)
 	src, err := repo.ResolveSeedSource(context.Background(), host, &repo.BranchName{Name: "main"})
 	if err != nil {

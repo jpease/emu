@@ -62,6 +62,7 @@ func probeClones(t *testing.T, host string, clones []string, patterns ...string)
 }
 
 func TestProbeDriver(t *testing.T) {
+	t.Parallel()
 	host, clean := agentClone(t)
 	work, dirty := filepath.Join(t.TempDir(), "work"), filepath.Join(t.TempDir(), "dirty")
 	gitT(t, host, "clone", "-q", host, work)
@@ -103,6 +104,7 @@ func statusOfCloneAt(t *testing.T, host, agent string, slug repo.Slug, hostHead 
 // A clone configured to hide untracked files still has its new ones exported and counted, in the main work tree and a
 // linked one; ignored files stay nothing to lose.
 func TestStatusCountsUntrackedFilesDespiteConfig(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	slug := repo.Slug{S: "s"}
 	for _, tc := range []struct{ name, dir, branch string }{
 		{"main work tree", "", "emu-wip-export"},
@@ -148,6 +150,7 @@ func TestStatusCountsUntrackedFilesDespiteConfig(t *testing.T) {
 
 // A workspace on a branch without a commit is measured like any other, with or without other branches.
 func TestStatusOnAnUnbornBranch(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	slug := repo.Slug{S: "s"}
 	for _, otherBranches := range []bool{true, false} {
 		host, agent := agentClone(t)
@@ -177,6 +180,7 @@ func TestStatusOnAnUnbornBranch(t *testing.T) {
 }
 
 func TestStatusScript(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	host, agent := agentClone(t)
 	slug := repo.Slug{S: "s"}
 	if got := statusOfClone(t, host, agent, slug); got != (workspace.WorkState{}) {
@@ -234,6 +238,7 @@ func TestStatusScript(t *testing.T) {
 // Work left only in a stash or on a tag is work emu import has not brought back: the status probe counts it, so
 // Removable refuses the deletion without --force, and importing the export clears it again.
 func TestStatusScriptStashAndTags(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	slug := repo.Slug{S: "s"}
 	stash := func(t *testing.T, agent string) {
 		writeFile(t, agent, "stashed.txt")
@@ -324,6 +329,7 @@ func manyCommits(t *testing.T, host string, n int) {
 // than the cap: with the recorded host head the probe lists only the agent's commit, without it also the seed commit,
 // which the host holds and the status does not count.
 func TestHostStatusReadIsBoundedByTheWork(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	seed := gitT(t, host, "rev-parse", "HEAD")
 	manyCommits(t, host, 20_000)
@@ -383,6 +389,7 @@ func countingGit(host string, log *[]string) workspace.HostGit {
 // the host holds, also once the host has moved on by more commits than the haves sample: the bundle builds on the seed.
 // Without a recorded head it holds the whole history. Either imports, and the probe then finds nothing to lose.
 func TestExportWithHostHaves(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	host, agent := agentClone(t)
 	slug := repo.Slug{S: "s"}
 	seed := gitT(t, host, "rev-parse", "HEAD")
@@ -431,6 +438,7 @@ func TestExportWithHostHaves(t *testing.T) {
 // host's HEAD moved to another branch since the seed) exports them again: the bundle is fuller, not wrong, and the
 // recorded host head still keeps the common case incremental.
 func TestHostHavesLeaveOutOtherBranches(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	slug := repo.Slug{S: "s"}
 	seed := gitT(t, host, "rev-parse", "HEAD")

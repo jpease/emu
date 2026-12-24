@@ -52,6 +52,7 @@ func exportOutput(t *testing.T, repo string, haves []string, patterns ...string)
 
 // A repository of its own in the workspace is left out of the export and named; a gitlink the session committed stays.
 func TestExportLeavesOutNestedRepos(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	nestedRepo(t, filepath.Join(agent, "link"), true)
 	gitT(t, agent, "add", "link")
@@ -77,6 +78,7 @@ func TestExportLeavesOutNestedRepos(t *testing.T) {
 // An export stopped before it removed its temporary branch leaves it behind; the next one overwrites it. With HEAD on
 // a branch, a branch of that name is the session's and stays.
 func TestExportAfterAnInterruptedOne(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, ref string
 		setup     func(t *testing.T, agent string)

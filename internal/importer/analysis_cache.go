@@ -171,7 +171,7 @@ func loadAnalyses(path string) *analysisCache {
 
 // hostDigest is the part of the key that is the same for every branch of one run: everything but the branch and the
 // policy. ok is false when a part cannot be named.
-func (c *analysisCache) hostDigest(repo string) (string, bool) {
+func (c *analysisCache) hostDigest(repo string, s scanRunner) (string, bool) {
 	if c.hostDone && c.hostRepo == repo {
 		return c.hostKey, c.hostKey != ""
 	}
@@ -180,7 +180,7 @@ func (c *analysisCache) hostDigest(repo string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	scanner, git, emu := secretScanner.identity(), binaryStamp("git"), fileStamp(exe)
+	scanner, git, emu := s.identity(), binaryStamp("git"), fileStamp(exe)
 	cfg, err := reviewOutput(repo, "config", "--list", "-z")
 	if scanner == "" || git == "" || emu == "" || err != nil {
 		return "", false
@@ -204,7 +204,7 @@ func (c *analysisCache) branchKey(repo string, a Acceptance, sha, base string, c
 	if c == nil {
 		return ""
 	}
-	host, ok := c.hostDigest(repo)
+	host, ok := c.hostDigest(repo, a.secrets())
 	if !ok {
 		return ""
 	}

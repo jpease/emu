@@ -197,6 +197,7 @@ func TestBuildSizeWarnStaysQuietWhenTheRunIsCancelled(t *testing.T) {
 
 // A repo with no build output measures nothing.
 func TestStartBuildSizeWarnMeasuresNothingWithoutBuildOutput(t *testing.T) {
+	t.Parallel()
 	w := startBuildSizeWarn(context.Background(), repopkg.Slug{}, repopkg.Build{}, sys.MiB,
 		func(context.Context, repopkg.Build) (sys.Size, error) {
 			t.Error("measured a repo with no build output")

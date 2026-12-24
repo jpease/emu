@@ -138,7 +138,7 @@ func TestLandAbortDropsAJournalWhoseLandingIsNotOnTheBranch(t *testing.T) {
 				t.Errorf("HEAD %s and main %s, want %s and %s: dropping the journal moved a ref", h, m, head, main)
 			}
 			if tc.lands {
-				landInterrupt = func(string) error { return nil }
+				f.interrupt = nil
 				if err := f.land(f.plan(t, tc.apply)); err != nil || len(f.recorded) != 1 {
 					t.Fatalf("landing after the drop: %v, recorded %d", err, len(f.recorded))
 				}
@@ -225,6 +225,7 @@ func TestResumeLandRemovesAJournalThatHoldsNoLanding(t *testing.T) {
 
 // An empty journal, as a power loss leaves one, does not stop the next landing.
 func TestLandGoesAheadAfterAnEmptyJournal(t *testing.T) {
+	t.Parallel()
 	f := newLandFixture(t)
 	if err := os.MkdirAll(filepath.Dir(f.journal), 0o700); err != nil {
 		t.Fatal(err)
@@ -284,6 +285,7 @@ func TestResumeLandDoesNotActOnAForgedJournal(t *testing.T) {
 // A landing in progress keeps blocking: a new landing refuses while the journal a kill left exists, and leaves the
 // journal and the host as the kill left them. A rerun puts back a merge killed partway, and the host is as before.
 func TestLandInProgressJournalStillBlocksAndResumes(t *testing.T) {
+	t.Parallel()
 	t.Run("blocks a new landing", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
@@ -295,7 +297,7 @@ func TestLandInProgressJournalStillBlocksAndResumes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		landInterrupt = func(string) error { return nil }
+		f.interrupt = nil
 		if err := f.land(p); err == nil || !strings.Contains(err.Error(), "interrupted landing") || !strings.Contains(err.Error(), "emu land --abort") {
 			t.Fatalf("err = %v, want a refusal that names --abort", err)
 		}

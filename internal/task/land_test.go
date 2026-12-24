@@ -17,6 +17,7 @@ import (
 // holds, every branch of a running task, and a flagged branch whose base passed; a flagged branch whose base failed
 // too is taken, still flagged.
 func TestLandableLeavesOutWhatIsNotReady(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	x := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	host := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})

@@ -360,7 +360,7 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	if err := scanAdditions(repo, revs, h.branch, &r); err != nil {
 		return branchReport{}, err
 	}
-	r.secrets = scanBranch(repo, revs, hist, taken)
+	r.secrets = scanBranch(a.secrets(), repo, revs, hist, taken)
 	if r.count, err = repopkg.Git(context.Background(), repo, "rev-list", "--count", revs); err != nil {
 		r.count = "?"
 	}

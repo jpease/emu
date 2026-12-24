@@ -125,6 +125,7 @@ func TestOverCeilingImportDiscardsQuarantine(t *testing.T) {
 }
 
 func TestSweepQuarantinesKeepsFreshOnes(t *testing.T) {
+	t.Parallel()
 	objects := t.TempDir()
 	oldDir, freshDir := filepath.Join(objects, "emu-quarantine-old"), filepath.Join(objects, "emu-quarantine-new")
 	for _, d := range []string{oldDir, freshDir} {
@@ -184,6 +185,7 @@ func TestHungGitTimesOut(t *testing.T) {
 }
 
 func TestStreamDiffSanitizesAcrossChunks(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	in := strings.Repeat("é", 70000) + "\x1b[31m\u202e" // chunks of 64 KiB cut a two-byte rune
 	if err := sanitizeStream(&b, sys.Fence{}, strings.NewReader(in)); err != nil {
@@ -195,6 +197,7 @@ func TestStreamDiffSanitizesAcrossChunks(t *testing.T) {
 }
 
 func TestRevertedTextBounded(t *testing.T) {
+	t.Parallel()
 	var ts []touched
 	for i := 0; i < maxRevertedPaths+5; i++ {
 		cs := make([]string, maxPathCommits+3)
@@ -213,9 +216,9 @@ func TestRevertedTextBounded(t *testing.T) {
 }
 
 // reviewText is writeReview for the branch main as a string.
-func reviewText(repo string, h head) (string, error) {
+func reviewText(repo string, h head, a Acceptance) (string, error) {
 	var b strings.Builder
-	err := writeReview(&b, repo, h, "main", Acceptance{}, ownScope)
+	err := writeReview(&b, repo, h, "main", a, ownScope)
 	return b.String(), err
 }
 

@@ -104,6 +104,7 @@ func TestConfirmGCOnlyAsksBeforeDeleting(t *testing.T) {
 }
 
 func TestParseForceFlags(t *testing.T) {
+	t.Parallel()
 	if o, err := ParseClean([]string{"--force", "/r"}); err != nil || !o.force {
 		t.Errorf("clean --force = %+v, %v", o, err)
 	}

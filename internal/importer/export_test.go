@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseHeadState(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
 		name  string
@@ -33,6 +34,7 @@ func TestParseHeadState(t *testing.T) {
 }
 
 func TestHeadStateNotice(t *testing.T) {
+	t.Parallel()
 	const ns = "refs/agent/s"
 	for _, tc := range []struct {
 		state headState
@@ -163,6 +165,7 @@ func TestExportMidRebase(t *testing.T) {
 }
 
 func TestExportOnBranchAddsNothing(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	gitT(t, agent, "commit", "-q", "--allow-empty", "-m", "work")
 	bundle, err := runExport(t, agent)
@@ -176,6 +179,7 @@ func TestExportOnBranchAddsNothing(t *testing.T) {
 
 // Work that only a branch of the agent's under the transient name holds is exported beside HEAD, and stays in the clone.
 func TestExportKeepsBranchWithTransientName(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	gitT(t, agent, "checkout", "-q", "-b", DetachedBranch)
 	gitT(t, agent, "commit", "-q", "--allow-empty", "-m", "the agent's branch")

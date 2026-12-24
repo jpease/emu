@@ -38,6 +38,14 @@ type Acceptance struct {
 	LFS LFSSource
 
 	analyses *analysisCache // the review analysis kept across runs; set by the commands that use it, nil keeps none
+	scanner  scanRunner     // scans the branches for secrets; nil is secretScanner. Set by tests that run in parallel
+}
+
+func (a Acceptance) secrets() scanRunner {
+	if a.scanner != nil {
+		return a.scanner
+	}
+	return secretScanner
 }
 
 func (a Acceptance) retryAdvice() string {

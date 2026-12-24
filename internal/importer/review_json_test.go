@@ -40,14 +40,14 @@ func decodeReview(t *testing.T, b []byte) ReviewDoc {
 }
 
 func TestReviewJSONBranch(t *testing.T) {
+	t.Parallel()
 	host, sha := importedBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := reviewJSON(&out, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, host, "main", heads, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	doc := decodeReview(t, out.Bytes())
@@ -84,11 +84,12 @@ func TestReviewJSONBranch(t *testing.T) {
 }
 
 func TestReviewJSONAcceptedAndSecretFindings(t *testing.T) {
+	t.Parallel()
 	host, sha := importedBranch(t)
-	useScanner(t, &fakeScanner{out: leakReport(sha)})
+	scanner := &fakeScanner{out: leakReport(sha)}
 	heads, _ := importedHeads(host, "refs/agent/s")
 	var out bytes.Buffer
-	if err := reviewJSON(&out, host, "main", heads, Acceptance{Paths: []string{".claude/settings.json"}}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, host, "main", heads, Acceptance{Paths: []string{".claude/settings.json"}, scanner: scanner}, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	b := decodeReview(t, out.Bytes()).Branches[0]
@@ -105,8 +106,9 @@ func TestReviewJSONAcceptedAndSecretFindings(t *testing.T) {
 }
 
 func TestReviewJSONNoBranchesIsAnEmptyArray(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
-	if err := reviewJSON(&out, "/r", "main", nil, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, "/r", "main", nil, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(out.Bytes(), []byte(`"branches": []`)) {
@@ -115,6 +117,7 @@ func TestReviewJSONNoBranchesIsAnEmptyArray(t *testing.T) {
 }
 
 func TestParseReviewJSON(t *testing.T) {
+	t.Parallel()
 	o, err := ParseReview([]string{"--json", "--branch", "feat", "/r"})
 	if err != nil || !o.JSON || o.Branch == nil || o.Branch.String() != "feat" || o.RepoArg != "/r" {
 		t.Errorf("ParseReview = %+v, %v", o, err)
@@ -125,8 +128,8 @@ func TestParseReviewJSON(t *testing.T) {
 }
 
 func TestReviewJSONReviewedCommit(t *testing.T) {
+	t.Parallel()
 	host, sha := importedBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +146,7 @@ func TestReviewJSONReviewedCommit(t *testing.T) {
 		{&reviewedRecord{Branches: map[string]reviewedEntry{"feat": {SHA: old}}}, &old, true},
 	} {
 		var out bytes.Buffer
-		if err := reviewJSON(&out, host, "main", heads, Acceptance{}, tc.rec, ownScope); err != nil {
+		if err := reviewJSON(&out, host, "main", heads, noScan, tc.rec, ownScope); err != nil {
 			t.Fatal(err)
 		}
 		b := decodeReview(t, out.Bytes()).Branches[0]
@@ -198,10 +201,10 @@ func evilBranch(t *testing.T) (host string, h head) {
 }
 
 func TestReviewJSONSanitizesSessionText(t *testing.T) {
+	t.Parallel()
 	host, h := evilBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	var out bytes.Buffer
-	if err := reviewJSON(&out, host, "main", []head{h}, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, host, "main", []head{h}, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	doc := decodeReview(t, out.Bytes())
@@ -232,6 +235,7 @@ func TestReviewJSONSanitizesSessionText(t *testing.T) {
 }
 
 func TestReviewJSONLeavesPlainTextAlone(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	const name, subject, author = "feat/héllo-日本", "fix: ünïcode — ok ✓", "Zoë Ångström"
 	if err := os.WriteFile(filepath.Join(agent, "日本語 file.txt"), []byte("x\n"), 0o644); err != nil {
@@ -244,9 +248,8 @@ func TestReviewJSONLeavesPlainTextAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	useScanner(t, &fakeScanner{missing: true})
 	var out bytes.Buffer
-	if err := reviewJSON(&out, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, host, "main", heads, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	b := decodeReview(t, out.Bytes()).Branches[0]
@@ -259,6 +262,7 @@ func TestReviewJSONLeavesPlainTextAlone(t *testing.T) {
 }
 
 func TestSecretsDocSanitizesSessionText(t *testing.T) {
+	t.Parallel()
 	s := secretScan{state: scanDone, findings: []secretFinding{{file: evil + ".env", rule: evil, line: 3, commit: "abc"}}}
 	d := s.doc()
 	if f := d.Findings[0]; f.File != evilShown+".env" || f.Rule != evilShown {
@@ -271,6 +275,7 @@ func TestSecretsDocSanitizesSessionText(t *testing.T) {
 }
 
 func TestLargeAndRevertedDocsSanitizePaths(t *testing.T) {
+	t.Parallel()
 	ds, _ := largeDocs([]largeFile{{path: evil, size: 1}})
 	if ds[0].Path != evilShown {
 		t.Errorf("large = %+v", ds)
@@ -281,6 +286,7 @@ func TestLargeAndRevertedDocsSanitizePaths(t *testing.T) {
 }
 
 func TestBranchStatusSanitizesBranchAndKeepsRef(t *testing.T) {
+	t.Parallel()
 	host, _ := evilBranch(t)
 	slug := repopkg.Slug{S: "s"}
 	v := Verification{}
@@ -310,9 +316,9 @@ func TestBranchStatusSanitizesBranchAndKeepsRef(t *testing.T) {
 
 // A submodule pointer git is set to ignore is in the branch's files and its review list all the same.
 func TestReviewJSONListsAnIgnoredSubmodule(t *testing.T) {
+	t.Parallel()
 	for _, ig := range submoduleIgnores {
 		t.Run(ig.name, func(t *testing.T) {
-			useScanner(t, &fakeScanner{missing: true})
 			host, agent := agentClone(t)
 			ignoredSubmodule(t, host, agent, ig.gitmodules, ig.config)
 			bumpSubmodule(t, agent, "2")
@@ -322,7 +328,7 @@ func TestReviewJSONListsAnIgnoredSubmodule(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if err := reviewJSON(&out, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+			if err := reviewJSON(&out, host, "main", heads, noScan, nil, ownScope); err != nil {
 				t.Fatal(err)
 			}
 			b := decodeReview(t, out.Bytes()).Branches[0]

@@ -68,6 +68,7 @@ func listJSON(t *testing.T, h Host, out *bytes.Buffer, o ListOptions) ListDoc {
 // ls lists every task of the repo by name with the state a reader takes it in, its times, its branch count and their
 // verify result taken together, and says which task's branches could not be read.
 func TestListShowsEveryTaskInItsState(t *testing.T) {
+	t.Parallel()
 	h, out, root := listed(t)
 	d := listJSON(t, h, out, ListOptions{RepoArg: root})
 	if !d.Untrusted || len(d.Tasks) != 3 {
@@ -105,6 +106,7 @@ func TestListShowsEveryTaskInItsState(t *testing.T) {
 
 // --state keeps the tasks in that state only; a state no task is in lists none.
 func TestListFiltersByState(t *testing.T) {
+	t.Parallel()
 	h, out, root := listed(t)
 	for state, want := range map[string]string{"running": "fix-login", "waiting": "bump-deps", "imported": "add-docs"} {
 		d := listJSON(t, h, out, ListOptions{RepoArg: root, State: state})
@@ -123,6 +125,7 @@ func TestListFiltersByState(t *testing.T) {
 
 // The text form has one line per task and the session's details apart, fenced when a program reads stdout.
 func TestListText(t *testing.T) {
+	t.Parallel()
 	h, out, root := listed(t)
 	if err := List(h, ListOptions{RepoArg: root}); err != nil {
 		t.Fatal(err)
@@ -139,6 +142,7 @@ func TestListText(t *testing.T) {
 // Each flagged branch is listed with its base's state and the last lines of its output; the line names the base
 // only when every flagged branch's base agrees, and the flag stands whatever the base did.
 func TestListShowsTheBaseBesideAFlag(t *testing.T) {
+	t.Parallel()
 	h, out, root := listed(t)
 	docs := listJSON(t, h, out, ListOptions{RepoArg: root}).Tasks[0]
 	if docs.Verify == nil || *docs.Verify != importer.VerifyFlagged || len(docs.Flagged) != 1 {
@@ -160,6 +164,7 @@ func TestListShowsTheBaseBesideAFlag(t *testing.T) {
 }
 
 func TestParseState(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"", "queued", "running", "waiting", "ended", "imported", "refused"} {
 		if got, err := ParseState(s); err != nil || got != s {
 			t.Errorf("ParseState(%q) = %q, %v", s, got, err)
@@ -173,6 +178,7 @@ func TestParseState(t *testing.T) {
 }
 
 func TestVerifyOf(t *testing.T) {
+	t.Parallel()
 	b := func(vs ...string) []importer.BranchStatus {
 		var out []importer.BranchStatus
 		for _, v := range vs {

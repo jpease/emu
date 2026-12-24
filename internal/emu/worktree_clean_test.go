@@ -42,6 +42,7 @@ func writeMiB(t *testing.T, dir, name string) {
 // worktree's root, never a tracked path or source file, and the size measure counts what it removes. A worktree
 // nested in the clone is left to its own pass.
 func TestCleanCoversLinkedWorktrees(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, where string }{
 		{"nested", ".worktrees/a"},
 		{"sibling", "../wt-a"},
@@ -113,6 +114,7 @@ func TestCleanCoversLinkedWorktrees(t *testing.T) {
 
 // A worktree whose directory is gone is named, not skipped in silence, and the rest is still cleaned.
 func TestCleanNamesUnreachableWorktree(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	home := t.TempDir()
 	wt := filepath.Join(filepath.Dir(agent), "wt-gone")

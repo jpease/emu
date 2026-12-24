@@ -18,6 +18,7 @@ import (
 )
 
 func TestParseRunMinFree(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"shell"})
 	if err != nil || o.MinFree != 10*sys.GiB {
 		t.Fatalf("default --min-free = %v, %v; want 10g", o, err)
@@ -35,6 +36,7 @@ func TestParseRunMinFree(t *testing.T) {
 }
 
 func TestBuildSizeWarning(t *testing.T) {
+	t.Parallel()
 	slug := repo.Slug{S: "r-abc123"}
 	for _, c := range []struct {
 		size, limit sys.Size
@@ -56,6 +58,7 @@ func TestBuildSizeWarning(t *testing.T) {
 }
 
 func TestParseRunMaxBuild(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"shell"})
 	if err != nil || o.MaxBuild != defaultMaxBuild {
 		t.Fatalf("default --max-build = %v, %v; want 5g", o, err)
@@ -73,6 +76,7 @@ func TestParseRunMaxBuild(t *testing.T) {
 }
 
 func TestParseRunMaxHome(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"shell"})
 	if err != nil || o.MaxHome != sys.GiB {
 		t.Fatalf("default --max-home = %v, %v; want 1g", o.MaxHome, err)
@@ -88,6 +92,7 @@ func TestParseRunMaxHome(t *testing.T) {
 }
 
 func TestParseRun(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"claude"})
 	if err != nil || o.Tool != "claude" || o.RepoArg != "." || o.Net != "dev" || o.Timeout != defaultTimeout || o.Mem != nil {
 		t.Fatalf("defaults: %+v, %v", o, err)
@@ -141,6 +146,7 @@ func TestParseRun(t *testing.T) {
 }
 
 func TestRunFlags(t *testing.T) {
+	t.Parallel()
 	eight, branch := sys.Mem(8*sys.GiB), repo.BranchName{Name: "main"}
 	base := driver.RunOptions{Include: []string{"a"}}
 	for _, tc := range []struct {
@@ -193,6 +199,7 @@ func TestRunFlags(t *testing.T) {
 }
 
 func TestScanRunArgs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		args    []string
@@ -224,6 +231,7 @@ func TestScanRunArgs(t *testing.T) {
 }
 
 func TestFinishRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		o       driver.RunOptions
@@ -274,6 +282,7 @@ func TestFinishRunNamesTheToolsForATypo(t *testing.T) {
 }
 
 func TestUnimportedNote(t *testing.T) {
+	t.Parallel()
 	w := workspace.Info{Kind: workspace.KindMacOS, Slug: repo.SlugFor("/r/a")}
 	for _, tc := range []struct {
 		s    workspace.WorkState

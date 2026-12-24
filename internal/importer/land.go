@@ -354,6 +354,10 @@ type LandPlan struct {
 	Combined string
 	// CombinedVerify is the verify result of that tree (VerifyCombined); nil for a single landing or before it ran.
 	CombinedVerify *VerifyResult
+
+	// interrupt, set only by tests, stops a landing at the point it returns an error for, with no cleanup, as a kill
+	// would.
+	interrupt func(point string) error
 }
 
 // LandStep is one commit of a LandPlan, worked out on the steps before it.

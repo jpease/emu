@@ -122,6 +122,7 @@ func TestPrecheckStagedMergeOfTheHostBranch(t *testing.T) {
 
 // Each path gets the import's answer, and the host policy's accept_risky_paths are listed.
 func TestPrecheckPaths(t *testing.T) {
+	t.Parallel()
 	p := NewPrecheckPolicy(Acceptance{Paths: []string{"AGENTS.md", ".agents"}, Block: []string{"secrets"}}, "")
 	var out strings.Builder
 	blocks, err := PrecheckPaths(&out, p, []string{".claude/settings.json", "AGENTS.md", "go.mod", "src/main.go", "secrets/x"})

@@ -55,6 +55,7 @@ func (f *flow) statusOf(t *testing.T, asJSON bool) (StatusDoc, string) {
 // record already holds the conversation id; the actions stay the ones of a running task, whatever the text says. At
 // the end the activity is gone and the task's result is what it was.
 func TestStatusShowsARunningTasksActivity(t *testing.T) {
+	t.Parallel()
 	huge := strings.Repeat("y", 1<<20)
 	for _, tc := range []struct {
 		tool                  tool.Tool
@@ -154,6 +155,7 @@ func TestStatusShowsARunningTasksActivity(t *testing.T) {
 
 // What a killed runner left behind is not shown as a later session's activity.
 func TestActivityOfAnotherRunnerIsNotShown(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolOmp)
 	f.h.Session = func(_ context.Context, tk workspace.Task, _ *driver.RunOptions) (int, string, error) {
 		events := []tool.Event{{Kind: tool.EventMessage, Text: "stale"}}

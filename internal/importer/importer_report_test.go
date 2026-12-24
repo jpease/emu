@@ -12,6 +12,7 @@ import (
 )
 
 func TestFetchArgs(t *testing.T) {
+	t.Parallel()
 	base := []string{"-c", "transfer.fsckObjects=true", "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
 		"--no-write-fetch-head", "--stdin", "/b"}
 	if got := fetchArgs("/b"); !reflect.DeepEqual(got, base) {
@@ -23,6 +24,7 @@ func TestFetchArgs(t *testing.T) {
 }
 
 func TestBranchReport(t *testing.T) {
+	t.Parallel()
 	block := verdict{block: []flag{{path: ".claude/settings.json", why: "agent config"}}}
 	review := verdict{review: []flag{{path: "Makefile", why: "build, CI or toolchain"}}}
 	for _, tc := range []struct {
@@ -47,6 +49,7 @@ func TestBranchReport(t *testing.T) {
 }
 
 func TestRefScripts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		got, want string
 	}{
@@ -63,6 +66,7 @@ func TestRefScripts(t *testing.T) {
 }
 
 func TestBlockedText(t *testing.T) {
+	t.Parallel()
 	got := blockedText("/r", []head{{branch: "f", sha: "abc"}}, "")
 	want := "Nothing imported. Review the branches that change hooks or agent config, commit a context path, or carry a secret:\n" +
 		"  git -C " + sys.ShellQuote("/r") + " log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc    # f\n"
@@ -72,6 +76,7 @@ func TestBlockedText(t *testing.T) {
 }
 
 func TestImportedText(t *testing.T) {
+	t.Parallel()
 	full := strings.Repeat("ab", 20)
 	for _, tc := range []struct {
 		name   string
@@ -115,6 +120,7 @@ func TestImportedText(t *testing.T) {
 }
 
 func TestBlockCauseReason(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		c       blockCause
@@ -142,6 +148,7 @@ func TestBlockCauseReason(t *testing.T) {
 }
 
 func TestSnapshotChanges(t *testing.T) {
+	t.Parallel()
 	old := strings.Repeat("a", 40)
 	mid := strings.Repeat("b", 40)
 	nu := strings.Repeat("c", 40)
@@ -157,6 +164,7 @@ func TestSnapshotChanges(t *testing.T) {
 }
 
 func TestReviewedRecord(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "reviewed", "s.json")
 	if loadReviewed(path) != nil {
 		t.Fatal("record before any write")
@@ -209,6 +217,7 @@ func TestImportedTextLand(t *testing.T) {
 
 // The land line under a review follows the status: a branch that already landed, or whose action is withheld, gets none.
 func TestReviewLandLineFollowsStatus(t *testing.T) {
+	t.Parallel()
 	if !landAvailable {
 		t.Skip("no emu-confirm on this host")
 	}

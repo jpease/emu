@@ -378,9 +378,6 @@ func PushTo(w io.Writer, p PushPlan, ok Confirmed, journal string, pp PushPolicy
 	if err := writeJSONFile(journal, j); err != nil {
 		return doc, sys.Errorf("cannot write the push's journal: %v", err)
 	}
-	if err := landInterrupt(landStarted); err != nil {
-		return doc, err
-	}
 	if err := gitPush(repo, pub.Remote, p.Commit, pub.Head); err != nil {
 		held, rerr := remoteHead(repo, pub.Remote, pub.Head)
 		switch {
@@ -389,9 +386,6 @@ func PushTo(w io.Writer, p PushPlan, ok Confirmed, journal string, pp PushPolicy
 		case held != p.Commit:
 			return doc, errors.Join(err, removeJournal(journal))
 		}
-	}
-	if err := landInterrupt("sent"); err != nil {
-		return doc, err
 	}
 	j.Step = landPushed
 	if err := writeJSONFile(journal, j); err != nil {

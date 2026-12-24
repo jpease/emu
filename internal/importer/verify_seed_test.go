@@ -129,6 +129,7 @@ func TestVerifyBranchesBuildNoSeedWithoutJobs(t *testing.T) {
 // temporary pack included) fails the build. The seed is one pack and its index (and the reverse index git writes), all
 // written in the seed.
 func TestBuildVerifySeedLeavesTheRepoAlone(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "-b", "main")
 	commitFile(t, host, "a.txt", "a\n")
@@ -180,6 +181,7 @@ func readOnlyDirs(t *testing.T, root string) {
 
 // The seed holds the base branch's history and names its commit, even when HEAD is elsewhere.
 func TestBuildVerifySeedHoldsBase(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "-b", "main")
 	commitFile(t, host, "a.txt", "a\n")

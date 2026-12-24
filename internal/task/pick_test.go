@@ -14,7 +14,6 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
-	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -76,6 +75,7 @@ func newListed(t *testing.T) *pickFixture {
 // them, and null for a model the owner left at the tool's default: it has nothing else to tell a task a previous
 // lead started on another model from its own.
 func TestStatusResultAndListNameTheToolAndModelATaskRunsOn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		tool      tool.Tool
@@ -129,6 +129,7 @@ func TestStatusResultAndListNameTheToolAndModelATaskRunsOn(t *testing.T) {
 // A start with a listed tool and model runs that tool on that model, through the tool's own flag, and the start's
 // record line says so; a start that names neither runs the policy tool on its default.
 func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool  tool.Tool
 		model string
@@ -171,6 +172,7 @@ func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
 // A start with a tool or model the owner did not list, a model that is not a short identifier, or any choice where the
 // owner listed nothing is refused, and starts nothing: no task, no runner, no session, no slot held.
 func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		list  bool
@@ -204,11 +206,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 			if f.hasTask(t, "fix-login") || len(f.spawned) > 0 || len(f.ran) > 0 || out.Len() > 0 {
 				t.Errorf("a refused start left task %v, %d runners, %d sessions, output %q", f.hasTask(t, "fix-login"), len(f.spawned), len(f.ran), out.String())
 			}
-			slot, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
-			if err != nil {
-				t.Errorf("a refused start holds the machine slot: %v", err)
-			}
-			slot.Release()
+			f.takeWhenFree(t, "other").Release() // a refused start holds no slot
 		})
 	}
 }
@@ -216,6 +214,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 // A task sent text resumes on the model it started on, and the owner dropping that model from the list stops the
 // resume.
 func TestSendResumesOnTheTasksModel(t *testing.T) {
+	t.Parallel()
 	f := newListed(t)
 	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		f.ran = append(f.ran, o)
@@ -250,6 +249,7 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 // The runner's command line carries a start's choice and parses back to it; a resume carries none. A queued start's
 // runner is told to wait for a slot instead of taking one from a descriptor.
 func TestRunnerArgsCarryTheChoice(t *testing.T) {
+	t.Parallel()
 	tk := workspace.Task{Name: taskName(t, "fix-login"), Repo: "/r/app"}
 	o, err := ParseRunner(RunnerArgs(tk, RunnerOptions{Prompt: "p", Tool: tool.ToolCodex, Model: "gpt-5.2"})[3:])
 	if err != nil || o.Tool != tool.ToolCodex || o.Model != "gpt-5.2" || o.Prompt != "p" || o.SlotFD != slotFD || o.Wait {

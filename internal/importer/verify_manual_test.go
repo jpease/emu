@@ -101,7 +101,8 @@ func TestManualVerifyFailureRecordsManualRun(t *testing.T) {
 }
 
 func TestManualVerifyRefusals(t *testing.T) {
-	host, _, _, _ := agentWork(t)
+	t.Parallel()
+	host, _, _, _ := agentBundle(t)
 	slug := repo.Slug{S: "s"}
 	t.Run("no verify key", func(t *testing.T) {
 		f := &fakeVerifier{}
@@ -196,6 +197,7 @@ func TestManualVerifyTaskBranch(t *testing.T) {
 }
 
 func TestParseVerifyTask(t *testing.T) {
+	t.Parallel()
 	o, err := ParseVerify([]string{"--task", "fix-login", "--branch", "feat", "/r"})
 	if err != nil || o.Task == nil || o.Task.String() != "fix-login" || o.Branch.String() != "feat" || o.RepoArg != "/r" {
 		t.Errorf("ParseVerify = %+v, %v", o, err)

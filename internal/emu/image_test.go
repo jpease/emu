@@ -6,6 +6,7 @@ import (
 )
 
 func TestRenderImages(t *testing.T) {
+	t.Parallel()
 	if got := renderImages(nil); got != "" {
 		t.Errorf("no extension in use: %q, want nothing", got)
 	}

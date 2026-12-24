@@ -11,6 +11,7 @@ import (
 )
 
 func TestStaleRefs(t *testing.T) {
+	t.Parallel()
 	heads := []head{{branch: "main"}, {branch: "feat/a"}}
 	existing := []string{"refs/agent/s/feat", "refs/agent/s/feat/a", "refs/agent/s/main"}
 	if got, want := staleRefs(existing, "refs/agent/s", heads), []string{"refs/agent/s/feat"}; !reflect.DeepEqual(got, want) {
@@ -53,6 +54,7 @@ func TestImportBundlePrunesRenamedBranch(t *testing.T) {
 
 // A failing update must not leave the namespace pruned: the stale ref is deleted in the same transaction.
 func TestWriteRefsFailureKeepsImportedRefs(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "-b", "main")
 	writeFile(t, host, "README.md")
@@ -75,6 +77,7 @@ func TestWriteRefsFailureKeepsImportedRefs(t *testing.T) {
 }
 
 func TestCaseCollision(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		heads []head
@@ -131,6 +134,7 @@ func TestImportBundleRefusesCaseCollision(t *testing.T) {
 
 // A branch renamed only by case, or into a directory of its old name in another case, replaces the old ref.
 func TestWriteRefsRenamesByCase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ old, renamed string }{
 		{"Fix-login", "fix-login"}, {"Feat", "feat/a"}, {"Feat/a", "feat/a"}, {"Feat/a", "feat"},
 	} {
@@ -152,6 +156,7 @@ func TestWriteRefsRenamesByCase(t *testing.T) {
 }
 
 func TestBlockingRefs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		stale, head string
 		fold, exact bool // blocks with case folded, and without
@@ -178,6 +183,7 @@ func TestBlockingRefs(t *testing.T) {
 
 // A stale ref deleted first because of its case is put back under its own spelling when the transaction fails.
 func TestWriteRefsRestoresRefRenamedByCase(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	if gitT(t, host, "config", "--default", "false", "--get", "core.ignorecase") != "true" {
 		t.Skip("the volume is case-sensitive")
@@ -197,6 +203,7 @@ func TestWriteRefsRestoresRefRenamedByCase(t *testing.T) {
 
 // A stale ref that must go first (feat -> feat/a) is put back when the transaction fails.
 func TestWriteRefsFailureRestoresDirectoryFileRefs(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "-b", "main")
 	writeFile(t, host, "README.md")

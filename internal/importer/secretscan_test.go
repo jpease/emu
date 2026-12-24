@@ -45,6 +45,13 @@ func (f *fakeScanner) run(args, env []string) ([]byte, []byte, error) {
 	return []byte(f.out), []byte(f.err), f.exitErr
 }
 
+// noScanner and noScan stand for a host without gitleaks in the tests that run in parallel: they pass it in the
+// Acceptance, as useScanner's package variable is shared by the whole binary.
+var (
+	noScanner = &fakeScanner{missing: true}
+	noScan    = Acceptance{scanner: noScanner}
+)
+
 func useScanner(t *testing.T, s scanRunner) {
 	t.Helper()
 	old := secretScanner
@@ -67,6 +74,7 @@ func initRepo(t *testing.T) string {
 }
 
 func TestGitleaksArgsIgnoreRepoControls(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	f := &fakeScanner{out: "[]"}
 	if s := scanSecrets(f, r, "abc..def"); s.state != scanDone || len(s.findings) != 0 {
@@ -114,6 +122,7 @@ func TestGitleaksArgsIgnoreRepoControls(t *testing.T) {
 }
 
 func TestScanSecretsStates(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	for _, tc := range []struct {
 		name   string
@@ -233,7 +242,7 @@ func TestImportBundleReportsSecrets(t *testing.T) {
 			if got := r.String(); !strings.Contains(got, tc.want) || strings.Contains(got, plantedSecret) {
 				t.Errorf("review report lacks %q or shows the secret:\n%s", tc.want, got)
 			}
-			text, err := reviewText(host, heads[0]) // emu review --branch
+			text, err := reviewText(host, heads[0], Acceptance{}) // emu review --branch
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,6 +256,7 @@ func TestImportBundleReportsSecrets(t *testing.T) {
 // A finding in a file a merge takes unchanged from the host's history is the owner's; under another commit or path it
 // is the session's.
 func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	commitFile(t, agent, "a.go", "package a\n")
 	own := gitT(t, agent, "rev-parse", "HEAD")
@@ -262,9 +272,9 @@ func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
 	finding := func(file, commit string) string {
 		return `{"RuleID":"aws-access-token","StartLine":1,"File":"` + file + `","Commit":"` + commit + `"}`
 	}
-	useScanner(t, &fakeScanner{out: "[" + finding("testdata/key.txt", merge) + "," + finding("testdata/key.txt", own) + "," +
-		finding("a.go", merge) + "]"})
-	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	scanner := &fakeScanner{out: "[" + finding("testdata/key.txt", merge) + "," + finding("testdata/key.txt", own) + "," +
+		finding("a.go", merge) + "]"}
+	r, err := readBranch(host, heads[0], "main", Acceptance{scanner: scanner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +291,7 @@ func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
 // although the agent allowlisted it every way the repo can (.gitleaks.toml, .gitleaksignore, gitleaks:allow);
 // the range before it is clean.
 func TestGitleaksFindsPlantedSecret(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("gitleaks"); err != nil {
 		t.Skip("gitleaks not installed")
 	}
@@ -333,6 +344,7 @@ func TestGitleaksFindsPlantedSecret(t *testing.T) {
 // The real gitleaks, when installed: a registry proxy URL a session wrote into a lockfile is a finding, on either
 // route's address, so the import stops before a lock that works only in a session reaches the host (#243).
 func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("gitleaks"); err != nil {
 		t.Skip("gitleaks not installed")
 	}
@@ -357,6 +369,7 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 }
 
 func TestScanTextUsesEmuConfigAndReportsRuleAndLine(t *testing.T) {
+	t.Parallel()
 	f := &fakeScanner{out: `[{"RuleID":"github-pat","File":"x","StartLine":3,"Commit":""}]`}
 	res := scanText(f, "title\n\nbody ghp_xxx")
 	if res.Skipped || res.Failure != "" || len(res.Findings) != 1 || res.Findings[0] != (TextFinding{"github-pat", 3}) {
@@ -433,19 +446,20 @@ func TestScanCannotBeSidestepped(t *testing.T) {
 // A deleted file named with a trailing backslash makes gitleaks give a later finding another commit's name. A merge
 // that took the file from the host must not take such a finding with it.
 func TestMisnamedFindingIsNotDroppedAsTaken(t *testing.T) {
+	t.Parallel()
 	report := `[{"RuleID":"r","StartLine":1,"File":"z","Commit":"c1"}]`
-	useScanner(t, &fakeScanner{out: report})
+	scanner := &fakeScanner{out: report}
 	r := initRepo(t)
 	taken := map[commitPath]bool{{"c1", "z"}: true}
-	if s := scanBranch(r, "a..b", nil, taken); len(s.findings) != 0 {
+	if s := scanBranch(scanner, r, "a..b", nil, taken); len(s.findings) != 0 {
 		t.Errorf("taken finding kept: %+v", s)
 	}
 	deleted := []commitChange{{"c2", change{path: `x\`, oldMode: 0o100644}}}
-	if s := scanBranch(r, "a..b", deleted, taken); len(s.findings) != 1 || s.state != scanDone {
+	if s := scanBranch(scanner, r, "a..b", deleted, taken); len(s.findings) != 1 || s.state != scanDone {
 		t.Errorf("scan = %+v, want the finding kept", s)
 	}
 	added := []commitChange{{"c2", change{path: `y\`, newMode: 0o100644}}}
-	s := scanBranch(r, "a..b", added, taken)
+	s := scanBranch(scanner, r, "a..b", added, taken)
 	if s.state != scanFailed || len(s.findings) != 1 || !strings.Contains(s.String(), `ends in a backslash: y\`) ||
 		!strings.Contains(s.String(), "z:1  r  commit c1") {
 		t.Errorf("scan = %+v\n%s", s, s)
@@ -453,6 +467,7 @@ func TestMisnamedFindingIsNotDroppedAsTaken(t *testing.T) {
 }
 
 func TestUnscannedPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		c    change

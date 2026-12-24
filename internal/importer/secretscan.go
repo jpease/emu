@@ -215,8 +215,8 @@ func unscannedPath(log []commitChange) string {
 // from the host are dropped, and a change gitleaks cannot read fails the scan. A file header it cannot read, a deleted
 // file's included, also costs it the commit header before it, so a later finding can name another commit: with such a
 // name in the range no finding is dropped.
-func scanBranch(repo, revs string, hist []commitChange, taken map[commitPath]bool) secretScan {
-	s := scanSecrets(secretScanner, repo, revs)
+func scanBranch(scanner scanRunner, repo, revs string, hist []commitChange, taken map[commitPath]bool) secretScan {
+	s := scanSecrets(scanner, repo, revs)
 	misnamed := slices.ContainsFunc(hist, func(c commitChange) bool { return endsInBackslash(c.path) })
 	for p := range taken {
 		misnamed = misnamed || endsInBackslash(p.path)

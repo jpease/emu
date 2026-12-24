@@ -12,6 +12,7 @@ import (
 // A cancel that arrives after start opened the task and before its runner is recorded cancels it: that runner starts
 // no session, and another start of the name does not start it either.
 func TestACancelBeforeAStartsRunnerIsRecordedCancelsTheTask(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 1)
 	h := testHost(f.c)
 	sessions := 0
