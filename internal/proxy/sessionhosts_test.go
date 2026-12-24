@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -314,5 +315,49 @@ func TestSquidConfIncludesSessions(t *testing.T) {
 	}
 	if mount := "${EMU_PROXY_DIR:-./proxy}/" + sessionsDir + ":" + sessionsMount + ":ro"; !strings.Contains(read("compose.yaml"), mount) {
 		t.Errorf("compose.yaml does not mount %s", mount)
+	}
+}
+
+// While another holder has the sessions lock, a container session's start and end give up with their context: the start
+// names the lock, and the end leaves its entry. Neither gets as far as the proxy.
+func TestSessionHostsLockWaitEndsWithTheContext(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	if err := EnsureSessionsConf(ProxyDir(c)); err != nil {
+		t.Fatal(err)
+	}
+	dir, subnet := sessionsDirOf(ProxyDir(c)), netip.MustParsePrefix("172.30.64.16/28")
+	seed := func(st sessionState) sessionState {
+		return startSession(st, "emu-a-1-net", subnet, []Host{"a.example"})
+	}
+	if err := applySessions(context.Background(), dir, seed, func(context.Context, map[string]string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Not released on a failure: a call that still waited would then reach docker.
+	release, err := c.LockFile(sessionsLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, call := range map[string]func(context.Context) error{
+		"end": func(ctx context.Context) error { return EndSessionHosts(ctx, c, "emu-a-1-net") },
+		"start": func(ctx context.Context) error {
+			return StartSessionHosts(ctx, c, "emu-b-2-net", subnet, []Host{"b.example"})
+		},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- call(ctx) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), sessionsLock) {
+				t.Errorf("%s: %v; want the deadline's error naming the lock %s", what, err, sessionsLock)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s still waits for the lock after its context ended", what)
+		}
+	}
+	release()
+	if st, err := readSessionState(dir); err != nil || len(st) != 1 || st["emu-a-1-net"].Subnet != subnet {
+		t.Errorf("state %+v, %v; want the first session's entry alone", st, err)
 	}
 }

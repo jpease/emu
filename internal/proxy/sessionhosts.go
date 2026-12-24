@@ -309,9 +309,10 @@ func reconfigureIn(ctx context.Context, container string, files map[string]strin
 	return nil
 }
 
-// lockedSessions runs applySessions on c's sessions directory under the sessions lock, with the real reconfigure.
+// lockedSessions runs applySessions on c's sessions directory under the sessions lock, with the real reconfigure. The
+// wait for the lock ends with ctx.
 func lockedSessions(ctx context.Context, c *config.Config, change func(sessionState) sessionState) error {
-	release, err := c.LockFile(sessionsLock)
+	release, err := lockSessions(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -322,15 +323,16 @@ func lockedSessions(ctx context.Context, c *config.Config, change func(sessionSt
 // StartSessionHosts gives the container session on network, whose subnet is subnet, its repo's hosts, and drops the
 // hosts of any older session on an overlapping subnet (startSession). It runs once the network exists and before the
 // session's container starts; a failure must refuse the session, since the proxy may still hold another session's
-// rule for its subnet. A session without hosts, when no stale rule covers its subnet, costs no docker call. ctx is
-// the trace parent of its docker run.
+// rule for its subnet. A session without hosts, when no stale rule covers its subnet, costs no docker call. The wait
+// for the sessions lock ends with ctx, which is also the trace parent of its docker run.
 func StartSessionHosts(ctx context.Context, c *config.Config, network string, subnet netip.Prefix, hosts []Host) error {
 	return lockedSessions(ctx, c, func(st sessionState) sessionState { return startSession(st, network, subnet, hosts) })
 }
 
 // EndSessionHosts drops the hosts of the session on network, at its end. A session whose emu run dies before this
 // leaves its rule in place until a session takes an overlapping subnet (StartSessionHosts); until then no session's
-// address matches it. ctx is the trace parent of its docker run.
+// address matches it, and so does one whose end gives up waiting for the sessions lock when ctx ends. ctx is also the
+// trace parent of its docker run.
 func EndSessionHosts(ctx context.Context, c *config.Config, network string) error {
 	return lockedSessions(ctx, c, func(st sessionState) sessionState { return endSession(st, network) })
 }

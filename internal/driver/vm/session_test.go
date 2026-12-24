@@ -631,23 +631,43 @@ func TestInterruptedRecoveryIsNoFailure(t *testing.T) {
 	})
 }
 
-// A recovery cancelled by the disk floor is not an interrupted one. Recovery plans set no floor, so this one is given it.
-func TestFloorBreachDuringARecoveryIsNoInterrupt(t *testing.T) {
+// A recovery that breaches its disk floor keeps the clone and fails with the floor's error: no interrupt, and no advice
+// to discard the clone. emu import's floor is the default, emu run's its --min-free.
+func TestFloorBreachDuringARecovery(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	old := r.leftoverClone(999)
-	p, err := r.d.recoveryPlan(r.slug, r.root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.floor, r.vmFree = 10*sys.GiB, sys.GiB
 	r.pfStates = []string{filterPending}
 	r.refuseCancelled()
-	if err := r.d.recoverClone(context.Background(), p, old); err == nil || isInterrupt(err) {
-		t.Errorf("err %v; want the recovery's own error", err)
+	check := func(what string, err error, floor sys.Size) {
+		t.Helper()
+		if err == nil || isInterrupt(err) || !strings.Contains(err.Error(), "went below --min-free "+floor.String()) ||
+			strings.Contains(err.Error(), "--fresh --force") {
+			t.Errorf("%s: err %v; want the %s floor's error", what, err, floor)
+		}
+		if !exists(old) {
+			t.Fatalf("%s: the leftover was deleted", what)
+		}
 	}
-	if !exists(old) {
-		t.Error("the leftover was deleted")
+	r.vmFree = sys.GiB
+	job := importer.ExportJob{Repo: r.root, Slug: r.slug, Out: t.TempDir(), Limit: sys.GiB}
+	check("emu import", r.d.Export(context.Background(), r.idle(), job), sys.DefaultMinFree)
+
+	r.mu.Lock()
+	r.vmFree = 15 * sys.GiB
+	r.mu.Unlock()
+	o := r.opts()
+	o.MinFree = 20 * sys.GiB
+	_, err := r.runSession(o)
+	check("emu run", err, o.MinFree)
+}
+
+// checkMinFree checks that the emu-vm run args stop the VM below floor.
+func checkMinFree(t *testing.T, args []string, floor sys.Size) {
+	t.Helper()
+	i := slices.Index(args, "--min-free")
+	if i < 0 || args[i+1] != strconv.FormatInt(int64(floor), 10) {
+		t.Errorf("emu-vm run %q; want --min-free %d", args, floor)
 	}
 }
 
@@ -917,7 +937,9 @@ func TestNextRunRecoversALeftoverClone(t *testing.T) {
 	if live, err := r.d.Live(context.Background(), r.slug); err != nil || len(live) != 0 {
 		t.Fatalf("live %q, %v", live, err)
 	}
-	rc, err := r.runSession(r.opts())
+	o := r.opts()
+	o.MinFree = 3 * sys.GiB
+	rc, err := r.runSession(o)
 	if err != nil || rc != 0 {
 		t.Fatalf("rc %d, err %v", rc, err)
 	}
@@ -927,6 +949,7 @@ func TestNextRunRecoversALeftoverClone(t *testing.T) {
 	if len(got) < len(recovery) || !reflect.DeepEqual(got[:len(recovery)], recovery) || r.starts[0].args[1] != old {
 		t.Fatalf("events %q, first emu-vm %q; want the leftover exported and deleted first", got, r.starts[0].args)
 	}
+	checkMinFree(t, r.starts[0].args, o.MinFree)
 	if exists(old) {
 		t.Error("the leftover is still there")
 	}
@@ -1213,6 +1236,7 @@ func TestImportRecoversALeftoverClone(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("recovery:\n got %q\nwant %q", got, want)
 	}
+	checkMinFree(t, r.starts[0].args, sys.DefaultMinFree)
 
 	job.Limit = 3
 	if err := r.d.Export(context.Background(), r.idle(), job); err == nil || !strings.Contains(err.Error(), "exceeds") {

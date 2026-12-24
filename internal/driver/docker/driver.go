@@ -323,6 +323,9 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 	return rc, gone, nil
 }
 
+// sessionHostsEndWait bounds the end of a session's wait for the sessions lock, which a booting proxy VM holds.
+const sessionHostsEndWait = 15 * time.Second
+
 // startSessionHosts allows the repo's own hosts (D-182) from the session's subnet before anything runs on it, and drops
 // a rule a dead session left on the subnet; a failure refuses the session. end drops the session's hosts again, and
 // does nothing for a session without any. ctx is runOnNetwork's.
@@ -336,8 +339,12 @@ func (d Driver) startSessionHosts(ctx context.Context, network string, subnet ne
 		return func() {}, nil
 	}
 	return func() {
-		if err := proxy.EndSessionHosts(driver.ToolExited(ctx), d.Config, network); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		// A signal cancels ctx before the end runs, which must still wait for the lock, within its own limit.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(driver.ToolExited(ctx)), sessionHostsEndWait)
+		defer cancel()
+		if err := proxy.EndSessionHosts(ctx, d.Config, network); err != nil {
+			fmt.Fprintf(os.Stderr, "emu: the repo's hosts could not be dropped from the session's subnet (%v); "+
+				"their rule stays until a session takes that subnet again\n", err)
 		}
 	}, nil
 }

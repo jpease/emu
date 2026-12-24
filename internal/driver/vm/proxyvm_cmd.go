@@ -104,10 +104,15 @@ func (o ProxyServeCommand) Exec(c *config.Config) error { return ServeProxyVM(c,
 // (killed) left its sockets and its ready state.
 func (d *Driver) reapProxyVM() error {
 	p := d.proxyVM()
-	up, err := p.running()
-	if err != nil || up {
+	if !exists(p.dir()) {
+		return nil // the instance never ran a proxy VM
+	}
+	// Held to the end, so that no supervisor starts and publishes its state while a dead one's is cleared.
+	lock, free, err := tryLock(p.runLock())
+	if err != nil || !free {
 		return err
 	}
+	defer func() { _ = lock.Close() }()
 	st, err := p.readState()
 	if err != nil {
 		return err

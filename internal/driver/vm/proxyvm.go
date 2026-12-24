@@ -120,7 +120,10 @@ const proxyBundlesDir = "linux-proxy"
 
 // proxyState is what the supervisor publishes in state.json for the sessions and emu vm doctor.
 type proxyState struct {
-	PID   int       `json:"pid"`             // the supervisor's
+	PID int `json:"pid"` // the supervisor's
+	// Start is when that process started, which tells it from a later one with its pid; 0 from an emu before #361.
+	Start sys.ProcStart `json:"start,omitempty"`
+
 	Boot  int       `json:"boot"`            // the supervisor's boots: a sidecar started in an earlier one is gone
 	Ready bool      `json:"ready"`           // the relay and the services answer
 	Slot  int       `json:"slot"`            // the proxy VM slot it holds, while ready
@@ -151,8 +154,19 @@ func (p proxyVM) readState() (proxyState, error) {
 	return st, nil
 }
 
+// writeState publishes st as this process's, the supervisor's.
 func (p proxyVM) writeState(st proxyState) error {
-	st.PID, st.Since = os.Getpid(), time.Now()
+	st.PID = os.Getpid()
+	var err error
+	if st.Start, _, err = sys.StartOf(st.PID); err != nil {
+		return err
+	}
+	return p.putState(st)
+}
+
+// putState writes st, naming the process it already names.
+func (p proxyVM) putState(st proxyState) error {
+	st.Since = time.Now()
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -518,7 +532,7 @@ func (p proxyVM) stop(ctx context.Context, limit time.Duration, down bool) (ran 
 
 // supervisor is the running supervisor's process and when it started; pid 0 when none runs. A supervisor that holds the
 // run lock and has not written its state yet leaves the state naming an earlier one, or none, so it looks again until
-// deadline.
+// deadline. The earlier one's pid may belong to another process by now, which its recorded start time tells apart.
 func (p proxyVM) supervisor(ctx context.Context, deadline time.Time) (pid int, start sys.ProcStart, err error) {
 	late := sys.Errorf("the proxy VM's supervisor runs but its state names no process (%s)", p.stateFile())
 	err = p.poll(ctx, deadline, late, func() (bool, error) {
@@ -527,7 +541,7 @@ func (p proxyVM) supervisor(ctx context.Context, deadline time.Time) (pid int, s
 			return !up, err
 		}
 		s, ok, err := sys.StartOf(st.PID)
-		if ok {
+		if ok = ok && (st.Start == 0 || s == st.Start); ok {
 			pid, start = st.PID, s
 		}
 		return ok, err
@@ -821,11 +835,12 @@ func squidAnswers(sock string) bool {
 	return err == nil && strings.HasPrefix(line, "HTTP/")
 }
 
-// clearRun removes what a supervisor publishes, as it exits: its state becomes not ready, and the relay's sockets go.
+// clearRun removes what a supervisor publishes, as it exits or once it is dead (emu reap): its state becomes not ready,
+// still naming it, so stop never signals the reaper, and the relay's sockets go.
 func (p proxyVM) clearRun() {
 	st, _ := p.readState()
 	st.Ready = false
-	_ = p.writeState(st)
+	_ = p.putState(st)
 	_ = os.RemoveAll(p.sockDir())
 }
 

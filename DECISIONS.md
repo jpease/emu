@@ -3011,13 +3011,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#410, owner decision):** A leftover whose recovery keeps failing refuses every run.
   - The refusal from `emu run` and the failure from `emu import` both name `emu import` and
     `emu run --fresh --force`. The latter discards the clone and the never-exported work in it, and keeps `home.tar`
-    and the logins.
+    and the logins. A recovery that fails for a reason outside the clone (no slot, the disk floor) names no discard.
   - When `Destroy` deletes a started clone that was never exported (`--fresh`, `emu rm`), it prints one line naming
     it. The store's meta record holds only that clone's name, which carries the session's pid; nothing else is
     recorded.
   - Rejected: a durable lost-work record. Only a person's own `--fresh --force` or `rm --force` discards a leftover,
     schedules refuse `--fresh`, and a record needs a state file, a reader and an expiry. Also rejected: a new flag,
     which would duplicate `--fresh --force`.
+- **Amended (#359):** a recovery boot has a disk floor: `emu run`'s `--min-free`, else the default. A breach stops the
+  VM, keeps the clone and names `--min-free`. The floor is no fault of the clone, so no discard is advised.
 - **Amended (#282):** Recovering a leftover keeps what was queued after its workspace went in.
   - The store renames `pending/` to `applied/` and only then records the clone as started. An export drops
     `applied/`; if the clone is gone without one, its contents are queued again.
@@ -6064,6 +6066,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     no docker call, so a session of a repo without hosts pays nothing unless a killed session left one.
   - The session's end drops the entry and then the lease, once its tunnel is closed and before it releases the slot.
     When the reconfigure fails, the lease stays and the failure is printed.
+  - **Amended (#360):** the wait for the sessions lock ends with the start's or end's context, because a booting proxy
+    VM holds that lock. The wait retries a non-blocking `flock`. An end that gives up keeps the lease and says so. A
+    container session's start and end wait the same way; its end has a limit of its own, which a signal does not cancel.
   - `emu reap` drops the entry and the lease of a slot no process holds. It probes the slot under the sessions lock,
     so a session that takes the slot meanwhile writes its own lease after the drop.
   - `emu vm golden provision` drops a stale entry of its slot before its tunnel to the slot's `dev` shell listener.
@@ -8108,6 +8113,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     (naming the proxy VM), and reserved in every start while that proxy VM holds no slot (when it does, its slot's
     holder line counts it). They do not count for `machine_cap` (no session runs there) nor stop the reaper deleting
     unstarted clones; they keep the vm-pf rules loaded.
+  - **Amended (#361):** `state.json` also holds the supervisor's start time. A stop signals the pid only when the
+    process has that start time. A state without one, from an earlier emu, is trusted by pid. `emu reap` clears a dead
+    supervisor's ready state and keeps its pid and start time.
 - **Reason:** emu-vm stops its VM when its parent exits, so the proxy VM needs a parent that outlives any one session.
   D-013 rejects a supervisor of sessions; this one owns the proxy VM alone.
 - **Consequence:** `emu down` and `emu vm proxy stop` end it cleanly (SIGTERM); a killed supervisor takes emu-vm with

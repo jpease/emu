@@ -112,8 +112,9 @@ func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error
 }
 
 // recoveryPlan is the boot emu import makes of a leftover clone: no tool and the VM sized by policy. It has no timeout,
-// so its deadline is the moment it takes its slot and emu-vm's is the export grace after that. A Linux clone's also has
-// the admin, whose login fixes the workspace's ownership before the export (D-475): its session may have had a Docker
+// so its deadline is the moment it takes its slot and emu-vm's is the export grace after that. Its disk floor is the
+// default; emu run's recovery takes the session's --min-free instead (recoverLeftovers). A Linux clone's also has the
+// admin, whose login fixes the workspace's ownership before the export (D-475): its session may have had a Docker
 // engine.
 func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, "")
@@ -131,6 +132,7 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	pol.Apply(&o, repoRoot, driver.Defaults{})
 	p.homeExclude = o.HomeExclude
 	p.patterns = patterns
+	p.floor = sys.DefaultMinFree
 	if d.plat.linux {
 		if p.admin, err = d.admin(); err != nil {
 			return sessionPlan{}, err
@@ -140,8 +142,8 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 }
 
 // recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Any
-// failure keeps the clone. A signal ends it with exit status 130 (interrupted); a session cancelled by its disk floor
-// or lost egress keeps its error.
+// failure keeps the clone. A signal ends it with exit status 130 (interrupted). A breach of the disk floor is a
+// blocked boot's error that names --min-free; a session cancelled by lost egress keeps its error.
 func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
 	if d.plat.linux {
 		if err := checkVsockClone(clone); err != nil {
@@ -162,7 +164,11 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 		err = sys.InSpan(s.ctx, "export", s.export)
 	}
 	s.teardown(context.WithoutCancel(s.ctx), err != nil)
-	if s.breached.Load() || s.egressLost.Load() {
+	low := s.belowFloor()
+	if low && err != nil { // the clone is no worse for it, so no advice to discard it
+		return blocked(sys.Errorf("vm_dir's volume went below --min-free %s during the recovery (see above); the clone was not exported; free some space or lower --min-free", p.floor))
+	}
+	if low || s.egressLost.Load() {
 		return err
 	}
 	return sys.InterruptOr(s.ctx, err)
@@ -225,7 +231,7 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	if err != nil {
 		return err
 	}
-	rp.wait, rp.waitFlag = p.wait, p.waitFlag
+	rp.wait, rp.waitFlag, rp.floor = p.wait, p.waitFlag, p.floor
 	for _, clone := range sc.leftover {
 		if err := d.recoverClone(ctx, rp, clone); err != nil {
 			if ctx.Err() != nil || interrupted(err) {

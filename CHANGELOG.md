@@ -6,6 +6,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Fixed
+
+- The boot that exports a leftover VM clone now has a disk floor: `emu run`'s `--min-free`, else the 10 GiB default.
+  Below it the VM stops, the clone is kept and the message names `--min-free` (#359).
+- A VM session's end no longer hangs while another process, such as a booting proxy VM, holds the sessions lock. It
+  gives up after its 15 seconds and says that the repo's hosts stay on the slot for the next session or `emu reap`. An
+  interrupted session start stops waiting too. A container session's start and end, which change its repo's hosts
+  under the same lock, behave the same way (#360).
+- `emu down`, `emu reload` and `emu vm proxy stop` no longer signal an unrelated process that was given the process ID
+  of an earlier proxy VM supervisor, or `emu reap` after it cleared what a dead one left (#361).
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
