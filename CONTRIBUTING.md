@@ -9,8 +9,8 @@ Install the tools listed under [Requirements](docs/install.md#requirements). The
 
 ```sh
 just build         # bin/emu and its helpers (listed below); macOS only
-just check-fast    # vet, golangci-lint, go test, bash -n, shellcheck
-just check         # check-fast plus `docker compose config` and, when Swift is installed, vm-test
+just check-fast    # vet, golangci-lint, bash -n, shellcheck, gofmt, and a vet of the staged files; no tests
+just check         # check-fast plus go test, `docker compose config` and, when Swift is installed, vm-test
 just worktree-setup  # maintainer only: in a linked git worktree, link the main checkout's local commit hooks (a clone without them has nothing to link)
 just vm-test       # Swift unit tests of bin/emu-vm's parsing, stop logic and locks; boots no VM
 just audit         # report-only: advisories in go.mod, the lockfiles, the built emu image and the Squid image (osv-scanner)
@@ -126,7 +126,8 @@ What runs depends on the host, because emu has its container route on a Linux ho
 | proxy package | yes | yes |
 | vm package | yes | no |
 
-The `integration` job of `.github/workflows/linux.yml` runs the Linux column on every pull request. A new docker test
+The `integration` job of `.github/workflows/linux.yml` runs the Linux column on every pull request and push to `main`,
+except one that changes only documentation (`ci/changes/integration.sh` names the paths). A new docker test
 starts with `needContainerRoute(t)` when it runs the emu command, else with `needDocker(t)`. A docker or proxy test that
 lacks what it needs (Docker, an image, disk space, the network) fails; it does not skip.
 

@@ -1,0 +1,60 @@
+# Reruns a macos or release-binaries run whose job no hosted runner picked up ("The job was not acquired by Runner of
+# type hosted"), which macOS arm64 capacity shortages cause (DECISIONS D-560). A run gets at most two reruns. Nothing else
+# is rerun: not a run with a job that started and did not pass, not one cancelled by a newer push or by hand, and not a
+# tag or manual run of release-binaries, which publishes.
+#
+# GitHub starts a workflow_run workflow only from the default branch's copy of this file, with a token that can write to
+# Actions, also after a fork pull request's run. So it checks out and runs nothing from the run, and takes the run's
+# values through the environment. ci/rerun runs the script below against recorded job lists.
+name: rerun-unacquired
+on:
+  workflow_run:
+    workflows: [macos, release-binaries]
+    types: [completed]
+permissions: {}
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # read the run's jobs and rerun them
+      checks: read # read each job's annotations
+      contents: read # read the branch tip
+    steps:
+      - name: Rerun if no job got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.event.workflow.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          leave() { echo "not rerunning: $1"; exit 0; }
+          [[ $CONCLUSION == failure || $CONCLUSION == cancelled ]] || leave "the run ended in $CONCLUSION"
+          (( ATTEMPT < 3 )) || leave "this was attempt $ATTEMPT"
+          [[ $WORKFLOW == macos || $EVENT == pull_request ]] || leave "a $EVENT run of $WORKFLOW may publish"
+          jobs="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs")"
+          # `--failed` reruns every job that did not pass, so one that started keeps the whole run as it is.
+          ids="$(jq -rs '[.[].jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | if all(.[]; .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0)
+              then .[].id else empty end' <<<"$jobs")"
+          [[ -n $ids ]] || leave "a job started, or none is unfinished"
+          # A queued job that a newer push or a person cancelled has no runner either; the annotation tells them apart.
+          for id in $ids; do
+            notes="$(gh api "repos/$REPO/check-runs/$id/annotations")"
+            jq -e 'any(.[]; .message | contains("was not acquired by Runner of type hosted"))' <<<"$notes" >/dev/null ||
+              leave "job $id was cancelled for another reason"
+          done
+          # Runs of one branch share a concurrency group that cancels the run in flight.
+          tip="$(gh api "repos/$HEAD_REPO/git/matching-refs/heads/$HEAD_BRANCH" |
+            jq -r '.[] | select(.ref == "refs/heads/" + env.HEAD_BRANCH) | .object.sha')"
+          [[ $tip == "$HEAD_SHA" ]] || leave "the branch has moved on from $HEAD_SHA"
+          echo "no runner picked the job up; rerunning after attempt $ATTEMPT"
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed

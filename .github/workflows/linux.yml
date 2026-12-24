@@ -23,10 +23,38 @@ jobs:
       - run: go vet ./...
       - run: go vet -tags integration ./...
       - run: go test -count=1 ./...
+  # Whether `integration` has anything to test. It is skipped only when every changed file is documentation, which the
+  # job neither builds nor runs: docs/**/*.md and DECISIONS.md, README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md and
+  # CODE_OF_CONDUCT.md (the tests that read them run in `test`, which always runs). Every other path, other Markdown
+  # included, is code, and a renamed or deleted file counts under each of its names. A change that cannot be listed, and
+  # a failure of this job, run `integration`.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # whether the previous push's run passed
+    outputs:
+      integration: ${{ steps.files.outputs.integration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+          REPO: ${{ github.repository }}
+        run: ci/changes/integration.sh >> "$GITHUB_OUTPUT"
   # The container route's integration tests (#270), which only a Linux host can run (DECISIONS D-512): real sessions on
   # the runner's Docker, with fake keys and no secrets. The session image is pulled when image.pin pins this checkout's
   # sources, else built here.
   integration:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
