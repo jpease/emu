@@ -943,6 +943,84 @@ func TestProxyStopReportsASupervisorThatStays(t *testing.T) {
 	}
 }
 
+// The state an earlier supervisor left may name a pid that another process has since taken: stop signals a process only
+// when its start time is the recorded one. A state without a start time, an earlier emu's, stops as before.
+func TestProxyStopSignalsOnlyTheRecordedSupervisor(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		start   func(sys.ProcStart) sys.ProcStart // the state's, from the process's own
+		stopped bool
+	}{
+		{"its own start time", func(s sys.ProcStart) sys.ProcStart { return s }, true},
+		{"another start time", func(s sys.ProcStart) sys.ProcStart { return s + 1 }, false},
+		{"no start time", func(sys.ProcStart) sys.ProcStart { return 0 }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+			d := NewLinux(c)
+			d.fx.clk = newAutoClock()
+			p := d.proxyVM()
+			supervisorProcess(t, p, "echo; exec sleep 60")
+			holdRunLock(t, p)
+			st, err := p.readState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			started, ok, err := sys.StartOf(st.PID)
+			if err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			st.Start = tc.start(started)
+			b, err := json.Marshal(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, p.stateFile(), string(b))
+			ran, err := p.stop(context.Background(), 3*time.Second, false)
+			if ran != tc.stopped || (err == nil) != tc.stopped {
+				t.Errorf("stop: ran %v, %v", ran, err)
+			}
+			if now, alive, _ := sys.StartOf(st.PID); (alive && now == started) == tc.stopped {
+				t.Errorf("process %d still runs: %v; want %v", st.PID, alive, !tc.stopped)
+			}
+		})
+	}
+}
+
+// emu reap clears a dead supervisor's ready state without naming itself in it, so no stop signals the reaper.
+func TestReapProxyVMKeepsTheDeadSupervisorsProcess(t *testing.T) {
+	d := NewLinux(&config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()})
+	p := d.proxyVM()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p.stateFile(), `{"pid":12345,"start":7,"boot":2,"ready":true}`)
+	if err := d.reapProxyVM(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := p.readState(); err != nil || st.Ready || st.PID != 12345 || st.Start != 7 || st.Boot != 2 {
+		t.Errorf("state %+v, %v; want the dead supervisor's, not ready", st, err)
+	}
+}
+
+// The supervisor's state records its start time beside its pid.
+func TestProxyStateRecordsTheStartTime(t *testing.T) {
+	p := NewLinux(&config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}).proxyVM()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.writeState(proxyState{Boot: 1}); err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := sys.StartOf(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := p.readState(); err != nil || st.PID != os.Getpid() || st.Start != want {
+		t.Errorf("state %+v, %v; want pid %d started at %d", st, err, os.Getpid(), want)
+	}
+}
+
 // After emu down, a running session's watch starts no supervisor.
 func TestProxyTickAfterDown(t *testing.T) {
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}

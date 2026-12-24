@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 )
@@ -75,16 +77,36 @@ func setSlot(st sessionState, slot int, hosts []Host, verify bool) sessionState 
 }
 
 // slotHosts is where the VM slots' entries and leases live, the sessions directory dir; lock serialises its changes
-// with every other emu run's, and reconfigure applies a change.
+// with every other emu run's, giving up when its context ends, and reconfigure applies a change.
 type slotHosts struct {
 	dir         string
-	lock        func() (release func(), err error)
+	lock        func(context.Context) (release func(), err error)
 	reconfigure func(context.Context, map[string]string) error
 }
 
 func slotHostsOf(c *config.Config, reconfigure func(context.Context, map[string]string) error) slotHosts {
-	return slotHosts{dir: sessionsDirOf(ProxyDir(c)), lock: func() (func(), error) { return c.LockFile(sessionsLock) },
+	return slotHosts{dir: sessionsDirOf(ProxyDir(c)),
+		lock:        func(ctx context.Context) (func(), error) { return lockSessions(ctx, c) },
 		reconfigure: reconfigure}
+}
+
+// lockRetry is how long lockSessions leaves a held lock before it tries again.
+const lockRetry = 50 * time.Millisecond
+
+// lockSessions is c.LockFile(sessionsLock) whose wait ends with ctx: a proxy VM holds that lock while it sets up its
+// services (SessionsFiles), and a session's end has a time limit.
+func lockSessions(ctx context.Context, c *config.Config) (func(), error) {
+	for {
+		release, err := c.TryLockFile(sessionsLock)
+		if !errors.Is(err, config.ErrLockBusy) {
+			return release, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("gave up waiting for the lock %s: %w", sessionsLock, ctx.Err())
+		case <-time.After(lockRetry):
+		}
+	}
 }
 
 // start is StartSlotHosts in h.
@@ -92,7 +114,7 @@ func (h slotHosts) start(ctx context.Context, lease SlotLease, hosts []Host) err
 	if len(hosts) == 0 {
 		return h.end(ctx, lease.Slot)
 	}
-	release, err := h.lock()
+	release, err := h.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -115,7 +137,7 @@ func (h slotHosts) end(ctx context.Context, slot int) error {
 	if !hasLease(h.dir, slot) {
 		return nil
 	}
-	release, err := h.lock()
+	release, err := h.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -145,7 +167,7 @@ func (h slotHosts) reap(ctx context.Context, held func(slot int) (bool, error)) 
 	if len(leased) == 0 {
 		return nil, nil
 	}
-	release, err := h.lock()
+	release, err := h.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -179,15 +201,16 @@ func (h slotHosts) reap(ctx context.Context, held func(slot int) (bool, error)) 
 // whatever an earlier holder of the slot left there. The caller holds the slot and calls it before the session's
 // tunnel opens; a failure must refuse the session, since the proxy may still hold the earlier holder's hosts on the
 // slot. With hosts, the lease is written first, then the slot's entry, under the sessions lock. Without, it is
-// EndSlotHosts: a slot without a lease costs no lock and no docker call. reconfigure applies a change (Reconfigure).
+// EndSlotHosts: a slot without a lease costs no lock and no docker call. The wait for the lock ends with ctx.
+// reconfigure applies a change (Reconfigure).
 func StartSlotHosts(ctx context.Context, c *config.Config, lease SlotLease, hosts []Host, reconfigure func(context.Context, map[string]string) error) error {
 	return slotHostsOf(c, reconfigure).start(ctx, lease, hosts)
 }
 
 // EndSlotHosts drops slot's entry and then its lease, under the sessions lock: at the end of the session that holds
 // the slot, or before another use of the slot's listeners (golden provisioning) drops what a dead session left there.
-// The caller holds the slot. A slot without a lease needs nothing. When the reconfigure fails the lease stays, for the
-// slot's next holder or emu reap.
+// The caller holds the slot. A slot without a lease needs nothing. When the wait for the lock ends with ctx, or the
+// reconfigure fails, the lease stays, for the slot's next holder or emu reap.
 func EndSlotHosts(ctx context.Context, c *config.Config, slot int, reconfigure func(context.Context, map[string]string) error) error {
 	return slotHostsOf(c, reconfigure).end(ctx, slot)
 }

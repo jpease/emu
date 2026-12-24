@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jpease/emu/internal/config"
 )
 
 // slotRig is a sessions directory with a lock and a reconfigure that count their calls; locked says whether the lock
@@ -29,7 +32,7 @@ func newSlotRig(t *testing.T) *slotRig {
 	}
 	r := &slotRig{}
 	r.h = slotHosts{dir: sessionsDirOf(proxyDir),
-		lock: func() (func(), error) {
+		lock: func(context.Context) (func(), error) {
 			r.locks++
 			r.locked = true
 			return func() { r.locked = false }, nil
@@ -199,6 +202,58 @@ func TestSlotHostsStaleLeaseRewritten(t *testing.T) {
 		case len(next) > 0 && (!ok || l != n):
 			t.Errorf("slot 0's lease %+v (%v), want the new session's", l, ok)
 		}
+	}
+}
+
+// While another holder has the sessions lock, as a proxy VM setting up its services does, the wait for it ends with the
+// context: nothing changes, so the lease stays for the next call, which drops the entry and the lease.
+func TestSlotHostsLockWaitEndsWithTheContext(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	if err := EnsureSessionsConf(ProxyDir(c)); err != nil {
+		t.Fatal(err)
+	}
+	r := &slotRig{h: slotHosts{dir: sessionsDirOf(ProxyDir(c))}}
+	ok := func(context.Context, map[string]string) error { return nil }
+	lease := SlotLease{Slot: 0, Session: "a-1.bundle", Slug: "a", PID: 11}
+	if err := StartSlotHosts(context.Background(), c, lease, []Host{"a.example"}, ok); err != nil {
+		t.Fatal(err)
+	}
+	release, err := c.LockFile(sessionsLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for what, call := range map[string]func(context.Context) error{
+		"end": func(ctx context.Context) error { return EndSlotHosts(ctx, c, 0, ok) },
+		"start": func(ctx context.Context) error {
+			return StartSlotHosts(ctx, c, SlotLease{Slot: 0, Session: "b-2.bundle"}, []Host{"b.example"}, ok)
+		},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- call(ctx) }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), sessionsLock) {
+				t.Errorf("%s: %v; want the deadline's error naming the lock %s", what, err, sessionsLock)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s still waits for the lock after its context ended", what)
+		}
+		if l, held := r.lease(t, 0); !held || l != lease {
+			t.Fatalf("%s: lease %+v (%v), want %+v kept", what, l, held, lease)
+		}
+	}
+	release()
+	if err := EndSlotHosts(context.Background(), c, 0, ok); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.rules(t); len(got) != 0 {
+		t.Errorf("after the end: %v", got)
+	}
+	if l, held := r.lease(t, 0); held {
+		t.Errorf("the lease %+v outlived the end", l)
 	}
 }
 

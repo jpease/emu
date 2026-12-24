@@ -543,10 +543,15 @@ func (s *session) abandon(err error) (int, error) {
 	switch {
 	case s.egressLost.Load():
 		return exitEgressLost, nil
-	case s.breached.Load() || (s.vm != nil && s.vm.exited() && s.vm.rc() == vmFloor):
+	case s.belowFloor():
 		return 0, sys.Errorf("vm_dir's volume went below --min-free %s before the tool started (see above); nothing ran; free some space or lower --min-free", s.p.floor)
 	}
 	return 0, sys.InterruptOr(s.ctx, err)
+}
+
+// belowFloor reports whether the disk floor ended the boot: emu's own watch saw it, or emu-vm did first.
+func (s *session) belowFloor() bool {
+	return s.breached.Load() || (s.vm != nil && s.vm.exited() && s.vm.rc() == vmFloor)
 }
 
 // start brings the session up to the point its tool may run. Once the workspace is in the guest, the store records
@@ -913,7 +918,8 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, slotHostsEndWait)
 	defer cancel()
 	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.proxySlot(), s.d.reconfigure); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		fmt.Fprintf(os.Stderr, "emu: the repo's hosts could not be dropped from VM slot %d (%v); the slot's next session or emu reap drops them\n",
+			s.slot.proxySlot(), err)
 	}
 }
 
