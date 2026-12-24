@@ -242,18 +242,6 @@ func (f fixture) startCallerWait(t *testing.T, name, prompt, session string, wai
 	return string(out), took
 }
 
-// takeWhenFree takes the one slot of f's cap. A slot this process released stays locked until every child forked while
-// it was open has execed, which the git commands of parallel tests make observable, so the take is tried for a while.
-func (f fixture) takeWhenFree(t *testing.T, holder string) (slot machinecap.Slot) {
-	t.Helper()
-	waitFor(t, "the machine slot to be free", func() bool {
-		var err error
-		slot, err = machinecap.Take(f.c.HostStateDir, 1, holder, nil)
-		return err == nil
-	})
-	return slot
-}
-
 // waitFor polls cond for up to 20 s.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -307,7 +295,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 // cancel stops the running session, the runner imports nothing, and the task's workspace and records stay for an
 // emu import --task.
 func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	f.startCaller(t, "fix-login", "fix the login", "term")
 	waitFor(t, "the session to start", func() bool {
@@ -359,7 +347,7 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 
 // A start beyond the cap is refused at once and opens no task; a name the repo has returns that task even then.
 func TestStartRefusesAFullMachine(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
 	if err != nil {
@@ -399,7 +387,7 @@ func TestStartRefusesAFullMachine(t *testing.T) {
 // emu task start in a repo whose history was rewritten after its own workspace was seeded is refused before a runner
 // starts, and the refusal's try is the step that unblocks it: emu rm of that old workspace, not emu run --fresh.
 func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	root := repo.Path{Root: f.root}
 	parent, _ := repo.SlugOf(root)
@@ -419,7 +407,11 @@ func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
 	if spawned || f.hasTask(t, "fix-login") {
 		t.Fatal("a refused start started or opened something")
 	}
-	f.takeWhenFree(t, "next").Release() // the refused start kept no slot
+	if slot, err := machinecap.Take(f.c.HostStateDir, 1, "next", nil); err != nil {
+		t.Errorf("the refused start kept its slot: %v", err)
+	} else {
+		slot.Release()
+	}
 }
 
 // Through start a caller gets neither another repo's workspace nor a flag: the name opens a task of the repo start
@@ -506,7 +498,7 @@ func TestStartRecordsTaskYoloFromPolicyOnly(t *testing.T) {
 
 // start says when the host tree has changes the session will not see.
 func TestStartReportsUncommittedChanges(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	if err := os.WriteFile(filepath.Join(f.root, "wip.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -526,7 +518,7 @@ func TestStartReportsUncommittedChanges(t *testing.T) {
 // A start for a name the repo already has starts nothing and says so, with how to try again, whatever state the task
 // is in; the output never claims a session began.
 func TestStartOfAnExistingNameSaysNoSessionStarted(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct{ state, want string }{
 		{workspace.TaskEnded, "task fix-login already exists (ended): no new session was started and the prompt was not used; to try again, start a task of another name"},
 		{workspace.TaskRefused, "(refused): no new session was started"},
@@ -559,7 +551,7 @@ func TestStartOfAnExistingNameSaysNoSessionStarted(t *testing.T) {
 // The runner imports a clean session's work as a tick does; a refused import leaves the task refused, naming the
 // owner's import, and a failed session imports nothing.
 func TestRunnerImportsOrPauses(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name      string
 		rc        int
@@ -634,7 +626,7 @@ func TestExitedDetailNamesTheAppliedMemoryCap(t *testing.T) {
 // A session the backend ended is recorded with the reason and the limit that applied, so the lead agent can tell an
 // idle watchdog from the memory cap, the deadline and the disk floor; a plain failure carries none.
 func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	mem := sys.Mem(6 * sys.GiB)
 	for _, tc := range []struct {
 		name, reason string
@@ -685,7 +677,7 @@ func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 
 // While its session runs, the task's record carries the deadline the session's --timeout sets; once it ends, none.
 func TestRunnerRecordsTheSessionDeadlineWhileItRuns(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "fix-login"), nil); err != nil {
 		t.Fatal(err)

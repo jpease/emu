@@ -14,6 +14,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -172,7 +173,7 @@ func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
 // A start with a tool or model the owner did not list, a model that is not a short identifier, or any choice where the
 // owner listed nothing is refused, and starts nothing: no task, no runner, no session, no slot held.
 func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name  string
 		list  bool
@@ -206,7 +207,11 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 			if f.hasTask(t, "fix-login") || len(f.spawned) > 0 || len(f.ran) > 0 || out.Len() > 0 {
 				t.Errorf("a refused start left task %v, %d runners, %d sessions, output %q", f.hasTask(t, "fix-login"), len(f.spawned), len(f.ran), out.String())
 			}
-			f.takeWhenFree(t, "other").Release() // a refused start holds no slot
+			slot, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
+			if err != nil {
+				t.Errorf("a refused start holds the machine slot: %v", err)
+			}
+			slot.Release()
 		})
 	}
 }

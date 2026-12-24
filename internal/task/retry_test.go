@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -148,7 +149,7 @@ func TestATaskWhoseSessionNeverStartedStartsAgainUnderItsName(t *testing.T) {
 // A start again keeps the task's base, goes through the machine cap as a new start does (refused when full, queued with
 // --wait), and is not offered for a task whose session ran or that was cancelled.
 func TestStartAgainRefusals(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	failed := func(t *testing.T) *flow {
 		t.Helper()
 		f := newFlow(t, tool.ToolClaude)
@@ -175,7 +176,10 @@ func TestStartAgainRefusals(t *testing.T) {
 
 	t.Run("full machine", func(t *testing.T) {
 		f := failed(t)
-		held := f.takeWhenFree(t, "other")
+		held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer held.Release()
 		var r sys.Refusal
 		if err := f.startAgain(t, "x", StartOptions{}); !errors.As(err, &r) || !strings.Contains(r.What, "machine cap") || len(f.spawned) != 0 {

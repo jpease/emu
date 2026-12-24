@@ -252,7 +252,7 @@ func TestStartAgainFromALinkedWorktree(t *testing.T) {
 // The refusal of a start on a full machine repeats every --issue and names the work tree the start ran in, whose
 // branch the task would start from.
 func TestAFullMachineRefusalRepeatsTheStart(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\nissues_repo = \"acme/tracker\"\n", f.root))
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)

@@ -16,6 +16,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -142,7 +143,7 @@ func (f *flow) status(t *testing.T) workspace.TaskStatus { return f.task(t, "fix
 // holding nothing, the send resumes that id with the tool's own flags, and the resumed session's own note decides the
 // end.
 func TestQuestionWaitingSendAndTheConversationContinues(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	asks := "Started.\n\n## Questions\n- Which database should the migration target?\n"
 	for _, tc := range []struct {
 		tool        tool.Tool
@@ -170,7 +171,11 @@ func TestQuestionWaitingSendAndTheConversationContinues(t *testing.T) {
 				t.Errorf("first session ran %q; want %q", f.cv.argv[0], tc.first)
 			}
 			// A waiting task holds no key: no session runs, and the machine slot is free.
-			f.takeWhenFree(t, "other").Release()
+			slot, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
+			if err != nil {
+				t.Fatalf("a waiting task holds the machine slot: %v", err)
+			}
+			slot.Release()
 
 			if err := f.send(t, "use postgres"); err != nil {
 				t.Fatal(err)
@@ -376,7 +381,7 @@ func TestSendRecordsLengthAndHashOnly(t *testing.T) {
 // Send refuses a task that has nothing to resume, saying why and naming the command that does apply; a spawn that
 // fails leaves the task as it was, with the time it had.
 func TestSendRefusals(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFlow(t, tool.ToolClaude)
 	f.note = "## Questions\n- Which key?\n"
 	f.start(t)
@@ -435,9 +440,12 @@ func TestSendRefusals(t *testing.T) {
 	}
 
 	// A full machine refuses, never queues.
-	held := f.takeWhenFree(t, "other")
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer held.Release()
-	err := f.send(t, "go on")
+	err = f.send(t, "go on")
 	var r sys.Refusal
 	if !errors.As(err, &r) || !strings.Contains(r.What, "machine cap") || !strings.HasPrefix(r.Try, "emu task send fix-login") {
 		t.Errorf("send on a full machine: %v", err)

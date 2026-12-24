@@ -114,7 +114,7 @@ func TestTaskWithoutSeedsListsEveryBranch(t *testing.T) {
 // else the branch origin/HEAD names, which the session's options carry as Trunk. With neither there is none: the
 // branch the repo has checked out never stands in.
 func TestRunnerRecordsTheTrunkSeed(t *testing.T) {
-	t.Parallel()
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name       string
 		policyBase bool
