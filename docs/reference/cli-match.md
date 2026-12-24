@@ -22,18 +22,23 @@ Before a session of claude, codex, gemini or omp starts, `emu run` reads `<tool>
 the version the golden records. When they differ and a terminal is attached, it asks:
 
 ```text
-claude on this host is claude 2.1.352; this session would run 2.1.334 (emu's pin).
-emu has not tested claude 2.1.352: ...
-  1) keep 2.1.334 (default)
-  2) match the host: build 2.1.352 into the container image first (...)
-  3) keep 2.1.334 and stop asking about claude 2.1.352
-choose [1/2/3]:
+claude version mismatch
+
+  This host:     2.1.352  (/usr/local/bin/claude)
+  This session:  2.1.334  (pinned and tested by emu)
+
+  1) Use 2.1.334 (default)
+  2) Use 2.1.334 and don't ask again about 2.1.352
+  3) Use 2.1.352 (not tested by emu). First rebuilds
+     the container image: a few minutes.
+
+Choose [1/2/3]:
 ```
 
-- **Keep** runs the session on the version shown.
-- **Match** builds the host's version into the artifact this session runs, then starts the session on it.
-- **Stop asking** keeps the version and records your answer for that tool and host version. A later host version is
-  asked about again.
+- **1** runs the session on the version shown.
+- **2** keeps the version and records your answer for that tool and host version. A later host version is asked about
+  again.
+- **3** builds the host's version into the artifact this session runs, then starts the session on it.
 
 emu has not tested the host's version. The key forwarder refuses an `anthropic-beta` header it has not reviewed, so a
 newer claude can fail at its first request. omp's settings overlay (`image/omp-settings.yml`) is written for one omp

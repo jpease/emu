@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/clipin"
+	"github.com/jpease/emu/internal/clipin/clipintest"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
@@ -152,8 +153,8 @@ func TestCLIHookSilentCases(t *testing.T) {
 	}
 }
 
-// At a terminal the three answers: keep (the default), match (the route's match with the host's version) and keep
-// while stopping the question for that host version. A refused match runs the session anyway and says why.
+// At a terminal the three answers: keep (the default), keep while stopping the question for that host version, and
+// match (the route's match with the host's version). A refused match runs the session anyway and says why.
 func TestCLIHookAnswers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -161,9 +162,9 @@ func TestCLIHookAnswers(t *testing.T) {
 		matchErr           error
 	}{
 		{"\n", "", "running claude 2.1.334", nil},
-		{"2\n", "match claude 2.1.352", "matched: this session runs claude 2.1.352 (emu pins reset removes the override)\nnote: other extensions keep theirs", nil},
-		{"2\n", "match claude 2.1.352", "claude 2.1.352 not matched: npm has no x; running claude 2.1.334", clipin.MatchError{Why: "npm has no x"}},
-		{"3\n", "", "will not ask about claude 2.1.352 again", nil},
+		{"3\n", "match claude 2.1.352", "matched: this session runs claude 2.1.352 (emu pins reset removes the override)\nnote: other extensions keep theirs", nil},
+		{"3\n", "match claude 2.1.352", "claude 2.1.352 not matched: npm has no x; running claude 2.1.334", clipin.MatchError{Why: "npm has no x"}},
+		{"2\n", "", "will not ask about claude 2.1.352 again", nil},
 	} {
 		var out bytes.Buffer
 		h, calls := hookFor(t, sys.Console{In: strings.NewReader(tc.answer), Out: &out, TTY: true}, "2.1.352")
@@ -177,13 +178,32 @@ func TestCLIHookAnswers(t *testing.T) {
 		if got := strings.Join(*calls, ","); got != tc.call {
 			t.Errorf("%q: calls %q, want %q", tc.answer, got, tc.call)
 		}
-		if !strings.Contains(out.String(), tc.says) || !strings.Contains(out.String(), "emu has not tested claude 2.1.352") {
+		if !strings.Contains(out.String(), tc.says) || !strings.Contains(out.String(), "2.1.334  (pinned and tested by emu)") ||
+			!strings.Contains(out.String(), "3) Use 2.1.352 (not tested by emu)") {
 			t.Errorf("%q: output %q", tc.answer, out.String())
 		}
 		st, _ := h.store.Read()
-		if st.Quieted(tool.ToolClaude, "2.1.352") != (tc.answer == "3\n") {
+		if st.Quieted(tool.ToolClaude, "2.1.352") != (tc.answer == "2\n") {
 			t.Errorf("%q: quiet %v", tc.answer, st.Quiet)
 		}
+	}
+}
+
+// With an override active the session's version is not emu's pin, and the prompt does not call it tested; a host back
+// at emu's pin is not called untested.
+func TestCLIHookAskNamesAnOverride(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	h, _ := hookFor(t, sys.Console{In: strings.NewReader("\n"), Out: &out, TTY: true}, "2.1.334")
+	state := t.TempDir()
+	clipintest.Override(t, state, tool.ToolClaude, "2.1.352")
+	h.store = clipin.Open(state)
+	h.route.runs = func(tl tool.Tool, a clipin.Active, _ bool) string { return a.Manifest().Version(tl) }
+	if err := h.run(context.Background(), tool.ToolClaude); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "2.1.352  (your override; not tested by emu)") || !strings.Contains(s, "3) Use 2.1.334. First") {
+		t.Errorf("output %q", s)
 	}
 }
 

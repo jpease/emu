@@ -49,7 +49,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 		return cliRoute{
 			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
 			others:  "image extensions other than this repo's keep the CLIs they were built with until: emu build refresh && emu vm golden linux",
-			cost:    "the session image in a build VM, then the Linux golden: many minutes, and every Linux VM session on this host runs it",
+			cost:    "the image that all Linux VM sessions on this host use: many minutes",
 			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
 			runs:    activeVersion,
 			rebuild: func(ctx context.Context) error { return vmdriver.RebuildLinuxVM(ctx, c, ext) },
@@ -61,7 +61,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 		golden := func() (map[tool.Tool]string, bool) { return vmdriver.MacGoldenCLIs(c, o.Golden) }
 		return cliRoute{
 			what: "the macOS golden", fix: "emu vm golden provision", warn: true,
-			cost: "a new macOS golden: an hour or more, and every macOS VM session on this host runs it",
+			cost: "the macOS image that all macOS VM sessions on this host use: an hour or more",
 			behind: func(_ context.Context, a clipin.Active) bool {
 				have, ok := golden()
 				if !ok {
@@ -137,13 +137,13 @@ var cliCheck = func(ctx context.Context, c *config.Config, d driver.Driver, o *d
 // the answers of the match prompt
 const (
 	keepPin = iota
-	matchHost
 	keepQuiet
+	matchHost
 )
 
 // run checks t: it says what the store dropped or suspended, offers to rebuild the route's artifact when it is behind
 // the active pins, then compares the host's t with the version the session runs and, when they differ, asks whether to
-// keep it, match the host, or keep it and stop asking for that host version. Without a terminal, with --no-input or
+// keep it, keep it and stop asking for that host version, or match the host. Without a terminal, with --no-input or
 // with a trial golden it only warns. A refused or failed match runs the session on what it had, saying why.
 func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 	st, active, err := h.load()
@@ -169,7 +169,11 @@ func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 			bin, t, host, runs, whose, t)
 		return nil
 	}
-	return h.answer(ctx, h.ask(t, host, runs, whose, bin), t, host, runs)
+	choice, err := h.ask(t, host, runs, bin, active)
+	if err != nil {
+		return err
+	}
+	return h.answer(ctx, choice, t, host, runs)
 }
 
 // load prunes the store, saying what it dropped or suspended, and returns it with the active pins it makes.
@@ -277,22 +281,39 @@ func pinsNamed(a clipin.Active) string {
 	return "emu's pins"
 }
 
-// ask puts the three-way question and reads one line: 2 matches, 3 keeps and stops asking, anything else (an empty
-// line, end of input) keeps the version the session runs.
-func (h cliHook) ask(t tool.Tool, host, runs, whose, bin string) int {
-	h.say("%s on this host is %s %s; this session would run %s (%s).\n", bin, t, host, runs, whose)
-	h.say("emu has not tested %s %s: the key forwarder refuses an anthropic-beta header it has not reviewed, and omp's settings are written for one omp version.\n", t, host)
-	h.say("  1) keep %s (default)\n  2) match the host: build %s into %s first (%s)\n  3) keep %s and stop asking about %s %s\nchoose [1/2/3]: ",
-		runs, host, h.route.what, h.route.cost, runs, t, host)
+// ask puts the three-way question and reads one line: 2 keeps and stops asking, 3 matches, anything else (an empty
+// line, end of input) keeps the version the session runs. It says which of the two versions emu has tested: its own
+// pin, and no other.
+func (h cliHook) ask(t tool.Tool, host, runs, bin string, active clipin.Active) (int, error) {
+	m, err := clipin.ParseManifest(active.Embedded.Package)
+	if err != nil {
+		return keepPin, err
+	}
+	pin := m.Version(t)
+	ran := "not emu's pin"
+	switch runs {
+	case pin:
+		ran = "pinned and tested by emu"
+	case active.Overrides[t]:
+		ran = "your override; not tested by emu"
+	}
+	untested := " (not tested by emu)"
+	if host == pin {
+		untested = ""
+	}
+	width := max(len(host), len(runs))
+	h.say("%s version mismatch\n\n  This host:     %-*s  (%s)\n  This session:  %-*s  (%s)\n\n", t, width, host, bin, width, runs, ran)
+	h.say("  1) Use %s (default)\n  2) Use %s and don't ask again about %s\n  3) Use %s%s. First rebuilds\n     %s.\n\nChoose [1/2/3]: ",
+		runs, runs, host, host, untested, h.route.cost)
 	line, err := readLine(h.con.In)
 	if err != nil {
-		return keepPin
+		return keepPin, nil
 	}
 	switch strings.TrimSpace(line) {
 	case "2":
-		return matchHost
+		return keepQuiet, nil
 	case "3":
-		return keepQuiet
+		return matchHost, nil
 	}
-	return keepPin
+	return keepPin, nil
 }

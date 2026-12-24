@@ -6,6 +6,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Changed
+
+- The host version mismatch prompt of `emu run` is laid out as a comparison, says which version emu has tested, and
+  lists the rebuild last: **2** now keeps the version and stops asking, **3** matches the host.
+
 ### Fixed
 
 - Matching the host's agent CLI version no longer fails with npm's "double-loading config" error: the lock generator
