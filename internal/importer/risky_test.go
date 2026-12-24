@@ -253,30 +253,6 @@ func TestLookalikePathsBlock(t *testing.T) {
 	}
 }
 
-func TestFoldPath(t *testing.T) {
-	for r, s := range asciiFolds {
-		if got := foldPath("a" + string(r) + "b"); got != "a"+s+"b" {
-			t.Errorf("foldPath(%U) = %q, want %q", r, got, "a"+s+"b")
-		}
-	}
-	for _, same := range [][2]string{{"\u00e9", "e\u0301"}, {"\ud55c\uae00", "\u1112\u1161\u11ab\u1100\u1173\u11af"}, {"x/\u2260", "x/=\u0338"}} {
-		if a, b := foldPath(same[0]), foldPath(same[1]); a != b {
-			t.Errorf("foldPath(%+q) = %+q, foldPath(%+q) = %+q", same[0], a, same[1], b)
-		}
-	}
-	if got := foldPath("Src/.LFSConfig\t;"); got != "src/.lfsconfig\t;" {
-		t.Errorf("ASCII = %q", got)
-	}
-	if foldPath("cafe") == foldPath("caf\u00e9") {
-		t.Error("cafe and café compare equal")
-	}
-	for _, p := range []string{"\u0301", "a/\u0301"} {
-		if got := foldPath(p); !strings.HasSuffix(got, "\ufffd") {
-			t.Errorf("foldPath(%+q) = %+q", p, got)
-		}
-	}
-}
-
 // The wider comparison never accepts: an entry for the plain name leaves another spelling blocked, and a spelling of
 // an executable path counts as that path.
 func TestLookalikeIsNotAccepted(t *testing.T) {

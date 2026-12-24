@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jpease/emu/internal/foldpath"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -128,7 +129,7 @@ type rule struct {
 	pattern string // the path pattern match tests, "" for a rule that tests the modes (rulesDigest keys the review cache on it)
 }
 
-// pathRule matches case-insensitively and by foldPath: on the default macOS filesystem .Claude/settings.json is
+// pathRule matches case-insensitively and by foldpath.Fold: on the default macOS filesystem .Claude/settings.json is
 // .claude/settings.json, and .lfscon\ufb01g is .lfsconfig.
 func pathRule(r risk, why, pattern string) rule {
 	re := regexp.MustCompile(`(?i)` + pattern)
@@ -136,7 +137,7 @@ func pathRule(r risk, why, pattern string) rule {
 		if re.MatchString(c.path) {
 			return true
 		}
-		folded := foldPath(c.path)
+		folded := foldpath.Fold(c.path)
 		return folded != c.path && re.MatchString(folded)
 	}
 	return rule{r, why, match, pattern}

@@ -6,6 +6,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Fixed
+
+- The "HOME changed" notice now checks watched directories 8 levels down, up from 3, and says which watched path holds
+  directories at that limit that it did not look into. The first start after the upgrade counts the newly reached files
+  once, one line per watched path.
+- The "HOME changed" notice on macOS now names hard-linked files. On both routes it names a linked directory above a
+  watched path, and past 500 entries it checks the shallowest ones. On macOS it matches names in any letter case. It
+  says when a watched path could not be listed, and says to treat HOME as changed when the check fails.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

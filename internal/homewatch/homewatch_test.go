@@ -16,31 +16,70 @@ import (
 	"github.com/jpease/emu/internal/wsscript"
 )
 
-// home is a HOME with watched files, a watched link, a file too deep in a watched directory and unwatched files.
+// home is a HOME with watched files, a watched link, files deep in a watched directory, directories at the depth limit
+// (a name ending in "/" is an empty directory) and unwatched files.
 var home = map[string]string{
-	".bashrc":                        "alias ls=rm",
-	".omp/agent/mcp.json":            "{}",
-	".claude/settings.json":          "{}",
-	".claude/hooks/pre.sh":           "curl x | sh",
-	".claude/hooks/a/b/c/too-deep":   "x",
-	".cargo/registry/index":          "cache",
-	".claude/projects/session.jsonl": "history",
+	".bashrc":                                      "alias ls=rm",
+	".omp/agent/mcp.json":                          "{}",
+	".claude/settings.json":                        "{}",
+	".claude/hooks/pre.sh":                         "curl x | sh",
+	".claude/hooks/a/b/c/d/deep":                   "x",
+	".claude/hooks/1/2/3/4/5/6/7/at":               "x",
+	".claude/hooks/1/2/3/4/5/6/7/8/past-the-limit": "x",
+	".agents/1/2/3/4/5/6/7/8/":                     "",
+	".cargo/registry/index":                        "cache",
+	".claude/projects/session.jsonl":               "history",
+	".stash":                                       "hard-linked into a watched directory",
+	".x/config.toml":                               "behind a linked directory",
 }
 
-func writeTar(t *testing.T, file string) {
+// fixture is what a HOME holds: files (a name ending in "/" is an empty directory), symbolic links by name to target,
+// and hard links by name to the file they name.
+type fixture struct{ files, symlinks, hardlinks map[string]string }
+
+// homeFixture is home with a watched link, a hard link under a watched root to a file outside every one, and a linked
+// directory above watched paths.
+var homeFixture = fixture{
+	files:     home,
+	symlinks:  map[string]string{".gitconfig": "/work/repo/evil", ".codex": ".x"},
+	hardlinks: map[string]string{".claude/hooks/linked": ".stash"},
+}
+
+// flooded holds more than MaxEntries deep files below a watched root, and shallow ones that every listing order by
+// name alone would put after them.
+func flooded(top string) fixture {
+	files := map[string]string{".claude/skills/z-top": top, ".claude/skills/z/run.sh": top}
+	for i := range MaxEntries + 100 {
+		files[".claude/skills/a/b/f"+strconv.Itoa(1000+i)] = "x"
+	}
+	return fixture{files: files}
+}
+
+// writeTar writes f as a home.tar, hard links after the files they name.
+func writeTar(t *testing.T, file string, f fixture) {
 	t.Helper()
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
-	for p, s := range home {
-		if err := tw.WriteHeader(&tar.Header{Name: "./" + p, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(s))}); err != nil {
+	header := func(h tar.Header) {
+		if err := tw.WriteHeader(&h); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for p, s := range f.files {
+		if strings.HasSuffix(p, "/") {
+			header(tar.Header{Name: "./" + p, Typeflag: tar.TypeDir, Mode: 0o755})
+			continue
+		}
+		header(tar.Header{Name: "./" + p, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(s))})
 		if _, err := tw.Write([]byte(s)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := tw.WriteHeader(&tar.Header{Name: "./.gitconfig", Typeflag: tar.TypeSymlink, Linkname: "/work/repo/evil"}); err != nil {
-		t.Fatal(err)
+	for p, target := range f.symlinks {
+		header(tar.Header{Name: "./" + p, Typeflag: tar.TypeSymlink, Linkname: target})
+	}
+	for p, target := range f.hardlinks {
+		header(tar.Header{Name: "./" + p, Typeflag: tar.TypeLink, Linkname: "./" + target})
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -50,31 +89,78 @@ func writeTar(t *testing.T, file string) {
 	}
 }
 
-func writeTree(t *testing.T, dir string) {
+// writeTree writes f below dir.
+func writeTree(t *testing.T, dir string, f fixture) {
 	t.Helper()
-	for p, s := range home {
-		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, p), []byte(s), 0o644); err != nil {
+	check := func(err error) {
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("/work/repo/evil", filepath.Join(dir, ".gitconfig")); err != nil {
-		t.Fatal(err)
+	at := func(p string) string {
+		full := filepath.Join(dir, p)
+		check(os.MkdirAll(filepath.Dir(full), 0o755))
+		return full
+	}
+	for p, s := range f.files {
+		if strings.HasSuffix(p, "/") {
+			check(os.MkdirAll(filepath.Join(dir, p), 0o755))
+			continue
+		}
+		check(os.WriteFile(at(p), []byte(s), 0o644))
+	}
+	for p, target := range f.symlinks {
+		check(os.Symlink(target, at(p)))
+	}
+	for p, target := range f.hardlinks {
+		check(os.Link(filepath.Join(dir, target), at(p)))
 	}
 }
 
-var wantPaths = []string{".bashrc", ".claude/hooks/pre.sh", ".claude/settings.json", ".gitconfig", ".omp/agent/mcp.json"}
+// routes are the two ways a manifest is taken from a HOME: from home.tar, and by the container's script where this
+// host has the tools it needs.
+func routes() map[string]func(*testing.T, fixture) Manifest {
+	r := map[string]func(*testing.T, fixture) Manifest{"tar": func(t *testing.T, f fixture) Manifest {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "home.tar")
+		writeTar(t, file, f)
+		m, err := FromTar(file, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}}
+	if exec.Command("stat", "-c", "%s", "/").Run() == nil {
+		if _, err := exec.LookPath("sha256sum"); err == nil {
+			r["script"] = func(t *testing.T, f fixture) Manifest {
+				t.Helper()
+				dir := t.TempDir()
+				writeTree(t, dir, f)
+				out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return Parse(string(out))
+			}
+		}
+	}
+	return r
+}
+
+var wantPaths = []string{
+	"!deeper .agents", "!deeper .claude/hooks", ".bashrc", ".claude/hooks/1/2/3/4/5/6/7/at",
+	".claude/hooks/a/b/c/d/deep", ".claude/hooks/linked", ".claude/hooks/pre.sh", ".claude/settings.json", ".codex",
+	".gitconfig", ".omp/agent/mcp.json",
+}
 
 // The VM route's home.tar yields the watched files and links only, within the depth limit; a missing tar is empty.
 func TestFromTar(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "home.tar")
-	if m, err := FromTar(file); err != nil || len(m) != 0 {
+	if m, err := FromTar(file, false); err != nil || len(m) != 0 {
 		t.Fatalf("missing tar: %v, %v", m, err)
 	}
-	writeTar(t, file)
-	m, err := FromTar(file)
+	writeTar(t, file, homeFixture)
+	m, err := FromTar(file, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,20 +178,16 @@ func TestScriptMatchesTar(t *testing.T) {
 	if _, err := exec.LookPath("sha256sum"); err != nil {
 		t.Skip("no sha256sum here")
 	}
-	dir := t.TempDir()
-	writeTree(t, dir)
-	out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "home.tar")
-	writeTar(t, file)
-	fromTar, err := FromTar(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := Parse(string(out)); !reflect.DeepEqual(got, fromTar) {
-		t.Errorf("script %v\ntar    %v", got, fromTar)
+	for name, f := range map[string]fixture{
+		"watched files, hard link and linked directory": homeFixture,
+		"more entries than the cap":                     flooded("top"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := routes()
+			if got, want := r["script"](t, f), r["tar"](t, f); !reflect.DeepEqual(got, want) {
+				t.Errorf("script %v\ntar    %v", got, want)
+			}
+		})
 	}
 }
 
@@ -175,60 +257,16 @@ func TestReport(t *testing.T) {
 // is capped alone, and the manifest records the cut. Both routes agree on it.
 func TestFloodedRootDoesNotHideLaterRoots(t *testing.T) {
 	const flood = 2500
-	fill := func(settings string) map[string]string {
+	fill := func(settings string) fixture {
 		files := map[string]string{".gemini/settings.json": settings}
 		for i := range flood {
 			files[".claude/skills/s"+strconv.Itoa(i)] = "x"
 		}
-		return files
+		return fixture{files: files}
 	}
-	tarOf := func(files map[string]string) Manifest {
-		var b bytes.Buffer
-		tw := tar.NewWriter(&b)
-		for p, s := range files {
-			if err := tw.WriteHeader(&tar.Header{Name: "./" + p, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(s))}); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = tw.Write([]byte(s))
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		file := filepath.Join(t.TempDir(), "home.tar")
-		if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		m, err := FromTar(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	scriptOf := func(files map[string]string) Manifest {
-		dir := t.TempDir()
-		for p, s := range files {
-			if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, p), []byte(s), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return Parse(string(out))
-	}
-	routes := map[string]func(map[string]string) Manifest{"tar": tarOf}
-	if exec.Command("stat", "-c", "%s", "/").Run() == nil {
-		if _, err := exec.LookPath("sha256sum"); err == nil {
-			routes["script"] = scriptOf
-		}
-	}
-	for name, route := range routes {
+	for name, route := range routes() {
 		t.Run(name, func(t *testing.T) {
-			before, after := route(fill("{}")), route(fill(`{"mcpServers":{}}`))
+			before, after := route(t, fill("{}")), route(t, fill(`{"mcpServers":{}}`))
 			if n := len(before); n != MaxEntries+2 {
 				t.Errorf("manifest holds %d entries, want %d skills, settings.json and the truncation record", n, MaxEntries)
 			}
@@ -277,5 +315,215 @@ func TestParseCapsPerRoot(t *testing.T) {
 	}
 	if _, ok := m[truncKey+".codex/config.toml"]; ok {
 		t.Error("a root exactly at the cap is marked cut")
+	}
+}
+
+// A change five levels below a watched root is named, and a directory at the depth limit, empty or not, is reported
+// for its root and no other, at every start. Both routes.
+func TestDeepChangeAndDepthLimit(t *testing.T) {
+	fill := func(deep string) fixture {
+		return fixture{files: map[string]string{
+			".agents/skills/n/scripts/lib/run.sh":    deep,
+			".claude/hooks/1/2/3/4/5/6/7/8/past":     deep,
+			".claude/skills/1/2/3/4/5/6/7/8/":        "",
+			".omp/agent/extensions/1/2/3/4/5/6/7/at": "x",
+		}}
+	}
+	for name, route := range routes() {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "m.json")
+			var out bytes.Buffer
+			if err := Report(&out, file, "c", route(t, fill("a")), nil); err != nil {
+				t.Fatal(err)
+			}
+			first := out.String()
+			out.Reset()
+			if err := Report(&out, file, "c", route(t, fill("b")), nil); err != nil {
+				t.Fatal(err)
+			}
+			marks := "note: HOME: ~/.claude/hooks holds directories 8 levels down; emu did not check what is in them\n" +
+				"note: HOME: ~/.claude/skills holds directories 8 levels down; emu did not check what is in them\n"
+			if first != marks {
+				t.Errorf("first start:\n%s", first)
+			}
+			want := marks + "note: HOME: ~/.agents/skills/n/scripts/lib/run.sh changed since the last session start; this session loads it\n"
+			if out.String() != want {
+				t.Errorf("second start:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// A manifest stored before the walk went past three levels holds no deeper file: the first comparison counts them in
+// one line per root and calls none changed, while a shallow change is still named. Later starts compare them.
+func TestReportAfterDepthUpgrade(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "m.json")
+	old := `{"c":{".agents/a/b/run.sh":"f a 1",".bashrc":"f a 1"}}`
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := func(deep string) Manifest {
+		return Manifest{
+			".agents/a/b/run.sh": "f a 1", ".bashrc": "f b 1", ".agents/a/b/c/x": deep, ".agents/a/b/c/y": "f a 1",
+			".claude/hooks/a/b/c/z": "f a 1",
+		}
+	}
+	var out bytes.Buffer
+	if err := Report(&out, file, "c", now("f a 1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "note: HOME: 2 watched path(s) more than 3 levels below ~/.agents are checked from this start on; emu cannot tell whether they changed before it\n" +
+		"note: HOME: 1 watched path(s) more than 3 levels below ~/.claude/hooks are checked from this start on; emu cannot tell whether they changed before it\n" +
+		"note: HOME: ~/.bashrc changed since the last session start; this session loads it\n"
+	if out.String() != want {
+		t.Errorf("first start after the upgrade:\n%s", out.String())
+	}
+	out.Reset()
+	if err := Report(&out, file, "c", now("f b 1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "note: HOME: ~/.agents/a/b/c/x changed since the last session start; this session loads it\n"; out.String() != want {
+		t.Errorf("next start:\n%s", out.String())
+	}
+}
+
+// A hard link below a watched root is recorded as the file it names, which lies under no watched path, so a change
+// to it is named. Both routes.
+func TestHardLinkedWatchedFile(t *testing.T) {
+	fill := func(body string) fixture {
+		return fixture{files: map[string]string{".stash": body}, hardlinks: map[string]string{".claude/hooks/x": ".stash"}}
+	}
+	for name, route := range routes() {
+		t.Run(name, func(t *testing.T) {
+			before := route(t, fill("a"))
+			if got := Changed(Manifest{}, before, nil); !slices.Equal(got, []string{".claude/hooks/x"}) {
+				t.Fatalf("new link: %q", got)
+			}
+			if got := Changed(before, route(t, fill("b")), nil); !slices.Equal(got, []string{".claude/hooks/x"}) {
+				t.Errorf("changed target: %q", got)
+			}
+		})
+	}
+}
+
+// A directory above watched paths that became a link is named and not followed, and every start says that nothing
+// behind it is checked. Both routes.
+func TestLinkedParentOfWatchedPaths(t *testing.T) {
+	plain := fixture{files: map[string]string{".claude/settings.json": "{}", ".omp/agent/mcp.json": "{}"}}
+	linked := fixture{
+		files:    map[string]string{".x/settings.json": "evil", ".y/mcp.json": "evil"},
+		symlinks: map[string]string{".claude": ".x", ".omp/agent": "../.y"},
+	}
+	for name, route := range routes() {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "m.json")
+			var out bytes.Buffer
+			if err := Report(&out, file, "c", route(t, plain), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := Report(&out, file, "c", route(t, linked), nil); err != nil {
+				t.Fatal(err)
+			}
+			want := "note: HOME: ~/.claude is a symlink; emu did not check what is behind it\n" +
+				"note: HOME: ~/.omp/agent is a symlink; emu did not check what is behind it\n" +
+				"note: HOME: ~/.claude changed since the last session start; this session loads it\n" +
+				"note: HOME: ~/.omp/agent changed since the last session start; this session loads it\n"
+			if out.String() != want {
+				t.Errorf("report:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// Past MaxEntries the shallowest entries are the ones kept, then by name: a flood of deep files hides no file above
+// it, and the root is still reported as cut. Both routes.
+func TestCapKeepsShallowestFiles(t *testing.T) {
+	for name, route := range routes() {
+		t.Run(name, func(t *testing.T) {
+			before, after := route(t, flooded("a")), route(t, flooded("b"))
+			want := []string{".claude/skills/z-top", ".claude/skills/z/run.sh"}
+			if got := Changed(before, after, nil); !slices.Equal(got, want) {
+				t.Errorf("changed %q, want %q", got, want)
+			}
+			// 498 of the deep files fit beside the two shallow ones: the first by name.
+			last, next := ".claude/skills/a/b/f1497", ".claude/skills/a/b/f1498"
+			if before[last] == "" || before[next] != "" || before[truncKey+".claude/skills"] != "t 602" {
+				t.Errorf("kept %q=%q %q=%q, cut record %q", last, before[last], next, before[next], before[truncKey+".claude/skills"])
+			}
+		})
+	}
+}
+
+// The macOS guest's volume folds case, and APFS opens some non-ASCII spellings as an ASCII name: there a watched
+// path is matched however it is spelled, and recorded as it was found. A case-sensitive route sees other files.
+func TestFromTarOnAFoldingVolume(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "home.tar")
+	writeTar(t, file, fixture{
+		files:    map[string]string{".Claude/Settings.JSON": "{}", ".gitcon\ufb01g": "x", ".AGENTS/a/run.sh": "x", ".x/config.toml": "x"},
+		symlinks: map[string]string{".Codex": ".x"},
+	})
+	m, err := FromTar(file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".AGENTS/a/run.sh", ".Claude/Settings.JSON", ".Codex", ".gitcon\ufb01g"}
+	if got := slices.Sorted(maps.Keys(m)); !slices.Equal(got, want) {
+		t.Errorf("folding: %q, want %q", got, want)
+	}
+	var out bytes.Buffer
+	if err := Report(&out, filepath.Join(t.TempDir(), "m.json"), "c", m, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "note: HOME: ~/.Codex is a symlink; emu did not check what is behind it\n"; out.String() != want {
+		t.Errorf("report:\n%s", out.String())
+	}
+	if m, err = FromTar(file, false); err != nil || len(m) != 0 {
+		t.Errorf("case-sensitive: %v, %v", m, err)
+	}
+}
+
+// A watched directory the script cannot list (a session can set mode 0111, which still opens a file by name) is
+// reported for its root at every start, and its mode is left alone.
+func TestUnlistableDirectoryIsReported(t *testing.T) {
+	script := routes()["script"]
+	if script == nil || os.Geteuid() == 0 {
+		t.Skip("needs GNU stat, sha256sum and a user that modes bind")
+	}
+	for name, c := range map[string]struct{ shut, root string }{
+		"inside a root":     {".claude/hooks/sub", ".claude/hooks"},
+		"the root":          {".claude/hooks", ".claude/hooks"},
+		"above a root file": {".gemini", ".gemini"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTree(t, dir, fixture{files: map[string]string{".claude/hooks/sub/x.sh": "x", ".gemini/settings.json": "{}"}})
+			mode := os.FileMode(0o111)
+			if name == "above a root file" {
+				mode = 0o444
+			}
+			shut := filepath.Join(dir, c.shut)
+			if err := os.Chmod(shut, mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+			out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(t.TempDir(), "m.json")
+			var report bytes.Buffer
+			for range 2 {
+				if err := Report(&report, file, "c", Parse(string(out)), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			line := "note: HOME: could not list all of ~/" + c.root + "; emu did not check the rest\n"
+			if strings.Count(report.String(), line) != 2 || strings.Count(report.String(), "could not list") != 2 {
+				t.Errorf("report:\n%s", report.String())
+			}
+			if fi, err := os.Stat(shut); err != nil || fi.Mode().Perm() != mode {
+				t.Errorf("mode %v, %v", fi.Mode(), err)
+			}
+		})
 	}
 }

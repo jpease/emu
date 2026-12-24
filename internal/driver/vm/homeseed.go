@@ -28,15 +28,16 @@ const (
 // changed since the last session start, other than those home_seed placed, and records what it holds now. It only
 // informs: a failure is a warning.
 func (d *Driver) watchHome(w wsDir, slug repo.Slug) {
-	m, err := homewatch.FromTar(w.path(homeTar))
+	m, err := homewatch.FromTar(w.path(homeTar), !d.plat.linux)
 	var seeded []string
 	if err == nil {
 		seeded, err = homeseed.ReadRecord(w.path(homeSeedDone))
 	}
-	if err == nil {
-		err = homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(d.plat.kind), m, seeded)
-	}
 	if err != nil {
+		homewatch.Unchecked(os.Stderr, err)
+		return
+	}
+	if err := homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(d.plat.kind), m, seeded); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: HOME manifest: %v\n", err)
 	}
 }
