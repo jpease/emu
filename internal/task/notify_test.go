@@ -18,7 +18,7 @@ import (
 // notes collects what a runner of flow f notifies. keys is the policy above the repo table, table inside it.
 func notesOf(t *testing.T, f *flow, keys, table string) *[]string {
 	t.Helper()
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n%s[repo.%q]\ntool = \"claude\"\n%s", keys, f.root, table))
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n%s[repo.%q]\ntool = \"claude\"\n%s", flowCap, keys, f.root, table))
 	notes := &[]string{}
 	f.h.Notify = func(title, body string) error {
 		*notes = append(*notes, title+" | "+body)

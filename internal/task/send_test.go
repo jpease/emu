@@ -90,10 +90,14 @@ type flow struct {
 	out     bytes.Buffer
 }
 
+// flowCap is the machine cap of the tests' flows. A flow takes one slot at a time, but one it released looks held to its
+// next take while a parallel test forks a child, so a cap of 1 would refuse it now and then.
+const flowCap = 4
+
 func newFlow(t *testing.T, tl tool.Tool) *flow {
 	t.Helper()
-	f := &flow{fixture: newFixture(t, 1), cv: &conversation{tool: tl}}
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = %q\n", f.root, tl))
+	f := &flow{fixture: newFixture(t, flowCap), cv: &conversation{tool: tl}}
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = %q\n", flowCap, f.root, tl))
 	if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "fix-login"), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -440,6 +444,7 @@ func TestSendRefusals(t *testing.T) {
 	}
 
 	// A full machine refuses, never queues.
+	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 	if err != nil {
 		t.Fatal(err)

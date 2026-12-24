@@ -32,8 +32,8 @@ type pickFixture struct {
 
 func newPickFixture(t *testing.T) *pickFixture {
 	t.Helper()
-	f := &pickFixture{fixture: newFixture(t, 1)}
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
+	f := &pickFixture{fixture: newFixture(t, flowCap)}
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root))
 	f.h = testHost(f.c)
 	f.h.Spawn = func(d sys.Detached) (int, error) { f.spawned = append(f.spawned, d); return os.Getpid(), nil }
 	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
@@ -68,7 +68,7 @@ func (f *pickFixture) start(t *testing.T, tl tool.Tool, model string) error {
 func newListed(t *testing.T) *pickFixture {
 	t.Helper()
 	f := newPickFixture(t)
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root)+f.tasks())
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root)+f.tasks())
 	return f
 }
 
@@ -192,7 +192,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPickFixture(t)
 			if tc.list {
-				f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root)+f.tasks())
+				f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root)+f.tasks())
 			}
 			var out bytes.Buffer
 			f.h.Out = &out
@@ -245,7 +245,7 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 	if len(f.ran) != 2 || !slices.Equal(f.ran[1].Extra, want) {
 		t.Fatalf("resumed session ran %+v; want %q", f.ran, want)
 	}
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n[repo.%q.task_tools]\nclaude = [\"sonnet\"]\n", f.root, f.root))
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n[repo.%q.task_tools]\nclaude = [\"sonnet\"]\n", flowCap, f.root, f.root))
 	if err := Send(f.h, SendOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Text: "once more"}); err == nil || !strings.Contains(err.Error(), "not in task_tools") {
 		t.Errorf("a send after the owner dropped the model: %v", err)
 	}

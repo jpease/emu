@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -176,6 +177,7 @@ func TestStartAgainRefusals(t *testing.T) {
 
 	t.Run("full machine", func(t *testing.T) {
 		f := failed(t)
+		f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
 		held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 		if err != nil {
 			t.Fatal(err)
