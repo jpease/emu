@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +43,7 @@ func (f *flow) runSpawned(t *testing.T) error {
 // The runner marks a task whose session never started (an error of emu's before the session, or docker's 125 or 127)
 // so it can be tried again; a session that ran and failed, and a cancel, are not marked.
 func TestRunnerMarksOnlyAStartThatFailed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		rc      int
@@ -82,6 +84,7 @@ func TestRunnerMarksOnlyAStartThatFailed(t *testing.T) {
 // its own workspace, with the new start's prompt, and runs to its import like any task. Its status offers that start,
 // a send points at it, and a second start while it runs starts nothing.
 func TestATaskWhoseSessionNeverStartedStartsAgainUnderItsName(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.h.Session = proxyDown
 	if err := Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"}); err == nil {
@@ -147,6 +150,7 @@ func TestATaskWhoseSessionNeverStartedStartsAgainUnderItsName(t *testing.T) {
 // A start again keeps the task's base, goes through the machine cap as a new start does (refused when full, queued with
 // --wait), and is not offered for a task whose session ran or that was cancelled.
 func TestStartAgainRefusals(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	failed := func(t *testing.T) *flow {
 		t.Helper()
 		f := newFlow(t, tool.ToolClaude)
@@ -173,6 +177,7 @@ func TestStartAgainRefusals(t *testing.T) {
 
 	t.Run("full machine", func(t *testing.T) {
 		f := failed(t)
+		f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
 		held, err := machinecap.Take(f.c.HostStateDir, 1, "other", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -207,6 +212,7 @@ func TestStartAgainRefusals(t *testing.T) {
 // A queued task whose runner died never started its session, so it starts again; a running task whose runner died may
 // have run its session, so it does not.
 func TestADeadRunnerStartsAgainOnlyWhileQueued(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	tk := f.task(t, "fix-login")
 	dead := workspace.TaskStatus{PID: 1 << 22, Updated: time.Now().Add(-time.Hour)} // no such process
@@ -230,6 +236,7 @@ func TestADeadRunnerStartsAgainOnlyWhileQueued(t *testing.T) {
 
 // A task whose resumed session never started keeps its conversation: send tries it again, and start says so.
 func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.start(t)
 	f.note = askNote // imported: the note asks nothing until here, and no earlier send made it stale
@@ -277,6 +284,7 @@ func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 }
 
 func TestARestartWhoseRunnerNeverStartedStartsAgain(t *testing.T) {
+	t.Parallel()
 	tk := workspace.Task{Status: workspace.TaskStatus{State: workspace.TaskRunning, Updated: time.Now().Add(-2 * time.Minute)}}
 	if got := retryOf(tk, time.Now()); got != retryStart {
 		t.Errorf("retryOf = %v, want retryStart", got)
@@ -289,6 +297,7 @@ func TestARestartWhoseRunnerNeverStartedStartsAgain(t *testing.T) {
 
 // Starting a task again stores the issues of that start, so the suggested start names the recorded ones.
 func TestASuggestedRestartCarriesTheTasksIssues(t *testing.T) {
+	t.Parallel()
 	root := repo.Path{Root: "/r/app"}
 	for _, tc := range []struct {
 		issues []int

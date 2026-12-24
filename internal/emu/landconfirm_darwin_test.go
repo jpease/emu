@@ -15,6 +15,7 @@ import (
 // The helper's protocol: the document on stdin, its answer on stdout, exit status 1 a cancel. A missing helper or an
 // answer that cannot be read is no confirmation.
 func TestHelperConfirmer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sha := strings.Repeat("a", 40)
 	doc := importer.Confirmation{Format: importer.ConfirmationFormat, Landings: []importer.ConfirmLanding{{Commit: sha}}}

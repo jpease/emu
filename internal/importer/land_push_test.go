@@ -16,6 +16,7 @@ import (
 // --push takes a single --branch and nothing that changes the host tree; --abort takes nothing else; a session-chosen
 // branch name that git would read as an option or a refspec never gets past the parser.
 func TestParseLandPush(t *testing.T) {
+	t.Parallel()
 	o, err := ParseLand([]string{"--push", "--task", "fix", "--branch", "feat", "/r"})
 	if err != nil || !o.Push || o.RepoArg != "/r" || len(o.Branches) != 1 || o.Branches[0].Task == nil || o.Branches[0].Task.String() != "fix" {
 		t.Fatalf("ParseLand = %+v, %v", o, err)
@@ -37,6 +38,7 @@ func TestParseLandPush(t *testing.T) {
 // The compare URL is built from checked values, each path segment percent-encoded, and the branch emu pushes to names
 // the task, or land for the repo's own workspace, and the commit's first 12 hex digits.
 func TestCompareURLAndPushHead(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("ab", 20)
 	if got := PushHead("fix-login", sha); got != "emu/fix-login/abababababab" {
 		t.Errorf("PushHead = %q", got)
@@ -59,6 +61,7 @@ func pushTarget(f *stateFixture) LandTarget {
 // a tag) refuses, naming it; a tip the base already holds refuses as nothing to push. The tracking ref an earlier push
 // left for an emu/ branch of the push's remote is not the owner's.
 func TestPushRangeOnlyTheSessionsCommits(t *testing.T) {
+	t.Parallel()
 	const track = "refs/remotes/origin/main"
 	t.Run("session only", func(t *testing.T) {
 		f := newStateFixture(t)
@@ -113,6 +116,7 @@ func TestPushRangeOnlyTheSessionsCommits(t *testing.T) {
 
 // A root commit's files count under a host's log.showRoot=false: here a workflow an unrelated history added and its merge removed.
 func TestPushCIChangesReadsRootCommits(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	gitT(t, f.host, "config", "log.showRoot", "false")
 	gitT(t, f.host, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -133,6 +137,7 @@ func TestPushCIChangesReadsRootCommits(t *testing.T) {
 
 // A path is CI configuration under .github/workflows, .github/actions or a ci_paths entry, not beside them.
 func TestIsCIConfig(t *testing.T) {
+	t.Parallel()
 	for p, want := range map[string]bool{
 		".github/workflows/ci.yml": true, ".github/actions/setup/action.yml": true, ".github/workflows": true, ".gitlab-ci.yml": true,
 		"ci/jobs/a.yml": true, ".github/CODEOWNERS": false, ".github/workflows-old/x": false, "src/.github/workflows/x": false, "ci2/x": false,
@@ -151,6 +156,7 @@ func TestIsCIConfig(t *testing.T) {
 // Closing keywords are found as GitHub reads them, with the reference, the keyword and the commit, once each; a
 // reference after another word is not one.
 func TestClosingRefs(t *testing.T) {
+	t.Parallel()
 	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	log := a + "\x00fix login\n\nFixes #12, closes: owner/app#3\nresolved https://github.com/o/n/issues/9\n\x00\n" +
 		b + "\x00see #4; fixes #12\nfixes #12\nprefix#5 Close #6\x00\n"
@@ -166,6 +172,7 @@ func TestClosingRefs(t *testing.T) {
 // A push's journal is read back only when every field a push writes holds: the publish block's remote, repository,
 // host, URL, base and branch, which must name the commit; a local landing's journal carries no publish block.
 func TestPushJournalValidation(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("c", 40)
 	good := func() LandJournal {
 		return LandJournal{ID: "x", Root: "/r", Ref: "refs/heads/main", Head: sha, Commit: sha, Tree: sha, Mode: workspace.LandPush, Task: "fix",
@@ -199,6 +206,7 @@ func TestPushJournalValidation(t *testing.T) {
 // The published state comes from emu's record of the push of that exact tip: between reviewed and landed, it still
 // offers a local landing; a tip that moved since is not published.
 func TestPublishedState(t *testing.T) {
+	t.Parallel()
 	f := newStateFixture(t)
 	tip := f.commit(t, "a.txt")
 	f.v.Published = f.v.Reviewed + ".published"

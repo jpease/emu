@@ -102,6 +102,7 @@ func TestListKeepsTheLandedCheckOfPushedBranches(t *testing.T) {
 
 // A listing reads the refs anew: a branch that lands, and one that is imported, between two listings show in the second.
 func TestListReadsTheRefsOfEachListing(t *testing.T) {
+	t.Parallel()
 	r, _ := landedRepo(t, 2, "merged")
 	open := r.commit(t, r.base, map[string]string{"open.txt": "x\n"})
 	tk := r.task(t, "pending", imported(), map[string]string{"feat/pending": open})
@@ -118,6 +119,7 @@ func TestListReadsTheRefsOfEachListing(t *testing.T) {
 // task ls counts each task's landed branches (landed or pushed) and notes, once, the tasks that are fully landed with
 // the owner's step to retire them.
 func TestListCountsLandedBranchesAndNamesForgetLanded(t *testing.T) {
+	t.Parallel()
 	r, names := landedRepo(t, 2, "pushed")
 	open := r.commit(t, r.base, map[string]string{"open.txt": "x\n"})
 	r.task(t, "pending", imported(), map[string]string{"feat/pending": open})

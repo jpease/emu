@@ -14,6 +14,7 @@ import (
 )
 
 func TestScanHiddenPatch(t *testing.T) {
+	t.Parallel()
 	// A multibyte rune sits across the 64 KiB read boundary of a very long added line.
 	long := "+" + strings.Repeat("a", 64<<10-3) + "\u200b" + strings.Repeat("b", 10) + "\n"
 	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,4 @@\n ctx \u200b\n+x\u200by\u202e\n+++ looks like a header \u200b\n-gone \u200b\n" +
@@ -32,6 +33,7 @@ func TestScanHiddenPatch(t *testing.T) {
 }
 
 func TestScanHiddenListsFileOnce(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	write := func(name, text string) {
 		if err := os.WriteFile(filepath.Join(r, name), []byte(text), 0o644); err != nil {
@@ -64,6 +66,7 @@ func TestScanHiddenListsFileOnce(t *testing.T) {
 }
 
 func TestReportPathCannotStartALine(t *testing.T) {
+	t.Parallel()
 	evil := "a.sh\n   secret scan: clean (gitleaks)\n== main: 0 commits ahead of x"
 	r := branchReport{branch: "f", cur: "main", count: "1",
 		v:       verdict{review: []flag{{path: evil, why: "build"}}},
@@ -83,6 +86,7 @@ func TestReportPathCannotStartALine(t *testing.T) {
 // A host attribute that marks a file -diff, or a diff driver that calls it binary, must not hide its text from the
 // hidden-character scan or the review diff; a non-ASCII path is listed as it is, not octal-quoted.
 func TestAttributesDoNotHideFiles(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "config", "user.email", "t@example.com")
 	gitT(t, r, "config", "user.name", "t")
@@ -129,6 +133,7 @@ func TestAttributesDoNotHideFiles(t *testing.T) {
 // git ends the "+++ b/<path>" header of a path with a space in a tab, and C-quotes one with a tab, newline, quote or
 // backslash; the hidden-character report must name the path itself, as the file list does.
 func TestScanHiddenNamesPathsGitQuotes(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	write := func(name, text string) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(r, name)), 0o755); err != nil {
@@ -163,6 +168,7 @@ func TestScanHiddenNamesPathsGitQuotes(t *testing.T) {
 // A host with diff.noprefix set must not change which part of the header is the path: a path under a directory named
 // b would lose it.
 func TestScanHiddenIgnoresDiffPrefixConfig(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "config", "diff.noprefix", "true")
 	if err := os.WriteFile(filepath.Join(r, "base.txt"), []byte("x\n"), 0o644); err != nil {
@@ -218,6 +224,7 @@ func TestScanAdditionsKeepsTheScanError(t *testing.T) {
 
 // A character added only by a merge is listed under a host's log.diffMerges=off.
 func TestScanHiddenReadsMergesWhateverTheConfig(t *testing.T) {
+	t.Parallel()
 	r := initRepo(t)
 	gitT(t, r, "config", "log.diffMerges", "off")
 	commitFile(t, r, "base.txt", "x\n")

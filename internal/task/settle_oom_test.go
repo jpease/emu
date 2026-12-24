@@ -15,6 +15,7 @@ import (
 // A reader polling the task never sees it ended without the guest's memory kill (#236): the kill is written in the
 // same update that settles the session.
 func TestGuestOOMIsRecordedWithTheEnd(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 4)
 	h := testHost(f.c)
 	const want = "the guest kernel killed 1 process for memory (oxlint)"

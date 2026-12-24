@@ -45,6 +45,7 @@ func (f fixture) fullLooks() int64 {
 // With the cap full, start --wait returns at once with the task queued; its detached runner outlives the caller
 // holding no slot, the session starts only once a slot frees, and the runner then holds that slot until it is done.
 func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
+	// Serial: the 2s limit on a subprocess start is too short beside parallel tests.
 	f := newFixture(t, 1)
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
 	if err != nil {
@@ -86,6 +87,7 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 // cancel of a queued task ends it before its session starts: its runner is gone at once, the cap is as full as before
 // (the task never held a slot), and a slot that frees later starts nothing.
 func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
 	if err != nil {
@@ -146,6 +148,7 @@ func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
 // start --wait on a full cap opens the task queued and spawns a runner told to wait, with no slot handed down; with a
 // free slot it starts as a plain start does. Without --wait a full cap still refuses.
 func TestStartWaitSpawnsAWaitingRunnerOnlyWhenTheCapIsFull(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	var spawned []sys.Detached
 	var out bytes.Buffer
@@ -193,6 +196,7 @@ func TestStartWaitSpawnsAWaitingRunnerOnlyWhenTheCapIsFull(t *testing.T) {
 // Queued runners racing each other and work that takes slots without waiting (a tick, a plain start) never hold more
 // than the cap at once, and every queued task runs and imports in the end.
 func TestQueuedRunnersNeverPassTheCap(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	const limit, queued = 2, 8
 	f := newFixture(t, limit)
 	h := testHost(f.c)
@@ -266,6 +270,7 @@ func TestQueuedRunnersNeverPassTheCap(t *testing.T) {
 // A queued runner whose task is no longer queued (cancelled before it looked) or that another live runner already
 // waits for leaves without taking a slot or starting anything.
 func TestAQueuedRunnerLeavesATaskThatIsNotItsToWaitFor(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	h := testHost(f.c)
 	h.Out = io.Discard

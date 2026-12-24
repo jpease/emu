@@ -12,6 +12,7 @@ import (
 // The most specific path wins: a named directory accepts what is below it except the hook and agent settings paths
 // deeper in it, which stay blocked until named themselves. A context entry accepts nothing.
 func TestAcceptsMostSpecificPathWins(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		paths, ctx    []string
@@ -45,6 +46,7 @@ func TestAcceptsMostSpecificPathWins(t *testing.T) {
 
 // A mixed change set still blocks, and the report names both the accepted and the still-blocked path.
 func TestAssessMixedChangeSet(t *testing.T) {
+	t.Parallel()
 	v := assess([]change{
 		{path: "AGENTS.md", oldMode: 0o100644, newMode: 0o100644},
 		{path: ".raven/git-hooks/pre-commit", oldMode: modeExec, newMode: modeExec},
@@ -186,6 +188,7 @@ func TestAssessBlocksCommittedContextPath(t *testing.T) {
 
 // #207: the harness, editor and environment paths block, at the root and nested, in any case, as add and delete.
 func TestAssessBlocksHarnessPaths(t *testing.T) {
+	t.Parallel()
 	root := []string{".omp/agents/a.md", ".opencode/x.json", "opencode.json", "opencode.jsonc", "mcp.json", ".cursorrules", ".windsurfrules",
 		".clinerules", ".continue/config.yaml", ".roo/rules.md", ".aider.conf.yml", "AGENTS.override.md",
 		".github/copilot-instructions.md", ".zed/settings.json", ".idea/workspace.xml", ".devcontainer/devcontainer.json",
@@ -215,6 +218,7 @@ func TestAssessBlocksHarnessPaths(t *testing.T) {
 
 // block_paths blocks at and below its entry; only a strictly deeper accept_risky_paths entry accepts.
 func TestAssessBlockPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		accept       []string
@@ -241,6 +245,7 @@ func TestAssessBlockPaths(t *testing.T) {
 
 // Spellings a case-insensitive macOS volume opens as a blocked path block too.
 func TestLookalikePathsBlock(t *testing.T) {
+	t.Parallel()
 	a := Acceptance{Block: []string{"host", "caf\u00e9"}, Context: []string{"docs/first"}}
 	for _, p := range []string{".pre-commit-con\ufb01g.yaml", ".lfscon\ufb01g", "ho\ufb06/new.sh", "docs/\ufb01rst/x", "cafe\u0301/x",
 		".c\u200claude/x"} {
@@ -256,6 +261,7 @@ func TestLookalikePathsBlock(t *testing.T) {
 // The wider comparison never accepts: an entry for the plain name leaves another spelling blocked, and a spelling of
 // an executable path counts as that path.
 func TestLookalikeIsNotAccepted(t *testing.T) {
+	t.Parallel()
 	blocked := func(a Acceptance, p string) bool {
 		return len(assess([]change{{path: p, newMode: 0o100644}}, a).block) == 1
 	}
@@ -272,6 +278,7 @@ func TestLookalikeIsNotAccepted(t *testing.T) {
 }
 
 func TestBlockedLogNamesIgnoredSubmodules(t *testing.T) {
+	t.Parallel()
 	if got := blockedLog("/r", head{sha: "abc"}, ""); !strings.Contains(got, " --ignore-submodules=none ") {
 		t.Errorf("blockedLog = %q", got)
 	}

@@ -40,6 +40,8 @@ const (
 	emuTestWait    = "EMU_TASK_TEST_WAIT" // "1": start with --wait
 )
 
+// Tests run in parallel unless they replace os.Stdout and os.Stderr (relayStdio), set the output fence (sys.SetOutputFence),
+// call t.Setenv (gitLog) or hold a short wall-clock limit.
 func TestMain(m *testing.M) {
 	testinstance.UseDefault()
 	if len(os.Args) > 3 && os.Args[1] == "--no-input" && os.Args[2] == "task" && os.Args[3] == "runner" {
@@ -255,6 +257,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // start returns at once and the task runs on after the caller exits: the caller is a separate process that has
 // exited while the task's runner still holds the session, and only then does the session end and the work import.
 func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
+	// Serial: the 2s limit on a subprocess start is too short beside parallel tests.
 	f := newFixture(t, 1)
 	out, took := f.startCaller(t, "fix-login", "fix the login", "go")
 	if took >= 2*time.Second || !strings.Contains(out, "task fix-login: running") {
@@ -292,6 +295,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 // cancel stops the running session, the runner imports nothing, and the task's workspace and records stay for an
 // emu import --task.
 func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	f.startCaller(t, "fix-login", "fix the login", "term")
 	waitFor(t, "the session to start", func() bool {
@@ -343,6 +347,7 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 
 // A start beyond the cap is refused at once and opens no task; a name the repo has returns that task even then.
 func TestStartRefusesAFullMachine(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
 	if err != nil {
@@ -382,6 +387,7 @@ func TestStartRefusesAFullMachine(t *testing.T) {
 // emu task start in a repo whose history was rewritten after its own workspace was seeded is refused before a runner
 // starts, and the refusal's try is the step that unblocks it: emu rm of that old workspace, not emu run --fresh.
 func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	root := repo.Path{Root: f.root}
 	parent, _ := repo.SlugOf(root)
@@ -412,6 +418,7 @@ func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
 // resolved, the runner it spawns is told only the task, its repo and the prompt, and a prompt that is a flag or
 // holds a secret starts nothing.
 func TestStartIsBoundToItsRepoAndTakesNoFlags(t *testing.T) {
+	t.Parallel()
 	a := newFixture(t, 4)
 	b := newFixture(t, 4)
 	b.c = a.c
@@ -454,6 +461,7 @@ func TestStartIsBoundToItsRepoAndTakesNoFlags(t *testing.T) {
 // Whether a task runs its tool's no-prompt mode is the repo's task_yolo alone (true by default): the start record
 // notes it, and the runner's command line, the only thing start hands on, never carries it.
 func TestStartRecordsTaskYoloFromPolicyOnly(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, 4)
 	var spawned []sys.Detached
 	h := testHost(f.c)
@@ -490,6 +498,7 @@ func TestStartRecordsTaskYoloFromPolicyOnly(t *testing.T) {
 
 // start says when the host tree has changes the session will not see.
 func TestStartReportsUncommittedChanges(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	if err := os.WriteFile(filepath.Join(f.root, "wip.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -509,6 +518,7 @@ func TestStartReportsUncommittedChanges(t *testing.T) {
 // A start for a name the repo already has starts nothing and says so, with how to try again, whatever state the task
 // is in; the output never claims a session began.
 func TestStartOfAnExistingNameSaysNoSessionStarted(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct{ state, want string }{
 		{workspace.TaskEnded, "task fix-login already exists (ended): no new session was started and the prompt was not used; to try again, start a task of another name"},
 		{workspace.TaskRefused, "(refused): no new session was started"},
@@ -541,6 +551,7 @@ func TestStartOfAnExistingNameSaysNoSessionStarted(t *testing.T) {
 // The runner imports a clean session's work as a tick does; a refused import leaves the task refused, naming the
 // owner's import, and a failed session imports nothing.
 func TestRunnerImportsOrPauses(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name      string
 		rc        int
@@ -591,6 +602,7 @@ func TestRunnerImportsOrPauses(t *testing.T) {
 
 // An oom end names the cap the backend applied; a backend that carried none keeps the text it had.
 func TestExitedDetailNamesTheAppliedMemoryCap(t *testing.T) {
+	t.Parallel()
 	set := sys.Mem(8 * sys.GiB)
 	for _, tc := range []struct {
 		name string
@@ -614,6 +626,7 @@ func TestExitedDetailNamesTheAppliedMemoryCap(t *testing.T) {
 // A session the backend ended is recorded with the reason and the limit that applied, so the lead agent can tell an
 // idle watchdog from the memory cap, the deadline and the disk floor; a plain failure carries none.
 func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	mem := sys.Mem(6 * sys.GiB)
 	for _, tc := range []struct {
 		name, reason string
@@ -664,6 +677,7 @@ func TestRunnerRecordsWhyTheBackendEndedTheSession(t *testing.T) {
 
 // While its session runs, the task's record carries the deadline the session's --timeout sets; once it ends, none.
 func TestRunnerRecordsTheSessionDeadlineWhileItRuns(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
 	if _, _, err := workspace.OpenTask(f.c, repo.Path{Root: f.root}, taskName(t, "fix-login"), nil); err != nil {
 		t.Fatal(err)

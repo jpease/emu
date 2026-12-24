@@ -16,6 +16,7 @@ import (
 // of the conflict check and listed as superseded by that branch in task ls, status and result, though its merge with
 // that branch conflicts.
 func TestConflictsLeavesOutABranchAnotherTaskRebased(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	a1 := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	a2 := r.commit(t, a1, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nFIVE\n"})
@@ -93,6 +94,7 @@ func TestConflictsLeavesOutABranchAnotherTaskRebased(t *testing.T) {
 
 // Two tasks that add the same line at two places in a file hold different work.
 func TestSameLineAtAnotherPlaceIsNotSuperseded(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	a := r.commit(t, r.base, map[string]string{"shared.txt": "one\nnew\ntwo\nthree\nfour\nfive\n"})
 	b := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nthree\nfour\nnew\nfive\n"})
@@ -106,6 +108,7 @@ func TestSameLineAtAnotherPlaceIsNotSuperseded(t *testing.T) {
 // Two branches holding the same patches as different commits supersede only once: the task emu recorded a state for
 // last keeps its branch.
 func TestSupersededPicksTheNewerOfTwoCopies(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	x := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	host := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
@@ -133,6 +136,7 @@ func TestSupersededPicksTheNewerOfTwoCopies(t *testing.T) {
 // A branch squashed into the checked-out branch, whose lines the host then changed again, reads as landed: the merge
 // conflicts, the patch id of its whole change does not, and it is left out of the conflict check.
 func TestConflictsLeavesOutABranchSquashedIntoTheHost(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	s1 := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	s2 := r.commit(t, s1, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nFIVE\n"})
@@ -156,6 +160,7 @@ func TestConflictsLeavesOutABranchSquashedIntoTheHost(t *testing.T) {
 // A branch squash-merged on the remote, pulled, and changed again on the host is pushed (the upstream holds it) and
 // held by the checked-out branch under its patch ids: it is left out of the check, with no conflict against main.
 func TestConflictsLeavesOutAPushedSquashTheHostChangedAgain(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	s1 := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	s2 := r.commit(t, s1, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nFIVE\n"})
@@ -177,6 +182,7 @@ func TestConflictsLeavesOutAPushedSquashTheHostChangedAgain(t *testing.T) {
 // emu task status of a task whose only branches are unchanged reads no other task's branches: none of its work can be
 // superseded, and the list says so.
 func TestStatusWithNoWorkBranchReadsNoOtherTask(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	tk := r.task(t, "seeded", imported(), map[string]string{"main": r.base})
 	if _, err := workspace.UpdateTask(r.c, tk, func(cur *workspace.Task) { cur.Seed = r.base }); err != nil {

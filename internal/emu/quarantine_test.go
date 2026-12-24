@@ -26,6 +26,7 @@ import (
 // An emu run writes a start line once the backend starts the tool, with the flags that matter, and an end line with
 // the exit status and the backend's reason; a session whose tool never started writes nothing.
 func TestSessionRecordStartAndEnd(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir()}
 	root, slug := repopkg.Path{Root: "/r/app"}, repopkg.SlugFor("/r/app")
 	o := &driver.RunOptions{Tool: tool.ToolClaude, Net: proxy.NetLLM, Yolo: true, Issues: []int{7}, Publish: []int{3000}, RepoPublish: []int{8080}}
@@ -56,6 +57,7 @@ func TestSessionRecordStartAndEnd(t *testing.T) {
 // emu log --json is the record's events as a JSON array with the agent's names marked untrusted; the text sanitizes
 // them; another repo's events are not shown.
 func TestLogJSONAndText(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir()}
 	slug := repopkg.SlugFor("/r/app")
 	exit := 0
@@ -108,6 +110,7 @@ func TestLogJSONAndText(t *testing.T) {
 // --lift needs a person at a terminal: without one it refuses naming the session record, never the lift, and the
 // mark stays; with one and a yes it lifts and records the lift.
 func TestLiftNeedsATerminal(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	root, err := repopkg.ResolveRepo(context.Background(), host)
 	if err != nil {
@@ -150,6 +153,7 @@ func TestLiftNeedsATerminal(t *testing.T) {
 // emu quarantine marks the repo and each of its task workspaces before it stops anything, then stops what uses every
 // one of them, going on past a failure; a quarantined task imports nothing, and the report lists the tasks.
 func TestQuarantineStopsEveryTaskWorkspace(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	root, err := repopkg.ResolveRepo(context.Background(), commitRepo(t, "main.go").String())
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +262,7 @@ func TestLiveVMsChecksEveryVMBackend(t *testing.T) {
 
 // An import's record keeps a bounded number and size of paths and counts the rest.
 func TestCapPaths(t *testing.T) {
+	t.Parallel()
 	paths := func(n int, p string) []string {
 		out := make([]string, n)
 		for i := range out {
@@ -307,6 +312,7 @@ func TestCapPaths(t *testing.T) {
 
 // The line of an import that blocked very many paths stays under 4 MiB, and emu log says how many it left out.
 func TestImportRecordLineIsBounded(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir()}
 	branches := make([]importer.BranchRecord, 1000)
 	blocked := make([]string, 150)
@@ -332,6 +338,7 @@ func TestImportRecordLineIsBounded(t *testing.T) {
 // A task action reads as its action, task and surface; a send shows length and hash only; a session of a task
 // workspace names its task.
 func TestLogLineShowsTaskActions(t *testing.T) {
+	t.Parallel()
 	n := 12
 	for _, tc := range []struct {
 		e    workspace.SessionEvent

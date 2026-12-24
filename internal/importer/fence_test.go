@@ -11,15 +11,16 @@ import (
 // When stdout is read by a program, emu review --branch puts the commit list and the diff, the session's text,
 // between BEGIN and END lines carrying the run's marker; the report's own lines stay outside.
 func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
-	host, _ := importedBranch(t)
+	// Serial: sys.SetOutputFence is the whole process's.
 	useScanner(t, &fakeScanner{missing: true})
+	host, _ := importedBranch(t)
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
+	defer sys.SetOutputFence(sys.OutputFence())
 	sys.SetOutputFence(sys.Fence{Nonce: "n0nce"})
-	defer sys.SetOutputFence(sys.Fence{})
-	text, err := reviewText(host, heads[0])
+	text, err := reviewText(host, heads[0], Acceptance{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
 	}
 
 	sys.SetOutputFence(sys.Fence{})
-	plain, err := reviewText(host, heads[0])
+	plain, err := reviewText(host, heads[0], Acceptance{})
 	if err != nil || strings.Contains(plain, "SESSION-AUTHORED") {
 		t.Errorf("at a terminal nothing is fenced: %v\n%s", err, plain)
 	}
@@ -48,6 +49,7 @@ func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
 
 // A blocked import names the review of the blocked branch, never --accept-risky.
 func TestBlockedRefusalNamesTheReview(t *testing.T) {
+	t.Parallel()
 	err := blockedRefusal("/r", []head{{branch: "f", sha: "abc"}, {branch: "g", sha: "def"}}, blockCause{risky: true}, "")
 	var r sys.Refusal
 	if !errors.As(err, &r) || r.Try != "git -C /r log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc" {

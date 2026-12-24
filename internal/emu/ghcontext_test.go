@@ -17,6 +17,7 @@ import (
 )
 
 func TestParseRunGitHubContextFlags(t *testing.T) {
+	t.Parallel()
 	o, err := ParseRun([]string{"--issue", "12", "shell", "--issue", "13", "--pr", "4", "--issues"})
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +34,7 @@ func TestParseRunGitHubContextFlags(t *testing.T) {
 
 // Nothing is fetched, and no gh runs, unless the run asks for it and the repo's policy names its issues_repo.
 func TestStageGitHubContextRefusals(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{TmpDir: t.TempDir(), ConfigDir: "/cfg"}
 	dir, cleanup, err := stageGitHubContext(context.Background(), c, &driver.RunOptions{}, nil, false)
 	if err != nil || dir != "" || cleanup == nil {
@@ -214,6 +216,7 @@ func TestStageGitHubContextLetsAnOwnersIssuesThroughAPublicTracker(t *testing.T)
 // A refusal for the strangers' parts of a task's issues names the policy key that sets its network and, past the first
 // few, how many more there were.
 func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
+	t.Parallel()
 	repo, _ := ghctx.ParseRepo("acme/tracker")
 	o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, RepoArg: "/r/app", Task: true}
 	var parts []string
@@ -231,6 +234,7 @@ func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
 // A task's refusal names the policy key that sets its network, since --net is not an option of a task; a session's still
 // names --net llm.
 func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
+	t.Parallel()
 	repo, _ := ghctx.ParseRepo("acme/tracker")
 	for _, tc := range []struct {
 		name string

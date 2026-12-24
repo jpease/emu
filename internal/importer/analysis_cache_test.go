@@ -33,7 +33,6 @@ func newAnalysisFixture(t *testing.T) *analysisFixture {
 	gitT(t, repo, "add", "-A")
 	gitT(t, repo, "commit", "-qm", "base")
 	f := &analysisFixture{repo: repo, cache: filepath.Join(t.TempDir(), "analysis", "s.gob"), scanner: &fakeScanner{out: "[]", ident: "gitleaks 1"}}
-	useScanner(t, f.scanner)
 	return f
 }
 
@@ -79,7 +78,7 @@ func (f *analysisFixture) heads(t *testing.T) []head {
 // read is the report of every branch, through a cache loaded from the file and saved after, as a command run does.
 func (f *analysisFixture) read(t *testing.T, a Acceptance) []branchReport {
 	t.Helper()
-	a.analyses = loadAnalyses(f.cache)
+	a.analyses, a.scanner = loadAnalyses(f.cache), f.scanner
 	defer a.analyses.save()
 	var out []branchReport
 	for _, h := range f.heads(t) {
@@ -96,7 +95,7 @@ func (f *analysisFixture) read(t *testing.T, a Acceptance) []branchReport {
 // fresh is read without a cache; its scans are not counted.
 func (f *analysisFixture) fresh(t *testing.T, a Acceptance) []branchReport {
 	t.Helper()
-	a.analyses = nil
+	a.analyses, a.scanner = nil, f.scanner
 	scans := len(f.scanner.args)
 	defer func() { f.scanner.args = f.scanner.args[:scans] }()
 	var out []branchReport
@@ -300,6 +299,7 @@ func TestAnalysisCacheKeyCoversTheInputs(t *testing.T) {
 
 // The tip and the merge base are in the key: a merge base that moves with the tip unchanged is analysed again.
 func TestAnalysisCacheKeyCoversTipAndMergeBase(t *testing.T) {
+	t.Parallel()
 	f := newAnalysisFixture(t)
 	x1 := f.branch(t, "x", "x1.txt", "1\n")
 	f.branch(t, "x", "x2.txt", "2\n")
@@ -317,6 +317,7 @@ func TestAnalysisCacheKeyCoversTipAndMergeBase(t *testing.T) {
 // An accept_risky_paths entry that lets a path through, or stops doing so, is seen on the next run: a stale hit
 // would import what the owner no longer accepts, or refuse what they accept.
 func TestAnalysisCachePolicyChangesTheVerdict(t *testing.T) {
+	t.Parallel()
 	f := newAnalysisFixture(t)
 	f.branch(t, "hook", ".githooks/pre-commit", "#!/bin/sh\n")
 	accept := Acceptance{Paths: []string{".githooks/pre-commit"}}
@@ -334,6 +335,7 @@ func TestAnalysisCachePolicyChangesTheVerdict(t *testing.T) {
 
 // A scan that did not finish, or did not run, is never kept: the next run makes it again.
 func TestAnalysisCacheKeepsOnlyFinishedScans(t *testing.T) {
+	t.Parallel()
 	f := newAnalysisFixture(t)
 	f.branch(t, "a", "a.txt", "a\n")
 	f.scanner.err = "fatal: bad object"
@@ -358,6 +360,7 @@ func TestAnalysisCacheKeepsOnlyFinishedScans(t *testing.T) {
 
 // emu review with unchanged refs starts no gitleaks process, in the text and in the JSON report.
 func TestReviewReusesTheAnalysis(t *testing.T) {
+	t.Parallel()
 	f := newAnalysisFixture(t)
 	f.branch(t, "a", "a.txt", "a\n")
 	f.branch(t, "b", "b.txt", "b\n")
@@ -378,7 +381,7 @@ func TestReviewReusesTheAnalysis(t *testing.T) {
 	}
 	run := func(json bool) {
 		t.Helper()
-		if err := Review(ReviewOptions{RepoArg: f.repo, JSON: json}, func(string) Acceptance { return Acceptance{} }, verify, nil); err != nil {
+		if err := Review(ReviewOptions{RepoArg: f.repo, JSON: json}, func(string) Acceptance { return Acceptance{scanner: f.scanner} }, verify, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -438,6 +441,7 @@ func TestImportScansOnlyMovedBranches(t *testing.T) {
 // Every field of a branchReport is either kept by the cache or set by the caller of readBranchFrom on a hit; a new one
 // has to be placed in one of them, or a hit would return it empty.
 func TestAnalysisRecordCoversEveryReportField(t *testing.T) {
+	t.Parallel()
 	callerSet := map[string]bool{"branch": true, "cur": true, "sha": true, "verify": true, "status": true}
 	kept := map[string]bool{"count": true, "stat": true, "hasStat": true, "v": true, "touched": true, "secrets": true, "hidden": true, "large": true}
 	typ := reflect.TypeOf(branchReport{})
@@ -497,6 +501,7 @@ func TestRulesDigestFollowsTheRules(t *testing.T) {
 }
 
 func TestPolicyDigestSeparatesLists(t *testing.T) {
+	t.Parallel()
 	seen := map[string]Acceptance{}
 	for _, a := range []Acceptance{{}, {Paths: []string{"a"}}, {Block: []string{"a"}}, {Context: []string{"a"}}, {Paths: []string{"a", "b"}},
 		{Paths: []string{"a"}, Block: []string{"b"}}, {Paths: []string{"ab"}}, {Paths: []string{"b", "a"}}} {
@@ -515,6 +520,7 @@ func TestPolicyDigestSeparatesLists(t *testing.T) {
 // bytes; an unused entry past maxAnalysisAge goes; an entry over maxAnalysisEntry is not kept; a file that is
 // damaged, oversize or of another version is an empty cache.
 func TestAnalysisCacheBounds(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "d", "s.gob")
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	c := loadAnalyses(path)
@@ -559,6 +565,7 @@ func TestAnalysisCacheBounds(t *testing.T) {
 
 // An entry written by another version of the analysis is dropped with its file, not left to age out.
 func TestAnalysisCacheDropsOtherVersions(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "s.gob")
 	c := loadAnalyses(path)
 	c.entries["k"] = storedAnalysis{Used: time.Now().Unix(), Data: []byte{1}}
@@ -580,6 +587,7 @@ func TestAnalysisCacheDropsOtherVersions(t *testing.T) {
 }
 
 func TestAnalysisCacheOffWithoutAPath(t *testing.T) {
+	t.Parallel()
 	c := loadAnalyses("")
 	if c != nil || c.branchKey("r", Acceptance{}, "s", "b", true) != "" {
 		t.Fatal("an empty path must keep no cache")

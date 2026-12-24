@@ -50,6 +50,7 @@ func unstagedIDs(t *testing.T, c *config.Config, slug repopkg.Slug) []string {
 // Filed MCP results are marked staged only once the session's tool starts: a start that fails leaves them for the
 // next session, and a start that succeeds delivers them once.
 func TestMCPResultsStagedOnlyAfterStart(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
 	root, slug := repopkg.Path{Root: t.TempDir()}, repopkg.SlugFor("/r/app")
 	if err := mcpstate.SaveFiled(mcpstate.FiledPath(c.StateDir, slug), []mcpstate.FiledCall{{ID: "mcp-1", OK: true, Result: "done"}}); err != nil {
@@ -78,6 +79,7 @@ func TestMCPResultsStagedOnlyAfterStart(t *testing.T) {
 
 // A call filed between staging and the start survives the marking and stays for the next session.
 func TestMarkFiledStagedKeepsLaterCalls(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
 	slug := repopkg.SlugFor("/r/app")
 	path := mcpstate.FiledPath(c.StateDir, slug)

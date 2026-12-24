@@ -30,6 +30,7 @@ func commitFiles(t *testing.T, dir string, n int) {
 }
 
 func TestGitCappedStopsAtTheCap(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	commitFiles(t, agent, 50)
 	full, err := repo.GitCapped(t.Context(), agent, 1<<20, "files", "ls-files", "-z")
@@ -100,6 +101,7 @@ func TestImportBundleRefusesTooManyHeadsBeforeFetch(t *testing.T) {
 }
 
 func TestImportBundleFetchesManyBranchesFromStdin(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	for i := range 40 {
 		gitT(t, agent, "branch", fmt.Sprintf("topic/b%02d", i))
@@ -120,6 +122,7 @@ func TestImportBundleFetchesManyBranchesFromStdin(t *testing.T) {
 // A thin pack makes git fetch copy the host's objects its deltas build on into the pack it keeps, which the import
 // budget does not count; a bundle made by git bundle create from a range is thin, one made as emu's export is not.
 func TestFetchBundleRefusesThinPack(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	var big strings.Builder
 	for i := range 20000 {

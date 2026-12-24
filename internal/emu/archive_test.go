@@ -29,6 +29,7 @@ func fetchAll(t *testing.T, bundle string) string {
 // The container route's archive is an export with no haves: its bundle names no prerequisite, so git fetch reads
 // it in a repository holding none of the workspace's history, with the workspace's branches and its uncommitted work.
 func TestArchiveBundleOfAnExportWithNoHavesIsReadAnywhere(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	gitT(t, agent, "checkout", "-qb", "feat")
 	writeFile(t, agent, "feat.txt")
@@ -56,6 +57,7 @@ func TestArchiveBundleOfAnExportWithNoHavesIsReadAnywhere(t *testing.T) {
 // repo that lacks them, or none, leaves the bundle as it is and says why. A completion over the limit is dropped for
 // the bundle as it is, with nothing left of it.
 func TestSelfContainedAddsTheCommitsTheBundleBuildsOn(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	base := gitT(t, host, "rev-parse", "HEAD")
 	writeFile(t, agent, "more.txt")
@@ -154,6 +156,7 @@ func TestSelfContainedCompletesASHA256Bundle(t *testing.T) {
 
 // A file that is no bundle, or whose header line is too long to be one, is refused.
 func TestBundlePrerequisitesRefusesWhatIsNoBundle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"text":    "hello\n",
@@ -180,6 +183,7 @@ func TestBundlePrerequisitesRefusesWhatIsNoBundle(t *testing.T) {
 // The archive directory is made when missing. A bundle already there under a workspace's name refuses the archive
 // before anything is exported, and discard leaves the directory as it was.
 func TestArchiverRefusesToReplaceABundle(t *testing.T) {
+	t.Parallel()
 	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
 	dir := filepath.Join(t.TempDir(), "saved", "old")
 	a, err := newArchiver(c, dir, "app-1a2b3c")
@@ -208,6 +212,7 @@ func TestArchiverRefusesToReplaceABundle(t *testing.T) {
 // emu rm without --force of a workspace whose record names the repository before a history rewrite sends its work to
 // --archive, which saves it, not to emu import, which refuses it; the same repository's work still goes to emu import.
 func TestRmRemovableSendsAnotherRepoWorkToArchive(t *testing.T) {
+	t.Parallel()
 	root := commitRepo(t, "a.go")
 	c := &config.Config{StateDir: t.TempDir()}
 	slug, _ := repo.SlugOf(root)

@@ -7,14 +7,14 @@ import (
 )
 
 func TestReviewJSONAllowedActions(t *testing.T) {
+	t.Parallel()
 	host, _ := importedBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := reviewJSON(&out, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&out, host, "main", heads, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	doc := decodeReview(t, out.Bytes())

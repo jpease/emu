@@ -68,6 +68,7 @@ func (f *flow) offers(t *testing.T, by workspace.Surface) bool {
 // A task cancelled mid-turn is resumed with the text sent, on the conversation its session printed before it was
 // stopped, and its clean end imports as any task's does.
 func TestSendResumesACancelledTask(t *testing.T) {
+	t.Parallel()
 	for _, tl := range []tool.Tool{tool.ToolClaude, tool.ToolCodex, tool.ToolOmp} {
 		t.Run(string(tl), func(t *testing.T) {
 			f := newFlow(t, tl)
@@ -94,6 +95,7 @@ func TestSendResumesACancelledTask(t *testing.T) {
 // Only the owner resumes a task the owner cancelled, and a cancel the record does not attribute counts as the owner's.
 // A send that starts no runner leaves the owner's hold in place.
 func TestTheOwnersCancelHoldsAgainstTheControlSurface(t *testing.T) {
+	t.Parallel()
 	for name, mark := range map[string]func(*workspace.Task){
 		"cancelled at a terminal":       cancelledBy(workspace.SurfaceTerminal),
 		"cancelled by an older emu":     func(*workspace.Task) {},
@@ -130,6 +132,7 @@ func TestTheOwnersCancelHoldsAgainstTheControlSurface(t *testing.T) {
 
 // The owner's cancel of a task the lead had already cancelled stops nothing, and still takes the lead's send away.
 func TestTheOwnersCancelAfterTheLeadsTakesTheHold(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.note = "## Questions\n- Which key?\n"
 	f.start(t)
@@ -156,6 +159,7 @@ func TestTheOwnersCancelAfterTheLeadsTakesTheHold(t *testing.T) {
 // A cancelled task with nothing to resume is refused and not offered, on either surface: gemini, whose conversation emu
 // does not resume, and a session stopped before it printed its conversation id.
 func TestACancelledTaskWithNoConversationIsNotResumed(t *testing.T) {
+	t.Parallel()
 	silent := func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) { return 0, "", nil }
 	for tl, want := range map[tool.Tool]string{tool.ToolGemini: "does not resume a gemini conversation", tool.ToolClaude: "no conversation id"} {
 		f := newFlow(t, tl)
@@ -171,6 +175,7 @@ func TestACancelledTaskWithNoConversationIsNotResumed(t *testing.T) {
 // A cancel that arrives after send moved the task to running and before its runner is recorded cancels it: that
 // runner starts no session, and who may resume the task follows from who cancelled it, as for any cancel.
 func TestACancelBeforeASendsRunnerIsRecordedCancelsTheTask(t *testing.T) {
+	t.Parallel()
 	for _, by := range []workspace.Surface{workspace.SurfaceControl, workspace.SurfaceTerminal} {
 		t.Run(string(by), func(t *testing.T) {
 			f := newFlow(t, tool.ToolClaude)
@@ -205,6 +210,7 @@ func TestACancelBeforeASendsRunnerIsRecordedCancelsTheTask(t *testing.T) {
 
 // A cancel that lands while the runner reads the handoff note ends the task, whether the note asks or not.
 func TestACancelWhileTheNoteIsReadEndsTheTask(t *testing.T) {
+	t.Parallel()
 	for _, note := range []string{askNote, "done\n"} {
 		f := newFlow(t, tool.ToolClaude)
 		f.h.Handoff = func(tk workspace.Task) ([]byte, error) {
@@ -223,6 +229,7 @@ func TestACancelWhileTheNoteIsReadEndsTheTask(t *testing.T) {
 
 // A cancel that lands between the runner's last check and its write of waiting ends the task too.
 func TestAWaitOverACancelEndsTheTask(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	tk, err := workspace.UpdateTask(f.c, f.task(t, "fix-login"), func(cur *workspace.Task) {
 		cur.Status = workspace.TaskStatus{State: workspace.TaskRunning, Cancel: true}

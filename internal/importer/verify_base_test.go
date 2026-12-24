@@ -40,7 +40,7 @@ func TestVerifyBaseAndBranchBothFail(t *testing.T) {
 	}
 	v.Verifier = nil
 	heads = withVerify(heads, v)
-	text, err := reviewText(host, heads[0])
+	text, err := reviewText(host, heads[0], Acceptance{})
 	if report, _, _ := strings.Cut(text, "\n== commits\n"); err != nil || !strings.Contains(report, "VERIFY FAILED") ||
 		!strings.Contains(report, "base "+base[:12]+": exit 1 too") {
 		t.Errorf("review --branch (%v):\n%s", err, report)
@@ -214,6 +214,7 @@ func TestFlaggedStatusShowsTheBase(t *testing.T) {
 // The tail beside a flag is the last five lines that are not blank, each on one line; a result that does not flag
 // has neither tail nor base.
 func TestFlagTailAndBase(t *testing.T) {
+	t.Parallel()
 	r := VerifyResult{Ran: true, Exit: 1, Output: "1\n2\n\n3\n4\n   \n5\r\n6\x1b[0m\n\n", Base: &VerifyResult{Ran: true, Exit: 1}}
 	if got := strings.Join(flagTail(&r), "|"); got != "2|3|4|5|6[0m" {
 		t.Errorf("tail = %q", got)

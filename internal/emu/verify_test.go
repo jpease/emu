@@ -22,6 +22,7 @@ import (
 // The macOS VM route runs the verify command in a clone of its golden (its own package tests how); on a host where
 // the route is not set up, its driver says the command was not run, why, and which command to try, and runs nothing.
 func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
+	t.Parallel()
 	job := importer.VerifyJob{Commit: strings.Repeat("a", 40), Command: "just check-repo"}
 	r := vm.New(&config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}).Verify(context.Background(), job)
 	if r.Ran || r.Flags() || r.Commit != job.Commit || r.Command != job.Command ||
@@ -33,6 +34,7 @@ func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
 // emu import's verification comes from the host policy only: the repo's verify and image keys, its cpus and mem as
 // the exporting backend would give its sessions, the results file under the state directory, and that backend.
 func TestImportVerification(t *testing.T) {
+	t.Parallel()
 	cfg := t.TempDir()
 	text := "cpus = 5\n[repo.\"/\"]\nverify = \"just check-repo\"\nimage = \"web-test\"\nmem = \"3g\"\nbase = \"trunk\"\n"
 	if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte(text), 0o600); err != nil {
@@ -63,6 +65,7 @@ func TestImportVerification(t *testing.T) {
 // nothing on the host, computes the same key as import, and a changed input changes it. An include path the host
 // lacks leaves the run unready, with the reason.
 func TestVerificationCarriesSessionInputs(t *testing.T) {
+	t.Parallel()
 	repoDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +124,7 @@ func TestVerificationCarriesSessionInputs(t *testing.T) {
 // its time limit in seconds (the default without verify_timeout, D-191), the policy include paths (not --include,
 // which emu import's run lacks) and the base read-only beside it; one without verify gets none of them.
 func TestStageVerify(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := stageVerify(dir, &driver.RunOptions{RepoInclude: []string{"x"}}); err != nil {
 		t.Fatal(err)
@@ -161,6 +165,7 @@ func TestStageVerify(t *testing.T) {
 // unready with the refusal naming the precondition: emu import and emu verify report the run as not run and run
 // nothing. The Linux VM route runs it (D-470, D-473). A repo without it keeps its key.
 func TestImportVerificationDockerRefused(t *testing.T) {
+	t.Parallel()
 	load := func(table string) *policy.Policy {
 		cfg := t.TempDir()
 		if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte("[repo.\"/\"]\nverify = \"just test\"\n"+table), 0o600); err != nil {

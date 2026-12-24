@@ -107,6 +107,7 @@ func hookFor(t *testing.T, con sys.Console, host string) (cliHook, *[]string) {
 // Without a terminal, with --no-input, or with a trial golden (--golden NAME), the hook only warns: it reads nothing
 // and builds nothing.
 func TestCLIHookOnlyWarnsWhenItCannotAsk(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		con   func(*bytes.Buffer) sys.Console
 		trial bool
@@ -136,6 +137,7 @@ func TestCLIHookOnlyWarnsWhenItCannotAsk(t *testing.T) {
 // Equal versions, a host without the tool, and a host version the owner said to stop asking about print nothing,
 // with or without a terminal.
 func TestCLIHookSilentCases(t *testing.T) {
+	t.Parallel()
 	for name, host := range map[string]string{"equal": "2.1.334", "absent": "", "quiet": "2.1.352"} {
 		var out bytes.Buffer
 		h, calls := hookFor(t, sys.Console{In: failReader{t}, Out: &out}, host)
@@ -153,6 +155,7 @@ func TestCLIHookSilentCases(t *testing.T) {
 // At a terminal the three answers: keep (the default), match (the route's match with the host's version) and keep
 // while stopping the question for that host version. A refused match runs the session anyway and says why.
 func TestCLIHookAnswers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		answer, call, says string
 		matchErr           error
@@ -186,6 +189,7 @@ func TestCLIHookAnswers(t *testing.T) {
 
 // An artifact behind the active pins is offered its rebuild at a terminal; the session then runs what it rebuilt.
 func TestCLIHookOffersTheRouteRebuild(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	h, calls := hookFor(t, sys.Console{In: strings.NewReader("y\n"), Out: &out, TTY: true}, "")
 	h.route.behind = func(context.Context, clipin.Active) bool { return true }
@@ -199,6 +203,7 @@ func TestCLIHookOffersTheRouteRebuild(t *testing.T) {
 
 // The prompt reads its one line and leaves the rest of stdin to the session the run starts.
 func TestCLIHookAskLeavesTheRestOfStdin(t *testing.T) {
+	t.Parallel()
 	in := strings.NewReader("1\nfor the session\n")
 	h, _ := hookFor(t, sys.Console{In: in, Out: &bytes.Buffer{}, TTY: true}, "2.1.352")
 	if err := h.run(context.Background(), tool.ToolClaude); err != nil {

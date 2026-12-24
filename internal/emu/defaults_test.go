@@ -27,6 +27,7 @@ mem = "8g"
 `
 
 func TestPolicyApplyPrecedence(t *testing.T) {
+	t.Parallel()
 	p, err := policy.ParsePolicy("p.toml", samplePolicy)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func TestPolicyApplyPrecedence(t *testing.T) {
 // A schedule tick's emu run defaults --idle-timeout to 20m; the policy's idle_timeout and the flag still win, and a
 // one-off run keeps it off.
 func TestIdleTimeoutTickDefault(t *testing.T) {
+	t.Parallel()
 	p, err := policy.ParsePolicy("p.toml", "[repo.\"/r/app\"]\nidle_timeout = \"off\"\n"+
 		"[repo.\"/r/claude\"]\ntool = \"claude\"\n[repo.\"/r/claude-off\"]\ntool = \"claude\"\nidle_timeout = \"off\"\n")
 	if err != nil {

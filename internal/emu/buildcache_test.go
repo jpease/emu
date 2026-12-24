@@ -16,6 +16,7 @@ import (
 )
 
 func TestParseClean(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want CleanOptions
@@ -66,6 +67,7 @@ func commitFile(t *testing.T, dir, name, content string) {
 
 // A workspace that holds only build output has nothing to export or lose.
 func TestBuildOutputAloneIsNotWork(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	writeAll(t, agent, "target/debug/app", "node_modules/a/index.js")
 	if _, err := runExport(t, agent, rustAndNode...); err != nil {
@@ -98,6 +100,7 @@ func runClean(t *testing.T, agent, home string, args ...string) {
 }
 
 func TestCleanScript(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	commitFile(t, agent, "target/keep.txt", "v1\n")
 	writeAll(t, agent, "target/debug/app", "web/node_modules/a/index.js", "src/target/mod.rs", "new.rs", ".build/x")
@@ -162,6 +165,7 @@ func TestCleanScript(t *testing.T) {
 }
 
 func TestBuildSizeScript(t *testing.T) {
+	t.Parallel()
 	_, agent := agentClone(t)
 	home := t.TempDir()
 	for path, mib := range map[string]int{agent + "/target/debug/app": 1, agent + "/src/target/mod.rs": 5, home + "/.cargo/registry/x": 2, home + "/.claude/login": 7} {

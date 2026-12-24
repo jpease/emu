@@ -11,13 +11,12 @@ import (
 // agentBranchReport fetches the agent's HEAD into host as refs/agent/s/feat and reads it as emu review does.
 func agentBranchReport(t *testing.T, host, agent string) (head, branchReport) {
 	t.Helper()
-	useScanner(t, &fakeScanner{missing: true})
 	gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/s/feat")
 	heads, err := importedHeads(host, "refs/agent/s")
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
-	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	r, err := readBranch(host, heads[0], "main", noScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +41,7 @@ func flagFor(fs []flag, path string) (flag, bool) {
 // A hook added in one commit and deleted in the next is in no two-tree diff, yet is live when the owner checks out
 // the first commit: it blocks, naming the commit.
 func TestReadBranchBlocksHookAddedThenRemoved(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	commitFile(t, agent, ".husky/pre-commit", "#!/bin/sh\nexit 0\n")
 	added := gitT(t, agent, "rev-parse", "HEAD")
@@ -57,7 +57,7 @@ func TestReadBranchBlocksHookAddedThenRemoved(t *testing.T) {
 	}
 	// Accepting the path lets it through, as for any other.
 	h, _ := agentBranchReport(t, host, agent)
-	acc, err := readBranch(host, h, "main", Acceptance{Paths: []string{".husky"}})
+	acc, err := readBranch(host, h, "main", Acceptance{Paths: []string{".husky"}, scanner: noScanner})
 	if err != nil || acc.blocks() {
 		t.Errorf("accepted .husky: blocks = %v, err = %v", acc.blocks(), err)
 	}
@@ -77,6 +77,7 @@ func hostAndBranch(t *testing.T) (host, agent string) {
 
 // What the merge of the host's branch takes from it unchanged is the owner's, not the session's.
 func TestMergeOfTheHostBranchDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	host, agent := hostAndBranch(t)
 	gitT(t, agent, "merge", "-q", "--no-edit", "origin/main")
 	_, r := agentBranchReport(t, host, agent)
@@ -89,6 +90,7 @@ func TestMergeOfTheHostBranchDoesNotBlock(t *testing.T) {
 }
 
 func TestMergeWithItsOwnChangeBlocks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path string
 		merge      func(t *testing.T, agent string)
@@ -120,6 +122,7 @@ func TestMergeWithItsOwnChangeBlocks(t *testing.T) {
 // The host merged two lines of its own, one of which changed a hook. A session that merges the same two and takes the
 // older hook leaves a tip that equals one of the two merge bases, and blocks against the other.
 func TestCrissCrossMergeCannotRestoreAnOldHook(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][2]string{{"new", "old"}, {"old", "new"}} {
 		host, agent := agentClone(t)
 		commitFile(t, host, ".husky/pre-commit", "v0\n")
@@ -148,6 +151,7 @@ func TestCrissCrossMergeCannotRestoreAnOldHook(t *testing.T) {
 // A build script added and removed again is listed for review with its commit, and the report names it as absent
 // from the final diff.
 func TestReadBranchListsBuildScriptAddedThenRemoved(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	commitFile(t, agent, "build.rs", "fn main() {}\n")
 	added := gitT(t, agent, "rev-parse", "HEAD")
@@ -165,7 +169,7 @@ func TestReadBranchListsBuildScriptAddedThenRemoved(t *testing.T) {
 	if len(rev) != 1 || rev[0].path != "build.rs" || len(rev[0].commits) != 2 {
 		t.Fatalf("reverted = %+v", rev)
 	}
-	text, err := reviewText(host, h)
+	text, err := reviewText(host, h, noScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +182,7 @@ func TestReadBranchListsBuildScriptAddedThenRemoved(t *testing.T) {
 
 // A path the final diff shows is not listed as reverted, and its flag has no suffix.
 func TestReadBranchFinalPathNotReverted(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	commitFile(t, agent, "build.rs", "fn main() {}\n")
 	commitFile(t, agent, "build.rs", "fn main() { }\n")
@@ -193,6 +198,7 @@ func TestReadBranchFinalPathNotReverted(t *testing.T) {
 
 // A merge commit that adds a risky path no parent has is seen: git log needs -m to show a merge's diff.
 func TestReadBranchSeesMergeCommitChange(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	gitT(t, agent, "checkout", "-q", "-b", "side")
 	commitFile(t, agent, "side.txt", "side\n")
@@ -214,6 +220,7 @@ func TestReadBranchSeesMergeCommitChange(t *testing.T) {
 
 // A branch with no common history is assessed from its root commits.
 func TestReadBranchOrphanRoot(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	gitT(t, agent, "checkout", "-q", "--orphan", "island")
 	gitT(t, agent, "rm", "-rqf", ".")
@@ -231,6 +238,7 @@ func TestReadBranchOrphanRoot(t *testing.T) {
 
 // A path chosen by the agent cannot forge a commit header in the log output.
 func TestParseLogRawPathWithHeaderBytes(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("a", 40)
 	forged := "\x01" + strings.Repeat("b", 40) + "\x01"
 	out := "\x01" + sha + "\x01\x00\n:000000 100644 0000000 1111111 A\x00" + forged + "\x00"
@@ -247,6 +255,7 @@ func TestParseLogRawPathWithHeaderBytes(t *testing.T) {
 
 // emu review --json lists each file's commits and the reverted paths.
 func TestReviewJSONReverted(t *testing.T) {
+	t.Parallel()
 	host, agent := agentClone(t)
 	commitFile(t, agent, "build.rs", "fn main() {}\n")
 	added := gitT(t, agent, "rev-parse", "HEAD")
@@ -259,7 +268,7 @@ func TestReviewJSONReverted(t *testing.T) {
 	keep := gitT(t, agent, "rev-parse", "HEAD")
 
 	h, _ := agentBranchReport(t, host, agent)
-	d, err := branchDoc(host, h, "main", Acceptance{}, nil, ownScope)
+	d, err := branchDoc(host, h, "main", noScan, nil, ownScope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +282,7 @@ func TestReviewJSONReverted(t *testing.T) {
 
 // The host's log settings can hide neither a merge's nor a root commit's changes from the path checks.
 func TestHistoryChecksIgnoreLogConfig(t *testing.T) {
+	t.Parallel()
 	hookMerge := func(t *testing.T, agent string) {
 		gitT(t, agent, "checkout", "-qb", "side")
 		commitFile(t, agent, "side.txt", "s\n")
@@ -309,6 +319,7 @@ func TestHistoryChecksIgnoreLogConfig(t *testing.T) {
 
 // The printed review commands show a change made only in a merge, also with the host's log.diffMerges off.
 func TestBlockedLogShowsMergeChanges(t *testing.T) {
+	t.Parallel()
 	for _, diffMerges := range []string{"", "off"} {
 		host, agent := agentClone(t)
 		if diffMerges != "" {

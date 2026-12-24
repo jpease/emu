@@ -29,6 +29,7 @@ func taskPolicy(t *testing.T, root, global, table string) *policy.Policy {
 // non-interactively on the prompt in its no-prompt mode (task_yolo defaults to true), nothing staged; only the repo's
 // task_net gives it dev and only its task_yolo = false turns the no-prompt mode off.
 func TestTaskOptionsCannotBeWidened(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	p := taskPolicy(t, root, `net = "dev"`, "net = \"dev\"\ntool = \"claude\"\nissues_repo = \"acme/app\"\n")
 	o, err := TaskOptions(p, root, "fix the login", "", "", nil)
@@ -55,6 +56,7 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 // A task's issues are the numbers its caller named and nothing else GitHub: they reach the options of the first and of
 // every resumed session, as copies.
 func TestTaskOptionsCarryOnlyIssueNumbers(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	p := taskPolicy(t, root, "", "tool = \"claude\"\nissues_repo = \"acme/app\"\n")
 	issues := []int{187, 197}
@@ -122,6 +124,7 @@ func TestCheckTaskIssues(t *testing.T) {
 }
 
 func TestTaskOptionsRefusals(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	claude := taskPolicy(t, root, "", "tool = \"claude\"\n")
 	for _, tc := range []struct {
@@ -147,6 +150,7 @@ func TestTaskOptionsRefusals(t *testing.T) {
 // with the options every task session has and nothing a caller chose; text that cannot be one argument, an id that
 // is not an id and a tool with no resume are refused.
 func TestResumeOptions(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	const id = "01a23847-d94f-7631-8ed8-264fea168fcd"
 	p := taskPolicy(t, root, `net = "dev"`, "net = \"dev\"\ntool = \"codex\"\ntask_yolo = false\n")
@@ -181,6 +185,7 @@ func TestResumeOptions(t *testing.T) {
 // its own --model argument, an unlisted tool or model, a flag-shaped model and any choice in a repo with no list are
 // refused, and a resume keeps the model but still needs it on the list.
 func TestTaskOptionsPick(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	const id = "01a23847-d94f-7631-8ed8-264fea168fcd"
 	list := taskPolicy(t, root, "", "tool = \"claude\"\n[repo.\""+root+"\".task_tools]\nclaude = [\"opus\", \"sonnet\"]\ncodex = [\"gpt-5.2\"]\nomp = []\n")

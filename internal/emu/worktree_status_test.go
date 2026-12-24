@@ -18,6 +18,7 @@ import (
 // ls, rm and gc see a linked worktree's uncommitted work as work emu import has not brought back, until it is
 // imported; a clean worktree inside the clone counts nothing.
 func TestStatusCountsLinkedWorktrees(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	host, agent := agentClone(t)
 	slug := repo.Slug{S: "s"}
 	a := filepath.Join(agent, ".worktrees", "a")
@@ -66,6 +67,7 @@ func nestedRepo(t *testing.T, dir string, commit bool) {
 // A repository nested in the workspace is never brought back, so ls, rm and gc keep reporting it, before and after an
 // import; one in an ignored directory, a linked worktree and a submodule that was not checked out are none.
 func TestStatusCountsNestedRepos(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
 	ignore := func(t *testing.T, agent, rules string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(agent, ".gitignore"), []byte(rules), 0o644); err != nil {
@@ -146,6 +148,7 @@ func TestStatusCountsNestedRepos(t *testing.T) {
 // The probe mounts the workspace elsewhere than the session did (/ws/<n> instead of /work), so a worktree git
 // recorded under the session's path is read under the probe's.
 func TestStatusFindsWorktreeUnderProbeMount(t *testing.T) {
+	t.Parallel()
 	host, _ := agentClone(t)
 	session, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

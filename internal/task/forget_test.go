@@ -99,6 +99,7 @@ func (r forgetRepo) landedSquash(t *testing.T) workspace.Task {
 // emu task ls or emu task conflicts. forget --landed then retires it, its workspace, record and refs, and keeps a task
 // whose work has not landed, saying why.
 func TestForgetLandedRetiresATaskTheHostSquashedAfterARebase(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	open := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
@@ -134,6 +135,7 @@ func TestForgetLandedRetiresATaskTheHostSquashedAfterARebase(t *testing.T) {
 // forget refuses a task that is still running, and a named forget goes together or not at all: the landed task named
 // beside it stays too.
 func TestForgetRefusesARunningTask(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	running := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
@@ -158,6 +160,7 @@ func TestForgetRefusesARunningTask(t *testing.T) {
 // A named task whose work has not landed is forgotten with its imported refs kept, as emu rm keeps them; one whose
 // workspace holds work emu import has not brought back is refused, as emu rm refuses it, and kept by --landed.
 func TestForgetKeepsRefsOfWorkNotLandedAndRefusesUnimportedWork(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	open := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
@@ -188,6 +191,7 @@ func TestForgetKeepsRefsOfWorkNotLandedAndRefusesUnimportedWork(t *testing.T) {
 // The check runs again once the plan holds the repo's tasks lock and the task's workspace lock: a ref that moved to
 // work not landed after the first check keeps the task, its workspace and the ref.
 func TestForgetLandedChecksAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	open := r.commit(t, r.base, map[string]string{"other.txt": "a\nB\nc\n"})
@@ -209,6 +213,7 @@ func TestForgetLandedChecksAgainUnderTheLock(t *testing.T) {
 // A task whose refs cannot be deleted keeps its workspace and record too, and the other tasks still go: its refs are
 // deleted before its workspace, so a failure never leaves refs without a task.
 func TestForgetKeepsTheWholeTaskWhenItsRefsCannotBeDeleted(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	i75 := r.task(t, "i75", imported(), map[string]string{"feat/75": r.rev(t, "HEAD")})
@@ -238,6 +243,7 @@ func TestForgetKeepsTheWholeTaskWhenItsRefsCannotBeDeleted(t *testing.T) {
 // A workspace the backend fails to remove after the plan keeps the task's workspace and record; its refs, of landed
 // work, are already gone, and a named forget finishes the task.
 func TestForgetAfterABackendFailure(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	i72 := r.landedSquash(t)
 	r.b.onDestroy = func(repo.Slug) error { return errors.New("the volume is busy") }
@@ -262,6 +268,7 @@ func TestForgetAfterABackendFailure(t *testing.T) {
 // checked-out branch, naming it in hidden; --all and --names list it. An old task whose work merges cleanly, and a
 // recent one that conflicts, stay listed.
 func TestListHidesOldTasksTheCheckCannotPlace(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	host := r.commit(t, r.base, map[string]string{"shared.txt": "1\ntwo\nthree\nfour\nfive\n"})
 	gitRun(t, r.root, "reset", "-q", "--hard", host)

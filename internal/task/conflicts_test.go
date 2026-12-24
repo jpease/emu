@@ -143,6 +143,7 @@ func count(e ListEntry) string {
 // Two tasks whose branches change the same line conflict, and the pair is reported with the path; a third task that
 // changed another file conflicts with neither. ls counts each task's conflicts and result lists them.
 func TestConflictsReportsBranchesThatEditTheSameLines(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	alpha := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nTHREE\nfour\nfive\n"})
 	beta := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\n3\nfour\nfive\n"})
@@ -191,6 +192,7 @@ func TestConflictsReportsBranchesThatEditTheSameLines(t *testing.T) {
 // A branch that conflicts with a commit the host branch got after the task started is reported against the
 // checked-out branch; once that branch lands, it is no longer checked.
 func TestConflictsReportsABranchAgainstNewHostCommits(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	delta := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	r.task(t, "delta", imported(), map[string]string{"fix": delta})
@@ -222,6 +224,7 @@ func TestConflictsReportsABranchAgainstNewHostCommits(t *testing.T) {
 // Only finished tasks are checked: a running task's branches are left out and its count is null, while queued or
 // running. A detached HEAD leaves out the host merges, says so, and still checks the pairs.
 func TestConflictsLeavesOutRunningTasksAndADetachedHead(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	alpha := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nTHREE\nfour\nfive\n"})
 	beta := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\n3\nfour\nfive\n"})
@@ -255,6 +258,7 @@ func TestConflictsLeavesOutRunningTasksAndADetachedHead(t *testing.T) {
 // A conflict lists at most importer.MaxConflictPaths paths and counts them all; a branch with no history in common
 // with the others is noted, not reported as a conflict, and the rest are still checked.
 func TestConflictsCapsThePathsAndNotesAMergeThatCannotRun(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	files := func(text string) map[string]string {
 		m := map[string]string{}
@@ -295,6 +299,7 @@ func TestConflictsCapsThePathsAndNotesAMergeThatCannotRun(t *testing.T) {
 // one is left out and listed as a seed, so the base's conflict with the checked-out branch is reported once, for the
 // task that wrote it, and for the stacked task's own branch that holds it.
 func TestConflictsLeavesOutABranchStillAtItsSeed(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	base41 := r.commit(t, r.base, map[string]string{"shared.txt": "ONE\ntwo\nthree\nfour\nfive\n"})
 	gitRun(t, r.root, "branch", "feat/41", base41) // the host has the branch the stacked task starts from
@@ -329,6 +334,7 @@ func TestConflictsLeavesOutABranchStillAtItsSeed(t *testing.T) {
 // A pushed branch (in the checked-out branch's upstream) is still merged against the checked-out branch, which may
 // lack it; once the checked-out branch holds it too, it is left out of the pairs.
 func TestConflictsChecksAPushedBranchTheCheckedOutBranchLacks(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	pushed := r.commit(t, r.base, map[string]string{"shared.txt": "one\ntwo\nTHREE\nfour\nfive\n"})
 	gitRun(t, r.root, "branch", "up", pushed)
@@ -361,6 +367,7 @@ func TestConflictsChecksAPushedBranchTheCheckedOutBranchLacks(t *testing.T) {
 
 // task result works out only the merges of its own task's branches, and keeps the cached answers of the others.
 func TestResultMergesOnlyItsOwnBranches(t *testing.T) {
+	t.Parallel()
 	r := newConflictRepo(t)
 	commits := map[string]string{}
 	for i, name := range []string{"alpha", "beta", "gamma"} {

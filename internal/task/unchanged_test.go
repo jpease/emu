@@ -43,6 +43,7 @@ func stackedRepo(t *testing.T) (r conflictRepo, base41, own string) {
 // status and result and in its land steps; the base branch and the trunk it brought back as they came in are named
 // once, as unchanged.
 func TestStackedTaskShowsOnlyTheBranchItChanged(t *testing.T) {
+	t.Parallel()
 	r, base41, own := stackedRepo(t)
 	wantUnchanged := []UnchangedBranch{{Branch: "feat/41", Commit: base41}, {Branch: "main", Commit: r.base}}
 
@@ -96,6 +97,7 @@ func TestStackedTaskShowsOnlyTheBranchItChanged(t *testing.T) {
 
 // A task recorded before emu kept seeds has none: every branch it brought back is listed as its work.
 func TestTaskWithoutSeedsListsEveryBranch(t *testing.T) {
+	t.Parallel()
 	r, _, _ := stackedRepo(t)
 	res := r.result(t, "old")
 	var got []string
@@ -112,6 +114,7 @@ func TestTaskWithoutSeedsListsEveryBranch(t *testing.T) {
 // else the branch origin/HEAD names, which the session's options carry as Trunk. With neither there is none: the
 // branch the repo has checked out never stands in.
 func TestRunnerRecordsTheTrunkSeed(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name       string
 		policyBase bool
@@ -172,6 +175,7 @@ func TestRunnerRecordsTheTrunkSeed(t *testing.T) {
 // With push_remote and push_repo set (Verification.Push) the land step task result offers is emu land --push; the
 // steps of a repo without them are the plain emu land ones (TestStackedTaskShowsOnlyTheBranchItChanged).
 func TestTaskResultOffersPushWhenPolicyEnablesIt(t *testing.T) {
+	t.Parallel()
 	r, _, _ := stackedRepo(t)
 	r.h.Report = func(tk workspace.Task) (importer.ReviewDoc, error) {
 		return importer.TaskReport(r.root, tk.Slug, tk.Name, importer.Acceptance{}, importer.Verification{Push: true})

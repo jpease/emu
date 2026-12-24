@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseImport(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		args []string
 		want ImportOptions
@@ -42,6 +43,7 @@ func TestParseImport(t *testing.T) {
 }
 
 func TestParseRawDiff(t *testing.T) {
+	t.Parallel()
 	out := ":000000 100644 0000000 587be6b A\x00.claude/s.json\x00:100644 100755 1111111 2222222 M\x00a b\nc\x00"
 	want := []change{
 		{path: ".claude/s.json", oldMode: 0, newMode: 0o100644},
@@ -67,6 +69,7 @@ func TestParseRawDiff(t *testing.T) {
 }
 
 func TestParseHeads(t *testing.T) {
+	t.Parallel()
 	sha1, sha256 := strings.Repeat("a", 40), strings.Repeat("b", 64)
 	got, err := parseHeads(sha1 + " refs/heads/main\n\n" + sha256 + " refs/heads/feat/x\n")
 	want := []head{{branch: "main", sha: sha1}, {branch: "feat/x", sha: sha256}}
@@ -107,6 +110,7 @@ func checkClassify(t *testing.T, want risk, cases []classifyCase) {
 }
 
 func TestClassifyBlock(t *testing.T) {
+	t.Parallel()
 	checkClassify(t, riskBlock, []classifyCase{
 		{mod(".claude/settings.json"), "agent config"},
 		{mod(".claude/hooks/guard.py"), "agent config"},
@@ -143,6 +147,7 @@ func TestClassifyBlock(t *testing.T) {
 }
 
 func TestClassifyReview(t *testing.T) {
+	t.Parallel()
 	checkClassify(t, riskReview, []classifyCase{
 		{change{path: "docs/link", newMode: modeSymlink}, "symlink"},
 		{change{path: "vendor/lib", newMode: modeGitlink}, "submodule"},
@@ -199,6 +204,7 @@ func TestClassifyReview(t *testing.T) {
 }
 
 func TestClassifyNone(t *testing.T) {
+	t.Parallel()
 	checkClassify(t, riskNone, []classifyCase{
 		{mod("src/main.rs"), ""},
 		{mod("README.md"), ""},
@@ -220,6 +226,7 @@ func TestClassifyNone(t *testing.T) {
 }
 
 func TestAssess(t *testing.T) {
+	t.Parallel()
 	v := assess([]change{
 		{path: "README.md", oldMode: 0o100644, newMode: 0o100644},
 		{path: ".claude/settings.json", newMode: 0o100644},
@@ -386,6 +393,7 @@ func TestImportBundleRefusesHostileHeadNames(t *testing.T) {
 
 // On the macOS VM route a retry cannot help, so the caller's advice replaces "run the import again".
 func TestFetchBundleFailureAdviceFollowsTheRoute(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	bad := filepath.Join(t.TempDir(), "bad.bundle")
 	if err := os.WriteFile(bad, []byte("not a bundle"), 0o644); err != nil {
@@ -400,6 +408,7 @@ func TestFetchBundleFailureAdviceFollowsTheRoute(t *testing.T) {
 
 // A bundle git cannot read fails with what to do next, not the bare fact.
 func TestFetchBundleFailureNamesTheNextStep(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	bad := filepath.Join(t.TempDir(), "bad.bundle")
 	if err := os.WriteFile(bad, []byte("not a bundle"), 0o644); err != nil {

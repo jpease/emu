@@ -78,10 +78,6 @@ func landID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// landInterrupt is called at each point where a killed emu land leaves its landing half done. Tests make it return an
-// error to stop there with no cleanup, as a kill would.
-var landInterrupt = func(point string) error { return nil }
-
 // Land is LandTo to standard output.
 func Land(p LandPlan, ok Confirmed, journal string, check func(LandTarget) error, record func(LandJournal)) error {
 	_, err := LandTo(os.Stdout, p, ok, journal, check, record)
@@ -133,6 +129,14 @@ type lander struct {
 	out     io.Writer
 }
 
+// interrupted is asked at each point where a killed emu land leaves its landing half done (LandPlan.interrupt).
+func (l lander) interrupted(point string) error {
+	if l.plan.interrupt == nil {
+		return nil
+	}
+	return l.plan.interrupt(point)
+}
+
 // step lands s on head, the checked-out branch's commit the steps before it left, and returns its journal.
 func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	t, repo := s.Target, s.Target.Root
@@ -160,24 +164,24 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	if err := writeJSONFile(l.journal, j); err != nil {
 		return j, sys.Errorf("cannot write the landing's journal: %v", err)
 	}
-	if err := landInterrupt(landStarted); err != nil {
+	if err := l.interrupted(landStarted); err != nil {
 		return j, err
 	}
 	if err := applyLanding(j, drivers); err != nil {
 		return j, l.failed(j, t.RepoArg, err)
 	}
-	if err := landInterrupt("applied"); err != nil {
+	if err := l.interrupted("applied"); err != nil {
 		return j, err
 	}
 	j.Step, j.Result = landLanded, resolve(repo, "HEAD")
 	if err := writeJSONFile(l.journal, j); err != nil {
 		return j, sys.Errorf("cannot write the landing's journal: %v", err)
 	}
-	if err := landInterrupt(landLanded); err != nil {
+	if err := l.interrupted(landLanded); err != nil {
 		return j, err
 	}
 	l.record(j)
-	if err := landInterrupt("recorded"); err != nil {
+	if err := l.interrupted("recorded"); err != nil {
 		return j, err
 	}
 	if err := removeJournal(l.journal); err != nil {

@@ -32,8 +32,8 @@ type pickFixture struct {
 
 func newPickFixture(t *testing.T) *pickFixture {
 	t.Helper()
-	f := &pickFixture{fixture: newFixture(t, 1)}
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root))
+	f := &pickFixture{fixture: newFixture(t, flowCap)}
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root))
 	f.h = testHost(f.c)
 	f.h.Spawn = func(d sys.Detached) (int, error) { f.spawned = append(f.spawned, d); return os.Getpid(), nil }
 	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
@@ -68,7 +68,7 @@ func (f *pickFixture) start(t *testing.T, tl tool.Tool, model string) error {
 func newListed(t *testing.T) *pickFixture {
 	t.Helper()
 	f := newPickFixture(t)
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root)+f.tasks())
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root)+f.tasks())
 	return f
 }
 
@@ -76,6 +76,7 @@ func newListed(t *testing.T) *pickFixture {
 // them, and null for a model the owner left at the tool's default: it has nothing else to tell a task a previous
 // lead started on another model from its own.
 func TestStatusResultAndListNameTheToolAndModelATaskRunsOn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		tool      tool.Tool
@@ -129,6 +130,7 @@ func TestStatusResultAndListNameTheToolAndModelATaskRunsOn(t *testing.T) {
 // A start with a listed tool and model runs that tool on that model, through the tool's own flag, and the start's
 // record line says so; a start that names neither runs the policy tool on its default.
 func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool  tool.Tool
 		model string
@@ -171,6 +173,7 @@ func TestStartWithAListedToolAndModelRunsThem(t *testing.T) {
 // A start with a tool or model the owner did not list, a model that is not a short identifier, or any choice where the
 // owner listed nothing is refused, and starts nothing: no task, no runner, no session, no slot held.
 func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct {
 		name  string
 		list  bool
@@ -189,7 +192,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPickFixture(t)
 			if tc.list {
-				f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n", f.root)+f.tasks())
+				f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n", flowCap, f.root)+f.tasks())
 			}
 			var out bytes.Buffer
 			f.h.Out = &out
@@ -216,6 +219,7 @@ func TestStartWithAnUnlistedToolOrModelStartsNothing(t *testing.T) {
 // A task sent text resumes on the model it started on, and the owner dropping that model from the list stops the
 // resume.
 func TestSendResumesOnTheTasksModel(t *testing.T) {
+	t.Parallel()
 	f := newListed(t)
 	f.h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
 		f.ran = append(f.ran, o)
@@ -241,7 +245,7 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 	if len(f.ran) != 2 || !slices.Equal(f.ran[1].Extra, want) {
 		t.Fatalf("resumed session ran %+v; want %q", f.ran, want)
 	}
-	f.policy(t, fmt.Sprintf("machine_cap = 1\n[repo.%q]\ntool = \"claude\"\n[repo.%q.task_tools]\nclaude = [\"sonnet\"]\n", f.root, f.root))
+	f.policy(t, fmt.Sprintf("machine_cap = %d\n[repo.%q]\ntool = \"claude\"\n[repo.%q.task_tools]\nclaude = [\"sonnet\"]\n", flowCap, f.root, f.root))
 	if err := Send(f.h, SendOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Text: "once more"}); err == nil || !strings.Contains(err.Error(), "not in task_tools") {
 		t.Errorf("a send after the owner dropped the model: %v", err)
 	}
@@ -250,6 +254,7 @@ func TestSendResumesOnTheTasksModel(t *testing.T) {
 // The runner's command line carries a start's choice and parses back to it; a resume carries none. A queued start's
 // runner is told to wait for a slot instead of taking one from a descriptor.
 func TestRunnerArgsCarryTheChoice(t *testing.T) {
+	t.Parallel()
 	tk := workspace.Task{Name: taskName(t, "fix-login"), Repo: "/r/app"}
 	o, err := ParseRunner(RunnerArgs(tk, RunnerOptions{Prompt: "p", Tool: tool.ToolCodex, Model: "gpt-5.2"})[3:])
 	if err != nil || o.Tool != tool.ToolCodex || o.Model != "gpt-5.2" || o.Prompt != "p" || o.SlotFD != slotFD || o.Wait {

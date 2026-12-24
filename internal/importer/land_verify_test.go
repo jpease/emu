@@ -39,6 +39,7 @@ func combinedSetup(t *testing.T, s *seriesFixture, f *fakeVerifier, tips ...stri
 // key) on the stand-in for the whole series, which a ref names while the run reads it and no longer afterwards; the
 // base is the checked-out tip.
 func TestVerifyCombinedFlagsWhatFailsTogether(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	f := &fakeVerifier{}
 	v := combinedSetup(t, s, f, s.tips[0], s.tips[1])
@@ -149,6 +150,7 @@ func TestVerifyCombinedReusesTheTreeAndTheBase(t *testing.T) {
 
 // With no verify command the combined verify is not run, says why and runs nothing; a single landing has none.
 func TestVerifyCombinedNotRun(t *testing.T) {
+	t.Parallel()
 	s := newSeriesFixture(t, true)
 	f := &fakeVerifier{}
 	v := combinedSetup(t, s, f)
@@ -199,6 +201,7 @@ func TestKilledCombinedRunHelper(t *testing.T) {
 // stand-in is named only by the throwaway repo. What it leaves is that throwaway repo, in the temp directory, which
 // emu's temp sweep removes once the killed process is gone.
 func TestKilledCombinedRunLeavesNoRefInTheRepo(t *testing.T) {
+	t.Parallel()
 	scratch := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKilledCombinedRunHelper$")
 	cmd.Env = append(os.Environ(), killedCombinedEnv+"="+scratch)
@@ -227,6 +230,7 @@ func TestKilledCombinedRunLeavesNoRefInTheRepo(t *testing.T) {
 
 // The throwaway repo of a combined verify takes the host's object format, so a SHA-256 stand-in can be named in it.
 func TestCombinedRepoSHA256(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	gitT(t, host, "init", "-q", "--object-format=sha256", "-b", "main")
 	writeFile(t, host, "a")

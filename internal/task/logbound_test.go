@@ -18,6 +18,7 @@ import (
 // A session cannot fill the host volume through its task's log: a runner copies at most 4 MiB of what the session
 // wrote, sanitized and prefixed so that no line passes for one of emu's, and still reads what came after the cap.
 func TestTheTaskLogKeepsABoundedCopyOfSessionOutput(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.h.Session = func(ctx context.Context, tk workspace.Task, o *driver.RunOptions) (int, string, error) {
 		line := []byte("forged\x1b[2J " + strings.Repeat("x", 1000) + "\n")
@@ -43,6 +44,7 @@ func TestTheTaskLogKeepsABoundedCopyOfSessionOutput(t *testing.T) {
 
 // A log above 64 MiB is moved to <log>.1 before the next runner appends to it.
 func TestALargeTaskLogIsRotatedBeforeARunnerStarts(t *testing.T) {
+	t.Parallel()
 	f := newFlow(t, tool.ToolClaude)
 	f.start(t)
 	log := f.h.logPath(f.task(t, "fix-login"))
@@ -100,6 +102,7 @@ func TestTheRunnersOwnMessagesShareTheSessionCap(t *testing.T) {
 
 // emu task forget removes the task's log and its rotated copy, and leaves those of a task it keeps.
 func TestForgetRemovesTheTaskLog(t *testing.T) {
+	t.Parallel()
 	r := newForgetRepo(t)
 	gone := r.task(t, "gone", imported(), nil)
 	kept := r.task(t, "kept", imported(), nil)

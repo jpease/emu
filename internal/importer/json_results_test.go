@@ -197,6 +197,7 @@ func TestImportJSONBlocked(t *testing.T) {
 
 // A verify run says every interval that it is still going, until it ends.
 func TestProgressEvery(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int32
 	stop := progressEvery(5*time.Millisecond, func(time.Duration) { n.Add(1) })
 	deadline := time.Now().Add(5 * time.Second)
@@ -213,6 +214,7 @@ func TestProgressEvery(t *testing.T) {
 
 // emu land --json: what landed, in order, with the merge's result (null for an apply); a series that stops says where.
 func TestLandDoc(t *testing.T) {
+	t.Parallel()
 	t.Run("merge", func(t *testing.T) {
 		f := newLandFixture(t)
 		p := f.plan(t, false)
@@ -261,6 +263,7 @@ func TestLandDoc(t *testing.T) {
 
 // What emu land does about a landing an earlier one left unfinished is in the document's recovery.
 func TestResumeLandDoc(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		point   string
 		abort   bool

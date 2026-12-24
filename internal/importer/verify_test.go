@@ -84,8 +84,14 @@ func (f *fakeVerifier) Verify(_ context.Context, j VerifyJob) VerifyResult {
 // agentWork gives a host repo, an agent clone with one commit on main, and a bundle of the clone's branches.
 func agentWork(t *testing.T) (host, agent, bundle, sha string) {
 	t.Helper()
-	host, agent = agentClone(t)
 	useScanner(t, &fakeScanner{out: "[]"})
+	return agentBundle(t)
+}
+
+// agentBundle is agentWork for a test that imports nothing, and so needs no scanner.
+func agentBundle(t *testing.T) (host, agent, bundle, sha string) {
+	t.Helper()
+	host, agent = agentClone(t)
 	commitFile(t, agent, "src/lib.go", "package lib\n")
 	bundle = filepath.Join(t.TempDir(), "export.bundle")
 	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
@@ -160,7 +166,7 @@ func TestImportBundleVerify(t *testing.T) {
 			if got := r.String(); !strings.Contains(got, tc.want) {
 				t.Errorf("review lacks %q:\n%s", tc.want, got)
 			}
-			text, err := reviewText(host, heads[0]) // emu review --branch
+			text, err := reviewText(host, heads[0], Acceptance{}) // emu review --branch
 			if report, _, _ := strings.Cut(text, "\n== commits\n"); err != nil || !strings.Contains(report, tc.want) {
 				t.Errorf("review --branch lacks %q (%v):\n%s", tc.want, err, report)
 			}
@@ -254,8 +260,8 @@ func TestImportBundleVerifyRerun(t *testing.T) {
 // Review shows a result only for the commit the branch points at and the command the policy names now: a result
 // recorded for another commit (the branch moved after it) or another command is not shown.
 func TestReviewNeverShowsAStaleVerifyResult(t *testing.T) {
+	t.Parallel()
 	host, sha := importedBranch(t)
-	useScanner(t, &fakeScanner{missing: true})
 	store := filepath.Join(t.TempDir(), "s.json")
 	other := strings.Repeat("e", 40)
 	if err := saveVerifyResults(store, []VerifyResult{
@@ -269,7 +275,7 @@ func TestReviewNeverShowsAStaleVerifyResult(t *testing.T) {
 		t.Fatalf("importedHeads = %+v, %v", heads, err)
 	}
 	heads = withVerify(heads, Verification{Command: "just check-repo", Store: store})
-	r, err := readBranch(host, heads[0], "main", Acceptance{})
+	r, err := readBranch(host, heads[0], "main", noScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +283,7 @@ func TestReviewNeverShowsAStaleVerifyResult(t *testing.T) {
 		t.Errorf("review shows a stale result:\n%s", got)
 	}
 	var js bytes.Buffer
-	if err := reviewJSON(&js, host, "main", heads, Acceptance{}, nil, ownScope); err != nil {
+	if err := reviewJSON(&js, host, "main", heads, noScan, nil, ownScope); err != nil {
 		t.Fatal(err)
 	}
 	d := decodeReview(t, js.Bytes()).Branches[0].Verify
@@ -353,6 +359,7 @@ func TestVerifyKeyCoversEveryInput(t *testing.T) {
 // A repo that sets neither verify_timeout nor verify_allow keeps the run key it had before them (D-191), so its stored
 // results are still reused.
 func TestVerifyKeyWithoutTimeoutOrHostsIsUnchanged(t *testing.T) {
+	t.Parallel()
 	v := Verification{Command: "just test", Image: "web-test", Trunk: "main", IncludeRels: []string{"vendor"}, Env: []string{"A=1"},
 		SiblingRels: []string{"../x"}, Shm: sys.Mem(sys.GiB)}
 	b, err := json.Marshal(struct {
@@ -471,6 +478,7 @@ func TestImportBundleVerifyFetchFailureRunsAgain(t *testing.T) {
 // Only the classes change what is shown: could not start and failed both flag, a base that could not start is
 // information and never unflags the branch, and 126 and 127 get the hint only on a result that failed.
 func TestVerifyResultClasses(t *testing.T) {
+	t.Parallel()
 	cns := VerifyResult{Commit: strings.Repeat("a", 40), Command: "x", Ran: true, NotStarted: true, Exit: 125, Reason: "docker run exited with status 125"}
 	failed := VerifyResult{Commit: cns.Commit, Command: "x", Ran: true, Exit: 127}
 	for _, tc := range []struct {
@@ -638,6 +646,7 @@ func signalChild(helper, name, dir string) ([]byte, error) {
 
 // Once the refs are written a signal cuts short what is running and never ends the import.
 func TestImportFinishesWhenSignalledDuringVerify(t *testing.T) {
+	t.Parallel()
 	for name := range signalledImports {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -674,6 +683,7 @@ func TestImportSignalledBeforePromoteHelper(t *testing.T) {
 }
 
 func TestImportSignalledBeforePromoteWritesNothing(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()

@@ -22,6 +22,7 @@ const purgeImage = "emu-w11.emu:latest"
 
 // An instance an older emu made can hold a policy key this one refuses; its purge must still run.
 func TestPurgeHostSkipsVMsWhenThePolicyCannotBeRead(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("only a macOS host has VMs to check")
 	}
