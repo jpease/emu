@@ -238,3 +238,65 @@ func TestAssessBlockPaths(t *testing.T) {
 		}
 	}
 }
+
+// Spellings a case-insensitive macOS volume opens as a blocked path block too.
+func TestLookalikePathsBlock(t *testing.T) {
+	a := Acceptance{Block: []string{"host", "caf\u00e9"}, Context: []string{"docs/first"}}
+	for _, p := range []string{".pre-commit-con\ufb01g.yaml", ".lfscon\ufb01g", "ho\ufb06/new.sh", "docs/\ufb01rst/x", "cafe\u0301/x",
+		".c\u200claude/x"} {
+		if v := assess([]change{{path: p, newMode: 0o100644}}, a); len(v.block) != 1 || v.block[0].path != p {
+			t.Errorf("%q does not block: %+v", p, v)
+		}
+	}
+	if v := assess([]change{{path: "docs/\u00fcber.md", newMode: 0o100644}}, a); len(v.block)+len(v.accepted)+len(v.review) != 0 {
+		t.Errorf("docs/über.md is listed: %+v", v)
+	}
+}
+
+func TestFoldPath(t *testing.T) {
+	for r, s := range asciiFolds {
+		if got := foldPath("a" + string(r) + "b"); got != "a"+s+"b" {
+			t.Errorf("foldPath(%U) = %q, want %q", r, got, "a"+s+"b")
+		}
+	}
+	for _, same := range [][2]string{{"\u00e9", "e\u0301"}, {"\ud55c\uae00", "\u1112\u1161\u11ab\u1100\u1173\u11af"}, {"x/\u2260", "x/=\u0338"}} {
+		if a, b := foldPath(same[0]), foldPath(same[1]); a != b {
+			t.Errorf("foldPath(%+q) = %+q, foldPath(%+q) = %+q", same[0], a, same[1], b)
+		}
+	}
+	if got := foldPath("Src/.LFSConfig\t;"); got != "src/.lfsconfig\t;" {
+		t.Errorf("ASCII = %q", got)
+	}
+	if foldPath("cafe") == foldPath("caf\u00e9") {
+		t.Error("cafe and café compare equal")
+	}
+	for _, p := range []string{"\u0301", "a/\u0301"} {
+		if got := foldPath(p); !strings.HasSuffix(got, "\ufffd") {
+			t.Errorf("foldPath(%+q) = %+q", p, got)
+		}
+	}
+}
+
+// The wider comparison never accepts: an entry for the plain name leaves another spelling blocked, and a spelling of
+// an executable path counts as that path.
+func TestLookalikeIsNotAccepted(t *testing.T) {
+	blocked := func(a Acceptance, p string) bool {
+		return len(assess([]change{{path: p, newMode: 0o100644}}, a).block) == 1
+	}
+	if !blocked(Acceptance{Paths: []string{".lfsconfig"}}, ".lfscon\ufb01g") {
+		t.Error(".lfsconﬁg is accepted by .lfsconfig")
+	}
+	raven := Acceptance{Paths: []string{".raven"}}
+	if !blocked(raven, ".raven/git-hoo\u212as/pre-commit") {
+		t.Error("a spelling of .raven/git-hooks is accepted by .raven")
+	}
+	if blocked(raven, ".raven/notes.md") {
+		t.Error(".raven/notes.md is not accepted")
+	}
+}
+
+func TestBlockedLogNamesIgnoredSubmodules(t *testing.T) {
+	if got := blockedLog("/r", head{sha: "abc"}, ""); !strings.Contains(got, " --ignore-submodules=none ") {
+		t.Errorf("blockedLog = %q", got)
+	}
+}

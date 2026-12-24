@@ -11,13 +11,18 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
@@ -386,11 +391,277 @@ func TestProxyVMUseLock(t *testing.T) {
 
 func releaseUseForTest(t *testing.T) {
 	t.Helper()
-	useHold.Lock()
-	defer useHold.Unlock()
-	if useHold.f != nil {
-		_ = useHold.f.Close()
-		useHold.f = nil
+	releaseUse()
+}
+
+// standIn is a proxy VM whose supervisor is this process: it holds the run lock, publishes ready states and lets the
+// lock go on the SIGTERM stop sends.
+type standIn struct {
+	p      proxyVM
+	mu     sync.Mutex
+	lock   *os.File
+	boots  int
+	stopCh chan os.Signal
+	stops  atomic.Int32
+}
+
+// newStandIn runs a supervisor that published digest, on a policy of the shipped assets allowing old.example.com.
+func newStandIn(t *testing.T, digest func(current string) string) *standIn {
+	t.Helper()
+	releaseUseForTest(t)
+	t.Cleanup(func() { releaseUseForTest(t) })
+	root := t.TempDir()
+	if err := os.CopyFS(root, shipped.Assets); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.Config{Root: root, StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
+	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), "allow_dev = [\"old.example.com\"]\n")
+	d := NewLinux(c)
+	d.fx.clk = newAutoClock()
+	s := &standIn{p: d.proxyVM(), stopCh: make(chan os.Signal, 1)}
+	if err := os.MkdirAll(s.p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, s.p.sshSock(), "")
+	signal.Notify(s.stopCh, syscall.SIGTERM)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		signal.Stop(s.stopCh)
+		close(done)
+		s.release()
+	})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-s.stopCh:
+				s.stops.Add(1)
+				s.release()
+			}
+		}
+	}()
+	current, err := s.p.policyDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.boot(t, digest(current))
+	old := spawnProxyVM
+	t.Cleanup(func() { spawnProxyVM = old })
+	spawnProxyVM = func(p proxyVM) error {
+		now, err := p.policyDigest()
+		if err != nil {
+			return err
+		}
+		s.boot(t, now)
+		return nil
+	}
+	return s
+}
+
+func (s *standIn) boot(t *testing.T, digest string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lock, free, err := tryLock(s.p.runLock())
+	if err != nil || !free {
+		t.Error("the run lock is held: ", free, err)
+		return
+	}
+	s.lock, s.boots = lock, s.boots+1
+	if err := s.p.writeState(proxyState{Boot: s.boots, Ready: true, Digest: digest}); err != nil {
+		t.Error(err)
+	}
+}
+
+func (s *standIn) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock != nil {
+		_ = s.lock.Close()
+		s.lock = nil
+	}
+}
+
+func asIs(current string) string { return current }
+
+// A new start restarts an unused proxy VM whose allowlist differs from the policy's, one with no digest (an older
+// emu's) included; a current one is joined.
+func TestEnsureCurrentReplacesAStaleProxyVM(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		digest  func(string) string
+		restart int32
+	}{
+		{"current", asIs, 0},
+		{"older", func(string) string { return "0123456789abcdef" }, 1},
+		{"no digest", func(string) string { return "" }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStandIn(t, tc.digest)
+			want, err := s.p.policyDigest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := s.p.ensureCurrent(context.Background())
+			if err != nil || !st.Ready || st.Digest != want {
+				t.Errorf("ensureCurrent: %+v, %v", st, err)
+			}
+			if got := s.stops.Load(); got != tc.restart {
+				t.Errorf("%d restarts, want %d", got, tc.restart)
+			}
+		})
+	}
+}
+
+// A policy change while another process uses the proxy VM refuses the new start and leaves the running sessions alone:
+// their restarts still join it.
+func TestEnsureCurrentRefusesAStaleProxyVMInUse(t *testing.T) {
+	s := newStandIn(t, asIs)
+	other, _, err := tryLock(s.p.useLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(s.p.d.c.ConfigDir, "policy.toml"), "")
+	var ref sys.Refusal
+	if _, err := s.p.ensureCurrent(context.Background()); !errors.As(err, &ref) || ref.Try != "emu reload" {
+		t.Errorf("ensureCurrent: %v; want a refusal naming emu reload", err)
+	}
+	if st, err := s.p.ensure(context.Background()); err != nil || !st.Ready {
+		t.Errorf("a running session's ensure: %+v, %v", st, err)
+	}
+	if got := s.stops.Load(); got != 0 {
+		t.Errorf("%d signals sent to a proxy VM in use", got)
+	}
+}
+
+// Starts take turns: one waits while another holds the start lock.
+func TestEnsureCurrentWaitsForTheStartLock(t *testing.T) {
+	s := newStandIn(t, asIs)
+	held, free, err := tryLock(s.p.startLock())
+	if err != nil || !free {
+		t.Fatal(free, err)
+	}
+	defer func() { _ = held.Close() }()
+	s.p.d.fx.clk = realClock{}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.p.ensureCurrent(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("ensureCurrent with the start lock held: %v", err)
+	}
+}
+
+// bootingProxy is a proxy VM boot whose setup has just copied the per-session files, holding slot 0's host, into the
+// guest: the state is not ready. Its guest's commands run through run, which is given the tar on stdin.
+func bootingProxy(t *testing.T, run func(tar map[string]string) error) *proxyBoot {
+	t.Helper()
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	p := NewLinux(c).proxyVM()
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	holdRunLock(t, p)
+	if err := p.writeState(proxyState{Boot: 2}); err != nil {
+		t.Fatal(err)
+	}
+	noop := func(context.Context, map[string]string) error { return nil }
+	if err := proxy.StartSlotHosts(context.Background(), c, proxy.SlotLease{Slot: 0}, []proxy.Host{"only-a.example.com"}, noop); err != nil {
+		t.Fatal(err)
+	}
+	r := runnerFunc(func(_ context.Context, _ string, _ []string, in cmdIO) error {
+		got := map[string]string{}
+		tr := tar.NewReader(in.stdin)
+		for h, err := tr.Next(); err != io.EOF; h, err = tr.Next() {
+			if err != nil {
+				return err
+			}
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			got[h.Name] = string(b)
+		}
+		return run(got)
+	})
+	b := &proxyBoot{p: p, g: guest{r: r}, digest: "abc"}
+	if err := proxy.SessionsFiles(c, func(files map[string]string) error { b.sessions = files; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A session that ends, or starts, while the proxy VM boots changes the files after the guest's copy and sends nothing
+// itself; announce sends them, under the sessions lock, before the state is ready. Unchanged files send nothing, and a
+// boot that cannot send them is not ready.
+func TestAnnounce(t *testing.T) {
+	failed := errors.New("squid said no")
+	for _, tc := range []struct {
+		name   string
+		change func(p proxyVM) error
+		runErr error
+		sends  int
+		conf   []string // substrings of the sent sessions.conf
+		gone   string
+	}{
+		{name: "unchanged"},
+		{name: "a session ended", change: func(p proxyVM) error {
+			return proxy.EndSlotHosts(context.Background(), p.d.c, 0, p.reconfigure)
+		}, sends: 1, gone: "vm-slot-0"},
+		{name: "a session started", change: func(p proxyVM) error {
+			return proxy.StartSlotHosts(context.Background(), p.d.c, proxy.SlotLease{Slot: 1}, []proxy.Host{"b.example.com"}, p.reconfigure)
+		}, sends: 1, conf: []string{"vm-slot-0", "vm-slot-1"}},
+		{name: "the send fails", change: func(p proxyVM) error {
+			return proxy.EndSlotHosts(context.Background(), p.d.c, 0, p.reconfigure)
+		}, runErr: failed, sends: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []map[string]string
+			var b *proxyBoot
+			b = bootingProxy(t, func(files map[string]string) error {
+				sent = append(sent, files)
+				if st, err := b.p.readState(); err != nil || st.Ready {
+					t.Errorf("ready while the files are sent: %+v, %v", st, err)
+				}
+				if release, err := b.p.d.c.TryLockFile("proxy-sessions"); !errors.Is(err, config.ErrLockBusy) {
+					t.Errorf("sent without the sessions lock: %v", err)
+					if err == nil {
+						release()
+					}
+				}
+				return tc.runErr
+			})
+			if tc.change != nil {
+				if err := tc.change(b.p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := b.announce(context.Background(), 2)
+			if (err != nil) != (tc.runErr != nil) {
+				t.Errorf("announce: %v", err)
+			}
+			st, _ := b.p.readState()
+			if ready := tc.runErr == nil; st.Ready != ready || ready && st.Digest != "abc" {
+				t.Errorf("state %+v, want ready %v", st, ready)
+			}
+			if len(sent) != tc.sends {
+				t.Fatalf("%d sends, want %d", len(sent), tc.sends)
+			}
+			if tc.sends == 0 {
+				return
+			}
+			conf := sent[0]["sessions.conf"]
+			for _, want := range tc.conf {
+				if !strings.Contains(conf, want) {
+					t.Errorf("sessions.conf lacks %q:\n%s", want, conf)
+				}
+			}
+			if tc.gone != "" && strings.Contains(conf, tc.gone) {
+				t.Errorf("sessions.conf still names %q:\n%s", tc.gone, conf)
+			}
+		})
 	}
 }
 

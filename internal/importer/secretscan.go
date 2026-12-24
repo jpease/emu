@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -108,13 +109,15 @@ const gitleaksConfig = "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"emu-reg
 	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates)/'''\n"
 
 // gitleaksGitEnv is added to the environment of the git that gitleaks runs: the repository is gitDir, with no hook
-// and no fsmonitor.
+// and no fsmonitor. The host's config can neither leave out a root commit's diff nor write names unquoted.
 func gitleaksGitEnv(gitDir string) []string {
 	return []string{
 		"GIT_DIR=" + gitDir,
-		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_COUNT=4",
 		"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
 		"GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+		"GIT_CONFIG_KEY_2=log.showRoot", "GIT_CONFIG_VALUE_2=true",
+		"GIT_CONFIG_KEY_3=core.quotePath", "GIT_CONFIG_VALUE_3=true",
 	}
 }
 
@@ -123,13 +126,18 @@ func gitleaksGitEnv(gitDir string) []string {
 // emu's own directory cfgDir (it reads .gitleaks.toml and .gitleaksignore from the directory it scans, and the
 // repository comes from GIT_DIR), with emu's config, `gitleaks:allow` comments ignored, and the diff without
 // textconv or external drivers. Merge commits are diffed against their first parent so that content added in a
-// merge is seen. The diff prefixes are set, so that a finding names the whole path under a host's diff.noprefix.
+// merge is seen. Renames are off, so a file is scanned under every name it has. gitleaks parses git's patch and
+// passes over what it cannot read, so each option the host's color.*, log.*, diff.* and format.pretty settings could
+// change the patch or its commit headers by is set here: the output format, the prefixes, the full commit name, the
+// date and submodules.
 // Findings exit 0, so any non-zero exit is a failure; secrets are redacted in the report.
 func gitleaksArgs(revs, cfgDir string) []string {
 	return []string{"git", "--no-banner", "--no-color", "--log-level", "error",
 		"--config", filepath.Join(cfgDir, "gitleaks.toml"), "--gitleaks-ignore-path", cfgDir, "--ignore-gitleaks-allow",
 		"--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-",
-		"--log-opts", "--text --no-textconv --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-merges=first-parent " + revs, cfgDir}
+		"--log-opts", "--text --no-textconv --no-ext-diff --no-color --no-renames --no-show-signature --no-decorate " +
+			"--no-abbrev-commit --date=default --format=medium --submodule=short --inter-hunk-context=0 " +
+			"--src-prefix=a/ --dst-prefix=b/ --diff-merges=first-parent " + revs, cfgDir}
 }
 
 type scanState int
@@ -165,20 +173,61 @@ func (s secretScan) String() string {
 	case scanSkipped:
 		return "   secret scan skipped: gitleaks not installed\n"
 	case scanFailed:
-		return "   SECRET SCAN FAILED (gitleaks): " + sys.SanitizeLine(s.failure) + "\n"
+		return "   SECRET SCAN FAILED (gitleaks): " + sys.SanitizeLine(s.failure) + "\n" + s.findingLines()
 	case scanDone:
 		if len(s.findings) == 0 {
 			return "   secret scan: clean (gitleaks)\n"
 		}
-		var b strings.Builder
-		b.WriteString("   SECRETS (gitleaks; values not shown; a pushed secret stays in the history):\n")
-		for _, f := range s.findings {
-			fmt.Fprintf(&b, "     %s:%d  %s  commit %s\n", sys.SanitizeLine(f.file), f.line, sys.SanitizeLine(f.rule),
-				sys.SanitizeLine(f.commit[:min(12, len(f.commit))]))
-		}
-		return b.String()
+		return s.findingLines()
 	}
 	return ""
+}
+
+// findingLines is the report's list of the findings, "" when there are none.
+func (s secretScan) findingLines() string {
+	if len(s.findings) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("   SECRETS (gitleaks; values not shown; a pushed secret stays in the history):\n")
+	for _, f := range s.findings {
+		fmt.Fprintf(&b, "     %s:%d  %s  commit %s\n", sys.SanitizeLine(f.file), f.line, sys.SanitizeLine(f.rule),
+			sys.SanitizeLine(f.commit[:min(12, len(f.commit))]))
+	}
+	return b.String()
+}
+
+// endsInBackslash reports a name gitleaks cannot read: git quotes it, and gitleaks' parser takes the closing quote for
+// an escaped one and passes over the file without an error.
+func endsInBackslash(path string) bool { return strings.HasSuffix(path, `\`) }
+
+// unscannedPath is the first path log adds or changes that gitleaks cannot read, or "".
+func unscannedPath(log []commitChange) string {
+	for _, c := range log {
+		if c.newMode != 0 && endsInBackslash(c.path) {
+			return c.path
+		}
+	}
+	return ""
+}
+
+// scanBranch scans the commits of revs for secrets. hist and taken are branchHistory's: findings in what a merge took
+// from the host are dropped, and a change gitleaks cannot read fails the scan. A file header it cannot read, a deleted
+// file's included, also costs it the commit header before it, so a later finding can name another commit: with such a
+// name in the range no finding is dropped.
+func scanBranch(repo, revs string, hist []commitChange, taken map[commitPath]bool) secretScan {
+	s := scanSecrets(secretScanner, repo, revs)
+	misnamed := slices.ContainsFunc(hist, func(c commitChange) bool { return endsInBackslash(c.path) })
+	for p := range taken {
+		misnamed = misnamed || endsInBackslash(p.path)
+	}
+	if !misnamed {
+		s = s.without(taken)
+	}
+	if p := unscannedPath(hist); p != "" && s.state == scanDone {
+		s.state, s.failure = scanFailed, "gitleaks cannot read a file whose name ends in a backslash: "+p
+	}
+	return s
 }
 
 // scanSecrets runs r over the commits of revs in repo.

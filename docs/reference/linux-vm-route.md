@@ -268,6 +268,9 @@ for it (`emu vm golden linux`).
   exceed `linux_vm_mem` is refused at once), so the proxy VM can always boot again. A macOS
   VM session does not count it. Measured, it held 1.2 to 1.5 GiB of the host's memory and, with no session, a median
   of 0.3 % of one core ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)).
+- **An older allowlist.** A session, verify run, build, golden provisioning or `emu up` restarts a proxy VM whose
+  allowlists the policy no longer renders, when no other emu process uses it. Otherwise the start is refused, naming
+  `emu reload` ([Reloading the proxy](allowlist.md#reloading-the-proxy)).
 - **Commands.** `emu vm proxy status` shows whether it runs (its boot and slot), why its last boot ended, its
   bundle, the service images it holds and its supervisor's log; `emu vm proxy stop` shuts it down and ends its
   supervisor (a session that runs or starts boots it again). `emu up` starts it; `emu down` and `emu reload` stop it,

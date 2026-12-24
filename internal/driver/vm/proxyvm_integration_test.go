@@ -94,16 +94,6 @@ func ownSupervisor(t *testing.T, x *vmIT) {
 	}
 }
 
-// releaseUse drops this process's hold on the proxy VM's use lock, as the end of an emu run does.
-func releaseUse() {
-	useHold.Lock()
-	defer useHold.Unlock()
-	if useHold.f != nil {
-		_ = useHold.f.Close()
-		useHold.f = nil
-	}
-}
-
 // proxyGuest is the running proxy VM as its admin reaches it.
 func (x *vmIT) proxyGuest() (guest, login) {
 	x.t.Helper()

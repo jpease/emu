@@ -65,7 +65,7 @@ func TestRefScripts(t *testing.T) {
 func TestBlockedText(t *testing.T) {
 	got := blockedText("/r", []head{{branch: "f", sha: "abc"}}, "")
 	want := "Nothing imported. Review the branches that change hooks or agent config, commit a context path, or carry a secret:\n" +
-		"  git -C " + sys.ShellQuote("/r") + " log -p --text --no-ext-diff --no-textconv HEAD..abc    # f\n"
+		"  git -C " + sys.ShellQuote("/r") + " log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc    # f\n"
 	if got != want {
 		t.Errorf("blockedText = %q, want %q", got, want)
 	}

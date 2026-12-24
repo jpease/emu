@@ -25,7 +25,7 @@ var commitNameRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // logRawFormat marks each commit's header in `git log --raw -z`: SOH, the object name, SOH.
 const logRawFormat = "--format=%x01%H%x01"
 
-// parseLogRaw parses `git log --format=%x01%H%x01 --raw -z --no-renames -m`: per commit (once per parent for a
+// parseLogRaw parses `git log --format=%x01%H%x01 --raw -z --no-renames --diff-merges=separate`: per commit (once per parent for a
 // merge), the header, then ":<old> <new> <oldsha> <newsha> <status>" NUL <path> NUL per changed path. It reads
 // sequentially, not by splitting on SOH, because a path the agent chose may contain any byte but NUL.
 func parseLogRaw(out string) ([]commitChange, error) {

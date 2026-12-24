@@ -35,7 +35,7 @@ const (
 )
 
 // forwardedHeaders are the client headers the gateway passes on (design 6.1); everything else is dropped.
-// Mcp-Method and Mcp-Name pass only after decide found them equal to the message.
+// Mcp-Method and Mcp-Name pass only on a client's POST, after decide found them equal to the message.
 var forwardedHeaders = []string{
 	"Content-Type", "Accept", "MCP-Protocol-Version", "Mcp-Session-Id", "Mcp-Method", "Mcp-Name", "Last-Event-ID",
 }
@@ -51,6 +51,9 @@ type Gateway struct {
 	client  *http.Client
 	slots   map[string]chan struct{}
 	streams map[string]chan struct{}
+
+	answers map[string]chan struct{} // answers to a server's own requests in flight
+
 	bodies  chan struct{} // one slot per request body being read
 	bodyFor time.Duration // read deadline of a request body
 	callFor time.Duration // limit of a call that is not a stream
@@ -69,7 +72,7 @@ func New(cfg Config, tokens *Tokens, events *Emitter, rt http.RoundTripper, logT
 		cfg: cfg, servers: map[string]*serverState{}, tokens: tokens, events: events,
 		limit:  NewLimiter(RatePerSecond, RateBurst, time.Now),
 		client: &http.Client{Transport: rt, CheckRedirect: noRedirect},
-		slots:  map[string]chan struct{}{}, streams: map[string]chan struct{}{},
+		slots:  map[string]chan struct{}{}, streams: map[string]chan struct{}{}, answers: map[string]chan struct{}{},
 		bodies: make(chan struct{}, maxBodies), bodyFor: bodyTimeout, callFor: callTimeout,
 		logTo: logTo, now: time.Now, wait: tokenWait,
 	}
@@ -78,6 +81,7 @@ func New(cfg Config, tokens *Tokens, events *Emitter, rt http.RoundTripper, logT
 		g.servers[s.Name] = newServerState(s)
 		g.slots[s.Name] = make(chan struct{}, maxInFlight)
 		g.streams[s.Name] = make(chan struct{}, maxStreams)
+		g.answers[s.Name] = make(chan struct{}, maxInFlight)
 	}
 	return g, nil
 }
@@ -261,6 +265,16 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverStat
 // passThrough handles GET (the 2025-11-25 server stream) and DELETE (session end), which carry no body.
 func (g *Gateway) passThrough(w http.ResponseWriter, r *http.Request, st *serverState) {
 	ev := Event{Method: r.Method, Outcome: "forwarded"}
+	why, outcome := headerRefusal(r.Header), "refused:header"
+	if why == "" {
+		why, outcome = versionRefusal(r.Header), "refused:version"
+	}
+	if why != "" {
+		ev.Outcome, ev.Status = outcome, http.StatusBadRequest
+		g.audit(st, ev)
+		http.Error(w, "emu: "+strings.TrimPrefix(why, "emu: "), http.StatusBadRequest)
+		return
+	}
 	stream := r.Method == http.MethodGet
 	release, ok := g.acquire(st.srv.Name, stream)
 	if !ok {
@@ -281,7 +295,8 @@ func (g *Gateway) passThrough(w http.ResponseWriter, r *http.Request, st *server
 	}
 	defer func() { _ = resp.Body.Close() }()
 	ev.Status = resp.StatusCode
-	ev.RespBytes = g.relay(w, resp, st, exchange{bodyless: r.Method == http.MethodDelete}).bytes
+	res := g.relay(w, resp, st, exchange{bodyless: r.Method == http.MethodDelete})
+	ev.RespBytes, ev.Tools = res.bytes, res.tools
 	g.audit(st, ev)
 }
 
@@ -337,6 +352,10 @@ func (g *Gateway) upstreamRequest(ctx context.Context, st *serverState, method s
 	}
 	req, _ := http.NewRequestWithContext(ctx, method, st.srv.URL, rd) // the URL passed Config.Check
 	for _, k := range forwardedHeaders {
+		// A GET or DELETE carries no message to compare the message headers with.
+		if method != http.MethodPost && (k == "Mcp-Method" || k == "Mcp-Name") {
+			continue
+		}
 		if v := h.Values(k); len(v) > 0 {
 			req.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
 		}
@@ -442,7 +461,7 @@ func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *se
 			return nil // not one JSON-RPC message: dropped
 		}
 		f := st.filterMessage(x.method, m)
-		out.tools = append(out.tools, f.tools...)
+		out.tools = mergeVerdicts(out.tools, f.tools...)
 		if f.upstream != nil {
 			g.answerServer(st, resp.Request.Header, f.upstream)
 		}
@@ -493,9 +512,22 @@ func flush(w http.ResponseWriter) {
 	}
 }
 
-// answerServer sends the server the gateway's error response to a request of its own, in the background.
+// answerServer sends the server the gateway's error response to a request of its own, in the background. At most
+// maxInFlight answers to one server are under way, apart from the session's own calls: with none free the request goes
+// unanswered, since the stream it came on must not wait.
 func (g *Gateway) answerServer(st *serverState, h http.Header, m *Object) {
+	slot := g.answers[st.srv.Name]
+	select {
+	case slot <- struct{}{}:
+	default:
+		return
+	}
+	h = h.Clone() // of the request the server's came on: its message headers do not describe a response
+	for _, k := range []string{"Mcp-Method", "Mcp-Name", "Last-Event-ID"} {
+		h.Del(k)
+	}
 	go func() {
+		defer func() { <-slot }()
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		defer cancel()
 		resp, err := g.send(ctx, st, http.MethodPost, Encode(m), h)

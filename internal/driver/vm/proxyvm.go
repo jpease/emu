@@ -20,6 +20,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -35,7 +36,8 @@ import (
 // keeps the relay and the host's DNS answers for it, restarts it when it stops while sessions use it, and stops it once
 // no session has used it for proxyVMIdle. A session holds a shared lock on the instance's use lock for its process's
 // life (useProxyVM), starts the supervisor when none runs (ensure) and waits until it is ready; the supervisor takes
-// the lock exclusively to decide that nobody uses it.
+// the lock exclusively to decide that nobody uses it. A new start (ensureCurrent) replaces a proxy VM whose allowlist
+// the policy no longer renders, under the start lock.
 
 // The proxy VM's size, lifetime and waits.
 const (
@@ -74,6 +76,7 @@ func (d *Driver) proxyVM() proxyVM {
 func (p proxyVM) dir() string       { return filepath.Join(p.d.c.StateDir, "vm", "proxy") }
 func (p proxyVM) runLock() string   { return filepath.Join(p.dir(), "run.lock") }
 func (p proxyVM) useLock() string   { return filepath.Join(p.dir(), "use.lock") }
+func (p proxyVM) startLock() string { return filepath.Join(p.dir(), "start.lock") }
 func (p proxyVM) stateFile() string { return filepath.Join(p.dir(), "state.json") }
 
 // downFile marks that emu down stopped the proxy VM (D-467): no supervisor serves and no running session starts one
@@ -124,6 +127,9 @@ type proxyState struct {
 	Error string    `json:"error,omitempty"` // why the last boot failed
 	Ended string    `json:"ended,omitempty"` // why the last boot that was ready ended: proxyStopped, proxyIdle, proxyCrashed
 	Since time.Time `json:"since"`           // when the state was written
+
+	// Digest is proxy.FilesDigest of the files the boot's Squid was set up from (policy.ProxyFiles), while ready.
+	Digest string `json:"digest,omitempty"`
 }
 
 // bootKey names the boot st describes among every supervisor's: a sidecar started in another one is gone.
@@ -193,6 +199,16 @@ func (p proxyVM) status() (proxyState, bool, error) {
 var useHold struct {
 	sync.Mutex
 	f *os.File
+}
+
+// releaseUse drops this process's hold on the use lock, if it has one.
+func releaseUse() {
+	useHold.Lock()
+	defer useHold.Unlock()
+	if useHold.f != nil {
+		_ = useHold.f.Close()
+		useHold.f = nil
+	}
 }
 
 // use takes the shared hold on the use lock unless this process has it, waiting while a supervisor holds it
@@ -267,6 +283,105 @@ func (p proxyVM) start(ctx context.Context) error {
 	}
 	_, err := p.ensure(ctx)
 	return err
+}
+
+// proxyVMStale is how many answers in a row ensureCurrent and replaceUnused take before they act: boots with another
+// allowlist before the error, and busy answers of the use lock before the refusal (the supervisor takes that lock for
+// an instant every second).
+const proxyVMStale = 3
+
+// policyDigest is the digest of the files a boot would set Squid up from now.
+func (p proxyVM) policyDigest() (string, error) {
+	files, err := policy.ProxyFiles(p.d.c)
+	if err != nil {
+		return "", err
+	}
+	return proxy.FilesDigest(files), nil
+}
+
+// ensureCurrent is start for a new session, verify run, build, provisioning or emu up: the proxy VM it returns serves
+// the allowlist the current policy renders. One that does not is replaced when no other process uses it, else the
+// start is refused. It releases this process's use hold to replace one, so it runs only before the process's session
+// starts, never for a running session's restarts (ensure). The start lock makes simultaneous starts take turns: each
+// would otherwise see the other as a user.
+func (p proxyVM) ensureCurrent(ctx context.Context) (proxyState, error) {
+	lock, err := p.takeStartLock(ctx)
+	if err != nil {
+		return proxyState{}, err
+	}
+	defer func() { _ = lock.Close() }()
+	for range proxyVMStale {
+		if err := p.start(ctx); err != nil {
+			return proxyState{}, err
+		}
+		st, _, err := p.status()
+		if err != nil {
+			return st, err
+		}
+		want, err := p.policyDigest()
+		if err != nil {
+			return st, err
+		}
+		// A boot without a digest (an older emu's) differs.
+		if st.Ready && st.Digest == want {
+			return st, nil
+		}
+		if err := p.replaceUnused(ctx); err != nil {
+			return st, err
+		}
+	}
+	return proxyState{}, sys.Errorf("the proxy VM still runs another allowlist than the policy renders after %d restarts (its log: %s)",
+		proxyVMStale, p.logFile())
+}
+
+// takeStartLock holds the instance's start lock exclusively until the caller closes it, waiting until ctx ends.
+func (p proxyVM) takeStartLock(ctx context.Context) (*os.File, error) {
+	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
+		return nil, err
+	}
+	for {
+		f, ok, err := tryLock(p.startLock())
+		if err != nil || ok {
+			return f, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-p.d.fx.clk.after(proxyVMPoll):
+		}
+	}
+}
+
+// replaceUnused stops the proxy VM when no other process uses it, holding the use lock exclusively meanwhile, so that
+// none starts to. It returns nil once stopped, or when the proxy VM is no longer ready, and refuses while another
+// process uses it.
+func (p proxyVM) replaceUnused(ctx context.Context) error {
+	releaseUse() // used sees this process's own hold as another user's
+	for busy := 1; ; busy++ {
+		used, hold, err := p.used(true)
+		if err != nil {
+			return err
+		}
+		if !used {
+			defer func() { _ = hold.Close() }()
+			sys.Info("the allowlist changed; restarting the proxy VM")
+			_, err := p.stop(ctx, 3*time.Minute, false)
+			return err
+		}
+		st, _, err := p.status()
+		if err != nil || !st.Ready {
+			return err
+		}
+		if busy >= proxyVMStale {
+			return sys.Refuse("the proxy VM is running an older allowlist and another emu process uses it; emu reload restarts it",
+				"emu reload")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-p.d.fx.clk.after(proxyVMPoll):
+		}
+	}
 }
 
 // ensure makes the proxy VM ready for this process's sessions: it takes the use hold, starts the supervisor when none
@@ -458,6 +573,15 @@ func ServeProxyVM(c *config.Config, idle time.Duration) error {
 	return NewLinux(c).proxyVM().serve(ctx, idle)
 }
 
+// ProxyVMDigest is the digest of the files the instance's proxy VM serves; up only for a running, ready one.
+func ProxyVMDigest(c *config.Config) (digest string, up bool) {
+	st, running, err := NewLinux(c).proxyVM().status()
+	if err != nil || !running || !st.Ready {
+		return "", false
+	}
+	return st.Digest, true
+}
+
 // StartProxyVM is emu up on macOS (D-512): the instance's proxy VM, checked as a session checks it (proxyVMSetUp),
 // started and ready. The supervisor stops it once no session has used it for its idle time.
 func StartProxyVM(ctx context.Context, c *config.Config) error {
@@ -469,7 +593,8 @@ func StartProxyVM(ctx context.Context, c *config.Config) error {
 	if err := d.proxyVMSetUp(ctx, vmDir); err != nil {
 		return err
 	}
-	return d.proxyVM().start(ctx)
+	_, err = d.proxyVM().ensureCurrent(ctx)
+	return err
 }
 
 // StopProxyVM stops the instance's proxy VM: its supervisor shuts it down and exits. With down (emu down) running
@@ -542,7 +667,6 @@ func (sv *supervision) run(ctx context.Context, n int) (again bool, err error) {
 		return sv.failed(ctx, n, b, err)
 	}
 	sv.failures = 0
-	_ = p.writeState(proxyState{Boot: n, Ready: true, Slot: b.slot.n})
 	sys.Info("proxy VM ready (boot %d)", n)
 	why, hold := p.watch(ctx, b, sv.idle)
 	_ = p.writeState(proxyState{Boot: n, Ended: why})

@@ -128,10 +128,18 @@ type rule struct {
 	pattern string // the path pattern match tests, "" for a rule that tests the modes (rulesDigest keys the review cache on it)
 }
 
-// pathRule matches case-insensitively: on the default macOS filesystem .Claude/settings.json is .claude/settings.json.
+// pathRule matches case-insensitively and by foldPath: on the default macOS filesystem .Claude/settings.json is
+// .claude/settings.json, and .lfscon\ufb01g is .lfsconfig.
 func pathRule(r risk, why, pattern string) rule {
 	re := regexp.MustCompile(`(?i)` + pattern)
-	return rule{r, why, func(c change) bool { return re.MatchString(c.path) }, pattern}
+	match := func(c change) bool {
+		if re.MatchString(c.path) {
+			return true
+		}
+		folded := foldPath(c.path)
+		return folded != c.path && re.MatchString(folded)
+	}
+	return rule{r, why, match, pattern}
 }
 
 // rules are tried in order; the first match decides. Directory names end in (/|$) so that replacing the
@@ -443,7 +451,8 @@ func blockedText(repo string, blocked []head, env string) string {
 // blockedLog is the command that shows what a blocked branch adds, without running repo code. A blocked import
 // writes no refs, so emu review cannot show it yet.
 func blockedLog(repo string, h head, env string) string {
-	return env + fmt.Sprintf("git -C %s log -p --text --no-ext-diff --no-textconv HEAD..%s", sys.ShellQuote(repo), h.sha)
+	return env + fmt.Sprintf("git -C %s log -p --root --diff-merges=separate %s --text --no-ext-diff --no-textconv HEAD..%s",
+		sys.ShellQuote(repo), allSubmodules, h.sha)
 }
 
 // blockedRefusal is the refusal of an import that blocked: it names the review of the first blocked branch, never

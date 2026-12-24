@@ -309,7 +309,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		holdsKey:   func(name string) (bool, error) { return tool.WouldHoldKey(c, tool.Tool(name)) },
 		memCap:     func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
 		proxy: func() (bool, string, error) {
-			digest, up := proxy.RunningDigest(ctx)
+			digest, up := runningProxyDigest(ctx, c)
 			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })
 			return up, stale, err
 		},

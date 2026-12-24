@@ -317,7 +317,7 @@ func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, "diff", "--no-color", "--text", "--no-ext-diff", "--no-textconv",
-		"--stat", "--stat-count=100", "--patch", base, sha)...)
+		allSubmodules, "--stat", "--stat-count=100", "--patch", base, sha)...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -398,7 +398,8 @@ func revertedText(repo, revs string, ts []touched) string {
 	b.WriteString("\n== changed in a commit, absent from the diff below (added and removed, or changed and reverted)\n")
 	for i, t := range ts {
 		if i == maxRevertedPaths {
-			fmt.Fprintf(&b, "... and %d more paths; git -C %s log --raw %s lists them all\n", len(ts)-i, sys.ShellQuote(repo), revs)
+			fmt.Fprintf(&b, "... and %d more paths; git -C %s log --raw --root --diff-merges=separate %s %s lists them all\n",
+				len(ts)-i, sys.ShellQuote(repo), allSubmodules, revs)
 			break
 		}
 		shown, more := capCommits(t.commits)
@@ -410,8 +411,8 @@ func revertedText(repo, revs string, ts []touched) string {
 		if more > 0 {
 			list += fmt.Sprintf(", and %d more", more)
 		}
-		fmt.Fprintf(&b, "%s  (commit %s)\n    git -C %s log -p --text --no-ext-diff --no-textconv %s -- %s\n",
-			sys.SanitizeLine(t.path), list, sys.ShellQuote(repo), revs, sys.ShellQuote(t.path))
+		fmt.Fprintf(&b, "%s  (commit %s)\n    git -C %s log -p --root --diff-merges=separate %s --text --no-ext-diff --no-textconv %s -- %s\n",
+			sys.SanitizeLine(t.path), list, sys.ShellQuote(repo), allSubmodules, revs, sys.ShellQuote(t.path))
 	}
 	return sys.Sanitize(b.String())
 }

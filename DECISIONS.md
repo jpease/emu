@@ -40,7 +40,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569
@@ -547,6 +547,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   places a key must not land (proxy dir, inspect/env/labels, logs, core dumps); the placeholder `emu-proxy-held`;
   subscription logins not covered; keys resolved at session start, never on disk; the acceptance checks
   (`/proc/*/environ`, a grep of the volumes).
+- **Amended (query):** beside `?key=`, Google takes `$key`, a project (`$userProject`) and a content type (`$ct`) in
+  the query, so a Gemini request may carry only `alt=sse`, the one parameter a pinned CLI was seen to send.
 - **Dropped from #106:** TLS interception of any kind (#23 stands): the CA and its rotation, the bump listeners, the
   `squid-openssl` image and the per-tool pool split.
 - **Rejected:** (B) Squid bump, the interception design of #106: adding SSL-bump to Squid for the provider hosts. It
@@ -950,6 +952,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (#315):** `emu mcp queue`, `show`, `file`, `drop` and `log` take `--task NAME` for the calls a task's
   session queued, and `emu task result` reports their number. `emu task forget` still removes them unasked, as it does
   unfiled drafts.
+- **Amended (items 6 and 9):** a request that repeats a header the gateway checks or relies on is refused. Tool lists
+  and results are filtered on every stream by what they hold, so a definition that differs from the approval stays
+  hidden wherever it arrives. Answers to a server's own requests are limited to 8 in flight per server.
 
 ## Import
 
@@ -1659,6 +1664,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#295):** SIGINT, SIGTERM or SIGHUP during the run no longer ends the import. The run is cancelled, the
   branch and those still to run are stored as not run, and the import finishes with exit status 0, so a task is not
   recorded as refused and a schedule is not paused.
+- **Amended:** the scan reads every file under every name (`--no-renames`), and each git setting that could change the
+  patch or commit headers gitleaks parses is set on its command line or in its environment. A file whose name ends in
+  a backslash fails the scan, since gitleaks passes over it silently. Such a name anywhere in the range, a deleted
+  file included, also keeps every finding a merge took from the host, because gitleaks can then name the wrong commit.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -1943,6 +1952,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A per-command environment variable instead of a policy key: an instruction planted in the session can set one;
     the policy file is the owner's.
   - Refusing `--accept-risky` before the import runs: its refusal could not name the branch.
+- **Amended:** the blocked import's command is `git -C REPO log -p --root --diff-merges=separate
+  --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..SHA`, which shows merge, root commit and submodule
+  changes.
 
 ### Removing the last workspace drops the outbox record, keeps the verify record (#117) {#D-067}
 
@@ -2450,6 +2462,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Restarting the proxy under live sessions: their network drops.
   - Hashing the whole asset tree into the image label: a proxy-only change would force an image rebuild.
   - A warning for the base image: an old sandbox would run without notice.
+- **Amended (point 1 on macOS):** the proxy VM publishes the digest in `vm/proxy/state.json`. A new start replaces a
+  proxy VM with another or no digest when no other process holds the use lock, which decides it: a session that boots or
+  waits for a slot has no VM to count yet. Otherwise the start is refused, naming `emu reload`.
 
 ### Outbox drafts are scanned for secrets and shown with the tracker's visibility and hidden content (#209) {#D-086}
 
@@ -2788,6 +2803,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     through the sanitizer under an idle timeout.
   - **Output.** Report sections and JSON arrays that grow with the history are capped.
   - `RouteOf` opens `project.yml` with `O_NOFOLLOW`, only as a regular file, reading at most 1 MiB.
+  - **Amended (language detection):** `BuildOf`, which finds a repo's languages in the same file, reads it through the
+    same reader.
 - **Reason:** A small bundle can inflate to gigabytes, and a command without a timeout blocks the owner's workstation.
   A blocked import left unreachable objects behind.
 - **Consequence:**
@@ -3062,6 +3079,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   command erases a mark. `emu gc` reads the record again with the workspace lock held, and checks the mark and deletes
   under the repo's tasks lock, which `emu quarantine` holds while it marks. Lock order: workspace, tasks, record.
 - **Amended (#316):** `emu mcp file` refuses while quarantined too, with `--task` for the repo's or the task's mark.
+- **Amended (line length):** an import's line holds a bounded share of what a session wrote: the first 100 paths of
+  each list, 256 KiB of paths in all, cut names and error, and counts of the rest, so it stays under 4 MiB. A reader
+  skips a line over 16 MiB with a warning and keeps the others: the record is never rewritten.
 
 ### Host secrets encrypted at rest with dotenvx, key in the login Keychain (#173) {#D-105}
 
@@ -5360,6 +5380,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     from a fresh analysis.
   - Keying on `HEAD`'s tip: every host commit would drop every entry, and the analysis reads the merge base.
   - Caching `emu land`'s read: it is the one gate whose result the owner confirms.
+- **Amended:** every diff and log that compares commits or trees passes `--ignore-submodules=none`: `.gitmodules` is
+  not in the key, and git would otherwise leave an ignored submodule out. `analysisVersion` and the landed, held and
+  patch-id cache versions are raised.
 
 ### A VM session warns when the stored HOME is large, above `--max-home` (#376) {#D-172}
 
@@ -8108,6 +8131,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   holds the Linux slots' entries, which match nothing there. `emu reap`'s drop of a dead session's slot lease
   reconfigures the Docker stack only; the proxy VM keeps that entry until the slot's next holder replaces it before its
   tunnel opens, or the proxy VM's next boot.
+- **Amended (ready state):** the boot publishes it under the sessions lock, after sending what changed since its copy.
+  A change made before that is applied by the boot, a later one by the session that makes it.
 
 ### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 
@@ -9856,3 +9881,19 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     owner's. emu names several repositories in one command, so it cannot honour them.
   - **Consequence:** a user with a separate git directory passes a path git can resolve by itself.
   - **Rejected:** a note: it would appear on every run from an alias.
+
+### Blocking rules compare names as a case-insensitive macOS volume does {#D-570}
+
+- **Decision (implementer):** the built-in rules, `block_paths`, `context`, the CI configuration paths (`ci_paths`
+  included) and the depth of an executable path match a name as committed or folded (`foldPath`): ASCII lower-cased,
+  the 13 code points below written out, invisible characters dropped, and every run of other characters, composed or
+  decomposed accents included, reduced to one U+FFFD. `accept_risky_paths` keeps simple case folding. Reports show the
+  committed bytes.
+  - The table: U+00DF and U+1E9E `ss`, U+017F `s`, U+037E `;`, U+1FEF `` ` ``, U+212A `k`, U+FB00 `ff`, U+FB01 `fi`,
+    U+FB02 `fl`, U+FB03 `ffi`, U+FB04 `ffl`, U+FB05 and U+FB06 `st`.
+  - **How it was found:** every code point outside ASCII was looked up on APFS against files named with each printable
+    ASCII character, each pair of letters, `ffi` and `ffl`. Exactly these match an ASCII name.
+  - **Consequence:** two different non-ASCII spellings can compare equal, so an entry `café` also blocks `cafö`. Only
+    entries with non-ASCII letters are affected, and the error is on the side of blocking. The comparison does not
+    depend on the host's OS or `core.ignorecase`.
+  - **Rejected:** a Unicode normalization dependency.

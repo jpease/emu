@@ -336,7 +336,7 @@ type landedCache = pairCache[bool]
 // closing-reference rule (#98), version 4 a looser one (a keyword or name anywhere in a message, no revert check),
 // version 5 one that missed a later commit undoing one of the branch's files and version 6 one that took the same
 // lines changed at another place in a file for the branch's.
-const landedVersion = 7
+const landedVersion = 8
 
 // loadLanded reads the landed cache at path; "" keeps none (nil).
 func loadLanded(path string) *landedCache {

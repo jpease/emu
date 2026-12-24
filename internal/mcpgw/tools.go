@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/sys"
@@ -134,7 +135,20 @@ type toolVerdict struct {
 	Outcome string `json:"outcome"` // kept, hidden, changed, unapproved, invalid
 }
 
-// filterTools keeps the tools of a tools/list result that policy lists and the owner approved with the same hash,
+// mergeVerdicts adds add to verdicts, one per tool, the latest winning. Only tools policy names get a verdict, so
+// this bounds an audit line however many lists a stream carries.
+func mergeVerdicts(verdicts []toolVerdict, add ...toolVerdict) []toolVerdict {
+	for _, v := range add {
+		if i := slices.IndexFunc(verdicts, func(x toolVerdict) bool { return x.Name == v.Name }); i >= 0 {
+			verdicts[i] = v
+		} else {
+			verdicts = append(verdicts, v)
+		}
+	}
+	return verdicts
+}
+
+// filterTools keeps the tools of a result's tool list that policy lists and the owner approved with the same hash,
 // cleaned, in the server's order. It records every listed tool's hash in seen and returns a verdict per tool.
 func filterTools(s *Server, result *Object, seen map[string]string) []toolVerdict {
 	v, _ := result.Get("tools")
@@ -150,7 +164,7 @@ func filterTools(s *Server, result *Object, seen map[string]string) []toolVerdic
 		}
 		c, err := CleanTool(t)
 		if err != nil {
-			verdicts = append(verdicts, toolVerdict{Name: cut(sys.SanitizeLine(n), 64), Outcome: "invalid"})
+			verdicts = mergeVerdicts(verdicts, toolVerdict{Name: cut(sys.SanitizeLine(n), 64), Outcome: "invalid"})
 			continue
 		}
 		h := DefinitionHash(c)
@@ -158,11 +172,11 @@ func filterTools(s *Server, result *Object, seen map[string]string) []toolVerdic
 		a, ok := s.Approved[n]
 		switch {
 		case !ok:
-			verdicts = append(verdicts, toolVerdict{n, h, "unapproved"})
+			verdicts = mergeVerdicts(verdicts, toolVerdict{n, h, "unapproved"})
 		case a.Hash != h:
-			verdicts = append(verdicts, toolVerdict{n, h, "changed"})
+			verdicts = mergeVerdicts(verdicts, toolVerdict{n, h, "changed"})
 		default:
-			verdicts = append(verdicts, toolVerdict{n, h, "kept"})
+			verdicts = mergeVerdicts(verdicts, toolVerdict{n, h, "kept"})
 			kept = append(kept, c)
 		}
 	}

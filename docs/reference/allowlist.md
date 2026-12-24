@@ -385,6 +385,18 @@ the lock too, so when its emu is killed the lock stays held until that run ends.
 Removing a host from `allow_dev` takes effect for new sessions without remembering it. `emu policy check` still answers
 from the files on disk.
 
+On macOS the same holds for the proxy VM, which reads the allowlists when it boots. Before a session, verify run, build
+or golden provisioning starts, and at `emu up`, emu compares the files it booted with to those the policy renders now.
+When they differ:
+
+- if no other emu process uses the proxy VM, emu restarts it and the start goes on.
+- otherwise the start is refused with
+  `the proxy VM is running an older allowlist and another emu process uses it; emu reload restarts it`, and the running
+  sessions are left alone.
+
+`emu policy check`, `emu policy show` and `emu doctor --task` warn about an older proxy VM as they do about an older
+proxy container.
+
 The Go module proxy container (`emu-goproxy`) starts with the proxy. When emu's build of it changed, `emu run` and
 `emu up` replace it if no session is live. Otherwise they keep the older one, which live dev sessions are attached to,
 with a note naming `emu reload`.

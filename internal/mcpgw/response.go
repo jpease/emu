@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,8 @@ type filtered struct {
 	tools    []toolVerdict
 }
 
-// filterMessage filters one message the server sent in answer to a request of method.
+// filterMessage filters one message the server sent while a request of method was being answered ("" for the GET
+// stream). A client matches a response by its id on any stream, so method does not say what a result answers.
 func (st *serverState) filterMessage(method string, m *Object) filtered {
 	if meth, ok := m.Get("method"); ok {
 		if id, isReq := m.Get("id"); isReq {
@@ -44,7 +46,10 @@ func (st *serverState) filterMessage(method string, m *Object) filtered {
 		return filtered{}
 	}
 	id, _ := m.Get("id")
-	r, _ := m.Get("result")
+	r, _, err := m.field("result")
+	if err != nil {
+		return filtered{}
+	}
 	result := obj(r)
 	if result == nil {
 		return filtered{client: m}
@@ -53,24 +58,36 @@ func (st *serverState) filterMessage(method string, m *Object) filtered {
 		return filtered{client: errorReply(id, codeRefused,
 			"emu: the server asked for input (sampling, elicitation or roots), which the gateway refuses")}
 	}
-	switch method {
-	case "initialize":
-		if v, _ := result.Get("protocolVersion"); !slices.Contains(knownVersions, str(v)) {
-			return filtered{client: errorReply(id, codeVersion,
-				"emu: the server speaks MCP revision "+quote(fmt.Sprint(v))+", which the gateway does not support")}
-		}
-	case "tools/list":
-		st.mu.Lock()
-		v := filterTools(st.srv, result, st.seen)
-		st.mu.Unlock()
-		return filtered{client: m, tools: v}
-	case "tools/call":
-		markUntrusted(result, UntrustedHeader(st.srv.Name, st.srv.URL))
-	}
-	return filtered{client: m}
+	return st.filterResult(method, id, m, result)
 }
 
-// markUntrusted puts the untrusted-input text item first in a tools/call result's content.
+// filterResult applies every filter that m's result calls for by the members it holds, whatever request or stream it
+// arrived on; method covers a result that lacks the member. A result naming such a member in another case is dropped.
+func (st *serverState) filterResult(method string, id any, m, result *Object) filtered {
+	_, hasTools, errT := result.field("tools")
+	_, hasContent, errC := result.field("content")
+	_, hasStructured, errS := result.field("structuredContent")
+	version, hasVersion, errV := result.field("protocolVersion")
+	if cmp.Or(errT, errC, errS, errV) != nil {
+		return filtered{}
+	}
+	if (hasVersion || method == "initialize") && !slices.Contains(knownVersions, str(version)) {
+		return filtered{client: errorReply(id, codeVersion,
+			"emu: the server speaks MCP revision "+quote(fmt.Sprint(version))+", which the gateway does not support")}
+	}
+	out := filtered{client: m}
+	if hasTools || method == "tools/list" {
+		st.mu.Lock()
+		out.tools = filterTools(st.srv, result, st.seen)
+		st.mu.Unlock()
+	}
+	if hasContent || hasStructured || method == "tools/call" {
+		markUntrusted(result, UntrustedHeader(st.srv.Name, st.srv.URL))
+	}
+	return out
+}
+
+// markUntrusted puts the untrusted-input text item first in a tool result's content.
 func markUntrusted(result *Object, header string) {
 	c, _ := result.Get("content")
 	items, _ := c.([]any)

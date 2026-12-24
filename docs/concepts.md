@@ -284,7 +284,8 @@ temp and repo volumes. The bundle and the pack fetched from it each take its siz
 
 - `emu review --branch` streams the diff to the pager through the sanitizer, killing git only after 5 minutes without
   output. It caps the reverted-paths section and JSON arrays.
-- `RouteOf` reads a tracked `project.yml` only as a regular file, never through a symlink, and at most 1 MiB.
+- `RouteOf` and `BuildOf` read a tracked `project.yml` only as a regular file, never through a symlink, and at most
+  1 MiB.
 - The registry proxy's cache (`$EMU_STATE/gomod`) is on the host's disk, not Docker's. It holds at most 10 GiB,
   downloads in progress included, so one session's parallel downloads cannot grow it past that.
 
@@ -382,6 +383,9 @@ The blocking list also holds:
 The repo key `block_paths` adds the owner's own paths. Entries are literal root-relative paths, with the same checks as
 `accept_risky_paths`, and are reported as `block_paths <entry>`. Only a strictly deeper `accept_risky_paths` entry
 accepts a path below one.
+
+Paths are matched in any case, and `block_paths`, `context` and the built-in lists also match other Unicode spellings
+that macOS opens as the same file, such as a ligature for two letters.
 
 ## What persists in HOME
 

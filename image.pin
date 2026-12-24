@@ -8,7 +8,7 @@
 # image's line here, commit it on main, and tag that commit. A line naming other assets than the binary's is ignored,
 # so a build from main after an edit to image/ or a helper's sources builds that image locally until the next release
 # pins it. A release tag always pins its own sources: release-binaries.yml refuses one that does not.
-c7b27fc440f6866a ghcr.io/jpease/emu@sha256:f6c4a2ae7ef347ed0f4dbb0b4d0b898650baf4d2d87a3324e1147304b02c6b2c
+879a39fd9a6d3ee5 ghcr.io/jpease/emu@sha256:a07df5dfeda8e065d46e6afc25835d4dd95cb04cea3e110409431216da710e6b
 bbefc1b461c97f8c ghcr.io/jpease/emu-keyproxy@sha256:7f301732dbe2825b2d8dc02497e08d4eef318cd15007ff0aaeafb4a6fbc904b5
 a8790061056c2045 ghcr.io/jpease/emu-mcpgw@sha256:ea52a65f16481eb8bc34692a518cbaf16068301b01d73078601514024092da80
-7ca84013ceea5080 ghcr.io/jpease/emu-goproxy@sha256:28f5eadce5ecc1f47da22ad2fbfc2517a024b96f373c10c93cdfe09f3133ee16
+d7bab11b68da8a39 ghcr.io/jpease/emu-goproxy@sha256:c4f81f51a5eaa94665ffe83eb5a16f1ab501c965518c032adb54f6af6a119e2e

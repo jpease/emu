@@ -196,6 +196,8 @@ provider:
   Every other header is dropped: the client's credentials, `Cookie`, and the headers that move a request to another
   organization, project or workspace (`OpenAI-Organization`, `OpenAI-Project`, `X-Goog-User-Project`,
   `Anthropic-Workspace-Id`, `X-HTTP-Method-Override`).
+- **Query.** A Gemini request may carry only `alt=sse` in its query, once. Another parameter or value gets 403 naming
+  the parameter: Google takes a key (`key`, `$key`) and a project there.
 - **Betas.** An `anthropic-beta` value outside the betas Claude Code sends for plain inference (plus the OAuth beta)
   gets 403 naming the beta. A new beta after a pin bump therefore fails visibly.
 - **Body limits.** The body is read up to 32 MiB (else 413). It must arrive within 60 s (else 408), and at most 16

@@ -50,7 +50,7 @@ func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
 func TestBlockedRefusalNamesTheReview(t *testing.T) {
 	err := blockedRefusal("/r", []head{{branch: "f", sha: "abc"}, {branch: "g", sha: "def"}}, blockCause{risky: true}, "")
 	var r sys.Refusal
-	if !errors.As(err, &r) || r.Try != "git -C /r log -p --text --no-ext-diff --no-textconv HEAD..abc" {
+	if !errors.As(err, &r) || r.Try != "git -C /r log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc" {
 		t.Errorf("refusal = %#v", err)
 	}
 }

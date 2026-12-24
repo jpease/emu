@@ -420,6 +420,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - The session entrypoint no longer joins its guide block to the last line of a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
   without a final newline, and repairs files where it did. A Rust toolchain whose copy into HOME failed is discarded
   and seeded again at the next start (#354).
+- A secret can no longer slip past the import's secret scan by being renamed, by a file name ending in a backslash
+  (now a failed scan) or through your git config, and the path and hidden-character checks read merges and root
+  commits whatever your `log.*` settings are. Renamed files are now scanned under their new name, so moving a file
+  that holds a known finding blocks.
+- On macOS, other Unicode spellings of a blocked path, such as `.lfsconﬁg`, no longer get past the import's path
+  checks, and `ci_paths` and the workflow directories are matched the same way when `emu land` lists or refuses CI
+  changes.
+- A changed submodule pointer is listed at import, in `emu review` and in the `emu land` window, and blocks under
+  `block_paths`, even when git is set to ignore the submodule.
+- The review commands emu prints for blocked or reverted changes now show changes made in merge commits, and the
+  outbox draft preview lists the hosts of upper-case links and images.
 - `emu lead claude [repo] -- "PROMPT"` opens claude on the prompt, where claude read it as a tool name and exited
   (#322).
 - An untracked symlink to a tracked file or directory no longer hides its target from the lead agent (#323).
@@ -427,6 +438,22 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   instructions, MCP, extension, tool and plugin files under `.omp`, and `.agent` and `.agents`. The first start after
   the upgrade names those already in HOME, once. `home_exclude` now refuses these paths (#352).
 - `emu host check` no longer fails a confined lead when the path of `EMU_STATE` holds a space (#353).
+- On macOS a new session no longer joins a proxy VM that still allows hosts the policy has since removed. A session,
+  verify run, build, golden provisioning or `emu up` restarts an unused proxy VM, and is refused, naming `emu reload`,
+  while another emu process uses it. `emu policy check`, `emu policy show` and `emu doctor --task` warn about an older
+  proxy VM.
+- A repo's own hosts no longer stay allowed for a VM slot when its session ends while the proxy VM is booting, and a
+  session that starts then no longer lacks its hosts.
+- The MCP gateway filters tool lists and marks results on every stream, refuses repeated MCP headers, and limits its
+  answers to a server's requests.
+- The key forwarder passes only `alt=sse` in the query of a Gemini request.
+
+### Security
+
+- One import with very many blocked paths no longer makes the session record unreadable for every repo. An import's
+  line holds at most 100 paths of each branch and counts the rest, and a line too long to read is skipped with a warning.
+- A tracked `project.yml` that is a symlink, to `/dev/zero` or a huge file, no longer hangs emu or takes the host's
+  memory: language detection reads it as route detection does.
 
 ## [0.5.0] - 2026-12-16
 

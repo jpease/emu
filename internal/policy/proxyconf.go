@@ -73,8 +73,8 @@ func renderFiles(c *config.Config) (map[string]string, error) {
 
 // StaleProxyWarning is the warning emu policy check and emu policy show print when the running proxy was started from
 // other files than the current policy renders (Squid reads its lists at start, so it serves the older allowlist until
-// emu reload); "" when it serves the current ones or is not running. running reads the proxy container's digest label
-// (proxy.RunningDigest). Nothing is written.
+// emu reload); "" when it serves the current ones or is not running. running reads the digest the proxy was started
+// with: the proxy container's label (proxy.RunningDigest), or the proxy VM's state on macOS. Nothing is written.
 func StaleProxyWarning(c *config.Config, running func() (digest string, up bool)) (string, error) {
 	have, up := running()
 	if !up {

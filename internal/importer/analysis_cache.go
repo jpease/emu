@@ -49,7 +49,7 @@ import (
 // holds at most maxAnalysisFile bytes of entries (this run's first, then the most recently used), and an entry unused
 // for maxAnalysisAge is dropped. Two emu processes that write it at once leave one's entries or the other's, never a
 // torn file (config.WriteAtomic).
-const analysisVersion = 2
+const analysisVersion = 5
 
 const (
 	maxAnalysisEntry = 1 << 20  // bytes of one encoded entry
