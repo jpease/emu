@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/repo"
@@ -28,6 +29,15 @@ func TestWatchHomeUnreadableListingSaysSo(t *testing.T) {
 	c := &config.Config{Image: "img", StateDir: filepath.Join(dir, "state")}
 	for range 2 {
 		watchHome(c, context.Background(), repo.Slug{S: "app-abc123"})
+	}
+	// Each overrun stops its helper in the background; the fake docker writes to dir until both have.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); strings.Count(string(calls), "stop ") == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the helpers were not stopped")
+		}
 	}
 	b, err := os.ReadFile(stderr.Name())
 	if err != nil {
