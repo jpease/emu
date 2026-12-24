@@ -330,7 +330,7 @@ func TestSlotHostsPerSlot(t *testing.T) {
 	if got := connectCode(ports[1], "github.com"); got != "200" {
 		t.Fatalf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
 	}
-	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
+	h := slotHosts{dir: sessionsDirOf(dir), lock: func(context.Context) (func(), error) { return func() {}, nil },
 		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
 	waitFor := func(slot int, host, want string) {
 		t.Helper()
@@ -393,7 +393,7 @@ func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 	if got := connectCode(ports[0], "github.com"); got != "403" {
 		t.Errorf("the verify listener without an entry: CONNECT github.com got %q, want 403", got)
 	}
-	h := slotHosts{dir: sessionsDirOf(dir), lock: func() (func(), error) { return func() {}, nil },
+	h := slotHosts{dir: sessionsDirOf(dir), lock: func(context.Context) (func(), error) { return func() {}, nil },
 		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
 	if err := h.start(context.Background(), SlotLease{Slot: 0, Session: "verify-1.bundle", Slug: "a", Verify: true}, []Host{"example.com"}); err != nil {
 		t.Fatal(err)
