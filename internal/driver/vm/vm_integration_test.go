@@ -269,7 +269,7 @@ func TestVMChildSession(t *testing.T) {
 		x.hosts = map[string][]proxy.Host{root.String(): {proxy.Host(h)}}
 	}
 	o := shell(proxy.NetLLM, "echo work > left.txt; "+writeTranscripts+"sleep 600")
-	o.Timeout = sys.Timeout(2 * time.Minute)
+	o.Timeout = sys.Timeout(8 * time.Minute) // past killedSession's waits
 	_, _ = x.run(root, o)
 }
 
@@ -305,7 +305,17 @@ func (x *vmIT) killedSession(root repo.Path, slug repo.Slug, host ...proxy.Host)
 			}
 		}
 	}
-	time.Sleep(60 * time.Second) // the tool runs and writes left.txt
+	// A clone killed before its workspace is in the guest holds nothing to recover, and is deleted.
+	for deadline := time.Now().Add(4 * time.Minute); ; time.Sleep(time.Second) {
+		if m, _ := x.d.ws(slug).readMeta(); m.Started == filepath.Base(clone) {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatal("the child's workspace never reached the guest")
+		}
+	}
+	time.Sleep(45 * time.Second) // the self-check, then the tool writes left.txt
 	_ = cmd.Process.Signal(syscall.SIGKILL)
 	_ = cmd.Wait()
 	start := time.Now()

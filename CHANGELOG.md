@@ -6,6 +6,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
 ### Fixed
 
 - The "HOME changed" notice now checks watched directories 8 levels down, up from 3, and says which watched path holds
@@ -595,7 +597,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - First release: emu runs Claude Code, Codex, Gemini CLI and omp in a locked-down container or macOS VM against a
   private clone of a repo, with egress limited to an allowlist proxy and hard CPU and memory caps.
 
-[Unreleased]: https://github.com/jpease/emu/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jpease/emu/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/jpease/emu/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/jpease/emu/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jpease/emu/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jpease/emu/compare/v0.3.0...v0.4.0
