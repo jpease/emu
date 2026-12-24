@@ -53,17 +53,14 @@ jobs:
   # the runner's Docker, with fake keys and no secrets. The session image is pulled when image.pin pins this checkout's
   # sources, else built here. `just integration` runs the tests in two processes at once, prints each one's output when
   # both have ended, and fails when either fails or a container or network of theirs is left (CONTRIBUTING.md,
-  # "Integration tests").
+  # "Integration tests"). It needs at most 19 GiB of the runner's disk, with every image built here, and starts with
+  # about 86 free (#368).
   integration:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Free disk space for the images
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
