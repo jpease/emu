@@ -5,12 +5,14 @@
 const fs = require('fs'), cp = require('child_process'), path = require('path'), os = require('os');
 const req = JSON.parse(fs.readFileSync(0, 'utf8'));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emu-clis-'));
-const rc = path.join(dir, 'npmrc');
-fs.writeFileSync(rc, '');
+// Two empty files: npm refuses to load one file as both its user and its global config.
+const userrc = path.join(dir, 'npmrc'), globalrc = path.join(dir, 'global-npmrc');
+fs.writeFileSync(userrc, '');
+fs.writeFileSync(globalrc, '');
 fs.writeFileSync(path.join(dir, 'package.json'), req.package);
 fs.writeFileSync(path.join(dir, 'package-lock.json'), req.lock);
 const env = {
-  PATH: process.env.PATH, HOME: dir, npm_config_userconfig: rc, npm_config_globalconfig: rc,
+  PATH: process.env.PATH, HOME: dir, npm_config_userconfig: userrc, npm_config_globalconfig: globalrc,
   npm_config_cache: path.join(dir, 'cache'), npm_config_update_notifier: 'false',
 };
 for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']) {

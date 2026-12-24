@@ -6,6 +6,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Fixed
+
+- Matching the host's agent CLI version no longer fails with npm's "double-loading config" error: the lock generator
+  gives npm separate user and global config files.
+
 ## [0.6.1] - 2026-12-23
 
 ### Fixed
