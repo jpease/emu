@@ -8682,6 +8682,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     that call the driver directly, and lists the others as not run; selecting only such tests fails.
     - **Rejected:** building those tests on Linux only (a Mac would not say what it left out, nor vet them); a switch
       that gives macOS its container route back for the tests (it would test a route no macOS user has).
+  - **Amended (#367):** the `integration` job is skipped when every changed file is documentation: `docs/**/*.md` and
+    the root prose files that `ci/changes/integration.sh` names. The job builds and runs none of them. Every other path
+    runs it, as does a change that cannot be listed. A push to `main` also runs it unless the previous push's run
+    passed, because a push cancels the run before it.
+    - **Rejected:** `paths-ignore` on the workflow (the required checks would stay pending); a third-party
+      changed-files action.
 - **Rejected:** a flag to keep the container route for one release (the owner chose a clean break); migrating Docker
   volume workspaces into Linux VM stores (their HOME and clone layouts differ, and the owner chose an import with the
   earlier emu instead); refusing each run on a host with leftover volumes (the doctor's report is enough).
@@ -9589,6 +9595,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - One runner per throwaway VM (the design): the VM boundary holds the job, but the owner's condition is that
     fork code never reaches the machine.
   - A paid larger hosted runner: the standard one is free, and the shortage may pass.
+- **Amended (#370):** emu's own repository has the same rerun, `.github/workflows/rerun-unacquired.yml`, for `macos`
+  and for pull request runs of `release-binaries`, at most twice.
+  - A run is rerun only when every job that did not pass has no runner, no steps and GitHub's "not acquired"
+    annotation, and its branch still points at the run's commit. A queued job cancelled by a newer push also has no
+    runner, and rerunning it would cancel the newer run.
+  - Tag and manual runs of `release-binaries` publish a release, so a person reruns those.
+  - **Rejected:** splitting the macOS tests over several jobs: each needs its own runner.
 
 ### `task_notify` tells the owner when a task's runner records a new state (#259) {#D-561}
 

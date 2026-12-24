@@ -4,7 +4,7 @@
 
 ## Checks
 
-- [ ] `just check-fast` passes (`just check` if you touched compose files or `vm/`)
+- [ ] `just check` passes
 - [ ] A change in behavior has a test, and a new parser of session bytes has a fuzz target
 - [ ] A design decision is recorded in DECISIONS.md, and docs and the README match the new behavior
 - [ ] A user-visible change has an entry under Unreleased in CHANGELOG.md

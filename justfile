@@ -289,11 +289,13 @@ worktree-setup:
         fi
     done
 
-# Fast static checks for the pre-commit hook
-check-fast: vet lint-go test syntax lint-sh fmt-check staged-build
+# Fast static checks for the pre-commit hook: no tests, which `check` runs before the code is pushed.
+check-fast: vet lint-go syntax lint-sh fmt-check staged-build
 
 # Build and vet what is staged, not the working tree: the pre-commit hook runs check-fast on the working tree, which
 # passes a partial commit whose unstaged half it needs. The index is exported to a scratch directory and checked there.
+# The directory is new on every run, and Go's build cache keys a package by its directory unless -trimpath leaves the
+# path out, so without it each commit recompiles the whole module.
 staged-build:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -302,7 +304,7 @@ staged-build:
     trap 'rm -rf "$tmp"' EXIT
     git checkout-index -a --prefix="$tmp/"
     cd "$tmp"
-    go vet ./...
+    go vet -trimpath ./...
     files="$(gofmt -l .)"
     if [ -n "$files" ]; then printf 'staged but not gofmt-ed:\n%s\n' "$files"; exit 1; fi
 
@@ -314,7 +316,7 @@ _verify-begin:
 # Full local verification (also run by the pre-push hook).
 # A successful run credits the pre-push stamp too, so a manual `just check`
 # right before pushing skips a redundant rerun in the hook.
-check: _verify-begin check-fast fmt-check config vm-test-if-swift
+check: _verify-begin check-fast test fmt-check config vm-test-if-swift
     @h=.raven/git-hooks/lib/with-verified-cache.sh; [ -f "$h" ] || h="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')/$h"; [ -f "$h" ] && sh "$h" --finish check "$PPID" || true
 
 # Read-only: compare each pinned image digest and tool version with upstream (registry, npm and GitHub queries; builds
