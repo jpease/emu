@@ -27,6 +27,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -319,6 +320,7 @@ func requireNoKey(t *testing.T, what, text, key string) {
 // the allowlist does not name is refused with 403 and never reaches the upstream.
 func TestKeyProxyUpstreamHeadersAndPaths(t *testing.T) {
 	needDocker(t)
+	testinstance.WritesDisk(t)
 	up := startKeyUpstream(t, 0)
 	// The client's credentials, a cookie and the headers that re-scope a request: none reaches the upstream,
 	// and every value but the override starts with "client-".
@@ -683,6 +685,7 @@ func TestKeyProxySessionHoldsKey(t *testing.T) {
 				"response.create frame, as #185 describes."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			testinstance.WritesDisk(t)
 			key := keyTestKey(t, tc.prefix)
 			up := startKeyUpstream(t, 120) // the tool waits for its answer, so it is still running when the test looks
 			repo := newRepo(t, "go.mod")
@@ -736,6 +739,7 @@ func TestKeyProxySessionHoldsKey(t *testing.T) {
 // At no point does the key appear anywhere the session or the host can read.
 func TestKeyProxyKilledRunLeavesNoExposure(t *testing.T) {
 	needContainerRoute(t)
+	release := testinstance.WritesDisk(t)
 	key := keyTestKey(t, "sk-ant-")
 	up := startKeyUpstream(t, 120)
 	repo := newRepo(t, "go.mod")
@@ -771,7 +775,9 @@ func TestKeyProxyKilledRunLeavesNoExposure(t *testing.T) {
 	log, _ := os.ReadFile(s.logPath)
 	requireNoKey(t, "emu run's output", string(log), key)
 
-	// The session ends at its deadline; the watcher then removes the session's containers and network.
+	// The session ends at its deadline; the watcher then removes the session's containers and network. Until then claude
+	// waits for its answer.
+	release()
 	s.detachUpstream()
 	sv := survivor{name: s.name, log: s.logPath, cmd: s.cmd}
 	sv.waitStopped(t, 120*time.Second, "its deadline and the kill of emu run")
@@ -783,6 +789,7 @@ func TestKeyProxyKilledRunLeavesNoExposure(t *testing.T) {
 // its emu run and its watcher, which the stdin-EOF exit and the watcher make unlikely but not impossible.
 func TestKeyProxyReapRemovesOrphanSidecar(t *testing.T) {
 	needContainerRoute(t) // emu reap reaps containers only where the container route exists
+	release := testinstance.WritesDisk(t)
 	// The test's own state gives it its own instance (emu.instance): the installed com.emu.reap LaunchAgent, which
 	// reaps this daemon with the owner's state, leaves the sidecar alone, and this test's reap is the only one that
 	// can remove it.
@@ -803,6 +810,7 @@ func TestKeyProxyReapRemovesOrphanSidecar(t *testing.T) {
 		"--label", "emu=1", "--label", deadlineLabel + "=" + deadline.String(), "--label", session.label()},
 		instanceLabelArgs()...)...)
 	created := time.Now()
+	release() // nothing below writes
 	if !containerExists(name) {
 		t.Fatalf("%s is not running", name)
 	}

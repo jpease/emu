@@ -155,28 +155,32 @@ uninstall mode="":
 test:
     go test ./...
 
-# The images the docker package's integration tests run, built in this host's Docker for their own emu instance
-# (internal/testinstance: "it", or EMU_IT_INSTANCE with its own EMU_PORT_BASE and EMU_NET_POOL_*). BUILDX_BUILDER may
-# name a capped docker-container builder. On a Linux host emu builds them: the session image and its helpers (pulled
-# when image.pin pins this checkout's sources) and the shell-prompt extension one test needs, always on Docker's own
-# builder, as a docker-container builder cannot see the local base image.
+# The images the docker package's integration tests run, built in this host's Docker for their own emu instances
+# (internal/testinstance: "it" and "it2", or EMU_IT_INSTANCE alone with its own EMU_PORT_BASE and EMU_NET_POOL_*).
+# BUILDX_BUILDER may name a capped docker-container builder. On a Linux host emu builds them: the session image and its
+# helpers (pulled when image.pin pins this checkout's sources) and the shell-prompt extension one test of "it" needs,
+# always on Docker's own builder, as a docker-container builder cannot see the local base image. The second instance's
+# are the same images under its own names: Docker has every layer already, so it builds and pulls nothing again.
 # Build the integration tests' images; run it before `just integration` and after a change to image/.
 [linux]
 integration-images: go-bins
     #!/usr/bin/env bash
     set -euo pipefail
-    export EMU_INSTANCE="${EMU_IT_INSTANCE:-it}"
-    if [ -z "${EMU_IT_INSTANCE:-}" ]; then
-      export EMU_PORT_BASE=4128 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_MCP=172.31.192.0/18
-    fi
     unset EMU_IMAGE
     cfg="$(mktemp -d "${TMPDIR:-/tmp}/emu-it-images.XXXXXX")"
     trap 'rm -rf "$cfg"' EXIT
     mkdir "$cfg/images"
     cp -R image/extensions/shell-prompt "$cfg/images/"
-    export EMU_CONFIG="$cfg"
+    export EMU_CONFIG="$cfg" EMU_INSTANCE="${EMU_IT_INSTANCE:-it}"
+    if [ -z "${EMU_IT_INSTANCE:-}" ]; then
+      export EMU_PORT_BASE=4128 EMU_NET_POOL_LLM=172.31.64.0/18 EMU_NET_POOL_DEV=172.31.128.0/18 EMU_NET_POOL_MCP=172.31.192.0/18
+    fi
     bin/emu build base
     env -u BUILDX_BUILDER bin/emu build shell-prompt
+    if [ -z "${EMU_IT_INSTANCE:-}" ]; then
+      EMU_INSTANCE=it2 EMU_PORT_BASE=5128 EMU_NET_POOL_LLM=172.28.64.0/18 EMU_NET_POOL_DEV=172.28.128.0/18 \
+        EMU_NET_POOL_MCP=172.28.192.0/18 bin/emu build base
+    fi
 
 # On macOS `emu build` puts images in emu's own cache, not in Docker (D-512), so this runs the docker build it runs on a
 # Linux host, with an active agent CLI override too (D-556). The tests that run on macOS build the helper image they
@@ -202,10 +206,115 @@ integration: build
 
 # The linux workflow's integration job runs this. No test is skipped here: one that cannot run fails. A full passing
 # run writes verified.json into the default instance's state, the only thing it touches there.
+# Two processes run at once, each a part of the tests (EMU_IT_PART, internal/testinstance) as an emu instance of its
+# own: "keys" as it2, with the proxy package, as its tests mostly wait; "rest" as it. TestLinuxRecipeRunsEveryTestOnce
+# reads the `start` lines. With EMU_IT_INSTANCE there is one instance, so one process runs everything. The logs are
+# printed whole once both have ended. The run also fails when a container or network of the tests is left, which it
+# lists and removes; an interrupt stops both processes and removes what they had.
 # Run the integration tests this host can run: the container route and proxy on Linux.
 [linux]
 integration: go-bins
-    go test -tags integration -count=1 -timeout 45m -v ./internal/driver/docker ./internal/proxy
+    #!/usr/bin/env bash
+    set -euo pipefail
+    instances="${EMU_IT_INSTANCE:-it|it2}"
+    run="$(mktemp -d "${TMPDIR:-/tmp}/emu-it-run.XXXXXX")"
+    trap 'rm -rf "$run"' EXIT
+    export EMU_IT_RUN="$run"
+    parts=()
+    pids=()
+    start() { # PART PACKAGE...
+      local part="$1"
+      shift
+      EMU_IT_PART="$part" go test -tags integration -count=1 -timeout 45m -v "$@" </dev/null >"$run/$part.log" 2>&1 &
+      pids+=("$!")
+      parts+=("$part")
+    }
+    print_logs() {
+      local part
+      for part in "${parts[@]}"; do
+        printf '\n===== integration tests: %s =====\n' "$part"
+        cat "$run/$part.log"
+      done
+    }
+    # The tests' containers, then networks, as "KIND NAME" lines: the instances' by label or name (compose's have no
+    # label), and the ones the tests give fixed names.
+    left() {
+      {
+        docker ps -a --format 'container {{{{.Names}} {{{{.Label "emu.instance.name"}}' &&
+          docker network ls --format 'network {{{{.Name}} {{{{.Label "emu.instance.name"}}'
+      } | awk -v own="$instances" '$2 ~ ("^emu-(" own ")-") || $3 ~ ("^(" own ")$") || $2 ~ /^emu-(keytest|mcptest|proxytest)-/ { print $1, $2 }'
+    }
+    remove() { # what left printed
+      local kind name
+      while read -r kind name; do
+        if [ "$kind" = container ]; then docker rm -f -v "$name"; else docker network rm "$name"; fi </dev/null >/dev/null 2>&1 || true
+      done <<<"$1"
+    }
+    # The watcher of a session a test killed may take a minute (startGrace) to remove the session's network.
+    check_left() {
+      local found
+      for _ in {1..90}; do
+        found="$(left)" || { echo "cannot list what the tests left in Docker" >&2; return 1; }
+        [ -n "$found" ] || return 0
+        sleep 1
+      done
+      printf 'FAIL: the tests left these behind (removing them now):\n%s\n' "$found" >&2
+      remove "$found"
+      return 1
+    }
+    # A session that is starting can make one more container or network after its test died, so stop is done only once
+    # three looks in a row find nothing.
+    # shellcheck disable=SC2329 # the traps below run it
+    stop() { # EXIT-STATUS
+      trap '' INT TERM HUP
+      local pid found="" clean=0
+      echo "integration: interrupted; stopping the tests and removing their containers and networks" >&2
+      for pid in "${pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+      until wait; do :; done # a second signal, sent before the first was handled, cuts it short
+      print_logs
+      for _ in {1..60}; do
+        found="$(left)" || { echo "cannot list what the tests left in Docker" >&2; break; }
+        if [ -n "$found" ]; then
+          clean=0
+          remove "$found"
+        else
+          clean=$((clean + 1))
+          [ "$clean" -lt 3 ] || break
+        fi
+        sleep 1
+      done
+      [ -z "$found" ] || printf 'still there:\n%s\n' "$found" >&2
+      exit "$1"
+    }
+    trap 'stop 130' INT
+    trap 'stop 143' TERM
+    trap 'stop 129' HUP
+    # Job control gives each process a group of its own, which stop signals whole: go test does not pass SIGTERM on to
+    # the test binary. Without it bash would also start them ignoring SIGINT, and the tests' emu would inherit that.
+    set -m
+    if [ -n "${EMU_IT_INSTANCE:-}" ]; then
+      start all ./internal/driver/docker ./internal/proxy
+    else
+      start keys ./internal/driver/docker ./internal/proxy
+      start rest ./internal/driver/docker
+    fi
+    set +m
+    echo "integration: running ${parts[*]}; the output follows when all have ended"
+    rc=0
+    results=()
+    for i in "${!pids[@]}"; do
+      if wait "${pids[i]}"; then
+        results+=("${parts[i]}: passed")
+      else
+        results+=("${parts[i]}: FAILED (exit status $?)")
+        rc=1
+      fi
+    done
+    print_logs
+    check_left || rc=1
+    printf '\n'
+    printf 'integration tests, %s\n' "${results[@]}"
+    exit "$rc"
 
 # N traced starts (default 20) of a no-op tool, `emu --no-input run shell <repo> -- true`, on the route's fixture
 # repo, after one warm-up run reported apart as the cold start. The fixture is $TRACE_REPO_CONTAINER or

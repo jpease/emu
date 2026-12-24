@@ -141,9 +141,16 @@ func instanceReady() (*config.Config, error) {
 // recordVerified writes the Docker version and asset digest to verified.json in the default instance's state
 // directory (as emu resolves it with EMU_INSTANCE and EMU_STATE unset) after a full passing run on a Linux host: the
 // default instance's emu run compares the engine's version with it. It is the only file a test run writes outside its
-// own instance. A filtered run (-run) or a missing engine records nothing.
+// own instance. A filtered run (-run) or a missing engine records nothing; of a run split into parts, the part that
+// ends last records it, once all have passed.
 func recordVerified(filtered bool) {
 	if filtered || testing.Short() {
+		return
+	}
+	if all, err := testinstance.PartPassed(); err != nil {
+		fmt.Fprintln(os.Stderr, "verified.json not written:", err)
+		return
+	} else if !all {
 		return
 	}
 	v, err := serverVersion(context.Background())
@@ -403,6 +410,7 @@ func checkDiskFloor(t *testing.T, repo, bash string, free sys.Size) {
 func TestContainerDiskFloor(t *testing.T) {
 	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
+	testinstance.QuietDisk(t)
 	free, err := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest")).Free()
 	if err != nil {
 		t.Fatalf("measuring Docker's disk (is the proxy up? emu up): %v", err)
@@ -527,6 +535,7 @@ func TestContainerDeadlineSurvivesKill(t *testing.T) {
 func TestContainerFloorSurvivesKill(t *testing.T) {
 	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
+	testinstance.QuietDisk(t)
 	disk := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest"))
 	free, err := disk.Free()
 	if err != nil {

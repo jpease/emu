@@ -11,6 +11,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // A clean filter the session configured in the clone that never returns must not hold `emu import` (here, its
@@ -54,7 +55,7 @@ func TestHelperHangingCleanFilterIsStopped(t *testing.T) {
 	if d := time.Since(start); d > time.Minute {
 		t.Errorf("export took %s, want about the 20s helper bound", d)
 	}
-	out, _ := exec.Command("docker", "ps", "-q", "--filter", "name=emu-helper-").Output()
+	out, _ := exec.Command("docker", "ps", "-q", "--filter", "name=emu-helper-", "--filter", "label=emu.instance.name="+testinstance.Name).Output()
 	if strings.TrimSpace(string(out)) != "" {
 		t.Errorf("helper containers left running: %s", out)
 	}

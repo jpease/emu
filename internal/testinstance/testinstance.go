@@ -5,7 +5,6 @@ package testinstance
 
 import (
 	"flag"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,34 +14,47 @@ import (
 	"strings"
 )
 
-// OverrideEnv names another instance for the integration tests than "it": with it set, Name is its value and
-// Settings are EMU_PORT_BASE and the three EMU_NET_POOL_* variables of the environment, each of which must be set
+// OverrideEnv names another instance for the integration tests than those of Instances: with it set, Name is its value
+// and Settings are EMU_PORT_BASE and the three EMU_NET_POOL_* variables of the environment, each of which must be set
 // then (clear of every other instance's, as proxy.CheckInstance requires). Two people or agents testing on one host
 // each use an instance of their own this way. It is read once, when the test binary starts.
 const OverrideEnv = "EMU_IT_INSTANCE"
 
-// itSettings are the instance "it"'s ports and network pools, clear of the default instance's as a named instance needs
-// them (proxy.CheckInstance).
-var itSettings = map[string]string{
-	"EMU_PORT_BASE":    "4128",
-	"EMU_NET_POOL_LLM": "172.31.64.0/18",
-	"EMU_NET_POOL_DEV": "172.31.128.0/18",
-	"EMU_NET_POOL_MCP": "172.31.192.0/18",
+// Instances are the integration tests' instances with their ports and network pools, clear of the default instance's as
+// a named instance needs them (proxy.CheckInstance) and of each other's, since both run at once on a Linux host: "it2"
+// runs the keys part (PartEnv), "it" everything else.
+var Instances = map[string]map[string]string{
+	"it": {
+		"EMU_PORT_BASE":    "4128",
+		"EMU_NET_POOL_LLM": "172.31.64.0/18",
+		"EMU_NET_POOL_DEV": "172.31.128.0/18",
+		"EMU_NET_POOL_MCP": "172.31.192.0/18",
+	},
+	"it2": {
+		"EMU_PORT_BASE":    "5128",
+		"EMU_NET_POOL_LLM": "172.28.64.0/18",
+		"EMU_NET_POOL_DEV": "172.28.128.0/18",
+		"EMU_NET_POOL_MCP": "172.28.192.0/18",
+	},
 }
 
-// Name is the integration tests' instance, and Settings its ports and network pools: "it" and itSettings, unless
+// Name is this process's instance, and Settings its ports and network pools: its part's of Instances, unless
 // OverrideEnv names another.
 var Name, Settings = instance(os.Getenv)
 
-// instance is the tests' instance and its settings as getenv gives them (OverrideEnv). It panics when OverrideEnv is
-// set without every setting: a missing one would fall back to "it"'s and share its ports or pools.
+// instance is the tests' instance and its settings as getenv gives them (OverrideEnv, PartEnv). It panics when
+// OverrideEnv is set without every setting: a missing one would fall back to "it"'s and share its ports or pools.
 func instance(getenv func(string) string) (string, map[string]string) {
 	name := getenv(OverrideEnv)
 	if name == "" {
-		return "it", itSettings
+		name = "it"
+		if getenv(PartEnv) == partKeys {
+			name = "it2"
+		}
+		return name, Instances[name]
 	}
-	s := make(map[string]string, len(itSettings))
-	for k := range itSettings {
+	s := make(map[string]string, len(Instances["it"]))
+	for k := range Instances["it"] {
 		v := getenv(k)
 		if v == "" {
 			panic(OverrideEnv + "=" + name + " needs " + k + " set too: the instance's own ports and pools")
@@ -66,9 +78,10 @@ func UseDefault() {
 }
 
 // OnlyIntegrationTests limits an integration build's run (-tags integration) to the tests declared in dir's files
-// that carry the integration build constraint, unless -run already names tests. Enter makes the whole test binary the
-// instance, and the package's unit tests expect the default instance's names, labels and images: `go test ./...` runs
-// them, as the default instance. An integration TestMain calls it before m.Run, with its own source directory.
+// that carry the integration build constraint and are in this process's part (PartEnv), unless -run already names
+// tests. Enter makes the whole test binary the instance, and the package's unit tests expect the default instance's
+// names, labels and images: `go test ./...` runs them, as the default instance. An integration TestMain calls it before
+// m.Run, with its own source directory.
 // filtered reports whether -run was given: the run is then the caller's subset, not the whole integration suite.
 func OnlyIntegrationTests(dir string) (filtered bool, err error) {
 	if !flag.Parsed() {
@@ -78,12 +91,9 @@ func OnlyIntegrationTests(dir string) (filtered bool, err error) {
 	if f == nil || f.Value.String() != "" {
 		return f != nil, nil
 	}
-	names, err := integrationTests(dir)
+	names, err := selectTests(dir, os.Getenv(PartEnv))
 	if err != nil {
 		return false, err
-	}
-	if len(names) == 0 {
-		return false, fmt.Errorf("no integration test found in %s", dir)
 	}
 	for i, n := range names {
 		names[i] = regexp.QuoteMeta(n)

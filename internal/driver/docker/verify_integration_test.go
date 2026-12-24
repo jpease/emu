@@ -12,7 +12,15 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/testinstance"
 )
+
+// verifyNetworks are the names of the verify runs' networks the tests' instance has.
+func verifyNetworks() (string, error) {
+	out, err := exec.Command("docker", "network", "ls", "--filter", "name=emu-verify-", "--filter",
+		"label=emu.instance.name="+testinstance.Name, "--format", "{{.Name}}").Output()
+	return strings.TrimSpace(string(out)), err
+}
 
 // The policy's verify command runs against the imported branch's checkout in a container whose only network reaches
 // emu's registry proxy (D-181): the proxy answers, with the registry settings a dev session gets plus Hex's and
@@ -66,8 +74,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 	if strings.Contains(imp.out, "dependency fetch failed") {
 		t.Errorf("a run with no failed fetch names one\n%s", imp.out)
 	}
-	left, err := exec.Command("docker", "network", "ls", "--filter", "name=emu-verify-", "--format", "{{.Name}}").Output()
-	if err != nil || strings.TrimSpace(string(left)) != "" {
+	if left, err := verifyNetworks(); err != nil || left != "" {
 		t.Errorf("verify networks left behind: %q, %v", left, err)
 	}
 
@@ -194,8 +201,7 @@ func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
 	if strings.Contains(imp.out, "| github=open") || strings.Contains(imp.out, "| net=open") {
 		t.Errorf("the verify command reached more than its allowed hosts and the registry proxy\n%s", imp.out)
 	}
-	left, err := exec.Command("docker", "network", "ls", "--filter", "name=emu-verify-", "--format", "{{.Name}}").Output()
-	if err != nil || strings.TrimSpace(string(left)) != "" {
+	if left, err := verifyNetworks(); err != nil || left != "" {
 		t.Errorf("verify networks left behind: %q, %v", left, err)
 	}
 	js := run(t, repo, "review", "--json")

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -55,6 +56,48 @@ func TestSetInstanceEnvProject(t *testing.T) {
 		if got := os.Getenv(composeProjectEnv); got != tc.want {
 			t.Errorf("instance %q: compose project %q, want %q", tc.instance, got, tc.want)
 		}
+	}
+}
+
+// The integration tests' instances run beside each other and beside an installed emu: no two publish the same host port
+// or hand out the same subnet.
+func TestIntegrationInstancesAreApart(t *testing.T) {
+	type place struct {
+		name  string
+		ports [2]int
+		pools Pools
+	}
+	var places []place
+	for name, s := range testinstance.Instances {
+		env := maps.Clone(s)
+		env["EMU_INSTANCE"] = name
+		if err := CheckInstance(envOf(env)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		base, err := parsePortBase(s[portBaseEnv])
+		if err != nil {
+			t.Fatal(err)
+		}
+		pools, err := ParsePools(s[PoolLLMEnv], s[PoolDevEnv], s[PoolMCPEnv])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range places {
+			if base <= o.ports[1] && o.ports[0] <= base+portSpan {
+				t.Errorf("%s and %s publish the same ports", name, o.name)
+			}
+			for _, p := range []Pool{pools.LLM, pools.Dev, pools.MCP} {
+				for _, q := range []Pool{o.pools.LLM, o.pools.Dev, o.pools.MCP} {
+					if p.prefix.Overlaps(q.prefix) {
+						t.Errorf("%s's pool %s overlaps %s's %s", name, p, o.name, q)
+					}
+				}
+			}
+		}
+		places = append(places, place{name, [2]int{base, base + portSpan}, pools})
+	}
+	if len(places) != 2 {
+		t.Errorf("%d instances, want the 2 of the Linux recipe", len(places))
 	}
 }
 

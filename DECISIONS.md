@@ -6046,6 +6046,19 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   It stops the instance's proxy stack itself, because `emu down` on macOS stops a proxy VM. `verified.json` is written
   only after a run on a Linux host: the run on macOS leaves out the container route's tests, and no `emu run` reads the
   file there.
+- **Amended (#369):** on a Linux host `just integration` runs two `go test` processes at once. The docker package's
+  `TestKeyProxy*` and `TestMCP*` tests, about half of its time, run as a second instance, `it2`, with the proxy package.
+  The rest run as `it`. `it2` has `EMU_PORT_BASE=5128` and the pools `172.28.64.0/18`, `172.28.128.0/18` and
+  `172.28.192.0/18` (172.29/16 holds the proxy VM's egress network). `just integration-images` makes its images from the
+  layers of the first instance's. A unit test fails unless each test runs in exactly one process. The run fails when a
+  container or network of the tests is left. The part that ends last writes `verified.json`, once both have passed.
+  - **Reason:** the tests took 8 of the job's 11 minutes and mostly wait for deadlines and grace periods. The instances
+    share only what belongs to the whole Docker host.
+  - **Consequence:** the free space of Docker's disk is shared, so the two disk-floor tests and the `keys` tests that
+    build images or run sessions take turns under a lock (`testinstance.QuietDisk`, `WritesDisk`).
+  - **Rejected:** `t.Parallel()` inside one instance (its tests share the proxy, the ports and the reaper); two CI jobs
+    (each installs the tools and makes the images again, about 4 minutes); a shorter `startGrace` in tests (the real
+    value would go untested).
 
 ### A repo's own hosts reach its macOS VM sessions on their VM slot's listeners (#25) {#D-188}
 
