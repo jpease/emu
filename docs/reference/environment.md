@@ -91,7 +91,7 @@ Docker volumes, networks and labels (`emu-*`, `emu.*`) and environment variables
 
 `EMU_INSTANCE=NAME` (1 to 20 lowercase letters and digits) runs a second emu on the same Docker daemon that never
 touches the first, the default instance, or is touched by it. The integration tests use it (`just integration` runs
-them as instance `it`). With it unset, every name and default below stays what it has always been.
+them as instance `it`, and on a Linux host half of them at the same time as `it2`). With it unset, every name and default below stays what it has always been.
 
 - Its proxy stack is compose project `emu-NAME`: containers `emu-NAME-proxy` and `emu-NAME-goproxy`, networks
   `emu-NAME-egress` and `emu-NAME-goproxy-net`, volume `emu-NAME-proxy-log`. Its workspace volumes are

@@ -134,6 +134,31 @@ lacks what it needs (Docker, an image, disk space, the network) fails; it does n
 `TestImageHasNoWorldWritableFiles` and `TestImageSetuidBinariesAreKnown` run `find` over the built image in a
 network-less container. `just test` checks the Dockerfile's side of the first one statically.
 
+### Two processes on Linux
+
+On a Linux host `just integration` starts two `go test` processes at once, each as an emu instance of its own:
+
+| Part (`EMU_IT_PART`) | Instance | Tests |
+|---|---|---|
+| `keys` | `it2` | the docker package's `TestKeyProxy*` and `TestMCP*`, and the proxy package |
+| `rest` | `it` | every other test of the docker package |
+
+`internal/testinstance` selects a part's tests by name. `TestLinuxRecipeRunsEveryTestOnce` there, part of `just test`,
+reads the recipe and fails when an integration test runs in no process or in two, or when a process has none.
+
+The output of each process is printed whole, under its name, once both have ended. Either one failing fails the run. So
+does a container or network of the tests that is still there up to 90 seconds later: the run lists what is left and
+removes it. Ctrl-C stops both processes and removes their containers and networks.
+
+A new docker test must hold beside another instance's tests:
+
+- Limit a Docker listing to its own objects, by the session's name or the label `emu.instance.name`.
+- Give a fixed name or host port to one test only.
+- Free space on Docker's disk is shared. A test that measures it calls `testinstance.QuietDisk(t)`. A `keys` test that
+  builds an image or runs a session starts with `testinstance.WritesDisk(t)`; the two wait for each other.
+
+With `EMU_IT_INSTANCE` set there is one instance, so one process runs every test.
+
 ### The Linux route in a checkout (macOS)
 
 On macOS a session's image comes from the Linux golden, which loads it from emu's image cache (D-512). When a branch
@@ -154,7 +179,7 @@ images are in emu's cache, which Docker does not read, so the integration tests 
 
 The docker and proxy packages' integration tests run as an emu instance of their own (`TestMain`,
 `internal/testinstance`), so an installed emu keeps its proxy, containers, networks, volumes, images and state while
-they run. Whatever your environment says, they set:
+they run. Whatever your environment says, the instance `it` sets:
 
 - `EMU_INSTANCE=it`: the proxy stack is `emu-it-proxy` and `emu-it-goproxy`, helper images are `emu-it.emu-*`, and
   everything they create carries `emu.instance.name=it`;
@@ -162,20 +187,24 @@ they run. Whatever your environment says, they set:
 - `EMU_IMAGE=emu-it.emu:latest`, the instance's own image;
 - `EMU_STATE` and `EMU_TMP` in a scratch directory, removed afterwards.
 
+The second instance of a Linux run, `it2`, has the same under its own name, with `EMU_PORT_BASE=5128` and the pools
+`172.28.64.0/18`, `172.28.128.0/18` and `172.28.192.0/18`.
+
 The tests do not build the session image. Build it into your Docker first, from the checkout's root:
 
 ```sh
 just integration-images
 ```
 
-On a Linux host this runs `emu build` for the instance, and builds the `shell-prompt` extension one test needs. On macOS,
-where `emu build` does not put images in Docker, it runs the same `docker build`, with your agent CLI override if one
-is active. Set `BUILDX_BUILDER` to a docker-container
+On a Linux host this runs `emu build` for both instances, the second from the layers Docker then has, and builds the
+`shell-prompt` extension one test needs. On macOS, where `emu build` does not put images in Docker, it runs the same
+`docker build`, with your agent CLI override if one is active. Set `BUILDX_BUILDER` to a docker-container
 builder with a CPU cap to keep the session image's build from taking the whole machine. Run it again after a change to
 `image/`: with `emu-it.emu:latest` missing or built from other assets, the docker package fails before any test and
 names this command.
 
-To delete everything the tests' instance has in Docker, those images included, run `EMU_INSTANCE=it bin/emu down --purge`
+To delete everything the tests' instance has in Docker, those images included, run
+`EMU_INSTANCE=it bin/emu down --purge`, and on Linux the same with `EMU_INSTANCE=it2`
 ([Deleting an instance](docs/reference/environment.md#deleting-an-instance-emu-down---purge)).
 
 The docker package stops its instance's proxy stack when it ends. After a full passing run on a Linux host it writes

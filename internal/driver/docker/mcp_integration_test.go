@@ -32,6 +32,7 @@ import (
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/testinstance"
 )
 
 // These tests run a session with an MCP gateway against a fake MCP server, with a fake token, and never reach a real
@@ -304,6 +305,7 @@ func mcpTestState(t *testing.T, repoPath, token string) (cfg, state string) {
 // processes, the containers' inspect output, the gateway's log, the audit log, the queue or emu's output.
 func TestMCPGatewayDockerSession(t *testing.T) {
 	needContainerRoute(t)
+	testinstance.WritesDisk(t)
 	image := mcpTestGatewayImage(t)
 	startMCPServer(t)
 	repoPath := newRepo(t, "go.mod")
