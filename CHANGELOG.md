@@ -6,6 +6,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 
 - `EMU_INSTANCE=NAME emu down --purge` deletes a named instance's Docker containers, networks, volumes and images. It
@@ -576,7 +578,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - First release: emu runs Claude Code, Codex, Gemini CLI and omp in a locked-down container or macOS VM against a
   private clone of a repo, with egress limited to an allowlist proxy and hard CPU and memory caps.
 
-[Unreleased]: https://github.com/jpease/emu/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jpease/emu/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jpease/emu/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jpease/emu/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jpease/emu/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jpease/emu/compare/v0.2.0...v0.3.0

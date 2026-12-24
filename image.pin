@@ -9,6 +9,6 @@
 # so a build from main after an edit to image/ or a helper's sources builds that image locally until the next release
 # pins it. A release tag always pins its own sources: release-binaries.yml refuses one that does not.
 879a39fd9a6d3ee5 ghcr.io/jpease/emu@sha256:a07df5dfeda8e065d46e6afc25835d4dd95cb04cea3e110409431216da710e6b
-bbefc1b461c97f8c ghcr.io/jpease/emu-keyproxy@sha256:7f301732dbe2825b2d8dc02497e08d4eef318cd15007ff0aaeafb4a6fbc904b5
-a8790061056c2045 ghcr.io/jpease/emu-mcpgw@sha256:ea52a65f16481eb8bc34692a518cbaf16068301b01d73078601514024092da80
+3ebb1211680051c0 ghcr.io/jpease/emu-keyproxy@sha256:0062a0f23c23e9199c2420e68783878ae4348b3928280a832edbeebe7ae7bd11
+5d6ee2392a62cd30 ghcr.io/jpease/emu-mcpgw@sha256:24e57602689d612472e361946e9d79d8a9f80a9713471fce034c5e5ce109d223
 d7bab11b68da8a39 ghcr.io/jpease/emu-goproxy@sha256:c4f81f51a5eaa94665ffe83eb5a16f1ab501c965518c032adb54f6af6a119e2e
