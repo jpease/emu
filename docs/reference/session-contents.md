@@ -1,0 +1,170 @@
+# What a session holds
+
+What reaches a session and what stays in it between runs. The summary is in the [security model](../security.md#model).
+
+## Workspace, credentials and volumes
+
+### Host files never exposed
+
+The repo is **not mounted**. The agent works on a clone seeded from a `git bundle` into the volume
+`emu-ws-<repo>-<hash>`. Uncommitted changes and untracked data (large outputs, caches) are not cloned.
+
+The bundle holds one ref: the branch checked out on the host (a detached `HEAD` as `HEAD`), or `--branch NAME`. When the
+repo's policy sets `base = "main"`, that branch is bundled too, so gates that compare a range of commits find a trunk.
+It is written only as `refs/remotes/origin/main` and is never exported or counted as unimported work.
+
+`--branch` applies to the first run or to `--fresh`. On an existing workspace it is ignored with a note.
+
+To bring newer host commits into an existing workspace without losing its work, run `emu sync [--branch NAME] [repo]`
+while no session is live. It fetches the same ref into `refs/host/<branch>` (`refs/host/HEAD` when detached) and
+refreshes the base when policy sets one. It checks out and merges nothing; the agent does the merge.
+
+Untracked files reach the clone only when you name them:
+
+| Source | Behaviour |
+|---|---|
+| `--include` or policy `include` | Copied at every run, and returned by import like other work. |
+| Policy `context` (container and macOS VM routes) | Refreshed at every session start, git-ignored, never exported. Session edits are discarded. A commit of one blocks the import until `--accept-risky`. |
+| Global policy `home_seed` (container and macOS VM routes) | Copies files from your home into the session's HOME, one way, fresh over the previous copies at every start. A session's edit reaches neither the next session nor the host. |
+
+Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
+`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)).
+
+### No credentials
+
+The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote.
+
+Provider API keys come only from `~/.config/emu/env` (mode 600), and each tool gets only its own. On the container and
+macOS VM routes a per-session key forwarder holds them outside the session. The shared codex and omp logins stay on the
+host. [Logging in](logging-in.md) has the details, including encrypting the file.
+
+A `[credential]` table lets `--net dev` sessions use a host token, read-only, without holding it
+([Host credentials](logging-in.md#host-credentials-credential)).
+
+### Per-repo state
+
+A session mounts only its own repo's workspace and HOME (`emu-home-<slug>`: logins, tool config, caches). No volume is
+shared between repos, so a session cannot plant code that another repo's session runs or imports. It can plant code that
+the next session of the same repo loads (see [What persists in HOME](#what-persists-in-home)).
+
+The agent CLIs sit on the read-only root filesystem, ahead of every HOME directory on `PATH`.
+
+| Command | Deletes |
+|---|---|
+| `emu rm` | Both volumes. |
+| `--fresh` | The workspace, then re-clones. Keeps HOME, unless the workspace was made for another repository that once sat at the same path. |
+| `emu clean --home` | HOME only. |
+
+None of them deletes the agent transcripts emu copied to the host at each session's end
+([Transcripts](session-record.md#transcripts)); `emu transcripts rm` does.
+
+## What persists in HOME
+
+A repo's HOME (`emu-home-<slug>`, or `home.tar` in the macOS VM store) is not reset between sessions. The next session
+of the same repo starts with whatever one wrote there, whatever its `--net`, tool or `--yolo`. A fork at the same path
+counts as the same repository.
+
+What persists includes:
+
+- shell startup files (`~/.bashrc`, `~/.profile`);
+- each CLI's settings, hooks, commands and MCP server definitions (`~/.claude/`, `~/.claude.json`,
+  `~/.codex/config.toml`, `~/.gemini/settings.json`);
+- agent memory files and `~/.gitconfig`;
+- dependency caches, and toolchains installed under `~/.rustup`.
+
+On the macOS VM route, the policy key `home_exclude` leaves chosen directories out of `home.tar`. The Photos library
+macOS generates in `~/Pictures` is always left out. See the [policy file](policy-file.md).
+
+So a session on untrusted input (`--net llm`, or GitHub text staged with `--issue`, `--pr` or `--issues`) can leave
+something that a later `--net dev` session runs with wider egress. A gemini session can leave config that a later claude
+session loads, though each tool still gets only its own keys.
+
+emu narrows this in the three ways below. None of them refuses a session.
+
+### It records history
+
+Per repo, in the state directory (mode 600), emu records the narrowest `--net` a HOME was opened with and whether GitHub
+text or `--yolo` was ever used. Opening with `dev` a HOME that saw an `llm` session or staged GitHub text prints
+`this HOME was used by a session on untrusted input; emu clean --home resets it`.
+
+### It lists changed config
+
+At each session start emu lists, one line each, the shell, git and CLI config files in HOME that changed since the last
+session start, leaving out what `home_seed` placed. It compares names, sizes and hashes with a manifest the host keeps.
+A network-less helper takes the manifest on the container route; on the macOS VM route it is read from `home.tar`. The
+listing is agent-written data and is only printed.
+
+How far the listing reaches:
+
+- A watched directory is walked 8 levels down, up to 500 entries, shallowest first.
+- A line names each watched path that holds directories at the depth limit (content unchecked) or more entries than the
+  cap.
+- On the first start after upgrading from 0.6.0, which walked 3 levels, one line per watched path counts the deeper
+  files, which have nothing to compare with.
+- A linked directory above a watched path is named and not followed.
+- The container route names a watched path it could not list in full.
+- If emu cannot read HOME for the listing, it says to treat HOME as changed.
+- On the macOS VM route names match in any letter case.
+
+It does not notice:
+
+- edits behind a linked watched directory;
+- deletions and permission changes;
+- same-size edits above 1 MiB;
+- edits to unwatched scripts that a watched file runs;
+- files below 3 levels on the first start after the upgrade.
+
+### It restores Rust links
+
+The image's Rust toolchain links in `~/.rustup/toolchains/<image toolchain>/bin` are restored at every container start,
+so `cargo` and `rustc` stay the image's. A `rust-toolchain.toml` or `rustup default` can still select another toolchain
+installed in HOME, which runs as installed. A toolchain an earlier image seeded is removed, and a default that names it
+moves to the current image's.
+
+### What emu trusts on the macOS VM route
+
+On the macOS VM route, what emu trusts does not pass through these files:
+
+- The egress self-check runs over the guest admin's login.
+- The include, context and `home_seed` steps run as `agent` through the admin's `sudo`, with no startup file and an
+  empty environment.
+- A session never starts in a clone an earlier session ran in. A leftover clone is exported first.
+
+### Resetting HOME
+
+`emu clean --home` deletes the HOME alone (logins, tool settings, shell history, caches) and keeps the clone. The next
+session starts with a new HOME. `emu rm` deletes both.
+
+## Contents and toolchains
+
+### Submodules and Git LFS
+
+A session clones commits only.
+
+- **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
+  route to fetch them. `emu run` prints a note naming them.
+- **Git LFS files** have their content when your repo has their objects. An object your repo lacks stays a pointer, and
+  emu prints a note with the count. The session never fetches or pushes LFS objects, and its commits carry pointers. `emu import` copies the objects the
+  imported commits add back into your repo, checked against their pointers. See
+  [Git LFS in a session](workspaces.md#git-lfs-in-a-session).
+
+### Rust toolchains
+
+`/opt/rustup` (the image's toolchain) is read-only. Each repo has its own writable `RUSTUP_HOME` (`~/.rustup` in its
+HOME volume), seeded at session start with links to the image's toolchain and a 105 MB copy of its compiler library, so
+the compiler finds targets and components added there.
+
+These install into that state through the proxy (`static.rust-lang.org`) on first use:
+
+- a `rust-toolchain.toml` that names another channel;
+- extra components (`llvm-tools-preview`) or extra targets;
+- a pinned nightly
+  (`rustup toolchain install nightly-YYYY-MM-DD --profile minimal --component miri --component rust-src`).
+
+A pin equal to the image's toolchain downloads nothing. Any other pin, including an earlier image's toolchain, downloads
+once per repo, roughly 0.5-1 GB on disk (more for a minimal nightly with miri). It persists in that repo's HOME and goes
+with `emu rm`.
+
+The image's `/opt` toolchain and the agent CLIs stay read-only. The image also drops group and other write from the
+toolchain trees at build time (the official `rust` image ships them world-writable), so read-only does not rest on
+`--read-only` alone.

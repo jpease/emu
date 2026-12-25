@@ -42,7 +42,7 @@ Evidence used:
   they and the code lead to: D-001, D-003, D-005, D-006, D-007, D-010, D-011, D-013, D-014, D-015, D-018, D-019,
   D-022, D-027, D-029, D-044, D-045, D-046, D-053, D-055, D-056, D-076, D-100, D-111, D-116, D-117, D-123, D-127,
   D-130, D-136, D-137, D-139, D-145, D-147, D-148, D-155, D-159, D-161, D-163, D-180, D-181, D-182, D-183, D-187;
-- docs/concepts.md (the threat model: "Container", "Egress", "Checks on imported commits", "What a session cannot do",
+- docs/security.md (the threat model: "Container", "Egress", "Checks on imported commits", "What a session cannot do",
   "Shared kernel"), docs/reference/doctor.md ("Checking the host"), docs/design/host-tasks.md (the task model);
 - the spike of 2026-12-13 on Docker Desktop 29.10.1 (section 11). Its raw output stays with the spike report on the
   host and is not in the repository. Results it measured are cited as "spike, section 11.N".
@@ -54,7 +54,7 @@ neither the code, a decision, nor the spike is marked [INFERENCE].
 
 ### 1.1 Problem
 
-A session has no Docker daemon and no socket (docs/concepts.md, "What a session cannot do"; D-046). A repo therefore
+A session has no Docker daemon and no socket (docs/security.md, "What a session cannot do"; D-046). A repo therefore
 marks host-only every stage that needs one: `docker compose` (up, config checks, end-to-end stacks), `docker build`,
 `run`, `exec` and `info`, boot checks of built images, compose lanes, conformance runs and cross-platform checks in
 containers. The worker cannot run those stages or iterate on their failures, and the import's verify cannot run them
@@ -62,8 +62,8 @@ either, so emu's only gate on imported code (D-056, D-130) skips them. The repo'
 needs Docker" (D-045), and those stages first run on the owner's host or in CI, after review.
 
 The one supported substitute is a server installed in the session's own image and started as a process: the
-`web-test` extension's `emu-pg` starts PostgreSQL (D-053, docs/concepts.md). That covers a database, not a library
-that starts containers by itself, a compose file or an image build.
+`web-test` extension's `emu-pg` starts PostgreSQL (D-053, docs/security.md). That covers a database. It does not cover
+a library that starts containers by itself, a compose file or an image build.
 
 ### 1.2 Goal
 
@@ -72,7 +72,7 @@ For a repo whose owner opts in, and for the chosen option:
 1. a repo whose tests use testcontainers (or a compose stack) passes them in a task (`emu task start`, D-123);
 2. egress stays limited to emu's proxy, with the session's own allowlist (D-011, D-019, D-027);
 3. nothing in the session, and nothing the session starts, reaches the host's Docker daemon or its socket;
-4. the security properties of docs/concepts.md's "Model" table hold for every repo that does not opt in, unchanged.
+4. the security properties of docs/security.md's "Model" table hold for every repo that does not opt in, unchanged.
 
 Acceptance of #44, restated: a DECISIONS.md entry records the decision with the threat model of section 4, and for the
 chosen option the three conditions of goal 1 to 3 are shown by an integration test and by one live task run (section
@@ -117,7 +117,7 @@ escapes have used is reached through an unprivileged user namespace.
   Squid, which joins the network.
 - The network's /28 comes from the slice of the profile's pool that the session's class owns (`createSessionNet`,
   `proxy.Pools.Session`). Squid tells a session's class, and with it the allowlist it serves, by the source address
-  (D-027, docs/concepts.md "How Squid tells sessions apart"). A repo's own hosts reach it by per-session ACLs on the
+  (D-027, docs/security.md "How Squid tells sessions apart"). A repo's own hosts reach it by per-session ACLs on the
   same subnet (D-182).
 - Squid refuses private destinations on every allow rule (D-019, "Amended (#338)"). So a client that sends a request
   for a name on the session network through `HTTP_PROXY` is refused; `noProxy` lists the names a session reaches
@@ -164,7 +164,7 @@ the same command inside the session as advice (D-145).
 
 The container route has one backend, Docker (D-005). On macOS that is Docker Desktop: every session shares its single
 Linux VM kernel with Squid, the key forwarders and every other container on the machine, and Docker Desktop shares
-`/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders` with that VM by default (D-012; docs/concepts.md "Shared
+`/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders` with that VM by default (D-012; docs/security.md "Shared
 kernel"). On a Linux host the container route runs on Docker Engine (docs/reference/doctor.md, "Checking the host";
 D-161), whose kernel is the host's own [INFERENCE: how Docker Engine runs, not checked here]. A kernel escape lands in
 the Docker Desktop VM on macOS and on the host itself on Linux.
@@ -333,7 +333,7 @@ the new cost: section 8, decision 5.
 **T7: persist into a later session.** With the daemon's storage removed at the session's end (section 5.1), a
 poisoned image or volume cannot reach the next session. The shared cache in the registry proxy is keyed by digest
 and checked against it (section 6), so a session cannot plant a layer another session pulls. Keeping daemon state per
-repo would make it like HOME, which a session can already plant into (docs/concepts.md, "What persists in HOME").
+repo would make it like HOME, which a session can already plant into (docs/security.md, "What persists in HOME").
 
 **T8: reach another session.** The sidecar is on its own session's network only. Other sessions' networks are not
 reachable (D-011), and the nested containers' networks are inside the sidecar.
@@ -559,7 +559,7 @@ does this for npm, PyPI, crates.io, Hex and rustup: GET and HEAD only, packages 
 - **Cache.** Blobs and manifests fetched by digest are cached and checked against the digest before they are stored
   or served, so the cache, shared by all sessions, holds only what the digest names. Tag lookups pass through
   uncached: tags move. The cache counts against the proxy's 10 GiB and its concurrent download limit
-  (docs/concepts.md "Other caps"; D-181).
+  (docs/security.md "Other caps"; D-181).
 - **Profiles.** On `dev` sessions and in verify runs only. An `llm` session's daemon has no image source; its only
   image is the self-check image emu loads (section 5.1, item 13).
 - **Log.** Each request's client address and path go to the proxy's log, as for the other routes, so verify can name
@@ -635,7 +635,7 @@ draft, the spike and the review, and stand under either answer to decision 2 unl
      in the Docker Desktop VM, which holds Squid, every key forwarder and the shared host folders (`/Users` among
      them), or on the Linux host. To be acceptable it needs at least: the custom seccomp profile as a precondition,
      not a later step; the keys off by default and refused on Linux (section 7.2); the D-100 refusal widened to
-     docker-enabled sessions (decision 10); and the exposure stated in docs/concepts.md and the session banner.
+     docker-enabled sessions (decision 10); and the exposure stated in docs/security.md and the session banner.
      Docker Desktop's file sharing cannot simply be emptied to shrink the blast radius: emu's include, context and
      siblings staging are host directories mounted read-only into helpers (D-006), so the shared list must keep
      emu's temporary and state directories [INFERENCE: which directories each staging path needs].
@@ -651,7 +651,7 @@ draft, the spike and the review, and stand under either answer to decision 2 unl
      agent-chosen code, for up to 8 hours, interactively, with the `dev` list's code host reachable to fetch published
      exploit code, the kernel paths most container escapes use, on the kernel that sees the owner's home directory
      and every provider key emu holds. A prompt-injected agent with a working local privilege escalation would then
-     defeat every property of docs/concepts.md's "Model" table at once. The custom seccomp profile narrows what is
+     defeat every property of docs/security.md's "Model" table at once. The custom seccomp profile narrows what is
      reachable but leaves the user-namespace paths open, so it does not change that conclusion. The work in section
      9's core track does not depend on the kernel and proceeds while D-012 lands, behind keys that refuse until the
      engine VM is in use, so (B) delays the feature by the engine VM's work, not by the whole design.
@@ -684,7 +684,7 @@ draft, the spike and the review, and stand under either answer to decision 2 unl
      session's memory split between the two. (c) A fixed size.
    - **Recommendation: (a).** A test stack's memory is the stack's, not the tool's; splitting starves both. The sidecar
      cap is also the only limit nested containers get (T6). Sharing the CPU set keeps the CPU a session uses where
-     D-183 put it. The cost: a docker-enabled session can use up to twice its `mem`, which docs/concepts.md ("Docker
+     D-183 put it. The cost: a docker-enabled session can use up to twice its `mem`, which docs/security.md ("Docker
      Desktop limits") must say.
    - **Best long-term: (a).**
 6. **The workspace in the sidecar.**
@@ -738,7 +738,7 @@ same under (A) and (B); each option adds its own track before the keys are allow
 ### 9.1 Core track
 
 - **C1. Review list (S).** No dependency; can start now. `rules` in `internal/importer/importer.go` gains the
-  container files of decision 9; the importer's path tests cover them; docs/concepts.md ("Getting work out") names
+  container files of decision 9; the importer's path tests cover them; docs/security.md ("Getting work out") names
   them.
 - **C2. Policy keys (S).** `docker`, `verify_docker` and `docker_mem` in `internal/policy` (repo-only), the refusals
   of section 7.1, `emu policy show`, `internal/cli/policy.go`'s help. Until A1 or B4 is done, both keys refuse with a
@@ -782,7 +782,7 @@ same under (A) and (B); each option adds its own track before the keys are allow
   statuses; the session has no engine socket and the API reports the sidecar's engine; a killed `emu run` leaves no
   sidecar or volume after the watcher, then after `emu reap`; an `llm` session's daemon pulls nothing and still passes
   the nested self-check; a verify run passes the same test and flags a branch that breaks it.
-- **C9. Documentation (S).** docs/concepts.md: "What a session cannot do", "Container", "Egress", "Disk", "Shared
+- **C9. Documentation (S).** docs/security.md: "What a session cannot do", "Container", "Egress", "Disk", "Shared
   kernel" and "Docker Desktop limits"; docs/reference/: the keys and a "Docker in a session" section; the session
   guide (`internal/guide/guide.go`): that `docker` works when the owner enabled it, on which profile images come,
   that nested limits are not enforced, and the `NO_PROXY` rule for compose service names.
@@ -798,7 +798,7 @@ Core track total: about four to five weeks.
   must keep the matrix of section 11.4 passing, and a nested container started with `seccomp=unconfined` must still
   be refused a call the profile blocks (the measurement that settles the inheritance question). Precondition for the
   keys to work.
-- **A2. The (A) conditions (S).** The widened D-100 rule, the session banner's exposure line, and docs/concepts.md's
+- **A2. The (A) conditions (S).** The widened D-100 rule, the session banner's exposure line, and docs/security.md's
   "Shared kernel" stating what R2 to R5 and the profile still allow.
 
 Total under (A): core plus A1 and A2, about five to six weeks.

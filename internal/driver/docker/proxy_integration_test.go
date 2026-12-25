@@ -236,7 +236,7 @@ func sessionNetworkForCheck(t *testing.T, proxyName string, p proxypkg.NetProfil
 	return net
 }
 
-// The claim in docs/concepts.md that DNS for external names fails inside a session network, on a session network
+// The claim in docs/reference/network-controls.md that DNS for external names fails inside a session network, on a session network
 // (not verify's --network none container), and that the start check passes on a correctly built one, for a claude
 // session with and without a held key and for shell.
 func TestSessionCannotResolveExternalNames(t *testing.T) {

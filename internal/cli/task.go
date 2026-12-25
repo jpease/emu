@@ -33,7 +33,7 @@ List the repo's tasks: state, start, deadline, branch count, verify result and c
   --all           also list the finished tasks over 14 days old whose work the conflict check cannot place
   repo            the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#listing-tasks-and-waiting-on-them
+Docs: {docs}/reference/delegated-tasks.md#listing-tasks-and-waiting-on-them
 `
 	taskConflictsUsage = `usage: emu task conflicts [--json] [repo]
 
@@ -43,7 +43,7 @@ other, and on which paths. Nothing is landed or written.
   --json    print one JSON object; branch names and paths in it are marked "untrusted": true
   repo      the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#imported-branches-and-conflicts
+Docs: {docs}/reference/delegated-tasks.md#imported-branches-and-conflicts
 `
 	taskStartUsage = `usage: emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] [--issue N]... [--wait] [repo]
 
@@ -59,7 +59,7 @@ state. A clean end imports its work as 'emu import --task NAME' would.
   --wait         queue the task when the machine cap is full, instead of refusing the start
   repo           the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#starting-a-task
+Docs: {docs}/reference/delegated-tasks.md#starting-a-task
 `
 	taskStatusUsage = `usage: emu task status [--json] NAME [repo]
 
@@ -69,7 +69,7 @@ each imported branch's state and the next steps.
   --json    print one JSON object; the session's text in it is marked "untrusted": true
   repo      the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#status-result-and-the-handoff-note
+Docs: {docs}/reference/delegated-tasks.md#status-result-and-the-handoff-note
 `
 	taskResultUsage = `usage: emu task result [--json] NAME [repo]
 
@@ -79,7 +79,7 @@ and the agent's handoff note.
   --json    print one JSON object; the session's text in it is marked "untrusted": true
   repo      the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#status-result-and-the-handoff-note
+Docs: {docs}/reference/delegated-tasks.md#status-result-and-the-handoff-note
 `
 	taskSendUsage = `usage: emu task send NAME --text TEXT [--base BRANCH] [repo]
 
@@ -93,7 +93,7 @@ returns at once.
                  imported task only)
   repo           the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#answering-a-waiting-task
+Docs: {docs}/reference/delegated-tasks.md#answering-a-waiting-task
 `
 	taskCancelUsage = `usage: emu task cancel NAME [repo]
 
@@ -103,7 +103,7 @@ Stop task NAME's session, or end it while it is queued or waiting, and keep its 
   NAME   the task
   repo   the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#ending-cancelling-and-forgetting-a-task
+Docs: {docs}/reference/delegated-tasks.md#ending-cancelling-and-forgetting-a-task
 `
 	taskForgetUsage = `usage: emu task forget NAME [repo]
        emu task forget --names NAMES [repo]
@@ -116,7 +116,7 @@ Retire finished tasks: their workspace and record go, and their imported refs to
   --landed       forget every task whose work is landed (or pushed); the others are listed as kept
   repo           the git repository (default: the one containing the current directory)
 
-Docs: {docs}/guides/delegated-tasks.md#ending-cancelling-and-forgetting-a-task
+Docs: {docs}/reference/delegated-tasks.md#ending-cancelling-and-forgetting-a-task
 `
 	taskRunnerUsage = `usage: emu task runner [--slot-fd N | --wait] [--tool TOOL] [--model MODEL] [--resume [--base BRANCH]] NAME REPO PROMPT
 

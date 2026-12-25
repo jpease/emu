@@ -1,0 +1,207 @@
+# Import controls
+
+This page details how work leaves a session and what emu checks on the way. The summary is in the
+[security model](../security.md#model).
+
+## Importing
+
+### Getting work out
+
+`emu import` exports a bundle from a network-less container. It fetches the bundle's objects on the host with hooks
+disabled and fsck on, and stores the branches as `refs/agent/<slug>/*`. Nothing is checked out or merged.
+
+**Every imported commit is untrusted code.**
+
+#### Work outside a branch
+
+Work that is not on a normal branch is kept too:
+
+| Work | Arrives on |
+| --- | --- |
+| Uncommitted work | `emu-wip-export` |
+| Commits on a detached HEAD or in an unfinished rebase | `emu-detached-head` / `emu-rebasing-head` (the import says so) |
+| Stash entries, and commits only a tag holds | `emu-stash/<n>`, `emu-tag/<name>` |
+| Uncommitted work of a `git worktree` inside the clone | `emu-wip-worktree/<name>` (see [Workspaces](workspaces.md#worktrees-in-a-session)) |
+
+The head branch names are emu's own: commits that only a branch already so named holds move to
+`emu-earlier-head/<commit>`. A worktree's branches import like any other.
+
+A git repository nested in the workspace is not brought back. emu names it and keeps the workspace until `--force`.
+
+#### Blocked paths
+
+A branch that changes or deletes a blocked path blocks the whole import (exit 1, no refs written) unless you pass
+`--accept-risky`.
+
+| Kind | Blocked paths |
+| --- | --- |
+| git hooks and checkout config | hooks, `.githooks/`, `.husky/`, `.pre-commit-config.yaml`, `.gitattributes`, `.lfsconfig`, `.gitmodules` |
+| agent and harness config | `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.mcp.json`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `.raven/`, `.omp/`, `.opencode/`, `.continue/`, `.roo/`, `opencode.json`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.aider.conf.yml`, `.github/copilot-instructions.md` |
+| editor config | `.vscode/`, `.zed/`, `.idea/`, `.devcontainer/` |
+| environment files | a root `.env` or `.env.*` |
+
+Build files, scripts, toolchain files, other dotfiles, symlinks, submodules and newly executable files are listed for
+review. So are container build files, whose steps run on the owner's engine when they build. Names match in any case:
+
+- `Dockerfile` and `Containerfile` at any depth, also `Dockerfile.<name>`, `Dockerfile-<name>`, `Dockerfile_<name>` and
+  `<name>.Dockerfile`;
+- `compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml` and variants such as
+  `compose.override.yaml` or `docker-compose-dev.yml`;
+- `docker-bake.hcl`, `docker-bake.json` and variants such as `docker-bake.override.hcl`.
+
+A container build file under `.devcontainer/` blocks as editor config. One under `.github/` is listed as
+`build, CI or toolchain`. A changed submodule pointer is listed even when `.gitmodules` or git config says to ignore
+the submodule.
+
+#### Secret scan
+
+The host's `gitleaks` scans each branch's commits since it left `HEAD` (a merge commit against its first parent).
+
+- It runs `gitleaks git` from `PATH` (`brew install gitleaks`) in a temporary directory of emu's, on the repo's git
+  directory.
+- It uses gitleaks' default rules from a config emu writes, with `--ignore-gitleaks-allow`. The repo's
+  `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored, and nothing from the repo runs.
+- git runs with hooks, `fsmonitor`, `textconv` and external diff drivers off. Your `color.*`, `log.*`, `diff.*` and
+  `format.pretty` settings do not change what is scanned.
+- A renamed file is scanned as a new file, so moving a file that holds a finding blocks again.
+- A file whose name ends in a backslash cannot be read by gitleaks: adding or changing one is a failed scan.
+- A finding is reported by file, line, rule and commit, never by value.
+- A finding, or a scan that fails, blocks the import like a hook change until `--accept-risky`. A pushed secret stays in
+  the public history.
+- Without `gitleaks` on `PATH`, the report says `secret scan skipped: gitleaks not installed` and the import goes ahead.
+
+#### Every commit is checked
+
+The assessment covers every commit of the imported range, beyond the diff from the base to the tip. A hook or build
+script added in one commit and removed in a later one is still in the history the owner merges, and is checked out on a
+rebase, bisect or cherry-pick. So it blocks, or is listed with `; only in commit <sha12>` (the oldest commit carrying
+it), and `emu review --branch` names such paths.
+
+Merge commits are read against each parent. A path a merge takes unchanged (content and mode, or absence) from a parent
+the host's own history holds is left out, with its secret findings, so merging the host's branch does not flag your
+changes. The branch's final state is compared with every
+merge base it has with `HEAD`.
+
+The lists are not exhaustive. Any file can run on the host through a tool that reads it.
+
+#### Merging safely
+
+Merge with the command `emu import` and `emu review --branch` print: `git -c core.hooksPath=/dev/null merge ...`, plus a
+`-c` for each filter and merge driver your git config defines (`filter.<name>.smudge=`, `.clean=`, `.process=` and
+`.required=false`; `merge.<name>.driver=false`). Why:
+
+- Hooks symlinked into the repo, or a `core.hooksPath` inside it, would be the agent's versions. `--no-verify` still
+  runs `post-merge`.
+- The branch's `.gitattributes` picks which of your filters and merge drivers run on its files. That includes
+  git-lfs's smudge, which fetches from the URL in the branch's `.lfsconfig` and writes bytes nobody reviewed.
+
+With them off, each file is written as committed (a git-lfs file as its pointer), and a file one of your merge drivers
+would merge is a conflict. `emu land` does the same.
+
+### Risky-path acceptance
+
+`--accept-risky` lets every blocking change and secret finding through, all or nothing. Only a person at a terminal can
+use it (see [Lead agents](lead-agents.md#lead-agents)), unless the repo's `unattended_overrides` names `accept-risky`
+([Unattended use](../guides/unattended-use.md)).
+
+For finer control, a repo's `accept_risky_paths` names paths whose changes, deletions included, an import lets through.
+It lives in the host policy file and is never read from the repo. Typical entries are agent instruction files
+(`AGENTS.md`, `CLAUDE.md`) and skill directories (`.agents/`, `.raven/`). Such files are instructions that the next
+agent to open the repo, on the host too, reads and acts on. Accepting them decides what that agent will be told.
+
+How entries match:
+
+- Each entry covers that path and everything below it, but the most specific path wins.
+- Hook and agent-settings paths (`.githooks/`, `.husky/`, `.raven/git-hooks/`, `.claude/hooks/`,
+  `.claude/settings.json`, `.pre-commit-config.yaml`, `.mcp.json`, ...) below a named directory still block until they
+  are named themselves. Naming `.raven/` leaves `.raven/git-hooks/` blocked.
+- A path declared as `context` is never accepted by it. A committed change to one blocks the import as
+  `context <entry>: committed in the session`, whatever else it matches, until `--accept-risky`.
+
+The import report lists each accepted path and each still-blocked path. One still-blocked path stops the whole import.
+`emu review` lists accepted paths the same way.
+
+The repo key `block_paths` adds the owner's own blocked paths. Entries are literal root-relative paths, with the same
+checks as `accept_risky_paths`, and are reported as `block_paths <entry>`. Only a strictly deeper `accept_risky_paths`
+entry accepts a path below one.
+
+Paths are matched in any case, and `block_paths`, `context` and the built-in lists also match other Unicode spellings
+that macOS opens as the same file, such as a ligature for two letters.
+
+## From session to push
+
+A session has no remote. Work leaves it through `emu import` and is pushed from the host:
+
+1. `emu import` stores the branches as `refs/agent/<slug>/*`.
+2. `emu review` shows them. See [Reviewing](#reviewing) below.
+3. Merge it yourself by the full commit, or let `emu land --branch NAME` do it after you confirm. See
+   [Landing](#landing) below.
+4. Push from the host, with the host's credentials. Session commits are unsigned; sign on the host if the repo requires
+   it.
+
+emu pushes only through `emu land --push`: one commit you confirmed, to a branch emu names on the remote your policy
+names ([Pushing a commit for a pull request](landing.md#pushing-a-commit-for-a-pull-request)). The pushed branch runs CI
+with what your workflows give it, before any merge. There is no `emu push` command.
+
+### Reviewing
+
+Review covers the gate paths too (`scripts/`, `justfile`, CI config), along with the paths the import blocks. A host
+gate run on an imported branch executes agent-written code with the host's credentials.
+
+Merge by the full commit that `emu review --branch` and the import report print, never by `refs/agent/<slug>/<branch>`.
+A later import (`emu schedule` imports after every clean run) rewrites that ref in place. The report and `emu review`
+show when a ref moved ([The branch view](review.md#the-branch-view)).
+
+### Landing
+
+`emu land --branch NAME` merges with hooks off after you confirm in emu's own window (`emu-confirm`) with Touch ID or
+your login password. Nothing skips it, and the confirmation is the review a landing needs. Another process cannot answer
+that prompt, unlike a question at a terminal (an agent in a pseudo-terminal passes one) or a dialog (another process can
+click it). With `--apply` it stages the changes for you to commit and sign instead.
+
+It refuses a moved branch or tip, an unclean host tree, a conflict and a quarantined repo. A killed landing is undone by
+`emu land --abort` or finished by a rerun ([Landing a commit](landing.md#landing-a-commit)).
+
+### Checks on imported commits
+
+emu runs some checks on imported commits, in three places. Some checks it does not run at all.
+
+#### On the host, reading data only
+
+The risky-path assessment and the `gitleaks` secret scan. They execute nothing from the repo.
+
+#### In a container or a throwaway VM, executing the repo's code
+
+This runs the repo's `verify` policy key, for example `verify = "just check-repo"`. It is set in the host policy file and
+never read from the repo. After the refs are written, `emu import` runs it against each branch tip, with no provider
+keys and no host path, and only the registry proxy and any `verify_allow` hosts as network. A failure flags the branch
+and never blocks the import. See [Verifying imported branches](verify.md#verifying-imported-branches).
+
+#### In the session, as advice
+
+The repo's `commit_hook` and `commit_msg_hook` policy keys run on every commit the agent makes. `git commit --no-verify`
+skips them and nothing records a pass, so they check nothing for you (see
+[Commit hooks in the session](review.md#commit-hooks-in-the-session)).
+
+#### Not run anywhere by emu
+
+- the repo's own hooks (pre-commit, commit-msg, pre-push);
+- whatever of its gate (privacy patterns, license metadata, links, formatting, lint, tests) and attribution scans the
+  `verify` command does not cover.
+
+Inside a session these run only if the agent runs them or a commit hook key names them, which is advice. Run them on the
+host before pushing, knowing they execute agent-written code, or put them in `verify`. Otherwise CI is the first place
+they run, after the branch is public.
+
+Check attestations and verified-cache pre-push stamps are **not carried** from a session. A session cannot produce a
+valid one: its gate stops at the first stage that needs Docker, and only the host's wrapper writes the stamp. Both are
+regenerated on the host, on the imported SHA.
+
+### GitHub access
+
+`api.github.com` stays denied in `--net dev`, and a session has no `gh` and no GitHub token. The one exception to the
+denial is a `[credential]` table you declare for that host: dev sessions then read it through the key forwarder, and
+still hold no token ([Host credentials](logging-in.md#host-credentials-credential)).
+
+On the container and macOS VM routes, the host reads issues and PRs for the session with its own `gh`, and files the
+session's drafts after the owner confirms each (see [GitHub issues and the outbox](github-outbox.md)).

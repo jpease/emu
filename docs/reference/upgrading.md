@@ -11,20 +11,19 @@ clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
 
 **What to redo after some upgrades:**
 
-- **Container image.** A change to what `image/` contains changes the image's digest, so the first session after the
-  upgrade is refused until `emu build refresh` has pulled or built the new image. At a terminal, `emu run` of an agent
-  tool offers to run that rebuild (and, on the Linux VM route, `emu vm golden linux` after it) before refusing.
-- **Agent CLI override.** An override `emu run` matched from the host is suspended, with one notice, when the
-  upgrade changes `image/clis`: nothing builds from it until the next `emu run` of that tool matches again. One the
-  new pins have caught up with is dropped. `emu pins reset` removes overrides by hand
-  ([Matching the host's agent CLI versions](cli-match.md#after-an-emu-upgrade)).
-- **Proxy.** An upgrade that changes the shipped allowlists leaves the running proxy on the older ones. The next
-  session start replaces it when no session runs, and is refused, naming `emu reload`, while one does. Run
-  `emu reload` when no session needs its connections. `emu doctor --task REPO` reports it as `proxy`.
-- **Linux VMs without a network device.** A golden or build bundle made by v0.5.0 or before answers ssh only over a
-  network device, which Linux VMs no longer have, so every VM session is refused with `emu vm golden linux` until you
-  run it once. The proxy VM is then made again from the new golden, and its Go module cache starts empty. Before you
-  upgrade, with the old build still installed:
+- **Container image.** When `image/` changes, the first session is refused until `emu build refresh`
+  ([Stale images](images.md#stale-images)). At a terminal, `emu run` of an agent tool offers to run that rebuild (and, on
+  the Linux VM route, `emu vm golden linux`) before refusing.
+- **Agent CLI override.** An upgrade that changes `image/clis` suspends or drops an override
+  ([After an emu upgrade](cli-match.md#after-an-emu-upgrade)).
+- **Proxy.** An upgrade that changes the shipped allowlists leaves the running proxy on the older ones. Run `emu reload`
+  when no session needs its connections ([Reloading the proxy](allowlist.md#reloading-the-proxy)).
+  `emu doctor --task REPO` reports it as `proxy`.
+
+- **Linux VMs without a network device.** After upgrading from v0.5.0 or before, run `emu vm golden linux` once: every
+  VM session is refused, naming it, until you do. An older golden or build bundle answers ssh only over a network
+  device, which Linux VMs no longer have. The proxy VM is then made again from the new golden, and its Go module cache
+  starts empty. Before you upgrade, with the old build still installed:
   - end your sessions and run `emu vm proxy stop`. A proxy VM the old build left running is refused, naming that
     command;
   - run `emu import` in each repo whose Linux VM session was killed before it exported (its clone is in

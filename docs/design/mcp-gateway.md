@@ -906,7 +906,7 @@ Each step is one issue. Steps 1 to 5 need no route; 7 and 8 need 4 to 6.
     `internal/mcpauth` parses the committed file and checks that `client_id`, `redirect_uris` (loopback only),
     `grant_types` and `token_endpoint_auth_method: "none"` hold, so a later edit cannot break the URL's identity.
 11. **Documentation and decision record.** Replace "MCP servers in a session" in docs/reference/mcp-servers.md, add the
-    gateway to docs/concepts.md ("No credentials", "Egress", "Limits and notes"), and change the status of the
+    gateway to docs/security.md ("No credentials", "Egress", "Limits and notes"), and change the status of the
     DECISIONS.md entry D-029 (host-side MCP gateway for remote servers, #110) to implemented. *Acceptance:* every key,
     path, flag and limit in the docs matches the code; #110's restated acceptance (section 1) is met except the
     real-server check, which goes to the owner's manual list with #135.

@@ -20,7 +20,7 @@ network allowlist, signalling or outliving the reaper, privilege escalation
 through the root-owned helper `vm-pf` (`vm/host/`), and importing an untrusted commit
 without the import checks catching it.
 
-Out of scope: limits docs/concepts.md, docs/apple.md and DECISIONS.md already document, such as the
+Out of scope: limits docs/security.md, docs/apple.md and DECISIONS.md already document, such as the
 allowlist limiting destinations rather than accounts.
 
 ## Supported versions

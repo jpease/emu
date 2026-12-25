@@ -36,7 +36,7 @@ func imageFiles(t *testing.T, expr ...string) []string {
 
 // Nothing in the image may be writable by group or other except a sticky directory (/tmp): with --read-only the root
 // is immutable for a session, but a writable toolchain file is one `--read-only` away from being replaceable by uid
-// 1000, and docs/concepts.md says the toolchain stays read-only. The rust image ships its toolchain world-writable;
+// 1000, and docs/reference/session-contents.md says the toolchain stays read-only. The rust image ships its toolchain world-writable;
 // image/Dockerfile's rust stage takes that off.
 func TestImageHasNoWorldWritableFiles(t *testing.T) {
 	files := imageFiles(t, "!", "-type", "l", "-perm", "-0002", "!", "(", "-type", "d", "-perm", "-1000", ")")

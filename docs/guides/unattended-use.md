@@ -16,8 +16,8 @@ Three flags override a security gate:
 - `emu outbox --file --yes`.
 
 Each needs a person. It refuses when stdin or stdout is not a terminal or `--no-input` is set, unless
-`unattended_overrides` in `policy.toml` names it (`allow` globally; `accept-risky` and `outbox` in the repo's
-`[repo]` table; see [Policy file](../reference/policy-file.md)). `emu schedule` never passes them.
+`unattended_overrides` in `policy.toml` names it: `allow` globally, `accept-risky` and `outbox` in the repo's `[repo]`
+table (see [Policy file](../reference/policy-file.md)). `emu schedule` never passes them.
 
 Every refusal prints `error: <what>` then `try: <command>`, the next command to run. That is an `emu`, `git`, `sudo`
 or `brew` command, or `${EDITOR:-vi}` on the file to edit. Usually it gets past the refusal.

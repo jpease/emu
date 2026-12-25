@@ -1,9 +1,8 @@
 # Running sessions
 
-`emu run` works on one repo. By default that is the git repository containing the current directory, taken at its
-work tree root (`git rev-parse --show-toplevel`). An explicit path may be any directory inside the repo. Outside a
-git work tree, or in a bare repo, the command fails. emu ignores `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the
-other variables that tie git to one repository, as git sets them for a hook or a `!` alias.
+`emu run` works on one repo: by default the work tree root of the git repository containing the current directory, or
+any directory inside the repo given as a path. Outside a work tree, or in a bare repo, it fails. emu ignores `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_INDEX_FILE` and the other variables that tie git to one repository.
 
 Contents:
 
@@ -15,16 +14,11 @@ Contents:
 - [JSON output](#json-output)
 - [Exit codes](#exit-codes)
 
-A linked worktree and a submodule each count as their own work tree, with their own workspace and slug (the short
-name emu gives a workspace). Imported refs (`refs/agent/<slug>/*`) go to that work tree's own repository:
-
-- for a linked worktree, the repository it shares with the main checkout;
-- for a submodule, the submodule's repository, never the superproject's.
-
-A linked worktree with no `[repo]` table of its own uses its main repo's (see [Policy file](policy-file.md)). So
-`git worktree add ../app-feat feat` gives branch `feat` its own workspace with the repo's image and policy. Tasks are
-the exception: they are recorded under the main checkout, and a task command run in a linked worktree reaches the main
-checkout's tasks (see [Delegated tasks](../guides/delegated-tasks.md)).
+A linked worktree and a submodule each have their own workspace and slug (the workspace's short name). Imported refs
+(`refs/agent/<slug>/*`) go to the worktree's shared repository, or to the submodule's own, never the superproject's.
+A worktree without its own `[repo]` table uses its main repo's (see [Policy file](policy-file.md)), so
+`git worktree add ../app-feat feat` gives `feat` its own workspace with the same image and policy. Tasks are recorded
+under the main checkout (see [Linked worktrees](delegated-tasks.md#linked-worktrees)).
 
 ## Options
 
@@ -32,112 +26,96 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 `--idle-timeout DUR|off`, `--min-free 10g`, `--max-build 5g`, `--max-home 1g`, `--fresh [--force]`,
 `--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
-- **`--mem` and `--timeout`** must be above zero. `--mem` is a whole number with an m, g or t suffix; a bare number
-  is MiB. `--timeout` is a whole number with an s, m or h suffix; a bare number is seconds. On the macOS VM and Linux
-  VM routes it counts from when the session has its VM slot.
+- **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
+  or h suffix (bare is seconds). On the VM routes the timeout counts from when the session has its VM slot.
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
-- **`--fresh`** refuses while a session of the repo is live. Like `rm`, it also refuses while the workspace holds
-  unimported work or its work cannot be measured, and asks before discarding the clone. `--force` overrides that
-  refusal and the question, and is required without a terminal or with
-  `--no-input` (see [Unattended use](../guides/unattended-use.md)). For the workspace of another repository (see
-  [Workspaces](workspaces.md)) it also discards the HOME, and the question says so.
-- **Agent CLI version:** before a claude, codex, gemini or omp session, `emu run` compares the host's
-  `<tool> --version` with the version the session would run. When they differ, at a terminal it offers to keep the
-  version, match the host's (a rebuild first) or keep it and stop asking; without one it warns. `emu task` sessions
-  never check. See [Matching the host's agent CLI versions](cli-match.md).
-- **Stale image or golden:** for those tools, an attended `emu run` whose image or Linux golden is not built from the
-  pins in use (after an upgrade that changes `image/`, or with no image yet) asks whether to rebuild it now instead of
-  only refusing. Declined, or without a terminal, the session refuses as before, naming the command. On the Linux VM
-  route the rebuild is the session image in a build VM and then the Linux golden: many minutes.
+- **`--fresh`** refuses while a session of the repo is live. Like `rm`, it refuses when the workspace holds unimported
+  work or cannot be measured, and asks before discarding the clone. `--force` overrides both, and is required without a
+  terminal or with `--no-input` (see [Unattended use](../guides/unattended-use.md)). For another repository's workspace
+  (see [Workspaces](workspaces.md)) it also discards the HOME, and the question says so.
+- **Agent CLI version:** an attended `emu run` offers to match the host's `<tool> --version` when it differs from the
+  session's; without a terminal it warns. `emu task` never checks. See
+  [Matching the host's agent CLI versions](cli-match.md).
+- **Stale image or golden:** an attended `emu run` of an agent tool whose image or Linux golden is not built from the
+  pins in use offers to rebuild it. Declined, or without a terminal, the session refuses, naming the command. On the
+  Linux VM route the rebuild takes many minutes. See [Stale images](images.md#stale-images).
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
-  except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`, `--pr`,
-  `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the repo's policy `include` and
-  `publish` lists.
+  except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`,
+  `--pr`, `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the policy `include` and
+  `publish` lists. No policy key sets `--yolo` for `emu run` or a schedule (tasks use `task_yolo`).
 
 ## Idle timeout
 
-`--idle-timeout DUR` ends a session whose tool writes nothing to stdout or stderr for DUR. Units are as for
-`--timeout`; `off` disables it. It ends the session the way `--timeout` does: the container is stopped, or on the
-macOS VM route the tool's ssh is ended and the workspace exported. Output means any byte emu relays: the docker
-client's on the container route, ssh's on the macOS VM route.
+`--idle-timeout DUR` ends a session whose tool writes nothing to stdout or stderr for DUR (units as for `--timeout`;
+`off` disables). It ends the session as `--timeout` does: the container stops, or on the macOS VM route the tool's ssh
+ends and the workspace is exported. Output means any byte emu relays from the docker client or ssh.
 
-It never applies to a session at a terminal (stdin and stdout both terminals). There, `emu run` notes that a given
-`--idle-timeout` is ignored.
+It never applies to a session at a terminal (stdin and stdout both terminals), where `emu run` notes a given flag is
+ignored.
 
 Defaults:
 
-- Off for a one-off run.
-- `20m` for the `emu run` a schedule's tick starts.
-- Off for a tool that prints only at the end of its turn: claude with `-p` and no `--output-format stream-json` (a tick
-  that runs `claude -- -p ...`), and gemini with `-p` and `--output-format json`. `--timeout` still ends a hung one.
-- `20m` for a task's session, but off for every claude task.
+| Run | Default |
+|---|---|
+| One-off run | off |
+| A schedule tick's `emu run` | `20m` |
+| A tool that prints only at the end of its turn: claude `-p` without `--output-format stream-json`, gemini `-p --output-format json` | off (`--timeout` still ends a hung one) |
+| Task session | `20m`, off for claude tasks |
 
-The flag, then the repo's `idle_timeout`, then the global one override either default.
+The flag, then the repo's `idle_timeout`, then the global one override these.
 
-When it fires, emu run prints `emu: the tool produced no output for Ns (--idle-timeout DUR)` on stderr (a tick's
-log keeps it). The session record's end reason is `idle-timeout`, not `deadline`. A tool that retries silently (a
-throttled claude) can outlast the limit; give its repo a longer `idle_timeout` or `"off"`.
+When it fires, stderr gets `emu: the tool produced no output for Ns (--idle-timeout DUR)` (a tick's log keeps it) and the
+record's end reason is `idle-timeout`. A tool that retries silently (a throttled claude) can outlast the limit; give its
+repo a longer `idle_timeout` or `"off"`.
 
 ## Routes
 
 An Apple-platform repo (see [apple.md](../apple.md)) runs in a per-session macOS VM cloned from the golden image. Any
-other repo takes the Linux route: on macOS a Linux VM of its own (see [Linux VM route](linux-vm-route.md#linux-vm-route)), on a Linux
-host a Docker container.
+other repo takes the Linux route: on macOS a [Linux VM](linux-vm-route.md#linux-vm-route) of its own, on a Linux host a
+Docker container.
 
-- `--force-linux` sends an Apple-platform repo to the Linux route for one run.
-- The repo policy key `route = "container" | "macos"` replaces detection for every command that picks a route
-  (`run`, `sync`, `import`, `outbox`, `ls`, `rm`, `gc`). Precedence is `--force-linux`, then the key, then detection.
-- The policy file's global `mem` and `cpus` (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
-- At most two VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
-  unless `--wait` queues it until a slot frees, saying so once. `--wait` also covers the export of a clone an earlier
-  session left unexported, which needs a slot of its own first. `--wait` has no effect on the container route.
-
-Design: D-512 ([DECISIONS.md](../../DECISIONS.md)).
+- `--force-linux` sends an Apple repo to the Linux route for one run.
+- The policy key `route = "container" | "macos"` replaces detection for every command that picks a route (`run`, `sync`,
+  `import`, `outbox`, `ls`, `rm`, `gc`). Precedence: `--force-linux`, the key, detection.
+- The global `mem` and `cpus` keys (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
+- At most two macOS VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
+  unless `--wait` queues it, saying so once. `--wait` also covers exporting an earlier session's unexported clone, which
+  needs a slot first. It has no effect on the container route. Linux VM slots: see
+  [Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap).
 
 ## When a session ends
 
-`emu run` exits with the tool's status. When a started session ends at a terminal, emu asks up to three questions,
-each defaulting to no:
+`emu run` exits with the tool's status. At a terminal, a started session's end asks up to three questions, each
+defaulting to no:
 
 - `Import it now? [y/N]` if the workspace holds unimported work.
-- `Review BRANCH now? [y/N]` for each branch the import wrote. It runs `emu review --branch BRANCH`, which runs
-  nothing from the repo.
-- `File N outbox draft(s) now? [y/N]` if the session left drafts. When the repo has no `issues_repo`, a note
-  appears instead.
+- `Review BRANCH now? [y/N]` per imported branch; runs `emu review --branch BRANCH`, which runs nothing from the repo.
+- `File N outbox draft(s) now? [y/N]` if there are drafts. Without `issues_repo` a note appears instead.
 
-Each answer runs the ordinary command with no override. Nothing is asked under `--no-input`, in a schedule or
-without a terminal.
+Each runs the ordinary command with no override. Nothing is asked under `--no-input`, in a schedule or without a
+terminal.
 
-Status 125 or 127 means the session never started: the container could not be created or started, or on the macOS
-VM route the guest could not enter the workspace or start the tool. `emu run` then prints no `session ended` notice,
-and the message above it says why. A tool that itself exits 125 or 127 is treated the same, since the two cannot be
-told apart.
-
-Design: D-122 ([DECISIONS.md](../../DECISIONS.md)).
+Status 125 or 127 means the session never started (the container could not be created or started, or the macOS guest
+could not enter the workspace or start the tool). `emu run` then prints no `session ended` notice, and the message above
+says why. A tool that exits 125 or 127 is treated the same, since they cannot be told apart.
 
 ## Arguments and help
 
-Arguments after `--` go to the tool. For `shell` they are the command to run instead of `bash`, so write a script
-as `emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, because a first argument
-starting with `-` cannot be a program; the `try:` line names the right form.
+Arguments after `--` go to the tool. For `shell` they are the command run instead of `bash`, so write a script as
+`emu run shell -- bash -c '<script>'`. `emu run shell -- -c '<script>'` is refused, since a first argument starting with
+`-` cannot be a program; the `try:` line names the right form.
 
-[Commands](commands.md) lists every `emu` command and subcommand with its options, grouped by task, and links each to
-the section that documents it.
+[Commands](commands.md) lists every command. `-h`/`--help` on any command prints its synopsis, description, operands,
+options and a `Docs:` link (the running release's tag, else `main`), then exits 0 before doing anything, with or without
+Docker. An unexpected argument exits 2 with the synopsis and a pointer to `--help`.
 
-`-h`/`--help` on any command prints its synopsis, a short description, its operands and options, and a `Docs:` line
-linking the page that documents it, then exits 0 before it does anything, with or without Docker. The link is to the
-docs of the version you run: a release's tag, or `main` for any other build. An unexpected argument exits 2 with the
-synopsis and a pointer to `--help`.
-
-`emu`, `emu -h` and `emu --help` print a short overview of about fifteen lines: the daily-loop commands (`run`,
-`import`, `review`, `land`), a few others, and the two ways to see more.
+`emu`, `emu -h` and `emu --help` print a short overview: the daily-loop commands and how to see more.
 
 - `emu help all` prints the full listing.
-- `emu help CMD` is `emu CMD --help` (`emu help vm golden` works too).
+- `emu help CMD` is `emu CMD --help` (`emu help vm golden` works).
 - `emu --version` is `emu version`.
-- An unknown command prints one error line, a one-line usage and, for a close spelling, `did you mean: run?`, then
-  exits 2.
+- An unknown command prints an error, a one-line usage and, for a close spelling, `did you mean: run?`, then exits 2.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc:
 
@@ -166,25 +144,23 @@ usage: emu <command> [args]
   emu <command> --help         one command's options and docs link (emu help <command> is the same)
 ```
 
-Design: D-114 ([DECISIONS.md](../../DECISIONS.md)).
-
 ## JSON output
 
-`--json` prints one JSON document on stdout instead of text. It works on `ls`, `review`, `outbox`, `denied`,
-`allowed`, `log`, `policy show`, `schedule ls`, `import`, `verify`, `land`, `doctor`, `policy check` and `gc`. Each
-shape is described under its command.
+`--json` prints one JSON document on stdout instead of text, on `ls`, `review`, `outbox`, `denied`, `allowed`, `log`,
+`policy show`, `schedule ls`, `import`, `verify`, `land`, `doctor`, `policy check` and `gc`. Shapes are described under
+each command.
 
-- The document holds the data the text shows, with snake_case keys, `[]` for empty lists (never `null`) and `null`
-  for unknown numbers and dates.
+- It holds the text report's data with snake_case keys, `[]` for empty lists (never `null`) and `null` for unknown
+  numbers and dates.
 - Notes and warnings stay on stderr.
-- Where it makes no sense (`denied --allow`, `outbox --file`), `--json` is a usage error.
-- Every object that holds session-written text (branch names, paths, commit authors and subjects, verify output,
-  outbox drafts, requested URLs) carries `"untrusted": true`, as `emu-github-issues/1` marks inbound text. In
-  `ls --json` that is only the branch names (`branches[].branch`). See [Lead agents](../concepts.md#lead-agents).
+- Where it makes no sense (`denied --allow`, `outbox --file`), it is a usage error.
+- Every object holding session-written text (branch names, paths, commit authors and subjects, verify output, outbox
+  drafts, requested URLs) carries `"untrusted": true`; in `ls --json` only `branches[].branch`. See
+  [Lead agents](../security.md#lead-agents).
 
 ## Exit codes
 
-Every emu command exits with one of these (`emu run` and `emu task` also pass on a tool's status, see their sections):
+Every emu command exits with one of these (`emu run` and `emu task` also pass on a tool's status):
 
 | Code | Meaning |
 |---|---|
@@ -198,28 +174,21 @@ Every emu command exits with one of these (`emu run` and `emu task` also pass on
 
 Notes on the table:
 
-- **0** includes `policy check` of a denied host and a `verify` run whose result does not flag the commit.
-- **1:** a refusal prints `error:` and a `try:` line on stderr. A failure is, for example, a failed Docker call, an
-  unreadable file, a required `doctor` check missing, or a workspace `gc` could not remove. A `verify` result flags
-  the commit when its command failed, timed out or could not start.
-- **2:** an unknown command or option, a missing or extra operand, or a value that does not parse.
-- **3 and 4** print the list as 0 does; see **Waiting on tasks from a shell** under
-  [Delegated tasks](../guides/delegated-tasks.md).
-- **5:** the notes on stderr name each such bundle; see
-  [Archiving before removal](workspaces.md#archiving-before-removal---archive).
-- **The tool's status** is the status of what emu stopped: the docker client's on the container route (the
-  container's exit code), ssh's on the macOS VM route.
+- **0** includes `policy check` of a denied host and a `verify` result that does not flag.
+- **1:** a refusal prints `error:` and `try:` on stderr. Failures include a failed Docker call, an unreadable file, a
+  missing required `doctor` check or a workspace `gc` could not remove. `verify` flags when its command failed, timed out
+  or could not start.
+- **2:** an unknown command or option, a missing or extra operand, or an unparsable value.
+- **3 and 4** print the list as 0 does; see [Waiting from a shell](delegated-tasks.md#waiting-from-a-shell).
+- **5:** stderr notes name each such bundle ([Archiving before removal](workspaces.md#archiving-before-removal---archive)).
+- **The tool's status** is that of what emu stopped: the docker client's (the container's exit code) or ssh's.
 
-`emu verify` never exits with the verify command's own status. That status is `verify.exit` in `--json` (`exit N`
-in text), so a command that exits 1 or 2 cannot be mistaken for emu's refusal or usage error. While the command
-runs (at most 30 minutes, or the repo's `verify_timeout`), an import's verify run and `emu verify` print
-`==> verify BRANCH: still running ...` on stderr every minute, so a caller can tell a slow run from a hang.
+`emu verify` never exits with the verify command's status (that is `verify.exit` in `--json`, `exit N` in text), so a
+command exiting 1 or 2 is not mistaken for emu's own. While it runs (at most 30 minutes, or `verify_timeout`), an
+import's verify run and `emu verify` print `==> verify BRANCH: still running ...` on stderr every minute.
 
-With `--json` the same codes apply. Stdout holds a document only when the command got far enough to have a result.
-No command prints an error as JSON: a refusal or failure leaves stdout empty and puts its `error:` text on
-stderr. So read the exit status first, then stdout.
-
-Some results are also failures. These print their document and then exit 1:
+With `--json` the codes are the same. Stdout holds a document only when the command got far enough to have a result; no
+error is printed as JSON. So read the exit status first. These print their document and exit 1:
 
 - a blocked `import` (`"imported": false`);
 - a flagged `verify`;
@@ -227,26 +196,20 @@ Some results are also failures. These print their document and then exit 1:
 - a `land` series that stopped after landing at least one commit;
 - a `gc` with a workspace it could not remove.
 
-The documents of `import`, `verify`, `land`, `gc`, `doctor` and `policy check` follow the rules above. A string a
-session could have written gets the same escaping as in `emu review --json`, and the object that holds it carries
-`"untrusted": true`. The escaping:
-
-- ASCII control characters are dropped.
-- Newlines, carriage returns and tabs show as `\n`, `\r`, `\t` in one-line fields.
-- Bidi and other invisible characters show as `<U+XXXX>`.
+In the `import`, `verify`, `land`, `gc`, `doctor` and `policy check` documents, session-writable strings are escaped as in
+`emu review --json` and their object carries `"untrusted": true`. ASCII control characters are dropped; newlines, CRs and
+tabs in one-line fields show as `\n`, `\r`, `\t`; bidi and invisible characters show as `<U+XXXX>`.
 
 The shapes:
 
 - **`emu import --json`:** `{"imported", "repo", "current", "branches", "allowed_actions"}`. No text report is
   printed.
-  - It is the document of `emu review --json` (branch objects are described under [Reviewing imported
-    work](review.md)), read right after the refs were written. Each branch's `state` is `imported`.
-    Its `verify`/`verify_result` is the result of the verify run the import just made (or a stored one for the same
-    tree).
-  - A blocked import prints the same document with `"imported": false` and exits 1 with the refusal on stderr. An
-    import is blocked when a branch changes hooks or agent config, or carries a secret, and `--accept-risky` was not
-    given or not allowed. Nothing was written. Each branch's `blocking` and `secrets` say why, its `state` is
-    `unimported` and its `verify.state` `not_run`, and `allowed_actions` is `[]`.
+  - It is the `emu review --json` document ([Reviewing imported work](review.md)), read right after the refs were
+    written: each branch `state` is `imported`, and `verify`/`verify_result` come from this import's run (or a stored
+    one for the same tree).
+  - A blocked import (a branch changes hooks or agent config or carries a secret, without an allowed
+    `--accept-risky`) writes nothing, prints `"imported": false`, exits 1 with the refusal on stderr. Branches show why
+    in `blocking` and `secrets`, with `state` `unimported`, `verify.state` `not_run` and `allowed_actions` `[]`.
   - A failure before the branches are known (a bad bundle, no workspace) prints no document.
 - **`emu verify --json`:** `{"repo", "branch", "imported", "commit", "flagged", "verify", "allowed_actions", "untrusted"}`.
   - `verify` is the object `emu review --json` prints as a branch's `verify`, with `"manual": true`. It holds
@@ -317,5 +280,3 @@ The shapes:
   - `go_mod_cache` is `{"files", "bytes"}` for what `--delete` pruned from the Go module proxy's cache, `null` when
     nothing was.
   - The `--delete` question is asked as without `--json`, and a declined one prints no document.
-
-Design: D-109, D-260, D-320 ([DECISIONS.md](../../DECISIONS.md)).

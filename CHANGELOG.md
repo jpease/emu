@@ -13,6 +13,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- The documentation is reorganized. `docs/concepts.md` is now [docs/security.md](docs/security.md), with the detail in
+  reference pages. Delegated tasks have a [walkthrough](docs/guides/delegated-tasks.md) and a
+  [reference page](docs/reference/delegated-tasks.md).
 - On the macOS VM route a `pip` tool is installed with the `python3` of a `vm_tools` archive when one provides it. The
   guest's Python 3.9 is the fallback.
 - The host version mismatch prompt of `emu run` is laid out as a comparison, says which version emu has tested, and
@@ -64,14 +67,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   cancelled at a terminal only you can continue there: a lead's send is refused, also after your import, and so is one
   for a task cancelled before this version. Running `emu task cancel` on a task the lead cancelled makes that stop
   yours. `allowed_actions` now list `send` whenever a send would be accepted, for an `imported` task too. See
-  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#answering-a-waiting-task) (#257).
+  [docs/guides/delegated-tasks.md](docs/reference/delegated-tasks.md#answering-a-waiting-task) (#257).
 - `emu task status` and the lead agent's `task_status` show what a running claude, codex or omp task did last: `activity`
   holds its agent's latest 20 messages and tool calls, each cut at 500 bytes, sanitized and marked untrusted. A call's
   output is never in it, and it changes no `allowed_actions`. claude tasks now run with `--output-format stream-json
   --verbose`; `emu task result` is unchanged, and claude tasks still get no default `idle_timeout`. The conversation id
   is recorded from the session's first event, so a claude task a limit of emu's stopped can now be continued with
   `emu task send`. See
-  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#status-result-and-the-handoff-note) (#258).
+  [docs/guides/delegated-tasks.md](docs/reference/delegated-tasks.md#status-result-and-the-handoff-note) (#258).
 - The lead agent's tool `issue_read` shows it one issue of the repo's `issues_repo`, with its comments, marked
   untrusted, so it can plan from the text instead of the title. An issue is refused when any part of it is by someone
   other than an owner, member or collaborator, or when it has sub-issues, on a private tracker too and whatever
@@ -93,7 +96,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   runner records `waiting`, `imported`, `refused` or `ended`, in emu's own words with the task's and the repo's name.
   A waiting one says until when the task waits and names `emu task send`. Cancelled tasks do not notify, `quiet` hours
   do not apply, and on Linux the key is reported as unsupported. See
-  [docs/guides/delegated-tasks.md](docs/guides/delegated-tasks.md#notifications) (#259).
+  [docs/guides/delegated-tasks.md](docs/reference/delegated-tasks.md#notifications) (#259).
 - `emu run claude|codex|gemini|omp` compares the host's `<tool> --version` with the version the session would run.
   When they differ, at a terminal it offers to keep the version, match the host's, or keep it and stop asking for that
   host version; without a terminal, with `--no-input` or with `--golden` it only warns. A match is a per-host override

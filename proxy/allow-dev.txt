@@ -1,7 +1,7 @@
 # Added on top of the session's own vendor list (allow-llm-<tool>.txt) for the "dev" profile (the
 # default). GitHub and the hosts the read-only registry proxy does not cover. The allowlist limits
 # destinations, not accounts: an agent holding any token (e.g. one planted by injected content) can push
-# or publish to these hosts. See docs/concepts.md "Limits and notes".
+# or publish to these hosts. See docs/security.md "Limits and notes".
 # Add exact hosts as `emu denied` shows legitimate misses; avoid wildcards.
 
 # GitHub (clone/fetch/release assets)

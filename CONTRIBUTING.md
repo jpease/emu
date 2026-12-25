@@ -3,6 +3,11 @@
 This page covers how to build emu, check a change and submit it, then the rules for fuzzing, style and integration
 tests.
 
+## How emu is written
+
+I utilize coding agents while working on emu's code and documentation. I decide what gets built and record design
+decisions in DECISIONS.md. Changes have to pass the checks above and CI before they are released.
+
 ## Build and check
 
 Install the tools listed under [Requirements](docs/install.md#requirements). Then:
@@ -101,11 +106,14 @@ regression seed. A new parser of session bytes gets a target in the same change.
   - A new `###` entry ends its heading in `{#D-NNN}` with a number above the highest one, or the next number of the
     ID block the branch was given. IDs increase in file order and may have gaps (DECISIONS.md, "IDs and index").
   - It goes into a topic of the index at the top of the file.
-  - Code comments and docs cite it by that ID (`DECISIONS D-042`).
+  - Code comments and design docs cite it by that ID (`DECISIONS D-042`). User-facing pages don't cite IDs.
   - IDs are never reused or renumbered.
   - `go test .` (`decisions_test.go`, part of `just check`) fails on a missing, repeated or decreasing ID, an entry
     absent from the index, and a cited ID that does not exist.
 - Write prose plainly: no filler, no marketing words, no emojis, no project history. State what the code does and why.
+- In documentation, write one main fact per sentence and break up long blocks. Each page answers one reader's question,
+  with edge cases after the main path or in a reference page. State a limit once and link to it.
+- Show only output you captured from a real run.
 - Use Conventional Commits for commit messages.
 
 ## Integration tests

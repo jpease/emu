@@ -1,8 +1,8 @@
 # Delegating from a lead agent
 
-You can let Claude Code, Codex or omp on your Mac hand work to emu sessions without giving it a shell. The tool runs
-under `srt`'s sandbox, and emu's task tools are the only way it changes anything. You keep the confirmation and the push
-([concepts.md](../concepts.md#lead-agents) says what this does and doesn't stop).
+Claude Code, Codex or omp on your Mac can hand work to emu sessions without a shell. It runs under `srt`, changes things
+only through emu's task tools, and you keep the confirmation and push
+([Lead agents](../security.md#lead-agents) says what this stops).
 
 ```sh
 npm install -g @anthropic-ai/sandbox-runtime    # once: srt
@@ -18,13 +18,15 @@ emu outbox --lead ~/src/app                     # issues the agent drafted for y
 git -C ~/src/app push                           # pushing is yours (or emu land --push, behind the same window)
 ```
 
-`emu lead` writes the profile with default options on first use; run `emu host setup` only to set options (`--web`, `--domain`, `--mcp-config`). It prints the login command for codex and omp at every launch. The agent calls `task_start`, `task_result`,
-`task_send` and `task_land_request`. It can read an issue of the repo's `issues_repo` (`issue_read`) when an owner,
-member or collaborator wrote every part of it, and draft new ones (`outbox_draft`), which only you file. Only a tool
-started with `emu lead` is confined; one you start any other way is not.
+Run `emu host setup` only to set options (`--web`, `--domain`, `--mcp-config`). `emu lead` prints the codex and omp login
+command at every launch.
 
-Without an agent, the same verbs work from your terminal: `emu task start fix-login --prompt "Fix the login redirect"
-~/src/app`, then `emu task send fix-login --text "Use postgres" ~/src/app` to answer a question it left. A task starts
-from committed work, runs on `--net llm` unless the repo's `task_net` is `dev`, and is imported by the same checks as
-`emu import`. [Running tasks for a repo](../reference/host-agents.md#running-tasks-for-a-repo) lists the policy a repo
-needs before its first task.
+The agent calls `task_start`, `task_result`, `task_send` and `task_land_request`. It can read an issue of the repo's
+`issues_repo` (`issue_read`) when an owner, member or collaborator wrote every part of it, and draft new ones
+(`outbox_draft`), which only you file.
+
+Only a tool started with `emu lead` is confined.
+
+The verbs also work from your terminal: see the [walkthrough](delegated-tasks.md). A task starts from committed work,
+runs on `--net llm` unless the repo's `task_net` is `dev`, and is imported by the same checks as `emu import`.
+[Running tasks for a repo](../reference/host-agents.md#running-tasks-for-a-repo) lists the policy it needs.

@@ -32,7 +32,7 @@ Evidence used:
 
 - epic #259 and its tasks #260 to #283 as of 2026-12-02, with the owner decisions recorded on them and the review that
   tried to break the epic's first draft;
-- docs/concepts.md, "Lead agents" and "From session to push";
+- docs/security.md, "Lead agents" and "From session to push";
 - DECISIONS.md D-030, D-044, D-045, D-054, D-056, D-065, D-066, D-081, D-100, D-104, D-109, D-115 and D-122;
 - the code paths the issues name: `internal/sys/proc.go` (`Passthrough`: `emu run` hands the terminal's stdin to the
   tool and keeps no channel into it) and `sys.Console.Override` (the terminal check of D-066).
@@ -68,7 +68,7 @@ The lock-down profile (#269, section 6.2) removes those tools and runs the tool 
 runtime). So goal 1 holds only for a tool started with `emu lead`. A tool the owner starts any other way is
 unconfined, and `emu host check` can only report it while it runs.
 
-Even under the profile, the limits of section 12.3 remain. docs/concepts.md ("Lead agents") lists what an injected
+Even under the profile, the limits of section 12.3 remain. docs/security.md ("Lead agents") lists what an injected
 lead agent, one steered by text planted in what it reads, can still do. The guide that setup installs (#272) is
 advice to an honest agent, not a control.
 

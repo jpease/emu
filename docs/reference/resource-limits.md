@@ -1,0 +1,113 @@
+# Resource limits
+
+Limits on a session's processes, time and disk. The summary is in the [security model](../security.md#model).
+
+## Processes, memory and time
+
+### Container
+
+The session container runs with:
+
+- a read-only root filesystem, `--cap-drop ALL`, `no-new-privileges`, uid 1000;
+- `/tmp` as a 1g tmpfs;
+- `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
+- on a Linux host, `--cpuset-cpus` with the 3 daemon cores that running sessions use least, so `nproc` reports 3.
+
+On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
+and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
+
+#### Helper containers
+
+Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest) have no
+network and the same hardening, with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and `--pids-limit 512`. They
+carry labels `emu=1` and `emu.deadline` but no slug label.
+
+- The host stops a helper after 10 minutes (the label adds a grace minute), and the command fails naming the stop.
+- `emu reap` stops a helper whose `emu` died.
+- Helpers mount no writable host path. Export streams the bundle over stdout, and the host writes it under the size
+  limit.
+
+#### Timeout
+
+`emu run` stops the container at `--timeout` and records the deadline as label `emu.deadline` (Unix seconds). The limit
+counts from the end of planning, after any image build, so it includes the few seconds of network setup.
+
+A detached `emu watch` per session takes over when `emu run` exits, even by SIGKILL. It enforces the deadline and the
+`--min-free` floor until the container ends, then removes the container's sidecars and network.
+
+`--idle-timeout` ends a session whose tool writes nothing for that long. It is off for a one-off run and 20m for a
+schedule tick's run. Only `emu run` enforces it. Once `emu run` is killed, only `--timeout` still holds, enforced by
+`emu watch` and then `emu reap`.
+
+#### Backstop
+
+`just install` installs the LaunchAgent `com.emu.reap`, which runs every 10s and logs to `~/Library/Logs/emu-reap.log`.
+It stops containers past their deadline, so a session ends within about 20 s of it even without the watcher. To remove
+it:
+`launchctl bootout gui/$(id -u)/com.emu.reap; rm ~/Library/LaunchAgents/com.emu.reap.plist`.
+
+### Non-interactive runs
+
+When stdin is not a TTY, the container still gets `-i`. Give non-interactive runs `</dev/null` if the tool might wait on
+stdin.
+
+## Disk space
+
+### Disk
+
+Volumes and the agent's home have no size limit. Instead, `emu run` keeps a free-space floor (`--min-free`, default 10g)
+on the disk the session writes to:
+
+- On a Linux host: Docker's disk (the filesystem holding every volume).
+- On the VM routes (macOS): `vm_dir`'s volume (the clone) and the state directory's volume (the store). `emu-vm` also
+  stops the VM below the floor. A Docker session's images, containers and build cache live in the clone, so they count
+  too.
+
+#### Enforcement
+
+Below the floor a session refuses to start. Once it runs, a 1-second poll kills it when free space drops below the
+floor, whatever filled the disk.
+
+A runaway write overshoots the floor until the kill lands. A 600 MB/s `dd` in a container went about 3 GB past it. A
+write can also finish first, because the kill stalls while the VM flushes a big write. The container session still ends
+with status 137 and a message, never 0.
+
+#### After `emu run` dies
+
+A container session carries its floor as label `emu.minfree` (bytes), and `emu reap` stops labelled containers while
+Docker's free space is below it. A macOS VM keeps its floor and deadline in `emu-vm`, which outlives `emu run`.
+
+#### Measuring free space
+
+On the container route the reading is `df` through the proxy container, or, when that fails, through a network-less
+helper that mounts the proxy log volume read-only. Each call is time-limited.
+
+- On either route, a session whose free space stays unmeasured for 30 seconds is treated as below the floor and killed.
+- `emu reap` does the same when neither probe answers, after stopping sessions past their deadline.
+- `emu down` and `emu reload` say how many sessions are live and that their floor is measured through the helper
+  meanwhile.
+
+#### Import size
+
+`emu import` refuses an export bundle larger than half the free space above 10g on the smaller of the temp and repo
+volumes. The bundle and the pack fetched from it each take its size.
+
+`emu import` also bounds what the host does with the bundle:
+
+- It fetches into a quarantine object directory inside the repository and moves the pack in only when the import goes
+  ahead. A blocked or refused import keeps nothing.
+- It lists new blobs over 50 MiB inflated under `LARGE FILES`, read from object headers and never inflated.
+- It refuses a branch that adds a file over 256 MiB inflated, naming the file and its size, because the
+  hidden-character scan cannot run on it. Delete the file or add it to `.gitignore`.
+- It refuses when the new blobs together inflate to more than the bundle's free-space budget. `--accept-risky` does not
+  lift that.
+- Each host-side git command and the secret scan is killed after 5 minutes. A timed-out scan is a failed scan, which
+  blocks.
+
+#### Other caps
+
+- `emu review --branch` streams the diff to the pager through the sanitizer, killing git only after 5 minutes without
+  output. It caps the reverted-paths section and JSON arrays.
+- A tracked `project.yml` is read only as a regular file of at most 1 MiB, never through a symlink.
+- The registry proxy's cache (`$EMU_STATE/gomod`) is on the host's disk, apart from Docker's. It holds at most 10 GiB,
+  downloads in progress included, so parallel downloads cannot grow it past that.

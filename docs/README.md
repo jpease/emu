@@ -1,7 +1,6 @@
 # emu documentation
 
-Find the page for what you are doing. Each row says when to read the page; the last column goes to the section. The
-[README](../README.md) has the short path: the pitch, installing and the Quickstart.
+Find the page by what you want to do. The [README](../README.md) has the short path.
 
 ## Start
 
@@ -28,7 +27,7 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | Put a key or token where every session finds it | [guides/credentials.md](guides/credentials.md) | |
 | Resume a repo's workspace, bring in host commits or start over | [guides/iterating-on-a-repo.md](guides/iterating-on-a-repo.md) | |
 | Start a lead agent (`emu lead`) that runs emu tasks without a shell | [guides/delegating-from-a-host-agent.md](guides/delegating-from-a-host-agent.md) | |
-| Hand work from a lead agent to emu tasks, and follow a task to its end | [guides/delegated-tasks.md](guides/delegated-tasks.md) | [Starting a task](guides/delegated-tasks.md#starting-a-task) |
+| Run one delegated task from start to cleanup | [guides/delegated-tasks.md](guides/delegated-tasks.md) | [Start a task](guides/delegated-tasks.md#start-a-task) |
 | Schedule unattended runs | [guides/scheduled-runs.md](guides/scheduled-runs.md) | [Adding a schedule](guides/scheduled-runs.md#adding-a-schedule) |
 | Run emu from a script or where nothing can prompt | [guides/unattended-use.md](guides/unattended-use.md) | |
 
@@ -39,6 +38,10 @@ Find the page for what you are doing. Each row says when to read the page; the l
 | See every reference page in one list | [reference/README.md](reference/README.md) | |
 | Find the command for a task | [reference/commands.md](reference/commands.md) | |
 | Look up a command, flag or exit code | [reference/running.md](reference/running.md) | [Options](reference/running.md#options), [Exit codes](reference/running.md#exit-codes) |
+| Look up an `emu task` option, state or refusal | [reference/delegated-tasks.md](reference/delegated-tasks.md) | [Starting a task](reference/delegated-tasks.md#starting-a-task) |
+| See exactly what a session holds, can reach and is limited to | [reference/session-contents.md](reference/session-contents.md), [network-controls.md](reference/network-controls.md), [resource-limits.md](reference/resource-limits.md) | |
+| See what import blocks and how work reaches the remote | [reference/import-controls.md](reference/import-controls.md) | [Getting work out](reference/import-controls.md#getting-work-out) |
+| See what restricts a lead agent | [reference/lead-agents.md](reference/lead-agents.md) | |
 | Set run defaults for a repo or for every repo | [reference/policy-file.md](reference/policy-file.md) | [Defaults for `emu run`](reference/policy-file.md#defaults-for-emu-run) |
 | Look up a policy key's type, default and scope | [reference/policy-keys.md](reference/policy-keys.md) | |
 | Copy my own instructions and skills into a session's HOME | [reference/owner-config.md](reference/owner-config.md) | |
@@ -68,19 +71,18 @@ Find the page for what you are doing. Each row says when to read the page; the l
 
 | I want to... | Page | Section |
 | --- | --- | --- |
-| Read the threat model: what emu protects and how | [concepts.md](concepts.md) | [Model](concepts.md#model) |
-| Know what a session can reach on the network | [concepts.md](concepts.md) | [Egress](concepts.md#egress) |
-| Know what survives between sessions | [concepts.md](concepts.md) | [What persists in HOME](concepts.md#what-persists-in-home) |
-| Know how work gets from a session into your repo and onto the remote | [concepts.md](concepts.md) | [From session to push](concepts.md#from-session-to-push) |
-| Know the limits of the protection | [concepts.md](concepts.md) | [Limits and notes](concepts.md#limits-and-notes) |
+| Read the threat model: what emu protects and how | [security.md](security.md) | [Model](security.md#model) |
+| Know what a session can reach on the network | [security.md](security.md) | [Egress](security.md#egress) |
+| Know what survives between sessions | [security.md](security.md) | [What persists in HOME](security.md#what-persists-in-home) |
+| Know how work gets from a session into your repo and onto the remote | [security.md](security.md) | [From session to push](security.md#from-session-to-push) |
+| Know the limits of the protection | [security.md](security.md) | [Limits and notes](security.md#limits-and-notes) |
 | See how emu compares with Docker Sandboxes, sandbox-runtime, yolobox and other agent sandboxes | [compare.md](compare.md) | [Where another tool is the better fit](compare.md#where-another-tool-is-the-better-fit) |
 | Find out why emu works the way it does | [DECISIONS.md](../DECISIONS.md) | [Topics index](../DECISIONS.md#topics-index) |
 | Report a vulnerability in emu | [SECURITY.md](../SECURITY.md) | [Reporting a vulnerability](../SECURITY.md#reporting-a-vulnerability) |
 
 ## Internals
 
-Read these to change emu or to see how a feature was designed and what was measured. Most design pages state their
-status (built, proposed or shipped) near the top.
+For changing emu. Most design pages state their status near the top.
 
 | I want to... | Page | Section |
 | --- | --- | --- |

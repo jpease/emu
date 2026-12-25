@@ -1,0 +1,212 @@
+# Security model
+
+emu assumes the agent in a session may misbehave, for example after a prompt injection in an issue, a dependency or a
+web page. It protects your host files, your credentials, your other repos and your network access from that agent.
+Every commit the session produces is untrusted code.
+
+Apple-platform repos run in a per-session macOS VM, which has its own layers ([apple.md](apple.md)). Each guest also
+loads a pf firewall filter that accepts inbound traffic only from the host. Design decisions are in
+[DECISIONS.md](../DECISIONS.md).
+
+## Model
+
+### Host files never exposed
+
+The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
+reach it only when you name them, and credential files from your home are refused.
+[What the clone holds](reference/session-contents.md#host-files-never-exposed).
+
+### No credentials
+
+The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote. On the
+container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
+session stays in that repo's HOME. A `[credential]` table lets `--net dev` sessions use a host token, read-only,
+without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+[Where keys and logins live](reference/session-contents.md#no-credentials).
+
+### Per-repo state
+
+A session mounts only its own repo's workspace and HOME, and no volume is shared between repos, so it cannot plant code
+that another repo's session runs or imports. It can plant code that the next session of the same repo loads.
+[Volumes and cleanup commands](reference/session-contents.md#per-repo-state).
+
+### Egress
+
+All outbound traffic goes through one proxy, to port 443 on allowlisted hostnames only. Each tool reaches its own
+vendor's hosts and no other vendor's. `emu run` checks this before the tool starts and refuses the session on a failure.
+[How egress is enforced](reference/network-controls.md#egress).
+
+### Remote MCP servers
+
+The OAuth tokens of remote MCP (Model Context Protocol) servers stay on the host. A gateway forwards read tools and
+queues write tools for `emu mcp file`. [Gateway details](reference/network-controls.md#remote-mcp-servers).
+
+### Container
+
+The session container has a read-only root filesystem, no added capabilities, and CPU, memory, process and time limits.
+[Container limits and timeouts](reference/resource-limits.md#container).
+
+### Disk
+
+Volumes have no size limit. `emu run` keeps a free-space floor (`--min-free`, default 10g) and stops a session that
+drops below it. `emu import` limits what a session's bundle can cost the host.
+[Disk floor and import caps](reference/resource-limits.md#disk).
+
+### Getting work out
+
+`emu import` stores a session's commits as `refs/agent/<slug>/*` and checks nothing out. A change to git hooks or agent
+config, or a secret finding, blocks the import unless you pass `--accept-risky`.
+[What import blocks and lists](reference/import-controls.md#getting-work-out).
+
+### Risky-path acceptance
+
+A repo's `accept_risky_paths` key, in your host policy file, names paths whose changes an import lets through.
+[How entries match](reference/import-controls.md#risky-path-acceptance).
+
+## What persists in HOME
+
+A repo's HOME is not reset between sessions, or by `--fresh` on the same repository. Shell startup files, CLI settings
+and hooks, and caches carry over, whatever the next session's `--net` or tool. So a session on untrusted input can
+leave something that a later `--net dev` session runs. `emu clean --home` resets it.
+[What persists and how emu narrows it](reference/session-contents.md#what-persists-in-home).
+
+## From session to push
+
+You bring work out with `emu import`, look at it with `emu review`, merge it yourself or with `emu land`, and push from
+the host. [The steps and their checks](reference/import-controls.md#from-session-to-push).
+
+## Lead agents
+
+A lead agent is an agent on the host that drives emu with your credentials. It is not sandboxed, and it reads text the
+session wrote, which can carry instructions to it. `emu lead` starts one under a lock-down profile, and a landing still
+needs your confirmation. A tool started any other way has your shell and credentials.
+[How emu restricts a lead agent, and what an injected one can still do](reference/lead-agents.md#lead-agents).
+
+## If you suspect a session was compromised
+
+[incident-response.md](incident-response.md) has the steps: quarantine, read the record, inspect, discard.
+
+## What a session cannot do
+
+By default a session has no Docker daemon and no socket, and emu runs no supervised service containers. A repo that
+needs them either turns Docker on (below) or marks these stages host-only:
+
+- `docker compose` (up, config checks, e2e stacks);
+- `docker build`, `docker run`, `docker exec`, `docker info`;
+- stages that depend on a daemon: boot checks of built images, compose or CSP lanes, conformance runs, Docker-based
+  cross-platform checks, runner images.
+
+A database or other server a gate needs can run as a process inside the session, installed through the per-repo image
+extension. The `web-test` template's `emu-pg` starts PostgreSQL.
+
+### Docker in a session
+
+The policy key `docker = true` gives a repo's sessions a Docker engine of their own, and `verify_docker` gives one to its
+verify runs. Only the Linux VM route on macOS serves it. Every other route refuses the session.
+
+- The engine is rootless and runs as the agent's uid. `docker run --privileged` never gives root in the guest.
+- The VM is the boundary. Nested containers share only the session VM's kernel. They reach no other session and no host
+  Docker. A kernel escape reaches only its own VM, which has no network device.
+- Nested containers leave only through the session's proxy and lists.
+- Nested `--memory` and `--cpus` are not enforced. The VM's memory, with `docker_mem` added, bounds everything.
+- What containers write is returned to the agent before export, so it reaches `emu import` like other work.
+
+Image sources per profile, `NO_PROXY` and the rest are in
+[Docker in a session](reference/linux-vm-route.md#docker-in-a-session).
+
+### Licensed datasets
+
+Licensed read-only datasets (for example a multi-GB audio corpus) stay host-only, and corpus QA runs on the host and in
+CI. One reason is the licence. The other is that a `dev` session can send any file it reads to an allowlisted host.
+
+## Limits and notes
+
+### Submodules and Git LFS
+
+A session clones commits only. Submodule contents do not arrive. Git LFS files have their content only when your repo
+has their objects. [Details](reference/session-contents.md#submodules-and-git-lfs).
+
+### What the allowlist does not stop
+
+The allowlist works on hostnames, with no TLS interception. It does not limit which account receives traffic, or what
+the provider's own servers do for a request.
+
+A `CONNECT` names only the host, so emu cannot see the HTTP `Host` inside the tunnel. When a shared CDN serves an
+allowlisted name, the CDN decides what to do with a request whose `Host` differs. This is not tested against any CDN.
+
+The host passes no GitHub or registry credentials to a session, apart from any `[credential]` table you declare. But a
+prompt-injected agent can use a token supplied in the content it reads to:
+
+- push the repo to github.com;
+- send data to its own vendor's hosts under the attacker's account: claude.ai or console.anthropic.com from a claude
+  session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session.
+
+Publishing to npm, PyPI or crates.io is closed: their hosts are reached only through emu's read-only registry proxy.
+
+With a key the key forwarder holds, the session cannot reach its provider's API host, so it cannot spend an attacker's
+key there or bypass the forwarder's filter. A session whose login lives in HOME still reaches that host directly.
+
+Use `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages). It removes the registries
+and GitHub (see [Customising the allowlist](reference/allowlist.md)). `dev` stays the default.
+
+emu applies this advice to staged GitHub text. A public `issues_repo` staged outside `llm` gets a warning. It is refused
+for `--yolo` runs and schedules, unless:
+
+- the repo's `allow_public_tracker` policy key says otherwise; or
+- the run names issues with `--issue N`, and an owner, member or collaborator wrote every issue and comment.
+
+### Vendor data retention
+
+Code and conversations go to the model vendor under the retention and training settings of your account with that
+vendor. emu sets, checks and reports none of them.
+
+### MCP gateway
+
+Read tools return the service's data to the session, which can pass it on to any host its profile allows. The gateway
+limits which tools run, and leaves what a read returns unlimited. Some gateway behaviour is not yet checked live.
+[MCP gateway limits](reference/network-controls.md#mcp-gateway).
+
+### One user per Mac
+
+emu assumes one user on the Mac. Other local accounts are considered in two places only: the key forwarder's Unix
+socket and the MCP gateway's, each in a mode 700 directory. Nothing else is designed or tested for a second account.
+
+### Trusted vendor CLIs
+
+The vendor CLIs (claude, codex, gemini) and omp are trusted. Their remote configuration flags, telemetry and any
+server-driven behaviour run inside the session, with the session's egress.
+
+omp's settings overlay turns off its update, plugin and model-catalog fetches. omp's OAuth requests carry another
+client's identity (Claude Code's, the Codex client's). That is an account-terms question for the owner that emu does not
+settle.
+
+### Held provider keys
+
+A held key is spendable but not readable. A prompt-injected agent can send inference requests through the forwarder
+until the session ends, so set hard provider spend caps on every key emu holds. The forwarder's request filter does not
+cover a login that lives in the session's HOME.
+[What the forwarder refuses](reference/logging-in.md#what-the-forwarder-passes-on).
+
+### Docker host limits
+
+On a Linux host the container route's sessions are ordinary containers of the host's Docker daemon, whose disk every
+volume shares. Set Docker's data root on a volume with room, or Docker's disk can fill the host volume before
+`--min-free` sees it fill. Container caps do not bound native processes on the host.
+
+### Shared kernel
+
+On macOS no session shares a kernel with another or with the host. Each runs in a VM of its own, with its Docker engine
+if the owner turns one on.
+
+On a Linux host the container route's sessions share the host's kernel with everything else on it: other containers,
+Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000) would
+reach all of it.
+
+The session network's bridge has no address in the host's root namespace (`gateway_mode_ipv4=isolated`). That keeps
+sessions off services listening there, but does not stop a kernel escape. That is why a Linux host's route refuses
+`docker = true`.
+
+### Published ports
+
+No session publishes a port unless asked. A published page is the agent's, so open it in a separate browser profile.
+[Where a port is published](reference/network-controls.md#published-ports).
