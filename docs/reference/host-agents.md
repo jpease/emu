@@ -310,7 +310,10 @@ edits do not last.
 
 `emu lead TOOL [repo] [-- ARG ...]` first runs the `emu doctor --task` checks: a repo whose tasks cannot start is
 refused, naming the fixing policy line or command, and a missing advisory check (no `verify`, no registry for a language, a stale
-proxy) is a note. It writes the profile, serves the control surface outside the sandbox (log
+proxy) is a note. A codex or omp profile keeps a login of its own. When it has none, `emu lead` asks to run the login, outside the
+sandbox, and starts nothing without one. It checks inside the sandbox and, before a login, moves the profile's database
+files aside, since the sandboxed tool can write them. It does not check an omp profile that may use another provider
+(`--domain`, or your default model). It writes the profile, serves the control surface outside the sandbox (log
 `$EMU_STATE/host/<repo slug>.log`) unless another lead of the same tool already serves the repo, runs the tool under srt in the repo, stops the
 surface when the tool ends and exits with its status.
 

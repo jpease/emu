@@ -429,7 +429,11 @@ func (o hostSetupCommand) Exec(c *config.Config) error {
 	}
 	_, _ = fmt.Fprintf(w, "\nemu changed no configuration of %s outside its own directories (~/.claude, ~/.codex, ~/.omp and the repo are as they were).\n", o.Tool)
 	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n%s\n", sys.TryLine(fmt.Sprintf("emu lead %s %s", o.Tool, sys.ShellQuote(e.Repo))))
-	for _, n := range append(append([]string{}, p.Notes...), p.Limits...) {
+	notes := slices.Clone(p.Notes)
+	if p.Login != nil {
+		notes = append(notes, p.Login.Note())
+	}
+	for _, n := range append(notes, p.Limits...) {
 		_, _ = fmt.Fprintln(w)
 		sys.Say(w, sys.NoteLine, "%s", n)
 	}
@@ -616,6 +620,9 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if err := prepareLeadTool(p, e.ToolBin); err != nil {
 		return err
 	}
+	if err := ensureLogin(p, e.Repo); err != nil {
+		return err
+	}
 	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
 	s, sock, err := serveInBackground(c, o.RepoArg, tool.Tool(o.Tool), logPath)
 	if err != nil {
@@ -631,8 +638,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 }
 
 // printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line and the profile's
-// limits come once; its notes (the login command) come at every launch, because a profile that has no login yet needs
-// them each time it starts without one.
+// limits come once; its notes, which need the owner to act, come at every launch.
 func printLeadNotes(w io.Writer, first bool, tool, repo string, notes, limits []string) {
 	if first {
 		sys.Say(w, sys.NoteLine, "first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's), which you can change\n%s", tool, repo, sys.TryLine("emu host setup "+tool))

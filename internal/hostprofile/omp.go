@@ -102,13 +102,9 @@ func ompProfile(e Env, o Options) (Profile, error) {
 			"GIT_CONFIG_NOSYSTEM": "1",
 			"GIT_TERMINAL_PROMPT": "0",
 		},
-		Pass: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
-		Notes: append([]string{
-			"omp under the profile keeps a login of its own: log in once, outside the sandbox\n" +
-				"  omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach\n" +
-				"  OMP_AUTH_ENCRYPT=off keeps this directory's login readable inside it, and only there\n" +
-				sys.TryLine("OMP_AUTH_ENCRYPT=off PI_CODING_AGENT_DIR="+sys.ShellQuote(agent)+" "+sys.ShellQuote(e.ToolBin)+" login"),
-		}, providerNote(e)...),
+		Pass:   []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+		Login:  ompLogin(e, o, dir, agent),
+		Notes:  providerNote(e),
 		Limits: []string{"omp reaches only " + ompProvider + " unless --domain names the host of another model's provider"},
 	}, nil
 }
@@ -143,6 +139,24 @@ func ownerOMP(e Env) string {
 		s += "modelRoles:\n  default: " + e.OMPDefaultModel + "\n"
 	}
 	return s
+}
+
+// ompLogin is the profile's own omp login. emu can check only the Anthropic one, so a profile that may use another
+// provider (--domain, or the owner's default model) is left to the owner.
+func ompLogin(e Env, o Options, dir, agent string) *Login {
+	l := &Login{
+		Why:   "omp 19.8 encrypts stored logins with a macOS keychain key the sandbox cannot reach, so this one is stored unencrypted",
+		Env:   []string{"OMP_AUTH_ENCRYPT=off", "PI_CODING_AGENT_DIR=" + agent},
+		Run:   []string{e.ToolBin, "login"},
+		Fresh: filepath.Join(agent, "*.db*"),
+		Aside: filepath.Dir(agent), // on the same disk, and not writable by the sandbox
+	}
+	if len(o.Domains) == 0 && providerNote(e) == nil {
+		l.Run = append(l.Run, "anthropic")
+		l.Check = srtArgv(e, dir, e.ToolBin, "token", "anthropic")
+		l.Missing = "No active credential found"
+	}
+	return l
 }
 
 // providerNote is a note when the owner's default model is not Anthropic's: the profile lets omp reach ompProvider only.

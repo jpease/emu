@@ -17,6 +17,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Tool is a lead agent's tool the profile supports.
@@ -152,6 +154,41 @@ type File struct {
 	Mode    fs.FileMode
 }
 
+// Login is a tool's own login under its profile, separate from the owner's.
+type Login struct {
+	Why string // why it is separate, in a line
+	// Env are the NAME=VALUE pairs the login command takes, and Run that command, which runs at the owner's terminal
+	// outside the sandbox.
+	Env []string
+	Run []string
+	// Check exits 0 when the tool has a login. It runs under srt: the sandboxed tool can write what it reads. nil when
+	// emu cannot tell. A check that fails without saying Missing on stderr is a failure of its own, not a missing login.
+	Check   []string
+	Missing string
+	// KeyVars are variables of the owner's shell that stand in for a login.
+	KeyVars []string
+	// Fresh matches the files the sandboxed tool can write that the login would read; they are moved to Aside first.
+	Fresh, Aside string
+}
+
+// Command is the login as the owner types it.
+func (l Login) Command() string {
+	words := make([]string, 0, len(l.Env)+len(l.Run))
+	for _, kv := range l.Env {
+		name, value, _ := strings.Cut(kv, "=")
+		words = append(words, name+"="+sys.ShellQuote(value))
+	}
+	for _, a := range l.Run {
+		words = append(words, sys.ShellQuote(a))
+	}
+	return strings.Join(words, " ")
+}
+
+// Note says how to log in.
+func (l Login) Note() string {
+	return "the tool keeps a login of its own under the profile: log in once, outside the sandbox\n  " + l.Why + "\n" + sys.TryLine(l.Command())
+}
+
 // Profile is what one tool's profile consists of.
 type Profile struct {
 	Tool  Tool
@@ -166,6 +203,8 @@ type Profile struct {
 	Env map[string]string
 	// Pass are the names of the parent's variables the tool keeps.
 	Pass []string
+	// Login is the login the tool keeps under the profile; nil when it uses the owner's.
+	Login *Login
 	// Notes are what the owner has to do, printed by setup and at every launch.
 	Notes []string
 	// Limits are what the profile takes away or leaves open and need no action, printed by setup and at the first

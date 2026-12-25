@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/jpease/emu/internal/sys"
 )
 
 // codexProvider is the one domain codex reaches under the profile.
@@ -125,10 +123,13 @@ func codexProfile(e Env, o Options) (Profile, error) {
 			"GIT_TERMINAL_PROMPT": "0",
 		},
 		Pass: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
-		Notes: []string{
-			"codex under the profile keeps a login of its own: log in once, outside the sandbox\n" +
-				"  emu does not copy your ~/.codex/auth.json: two copies of a rotating login can sign each other out\n" +
-				sys.TryLine("CODEX_HOME="+sys.ShellQuote(home)+" "+sys.ShellQuote(e.ToolBin)+" login"),
+		Login: &Login{
+			Why:     "emu does not copy your ~/.codex/auth.json: two copies of a rotating login can sign each other out",
+			Env:     []string{"CODEX_HOME=" + home},
+			Run:     []string{e.ToolBin, "login"},
+			Check:   srtArgv(e, dir, e.ToolBin, "login", "status"),
+			Missing: "Not logged in",
+			KeyVars: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 		},
 		Limits: []string{"codex has no file tool without its shell tool, so under the profile it reads no files; its only tools are emu's"},
 	}, nil

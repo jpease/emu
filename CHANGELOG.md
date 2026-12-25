@@ -8,6 +8,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu lead codex` and `emu lead omp` offer to log in when the profile has no login, instead of printing a command that
+  the tool's screen then hides.
 - An image extension can list hosts its build alone may reach, in a `build-hosts` file. Copy the `web-test`
   template's to `~/.config/emu/images/web-test/`, and add `ARG npm_config_registry` to a Dockerfile copied before this.
 - `vm_tools` takes `kind = "go"`, a Go command built from source during provisioning.
