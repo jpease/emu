@@ -40,7 +40,7 @@ func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 func verifyStaged(e Extension, base, built *imageInfo) error {
 	if s := judge(e.Name, e.Def, base, built); s != Current {
 		return sys.Errorf("%s was built but is %s: it does not sit on the local base image, which the build must take (Docker's default builder sees it); %s is unchanged",
-			e.Name.StagingTag(), s.Short(e.Name), e.Name.Tag())
+			e.Name.StagingTag(), s.Reason(), e.Name.Tag())
 	}
 	if !slices.Equal(built.Config.Entrypoint, base.Config.Entrypoint) {
 		return sys.Errorf("%s was built with ENTRYPOINT %q, not the base image's %q: sessions run through the base's emu-entrypoint; %s is unchanged",

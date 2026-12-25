@@ -155,19 +155,27 @@ func (s State) Warning(n Name, base string) string {
 	return n.Tag() + " was built on an earlier " + base + "; it keeps that base's tools (agent CLIs, toolchains) until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
 }
 
-// Short is s for emu ls.
-func (s State) Short(n Name) string {
+// Reason is s in a few words, for a message that names the build command on a try line of its own.
+func (s State) Reason() string {
 	switch s {
 	case Missing:
-		return "not built (emu build " + string(n) + ")"
+		return "not built"
 	case Foreign:
-		return "not built by emu (emu build " + string(n) + ")"
+		return "not built by emu"
 	case Stale:
-		return "built on an earlier base (emu build " + string(n) + ")"
+		return "built on an earlier base"
 	case Edited:
-		return "edited since build (emu build " + string(n) + ")"
+		return "edited since build"
 	}
 	return "built"
+}
+
+// Short is s for emu ls: the reason and, unless the image is current, the command that builds it.
+func (s State) Short(n Name) string {
+	if s == Current {
+		return s.Reason()
+	}
+	return s.Reason() + " (emu build " + string(n) + ")"
 }
 
 // BuiltPins is the pins n's local image was built with (its emu.pin.NAME labels, by NAME); nil when the image is not

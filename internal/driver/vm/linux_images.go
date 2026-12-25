@@ -227,7 +227,7 @@ func sessionExtensions(ctx context.Context, c *config.Config, st registry.Store,
 			continue
 		}
 		if state := im.Check(ctx, c.ConfigDir, n, c.Image); state != imageext.Current && state != imageext.Edited {
-			sys.Warn("not loading %s into the Linux golden: %s", n.Tag(), state.Short(n))
+			sys.Warn("not loading %s into the Linux golden: %s\n%s", n.Tag(), state.Reason(), sys.TryLine("emu build "+string(n)))
 			continue
 		}
 		ext, err := st.Local(n.Tag())

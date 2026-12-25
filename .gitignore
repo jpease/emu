@@ -2,6 +2,8 @@
 *.log
 /bin/
 /vm/.build/
+# just linux-image OUT: the refusal of an unpinned Linux golden suggests out/
+/out/
 
 # Raven: your local Claude Code settings overlay (see .claude/settings.json)
 .claude/settings.local.json
