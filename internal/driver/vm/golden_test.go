@@ -1043,7 +1043,7 @@ func TestFirstBootAndDoctorCloneHaveAFloor(t *testing.T) {
 	defer s.release()
 	writeFile(t, filepath.Join(r.c.Root, guestDir, adminSetup), "SETUP")
 	writeFile(t, e.keys.admin()+".pub", "PUB")
-	_ = e.firstBoot(ctx, s)
+	_ = e.firstBoot(ctx, s, "")
 	_ = e.bootCheck(ctx, filepath.Join(r.vmDir, testGolden), "admin")
 	if len(r.starts) != 2 {
 		t.Fatalf("%d emu-vm runs, want the first boot and the doctor clone", len(r.starts))
@@ -1195,7 +1195,7 @@ func TestSetupShareHoldsWhatAdminSetupReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &env{c: &config.Config{Root: root}, keys: k}
-	if err := e.fillSetupShare(share); err != nil {
+	if err := e.fillSetupShare(share, ""); err != nil {
 		t.Fatal(err)
 	}
 	script, err := os.ReadFile(filepath.Join(root, guestDir, adminSetup))

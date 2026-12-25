@@ -81,6 +81,7 @@ emu vm doctor                # check vm-pf, its sudoers rule, emu-vm's entitleme
   - `agent`'s simulator device exists;
   - loginwindow logs `agent` in to the desktop;
   - the guest's pf filter (inbound only from the host) is loaded;
+  - on a golden that allows [UI tests](#ui-tests), macOS still allows them and the display is kept awake;
   - `testmanagerd` comes up in that desktop session within 60 seconds ([macOS tests](#macos-tests)).
 
   It checks the Linux golden too ([The proxy VM](reference/linux-vm-route.md#the-proxy-vm)).
@@ -107,6 +108,7 @@ file, log or command line on the host.
 Otherwise emu says why and boots the image in a window for one manual step. Finish Setup Assistant, turn Remote Login
 on and run `admin-setup.sh` in the guest's Terminal with the command emu prints. The script asks once for the password
 you typed in Setup Assistant and reports the host key emu pins. `emu vm golden create --manual` chooses this step.
+`--ui-automation on` ([UI tests](#ui-tests)) always takes it.
 
 The automatic setup runs on a clone of the installed macOS. If it fails (for example the guest does not answer ssh
 within 10 minutes), the install is kept: run the command again without IPSW, or with `--manual`. Once the manual step
@@ -462,6 +464,32 @@ The golden logs `agent` in to its desktop at every boot. Provisioning (`provisio
 So `xcodebuild test -destination platform=macOS` runs package tests and app-hosted unit tests with no change to the
 repo. `emu vm doctor` checks the setting and, in its booted clone, that `testmanagerd` is in the agent's desktop
 session.
+
+### UI tests
+
+A macOS UI test bundle (XCUITest) needs one thing more: macOS's permission to automate the desktop. Without it, the
+test fails before it starts: "Timed out while enabling automation mode." An administrator gives the permission once, in
+a dialog on the guest's own desktop. A session cannot: `agent` is no administrator, and nobody keeps the admin's
+password. So you choose it when you make the base image:
+
+```sh
+emu vm golden create --ui-automation on IPSW   # one manual step in a window, with one dialog to approve
+emu vm golden provision
+emu vm doctor
+```
+
+- This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The new base stops
+  the current golden from working until `provision` has published the next one.
+- `admin-setup.sh` opens the dialog in the manual step. If none appears, it prints the command to run instead.
+- Every golden made from that base allows UI tests. Its display is also kept awake: otherwise the desktop locks after a
+  while without input, and a UI test cannot activate its app.
+- After a base that allows UI tests, `golden create` refuses to start until you give `--ui-automation on` or `off`, so
+  an upgrade does not drop the choice unnoticed.
+- The choice covers every repo that uses the golden. [What it lets a session do](security.md#macos-ui-tests).
+
+Seen on macOS 27.3.1 (26C91) with Xcode 27.3: a test that launches an app and clicks a button passes, at once and after
+30 minutes without input. `vm/host/proof/ui-automation` holds that test. An app that needs a provisioning profile to
+build or launch still needs one here.
 
 ### Older goldens
 

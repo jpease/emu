@@ -155,6 +155,17 @@ for `--yolo` runs and schedules, unless:
 - the repo's `allow_public_tracker` policy key says otherwise; or
 - the run names issues with `--issue N`, and an owner, member or collaborator wrote every issue and comment.
 
+### macOS UI tests
+
+`emu vm golden create --ui-automation on` ([apple.md](apple.md#ui-tests)) lets any process in the guest control its
+screen, keyboard and pointer without asking. It holds for every session and verify run of that golden, whatever the
+repo, and is off by default.
+
+- **What a hostile agent gains:** it can operate other apps on the guest's desktop, and click through macOS prompts
+  that need no administrator. It already runs as the user of that desktop.
+- **What stays:** a prompt for an administrator needs a password nobody has. The egress proxy and the VM firewall are on
+  the host. The guest gets no file or credential it would not get otherwise, and it is deleted after the session.
+
 ### Vendor data retention
 
 Code and conversations go to the model vendor under the retention and training settings of your account with that

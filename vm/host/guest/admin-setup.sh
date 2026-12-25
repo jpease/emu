@@ -1,7 +1,7 @@
 #!/bin/bash
 # The guest's half of `emu vm golden create`, run with sudo from the admin account Setup Assistant made. On macOS 27 emu
 # runs it over ssh with --password-stdin; otherwise the owner runs it by hand in the new guest's Terminal, from the share
-# emu passes to that boot (emu prints the exact command). It reads admin.pub from beside itself and:
+# emu passes to that boot (emu prints the exact command). It reads admin.pub and ui-automation from beside itself and:
 #   1. adds that key to the admin account's ~/.ssh/authorized_keys (0700/0600);
 #   2. gives the admin account passwordless sudo in /etc/sudoers.d/emu-admin (root:wheel 440, after visudo -c), so
 #      `emu vm golden provision` can run as root over ssh with BatchMode;
@@ -12,7 +12,10 @@
 #   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet, writes
 #      the guest's ed25519 host key to host_ed25519.pub beside itself, then writes the admin's short name to
 #      admin-user, which tells emu the step is done. emu pins that key: it never trusts a key it first saw over the
-#      network.
+#      network;
+#   5. (done before 3, which removes the password it needs) when ui-automation says on, has macOS allow UI automation
+#      without a password from then on (#390). The owner approves that in macOS's dialog; from macOS 27.3 there is no
+#      other way.
 # Remote Login stays the owner's switch in System Settings; this script only says when it looks off. Rerunning it
 # changes nothing more and asks for no password. Bash 3.2 compatible.
 set -euo pipefail
@@ -56,6 +59,27 @@ ensure_host_key() {
   [ -s "$pub" ] || fail "$pub is missing and ssh-keygen -A did not create it"
 }
 
+# ui_allowed ADMIN: whether UI automation needs no password. automationmodetool refuses to run as root.
+ui_allowed() {
+  local state
+  state=$(sudo -u "$1" automationmodetool 2>&1 || true)
+  case "$state" in *"DOES NOT REQUIRE user authentication"*) return 0 ;; esac
+  return 1
+}
+
+# allow_ui_automation ADMIN: see 5. A refused dialog, or none, fails with ADMIN's password untouched, so the owner can
+# run the tool and then this script again. Once it is allowed, a rerun asks nothing.
+allow_ui_automation() {
+  if ui_allowed "$1"; then return 0; fi
+  echo "admin-setup: approve macOS's dialog to allow UI automation, with $1's password
+  no dialog after a few seconds: press Control-C, then run this without sudo and start this script again:
+    automationmodetool enable-automationmode-without-authentication" >&2
+  sudo -u "$1" automationmodetool enable-automationmode-without-authentication >&2 || true
+  ui_allowed "$1" || fail "UI automation is not allowed yet; $1's password is unchanged
+  run this without sudo, approve the dialog, then start this script again:
+    automationmodetool enable-automationmode-without-authentication"
+}
+
 stdin=
 case "$*" in
   '') ;;
@@ -94,6 +118,9 @@ fi
 ensure_host_key
 cp /etc/ssh/ssh_host_ed25519_key.pub "$dir/.host_ed25519.pub.new"
 mv -f "$dir/.host_ed25519.pub.new" "$dir/host_ed25519.pub"
+
+ui=$(head -n 1 "$dir/ui-automation")
+[ "$ui" != on ] || allow_ui_automation "$admin"
 
 if [ -n "$stdin" ]; then replace_password "$admin" 1; else replace_password "$admin" 3 </dev/tty; fi
 

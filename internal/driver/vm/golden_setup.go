@@ -34,7 +34,10 @@ const (
 )
 
 // noAutoSetup is why emu cannot set up the installed partial base by itself, "" when it can.
-func (e *env) noAutoSetup(ctx context.Context) (why string, err error) {
+func (e *env) noAutoSetup(ctx context.Context, ui UIAutomation) (why string, err error) {
+	if ui == UIAutomationOn {
+		return "an administrator has to allow UI automation in the guest's window", nil
+	}
 	if exists(filepath.Join(e.img.partial(), manualMarker)) {
 		return "an earlier run booted the installed macOS for it", nil
 	}
@@ -50,12 +53,12 @@ func (e *env) noAutoSetup(ctx context.Context) (why string, err error) {
 
 // autoSetup makes the base from a clone of the partial base with no window and no typing (D-566), then deletes the
 // partial base.
-func (e *env) autoSetup(ctx context.Context, s slot) error {
+func (e *env) autoSetup(ctx context.Context, s slot, ui UIAutomation) error {
 	setup := e.img.scratch(setupPurpose)
 	defer func() { _ = os.RemoveAll(setup) }() // renamed to the base on success
 	if err := e.setUpClone(ctx, s, setup); err != nil {
 		return fmt.Errorf("setting up the base image: %w\n  the installed macOS is kept; --manual does the Setup Assistant step in a window\n"+
-			sys.TryLine("emu vm golden create")+"\n"+sys.TryLine("emu vm golden create --manual"), err)
+			sys.TryLine(createCommand(ui))+"\n"+sys.TryLine(createCommand(ui)+" --manual"), err)
 	}
 	if err := os.Rename(setup, e.img.base()); err != nil {
 		return err
@@ -117,15 +120,17 @@ func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
 	if err := shutdown(ctx, g, l, p); err != nil {
 		return err
 	}
-	return e.recordBase(pin, setupAdmin, guestOS)
+	return e.recordBase(pin, setupAdmin, guestOS, UIAutomationOff) // nobody was there to allow it
 }
 
-// recordBase writes what the later commands need of the new base: its pinned host key, its admin and its macOS.
-func (e *env) recordBase(pin, admin string, o guestOS) error {
+// recordBase writes what the later commands need of the new base: its pinned host key, its admin, its macOS and whether
+// it allows UI automation. `golden provision` cannot ask a stopped base.
+func (e *env) recordBase(pin, admin string, o guestOS, ui UIAutomation) error {
 	for _, f := range []struct{ path, body string }{
 		{e.keys.known(), pin},
 		{e.keys.adminUser(), admin + "\n"},
 		{e.keys.guestOSFile(), o.version + " " + o.build + "\n"},
+		{e.keys.uiAutomationFile(), string(ui) + "\n"},
 	} {
 		if err := config.WriteAtomic(f.path, []byte(f.body), 0o600); err != nil {
 			return err
@@ -152,7 +157,7 @@ func (e *env) runAdminSetup(ctx context.Context, g guest, l login, work, passwor
 	if err := os.Mkdir(share, 0o700); err != nil {
 		return err
 	}
-	if err := e.fillSetupShare(share); err != nil {
+	if err := e.fillSetupShare(share, UIAutomationOff); err != nil {
 		return err
 	}
 	ask, err := newAskpass(work, password)

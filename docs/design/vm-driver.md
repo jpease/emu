@@ -290,7 +290,8 @@ Building a golden has these stages:
      reads them and not `NO_PROXY`, and without the bypass sends `http://localhost` to the proxy (#267).
    - Create user `agent`: `dscl` with `UniqueID 601`, `PrimaryGroupID 20`, shell `/bin/zsh`, `Password '*'`, then
      `createhomedir`, and add it to `com.apple.access_ssh`. No admin rights, sudo, `_developer` group or
-     `DevToolsSecurity`. Its desktop login at boot is the one exception (`agent-login`, #174).
+     `DevToolsSecurity`. Its desktop login at boot is the one exception (`agent-login`, #174). On a base that allows UI
+     automation (D-579), `display-awake` also keeps the display from sleeping; UI tests need no `DevToolsSecurity`.
    - **sshd** (#199). `/etc/ssh/sshd_config.d/000-emu.conf` allows public keys only: no password, no
      keyboard-interactive, no root login, no `~/.ssh/rc`. It reads each account's key from a root-owned
      `/etc/ssh/emu-keys/USER`, so the agent cannot add a key sshd honours. The per-user `authorized_keys` files are

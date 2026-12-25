@@ -8,6 +8,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- macOS UI tests (XCUITest) can run in macOS VM sessions, on a base image made with
+  `emu vm golden create --ui-automation on`. It is off by default and takes one approval in the guest's window
+  ([UI tests](docs/apple.md#ui-tests)). The guest scripts changed, so the next `emu vm golden provision` builds a new
+  golden.
 - `emu lead codex` and `emu lead omp` offer to log in when the profile has no login, instead of printing a command that
   the tool's screen then hides.
 - `emu lead` offers to set a missing `issues_repo` from a GitHub `origin`, so the lead and its tasks can read issues. A
