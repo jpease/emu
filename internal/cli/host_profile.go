@@ -548,38 +548,38 @@ func (s *surface) stop() {
 
 // serveInBackground starts the control surface of the repo for the lead tool in this process, logging to logPath and not to the terminal
 // the tool owns. It returns an empty surface when another lead of the same tool already serves it.
-func serveInBackground(c *config.Config, repoArg string, lead tool.Tool, logPath string) (*surface, string, error) {
+func serveInBackground(c *config.Config, repoArg string, lead tool.Tool, logPath string) (*surface, error) {
 	h, err := task.StdHost(c)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	review := func(t workspace.Task, b repo.BranchName, w io.Writer) error { return emu.TaskBranchReview(c, t, b, w) }
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	logf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	srv, err := taskctl.New(c, h, review, repoArg, logf)
 	if err != nil {
 		_ = logf.Close()
-		return nil, "", err
+		return nil, err
 	}
 	srv.LeadTool = lead
 	sock := taskctl.SocketPath(c, srv.Slug(), lead)
 	if conn, err := net.DialTimeout("unix", sock, time.Second); err == nil {
 		_ = conn.Close()
 		_ = logf.Close()
-		return &surface{}, sock, nil
+		return &surface{}, nil
 	}
 	ln, err := taskctl.Listen(c, srv.Slug(), lead)
 	if err != nil {
 		_ = logf.Close()
-		return nil, "", err
+		return nil, err
 	}
 	go func() { _ = srv.Serve(ln) }()
-	return &surface{ln: ln, log: logf}, sock, nil
+	return &surface{ln: ln, log: logf}, nil
 }
 
 func (o leadCommand) Exec(c *config.Config) error {
@@ -603,7 +603,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	td.leadTool = tool.Tool(o.Tool)
-	if err := leadPreflight(os.Stderr, taskChecks(td)); err != nil {
+	if err := leadPreflight(os.Stderr, td.root, taskChecks(td)); err != nil {
 		return err
 	}
 	if err := vmdriver.CheckProxyHelpers(c); err != nil {
@@ -616,7 +616,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if _, err := hostprofile.Write(p); err != nil {
 		return err
 	}
-	printLeadNotes(os.Stderr, first, string(o.Tool), e.Repo, p.Notes, p.Limits)
+	printLeadNotes(os.Stderr, first, string(o.Tool), p.Notes, p.Limits)
 	if err := prepareLeadTool(p, e.ToolBin); err != nil {
 		return err
 	}
@@ -624,24 +624,19 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
-	s, sock, err := serveInBackground(c, o.RepoArg, tool.Tool(o.Tool), logPath)
+	s, err := serveInBackground(c, o.RepoArg, tool.Tool(o.Tool), logPath)
 	if err != nil {
 		return err
 	}
 	defer s.stop()
-	if s.ln == nil {
-		sys.Note("the control surface already serves this repo on %s; using it", sock)
-	} else {
-		sys.Info("serving the control surface on %s (log %s)", sock, logPath)
-	}
 	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
 }
 
 // printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line and the profile's
 // limits come once; its notes, which need the owner to act, come at every launch.
-func printLeadNotes(w io.Writer, first bool, tool, repo string, notes, limits []string) {
+func printLeadNotes(w io.Writer, first bool, tool string, notes, limits []string) {
 	if first {
-		sys.Say(w, sys.NoteLine, "first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's), which you can change\n%s", tool, repo, sys.TryLine("emu host setup "+tool))
+		sys.Say(w, sys.NoteLine, "first %s session in this repo: no web search, extra domains or other MCP servers\n%s", tool, sys.TryLine("emu host setup "+tool))
 		notes = append(append([]string{}, notes...), limits...)
 	}
 	for _, n := range notes {
@@ -651,9 +646,9 @@ func printLeadNotes(w io.Writer, first bool, tool, repo string, notes, limits []
 
 // leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
 // is refused here, with what fixes it, and not by the agent's first task_start. A missing required check refuses the
-// launch; a missing advisory one (no verify command, no registry for a language the repo uses, a stale proxy) is
-// printed as a note and the tool starts.
-func leadPreflight(w io.Writer, checks []doctorCheck) error {
+// launch. The missing advisory ones make one note, a line each, and the tool starts: why and how to fix them is in the
+// report it names (docs/reference/output-style.md).
+func leadPreflight(w io.Writer, root string, checks []doctorCheck) error {
 	for _, c := range checks {
 		if c.State != checkMissing || !c.Required {
 			continue
@@ -664,16 +659,14 @@ func leadPreflight(w io.Writer, checks []doctorCheck) error {
 		}
 		return sys.RefuseNoTry(what + "\n  fix: " + c.Fix)
 	}
+	var limits strings.Builder
 	for _, c := range checks {
-		if c.State != checkMissing {
-			continue
+		if c.State == checkMissing {
+			limits.WriteString("\n  " + c.Brief)
 		}
-		fix := "  fix: " + c.Fix
-		if isCommand(c.Fix) {
-			fix = sys.TryLine(c.Fix)
-		}
-		// Each further sentence of a long check is a fact of its own, on its own line.
-		sys.Say(w, sys.NoteLine, "%s: %s\n%s", c.Name, strings.ReplaceAll(c.Detail, ". ", "\n  "), fix)
+	}
+	if limits.Len() > 0 {
+		sys.Say(w, sys.NoteLine, "tasks here are limited%s\n%s", limits.String(), sys.TryLine("emu doctor --task "+sys.ShellQuote(root)))
 	}
 	return nil
 }

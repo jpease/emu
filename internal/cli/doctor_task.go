@@ -85,19 +85,7 @@ func taskChecks(t taskDoctor) []doctorCheck {
 	} else {
 		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net llm (%s): the model API and the allow_llm hosts only; no GitHub and no package registry", netSrc), ""))
 	}
-	for _, l := range t.langs {
-		r, ok := langReach[l]
-		if !ok {
-			continue
-		}
-		if net == proxy.NetDev {
-			out = append(out, check(r.name, checkOK, r.dev, ""))
-			continue
-		}
-		out = append(out, check(r.name, checkMissing,
-			"llm gives a worker no registry, so it cannot fetch what the workspace does not already hold (vendored dependencies still work)",
-			`task_net = "dev" in `+table))
-	}
+	out = append(out, langChecks(t, net, table)...)
 
 	out = append(out, issuesRepoCheck(t, table))
 	out = append(out, loginChecks(t)...)
@@ -120,11 +108,32 @@ func taskChecks(t taskDoctor) []doctorCheck {
 		out = append(out, check("verify", checkOK, fmt.Sprintf("%q, verify_timeout %s (%s): the import runs it on each branch, with emu's registry proxy as its only network",
 			v[0].Value, limit.Value, limit.Source), ""))
 	} else {
-		out = append(out, check("verify", checkMissing, "not set: the import does not check a task's branches",
-			`verify = "<the repo's test command>" in `+table))
+		c := check("verify", checkMissing, "not set: the import does not check a task's branches",
+			`verify = "<the repo's test command>" in `+table)
+		c.Brief = "verify: imported branches are not tested"
+		out = append(out, c)
 	}
 	out = append(out, hookCheck(t.hooks, t.hooksErr, t.hookPolicy, t.root, table)...)
 	return append(out, proxyCheck(t.proxy))
+}
+
+// langChecks reports, for each language the repo uses, whether a task's worker on net can fetch its dependencies.
+func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck {
+	var out []doctorCheck
+	for _, l := range t.langs {
+		r, ok := langReach[l]
+		if !ok {
+			continue
+		}
+		c := doctorCheck{Route: doctorTasks, Name: r.name, State: checkOK, Detail: r.dev}
+		if net != proxy.NetDev {
+			c.State, c.Brief = checkMissing, r.name+": no package registry"
+			c.Detail = "llm gives a worker no registry, so it cannot fetch what the workspace does not already hold (vendored dependencies still work)"
+			c.Fix = `task_net = "dev" in ` + table
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // memoryCheck warns when mem x machine_cap, with the proxy VM every Linux session also holds, exceeds the Linux VM
@@ -153,6 +162,7 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		source = "linux_vm_mem"
 	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
+		Brief: "memory: tasks cannot all run at once, so some queue",
 		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + the %d GiB proxy VM is %d GiB, over the Linux VM memory cap of %d GiB (%s): the %d sessions cannot run at once, and the others queue",
 			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source, n),
 		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
@@ -168,6 +178,7 @@ func issuesRepoCheck(t taskDoctor, table string) doctorCheck {
 	}
 	c.State = checkMissing
 	c.Detail = "not set: task_start with issues is refused, and emu outbox --file cannot file a task's drafts"
+	c.Brief = "issues: tasks cannot take them"
 	c.Fix = `issues_repo = "OWNER/NAME" in ` + table
 	return c
 }
@@ -191,6 +202,7 @@ func keyChecks(t taskDoctor) []doctorCheck {
 				Detail: "cannot read the env file: " + firstLine(err.Error())})
 		case !held:
 			out = append(out, doctorCheck{Route: doctorTasks, Name: "key " + name, State: checkMissing,
+				Brief:  name + " tasks: no API key",
 				Detail: "task_tools lists " + name + " but the env file holds no key for it, and a task's empty HOME holds no login, so a start with --tool " + name + " cannot authenticate",
 				Fix:    "add CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) or ANTHROPIC_API_KEY=... to the env file (docs/guides/credentials.md)"})
 		}
@@ -209,6 +221,7 @@ func loginChecks(t taskDoctor) []doctorCheck {
 			continue
 		}
 		out = append(out, doctorCheck{Route: doctorTasks, Name: "login " + name, State: checkMissing,
+			Brief:  name + " tasks: no shared login",
 			Detail: "task_tools lists " + name + " but emu login ls holds no shared login for it, so a start with --tool " + name + " fails when the session authenticates",
 			Fix:    "emu login add " + name})
 	}
@@ -252,6 +265,7 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 		c.Detail = why + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
 		if err == nil { // the default tool lacks only a credential: a note, not a refusal
 			c.State, c.Required, c.Fix = checkMissing, false, fix
+			c.Brief = "the default tool has no credential"
 		}
 		return c
 	}
@@ -294,6 +308,7 @@ func proxyCheck(state func() (bool, string, error)) doctorCheck {
 		c.State, c.Detail = checkSkipped, "not running; the next session starts it"
 	case stale != "":
 		c.State = checkMissing
+		c.Brief = "proxy: out of date, so starts are refused while a session runs"
 		c.Detail = "the running proxy serves an older allowlist than this emu and policy render (after an upgrade or a global allow_* edit); a start is refused while any session runs"
 		c.Fix = "emu reload (sessions already running lose their open connections while it restarts)"
 	default:

@@ -97,6 +97,8 @@ type doctorCheck struct {
 	Detail   string
 	Fix      string
 	Required bool
+	// Brief is what an advisory check of a task means for the reader, in one short line for emu lead; Detail says why.
+	Brief string `json:"-"`
 	// try is the command Detail ends with, joint and all; the text report puts it on a try line of its own.
 	try tryTail
 }

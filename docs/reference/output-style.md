@@ -52,6 +52,25 @@ a report keeps the report's own shape, such as the `fix:` lines of `emu doctor`.
 - A normal run prints nothing that is expected and needs no action. A fact about a default (what a profile limits) is
   said the first time and by the command that sets it up, and later starts leave it out.
 
+## How much to say
+
+A message says what something means for the reader. Why, and how to fix it, are where the reader asks for them: a
+report such as `emu doctor`, or a documentation page the message names.
+
+- One finding, one line, at most 80 characters apart from paths and commands.
+- Several findings of one kind make one note with a line each, and one `try:` line for the full report:
+
+```text
+note: tasks here are limited
+  rust crates: no package registry
+  issues: tasks cannot take them
+  commit hooks: skipped in tasks
+  try: emu doctor --task ~/src/app
+```
+
+- At a question, say only what is needed to answer it.
+- A step that worked and needs nothing from the reader is not announced, and neither are its socket or log paths.
+
 ## Questions
 
 - A yes/no question ends `[y/N]` and defaults to no. What it is about is directly above it.

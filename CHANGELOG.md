@@ -19,6 +19,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `emu lead` prints less before the tool starts: what limits tasks is one note with a line each, with
+  `emu doctor --task` for the reasons and fixes.
 - Messages follow the output style more closely: commands move to their own `try:` line, long notes are one fact per
   line, and `emu lead` says what a profile limits at the first launch only.
 - `emu lead TOOL` no longer needs `tool` in `policy.toml`: where the policy names none, its tasks run `TOOL`.

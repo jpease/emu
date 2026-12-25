@@ -105,6 +105,7 @@ func hookCheck(hooks []hostHook, readErr error, hp hookPolicy, root, table strin
 		lines = append([]string{"include = [" + strings.Join(quoted, ", ") + "]"}, lines...)
 	}
 	c.State = checkMissing
+	c.Brief = "commit hooks: skipped in tasks"
 	c.Detail = fmt.Sprintf("the host runs %s at commit; a session's clone has no hooks and the policy sets no %s, so a worker's commits skip them. "+
 		"A hook runs in the session image, with that image's tools: one that calls a tool the image lacks refuses every commit the worker makes",
 		strings.Join(found, " and "), strings.Join(keys, " or "))

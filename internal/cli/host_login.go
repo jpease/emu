@@ -77,11 +77,12 @@ func offerLogin(con sys.Console, tool string, l *hostprofile.Login, check, run f
 		return nil
 	}
 	what := tool + " has no login under this profile, so it was not started"
-	if !con.CanAsk() {
-		return sys.Refuse(what+"\n  "+l.Why, l.Command())
-	}
 	refusal := sys.Refuse(what, l.Command())
-	sys.Say(con.Out, sys.NoteLine, "%s keeps a login of its own under this profile\n  %s", tool, l.Why)
+	if !con.CanAsk() {
+		return refusal
+	}
+	_, _ = fmt.Fprintln(con.Out)
+	sys.Say(con.Out, sys.NoteLine, "%s needs its own login here\n  %s", tool, l.Why)
 	yes, err := con.Ask("Log in now?")
 	if err != nil {
 		return err

@@ -86,17 +86,24 @@ mem = "%s"
 func TestLeadPreflight(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	var out bytes.Buffer
-	err := leadPreflight(&out, taskChecks(taskDoctorFor(t, root, "", repo.LangGo)))
+	err := leadPreflight(&out, root, taskChecks(taskDoctorFor(t, root, "", repo.LangGo)))
 	if err == nil || !strings.Contains(err.Error(), "tasks cannot start in this repo") || !strings.Contains(err.Error(), "tool = ") || out.Len() != 0 {
 		t.Errorf("no tool: err %v, output %q", err, out.String())
 	}
 	out.Reset()
-	if err := leadPreflight(&out, taskChecks(taskDoctorFor(t, root, "tool = \"claude\"\n", repo.LangGo))); err != nil {
+	if err := leadPreflight(&out, root, taskChecks(taskDoctorFor(t, root, "tool = \"claude\"\n", repo.LangGo))); err != nil {
 		t.Fatalf("a repo that can start tasks is refused: %v", err)
 	}
-	for _, want := range []string{"note: go modules", `task_net = "dev"`, "note: verify"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("notes lack %q:\n%s", want, out.String())
+	got := out.String()
+	for _, want := range []string{"note: tasks here are limited", "go modules: no package registry", "verify: ", "try: emu doctor --task "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notes lack %q:\n%s", want, got)
+		}
+	}
+	// One line each, short enough not to wrap: the reasons are in the report the try line names.
+	for _, line := range strings.Split(got, "\n") {
+		if !strings.Contains(line, "try: ") && len(line) > 80 {
+			t.Errorf("a launch line of %d characters: %q", len(line), line)
 		}
 	}
 }
@@ -356,7 +363,7 @@ func TestLeadPreflightTaskToolAndLogin(t *testing.T) {
 		td := taskDoctorFor(t, root, tc.text)
 		td.leadTool, td.logins = tool.ToolOmp, tc.logins
 		td.holdsKey = func(string) (bool, error) { return false, nil }
-		err := leadPreflight(io.Discard, taskChecks(td))
+		err := leadPreflight(io.Discard, root, taskChecks(td))
 		switch {
 		case tc.refusal == "" && err != nil:
 			t.Errorf("%s: refused: %v", tc.name, err)

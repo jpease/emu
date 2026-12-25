@@ -507,11 +507,11 @@ func TestPrintLeadNotesEveryLaunch(t *testing.T) {
 	notes, limits := []string{"log in with omp login"}, []string{"omp reaches only the provider"}
 	for _, first := range []bool{true, false} {
 		var w bytes.Buffer
-		printLeadNotes(&w, first, "omp", "/r", notes, limits)
+		printLeadNotes(&w, first, "omp", notes, limits)
 		if !strings.Contains(w.String(), "note: "+notes[0]) || strings.Contains(w.String(), limits[0]) != first {
 			t.Errorf("first=%v: %q", first, w.String())
 		}
-		if strings.Contains(w.String(), "first use") != first {
+		if strings.Contains(w.String(), "first omp session") != first {
 			t.Errorf("first=%v: first-use line wrong: %q", first, w.String())
 		}
 	}

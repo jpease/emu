@@ -124,7 +124,7 @@ func codexProfile(e Env, o Options) (Profile, error) {
 		},
 		Pass: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 		Login: &Login{
-			Why:     "emu does not copy your ~/.codex/auth.json: two copies of a rotating login can sign each other out",
+			Why:     "emu does not copy yours: two copies of a login can sign each other out",
 			Env:     []string{"CODEX_HOME=" + home},
 			Run:     []string{e.ToolBin, "login"},
 			Check:   srtArgv(e, dir, e.ToolBin, "login", "status"),

@@ -145,7 +145,7 @@ func ownerOMP(e Env) string {
 // provider (--domain, or the owner's default model) is left to the owner.
 func ompLogin(e Env, o Options, dir, agent string) *Login {
 	l := &Login{
-		Why:   "omp 19.8 encrypts stored logins with a macOS keychain key the sandbox cannot reach, so this one is stored unencrypted",
+		Why:   "it is stored unencrypted, because the sandbox cannot reach the keychain",
 		Env:   []string{"OMP_AUTH_ENCRYPT=off", "PI_CODING_AGENT_DIR=" + agent},
 		Run:   []string{e.ToolBin, "login"},
 		Fresh: filepath.Join(agent, "*.db*"),
