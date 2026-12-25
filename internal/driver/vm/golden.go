@@ -152,7 +152,7 @@ func listGoldens(w io.Writer, m images, now time.Time, held func(bundle string) 
 		return err
 	}
 	if len(gs) == 0 && len(ts) == 0 && len(ls) == 0 && len(ss) == 0 {
-		_, err := fmt.Fprintf(w, "no golden image in %s (emu vm golden provision publishes one after emu vm golden create; emu vm golden linux makes a Linux one)\n", m.dir)
+		_, err := fmt.Fprintf(w, "no golden image in %s\n  macOS: emu vm golden create, then provision\n  Linux: emu vm golden linux\n", m.dir)
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -435,7 +435,7 @@ func vmDirProblems(dir string, statfs func(string) (fsInfo, error)) []string {
 		return append(problems, fmt.Sprintf("vm_dir: statfs %s: %v", dir, err))
 	}
 	if fi.ignoresOwnership {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is on a volume mounted ignoring ownership, so its modes mean nothing; enable ownership on the volume (Get Info, Ignore ownership on this volume off) or use another volume", dir))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is on a volume that ignores ownership\n  turn off Ignore ownership on this volume (Get Info), or use another", dir))
 	}
 	if fi.typ != "apfs" {
 		problems = append(problems, fmt.Sprintf("vm_dir %s is on %s, not APFS: clones would be full copies", dir, fi.typ))

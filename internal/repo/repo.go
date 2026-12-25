@@ -436,14 +436,14 @@ func ParseContextPaths(ctx context.Context, root Path, raw []string) ([]IncludeP
 		if w, err := DeniedContent(root, p); err != nil {
 			return nil, err
 		} else if w != "" {
-			return nil, sys.Errorf("%s %s: %s; context copies are refused as home_seed's are, so list narrower paths", ContextLabel, p.rel, w)
+			return nil, sys.Errorf("%s %s: %s\n  fix: list narrower paths", ContextLabel, p.rel, w)
 		}
 		tracked, err := Git(ctx, root.String(), "ls-files", "-z", "--", ":(literal)"+filepath.ToSlash(p.rel))
 		if err != nil {
 			return nil, sys.Errorf("%s %s: cannot list the repo's tracked files", ContextLabel, p.rel)
 		}
 		if tracked != "" {
-			return nil, sys.Errorf("%s %s is tracked in %s; context is for untracked files only (the bundle already carries tracked ones)", ContextLabel, p.rel, root)
+			return nil, sys.Errorf("%s %s is tracked in %s; context is for untracked files only", ContextLabel, p.rel, root)
 		}
 		out = append(out, p)
 	}
@@ -548,7 +548,7 @@ func ParseSlug(s string) (Slug, error) {
 // identity would change when it is deepened, and a session's fetch of its bundle fails for want of their parents.
 func RootCommits(ctx context.Context, root string) (string, error) {
 	if out, err := Git(ctx, root, "rev-parse", "--is-shallow-repository"); err == nil && strings.TrimSpace(out) == "true" {
-		return "", sys.Refuse(fmt.Sprintf("%s is a shallow clone: without its full history emu cannot tell which repository it is, or seed a workspace from it", root),
+		return "", sys.Refuse(fmt.Sprintf("%s is a shallow clone; emu needs its full history", root),
 			"git -C "+sys.ShellQuote(root)+" fetch --unshallow")
 	}
 	out, err := Git(ctx, root, "rev-list", "--max-parents=0", "HEAD")
@@ -573,6 +573,6 @@ func CheckIdentity(slug Slug, recordedRepo, recorded, current string) (adopt boo
 	if recorded == current {
 		return false, nil
 	}
-	return false, sys.Refuse(fmt.Sprintf("workspace %s was seeded from %s; this is a different repository (emu rm %s deletes the old workspace, emu run --fresh re-clones)", slug, recordedRepo, slug),
+	return false, sys.Refuse(fmt.Sprintf("workspace %s was seeded from %s, a different repository\n  emu rm %s deletes the old workspace; emu run --fresh re-clones", slug, recordedRepo, slug),
 		"emu rm "+slug.String())
 }

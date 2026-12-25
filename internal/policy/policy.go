@@ -1082,9 +1082,9 @@ func validateEnv(env map[string]string) error {
 		case policyKeyNames[strings.ToLower(n)]:
 			errs = append(errs, fmt.Errorf("%s is a policy key; it must come before the [..env] table", n))
 		case n == "GIT_CONFIG" || strings.HasPrefix(n, "GIT_CONFIG_"):
-			errs = append(errs, fmt.Errorf("%s is git's configuration channel (GIT_CONFIG_COUNT/KEY_n/VALUE_n, _PARAMETERS, _GLOBAL, _SYSTEM, _NOSYSTEM); emu sets it for its hooks and the registry filter and a policy cannot", n))
+			errs = append(errs, fmt.Errorf("%s is git's configuration channel; a policy cannot set it", n))
 		case dockerClientVar(n):
-			errs = append(errs, fmt.Errorf("%s would point a session's Docker client at an engine (DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, TESTCONTAINERS_*); emu sets the engine for in-session Docker and a policy cannot", n))
+			errs = append(errs, fmt.Errorf("%s would point a session's Docker client at an engine; a policy cannot set it", n))
 		case driver.ReservedEnv(n):
 			errs = append(errs, fmt.Errorf("%s is set by emu itself or is a provider key and cannot be overridden", n))
 		case slices.ContainsFunc(tool.ToolTable(), func(s tool.ToolSpec) bool { return slices.Contains(s.Keys, n) }):

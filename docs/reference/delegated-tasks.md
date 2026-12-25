@@ -59,20 +59,20 @@ on an older branch can `git rebase origin/<trunk>`.
 - A trunk from `origin/HEAD` that is gone by the seed refuses the session with `origin/HEAD: REPO has no branch "NAME"`.
 - Later sessions keep the first seed's trunk. A newer trunk needs a new task.
 
-With uncommitted changes in the host tree, `start` prints `note: <repo> has uncommitted changes; task NAME starts from
-branch BRANCH as committed and does not see them`.
+With uncommitted changes in the host tree, `start` notes that task NAME does not see them: it starts from the branch as
+committed.
 
 ### When the name already exists
 
 `start` prints the existing task's state (`queued`, `running`, `ended`, `imported`, `refused`) and starts nothing, even
-on a full machine. A second line says
-`task NAME already exists (STATE): no new session was started and the prompt was not used`. For an ended or refused
+on a full machine. It then says
+`task NAME already exists (STATE): no new session was started`, and that the prompt was not used. For an ended or refused
 task it adds that a new attempt needs another name. For an `ended` task that `send` takes, it says one of these
 instead:
 
 | Task | Second line |
 |---|---|
-| Resumed session never started | `send it the text again instead` |
+| Resumed session never started | `send the text again` |
 | Session ran and exited non-zero | `its session exited N: send it text to continue ...` |
 | Cancelled | `it was cancelled: send it text to continue ...` (a lead agent is told only the owner continues a task the owner cancelled) |
 
@@ -86,7 +86,7 @@ The exception is a task whose session never started for a reason of emu's or the
 
 Its record has `start_failed`, and its `detail` starts `the session did not start`. A start of its name runs it again on
 the same workspace and base branch with the new prompt, tool and model, after the line
-`task NAME: its last start's session never started; starting it again under its name`. It takes a slot as a new start
+`task NAME: its last session never started; starting it again`. It takes a slot as a new start
 does. `--base` with another branch is refused.
 
 A cancelled task, and one whose session ran, need another name for a new start, though `send` may continue them. A task
@@ -112,9 +112,8 @@ directory whose `.git` file names a repo that does not list it keeps its own tas
   checked-out branch.
 - `emu land`, with or without `--task` or `--branch`, lands into the worktree's checked-out branch. Without `--branch`
   it takes the main checkout's tasks.
-- `emu task start` in a worktree seeds from the worktree's branch unless `--base` names another, and says
-  `note: <worktree> is a linked worktree; task NAME is recorded under its main checkout <main> and starts from branch
-  BRANCH`. A detached worktree must name `--base`.
+- `emu task start` in a worktree seeds from the worktree's branch unless `--base` names another, and notes that task NAME
+  is recorded under the main checkout. A detached worktree must name `--base`.
 - A quarantined worktree or main checkout refuses `emu task start`, `emu task send`, `task_start` and `task_send`. Its
   other task commands work.
 - `emu run` in the worktree keeps its own workspace, slug and session record. Only tasks are the main checkout's.
@@ -263,7 +262,7 @@ Other cases:
 - A waiting task has no session or runner, so it ends at once.
 - A queued task ends before its runner takes a slot, and the runner is stopped and waited for. Its `detail` is
   `cancelled (emu task cancel) while queued for a machine slot; its session never started`, and cancel prints
-  `task NAME: ended; taken off the queue before its session started: nothing ran and no machine slot was held`. A runner
+  `task NAME: ended; taken off the queue, so nothing ran`. No machine slot was held. A runner
   that took a slot just before is cancelled as running.
 
 ### forget
@@ -286,7 +285,7 @@ when every branch of its work (ignoring branches at a seed and superseded ones) 
 `forgot task NAME (workspace SLUG): its workspace, record and imported refs (N branches)`. A ref is deleted only while it
 still names the commit the check read. One already gone counts as deleted, and one that moved keeps all of the task's
 refs. Otherwise the refs stay, as after `emu rm`:
-`...; its imported refs under refs/agent/SLUG/ stay, as N branches of its work are not landed`.
+`kept: its imported refs under refs/agent/SLUG/ (N branches not landed)`.
 
 `--landed` takes every task with at least one `landed` or `pushed` branch and no other branch of work, and prints
 `kept task NAME: <reason>` for the rest. It trusts the landed check, so a branch wrongly called `landed` loses its refs.
@@ -303,9 +302,9 @@ kept (`--landed`) or keeps its refs (named).
 Tasks then go one at a time, refs first. A failure stops only that task, and the command exits 1 naming it.
 
 - Refs that cannot be deleted keep the whole task
-  (`cannot forget task NAME (workspace SLUG): ...; nothing of it was removed`).
+  (`cannot forget task NAME (workspace SLUG): ...`, `nothing of it was removed`).
 - A workspace the backend cannot remove keeps workspace and record, with landed refs already deleted
-  (`cannot remove task NAME ...; its imported refs were deleted, ...`). `emu task forget NAME` finishes it.
+  (`cannot remove task NAME ...`, `deleted: its imported refs`). `emu task forget NAME` finishes it.
 
 Each forgotten task writes a `forget` line to the session record; `emu log` adds `refs deleted` when its refs went.
 
@@ -418,7 +417,7 @@ SESSION-AUTHORED` lines when stdout is not a terminal. A line shows:
 The list omits a finished task whose last state (`updated_at`, else its start) is over 14 days old and whose work the
 conflict check cannot place on the checked-out branch (a branch conflicts with it, or conflicts are `null`). `hidden`
 names them, and the text form ends with
-`hidden: N tasks (NAME, ...) finished over 14 days ago with work the conflict check cannot place on the checked-out branch; ...`.
+`hidden: N tasks (NAME, ...), over 14 days old with work that conflicts or could not be checked`.
 
 `--all` lists them, as does naming them in `--names`. A task whose branches all landed or merge cleanly is never
 omitted, and omitted tasks still take part in other tasks' conflict checks. `task_list` lists every task, with `hidden`
@@ -753,8 +752,8 @@ Some stops send nothing, or you may not see them:
 The global policy key `machine_cap` (1 to 16, default 2) limits concurrent task runners, schedule ticks and macOS VM
 slots; a task's or tick's own VM counts once.
 
-- A start beyond it is refused with `error: the machine cap of N is reached (<holders>); the start is refused (emu task
-  start --wait queues it instead)` and a `try:` line, or queued with `--wait` ([Queue](#queue)).
+- A start beyond it is refused with `error: the machine cap of N is reached (<holders>); not started` and a `try:` line,
+  or queued with `--wait` ([Queue](#queue)).
 - A tick skips. A send is refused.
 - The cap never refuses an interactive `emu run`, but its macOS VM counts.
 

@@ -44,7 +44,7 @@ func hostDrivers(repo string) ([]string, error) {
 		}
 		seen[section+"."+name] = true
 		if strings.Contains(name, "=") {
-			return nil, sys.Errorf("the git config of %s defines the %s driver %q, which emu cannot turn off (git -c cannot name it); rename it",
+			return nil, sys.Errorf("emu cannot turn off %[2]s driver %[3]q in the git config of %[1]s\n  fix: rename it",
 				repo, section, sys.SanitizeLine(name))
 		}
 		if section == "merge" {
@@ -117,7 +117,7 @@ func checkLandedFiles(j LandJournal, drivers []string) error {
 		bad = append(bad, sys.SanitizeLine(p))
 	}
 	if len(bad) > 0 {
-		return sys.Errorf("the work tree does not hold the committed %s (a git filter rewrote them); nothing landed", strings.Join(bad, ", "))
+		return sys.Errorf("the work tree does not hold the committed %s; nothing landed\n  a git filter rewrote them", strings.Join(bad, ", "))
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func checkFlagged(repo, head string, paths []string) error {
 			fix = append(fix, "git -C "+sys.ShellQuote(repo)+" update-index "+f.flag+" "+sys.ShellQuote(p))
 		}
 	}
-	return sys.Refuse(fmt.Sprintf("%s in %s is marked assume-unchanged or skip-worktree and differs from the checked-out commit, and the landing changes it; nothing landed",
+	return sys.Refuse(fmt.Sprintf("%s in %s is marked assume-unchanged or skip-worktree; nothing landed\n  it differs from the checked-out commit, and the landing changes it",
 		sys.SanitizeLine(p), repo), strings.Join(fix, " && "))
 }
 

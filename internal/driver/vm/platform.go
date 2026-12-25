@@ -100,7 +100,7 @@ func (d *Driver) golden(vmDir, trial string) (string, error) {
 		return golden(vmDir, trial)
 	}
 	if trial != "" {
-		return "", sys.Errorf("--golden %s: trial goldens are the macOS VM route's; the Linux VM route clones the newest Linux golden", trial)
+		return "", sys.Errorf("--golden %s: trial goldens are for macOS VMs only", trial)
 	}
 	g, err := newestLinuxGolden(images{dir: vmDir})
 	if err != nil {
@@ -161,7 +161,7 @@ func (d *Driver) hasGolden(vmDir string) bool {
 // the route is set up.
 func (d *Driver) notSetUp(vmDir string) string {
 	if vmDir == "" {
-		return "vm_dir is not set in policy.toml (the VM images' directory, on an APFS volume), so there is no golden image"
+		return "vm_dir is not set in policy.toml (a directory on an APFS volume)"
 	}
 	if d.hasGolden(vmDir) {
 		return ""
@@ -169,7 +169,7 @@ func (d *Driver) notSetUp(vmDir string) string {
 	if d.plat.linux {
 		return "no Linux golden image in " + vmDir + " (emu vm golden linux makes one)"
 	}
-	return "no golden image in " + vmDir + " (emu vm golden create, then emu vm golden provision, publishes one)"
+	return "no golden image in " + vmDir + " (make one: emu vm golden create, then provision)"
 }
 
 // The Linux VM route's sizes (D-403): a session VM gets the container route's defaults unless the flags or policy say
@@ -214,7 +214,7 @@ func LinuxVMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error
 	}
 	host, err := hostMemory()
 	if err != nil {
-		return 0, false, sys.Errorf("cannot read the host's memory for the Linux VMs' memory cap (%v); set linux_vm_mem in policy.toml", err)
+		return 0, false, sys.Errorf("cannot read the host's memory (%v); set linux_vm_mem in policy.toml", err)
 	}
 	return host / uint64(sys.GiB) / 2, false, nil
 }

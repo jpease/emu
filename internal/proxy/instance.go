@@ -91,7 +91,7 @@ func CheckInstance(getenv func(string) string) error {
 			try = append(try, s.env+"="+s.example)
 		}
 	}
-	return sys.Refuse(fmt.Sprintf("the emu instance %q needs ports and network pools of its own: %s", name, strings.Join(problems, "; ")),
+	return sys.Refuse(fmt.Sprintf("the emu instance %q needs ports and network pools of its own\n  %s", name, strings.Join(problems, "\n  ")),
 		strings.Join(append(try, sys.Rerun()), " "))
 }
 

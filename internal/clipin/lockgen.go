@@ -232,7 +232,7 @@ func checkMatch(f Files, t tool.Tool, v string) error {
 			continue
 		}
 		if e.Link {
-			return refuse("the generated lock links %s to a local path, which no registry or integrity value covers", p)
+			return refuse("the generated lock links %s to a local path", p)
 		}
 		if e.Integrity == "" {
 			return refuse("the generated lock has no integrity value for %s", p)
@@ -248,7 +248,7 @@ func checkMatch(f Files, t tool.Tool, v string) error {
 	for _, p := range claudePlatforms {
 		dep := name + "-" + p
 		if claude.OptionalDependencies[dep] != v {
-			return refuse("claude-code %s does not list %s at %s, which its install script places the native binary from", v, dep, v)
+			return refuse("claude-code %s does not list %s at %s", v, dep, v)
 		}
 		if got := l.Packages["node_modules/"+dep].Version; got != v {
 			return refuse("the generated lock holds %s %q, not %s", dep, got, v)

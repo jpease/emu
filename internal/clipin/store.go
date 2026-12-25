@@ -297,12 +297,12 @@ func Resolve(st State, emb Files) (a Active, notes []string) {
 }
 
 func droppedNote(t tool.Tool, pin, matched string) string {
-	return fmt.Sprintf("emu now pins %s %s, at or past the %s you matched, so the override no longer applies", t, pin, matched)
+	return fmt.Sprintf("emu now pins %s %s, so your %s override no longer applies", t, pin, matched)
 }
 
 func suspendedNote(versions map[tool.Tool]string) string {
-	return "the CLI override (" + summary(versions) + ") is suspended: emu's pins changed since it was matched; " +
-		"the next emu run of the tool offers the match again, and " + ResetCommand + " removes it"
+	return "the CLI override (" + summary(versions) + ") is suspended: emu's pins changed\n" +
+		"  the next emu run of the tool offers the match again\n  this removes the override:\n" + sys.TryLine(ResetCommand)
 }
 
 // droppable are st's overrides emu's own pins (pins) have caught up with: pinned at a version other than the override
@@ -407,8 +407,7 @@ func (s Store) Commit(a Active) error {
 		return err
 	}
 	if now, _ := Resolve(st, a.Embedded); now.Digest() != a.From.Digest() {
-		return MatchError{Why: "the agent CLI pins changed while this match was building (another emu run matched a CLI, or " +
-			ResetCommand + " ran), so it wrote nothing; the next emu run matches on top of them"}
+		return MatchError{Why: "the agent CLI pins changed during this match, so it wrote nothing\n  the next emu run matches on top of them"}
 	}
 	pins, err := ParseManifest(a.Embedded.Package)
 	if err != nil {

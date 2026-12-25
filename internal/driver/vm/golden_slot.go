@@ -192,13 +192,13 @@ func (c memCap) over(others []string) (uint64, bool) {
 // tooBig refuses a VM that is bigger than the whole cap: it could never start, so it is never queued.
 func (c memCap) tooBig() error {
 	if c.mine+c.proxy > c.limit && c.mine <= c.limit {
-		return sys.Errorf("this Linux VM needs %d GiB and its proxy VM %d GiB, more together than linux_vm_mem's %d GiB (the Linux VMs' memory cap), so it can never start; lower its mem or raise linux_vm_mem in policy.toml",
+		return sys.Errorf("this VM can never start: over linux_vm_mem's %[3]d GiB\n  it needs %[1]d GiB and its proxy VM %[2]d GiB; lower mem or raise linux_vm_mem",
 			c.mine, c.proxy, c.limit)
 	}
 	if c.mine <= c.limit {
 		return nil
 	}
-	return sys.Errorf("this Linux VM needs %d GiB, more than linux_vm_mem's %d GiB (the Linux VMs' memory cap), so it can never start; lower its mem or raise linux_vm_mem in policy.toml",
+	return sys.Errorf("this VM can never start: it needs %d GiB, linux_vm_mem allows %d GiB\n  lower mem, or raise linux_vm_mem in policy.toml",
 		c.mine, c.limit)
 }
 
@@ -207,7 +207,7 @@ func (c memCap) full(used uint64, holders []string) string {
 	if c.reserve > 0 {
 		proxyVM = fmt.Sprintf(" and its proxy VM %d GiB", c.reserve)
 	}
-	return fmt.Sprintf("the Linux VMs' memory cap of %d GiB is reached: %d GiB in use (%s), and this VM needs %d GiB%s (linux_vm_mem in policy.toml)",
+	return fmt.Sprintf("Linux VM memory cap reached (linux_vm_mem %d GiB)\n  %d GiB in use (%s); this VM needs %d GiB%s",
 		c.limit, used, strings.Join(holders, "; "), c.mine, proxyVM)
 }
 

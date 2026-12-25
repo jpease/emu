@@ -128,8 +128,7 @@ func (o GoldenLinuxCommand) makeIn(ctx context.Context, c *config.Config, clis *
 		if o.DiskGB != 0 {
 			again += " --disk-gb " + strconv.Itoa(o.DiskGB)
 		}
-		return sys.Refuse("made the build bundle only: image.pin pins no session image for this emu's image sources (or an agent CLI override is active, which no published image carries), and emu build has built none from them; "+
-			"build it in a build VM, then make the golden with it", "emu build base && "+again)
+		return sys.Refuse("made only the build bundle: no session image for this emu yet", "emu build base && "+again)
 	}
 	return err
 }
@@ -142,7 +141,7 @@ func (g linuxGolden) fromLinuxPin(ctx context.Context, want string) error {
 		return err
 	}
 	if !ok {
-		return sys.Refuse(fmt.Sprintf("linux-image.pin names no published Linux image for this emu's image sources (asset digest %s)\n  in the emu checkout, build the image and make the golden from it:", want),
+		return sys.Refuse(fmt.Sprintf("no published Linux image for this emu (assets %s)\n  in the emu checkout:", want),
 			buildImageTry)
 	}
 	return g.fromPin(ctx, pin, linuximage.Client{HTTP: &http.Client{Timeout: 30 * time.Minute}})
@@ -220,7 +219,7 @@ func (g linuxGolden) fromFile(ctx context.Context, file string) error {
 func archiveAssets(archive string) string {
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(archive), "assets"))
 	if err != nil {
-		sys.Note("no assets file beside %s: the golden will record no image sources", archive)
+		sys.Note("the golden will record no image sources: no assets file beside %s", archive)
 		return ""
 	}
 	return strings.TrimSpace(string(b))
@@ -340,7 +339,7 @@ func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, 
 		return err
 	}
 	loaded, _ := bundleBytes(partial)
-	sys.Info("loaded the session images in %s; the golden's disk takes %s, %s of it theirs", time.Since(start).Round(time.Second), loaded, loaded-sealed)
+	sys.Info("loaded the session images in %s; golden disk %s, images %s", time.Since(start).Round(time.Second), loaded, loaded-sealed)
 	if err := publishLinuxGolden(partial, golden, known, assets, gi); err != nil {
 		return err
 	}
@@ -504,7 +503,7 @@ func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) 
 // image without ssh over vsock powers itself off unsealed and is refused (userData). A stop for any other reason fails,
 // with the end of the console.
 func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) error {
-	sys.Info("first boot of the Linux golden (cloud-init installs the keys, then the guest powers off; up to %s)", linuxFirstBoot)
+	sys.Info("first boot of the Linux golden (up to %s)", linuxFirstBoot)
 	deadline := time.Now().Add(linuxFirstBoot)
 	cmd := exec.CommandContext(ctx, g.exe, "run", bundle, "--cpus", strconv.Itoa(linuxFirstCPUs), "--mem-gb", strconv.Itoa(linuxFirstMemGB),
 		"--deadline", strconv.FormatInt(deadline.Unix(), 10), "--grace", "30", "--console", console)
@@ -517,7 +516,7 @@ func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) erro
 	if err == nil && !exists(filepath.Join(bundle, "Seed.iso")) {
 		b, err := os.ReadFile(console)
 		if err == nil && bytes.Contains(b, []byte(linuxNoVsockNote)) {
-			return sys.Refuse("this Linux image answers ssh only over a network device, which emu's Linux VMs no longer have: it was built from older image sources than this emu's\n  in the emu checkout, build the image and make the golden from it:",
+			return sys.Refuse("this Linux image is too old for this emu\n  in the emu checkout:",
 				buildImageTry)
 		}
 		return err
@@ -526,7 +525,7 @@ func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) erro
 	if err == nil {
 		err = errors.New(linuxSealedNote)
 	}
-	return sys.Errorf("the Linux golden's first boot failed (%v); the end of its console:\n%s", err, tail)
+	return sys.Errorf("the Linux golden's first boot failed (%v); console:\n%s", err, tail)
 }
 
 // consoleTail is the last n lines of the console file, or why there are none.

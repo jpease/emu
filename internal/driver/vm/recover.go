@@ -166,7 +166,7 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 	s.teardown(context.WithoutCancel(s.ctx), err != nil)
 	low := s.belowFloor()
 	if low && err != nil { // the clone is no worse for it, so no advice to discard it
-		return blocked(sys.Errorf("vm_dir's volume went below --min-free %s during the recovery (see above); the clone was not exported; free some space or lower --min-free", p.floor))
+		return blocked(sys.Errorf("the clone was not exported: vm_dir's volume went below --min-free %s\n  free space or lower --min-free", p.floor))
 	}
 	if low || s.egressLost.Load() {
 		return err
@@ -182,7 +182,7 @@ func interrupted(err error) bool {
 
 // discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: the one way short of
 // deleting the whole workspace to get rid of a clone that keeps failing.
-const discardAdvice = "emu run --fresh --force discards the clone and the work in it that was never exported (home.tar and the logins stay)"
+const discardAdvice = "emu run --fresh --force discards the clone and its unexported work\n  home.tar and the logins stay"
 
 // blockedError marks a boot that could not start for a reason outside the clone: a busy slot, the host's VM limit, a
 // host setup the VM needs. The clone is no worse for it, so a recovery that fails this way does not suggest discarding it.
@@ -208,9 +208,9 @@ func leftoverFailure(clone, what string, err error, note, try string) error {
 		try = "\n" + sys.TryLine(try)
 	}
 	if errors.As(err, &blockedError{}) {
-		return sys.Errorf("%s was left unexported by an earlier session and cannot be booted to export it right now (%v); %s%s", clone, err, note, try)
+		return sys.Errorf("%s was left unexported by an earlier session and cannot boot right now\n  %v\n  %s%s", clone, err, note, try)
 	}
-	return sys.Errorf("%s was left unexported by an earlier session and %s (%v); %s\n  %s%s", clone, what, err, note, discardAdvice, try)
+	return sys.Errorf("%s was left unexported by an earlier session: %s\n  %v\n  %s\n  %s%s", clone, what, err, note, discardAdvice, try)
 }
 
 // recoverLeftovers exports, oldest first, the clones of p's workspace an earlier session left unexported, before emu
@@ -267,7 +267,7 @@ func (d *Driver) removeUnstarted(clones []string) error {
 		if err := d.fx.removeAll(b); err != nil {
 			return err
 		}
-		sys.Info("deleted %s: its session was killed before the workspace was in the guest, so it holds nothing the store lacks", b)
+		sys.Info("deleted %s: its session died before the guest had the workspace; nothing lost", b)
 	}
 	return nil
 }
@@ -332,7 +332,7 @@ func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	}
 	dropped, err := proxy.ReapSlotHosts(ctx, d.c, held, d.reconfigure)
 	for _, l := range dropped {
-		sys.Info("dropped the repo hosts on VM slot %d: its session %s of %s (pid %d) ended without dropping them", l.Slot, l.Session, l.Slug, l.PID)
+		sys.Info("dropped the repo hosts left on VM slot %d by session %s of %s (pid %d)", l.Slot, l.Session, l.Slug, l.PID)
 	}
 	return err
 }

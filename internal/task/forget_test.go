@@ -176,8 +176,8 @@ func TestForgetKeepsRefsOfWorkNotLandedAndRefusesUnimportedWork(t *testing.T) {
 	}
 
 	out, err := r.forget(ForgetOptions{Names: []repo.TaskName{taskName(t, "i73")}})
-	if err != nil || !strings.Contains(out, "forgot task i73 (workspace "+i73.Slug.String()+"): its workspace and record; its imported refs under "+
-		i73.RefPrefix()+" stay, as 1 branch of its work is not landed\n") {
+	if err != nil || !strings.Contains(out, "forgot task i73 (workspace "+i73.Slug.String()+"): its workspace and record\n  kept: its imported refs under "+
+		i73.RefPrefix()+" (1 branch not landed)\n") {
 		t.Errorf("forget i73 = %q, %v", out, err)
 	}
 	if r.hasTask(t, "i73") || r.refs(t, i73) != i73.RefPrefix()+"feat/73" {
@@ -249,7 +249,7 @@ func TestForgetAfterABackendFailure(t *testing.T) {
 	r.b.onDestroy = func(repo.Slug) error { return errors.New("the volume is busy") }
 
 	_, err := r.forget(ForgetOptions{Landed: true})
-	if err == nil || !strings.Contains(err.Error(), "cannot remove task i72 (workspace "+i72.Slug.String()+"): the volume is busy; its imported refs were deleted") ||
+	if err == nil || !strings.Contains(err.Error(), "cannot remove task i72 (workspace "+i72.Slug.String()+"): the volume is busy\n  deleted: its imported refs (the work is landed)\n  kept: its workspace and record") ||
 		!strings.Contains(err.Error(), "\n  try: emu task forget i72 ") {
 		t.Errorf("forget --landed with a failing backend = %v; want the failure named with the retry", err)
 	}
@@ -305,7 +305,7 @@ func TestListHidesOldTasksTheCheckCannotPlace(t *testing.T) {
 	}
 	r.out.Reset()
 	if err := List(r.h, ListOptions{RepoArg: r.root}); err != nil ||
-		!strings.Contains(r.out.String(), "hidden: 1 task (stale) finished over 14 days ago with work the conflict check cannot place") {
+		!strings.Contains(r.out.String(), "hidden: 1 task (stale), over 14 days old with work that conflicts or could not be checked") {
 		t.Errorf("task ls text = %q, %v; want the hidden task named", r.out, err)
 	}
 }

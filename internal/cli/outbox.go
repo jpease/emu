@@ -674,7 +674,7 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 		return err
 	}
 	if len(ob.live) > 0 {
-		sys.Note("a session of %s is running; it may add or change drafts after this listing", ob.owner())
+		sys.Note("a session of %s is running; the drafts may still change", ob.owner())
 	}
 	if con.CanAsk() {
 		// One reader for every question, so a buffered answer is never lost between them.
@@ -737,7 +737,7 @@ func (ob outbox) notSent(out []ghctx.Outcome, changed []string, asked map[string
 		errs = append(errs, sys.Errorf("%d draft(s) not sent: refused (the reasons are above)", refused))
 	}
 	if len(changed) > 0 {
-		errs = append(errs, sys.Errorf("%d draft(s) not sent: changed since review; list them, then read one\n%s\n%s", len(changed),
+		errs = append(errs, sys.Errorf("%d draft(s) not sent: changed since review; read them again\n%s\n%s", len(changed),
 			sys.TryLine(ob.command("").Command), sys.TryLine(ob.command("", "--show", "NAME").Command)))
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -776,7 +776,7 @@ func (ob outbox) heldError(out []ghctx.Outcome) error {
 	if held == 0 {
 		return nil
 	}
-	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have reached GitHub (each held line says what to check; then answer at a terminal)\n%s", held, sys.TryLine(ob.command("", "--file").Command))
+	return sys.Errorf("%d draft(s) not sent: an earlier send may have reached GitHub\n  check what each held line says, then answer at a terminal\n%s", held, sys.TryLine(ob.command("", "--file").Command))
 }
 
 // confirmFiling asks for the owner's go-ahead: --yes needs the unattended override and reviewed drafts, otherwise the
@@ -787,8 +787,8 @@ func (ob outbox) confirmFiling(yes bool, rv reviewedSet, con sys.Console) error 
 			return err
 		}
 		if rv.empty() {
-			return sys.Refuse("emu outbox --file --yes sends only drafts you have read: pass --sum NAME=SHA256 for each, or --reviewed DIGEST "+
-				"(both are printed by emu outbox)", ob.review())
+			return sys.Refuse("emu outbox --file --yes sends only drafts you have read\n"+
+				"  pass --sum NAME=SHA256 for each, or --reviewed DIGEST", ob.review())
 		}
 	} else if err := con.Gate("emu outbox --file confirms every draft", ob.review()); err != nil {
 		return err
@@ -804,7 +804,7 @@ func (ob outbox) refuseFiling() error {
 	}
 	if ob.target.IsZero() {
 		file := cmp.Or(ob.policyFile, policy.PolicyFile)
-		return sys.Refuse(fmt.Sprintf("no issues_repo for %s: filing needs it; %s", ob.root, policy.IssuesRepoFix(file, ob.root.Root)),
+		return sys.Refuse(fmt.Sprintf("no issues_repo for %s, so nothing was filed\n  %s", ob.root, policy.IssuesRepoFix(file, ob.root.Root)),
 			policy.EditPolicyTry(file))
 	}
 	return nil
@@ -834,8 +834,8 @@ func (ob outbox) noteFiled(drafts []ghctx.Draft, out []ghctx.Outcome, err error)
 // checkAccept refuses --accept-secret without a person at a terminal; policy's unattended_overrides does not cover it.
 func (ob outbox) checkAccept(con sys.Console) error {
 	if len(ob.accept) > 0 && (!con.CanAsk() || !con.OutTTY) {
-		return sys.Refuse("emu outbox --file --accept-secret overrides a security check and needs a person at a terminal "+
-			"(policy.toml unattended_overrides does not cover it); review what the scan flagged", ob.review())
+		return sys.Refuse("emu outbox --file --accept-secret needs a person at a terminal\n"+
+			"  check what the secret scan flagged", ob.review())
 	}
 	return nil
 }
@@ -891,7 +891,7 @@ func interrupted(con sys.Console, target ghctx.Repo) func(ghctx.Draft, string) (
 		did, look := d.MayHaveDone(target)
 		sys.Say(con.Out, sys.WarnLine, "an earlier send of %s was interrupted (%s) and may have %s.\n  Check %s before answering.",
 			sys.SanitizeLine(d.File), since, did, look)
-		_, _ = io.WriteString(con.Out, "Send it again, mark it as filed (it is there; it will not be sent), or skip it? [s]end again / [m]ark filed / [N]o skip: ")
+		_, _ = io.WriteString(con.Out, "Send again, mark as filed (it is there; not sent), or skip? [s]end again / [m]ark filed / [N]o skip: ")
 		line, err := r.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return ghctx.Hold, err
@@ -914,7 +914,7 @@ func lockVisibly(c *config.Config, name, what string, w io.Writer) (func(), erro
 	if !errors.Is(err, config.ErrLockBusy) {
 		return unlock, err
 	}
-	sys.Say(w, sys.NoteLine, "another %s of this repo is running, maybe waiting at a prompt; waiting for it to finish", what)
+	sys.Say(w, sys.NoteLine, "another %s of this repo is running; waiting for it to finish", what)
 	return c.LockFile(name)
 }
 

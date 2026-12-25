@@ -72,7 +72,7 @@ func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline tim
 		}
 	}
 	if !cred.Expires.IsZero() && cred.Expires.Before(deadline) {
-		prep.Notes = append(prep.Notes, fmt.Sprintf("the %s login's access token expires at %s, before this session's deadline (%s); %s then fails with an authorization error and the session must be started again",
+		prep.Notes = append(prep.Notes, fmt.Sprintf("the %s login's token expires at %s, before this session's deadline (%s)\n  %s then fails; start the session again",
 			p.Tool(), stamp(cred.Expires), stamp(deadline), p.Tool()))
 	}
 	if prep.Files, err = p.Session(b, now); err != nil {
@@ -110,13 +110,13 @@ func refresh(ctx context.Context, s Store, p Provider, c Doer, b []byte, cred Cr
 	nb, ncred, err := exchange(ctx, p, c, s.Dir(), b, pin, now)
 	if err != nil {
 		if !cred.Expires.IsZero() && cred.Expires.After(now.Add(Margin)) {
-			prep.Notes = append(prep.Notes, fmt.Sprintf("could not refresh the %s login (%v); the session gets the current access token, valid until %s", p.Tool(), err, stamp(cred.Expires)))
+			prep.Notes = append(prep.Notes, fmt.Sprintf("could not refresh the %s login (%v)\n  the session's access token is valid until %s", p.Tool(), err, stamp(cred.Expires)))
 			return b, cred, nil
 		}
 		return nil, Credential{}, sys.Refuse(fmt.Sprintf("could not refresh the %s login (%v), and its access token has expired", p.Tool(), err), "emu login add "+string(p.Tool()))
 	}
 	if err := s.writeCred(nb); err != nil {
-		prep.Notes = append(prep.Notes, fmt.Sprintf("refreshed the %s login but could not save it (%v); the stored refresh token may now be spent, and if the next session's refresh fails, log in again\n%s", p.Tool(), err, sys.TryLine("emu login add "+string(p.Tool()))))
+		prep.Notes = append(prep.Notes, fmt.Sprintf("refreshed the %s login but could not save it (%v)\n  if the next session's refresh fails, log in again\n%s", p.Tool(), err, sys.TryLine("emu login add "+string(p.Tool()))))
 	}
 	return nb, ncred, nil
 }

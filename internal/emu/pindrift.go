@@ -84,8 +84,8 @@ func pinDrift(root string, n imageext.Name, pins map[string]string) []string {
 			have = majorOf(built)
 		}
 		if have != want {
-			out = append(out, n.Tag()+" was built with "+c.pin+"="+built+", but "+c.what+" has "+want+"; edit "+
-				"~/.config/emu/images/"+string(n)+"/pins, then rebuild it\n"+sys.TryLine("emu build "+string(n)))
+			out = append(out, n.Tag()+" was built with "+c.pin+"="+built+", but "+c.what+" has "+want+
+				"\n  fix: set "+c.pin+" in ~/.config/emu/images/"+string(n)+"/pins, then rebuild\n"+sys.TryLine("emu build "+string(n)))
 		}
 	}
 	return out

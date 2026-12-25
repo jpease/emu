@@ -127,9 +127,9 @@ func checkImageAssets(image, have, want, override string) error {
 		return nil
 	}
 	if override != "" {
-		return sys.Refuse(fmt.Sprintf("image %s was not built with your agent CLI override (%s), or predates an emu update", image, override), "emu build refresh")
+		return sys.Refuse(fmt.Sprintf("image %s is stale or lacks your agent CLI override (%s)", image, override), "emu build refresh")
 	}
-	return sys.Refuse(fmt.Sprintf("image %s was not built by this version of emu (it predates an emu update or was built by another build)", image), "emu build refresh")
+	return sys.Refuse(fmt.Sprintf("image %s was not built by this version of emu", image), "emu build refresh")
 }
 
 // imageAssetsLabel is image's LabelAssets value; ok is false when the local store lacks the image. ctx is the trace

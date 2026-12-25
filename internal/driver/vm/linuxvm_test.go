@@ -49,7 +49,7 @@ func TestLinuxMemoryCap(t *testing.T) {
 	}
 	defer a.release()
 	_, why, err := linuxSlots.tryMem(host, "app-2 session", memCap{limit: 6, mine: 4})
-	if err != nil || !strings.Contains(why, "memory cap of 6 GiB") || !strings.Contains(why, "app-1 session") {
+	if err != nil || !strings.Contains(why, "linux_vm_mem 6 GiB") || !strings.Contains(why, "app-1 session") {
 		t.Errorf("over the cap: %q, %v", why, err)
 	}
 	if held, _ := linuxSlots.held(host); len(held) != 1 {
@@ -95,7 +95,7 @@ func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, "", &memCap{limit: 4, mine: 6})
-	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, more than linux_vm_mem's 4 GiB") {
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, linux_vm_mem allows 4 GiB") {
 		t.Fatalf("err %v (ctx %v); want the size refused at once, naming linux_vm_mem", err, ctx.Err())
 	}
 }
@@ -144,7 +144,7 @@ func TestLinuxDoctor(t *testing.T) {
 	if err := os.Remove(filepath.Join(vmDir, linuxGoldenPrefix+"abcdef012345.bundle", vsockFile)); err != nil {
 		t.Fatal(err)
 	}
-	if p := linuxRouteProblems(k, vmDir, want, wantImage); len(p) != 1 || !strings.Contains(p[0], "only over a network device") || !strings.Contains(p[0], "(run: emu vm golden linux)") {
+	if p := linuxRouteProblems(k, vmDir, want, wantImage); len(p) != 1 || !strings.Contains(p[0], "too old for this emu") || !strings.Contains(p[0], "(run: emu vm golden linux)") {
 		t.Errorf("a golden without ssh over vsock: problems %q", p)
 	}
 	k, vmDir = setup(t, "", "", true, "")
@@ -164,9 +164,9 @@ func TestLinuxDoctor(t *testing.T) {
 		{name: "no pin", pin: "\n", assets: want, image: wantImage, keys: true, want: "pins no host key for " + hostKeyAlias},
 		{name: "no image sources", pin: good, image: wantImage, keys: true, want: "records no image sources"},
 		{name: "other image sources", pin: good, assets: "fedcba9876543210", image: wantImage, keys: true, want: "was made from Linux image sources fedcba9876543210, this emu's are " + want},
-		{name: "no session image", pin: good, assets: want, keys: true, want: "holds no session image (made before emu loaded one into the Linux golden) (run: emu vm golden linux)"},
+		{name: "no session image", pin: good, assets: want, keys: true, want: "holds no session image (run: emu vm golden linux)"},
 		{name: "stale session image", pin: good, assets: want, image: "fedcba9876543210", keys: true,
-			want: "holds the session image emu:latest built from image sources fedcba9876543210, this emu's are " + wantImage + " (image.pin) (run: emu vm golden linux)"},
+			want: "holds an older session image, emu:latest\n  assets: image fedcba9876543210, this emu " + wantImage + " (image.pin) (run: emu vm golden linux)"},
 		{name: "no keys", pin: good, assets: want, image: wantImage, want: "admin_ed25519 is missing"},
 	} {
 		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys, tc.image)

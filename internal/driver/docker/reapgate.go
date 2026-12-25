@@ -91,7 +91,7 @@ func holdMarker(stateDir string, now time.Time) error {
 	}
 	f, err := lockMarker(path, reapWait, nil)
 	if err != nil {
-		return sys.Errorf("cannot mark %s, so emu reap would not watch what this creates: %v", path, err)
+		return sys.Errorf("cannot mark %s for emu reap: %v", path, err)
 	}
 	_ = os.Chtimes(path, now, now) // best effort: a stale time only shortens the settle
 	if reapMarks.held == nil {

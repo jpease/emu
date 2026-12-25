@@ -218,7 +218,7 @@ func TestQuarantinedText(t *testing.T) {
 	}
 	var vmOnly bytes.Buffer
 	printQuarantined(&vmOnly, c, repopkg.Path{Root: "/r/app"}, slug, nil, workspace.Quarantine{})
-	if strings.Contains(vmOnly.String(), "container route") || !strings.Contains(vmOnly.String(), "Linux VM route: the store") {
+	if strings.Contains(vmOnly.String(), "container route") || !strings.Contains(vmOnly.String(), "Linux VM route: ") {
 		t.Errorf("a host without a container route:\n%s", vmOnly.String())
 	}
 	hostDrivers = func(c *config.Config) driver.Registry {
@@ -229,7 +229,7 @@ func TestQuarantinedText(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{"--network none", " -v emu-ws-" + slug.String() + ":/inspect/work:ro ",
 		" -v emu-home-" + slug.String() + ":/inspect/home:ro ", " --read-only ", "--entrypoint bash emu:latest --norc --noprofile",
-		"Linux VM route: the store " + linuxStore + " holds",
+		"Linux VM route: " + linuxStore + " holds",
 		"emu quarantine --lift /r/app", "emu rm --force /r/app", "emu log /r/app"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("text lacks %q:\n%s", want, out)
@@ -255,7 +255,7 @@ func TestLiveVMsChecksEveryVMBackend(t *testing.T) {
 	}
 	t.Cleanup(func() { hostDrivers = old })
 	errs := liveVMs(&config.Config{}, slug)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "VM app-1.bundle still running for "+slug.String()) {
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "VM app-1.bundle is still running for "+slug.String()) {
 		t.Errorf("liveVMs = %v; want the Linux VM named", errs)
 	}
 }

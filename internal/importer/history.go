@@ -50,7 +50,7 @@ func parseLogRaw(out string) ([]commitChange, error) {
 			return nil, err
 		}
 		if len(cs)+len(es) > maxRawEntries {
-			return nil, sys.Errorf("the commits change over %d paths in all; emu import refuses so large a history", maxRawEntries)
+			return nil, sys.Errorf("the commits change over %d paths in all, more than emu import takes", maxRawEntries)
 		}
 		for _, c := range es {
 			cs = append(cs, commitChange{commit, c})

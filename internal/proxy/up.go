@@ -134,7 +134,8 @@ func planUp(running bool, have, want string, live int) (upPlan, error) {
 		return upKeep, nil
 	}
 	if live > 0 {
-		return upKeep, sys.Refuse(fmt.Sprintf("the proxy is running an older allowlist; emu reload restarts it (live sessions: %d)", live), "emu reload")
+		return upKeep, sys.Refuse(fmt.Sprintf("the proxy has an older allowlist, so no session can start (live sessions: %d)\n"+
+			"  restarting it cuts the open connections of running sessions", live), "emu reload")
 	}
 	return upRecreate, nil
 }

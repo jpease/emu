@@ -147,12 +147,12 @@ func (s State) Err(n Name) error {
 // Warning is the note a session gets for a stale image; "" otherwise.
 func (s State) Warning(n Name, base string) string {
 	if s == Edited {
-		return n.Tag() + " was built from an earlier definition of the extension (its Dockerfile, pins or context files changed since); it runs without the edit until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
+		return n.Tag() + " runs without your edits to the extension until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
 	}
 	if s != Stale {
 		return ""
 	}
-	return n.Tag() + " was built on an earlier " + base + "; it keeps that base's tools (agent CLIs, toolchains) until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
+	return n.Tag() + " keeps the tools of an earlier " + base + " until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
 }
 
 // Reason is s in a few words, for a message that names the build command on a try line of its own.

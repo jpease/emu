@@ -68,7 +68,7 @@ func TestRefScripts(t *testing.T) {
 func TestBlockedText(t *testing.T) {
 	t.Parallel()
 	got := blockedText("/r", []head{{branch: "f", sha: "abc"}}, "")
-	want := "Nothing imported. Review the branches that change hooks or agent config, commit a context path, or carry a secret:\n" +
+	want := "Nothing imported. Review the blocked branches:\n" +
 		"  git -C " + sys.ShellQuote("/r") + " log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc    # f\n"
 	if got != want {
 		t.Errorf("blockedText = %q, want %q", got, want)
@@ -113,7 +113,7 @@ func TestImportedText(t *testing.T) {
 		if !strings.Contains(got, "moved main: 111111111111..abc\n") {
 			t.Errorf("%s: no move note: %q", tc.name, got)
 		}
-		if !strings.HasSuffix(got, "the merge would run the agent's hooks.\n") {
+		if !strings.HasSuffix(got, "Hooks off: otherwise the merge may run the agent's hooks.\n") {
 			t.Errorf("%s: missing merge advice: %q", tc.name, got)
 		}
 	}

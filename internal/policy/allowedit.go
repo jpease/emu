@@ -149,7 +149,7 @@ func danglingTarget(path string) (string, error) {
 		return path, nil
 	}
 	if _, err := os.Stat(filepath.Dir(path)); err != nil {
-		return "", sys.Errorf("the policy file is a symlink to %s, whose directory does not exist; create it or fix the link", path)
+		return "", sys.Errorf("the policy file links into a missing directory: %s\n  fix: create it or fix the link", path)
 	}
 	return path, nil
 }

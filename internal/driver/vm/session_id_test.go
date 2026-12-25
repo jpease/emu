@@ -78,7 +78,7 @@ func TestSessionIDMismatchRefuses(t *testing.T) {
 	r.seed()
 	r.idReply = strings.Repeat("ab", 32)
 	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "another session identity") {
+	if err == nil || !strings.Contains(err.Error(), "another VM answers") {
 		t.Fatalf("err %v; want the mismatch refused", err)
 	}
 	got := r.log()
@@ -98,7 +98,7 @@ func TestSessionIDAbsentRefusesAfterTheWait(t *testing.T) {
 	r.idReply = "absent"
 	r.d.idLimit = 10 * time.Second
 	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "did not report this boot's session identity") || !strings.Contains(err.Error(), "10s") {
+	if err == nil || !strings.Contains(err.Error(), "reported no session identity") || !strings.Contains(err.Error(), "10s") {
 		t.Fatalf("err %v; want the absent identity refused after the wait", err)
 	}
 	got := r.log()
@@ -119,7 +119,7 @@ func TestGoldenWithoutSessionIDRefused(t *testing.T) {
 	}
 	_, err := r.runSession(r.opts())
 	var ref sys.Refusal
-	if !errors.As(err, &ref) || ref.Try != "emu vm golden provision" || !strings.Contains(ref.What, "predates the per-session identity") {
+	if !errors.As(err, &ref) || ref.Try != "emu vm golden provision" || !strings.Contains(ref.What, "cannot prove which VM answers") {
 		t.Fatalf("err %v; want a refusal naming emu vm golden provision", err)
 	}
 	if got := r.log(); len(got) != 0 {
@@ -131,7 +131,7 @@ func TestGoldenWithoutSessionIDRefused(t *testing.T) {
 	if fi, _ := statfsInfo(r.vmDir); fi.typ != "apfs" {
 		t.Skipf("temp dir on %s; vm_dir must be APFS", fi.typ)
 	}
-	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "predates the per-session identity") {
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "cannot prove which VM answers") {
 		t.Errorf("doctor: %v; want the old golden named", err)
 	}
 }
@@ -160,7 +160,7 @@ func TestDoctorChecksSessionID(t *testing.T) {
 	e := goldenEnv(r)
 	golden := filepath.Join(r.vmDir, testGolden)
 	r.idReply = strings.Repeat("cd", 32)
-	if err := e.bootCheck(context.Background(), golden, "admin"); err == nil || !strings.Contains(err.Error(), "another session identity") {
+	if err := e.bootCheck(context.Background(), golden, "admin"); err == nil || !strings.Contains(err.Error(), "another VM answers") {
 		t.Fatalf("doctor: %v; want the mismatch refused", err)
 	}
 	checkShareGone(t, r)
@@ -254,7 +254,7 @@ func TestSessionIDWithoutHostKeyRefuses(t *testing.T) {
 	r.seed()
 	r.idReply = "nokey"
 	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "not its new host key") || !strings.Contains(err.Error(), "emu vm golden provision") {
+	if err == nil || !strings.Contains(err.Error(), "reported no new host key") || !strings.Contains(err.Error(), "emu vm golden provision") {
 		t.Fatalf("err %v; want the missing host key refused, naming emu vm golden provision", err)
 	}
 	checkNothingPushed(t, r.log())

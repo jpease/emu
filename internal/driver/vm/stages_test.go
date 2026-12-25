@@ -56,7 +56,7 @@ func TestEmuVMStaleNamesAnEmuVMWithoutTheStartLineFormat(t *testing.T) {
 	if got := emuVMStale(cur); got != "" {
 		t.Errorf("current emu-vm: %q", got)
 	}
-	if got := emuVMStale(old); !strings.Contains(got, old) || !strings.Contains(got, startLineProtocol) || !strings.Contains(got, "just install") {
+	if got := emuVMStale(old); !strings.Contains(got, old) || !strings.Contains(got, "just install") {
 		t.Errorf("old emu-vm: %q, want it named with the fix", got)
 	}
 }

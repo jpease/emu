@@ -159,13 +159,13 @@ func TestSendBaseNarrowsTheSendGateToAnImportedTask(t *testing.T) {
 		plain   bool   // a send without --base goes through
 	}{
 		{"a session that exited non-zero", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session exited 1; nothing imported", Exit: &exit1},
-			retryResume, []string{"send", "import"}, "task fix-login's session exited 1, so nothing of it was imported: --base resets", true},
+			retryResume, []string{"send", "import"}, "task fix-login's session exited 1, so nothing of it was imported; nothing sent\n  --base would leave behind", true},
 		{"a resumed session that never started", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start", Exit: &exit1, StartFailed: true},
-			retrySend, []string{"send", "import"}, "task fix-login is ended: --base resets", true},
+			retrySend, []string{"send", "import"}, "task fix-login is ended; nothing sent\n  --base would leave behind", true},
 		{"a session cancelled after it exited non-zero", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel)", Exit: &exit143, Cancel: true},
-			retryResume, []string{"send", "import"}, "task fix-login was cancelled, so its session's work was not imported: --base resets", true},
+			retryResume, []string{"send", "import"}, "task fix-login was cancelled, so its session's work was not imported; nothing sent\n  --base would leave behind", true},
 		{"a runner that died", workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the task's runner exited without recording an end"},
-			retryNone, []string{"import"}, "a send resumes a waiting task", false},
+			retryNone, []string{"import"}, "task fix-login cannot take a send", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, calls := baseFlow(t)

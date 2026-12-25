@@ -81,9 +81,9 @@ func taskChecks(t taskDoctor) []doctorCheck {
 		netSrc = string(e.Source)
 	}
 	if net == proxy.NetDev {
-		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net dev (%s): the model API, GitHub, emu's registry proxy and the allow_dev hosts", netSrc), ""))
+		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net dev (%s): model API, GitHub, registry proxy, allow_dev hosts", netSrc), ""))
 	} else {
-		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net llm (%s): the model API and the allow_llm hosts only; no GitHub and no package registry", netSrc), ""))
+		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net llm (%s): the model API and allow_llm hosts only", netSrc), ""))
 	}
 	out = append(out, langChecks(t, net, table)...)
 
@@ -105,10 +105,10 @@ func taskChecks(t taskDoctor) []doctorCheck {
 
 	if v := t.policy.VerifySetting(t.root); len(v) > 0 {
 		limit, _ := effectiveOf(v, "verify_timeout")
-		out = append(out, check("verify", checkOK, fmt.Sprintf("%q, verify_timeout %s (%s): the import runs it on each branch, with emu's registry proxy as its only network",
+		out = append(out, check("verify", checkOK, fmt.Sprintf("%q, verify_timeout %s (%s)",
 			v[0].Value, limit.Value, limit.Source), ""))
 	} else {
-		c := check("verify", checkMissing, "not set: the import does not check a task's branches",
+		c := check("verify", checkMissing, "not set: imported task branches are not tested",
 			`verify = "<the repo's test command>" in `+table)
 		c.Brief = "verify: imported branches are not tested"
 		out = append(out, c)
@@ -128,7 +128,7 @@ func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck 
 		c := doctorCheck{Route: doctorTasks, Name: r.name, State: checkOK, Detail: r.dev}
 		if net != proxy.NetDev {
 			c.State, c.Brief = checkMissing, r.name+": no package registry"
-			c.Detail = "llm gives a worker no registry, so it cannot fetch what the workspace does not already hold (vendored dependencies still work)"
+			c.Detail = "no package registry on task_net llm"
 			c.Fix = `task_net = "dev" in ` + table
 		}
 		out = append(out, c)
@@ -163,8 +163,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
 		Brief: "memory: tasks cannot all run at once, so some queue",
-		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + the %d GiB proxy VM is %d GiB, over the Linux VM memory cap of %d GiB (%s): the %d sessions cannot run at once, and the others queue",
-			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source, n),
+		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): sessions queue",
+			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
 		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
 }
 
@@ -173,11 +173,11 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 func issuesRepoCheck(t taskDoctor, table string) doctorCheck {
 	c := doctorCheck{Route: doctorTasks, Name: "issues_repo"}
 	if e, ok := effectiveOf(t.settings, "issues_repo"); ok {
-		c.Detail = fmt.Sprintf("%s (%s): task_start may stage its issues, and emu outbox --file files a task's drafts there", e.Value, e.Source)
+		c.Detail = fmt.Sprintf("%s (%s)", e.Value, e.Source)
 		return c
 	}
 	c.State = checkMissing
-	c.Detail = "not set: task_start with issues is refused, and emu outbox --file cannot file a task's drafts"
+	c.Detail = "not set: tasks cannot take issues or file drafts"
 	c.Brief = "issues: tasks cannot take them"
 	c.Fix = `issues_repo = "OWNER/NAME" in ` + table
 	return c
@@ -203,8 +203,8 @@ func keyChecks(t taskDoctor) []doctorCheck {
 		case !held:
 			out = append(out, doctorCheck{Route: doctorTasks, Name: "key " + name, State: checkMissing,
 				Brief:  name + " tasks: no API key",
-				Detail: "task_tools lists " + name + " but the env file holds no key for it, and a task's empty HOME holds no login, so a start with --tool " + name + " cannot authenticate",
-				Fix:    "add CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) or ANTHROPIC_API_KEY=... to the env file (docs/guides/credentials.md)"})
+				Detail: "no key in the env file, so --tool " + name + " tasks cannot log in",
+				Fix:    "add CLAUDE_CODE_OAUTH_TOKEN=... (`claude setup-token`) or ANTHROPIC_API_KEY=... to the env file"})
 		}
 	}
 	return out
@@ -222,7 +222,7 @@ func loginChecks(t taskDoctor) []doctorCheck {
 		}
 		out = append(out, doctorCheck{Route: doctorTasks, Name: "login " + name, State: checkMissing,
 			Brief:  name + " tasks: no shared login",
-			Detail: "task_tools lists " + name + " but emu login ls holds no shared login for it, so a start with --tool " + name + " fails when the session authenticates",
+			Detail: "no shared login, so --tool " + name + " tasks cannot log in",
 			Fix:    "emu login add " + name})
 	}
 	return out
@@ -241,7 +241,7 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 	switch {
 	case err != nil:
 		why = sys.RefusalOf(err.Error()).What
-		fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `; task_tools = { claude = [] } there lets a start pick the tool`
+		fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `, or task_tools = { claude = [] } and pass --tool`
 	case !canAuthenticate(t, opts.Tool):
 		why, fix = noCredential(opts.Tool)
 	default:
@@ -253,7 +253,7 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 		if hasList {
 			c.Detail += "--tool and --model may pick from task_tools (" + listed.Value + ")"
 		} else {
-			c.Detail += "no task_tools, so --tool and --model are refused"
+			c.Detail += "no task_tools: --tool and --model are refused"
 		}
 		return c
 	}
@@ -285,12 +285,12 @@ func canAuthenticate(t taskDoctor, tl tool.Tool) bool {
 
 // noCredential says that a task of tl could not authenticate, and how the owner gives it a credential.
 func noCredential(tl tool.Tool) (why, fix string) {
-	why = fmt.Sprintf("a %s task cannot authenticate: there is no shared login or env file key for it, and its empty HOME holds no login", tl)
+	why = fmt.Sprintf("a %s task cannot authenticate: no shared login or env file key", tl)
 	if _, ok := login.For(string(tl)); ok {
 		return why, "emu login add " + string(tl)
 	}
 	if tl == tool.ToolClaude {
-		return why, "add CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) or ANTHROPIC_API_KEY=... to the env file (docs/guides/credentials.md)"
+		return why, "add CLAUDE_CODE_OAUTH_TOKEN=... (`claude setup-token`) or ANTHROPIC_API_KEY=... to the env file"
 	}
 	return why, "add its API key to the env file (docs/guides/credentials.md)"
 }
@@ -309,8 +309,8 @@ func proxyCheck(state func() (bool, string, error)) doctorCheck {
 	case stale != "":
 		c.State = checkMissing
 		c.Brief = "proxy: out of date, so starts are refused while a session runs"
-		c.Detail = "the running proxy serves an older allowlist than this emu and policy render (after an upgrade or a global allow_* edit); a start is refused while any session runs"
-		c.Fix = "emu reload (sessions already running lose their open connections while it restarts)"
+		c.Detail = "serves an older allowlist; starts are refused while a session runs"
+		c.Fix = "emu reload (drops running sessions' open connections)"
 	default:
 		c.Detail = "serves the current allowlist"
 	}

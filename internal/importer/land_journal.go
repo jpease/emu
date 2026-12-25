@@ -293,7 +293,7 @@ func checkStep(ref string, s LandStep, head, journal string, later bool) error {
 		return err
 	}
 	if curRef != ref || cur != head {
-		return sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed",
+		return sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation; nothing landed\n  confirmed %s at %s, now %s at %s",
 			repo, strings.TrimPrefix(ref, "refs/heads/"), short12(head), strings.TrimPrefix(curRef, "refs/heads/"), short12(cur)),
 			"emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
@@ -310,7 +310,7 @@ const notPushed = "Nothing was pushed: git push stays yours.\n"
 func landedText(j LandJournal) string {
 	into := strings.TrimPrefix(j.Ref, "refs/heads/")
 	if j.Mode == workspace.LandApply {
-		return fmt.Sprintf("Applied %s to %s in %s as staged changes; HEAD is still %s. Commit them (and sign them) with git commit.\n",
+		return fmt.Sprintf("Applied %s to %s in %s as staged changes.\n  HEAD is still %s; commit (and sign) them with git commit\n",
 			short12(j.Commit), into, j.Root, short12(j.Head))
 	}
 	return fmt.Sprintf("Landed %s in %s of %s by merge, hooks off; %s is now %s.\n", short12(j.Commit), into, j.Root, into, short12(j.Result))
@@ -342,7 +342,7 @@ func seriesStopped(p LandPlan, i int) string {
 	if p.NewBranch && i == 0 {
 		newBranch = "--new-branch "
 	}
-	b += "To land the rest behind a new confirmation once the stop is dealt with\n" +
+	b += "Once that is fixed, land the rest (with a new confirmation):\n" +
 		sys.TryLine("emu land "+newBranch+strings.Join(args, " ")+repoSuffix(s.Target.RepoArg)) + "\n"
 	if i > 0 {
 		b += notPushed
@@ -577,7 +577,7 @@ func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(La
 			return true, err
 		}
 		if built {
-			say("recorded", j, fmt.Sprintf("The interrupted landing of %s into %s had completed, and %s has moved on to %s since; it is now recorded.\n%s%s",
+			say("recorded", j, fmt.Sprintf("The interrupted landing of %s into %s had completed; it is now recorded.\n  %s has moved on to %s since\n%s%s",
 				short12(j.Commit), branch, branch, short12(tip), seriesNote(*j, true), notPushed))
 		} else {
 			say("recorded", j, "An interrupted landing had completed; it is now recorded.\n"+landedText(*j)+seriesNote(*j, true)+notPushed)
@@ -591,19 +591,19 @@ func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(La
 		}
 		switch {
 		case built:
-			return true, sys.Refuse(fmt.Sprintf("%s moved on to %s since the landing of %s, which is in place; nothing undone, and a later commit is never thrown away. "+
-				"emu land records the landing and clears its journal", branch, short12(tip), short12(j.Commit)),
+			return true, sys.Refuse(fmt.Sprintf("%s moved on to %s since the landing of %s; nothing undone\n"+
+				"  that landing is in place; emu land records it", branch, short12(tip), short12(j.Commit)),
 				"emu land "+LandTarget{Task: j.Task, Branch: j.Branch}.landArgs()+repoSuffix(repo))
 		case !abort:
-			return true, sys.Refuse(moved.what+"; nothing undone. emu land --abort drops this landing's journal without touching the work tree",
+			return true, sys.Refuse(moved.what+"; nothing undone\n  --abort drops the landing's journal and leaves the work tree as it is",
 				"emu land --abort"+repoSuffix(repo))
 		}
 		if err := removeJournal(path); err != nil {
 			return true, err
 		}
-		say("dropped", j, fmt.Sprintf("Dropped the journal of the interrupted landing of %s into %s (%s, stopped at %s, begun %s): %s; nothing was undone, "+
-			"and files the landing wrote may still be in the work tree (git -C %s status).\n%s", short12(j.Commit), branch, j.Mode, j.Step,
-			j.Started.Format(time.RFC3339), moved.what, sys.ShellQuote(repo), seriesNote(*j, false)))
+		say("dropped", j, fmt.Sprintf("Dropped the journal of the interrupted landing of %s into %s; nothing was undone.\n"+
+			"  %s\n  files the landing wrote may still be in the work tree\n%s\n%s", short12(j.Commit), branch,
+			moved.what, sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"), seriesNote(*j, false)))
 		return true, nil
 	}
 	if err := removeJournal(path); err != nil {
@@ -633,8 +633,9 @@ func pendingLanding(path, repo string, abort bool, say func(outcome string, j *L
 		if err := removeJournal(path); err != nil {
 			return nil, true, err
 		}
-		say("journal_removed", nil, fmt.Sprintf("Removed the landing journal %s: %s. Nothing in it can be undone or recorded; if an emu land into %s was killed, "+
-			"git -C %s status shows what it left.\n", path, unusable.why, repo, sys.ShellQuote(repo)))
+		say("journal_removed", nil, fmt.Sprintf("Removed the landing journal %s: %s\n"+
+			"  nothing in it can be undone or recorded\n  if an emu land into %s was killed, see what it left:\n%s\n",
+			path, unusable.why, repo, sys.TryLine("git -C "+sys.ShellQuote(repo)+" status")))
 		return nil, abort, nil
 	case err != nil:
 		return nil, true, sys.Errorf("cannot read the landing's journal: %v", err)

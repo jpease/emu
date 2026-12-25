@@ -47,10 +47,10 @@ func keySocket(dir string) (string, error) { return helperSocket(dir, keySocketN
 func helperSocket(dir, name, what string) (string, error) {
 	p := filepath.Join(dir, name)
 	if len(p) > maxSocketPath {
-		return "", sys.Errorf("the %s's socket path %s is longer than %d bytes; set EMU_TMP to a shorter directory", what, p, maxSocketPath)
+		return "", sys.Errorf("the %s's socket path %s is over %d bytes; set EMU_TMP to a shorter directory", what, p, maxSocketPath)
 	}
 	if strings.ContainsAny(p, ": \t\n") {
-		return "", sys.Errorf("the %s's socket path %q holds a colon or white space, which ssh's -R cannot take; set EMU_TMP to another directory", what, p)
+		return "", sys.Errorf("the %s's socket path %q has a colon or space; set EMU_TMP to another directory", what, p)
 	}
 	return p, nil
 }

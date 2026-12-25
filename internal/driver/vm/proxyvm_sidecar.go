@@ -254,7 +254,7 @@ func (s *session) proxyTick(said string) string {
 			why = "emu down stopped it"
 		}
 		if why != said {
-			sys.Interject(sys.WarnLine, "the proxy VM is down (%s); this session has no egress until it runs again\r\n%s", sys.SanitizeLine(why), sys.TryLine("emu vm proxy status"))
+			sys.Interject(sys.WarnLine, "no network in this session while the proxy VM is down (%s)\r\n%s", sys.SanitizeLine(why), sys.TryLine("emu vm proxy status"))
 		}
 		return why
 	case st.Ready:

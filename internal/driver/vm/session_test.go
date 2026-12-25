@@ -1261,8 +1261,8 @@ func TestSelfCheckFailureRefuses(t *testing.T) {
 		status       int
 		want, absent string
 	}{
-		{"confinement", 1, "its network is not confined as the dev profile requires for", ""},
-		{"upstream", selfCheckUpstreamExit, "the host's network or that site is down; check the host's network connection and start the session again", "not confined"},
+		{"confinement", 1, "the guest is not confined", ""},
+		{"upstream", selfCheckUpstreamExit, "check the host's network, then start again", "not confined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)

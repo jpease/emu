@@ -198,7 +198,7 @@ func cliPinsChecks(load func() (clipin.Active, []string, error)) []doctorCheck {
 	}
 	detail := "none: the agent CLIs are at emu's pins"
 	if a.Overridden() {
-		detail = "active: " + a.Summary() + " (matched from the host by emu run; " + clipin.ResetCommand + " removes it)"
+		detail = "active: " + a.Summary() + " (" + clipin.ResetCommand + " removes it)"
 	}
 	out := []doctorCheck{{Route: doctorPins, Name: "agent CLI override", Detail: detail}}
 	for _, n := range notes {
@@ -268,8 +268,7 @@ func envFileCheck(look func() (string, error)) doctorCheck {
 		return doctorCheck{Route: doctorCreds, Name: "env file", Detail: path}
 	}
 	return doctorCheck{Route: doctorCreds, Name: "env file", State: checkMissing, Detail: path + " does not exist",
-		Fix: "create it at mode 600 with one NAME=value line per key, e.g. ANTHROPIC_API_KEY=..., or CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`; " +
-			"without one a session of a tool with no shared login opens at the tool's login prompt (docs/guides/credentials.md)"}
+		Fix: "create it at mode 600, one NAME=value line per key (docs/guides/credentials.md)"}
 }
 
 // linuxReaperCheck reports whether something schedules `emu reap` on Linux. emu installs no scheduler there (`just
@@ -280,11 +279,9 @@ func linuxReaperCheck(scheduled bool) doctorCheck {
 		return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", Detail: "a cron entry or systemd user timer runs it"}
 	}
 	return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", State: checkMissing,
-		Detail: "no cron entry or systemd user timer runs it, so nothing stops a session whose emu run was killed",
-		Fix: "run `emu reap` every 10 s as your user: a systemd user timer with `OnUnitActiveSec=10s` (and `OnBootSec=10s`) " +
-			"whose service has `ExecStart=%h/.local/bin/emu reap` (then `systemctl --user enable --now emu-reap.timer`), " +
-			"or, at one-minute granularity, the crontab line `* * * * * $HOME/.local/bin/emu reap`; " +
-			"give the job the same DOCKER_HOST, DOCKER_CONTEXT and EMU_* environment as your shell"}
+		Detail: "not scheduled: a session whose emu run is killed keeps running",
+		Fix: "crontab line `* * * * * $HOME/.local/bin/emu reap`, with your shell's DOCKER_* and EMU_* " +
+			"(docs/reference/doctor.md)"}
 }
 
 // macosChecks are a macOS host's: the VMs' tool, the Linux golden and the proxy VM, which every session needs
@@ -302,7 +299,7 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	helper := doctorCheck{Route: doctorVM, Name: "pf helper vm-pf and its sudoers rule", Detail: state}
 	if len(pf) > 0 {
 		helper.State, helper.Detail = checkMissing, strings.Join(pf, "; ")
-		helper.Fix = "emu vm install (needs sudo; again after every emu update that changes it); only macOS VM sessions need it"
+		helper.Fix = "emu vm install (needs sudo; only macOS VM sessions need it)"
 	}
 	add(helper)
 
@@ -323,7 +320,7 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 			Detail: "swift not found; " + sourceOnly})
 	case m == nil || atoi(m[1]) < swiftMajor:
 		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), State: checkSkipped,
-			Detail: firstLine(ver) + "; building from source needs Swift " + strconv.Itoa(swiftMajor) + " or newer (vm/Package.swift)"})
+			Detail: firstLine(ver) + "; building from source needs Swift " + strconv.Itoa(swiftMajor) + " or newer"})
 	default:
 		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), Detail: firstLine(ver)})
 	}
@@ -337,7 +334,7 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 
 	if label := reapAgent; !env.ReapLoaded() {
 		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, State: checkMissing, Detail: "not loaded",
-			Fix: "emu install from the release or build you want, or just install in emu's checkout"})
+			Fix: "emu install (from a release), or just install (in emu's checkout)"})
 	} else {
 		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, Detail: "loaded"})
 		add(reapVersionCheck(ctx, env))
@@ -360,13 +357,13 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		}
 		out = append(out, c)
 	}
-	check("emu-vm", env.EmuVM(ctx), "just install (builds, signs and links emu-vm beside emu)")
+	check("emu-vm", env.EmuVM(ctx), "just install")
 	check("Linux golden", env.LinuxGolden(), "emu vm golden linux")
 	check("proxy VM helper images", env.ProxyHelpers(), "emu build base, then emu vm golden linux")
 	detail, problem := env.ProxyVM()
 	c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
 	if problem != "" {
-		c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status, then emu up or the next session boots it again"
+		c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status (why it stopped), then emu up"
 	}
 	return append(out, c)
 }
@@ -387,8 +384,8 @@ func leftoverCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	return doctorCheck{Route: doctorLeftover, Name: "Docker volumes", State: checkSkipped,
-		Detail: fmt.Sprintf("%d emu volume(s) the container route used (workspaces, HOMEs, the proxy's log), which this emu neither runs nor imports; "+
-			"`emu doctor --legacy` lists the work they hold that the host repos lack; once that is saved, or not wanted: docker volume rm %s",
+		Detail: fmt.Sprintf("%d volume(s) of the old container route (workspaces, HOMEs with logins, logs); "+
+			"check `emu doctor --legacy` for unsaved work before `docker volume rm %s`",
 			len(vols), strings.Join(vols, " "))}, true
 }
 
@@ -412,7 +409,7 @@ func srtCheck(ctx context.Context, env doctorEnv) doctorCheck {
 // install` is what replaces it. A binary it cannot read or run is reported as missing too.
 func reapVersionCheck(ctx context.Context, env doctorEnv) doctorCheck {
 	name := "binary of " + reapAgent
-	const fix = "emu install from the release or build you want, or just install in emu's checkout"
+	const fix = "emu install (from a release), or just install (in emu's checkout)"
 	prog, err := env.ReapBinary()
 	if err != nil {
 		return doctorCheck{Route: doctorReaper, Name: name, State: checkMissing, Detail: "cannot read its plist: " + firstLine(err.Error()), Fix: fix}
@@ -447,7 +444,7 @@ func reapLoadedCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 	}
 	return doctorCheck{Route: doctorReaper, Name: "program of loaded " + reapAgent, State: checkMissing,
 		Detail: "launchd runs " + loaded + ", not the installed " + want,
-		Fix:    "just install in emu's checkout (or emu install from the release you want), which reloads the agent"}, true
+		Fix:    "just install (in emu's checkout), or emu install (from a release)"}, true
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
@@ -597,7 +594,7 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 		return sys.Errorf("no docker CLI, so there are no legacy volumes to read: %v", err)
 	}
 	if _, err := env.Docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
-		return sys.Errorf("the docker daemon does not answer, so the legacy volumes cannot be read")
+		return sys.Errorf("the docker daemon does not answer: legacy volumes not read")
 	}
 	n, unsaved, unread := 0, 0, 0
 	err := scan(func(v dockerdriver.LegacyVolume) {
@@ -627,12 +624,12 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 	case n == 0:
 		_, _ = fmt.Fprintln(w, "no workspace volumes of the earlier container route")
 	case unread == 0:
-		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed. Remove a volume you no longer need with:\n%s\n", n, unsaved, sys.TryLine("docker volume rm NAME"))
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks; nothing was changed\n  remove one you no longer need:\n%s\n", n, unsaved, sys.TryLine("docker volume rm NAME"))
 	case unread == n:
-		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d not read, so what they hold is unknown: do not remove them. Nothing was changed.\n", n, unread)
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d not read; nothing was changed\n  do not remove them: what they hold is unknown\n", n, unread)
 	default:
-		_, _ = fmt.Fprintf(w, "%d workspace volume(s): %d read, %d of them holding work the host repo lacks; %d not read, so what they hold is unknown: do not remove those. "+
-			"Nothing was changed. Remove a volume that was read and you no longer need with:\n%s\n", n, n-unread, unsaved, unread, sys.TryLine("docker volume rm NAME"))
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks; nothing was changed\n"+
+			"  %d not read, contents unknown: do not remove those\n  remove one that was read and you no longer need:\n%s\n", n, unsaved, unread, sys.TryLine("docker volume rm NAME"))
 	}
 	return nil
 }

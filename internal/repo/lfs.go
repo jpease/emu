@@ -498,7 +498,7 @@ func scanLFSBatch(r *bufio.Reader) ([]LFSPointer, error) {
 // Any failure is a warning: the files then stay pointers, and nothing else of the seed changes.
 func StageLFS(ctx context.Context, repo string, revs []string, file, into string) bool {
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		sys.Warn("cannot remove %s: %v; Git LFS files stay pointer text in %s", file, err, into)
+		sys.Warn("cannot remove %s: %v\n  Git LFS files stay pointer text in %s", file, err, into)
 		return false
 	}
 	ps, err := LFSTreePointers(ctx, repo, revs...)
@@ -509,7 +509,7 @@ func StageLFS(ctx context.Context, repo string, revs []string, file, into string
 		err = StageLFSObjects(ctx, repo, ps, file, into)
 	}
 	if err != nil {
-		sys.Warn("cannot copy the Git LFS objects of %s: %v; its LFS files stay pointer text in %s", repo, err, into)
+		sys.Warn("cannot copy the Git LFS objects of %s: %v\n  its LFS files stay pointer text in %s", repo, err, into)
 		return false
 	}
 	return true
@@ -543,11 +543,11 @@ func StageLFSObjects(ctx context.Context, repo string, ps []LFSPointer, file, in
 	}
 	sys.Info("copying %d Git LFS objects (%s) from %s into %s", s.Copied, sys.Size(s.Bytes).Short(), store, into)
 	if n := s.Missing + s.Damaged; n > 0 {
-		sys.Note("%d of the %d Git LFS objects the seeded files name are missing from %s or do not match their pointers; those files stay pointer text in %s (git lfs fetch on the host gets them)",
-			n, len(ps), store, into)
+		sys.Note("%d of %d seeded Git LFS objects are missing or damaged in %s\n  those files stay pointer text in %s\n%s",
+			n, len(ps), store, into, sys.TryLine("git -C "+sys.ShellQuote(repo)+" lfs fetch"))
 	}
 	if sys.Size(s.Bytes) > LFSSeedWarn {
-		sys.Warn("the Git LFS objects copied into %s take %s, above %s; every seed, --fresh and sync copies them again", into, sys.Size(s.Bytes).Short(), LFSSeedWarn)
+		sys.Warn("the Git LFS objects copied into %s take %s, above %s\n  every seed, --fresh and sync copies them again", into, sys.Size(s.Bytes).Short(), LFSSeedWarn)
 	}
 	return nil
 }

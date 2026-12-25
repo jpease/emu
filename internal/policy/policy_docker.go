@@ -24,7 +24,7 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 	r.docker = s.Docker != nil && *s.Docker
 	r.verifyDocker = s.VerifyDocker != nil && *s.VerifyDocker
 	if s.VerifyDocker != nil && s.Verify == nil {
-		check("verify_docker", errors.New("needs verify: it gives the verify command a Docker engine"))
+		check("verify_docker", errors.New("needs verify"))
 	}
 	if s.DockerMem != nil {
 		z, err := sys.ParseSize(*s.DockerMem)
@@ -32,7 +32,7 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 		case err != nil:
 			check("docker_mem", fmt.Errorf("%q is not a size (use e.g. 4g, 2048m)", *s.DockerMem))
 		case !r.docker && !r.verifyDocker:
-			check("docker_mem", errors.New("needs docker = true or verify_docker = true: it is the memory of their Docker engine"))
+			check("docker_mem", errors.New("needs docker = true or verify_docker = true"))
 		default:
 			m := sys.Mem(z)
 			r.dockerMem = &m
@@ -44,7 +44,7 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 			on   bool
 		}{{"docker", r.docker}, {"verify_docker", r.verifyDocker}} {
 			if k.on {
-				check(k.name, errors.New(`the macOS VM route (route = "macos") has no Docker engine; in-session Docker is for the container route`))
+				check(k.name, errors.New(`the macOS VM route (route = "macos") has no Docker engine`))
 			}
 		}
 	}
@@ -57,16 +57,18 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 // stop an engine at its deadline. The macOS VM route has no Docker engine at all. The refusal names the
 // precondition; no command gets past it, only taking the key out of the policy does.
 func DockerRefusal(key string, kind workspace.Kind) error {
-	what := "policy key " + key + " (repo-only) asks for in-session Docker"
+	fix := "remove " + key + " from the repo's table in policy.toml"
+	var what string
 	switch kind {
 	case workspace.KindLinuxVM:
 		return nil
 	case workspace.KindMacOS:
-		what += `, which the macOS VM route has no engine for: it is for the Linux route (route = "container"), whose Linux VMs start their own`
+		what = "the macOS VM route has no Docker engine"
+		fix += `, or set route = "container"`
 	default:
-		what += ", which needs an isolated engine emu does not have on a Linux host: the engine VM is a macOS design, so an engine here would share the host's own kernel, and emu installs no reaper here to stop it at its deadline"
+		what = "emu has no isolated Docker engine on a Linux host"
 	}
-	return sys.RefuseNoTry(what + "; remove " + key + " from the repo's table in policy.toml to go on without Docker")
+	return sys.RefuseNoTry("policy key " + key + ": " + what + "\n  fix: " + fix)
 }
 
 // dockerClientNames are the variables that choose the engine a Docker client talks to; with the TESTCONTAINERS_

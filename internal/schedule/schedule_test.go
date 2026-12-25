@@ -313,7 +313,7 @@ func TestAdd(t *testing.T) {
 	for _, want := range []string{
 		emuBin + " --no-input run --net llm --yolo claude '/r/a b' -- -p 'bump deps'",
 		emuBin + " --no-input import '/r/a b'",
-		"Every 6h", log, "--yolo: the tool skips its permission prompts",
+		"Every 6h", log, "--yolo: no permission prompts; the sandbox is the only boundary",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("description lacks %q:\n%s", want, out)
@@ -465,7 +465,7 @@ func TestList(t *testing.T) {
 	log := filepath.Join(sys.LogDir(h.Home), "emu-schedule-nightly.log")
 	lines := "2026-11-28T03:00:00Z emu schedule nightly: starting emu run\n" +
 		"error: workspace a-1 is in use by another emu command; wait for it to finish\n" +
-		"2026-11-28T03:00:01Z emu schedule nightly: emu run exited 1 (a busy repo is skipped, never queued); nothing imported\n" +
+		"2026-11-28T03:00:01Z emu schedule nightly: emu run exited 1; nothing imported\n" +
 		"tool output after the last result\n"
 	if err := os.WriteFile(log, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
@@ -480,7 +480,7 @@ func TestList(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Name != "audit" || got[0].At != "03:30" || got[0].Last != "" ||
 		got[1].Name != "nightly" || got[1].Every != "6h" || got[1].Log != log ||
-		!strings.HasSuffix(got[1].Last, "emu run exited 1 (a busy repo is skipped, never queued); nothing imported") {
+		!strings.HasSuffix(got[1].Last, "emu run exited 1; nothing imported") {
 		t.Errorf("ls --json = %+v", got)
 	}
 	out.Reset()
@@ -576,7 +576,7 @@ func TestAddWarnsOrRefusesOnPublicTracker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := "issues_repo acme/tracker is public: its text can be written by anyone; this session is on --net dev (use --net llm)"
+	line := "issues_repo acme/tracker is public: anyone can write its text (--net dev; use --net llm)"
 	for _, tc := range []struct {
 		name   string
 		args   []string

@@ -29,7 +29,7 @@ func afterSession(c *config.Config, repoArg string, err error, con sys.Console) 
 	case ready == 0:
 		return
 	case unset:
-		sys.Note("the session left %d outbox draft(s), and issues_repo is unset in the repo's [repo] table of policy.toml, so emu outbox --file refuses; they are shown by\n%s", ready, sys.TryLine("emu outbox"))
+		sys.Note("the session left %d outbox draft(s) that cannot be filed\n  issues_repo is unset for this repo in policy.toml\n%s", ready, sys.TryLine("emu outbox"))
 		return
 	}
 	ok, aerr := con.Ask(fmt.Sprintf("File %d outbox draft(s) now? Each is shown in full and confirmed first.", ready))

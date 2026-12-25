@@ -413,7 +413,7 @@ func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err 
 		for i, s := range p.Steps {
 			args[i] = s.Target.landArgs()
 		}
-		return nil, sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed",
+		return nil, sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation; nothing landed\n  confirmed %s at %s, now %s at %s",
 			repo, strings.TrimPrefix(p.Ref, "refs/heads/"), short12(p.Head), strings.TrimPrefix(ref, "refs/heads/"), short12(cur)),
 			"emu land --new-branch "+strings.Join(args, " ")+repoSuffix(p.Steps[0].Target.RepoArg))
 	}
@@ -482,7 +482,7 @@ func CheckUpstream(repo string) error {
 	if err != nil {
 		return err
 	}
-	return sys.Refuse(fmt.Sprintf("%s in %s is %d commit(s) behind its upstream %s; on a stale base, work the upstream already holds reads as landable or conflicting; nothing planned",
+	return sys.Refuse(fmt.Sprintf("%s in %s is %d commit(s) behind its upstream %s; nothing planned",
 		sys.SanitizeLine(name), repo, len(behind), sys.SanitizeLine(shown)), "git -C "+sys.ShellQuote(repo)+" pull --ff-only")
 }
 

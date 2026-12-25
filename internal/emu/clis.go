@@ -48,7 +48,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	case workspace.KindLinuxVM:
 		return cliRoute{
 			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
-			others:  "image extensions other than this repo's keep the CLIs they were built with until they are rebuilt\n" + sys.TryLine("emu build refresh && emu vm golden linux"),
+			others:  "other image extensions keep their old CLIs until rebuilt\n" + sys.TryLine("emu build refresh && emu vm golden linux"),
 			cost:    "the image that all Linux VM sessions on this host use: many minutes",
 			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
 			runs:    activeVersion,
@@ -86,7 +86,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	}
 	return cliRoute{
 		what: "the container image", fix: "emu build refresh",
-		others: "image extensions other than this repo's keep the CLIs they were built with until they are rebuilt\n" + sys.TryLine("emu build refresh"),
+		others: "other image extensions keep their old CLIs until rebuilt\n" + sys.TryLine("emu build refresh"),
 		cost:   "the container image: a few minutes",
 		behind: func(context.Context, clipin.Active) bool {
 			current, err := dockerdriver.BaseCurrent(c)
@@ -166,7 +166,7 @@ func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 		whose = "your override"
 	}
 	if !canAsk {
-		sys.Say(h.con.Out, sys.WarnLine, "%s on this host is %s %s; this session runs %s (%s). To match it, or to silence this by choosing to stop asking, run at a terminal:\n%s",
+		sys.Say(h.con.Out, sys.WarnLine, "%s on this host is %s %s; this session runs %s (%s)\n  to match it or stop this warning, run at a terminal:\n%s",
 			bin, t, host, runs, whose, sys.TryLine("emu run "+string(t)))
 		return nil
 	}
@@ -228,7 +228,7 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 		if err := h.store.Quiet(t, host); err != nil {
 			return err
 		}
-		sys.Say(h.con.Out, sys.StepLine, "running %s %s; emu will not ask about %s %s again (%s %s asks again)", t, runs, t, host, clipin.ResetCommand, t)
+		sys.Say(h.con.Out, sys.StepLine, "running %s %s; emu will not ask about %s %s again\n  %s %s asks again", t, runs, t, host, clipin.ResetCommand, t)
 	case matchHost:
 		if err := h.route.match(ctx, t, host); err != nil {
 			var me clipin.MatchError

@@ -100,7 +100,7 @@ func TestDoctorTaskHooksPathNote(t *testing.T) {
 	gitIn(t, root, "config", "core.hooksPath", ".githooks")
 	c, ok := hooksNote(t, root, "")
 	if !ok || !strings.Contains(c.Detail, ".githooks/pre-commit") || !strings.Contains(c.Fix, "commit_hook = '.githooks/pre-commit'") ||
-		strings.Contains(c.Fix, "commit_msg_hook") || strings.Contains(c.Fix, "include") || !strings.Contains(c.Detail, "--hooks") {
+		strings.Contains(c.Fix, "commit_msg_hook") || strings.Contains(c.Fix, "include") {
 		t.Errorf("a tracked pre-commit in core.hooksPath: %+v", c)
 	}
 	if c, ok := hooksNote(t, root, "commit_hook = \"just lint\"\n"); ok {
@@ -119,7 +119,7 @@ func TestDoctorTaskHooksPathNote(t *testing.T) {
 }
 
 // statebloom's case: .git/hooks shims exec scripts under the gitignored .raven. The note names both hooks,
-// commit_msg_hook first, the include line for .raven, and that hooks run with the session image's tools; an include
+// commit_msg_hook first and the include line for .raven; an include
 // that already copies .raven is not repeated, and a repo whose policy sets both keys gets no note.
 func TestDoctorTaskUntrackedHookScriptNote(t *testing.T) {
 	root := hookRepo(t)
@@ -137,8 +137,7 @@ func TestDoctorTaskUntrackedHookScriptNote(t *testing.T) {
 	if !ok || !strings.HasPrefix(c.Fix, want) {
 		t.Fatalf("raven shims: fix %q, want it to start %q", c.Fix, want)
 	}
-	for _, s := range []string{".git/hooks/commit-msg (it runs .raven/git-hooks/commit-msg, which git does not track: .raven)", ".git/hooks/pre-commit",
-		"with that image's tools", "refuses every commit the worker makes", "Add commit_msg_hook first", "emu doctor --task " + root + " --hooks"} {
+	for _, s := range []string{".git/hooks/commit-msg (it runs .raven/git-hooks/commit-msg, which git does not track: .raven)", ".git/hooks/pre-commit"} {
 		if !strings.Contains(c.Detail, s) {
 			t.Errorf("detail lacks %q: %s", s, c.Detail)
 		}
@@ -269,7 +268,7 @@ func TestDoctorHooksTrial(t *testing.T) {
 func TestHookTrialArgs(t *testing.T) {
 	ran := false
 	err := tryHooks(io.Discard, taskDoctor{root: "/r/app"}, func([]string, io.Writer) (int, error) { ran = true; return 0, nil })
-	if err == nil || ran || !strings.Contains(err.Error(), "sets neither commit_hook nor commit_msg_hook") {
+	if err == nil || ran || !strings.Contains(err.Error(), "sets no commit_hook or commit_msg_hook") {
 		t.Errorf("no keys: %v, ran %v", err, ran)
 	}
 	args, err := hookTrialArgs("/r/app", hookPolicy{commitMsgHook: "m", include: []string{"./.raven/", "docs"}})
@@ -339,7 +338,7 @@ func TestDoctorHooksTrialTimesOut(t *testing.T) {
 	var out bytes.Buffer
 	start := time.Now()
 	err := tryHooks(&out, taskDoctor{root: "/r/app", hookPolicy: hp}, run)
-	if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
+	if err == nil || !strings.Contains(err.Error(), "was stopped after 1s") {
 		t.Errorf("a hook that sleeps forever: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "still running after 1s, stopped") {

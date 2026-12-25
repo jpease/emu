@@ -99,7 +99,7 @@ func (v *vmProc) waitStarted(ctx context.Context) (err error) {
 		return nil
 	case <-v.p.done():
 		if strings.Contains(v.stderr.String(), vmLimitText) {
-			return sys.Errorf("a macOS VM that emu does not manage holds the host's limit of two (emu's slots were free); stop it and run again")
+			return sys.Errorf("the host's two-macOS-VM limit is taken by a VM emu does not manage; stop it")
 		}
 		return fmt.Errorf("emu-vm exited (status %d) before the VM ran", v.rc())
 	case <-ctx.Done():
@@ -413,18 +413,18 @@ func waitBooted(ctx context.Context, fx effects, p *vmProc, lay *layout, at endp
 // not load within pfLoadTimeout, with the command that fixes each.
 func (l *layout) filterAbsentWhy() (string, string) {
 	if l.linux {
-		return "the guest's nftables filter is not in this golden (no " + linuxFilterUnit + "), so the guest may reach the network or another guest", "emu vm golden linux"
+		return "the golden has no guest filter: the guest may reach the network or other guests\n  missing: " + linuxFilterUnit, "emu vm golden linux"
 	}
-	return "the guest's pf filter is not in this golden (no /etc/emu/guest-pf.conf or LaunchDaemon dev.emu.guest-pf), so another guest on the bridge may connect; the golden predates it",
+	return "the golden has no pf filter: another guest may connect to this one\n  missing: /etc/emu/guest-pf.conf or LaunchDaemon dev.emu.guest-pf",
 		"emu vm golden provision"
 }
 
 func (l *layout) filterLateWhy() (string, string) {
 	if l.linux {
-		return fmt.Sprintf("the guest's nftables filter did not load within %s of its ssh first answering: its unit %s, which loads it at every boot, is not active; no session starts without it", pfLoadTimeout, linuxFilterUnit),
+		return fmt.Sprintf("no session started: the guest filter did not load within %s\n  unit %s is not active", pfLoadTimeout, linuxFilterUnit),
 			"emu vm golden linux"
 	}
-	return fmt.Sprintf("the guest's pf filter did not load within %s of its ssh first answering: its LaunchDaemon dev.emu.guest-pf, which loads it at every boot, has not recorded it; no session starts without it\n  if this persists, emu vm golden provision makes a new golden", pfLoadTimeout),
+	return fmt.Sprintf("no session started: the guest's pf filter did not load within %s\n  LaunchDaemon dev.emu.guest-pf; if it persists: emu vm golden provision", pfLoadTimeout),
 		"emu vm doctor"
 }
 
@@ -585,10 +585,10 @@ func shutdown(ctx context.Context, g guest, admin login, p *vmProc) error {
 	rc, ok := p.waitExit(ctx, 3*time.Minute)
 	if !ok {
 		p.forceStop()
-		return fmt.Errorf("the guest did not shut down within 3 minutes; the stop was forced")
+		return fmt.Errorf("forced the VM to stop: the guest did not shut down within 3 minutes")
 	}
 	if rc != 0 {
-		return fmt.Errorf("emu-vm exited with status %d, not 0: the guest did not shut down cleanly", rc)
+		return fmt.Errorf("the guest did not shut down cleanly (emu-vm status %d)", rc)
 	}
 	return nil
 }

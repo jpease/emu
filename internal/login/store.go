@@ -95,7 +95,7 @@ func (s Store) checkOwned(path string, fi fs.FileInfo, want fs.FileMode) error {
 
 // symlinkError refuses the symbolic link at path and names what replaces it.
 func (s Store) symlinkError(path string) error {
-	return sys.Errorf("%s is a symbolic link; the login store refuses it. Remove the link, then log in again\n%s",
+	return sys.Errorf("%s is a symbolic link, which the login store refuses\n%s",
 		path, sys.TryLine("rm "+sys.ShellQuote(path)+" && emu login add "+filepath.Base(s.dir)))
 }
 

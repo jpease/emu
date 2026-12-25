@@ -80,7 +80,7 @@ func liftQuarantine(c *config.Config, con sys.Console, root repopkg.Path, slug r
 	if err := con.Override("emu quarantine --lift", false, review); err != nil {
 		return err
 	}
-	ok, err := con.Ask(fmt.Sprintf("Lift the quarantine of %s? emu run, emu import and its schedules may then use the workspace again.", root))
+	ok, err := con.Ask(fmt.Sprintf("Lift the quarantine of %s? Runs, imports and schedules use it again.", root))
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func stopRepo(c *config.Config, slug repopkg.Slug) error {
 // stopContainers stops slug's session containers still running.
 func stopContainers(slug repopkg.Slug) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
-		sys.Note("cannot look for container sessions (%v); a container session cannot be running without Docker", err)
+		sys.Note("no container session to stop: Docker is not reachable (%v)", err)
 		return nil
 	}
 	stopped, err := dockerdriver.StopSessions(slug)
@@ -137,7 +137,7 @@ func liveVMs(c *config.Config, slug repopkg.Slug) []error {
 		if live, err := d.Live(context.Background(), slug); err != nil {
 			errs = append(errs, err)
 		} else if len(live) > 0 {
-			errs = append(errs, sys.Errorf("%s still running for %s; its emu run is gone: emu reap and emu-vm's deadline end it", strings.Join(live, ", "), slug))
+			errs = append(errs, sys.Errorf("%s is still running for %s; its emu run is gone\n  emu reap and its deadline end it\n%s", strings.Join(live, ", "), slug, sys.TryLine("emu reap")))
 		}
 	}
 	return errs
@@ -170,7 +170,7 @@ func vmStores(c *config.Config, slug repopkg.Slug) string {
 		if d.Kind() == workspace.KindLinuxVM {
 			route = "Linux VM route"
 		}
-		_, _ = fmt.Fprintf(&b, "  %s: the store %s holds repo.tar and home.tar; list them with tar -tvf, extract only into a\n    scratch directory, and never run what they hold\n", route, path)
+		_, _ = fmt.Fprintf(&b, "  %s: %s holds repo.tar and home.tar\n    list with tar -tvf, extract only into a scratch directory, run nothing from them\n", route, path)
 	}
 	return b.String()
 }
@@ -199,8 +199,7 @@ func printQuarantined(w io.Writer, c *config.Config, root repopkg.Path, slug rep
 			"\n    the clone is /inspect/work/repo, the HOME /inspect/home\n"
 	}
 	_, _ = fmt.Fprintf(w, `quarantined %s (workspace %s) since %s. Nothing was deleted.
-emu run, emu import, emu sync, emu clean, emu outbox --file, emu mcp file and scheduled runs refuse it; emu gc
-passes it over.
+Nothing runs, imports or syncs in it until it is lifted; emu gc keeps it.
 
 Inspect without running anything from it:
 %s%s  the session record: emu log %s
@@ -211,7 +210,7 @@ Discard it: emu rm --force %s
 	if len(tasks) == 0 {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "\nIts task workspaces are quarantined with it, and no new task starts. Inspect one with the commands above, its\nworkspace name in place of %s. Discarding the repo (above) discards them all with it, marks included, unless one runs\nor holds work emu import has not brought back:\n", slug)
+	_, _ = fmt.Fprintf(w, "\nIts task workspaces are quarantined too, and no new task starts.\nInspect one as above, with its name in place of %s.\nDiscarding the repo discards them, unless one runs or holds unimported work:\n", slug)
 	for _, t := range tasks {
 		_, _ = fmt.Fprintf(w, "  %s  %s\n    Discard it: emu rm --force %s\n", t.Name, t.Slug, t.Slug)
 	}

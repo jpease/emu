@@ -48,8 +48,8 @@ func (pp PushPolicy) CheckEnabled(repo string) error {
 	if pp.Enabled() {
 		return nil
 	}
-	return sys.RefuseNoTry(fmt.Sprintf("emu land --push needs push_remote = \"REMOTE\" and push_repo = \"owner/name\" in the [repo] table of %s for %s "+
-		"(emu never derives them from the repo); nothing pushed", pp.File, repo))
+	return sys.RefuseNoTry(fmt.Sprintf("nothing pushed: emu land --push needs push_remote and push_repo for %s\n"+
+		"  fix: push_remote = \"REMOTE\" and push_repo = \"owner/name\" in the [repo] table of %s", repo, pp.File))
 }
 
 // PushPlan is a push worked out and not yet done: what the confirmation shows, and what PushTo checks again under the
@@ -153,15 +153,15 @@ func pushBase(repo, remote string) (ref, base string, err error) {
 	ref = strings.TrimSpace(string(out))
 	name, ok := strings.CutPrefix(ref, "refs/heads/")
 	if err != nil || !ok {
-		return "", "", sys.Refuse(fmt.Sprintf("HEAD of %s is not on a branch; emu land --push measures the push against the checked-out branch's upstream", repo),
+		return "", "", sys.Refuse(fmt.Sprintf("HEAD of %s is not on a branch; nothing pushed", repo),
 			"git -C "+sys.ShellQuote(repo)+" switch BRANCH")
 	}
 	up, _ := reviewOutput(repo, "config", "--get", "branch."+name+".remote")
 	merge, _ := reviewOutput(repo, "config", "--get", "branch."+name+".merge")
 	b, ok := strings.CutPrefix(strings.TrimSpace(string(merge)), "refs/heads/")
 	if strings.TrimSpace(string(up)) != remote || !ok {
-		return "", "", sys.Refuse(fmt.Sprintf("the checked-out branch %s of %s has no upstream on %s, the policy's push_remote; emu land --push measures the push against it",
-			sys.SanitizeLine(name), repo, remote), "git -C "+sys.ShellQuote(repo)+" branch --set-upstream-to="+remote+"/BRANCH")
+		return "", "", sys.Refuse(fmt.Sprintf("the checked-out branch %s of %s has no upstream on %s; nothing pushed\n  %s is the policy's push_remote",
+			sys.SanitizeLine(name), repo, remote, remote), "git -C "+sys.ShellQuote(repo)+" branch --set-upstream-to="+remote+"/BRANCH")
 	}
 	if _, err := repopkg.ParseBranchName(b); err != nil {
 		return "", "", sys.RefuseNoTry(fmt.Sprintf("the upstream of %s in %s is %s, not a branch emu can push against; nothing pushed",
@@ -190,13 +190,13 @@ func checkRemoteURLs(repo string, pp PushPolicy) (string, error) {
 			for i, u := range urls {
 				shown[i] = ghctx.ShowURL(u)
 			}
-			return "", sys.Refuse(fmt.Sprintf("remote %s of %s has %d effective %s URLs (%s); emu land --push needs exactly one, naming %s; nothing pushed",
+			return "", sys.Refuse(fmt.Sprintf("remote %s of %s has %d effective %s URLs; nothing pushed\n  %s\n  it needs exactly one, naming %s",
 				pp.Remote, repo, len(urls), what, strings.Join(shown, ", "), pp.Repo), "git -C "+sys.ShellQuote(repo)+" remote -v")
 		}
 		host, r, err := ghctx.ParseRepoURL(urls[0])
 		if err != nil || host != pp.host() || !r.Same(pp.Repo) {
-			return "", sys.Refuse(fmt.Sprintf("the effective %s URL of remote %s of %s is %s, which does not name %s on %s (push_repo, gh_host); nothing pushed",
-				what, pp.Remote, repo, ghctx.ShowURL(urls[0]), pp.Repo, pp.host()), "git -C "+sys.ShellQuote(repo)+" remote -v")
+			return "", sys.Refuse(fmt.Sprintf("the %s URL of remote %s of %s does not name %s on %s; nothing pushed\n  it is %s (policy push_repo, gh_host)",
+				what, pp.Remote, repo, pp.Repo, pp.host(), ghctx.ShowURL(urls[0])), "git -C "+sys.ShellQuote(repo)+" remote -v")
 		}
 		pushURL = urls[0]
 	}
@@ -254,8 +254,8 @@ func pushRange(t LandTarget, remote, commit, track string) ([]string, error) {
 		}
 	}
 	if len(owner) > 0 {
-		return nil, sys.Refuse(fmt.Sprintf("pushing %s (%s) would also publish %d commit(s) that a ref of yours outside refs/agent/ holds and %s lacks: %s; "+
-			"push the base first, or land the commit locally; nothing pushed", sys.SanitizeLine(t.Branch), short12(commit), len(owner),
+		return nil, sys.Refuse(fmt.Sprintf("nothing pushed: pushing %s (%s) would also publish %d commit(s) of yours\n"+
+			"  %s lacks %s\n  push the base first, or land the commit locally", sys.SanitizeLine(t.Branch), short12(commit), len(owner),
 			strings.TrimPrefix(track, "refs/remotes/"), shortList(owner)), "emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	return r, nil
@@ -283,8 +283,9 @@ func pushCIChanges(t LandTarget, commit, from, track string, extra []string, all
 	if len(ci) == 0 || allow {
 		return ci, nil
 	}
-	return nil, sys.Refuse(fmt.Sprintf("%s (%s) changes CI configuration (%s), which an on: push workflow would run with the repository's secrets "+
-		"when pushed; push_allow_ci_changes = true in the repo's [repo] table lets it through. Land it locally to read the change first; nothing pushed",
+	return nil, sys.Refuse(fmt.Sprintf("nothing pushed: %s (%s) changes CI configuration (%s)\n"+
+		"  once pushed, a workflow would run it with the repository's secrets\n"+
+		"  land it locally to read it, or set push_allow_ci_changes = true in [repo]",
 		sys.SanitizeLine(t.Branch), short12(commit), strings.Join(ci[:min(5, len(ci))], ", ")), "emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 }
 
@@ -298,8 +299,9 @@ func refuseLFS(t LandTarget, commit, track string) error {
 	if len(ps) == 0 {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("%s (%s) adds %d Git LFS pointer(s); git-lfs's pre-push hook, which uploads their objects, does not run on emu's push. "+
-		"Land it locally and push it yourself; nothing pushed", sys.SanitizeLine(t.Branch), short12(commit), len(ps)), "emu land "+t.landArgs()+repoSuffix(t.RepoArg))
+	return sys.Refuse(fmt.Sprintf("nothing pushed: %s (%s) adds %d Git LFS pointer(s)\n"+
+		"  emu's push cannot upload their objects\n  land it locally and push it yourself",
+		sys.SanitizeLine(t.Branch), short12(commit), len(ps)), "emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 }
 
 // remoteHead is the commit remote's branch head holds now (git ls-remote), "" when it has no such branch.
@@ -382,7 +384,7 @@ func PushTo(w io.Writer, p PushPlan, ok Confirmed, journal string, pp PushPolicy
 		held, rerr := remoteHead(repo, pub.Remote, pub.Head)
 		switch {
 		case rerr != nil:
-			return doc, errors.Join(err, sys.Errorf("whether the push reached %s is unknown (%v); this asks again and records it if it did\n%s", pub.Remote, rerr,
+			return doc, errors.Join(err, sys.Errorf("whether the push reached %s is unknown\n  %v\n  this asks again and records it if it did\n%s", pub.Remote, rerr,
 				sys.TryLine("emu land"+repoSuffix(t.RepoArg))))
 		case held != p.Commit:
 			return doc, errors.Join(err, removeJournal(journal))
@@ -414,7 +416,7 @@ func recheckPush(p PushPlan, pp PushPolicy) error {
 		return err
 	}
 	if pushURL != p.Publish.PushURL || ref != p.Ref || base != p.Publish.Base {
-		return sys.Refuse(fmt.Sprintf("the remote, its URL or the base changed after the confirmation (%s at %s, %s); nothing pushed",
+		return sys.Refuse(fmt.Sprintf("the remote, its URL or the base changed after the confirmation; nothing pushed\n  now %s at %s, base %s",
 			pp.Remote, ghctx.ShowURL(pushURL), sys.SanitizeLine(base)), "emu land --push "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	if _, err := fetchBase(repo, pp.Remote, base, "nothing pushed"); err != nil {
@@ -425,7 +427,7 @@ func recheckPush(p PushPlan, pp PushPolicy) error {
 		return err
 	}
 	if !slices.Equal(r, p.Range) {
-		return sys.Refuse(fmt.Sprintf("after a fresh fetch of %s/%s the push would add %d commit(s), not the %d the confirmation showed; nothing pushed",
+		return sys.Refuse(fmt.Sprintf("the push changed after the confirmation; nothing pushed\n  a fresh fetch of %s/%s gives %d commit(s); the confirmation showed %d",
 			pp.Remote, base, len(r), len(p.Range)), "emu land --push "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	return nil
@@ -458,7 +460,7 @@ func pushedText(j LandJournal) string {
 	p := j.Publish
 	return fmt.Sprintf("Pushed %s to %s as branch %s (remote %s, %s), hooks off, no force.\n"+
 		"Open the pull request: %s\n"+
-		"Before you merge it, check that its head is still %s; this merges only if it is:\n%s\n"+
+		"Merge it only while its head is still %s:\n%s\n"+
 		"Nothing landed in %s; its tree is unchanged.\n",
 		j.Commit, p.Repo, p.Head, p.Remote, ghctx.ShowURL(p.PushURL), compareURLOf(*p), j.Commit,
 		sys.TryLine("gh pr merge NUMBER --match-head-commit "+j.Commit), j.Root)
@@ -481,8 +483,8 @@ func Republish(w io.Writer, t LandTarget, pp PushPolicy, v Verification) (*Pushe
 	}
 	held, err := remoteHead(t.Root, pp.Remote, e.Publish.Head)
 	if err != nil {
-		return nil, false, sys.RefuseNoTry(fmt.Sprintf("%s was pushed as %s; whether %s still holds it cannot be checked (%v); nothing pushed",
-			short12(e.SHA), e.Publish.Head, pp.Remote, err))
+		return nil, false, sys.RefuseNoTry(fmt.Sprintf("cannot check whether %s still holds the earlier push; nothing pushed\n  %s was pushed as %s\n  %v",
+			pp.Remote, short12(e.SHA), e.Publish.Head, err))
 	}
 	if held != e.SHA {
 		return nil, false, nil
@@ -510,28 +512,28 @@ func resumePush(path, repo string, j LandJournal, abort bool, record func(LandJo
 		if rerr := removeJournal(path); rerr != nil {
 			return true, rerr
 		}
-		msg := fmt.Sprintf("Forgot the interrupted push of %s to %s as branch %s; nothing on the remote or in %s was changed. ", short12(j.Commit), p.Repo, p.Head, repo)
+		msg := fmt.Sprintf("Forgot the interrupted push of %s to %s as branch %s.\n  nothing on the remote or in %s was changed\n", short12(j.Commit), p.Repo, p.Head, repo)
 		switch {
 		case moved:
-			msg += fmt.Sprintf("%s was not asked whether it has that branch: %v.\n", p.Remote, err)
+			msg += fmt.Sprintf("  %s was not asked whether it has that branch: %v\n", p.Remote, err)
 		case err != nil:
-			msg += fmt.Sprintf("Whether %s has that branch could not be checked: %v.\n", p.Remote, err)
+			msg += fmt.Sprintf("  whether %s has that branch could not be checked: %v\n", p.Remote, err)
 		case held != "":
-			msg += fmt.Sprintf("The remote branch exists, at %s; removing it is yours: git push %s --delete %s\n", short12(held), p.Remote, p.Head)
+			msg += fmt.Sprintf("  the remote branch exists, at %s; to remove it:\n%s\n", short12(held), sys.TryLine("git push "+p.Remote+" --delete "+p.Head))
 		default:
-			msg += "The remote has no such branch.\n"
+			msg += "  the remote has no such branch\n"
 		}
 		say("dropped", &j, msg)
 		return true, nil
 	}
 	switch {
 	case moved:
-		return true, sys.Refuse(fmt.Sprintf("an interrupted push of %s to %s is journaled, and remote %s no longer reaches where it went (%v); emu does not ask it, "+
-			"and the journal stays. Once the remote is restored, land again:\n%s\nor drop the journal:", short12(j.Commit), p.Repo, p.Remote, err,
+		return true, sys.Refuse(fmt.Sprintf("remote %s no longer reaches where the interrupted push of %s to %s went\n"+
+			"  %v\n  the journal is kept; once the remote is restored, land again:\n%s\nor drop the journal:", p.Remote, short12(j.Commit), p.Repo, err,
 			sys.TryLine("emu land"+repoSuffix(repo))), "emu land --abort"+repoSuffix(repo))
 	case err != nil:
-		return true, sys.Refuse(fmt.Sprintf("an interrupted push of %s to %s is journaled, and %s cannot be asked whether it happened (%v); the journal stays. "+
-			"Once the remote answers, land again:\n%s\nor drop the journal:", short12(j.Commit), p.Repo, p.Remote, err,
+		return true, sys.Refuse(fmt.Sprintf("cannot ask %s whether the interrupted push of %s to %s happened\n"+
+			"  %v\n  the journal is kept; once the remote answers, land again:\n%s\nor drop the journal:", p.Remote, short12(j.Commit), p.Repo, err,
 			sys.TryLine("emu land"+repoSuffix(repo))), "emu land --abort"+repoSuffix(repo))
 	case held == j.Commit:
 		j.Step = landPushed
@@ -545,11 +547,11 @@ func resumePush(path, repo string, j LandJournal, abort bool, record func(LandJo
 		if err := removeJournal(path); err != nil {
 			return true, err
 		}
-		say("undone", &j, fmt.Sprintf("The interrupted push of %s to %s did not happen: %s has no branch %s, and nothing was published.\n",
+		say("undone", &j, fmt.Sprintf("The interrupted push of %s to %s did not happen; nothing was published.\n  %s has no branch %s\n",
 			short12(j.Commit), p.Repo, p.Remote, p.Head))
 		return false, nil
 	}
-	return true, sys.Refuse(fmt.Sprintf("the remote branch %s of %s holds %s, not %s, which the interrupted push confirmed; emu never overwrites it",
+	return true, sys.Refuse(fmt.Sprintf("the remote branch %s of %s holds %s, not the confirmed %s\n  emu never overwrites it",
 		p.Head, p.Remote, short12(held), short12(j.Commit)), "emu land --abort"+repoSuffix(repo))
 }
 
@@ -565,7 +567,8 @@ func journalRemote(repo string, p ConfirmPublish) error {
 	var refusal sys.Refusal
 	switch {
 	case errors.As(err, &refusal):
-		return errors.New(strings.TrimSuffix(refusal.What, "; nothing pushed"))
+		// The caller's message says what did not happen; only what is wrong with the remote goes into it.
+		return errors.New(strings.Replace(refusal.What, "; nothing pushed", "", 1))
 	case err != nil:
 		return err
 	case u != p.PushURL:

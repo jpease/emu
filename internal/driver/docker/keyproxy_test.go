@@ -88,7 +88,7 @@ func TestPlanContainerHeldKey(t *testing.T) {
 			t.Errorf("%s = %q, want it to name %s", k, v, name)
 		}
 	}
-	if !strings.HasSuffix(p.banner, "; ANTHROPIC_API_KEY held by "+name+", provider-side tools refused") {
+	if !strings.HasSuffix(p.banner, "\n  ANTHROPIC_API_KEY held by "+name+", provider-side tools refused") {
 		t.Errorf("banner %q", p.banner)
 	}
 }

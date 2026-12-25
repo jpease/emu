@@ -293,9 +293,10 @@ type FullError struct {
 }
 
 func (e FullError) Error() string {
-	return fmt.Sprintf("the transcript archive of %s is full (%s; the limit is %s), so this session's transcripts are only in its HOME, "+
-		"which later sessions can change; the earlier snapshots are kept. To make room, delete them: emu transcripts rm %s",
-		e.Owner, e.Used, e.Limit, e.Owner)
+	return fmt.Sprintf("the transcript archive of %s is full (%s; limit %s); old ones are kept\n"+
+		"  these transcripts are only in the session's HOME, which later sessions can change\n"+
+		"  this deletes the archived snapshots:\n%s",
+		e.Owner, e.Used, e.Limit, sys.TryLine("emu transcripts rm "+e.Owner.String()))
 }
 
 // Report says on w what the owner must know of a Save: what was left out, or why nothing was archived. A copy with
@@ -310,7 +311,7 @@ func Report(w io.Writer, s Snapshot, err error) {
 	}
 	if s.LeftOutCount > 0 {
 		first := s.LeftOut[0]
-		sys.Say(w, sys.WarnLine, "%d transcript entries were not archived, the first %s (%s); %s names them", s.LeftOutCount,
+		sys.Say(w, sys.WarnLine, "%d transcript entries were not archived, the first %s (%s)\n  %s names them", s.LeftOutCount,
 			sys.SanitizeLine(first.Path), first.Reason, filepath.Join(s.Dir, manifestFile))
 	}
 }

@@ -214,10 +214,10 @@ func checkArchive(t VMTool) error {
 		return fmt.Errorf("%s: url %q is not an https URL", t.Name, t.URL)
 	}
 	if t.Scripts {
-		return fmt.Errorf("%s: install_scripts is for npm and pip packages; an archive runs no install script", t.Name)
+		return fmt.Errorf("%s: install_scripts is for npm and pip packages only", t.Name)
 	}
 	if !sha256Hex.MatchString(t.SHA256) {
-		return fmt.Errorf("%s: sha256 %q is not 64 lower-case hex digits: an archive is pinned by its digest", t.Name, t.SHA256)
+		return fmt.Errorf("%s: sha256 %q is not 64 lower-case hex digits", t.Name, t.SHA256)
 	}
 	for _, b := range t.Bin {
 		if !inArchive(b) {
@@ -225,7 +225,7 @@ func checkArchive(t VMTool) error {
 		}
 	}
 	if ArchiveFormat(t.URL) == "" && len(t.Bin) != 1 {
-		return fmt.Errorf("%s: a URL that is not a .zip or tar is one executable: bin names exactly its command", t.Name)
+		return fmt.Errorf("%s: a URL that is not a .zip or tar needs exactly its command in bin", t.Name)
 	}
 	return nil
 }
@@ -270,7 +270,7 @@ func checkGoPackage(t VMTool) error {
 		return err
 	}
 	if t.Scripts {
-		return fmt.Errorf("%s: install_scripts is for npm and pip packages; go install runs no package code", t.Name)
+		return fmt.Errorf("%s: install_scripts is for npm and pip packages only", t.Name)
 	}
 	if len(t.Bin) != 1 {
 		return fmt.Errorf("%s: bin names exactly the one command go install builds", t.Name)

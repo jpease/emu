@@ -88,7 +88,8 @@ func StaleProxyWarning(c *config.Config, running func() (digest string, up bool)
 	if proxy.FilesDigest(files) == have {
 		return "", nil
 	}
-	return "the running proxy serves an older allowlist than this policy renders, so a host reported allowed here may still be denied to sessions; restarting it cuts the open connections of sessions already running, which cannot reach the proxy while it restarts\n" + sys.TryLine("emu reload"), nil
+	return "the running proxy has an older allowlist: a host shown allowed may be denied\n" +
+		"  restarting it cuts the open connections of running sessions\n" + sys.TryLine("emu reload"), nil
 }
 
 // EnsureProxy renders the proxy's files from the policy and starts the shared egress proxy (proxy.Up, which renders

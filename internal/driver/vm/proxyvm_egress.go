@@ -249,7 +249,7 @@ func (s *egressServer) connect(host string) (net.Conn, int, error) {
 		up, status, err := s.try(ctx, host)
 		if status != http.StatusBadGateway {
 			if up != nil && failed != nil {
-				sys.Note("the proxy VM's egress forward reached %s at try %d, after: %s", host, n, sys.SanitizeLine(failed.Error()))
+				sys.Note("the proxy VM reached %s at try %d, after: %s", host, n, sys.SanitizeLine(failed.Error()))
 			}
 			return up, status, err
 		}

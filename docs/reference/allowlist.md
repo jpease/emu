@@ -328,6 +328,8 @@ with the digest of the files they just rendered. When they differ (a global allo
 | No session network exists | The proxy is recreated. |
 | Container sessions are live | No restart, since it would reset their open connections and cut their network until the proxy is rejoined. The new session is refused with `the proxy is running an older allowlist; emu reload restarts it (live sessions: N)`. |
 
+A running VM session's tunnel reaches a restarted proxy VM again by itself.
+
 `emu reload` always recreates the proxy and the Go module proxy, and warns about live sessions. It then rejoins them to
 every live container session's and running verify's networks. A running session's network is back once `emu reload`
 returns, and it then reaches the hosts of the new allowlist.

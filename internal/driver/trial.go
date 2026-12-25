@@ -12,7 +12,7 @@ var trialNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 // and hyphens, at most 31 characters, so it is one safe path element of vm_dir (trial-NAME.bundle).
 func CheckTrialName(flag, v string) error {
 	if !trialNamePattern.MatchString(v) {
-		return sys.UsageError{Msg: flag + " takes a trial golden's name: lower-case letters, digits and hyphens, at most 31, starting with a letter or digit"}
+		return sys.UsageError{Msg: flag + " takes a trial golden's name: a-z, 0-9, hyphens; at most 31 characters"}
 	}
 	return nil
 }

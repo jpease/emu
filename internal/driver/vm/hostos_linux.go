@@ -10,7 +10,7 @@ import (
 // route in containers (D-512), so only a VM command reaches the Linux VM refusal.
 func hostSupport(linux bool) error {
 	if linux {
-		return sys.Refuse("Linux VMs need a macOS host, and this host runs linux, whose Linux route runs in containers",
+		return sys.Refuse("Linux VMs need a macOS host; on linux, sessions run in containers",
 			"emu run")
 	}
 	return sys.Refuse("the macOS VM route needs a macOS host, and this host runs linux\n  fix: route = \"container\" in the repo's [repo] table of policy.toml",

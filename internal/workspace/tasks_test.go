@@ -178,8 +178,8 @@ func TestOpenTaskAfterRewrittenHistoryNamesTheStepThatUnblocksIt(t *testing.T) {
 	if !errors.As(err, &r) {
 		t.Fatalf("a task of the rewritten repo: %v; want a refusal", err)
 	}
-	for _, want := range []string{"task new was not started", "workspace " + parent.String() + " was seeded from " + root.String(),
-		"blocks every task of the repo", "emu rm " + parent.String() + " deletes that workspace and its tasks"} {
+	for _, want := range []string{"task new was not started", "workspace " + parent.String() + " is for a different repository",
+		"seeded from " + root.String(), "emu rm deletes it and the repo's tasks"} {
 		if !strings.Contains(r.What, want) {
 			t.Errorf("refusal %q lacks %q", r.What, want)
 		}

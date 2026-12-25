@@ -29,7 +29,7 @@ func resolveCommandLine(key string, v *string, check func(key string, err error)
 	case strings.TrimSpace(*v) == "":
 		check(key, errors.New("must be a command, not empty"))
 	case strings.ContainsFunc(*v, func(r rune) bool { return r != '\t' && unicode.IsControl(r) }):
-		check(key, errors.New("must be one line: NUL, newline and other control characters are refused"))
+		check(key, errors.New("must be one line, with no control characters"))
 	}
 	return *v
 }

@@ -259,7 +259,7 @@ func TestOtherStorageText(t *testing.T) {
 		{[]string{"emu-home-claude", "emu-x"}, nil,
 			"other emu volumes (no repo's workspace; remove with docker volume rm):\n  emu-home-claude\n  emu-x\n"},
 		{nil, []string{"/vm/sessions/x"},
-			"other macOS VM entries (stray session clones, scratch bundles or files in vm_dir or the workspace store; no repo's workspace; delete the directory once no emu VM is running):\n  /vm/sessions/x\n"},
+			"other macOS VM entries (no repo's workspace; delete once no emu VM is running):\n  /vm/sessions/x\n"},
 	} {
 		if got := OtherStorageText(tc.volumes, tc.dirs); got != tc.want {
 			t.Errorf("OtherStorageText(%q, %q) = %q, want %q", tc.volumes, tc.dirs, got, tc.want)

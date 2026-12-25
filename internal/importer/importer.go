@@ -94,7 +94,7 @@ func parseRawDiff(out string) ([]change, error) {
 		return nil, sys.Errorf("unexpected git diff --raw output")
 	}
 	if len(fields)/2 > maxRawEntries {
-		return nil, sys.Errorf("the diff changes over %d paths; emu import refuses so large a change", maxRawEntries)
+		return nil, sys.Errorf("the diff changes over %d paths, more than emu import takes", maxRawEntries)
 	}
 	cs := make([]change, 0, len(fields)/2)
 	for i := 0; i < len(fields); i += 2 {
@@ -256,9 +256,9 @@ func parseHeadState(heads []head) headState {
 func (s headState) notice(ns string) string {
 	switch s.kind {
 	case detached:
-		return fmt.Sprintf("WARNING: the agent left HEAD detached. Commits made there belong to no branch; HEAD was imported as %s/%s.", ns, DetachedBranch)
+		return fmt.Sprintf("WARNING: the agent left HEAD detached\n  its commits were imported as %s/%s", ns, DetachedBranch)
 	case rebasing:
-		return fmt.Sprintf("WARNING: the agent left a rebase unfinished. HEAD (the partly rewritten history) was imported as %s/%s; the branch being rebased still points at its pre-rebase commits.", ns, rebasingBranch)
+		return fmt.Sprintf("WARNING: the agent left a rebase unfinished\n  the partly rewritten history was imported as %s/%s\n  the branch being rebased still has its old commits", ns, rebasingBranch)
 	}
 	return ""
 }
@@ -279,7 +279,7 @@ func parseHeads(out string) ([]head, error) {
 			return nil, sys.Errorf("unexpected bundle head: %q", l)
 		}
 		if len(hs) == maxHeads {
-			return nil, sys.Errorf("bundle has more than %d branches; emu import refuses so many (prune the branches in the session)", maxHeads)
+			return nil, sys.Errorf("bundle has more than %d branches\n  fix: prune the branches in the session", maxHeads)
 		}
 		hs = append(hs, head{branch: branch.Name, sha: sha})
 	}
@@ -416,13 +416,14 @@ type blockCause struct{ risky, secret, context bool }
 func (c blockCause) reason() string {
 	switch {
 	case c.context:
-		return "import blocked: the session committed a context path (copied in from the host at every start, never imported); " +
-			"review the changes above" + riskyAndSecret(c) + " (--accept-risky imports them)"
+		return "import blocked: the session committed a context path" + riskyAndSecret(c) +
+			"\n  review the changes above; --accept-risky imports them"
 	case c.risky && c.secret:
-		return "import blocked: the changes above touch hooks or agent config and the secret scan reported a finding or failed; " +
-			"review them (--accept-risky accepts both)"
+		return "import blocked: hooks or agent config changed, and the secret scan did not pass\n" +
+			"  review them; --accept-risky accepts both"
 	case c.secret:
-		return "import blocked: the secret scan above reported a finding or failed; review it (--accept-risky imports the commits with the secret in them)"
+		return "import blocked: the secret scan reported a finding or failed\n" +
+			"  --accept-risky imports the commits with the secret in them"
 	}
 	return "import blocked: the changes above touch hooks or agent config; review them"
 }
@@ -430,11 +431,11 @@ func (c blockCause) reason() string {
 func riskyAndSecret(c blockCause) string {
 	switch {
 	case c.risky && c.secret:
-		return ", the hooks or agent config they touch and the secret scan finding"
+		return "\n  it also touches hooks or agent config, and there is a secret scan finding"
 	case c.risky:
-		return " and the hooks or agent config they touch"
+		return "\n  it also touches hooks or agent config"
 	case c.secret:
-		return " and the secret scan finding"
+		return "\n  there is also a secret scan finding"
 	}
 	return ""
 }
@@ -442,7 +443,7 @@ func riskyAndSecret(c blockCause) string {
 // blockedText is the review commands for the branches that stopped an import.
 func blockedText(repo string, blocked []head, env string) string {
 	var b strings.Builder
-	b.WriteString("Nothing imported. Review the branches that change hooks or agent config, commit a context path, or carry a secret:\n")
+	b.WriteString("Nothing imported. Review the blocked branches:\n")
 	for _, h := range blocked {
 		fmt.Fprintf(&b, "  %s    # %s\n", blockedLog(repo, h, env), sys.SanitizeLine(h.branch))
 	}
@@ -488,9 +489,9 @@ func importedText(repo, ns, refs string, sc scope, s headState, heads []head, no
 	for _, h := range heads {
 		fmt.Fprintf(&b, "Merge:   %s    # %s/%s (or cherry-pick)\n", mergeCommand(repo, h.sha, drivers), ns, sys.SanitizeLine(h.branch))
 	}
-	b.WriteString("         Hooks off: if core.hooksPath or a hook symlink points into the repo, the merge would run the agent's hooks.\n")
+	b.WriteString("         Hooks off: otherwise the merge may run the agent's hooks.\n")
 	if len(drivers) > 0 {
-		b.WriteString("         Filters and merge drivers off: the branch's .gitattributes would pick which of yours run on its files.\n")
+		b.WriteString("         Filters and merge drivers off: the branch could run yours on its files.\n")
 	}
 	return b.String()
 }
@@ -537,9 +538,9 @@ func (j ExportJob) Bundle() string { return filepath.Join(j.Out, "export.bundle"
 // TooBig is the refusal of an export that grew past Limit; no command gets past it, so it names none.
 func (j ExportJob) TooBig(tmpDir string) error {
 	if j.Archive != "" {
-		return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s, the limit at the current free space (%s must stay free on %s); nothing archived or removed",
+		return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s; nothing archived or removed\n  %s must stay free on %s",
 			j.Limit, sys.DefaultMinFree, j.Archive))
 	}
-	return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s, the limit at the current free space (%s must stay free on %s and %s); not importing",
+	return sys.RefuseNoTry(fmt.Sprintf("export bundle exceeds %s; not importing\n  %s must stay free on %s and %s",
 		j.Limit, sys.DefaultMinFree, tmpDir, j.Repo))
 }

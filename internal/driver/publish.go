@@ -71,7 +71,7 @@ func (p Published) Banner() string {
 		return ""
 	}
 	return "previews: " + strings.Join(p.URLs(), " ") +
-		" (pages the agent controls: open them in a separate browser profile)"
+		"\n  the agent controls these pages: use a separate browser profile"
 }
 
 // PublishLease holds a session address until Release; no other session gets it meanwhile. The hold is a flock on
@@ -127,7 +127,7 @@ func LeasePublish(locks string, ports []int, probe Probe) (*PublishLease, error)
 		}
 		return &PublishLease{Published: Published{Addr: addr, Ports: slices.Clone(ports)}, f: f}, nil
 	}
-	return nil, sys.Errorf("no session address is free to publish on: 127.0.0.%d to 127.0.0.%d are held by live sessions or have a port in use",
+	return nil, sys.Errorf("no free address to publish on: 127.0.0.%d to 127.0.0.%d are all taken",
 		firstSessionAddr, lastSessionAddr)
 }
 
@@ -141,7 +141,7 @@ func firstBusy(addr string, ports []int, probe Probe) (int, error) {
 		case errors.Is(err, syscall.EADDRINUSE):
 			return p, nil
 		case errors.Is(err, syscall.EADDRNOTAVAIL):
-			return 0, sys.Refuse(fmt.Sprintf("%s, this session's address for its published ports, is not configured on the loopback interface (macOS configures only 127.0.0.1); emu publishes nowhere else", addr),
+			return 0, sys.Refuse(fmt.Sprintf("cannot publish ports: %s is not configured on the loopback interface", addr),
 				"sudo ifconfig lo0 alias "+addr+" up")
 		default:
 			return 0, sys.Errorf("cannot publish on %s: %v", net.JoinHostPort(addr, strconv.Itoa(p)), err)

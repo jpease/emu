@@ -108,7 +108,7 @@ func (g guard) pathWhy(p string) string {
 	lp := strings.ToLower(p)
 	for _, d := range g.paths {
 		if ld := strings.ToLower(d); lp == ld || strings.HasPrefix(lp, ld+"/") {
-			return "it is or lies below " + d + ", which is never seeded (credentials, session stores, emu's own files)"
+			return "it is or lies below " + d + ", which is never seeded"
 		}
 	}
 	return ""
@@ -174,7 +174,7 @@ func (c *checker) entry(e Entry) (string, error) {
 		return "", sys.Errorf("%s %s (%s): %s", Label, src, resolved, w)
 	}
 	if resolved == "/" || resolved == c.realHome || strings.HasPrefix(c.realHome, resolved+"/") {
-		return "", sys.Errorf("%s %s: holds your whole home, which is never seeded; list the files or directories you need", Label, src)
+		return "", sys.Errorf("%s %s: holds your whole home; list the files or directories you need", Label, src)
 	}
 	dest, err := c.destOf(e, src, resolved)
 	if err != nil {
@@ -203,7 +203,7 @@ func (c *checker) destOf(e Entry, src, resolved string) (string, error) {
 	rel, ok := below(c.home, src)
 	_, rok := below(c.realHome, resolved)
 	if !ok || !rok {
-		return "", sys.Errorf("%s %s: lies outside your home %s (resolved: %s); give the entry a to = \"PATH\" below the session's HOME",
+		return "", sys.Errorf("%s %s: lies outside your home %s (resolved: %s)\n  fix: give the entry to = \"PATH\" below the session's HOME",
 			Label, src, c.home, resolved)
 	}
 	return checkDest(rel)

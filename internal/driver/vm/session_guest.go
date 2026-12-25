@@ -477,7 +477,7 @@ var selfCheckPF = pfVars + `
 if ` + pfLoadedTest + `; then
   ok "the guest's pf filter is loaded this boot: inbound only from the host"
 else
-  no "the guest's pf filter is not loaded at this boot (no root-owned $pfr), so another guest on the bridge may connect; the golden predates it or its daemon failed
+  no "no pf filter: another guest may connect (no root-owned $pfr)
 ` + sys.TryLine("emu vm golden provision") + `"
 fi`
 
@@ -495,12 +495,12 @@ const (
 var selfCheckNFT = linuxUplinks + `
 u=$(uplinks "")
 if [ -z "$u" ]; then ok "the guest has no interface that leads out"
-else no "the guest has an interface that leads out, which no Linux VM of emu's may have: ${u//$'\n'/; }"; fi
+else no "the guest has an interface that leads out: ${u//$'\n'/; }"; fi
 if t=$(/usr/bin/sudo -n /usr/sbin/nft list table ` + linuxFilterTable + ` 2>/dev/null) &&
   [ "$(printf '%s\n' "$t" | grep -c 'priority filter - 10; policy drop;')" = 2 ]; then
   ok "the guest's nftables filter is loaded: nothing in or out over a network device"
 else
-  no "the guest's nftables filter (table ` + linuxFilterTable + `) is not loaded with its drop policies, so the guest may reach the network or another guest; it needs a new golden
+  no "the guest's nftables filter (table ` + linuxFilterTable + `) is not loaded with its drop policies, the guest may reach the network or other guests; make a new golden
 ` + sys.TryLine("emu vm golden linux") + `"
 fi`
 

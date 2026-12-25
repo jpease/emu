@@ -517,7 +517,7 @@ func (downCommand) Exec(c *config.Config) error {
 		// A running VM session's watch does not start it again (DECISIONS D-467).
 		ran, err := vmdriver.StopProxyVM(c, true)
 		if ran {
-			sys.Say(os.Stdout, sys.StepLine, "proxy VM stopped; running VM sessions have no proxy until the next emu run or emu up starts it")
+			sys.Say(os.Stdout, sys.StepLine, "proxy VM stopped\n  running VM sessions have no proxy until emu run or emu up")
 		}
 		return err
 	}
@@ -544,10 +544,10 @@ func warnLiveSessions(w io.Writer, live func(context.Context) (int, error), cmd,
 		return
 	}
 	if macOSHost {
-		sys.Say(w, sys.WarnLine, "%d VM(s) of emu's live; `emu %s` %s the proxy VM, so their open connections are reset and new ones fail while it is away. A VM session's tunnel reaches it again by itself once it is back.", n, cmd, verb)
+		sys.Say(w, sys.WarnLine, "%d VM(s) live: `emu %s` %s the proxy VM\n  their open connections are reset; new ones fail until it is back", n, cmd, verb)
 		return
 	}
-	sys.Say(w, sys.WarnLine, "%d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`). A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.", n, cmd, verb, sys.UnmeasuredBound)
+	sys.Say(w, sys.WarnLine, "%d session(s) live: `emu %s` %s the proxy\n  their open connections are reset; new ones fail until it is back\n  a session whose free disk stays unmeasured for %s is stopped", n, cmd, verb, sys.UnmeasuredBound)
 }
 
 func (reloadCommand) Exec(c *config.Config) error {

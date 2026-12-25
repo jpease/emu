@@ -192,7 +192,7 @@ func TestImportBundleVerify(t *testing.T) {
 // emu import with no verify key says once that nothing was verified, and emu review says it per branch.
 func TestImportBundleVerifyNotConfigured(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)
-	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify command") {
+	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify key") {
 		t.Errorf("import does not say verify did not run:\n%s", out)
 	}
 	heads, _ := importedHeads(host, "refs/agent/s")
@@ -216,11 +216,11 @@ func TestImportBundleVerifyAnnouncesOnlyARun(t *testing.T) {
 		host, _, bundle, sha := agentWork(t)
 		var out string
 		log := captureStderr(t, func() { out = importWith(t, host, bundle, verification(t, tc.f)) })
-		running := "verify main: running the policy's verify command against " + sha[:12] + " in a fake container\n"
-		if strings.Contains(log, running) != tc.ran || !tc.ran && strings.Contains(log, "running the policy's verify command") {
+		running := "verify main: running on " + sha[:12] + " in a fake container\n"
+		if strings.Contains(log, running) != tc.ran || !tc.ran && strings.Contains(log, "verify main: running") {
 			t.Errorf("ran %v, stderr:\n%s", tc.ran, log)
 		}
-		_, header, _ := strings.Cut(out, "Verify (policy verify")
+		_, header, _ := strings.Cut(out, "Verify `")
 		if header, _, _ = strings.Cut(header, "\n"); header == "" || strings.Contains(header, "container") {
 			t.Errorf("verify header %q", header)
 		}
@@ -386,7 +386,7 @@ func TestImportBundleVerifyNamesItsHosts(t *testing.T) {
 	v := verification(t, f)
 	v.Hosts, v.Timeout = []string{"cdn.example.com", "assets.example.com"}, 2*time.Hour
 	out := importWith(t, host, bundle, v)
-	for _, want := range []string{"the policy's verify_allow hosts cdn.example.com assets.example.com", "verify_timeout of 2h",
+	for _, want := range []string{"network: emu's registry proxy and cdn.example.com assets.example.com", "timeout 2h",
 		"verify: passed (`just check-repo` on ", ", also reaching cdn.example.com assets.example.com, exit 0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("import summary lacks %q:\n%s", want, out)
@@ -425,7 +425,7 @@ func TestImportBundleVerifyCouldNotStartRunsAgain(t *testing.T) {
 	f := &fakeVerifier{exit: 125, notStarted: true}
 	v := verification(t, f)
 	out := importWith(t, host, bundle, v)
-	if !strings.Contains(out, "VERIFY COULD NOT START") || !strings.Contains(out, "this is not a test failure") || strings.Contains(out, "base") {
+	if !strings.Contains(out, "VERIFY COULD NOT START") || !strings.Contains(out, "not a test failure") || strings.Contains(out, "base") {
 		t.Errorf("summary:\n%s", out)
 	}
 	f.notStarted, f.exit = false, 0

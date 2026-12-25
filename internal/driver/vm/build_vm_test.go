@@ -215,7 +215,7 @@ func TestTakeFroms(t *testing.T) {
 	}
 	spec := BuildSpec{Tag: "emu-x:latest"}
 	err := ib.takeFroms(context.Background(), &spec, []imageext.FromImage{{Ref: "debian:trixie"}})
-	if err == nil || !strings.Contains(err.Error(), "debian:trixie, which is not pinned by digest") || len(pulled) > 0 {
+	if err == nil || !strings.Contains(err.Error(), "image debian:trixie is not pinned by digest") || len(pulled) > 0 {
 		t.Errorf("unpinned FROM: %v (pulled %v)", err, pulled)
 	}
 	d := "sha256:" + strings.Repeat("ab", 32)
@@ -320,7 +320,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 	if _, err := d.buildPlan(context.Background()); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
 		t.Errorf("a build VM of a build bundle without ssh over vsock: %v", err)
 	}
-	if _, err := d.sessionGolden(r.vmDir, ""); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, "only over a network device") {
+	if _, err := d.sessionGolden(r.vmDir, ""); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" || !strings.Contains(ref.What, "too old for this emu") {
 		t.Errorf("a session of a golden without ssh over vsock: %v", err)
 	}
 }

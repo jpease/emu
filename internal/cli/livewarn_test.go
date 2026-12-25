@@ -69,9 +69,9 @@ func TestWarnLiveSessions(t *testing.T) {
 		{"none", true, func(context.Context) (int, error) { return 0, nil }, nil},
 		{"none on Linux", false, func(context.Context) (int, error) { return 0, nil }, nil},
 		{"VMs on macOS", true, func(context.Context) (int, error) { return 2, nil },
-			[]string{"2 VM(s) of emu's live", "`emu reload` restarts the proxy VM", "tunnel reaches it again", "open connections are reset"}},
+			[]string{"2 VM(s) live", "`emu reload` restarts the proxy VM", "new ones fail until it is back", "open connections are reset"}},
 		{"containers on Linux", false, func(context.Context) (int, error) { return 3, nil },
-			[]string{"3 session(s) live", "`emu reload` restarts the proxy", "a container session's network is rejoined", "open connections are reset"}},
+			[]string{"3 session(s) live", "`emu reload` restarts the proxy", "unmeasured for 30s is stopped", "open connections are reset"}},
 		{"count fails", true, func(context.Context) (int, error) { return 0, errors.New("vm_dir is unset") }, []string{"warning: vm_dir is unset"}},
 	} {
 		macOSHost = tc.macOS

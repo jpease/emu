@@ -102,7 +102,7 @@ func TestSessionRefusesAGoldenWithoutTheFilterAtOnce(t *testing.T) {
 	r.seed()
 	r.pfStates = []string{filterAbsent}
 	_, err := r.runSession(r.opts())
-	if err == nil || !strings.Contains(err.Error(), "predates it") || !strings.Contains(err.Error(), "emu vm golden provision") {
+	if err == nil || !strings.Contains(err.Error(), "no pf filter") || !strings.Contains(err.Error(), "emu vm golden provision") {
 		t.Fatalf("err %v; want the refusal naming the provisioning command", err)
 	}
 	if n := readyProbes(r); n != 1 {

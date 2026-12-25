@@ -54,7 +54,7 @@ func TestNoteHostHead(t *testing.T) {
 	}
 	second := commit("two")
 	got := note(first, false)
-	if !strings.Contains(got, "note: the host's HEAD") || !strings.Contains(got, "emu sync") || strings.Count(got, "\n") != 1 {
+	if !strings.Contains(got, "note: this session sees an old clone: the host's HEAD moved") || !strings.Contains(got, "\n  try: emu sync ") || strings.Count(got, "note:") != 1 {
 		t.Errorf("rerun after a host commit printed %q", got)
 	}
 	if head := recorded(); head != first {

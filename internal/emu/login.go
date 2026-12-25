@@ -47,7 +47,7 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 		}
 		if held {
 			if has, _ := s.Exists(); has {
-				sys.Note("the env file holds a %s key, which the key forwarder holds; the shared %s login is not staged", o.Tool, p.Tool())
+				sys.Note("the shared %s login is not used: the env file holds a %s key", p.Tool(), o.Tool)
 			}
 			return stagedLogin{}, func() {}, nil
 		}
@@ -76,11 +76,11 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 			return stagedLogin{}, nil, sys.Errorf("the key forwarder cannot hold the %s login", p.Tool())
 		}
 		st.key = &k
-		sys.Info("the shared %s login%s is held by the key forwarder: its access token is valid until %s; the session gets none",
+		sys.Info("using the shared %s login%s until %s; the session gets no token",
 			p.Tool(), forEmail(prep.Cred.Email), expiry(prep.Cred.Expires))
 		return st, cleanup, nil
 	}
-	sys.Info("the shared %s login%s is staged read-only in the session: an access token valid until %s, no refresh token",
+	sys.Info("the session gets the shared %s login%s: access token until %s, no refresh token",
 		p.Tool(), forEmail(prep.Cred.Email), expiry(prep.Cred.Expires))
 	return st, cleanup, nil
 }
@@ -134,14 +134,14 @@ func LoginAdd(c *config.Config, t string, force bool) error {
 	// the two never displace each other.
 	if !p.Held() {
 		if held, err := tool.WouldHoldKey(c, tool.Tool(p.Tool())); err == nil && held {
-			sys.Warn("the env file holds a %s key; while it does, the key forwarder holds it and this login is not staged", p.Tool())
+			sys.Warn("this login is not used while the env file holds a %s key", p.Tool())
 		}
 	}
 	cred, err := login.Add(context.Background(), s, p, loginClient(), os.Stdout, time.Now())
 	if err != nil {
 		return err
 	}
-	fmt.Printf("stored the %s login%s (account %s) in %s; every %s session of every repo gets an access token from it\n",
+	fmt.Printf("stored the %s login%s (account %s) in %s\n  every %s session of every repo gets an access token from it\n",
 		p.Tool(), forEmail(cred.Email), cred.Account, s.Dir(), p.Tool())
 	return nil
 }
@@ -234,7 +234,7 @@ func LoginRemove(c *config.Config, t string, force bool) error {
 		return err
 	}
 	if revokeErr != nil {
-		sys.Warn("could not revoke the %s login at the provider (%v); it was deleted here, sign out of its sessions in the provider's settings", p.Tool(), revokeErr)
+		sys.Warn("the %s login is deleted here but not revoked at the provider (%v)\n  sign out of its sessions in the provider's settings", p.Tool(), revokeErr)
 	}
 	fmt.Printf("deleted the %s login; running sessions keep their access token until it expires\n", p.Tool())
 	return nil

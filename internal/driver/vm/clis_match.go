@@ -221,7 +221,7 @@ func (ib *imageBuilds) matchLinux(ctx context.Context, t tool.Tool, v string, ex
 	defer unlock()
 	if err := store.Commit(pending); err != nil {
 		restore()
-		return clipin.MatchError{Why: err.Error() + "; the Linux golden was already remade with the match, so the next emu run offers to rebuild it"}
+		return clipin.MatchError{Why: err.Error() + "\n  the Linux golden already has the match; the next emu run offers to rebuild it"}
 	}
 	return nil
 }
@@ -275,7 +275,7 @@ func MatchMacOS(ctx context.Context, c *config.Config, t tool.Tool, v string) er
 	}
 	defer unlock()
 	if err := store.Commit(pending); err != nil {
-		return clipin.MatchError{Why: err.Error() + "; the macOS golden was already provisioned with the match, so the next emu run offers to rebuild it"}
+		return clipin.MatchError{Why: err.Error() + "\n  the macOS golden already has the match; the next emu run offers to rebuild it"}
 	}
 	return nil
 }

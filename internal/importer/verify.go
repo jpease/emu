@@ -74,7 +74,7 @@ func (j VerifyJob) CouldNotStart(why string, exit int) VerifyResult {
 // Starting is the line a backend prints once it starts j's command, naming where it runs and what that reaches. A
 // backend that returns NotRun never calls it, so the import never announces a run that does not happen.
 func (j VerifyJob) Starting(where string) {
-	sys.Info("verify %s: running the policy's verify command against %s in %s", sys.SanitizeLine(j.Branch), j.Commit[:min(12, len(j.Commit))], where)
+	sys.Info("verify %s: running on %s in %s", sys.SanitizeLine(j.Branch), j.Commit[:min(12, len(j.Commit))], where)
 }
 
 // Verifier runs verify jobs; every driver.Driver is one.
@@ -162,7 +162,7 @@ func (r VerifyResult) fetchLine() string {
 	if !r.fetchFailed() {
 		return ""
 	}
-	return fmt.Sprintf("     dependency fetch failed (%d upstream errors): emu's registry proxy could not fetch from a registry during the run, so this may not be a test failure; the next import runs it again\n", r.FetchErrors)
+	return fmt.Sprintf("     dependency fetch failed (%d upstream errors): may not be a test failure\n     the next import runs it again\n", r.FetchErrors)
 }
 
 // state is r as `emu review --json` names it: not_run, could_not_start, timed_out, failed or passed. The class comes
@@ -232,7 +232,7 @@ func (r VerifyResult) own(tailLines int) string {
 	case "timed_out":
 		return strings.Replace(fmt.Sprintf("   VERIFY TIMED OUT after %s (%s; flagged, not blocked)\n", took, what), "VERIFY", upper, 1) + r.fetchLine() + r.tail(tailLines)
 	case "could_not_start":
-		head := fmt.Sprintf("   VERIFY COULD NOT START (%s, %s; flagged, not blocked)\n     the command never ran, so this is not a test failure: %s\n", what, took, sys.SanitizeLine(r.Reason))
+		head := fmt.Sprintf("   VERIFY COULD NOT START (%s, %s; flagged, not blocked)\n     not a test failure, the command never ran: %s\n", what, took, sys.SanitizeLine(r.Reason))
 		return strings.Replace(head, "VERIFY", upper, 1) + r.tail(tailLines)
 	}
 	if !r.Flags() {
@@ -348,7 +348,7 @@ func (v Verification) run(ctx context.Context, job VerifyJob) VerifyResult {
 	r := job.NotRun(v.Unready)
 	if ctx.Err() == nil && v.Unready == "" {
 		stop := progressEvery(verifyProgress, func(elapsed time.Duration) {
-			sys.Info("verify %s: still running the policy's verify command (%s so far)", sys.SanitizeLine(job.Branch), elapsed.Round(time.Second))
+			sys.Info("verify %s: still running (%s so far)", sys.SanitizeLine(job.Branch), elapsed.Round(time.Second))
 		})
 		if seed, err := v.seed.get(job.Repo, job.Base); err != nil {
 			r = job.CouldNotStart("cannot prepare the history the verify run starts from: "+err.Error(), -1)
@@ -515,7 +515,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 		}
 	}
 	if err := saveVerifyResults(v.Store, out); err != nil {
-		sys.Warn("the verify results were not saved, so emu review will not show them: %v", err)
+		sys.Warn("verify results not saved; emu review will not show them: %v", err)
 	}
 	return out, kept
 }
@@ -523,17 +523,17 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 // verifyText is import's verify summary: one block per branch, or one line when the policy sets no command.
 func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) string {
 	if v.Command == "" {
-		return "verify not run on any branch: " + notConfigured + "\n"
+		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n"
 	}
 	var b strings.Builder
-	reach := "emu's registry proxy as its only network"
+	reach := "network: emu's registry proxy only"
 	if len(v.Hosts) > 0 {
-		reach = "emu's registry proxy and, through emu's proxy, the policy's verify_allow hosts " + sys.SanitizeLine(strings.Join(v.Hosts, " ")) + " as its only network"
+		reach = "network: emu's registry proxy and " + sys.SanitizeLine(strings.Join(v.Hosts, " "))
 	}
 	if v.Timeout > 0 {
-		reach += ", stopped at the policy's verify_timeout of " + sys.Timeout(v.Timeout).String()
+		reach += ", timeout " + sys.Timeout(v.Timeout).String()
 	}
-	fmt.Fprintf(&b, "Verify (policy verify `%s`, run with %s; a failure, a timeout or a run that could not start flags a branch, never blocks the import):\n", sys.SanitizeLine(v.Command), reach)
+	fmt.Fprintf(&b, "Verify `%s` (%s; a verify failure flags a branch, never blocks it):\n", sys.SanitizeLine(v.Command), reach)
 	for i, h := range heads {
 		fmt.Fprintf(&b, "== %s\n%s", sys.SanitizeLine(h.branch), rs[i].String())
 		if kept[i] && rs[i].From != "" {

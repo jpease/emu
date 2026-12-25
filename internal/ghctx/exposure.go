@@ -14,7 +14,7 @@ func ExposureLine(repo Repo, vis, net string, task bool) string {
 		is = "has an unreadable visibility, treated as public"
 	}
 	if task {
-		return fmt.Sprintf("issues_repo %s %s: its text can be written by anyone; this task is on task_net %q (set task_net = \"llm\")", repo, is, net)
+		return fmt.Sprintf("issues_repo %s %s: anyone can write its text (task_net %q; set task_net = \"llm\")", repo, is, net)
 	}
-	return fmt.Sprintf("issues_repo %s %s: its text can be written by anyone; this session is on --net %s (use --net llm)", repo, is, net)
+	return fmt.Sprintf("issues_repo %s %s: anyone can write its text (--net %s; use --net llm)", repo, is, net)
 }

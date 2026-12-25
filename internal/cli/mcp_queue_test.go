@@ -433,7 +433,7 @@ func TestMCPFileRequestWithoutAnAnswerLeavesTheCallSent(t *testing.T) {
 
 			r.fake.setOnCall(nil)
 			r.out.Reset()
-			if err := r.filer("", true).file(nil, true); err == nil || !strings.Contains(r.out.String(), "no outcome was recorded, so it may have run") ||
+			if err := r.filer("", true).file(nil, true); err == nil || !strings.Contains(r.out.String(), "with no outcome, so it may have run") ||
 				len(r.fake.called()) != 1 {
 				t.Errorf("--yes: err %v, calls %q\n%s", err, r.fake.called(), r.out.String())
 			}

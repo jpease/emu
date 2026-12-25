@@ -17,7 +17,7 @@ func reapNotLoadedWarning(a schedule.Agents) string {
 	if a.Loaded(reapAgent) {
 		return ""
 	}
-	return reapAgent + " is not loaded, so nothing stops this session if emu run is killed\n" + reapInstallTry()
+	return reapAgent + " is not loaded: nothing stops this session if emu run is killed\n" + reapInstallTry()
 }
 
 // reapStaleWarning is the text emu run warns with when the reap agent's captured environment holds a DOCKER_HOST,
@@ -28,11 +28,7 @@ func reapStaleWarning(captured map[string]string, cur schedule.Effective) string
 	if len(stale) == 0 {
 		return ""
 	}
-	verb := "matches"
-	if len(stale) > 1 {
-		verb = "match"
-	}
-	return reapAgent + "'s " + strings.Join(stale, ", ") + " no longer " + verb + " what emu uses now, so it may look at another Docker daemon or state than this session\n" + reapInstallTry()
+	return reapAgent + " has an old " + strings.Join(stale, ", ") + ": it may not see this session\n" + reapInstallTry()
 }
 
 // reapInstallTry is the two ways to load the reap agent again, under a warning about it.

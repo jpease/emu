@@ -129,7 +129,7 @@ func (r wsRecord) admitted(slug repo.Slug, have bool, root repo.Path, roots stri
 		case err != nil:
 			return r, false, err
 		case adopt:
-			sys.Note("workspace %s predates repository identities; it now belongs to %s", slug, root)
+			sys.Note("workspace %s now belongs to %s", slug, root)
 		}
 	}
 	if !note && (!have || r.Roots == roots) {

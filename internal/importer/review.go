@@ -395,7 +395,7 @@ func revertedText(repo, revs string, ts []touched) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n== changed in a commit, absent from the diff below (added and removed, or changed and reverted)\n")
+	b.WriteString("\n== changed in a commit, absent from the diff below\n")
 	for i, t := range ts {
 		if i == maxRevertedPaths {
 			fmt.Fprintf(&b, "... and %d more paths; to list them all:\n%s\n", len(ts)-i,

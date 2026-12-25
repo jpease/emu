@@ -178,7 +178,7 @@ func Add(h Host, o AddOptions) error {
 	}
 	emuBin := h.emuPath()
 	if _, err := os.Stat(emuBin); err != nil {
-		return sys.Errorf("%s is missing: a schedule runs the emu 'just install' links there, so run it in the emu checkout\n%s", emuBin, sys.TryLine("just install"))
+		return sys.Errorf("%s is missing: schedules run the emu installed there\n  run this in the emu checkout\n%s", emuBin, sys.TryLine("just install"))
 	}
 	if err := h.refuseTaken(o.Name); err != nil {
 		return err
@@ -207,7 +207,7 @@ func Add(h Host, o AddOptions) error {
 		h.discard(o.Name)
 		return err
 	}
-	sys.Info("schedule %s added; its output goes to %s; 'emu schedule rm %s' removes it", o.Name, j.Log, o.Name)
+	sys.Info("schedule %s added; its output goes to %s\n  'emu schedule rm %s' removes it", o.Name, j.Log, o.Name)
 	return nil
 }
 
@@ -230,16 +230,16 @@ func (h Host) describe(o AddOptions, rec Record, emuBin string) {
 		quoted(append([]string{emuBin, "--no-input", "run"}, rec.Args...)))
 	_, _ = fmt.Fprintf(w, "then, only when that exits 0, imports the work as refs/agent/<slug>/* (never merged):\n  %s\n",
 		quoted([]string{emuBin, "--no-input", "import", rec.Repo}))
-	_, _ = fmt.Fprintf(w, "A run that finds the repo busy exits nonzero and is not retried before the next one. Output goes to %s.\n",
+	_, _ = fmt.Fprintf(w, "A busy repo is not retried before the next run. Output goes to %s.\n",
 		h.logPath(o.Name))
-	_, _ = fmt.Fprintf(w, "Each tick first reads the record behind it; it skips, logging why, when %s.\n", skipRules(o))
+	_, _ = fmt.Fprintf(w, "A run is skipped, and logged, when %s.\n", skipRules(o))
 	if o.Notify {
-		_, _ = fmt.Fprintln(w, "--notify: every result (the imported branches, a failure, a skip) is shown as a macOS notification.")
+		_, _ = fmt.Fprintln(w, "--notify: each result is shown as a macOS notification.")
 	}
 	if o.Yolo {
-		_, _ = fmt.Fprintln(w, "--yolo: the tool skips its permission prompts; the sandbox is the only boundary.")
+		_, _ = fmt.Fprintln(w, "--yolo: no permission prompts; the sandbox is the only boundary.")
 	} else {
-		_, _ = fmt.Fprintln(w, "No --yolo: a tool that stops at a permission prompt waits for an answer nobody gives, until --timeout.")
+		_, _ = fmt.Fprintln(w, "No --yolo: a permission prompt waits unanswered until --timeout.")
 	}
 }
 
@@ -249,9 +249,9 @@ func skipRules(o AddOptions) string {
 	if o.MaxLoad > 0 {
 		limit = "the 1-minute load average is above " + strconv.FormatFloat(o.MaxLoad, 'g', -1, 64)
 	}
-	quiet := "it is inside the policy's quiet window (policy.toml quiet, read at each tick), if any"
+	quiet := "it is inside the quiet window of policy.toml, if any"
 	if o.Quiet.IsSet() {
-		quiet = "it is inside " + o.Quiet.String() + " (this schedule's --quiet, which wins over the policy's)"
+		quiet = "it is inside " + o.Quiet.String() + " (--quiet replaces the policy's)"
 	}
 	return limit + " or " + quiet
 }
@@ -425,7 +425,7 @@ func (h Host) staleEnv(name string) []string {
 func lsDetails(l Listed) []string {
 	var d []string
 	if len(l.StaleEnv) > 0 {
-		d = append(d, fmt.Sprintf("stale environment: %s no longer match what emu uses now; to capture them, remove the schedule and 'emu schedule add' it again",
+		d = append(d, fmt.Sprintf("stale environment: %s changed; remove and add the schedule again",
 			strings.Join(l.StaleEnv, ", ")), sys.TryLine("emu schedule rm "+l.Name))
 	}
 	if l.Paused {
@@ -621,7 +621,7 @@ func (h Host) checkTracker(o AddOptions, root string) error {
 	if t.Allowed {
 		return nil
 	}
-	return sys.Refuse(line+"; a schedule runs unattended", "emu schedule add ... -- --net llm ... (the same arguments, on the llm profile)")
+	return sys.Refuse(line+"\n  refused: a schedule runs unattended", "emu schedule add ... -- --net llm ... (the same arguments, on the llm profile)")
 }
 
 // quarantined is why emu quarantine froze the workspaces of the repo at root, "" when it did not.

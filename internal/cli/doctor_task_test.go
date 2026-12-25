@@ -56,7 +56,7 @@ mem = "%s"
 `
 	over := with(fmt.Sprintf(table, root, "16g"), 24, false)["memory"]
 	if over.State != checkMissing || over.Required || !strings.Contains(over.Detail, "mem 16g") ||
-		!strings.Contains(over.Detail, "34 GiB") || !strings.Contains(over.Detail, "cap of 24 GiB (half the host's memory)") ||
+		!strings.Contains(over.Detail, "34 GiB") || !strings.Contains(over.Detail, "24 GiB Linux VM cap (half the host's memory)") ||
 		!strings.Contains(over.Fix, "linux_vm_mem") {
 		t.Errorf("mem x machine_cap over the cap: %+v", over)
 	}
@@ -70,7 +70,7 @@ mem = "%s"
 	// A mem that is not whole GiB counts in full: 3 x 1536m is 4.5 GiB, so with the proxy VM it is 7 GiB and passes a
 	// 6 GiB cap only if the 0.5 GiB is rounded away (it was).
 	const frac = "machine_cap = 3\n[repo.%[1]q]\ntool = \"claude\"\nmem = \"1536m\"\n"
-	if c := with(frac, 6, false)["memory"]; c.State != checkMissing || !strings.Contains(c.Detail, "is 7 GiB") {
+	if c := with(frac, 6, false)["memory"]; c.State != checkMissing || !strings.Contains(c.Detail, "= 7 GiB") {
 		t.Errorf("a fractional-GiB mem over the cap: %+v", c)
 	}
 	if c, ok := with(frac, 7, false)["memory"]; ok {
@@ -140,7 +140,7 @@ func TestDoctorTaskFreshPolicyThenChecklist(t *testing.T) {
 	if c := fresh["go modules"]; c.State != checkMissing || c.Required || !strings.Contains(c.Fix, `task_net = "dev"`) {
 		t.Errorf("go modules on llm: %+v", c)
 	}
-	if c := fresh["issues_repo"]; c.State != checkMissing || c.Required || !strings.Contains(c.Detail, "task_start with issues is refused") ||
+	if c := fresh["issues_repo"]; c.State != checkMissing || c.Required || !strings.Contains(c.Detail, "tasks cannot take issues") ||
 		!strings.Contains(c.Fix, `issues_repo = "OWNER/NAME"`) {
 		t.Errorf("issues_repo unset: %+v", c)
 	}
@@ -331,7 +331,7 @@ func TestDoctorTaskToolsNeedKeys(t *testing.T) {
 	}
 	const claude = "[repo.%[1]q]\ntool = \"codex\"\ntask_tools = { claude = [], codex = [] }\n"
 	c, ok := with(claude, false, nil)["key claude"]
-	if !ok || c.State != checkMissing || c.Required || !strings.Contains(c.Fix, "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(c.Detail, "empty HOME") {
+	if !ok || c.State != checkMissing || c.Required || !strings.Contains(c.Fix, "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(c.Detail, "cannot log in") {
 		t.Errorf("claude without a key: %+v", c)
 	}
 	if c, ok := with(claude, true, nil)["key claude"]; ok {

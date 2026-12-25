@@ -52,7 +52,7 @@ func newPurgeHost(c *config.Config) purgeHost {
 		// The policy names the VM directory. An instance left by an older emu may hold keys this one refuses, and is
 		// what a purge is for; no VM uses the Docker objects it deletes (#280).
 		if _, err := policy.LoadGlobalPolicy(c.ConfigDir); err != nil {
-			h.vmNote = fmt.Sprintf("The instance's VMs were not checked or stopped, as its policy cannot be read: %v", err)
+			h.vmNote = fmt.Sprintf("The instance's VMs were not checked or stopped: cannot read its policy: %v", err)
 		} else {
 			h.vms = vmdriver.New(c).LiveSessions
 			h.stopVM = func() (bool, error) { return vmdriver.StopProxyVM(c, true) }
@@ -94,7 +94,7 @@ func refuseDefaultPurge(name string) error {
 	if name != "" {
 		return nil
 	}
-	return sys.Refuse("emu down --purge deletes a named instance's Docker objects, and "+instance.Env+" is not set: it never deletes the default instance's",
+	return sys.Refuse("emu down --purge needs a named instance: "+instance.Env+" is not set\n  it never deletes the default instance's Docker objects",
 		instance.Env+"=<name> emu down --purge")
 }
 
@@ -236,7 +236,7 @@ func planPurge(c *config.Config, objects []dockerdriver.InstanceObject, work fun
 		case o.Foreign != "":
 			keep(o, o.Foreign)
 		case (o.Workspace || o.Home) && o.Slug == (repopkg.Slug{}):
-			keep(o, "its name is not one of a workspace, so emu cannot tell what work it holds")
+			keep(o, "not a workspace name, so the work it holds is unknown")
 		case o.Workspace && held:
 			keep(o, why)
 		case o.Home && held:
@@ -300,14 +300,14 @@ func (p purgePlan) print(out io.Writer, c *config.Config, name string) {
 		}
 	}
 	if len(volumes) > 0 {
-		next, command := "To keep that work, bring it back from its repo, then purge again", "emu import"
+		next, command := "To keep that work, import it from its repo, then purge again", "emu import"
 		if runtime.GOOS == "darwin" { // no container route, so no import from a volume (D-512)
 			next, command = "To see what these volumes hold", "emu doctor --legacy"
 		}
 		fmt.Fprintf(&b, "%s:\n%s\nTo delete them with their work:\n%s\n", next, sys.TryLine(instance.Env+"="+name+" "+command),
 			sys.TryLine("docker volume rm "+strings.Join(volumes, " ")))
 	}
-	b.WriteString("Directories of the instance, which emu leaves in place:\n")
+	b.WriteString("Instance directories, left in place:\n")
 	for _, d := range []string{c.StateDir, c.ConfigDir, c.TmpDir} {
 		if _, err := os.Stat(d); err == nil {
 			fmt.Fprintf(&b, "  %s\n", filepath.Clean(d))

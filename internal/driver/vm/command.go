@@ -168,7 +168,7 @@ func commandsOnOwnLines(problems []string) string {
 
 // RootRefusal is why emu vm install does not run as root; cli.Execute refuses before it writes anything.
 func (InstallCommand) RootRefusal() string {
-	return "run it from your own account, not as root; it asks for sudo itself\n" + sys.TryLine("emu vm install")
+	return "run it as yourself; it asks for sudo when it needs it\n" + sys.TryLine("emu vm install")
 }
 
 func (InstallCommand) Exec(c *config.Config) error {
@@ -236,12 +236,12 @@ func (DoctorCommand) Exec(c *config.Config) error {
 		msgs = append(msgs, fmt.Sprintf("the golden image is not ready:\n  %s", strings.Join(golden, "\n  ")))
 	}
 	if linux := LinuxGoldenProblems(c); len(linux) > 0 {
-		msgs = append(msgs, fmt.Sprintf("the Linux golden (the Linux route's sessions, the proxy VM and the build VM clone it) is not ready:\n  %s", commandsOnOwnLines(linux)))
+		msgs = append(msgs, fmt.Sprintf("the Linux golden is not ready:\n  %s", commandsOnOwnLines(linux)))
 	} else {
 		fmt.Println("Linux golden: " + sys.Mark(os.Stdout, sys.StepLine, "OK"))
 	}
 	if detail, problem := ProxyVMDoctor(c); problem != "" {
-		msgs = append(msgs, "the proxy VM: "+problem+"; the next VM session boots it again\n"+sys.TryLine("emu vm proxy status"))
+		msgs = append(msgs, "the proxy VM: "+problem+"\n  the next VM session boots it again\n"+sys.TryLine("emu vm proxy status"))
 	} else {
 		fmt.Println("proxy VM: " + detail)
 	}
@@ -297,7 +297,7 @@ func emuVMProblems(ctx context.Context, path string) []string {
 		return []string{fmt.Sprintf("codesign -d --entitlements %s: %v", path, err)}
 	}
 	if !entitled(plist) {
-		return []string{path + ": not signed with com.apple.security.virtualization (rebuild it with: just install)"}
+		return []string{path + ": not signed for virtualization (rebuild it with: just install)"}
 	}
 	if stale := emuVMStale(path); stale != "" {
 		return []string{stale}

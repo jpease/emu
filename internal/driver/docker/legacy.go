@@ -138,7 +138,7 @@ func parseLegacy(out []byte) legacyScan {
 		}
 	}
 	if !finished {
-		s.problem = "the scan of the clone did not finish, so its commits and files are unknown"
+		s.problem = "the clone scan did not finish: its commits and files are unknown"
 	}
 	return s
 }
@@ -153,7 +153,7 @@ func (v *LegacyVolume) fill(ctx context.Context, h legacyHost, out []byte) {
 	v.Uncommitted = scan.dirty
 	refs, commits := scan.refs, scan.commits
 	if v.Repo == "" {
-		v.Problem = "the volume names no host repo, so its commits cannot be compared"
+		v.Problem = "cannot compare its commits: the volume names no host repo"
 		return
 	}
 	lacks, err := h.Lacks(ctx, v.Repo, commits)

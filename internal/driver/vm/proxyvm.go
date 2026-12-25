@@ -106,7 +106,7 @@ func (p proxyVM) checkSSH() error {
 	if exists(p.sshSock()) {
 		return nil
 	}
-	return sys.Refuse("the running proxy VM was started by an emu that reached its Linux VMs over a network device", "emu vm proxy stop")
+	return sys.Refuse("the running proxy VM is from an older emu", "emu vm proxy stop")
 }
 
 // bundle is the instance's proxy VM bundle in vm_dir: kept between boots (the Go module cache lives on its disk) and
@@ -344,7 +344,7 @@ func (p proxyVM) ensureCurrent(ctx context.Context) (proxyState, error) {
 			return st, err
 		}
 	}
-	return proxyState{}, sys.Errorf("the proxy VM still runs another allowlist than the policy renders after %d restarts (its log: %s)",
+	return proxyState{}, sys.Errorf("the proxy VM's allowlist is still stale after %d restarts (log: %s)",
 		proxyVMStale, p.logFile())
 }
 
@@ -387,7 +387,7 @@ func (p proxyVM) replaceUnused(ctx context.Context) error {
 			return err
 		}
 		if busy >= proxyVMStale {
-			return sys.Refuse("the proxy VM is running an older allowlist and another emu process uses it; emu reload restarts it",
+			return sys.Refuse("the proxy VM has an older allowlist and another emu process is using it\n  emu reload restarts it and cuts open connections",
 				"emu reload")
 		}
 		select {
@@ -426,7 +426,7 @@ func (p proxyVM) ensure(ctx context.Context) (proxyState, error) {
 			spawned, spawnedAt = spawned+1, clk.now()
 		}
 		if !said {
-			sys.Info("starting the proxy VM (Squid, the Go module proxy, the key forwarders) for the VM routes")
+			sys.Info("starting the proxy VM")
 			said = true
 		}
 		if clk.now().After(deadline) {
@@ -460,9 +460,9 @@ func (p proxyVM) whyNotStarted(st proxyState) string {
 	case st.Error != "" || st.PID != 0:
 		return orUnknown(st.Error) + " (its log: " + p.logFile() + ")"
 	case exists(p.logFile()):
-		return "its supervisor (emu vm proxy serve) never wrote its state to " + p.stateFile() + "; its log: " + p.logFile()
+		return "its supervisor never wrote " + p.stateFile() + "; its log: " + p.logFile()
 	}
-	return "its supervisor (emu vm proxy serve) never started: it wrote no state to " + p.stateFile() + " and no log to " +
+	return "its supervisor never started: no " + p.stateFile() + " and no log " +
 		p.logFile()
 }
 
@@ -695,12 +695,12 @@ func (sv *supervision) run(ctx context.Context, n int) (again bool, err error) {
 	now := p.d.fx.clk.now()
 	sv.crashes = append(slices.DeleteFunc(sv.crashes, func(t time.Time) bool { return now.Sub(t) > proxyVMCrashWindow }), now)
 	if len(sv.crashes) >= proxyVMCrashes {
-		err := sys.Errorf("the proxy VM stopped by itself %d times within %s; the supervisor gave up (its console: %s)",
+		err := sys.Errorf("gave up: the proxy VM stopped %d times within %s\n  console: %s",
 			len(sv.crashes), proxyVMCrashWindow, filepath.Join(b.bundle, linuxConsole))
 		_ = p.writeState(proxyState{Boot: n, Error: err.Error()})
 		return false, err
 	}
-	sys.Info("the proxy VM stopped while sessions use it; booting it again")
+	sys.Info("the proxy VM stopped; booting it again")
 	return true, nil
 }
 

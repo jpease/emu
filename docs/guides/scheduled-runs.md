@@ -46,7 +46,7 @@ emu schedule rm deps
 
 ## When a tick skips
 
-- **Busy repo:** one session per repo. The tick logs `emu run exited 1 (a busy repo is skipped, never queued); nothing
+- **Busy repo:** one session per repo. A busy repo is skipped, never queued: the tick logs `emu run exited 1; nothing
   imported` and exits with that status.
 - **Load:** skips when the 1-minute load average (`sysctl vm.loadavg`) is above the core count, or above `--max-load N`.
   Equal is not above. If the load cannot be read, the tick logs that and runs.
@@ -131,8 +131,8 @@ no schedules; 'emu schedule add --help' describes adding one
   - `emu run` warns on stderr when `com.emu.reap` is not loaded or its captured `DOCKER_HOST`, `DOCKER_CONTEXT` or
     `EMU_*` no longer match what emu uses now: every time at a terminal, once per warning in unattended runs
     (`reap-warned` in the state directory, until it clears).
-  - `emu schedule ls` names stale variables (`stale environment: ... no longer match what emu uses now`; `stale_env` in
-    `--json`). Fix with `emu schedule rm NAME` and `add` again, or `just install` for the reaper.
+  - `emu schedule ls` names stale variables (`stale environment: ... changed`; `stale_env` in `--json`). Fix with
+    `emu schedule rm NAME` and `add` again, or `just install` for the reaper.
   - Staleness compares effective values: the Docker endpoint the plist reaches against the current context's, and its
     `EMU_*` values against those emu resolves now (a named `EMU_*` directory must still exist).
 - **reap:** `emu reap` cleans up what dead sessions leave behind

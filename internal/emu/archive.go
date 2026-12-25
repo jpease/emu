@@ -110,7 +110,7 @@ type archived struct {
 
 // note says that b needs commits it does not hold, and why.
 func (b archived) note() string {
-	return fmt.Sprintf("%s needs commits it does not hold: %s; git fetch reads it only in a clone that holds them (git bundle verify lists them)", b.to, b.thin)
+	return fmt.Sprintf("%s needs commits it does not hold, so fetch it in a clone that has them\n  %s", b.to, b.thin)
 }
 
 func newArchiver(c *config.Config, dir, target string) (*archiver, error) {
@@ -302,10 +302,10 @@ func selfContained(ctx context.Context, path, host string, limit sys.Size) (out,
 		return path, "", nil
 	}
 	if host == "" {
-		return path, fmt.Sprintf("it builds on %d commits, and no repo is recorded to take them from", n), nil
+		return path, fmt.Sprintf("missing %d commits; no repo is recorded to take them from", n), nil
 	}
 	if _, err := repopkg.Git(ctx, host, "rev-parse", "--git-common-dir"); err != nil {
-		return path, fmt.Sprintf("it builds on %d commits, and %s is no repo to take them from", n, host), nil
+		return path, fmt.Sprintf("missing %d commits; %s is no repo to take them from", n, host), nil
 	}
 	scratch, err := os.MkdirTemp(filepath.Dir(path), "complete-")
 	if err != nil {
@@ -316,7 +316,7 @@ func selfContained(ctx context.Context, path, host string, limit sys.Size) (out,
 		return "", "", sys.Errorf("cannot make a scratch repository: %v", err)
 	}
 	if err := bundleGit(scratch, "bundle", "verify", "--quiet", path); err != nil {
-		return path, fmt.Sprintf("it builds on %d commits that %s lacks", n, host), nil
+		return path, fmt.Sprintf("missing %d commits, which %s lacks too", n, host), nil
 	}
 	cmd, gctx, cancel := repopkg.GitBounded(scratch, "-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-tags",
 		"--no-recurse-submodules", "--no-write-fetch-head", path, "+refs/heads/*:refs/heads/*")
@@ -329,7 +329,7 @@ func selfContained(ctx context.Context, path, host string, limit sys.Size) (out,
 	over, err := bundleCapped(scratch, out, limit)
 	if over {
 		_ = os.Remove(out)
-		return path, fmt.Sprintf("it builds on %d commits; with them from %s it would be over %s, the limit at the archive directory's free space", n, host, limit), nil
+		return path, fmt.Sprintf("missing %d commits; adding them from %s would pass the free space limit of %s", n, host, limit), nil
 	}
 	if err != nil {
 		_ = os.Remove(out)

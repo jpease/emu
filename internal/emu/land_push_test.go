@@ -281,7 +281,7 @@ func TestLandPushRefusesBeforeTheWindow(t *testing.T) {
 		name, want string
 		set        func(t *testing.T, p *pushRepo)
 	}{
-		{"an owner commit under the session's", "a ref of yours outside refs/agent/", func(t *testing.T, p *pushRepo) {
+		{"an owner commit under the session's", "would also publish 1 commit(s) of yours", func(t *testing.T, p *pushRepo) {
 			gitT(t, p.host, "commit", "-q", "--allow-empty", "-m", "owner's own, not pushed")
 			p.session(t, "feat", map[string]string{"new.txt": "x\n"})
 		}},
@@ -292,7 +292,7 @@ func TestLandPushRefusesBeforeTheWindow(t *testing.T) {
 			gitT(t, p.host, "config", "--add", "remote.origin.pushurl", "git@github.com:owner/app.git")
 			gitT(t, p.host, "config", "--add", "remote.origin.pushurl", "git@github.com:owner/app.git")
 		}},
-		{"a fetch URL naming another repository", "effective fetch URL", func(t *testing.T, p *pushRepo) {
+		{"a fetch URL naming another repository", "the fetch URL of remote", func(t *testing.T, p *pushRepo) {
 			gitT(t, p.host, "config", "remote.origin.pushurl", "git@github.com:owner/app.git")
 			gitT(t, p.host, "config", "remote.origin.url", "git@github.com:other/app.git")
 		}},
@@ -555,7 +555,7 @@ func TestLandPushRerunChecksTheRemoteURLs(t *testing.T) {
 	journal := importer.LandJournalPath(p.c.StateDir, p.host)
 	useConfirmer(t, notAsked{t})
 	var r sys.Refusal
-	if _, err := p.push(t, "feat"); !errors.As(err, &r) || !strings.Contains(r.What, "no longer reaches where it went") || !strings.Contains(r.Try, "emu land --abort") {
+	if _, err := p.push(t, "feat"); !errors.As(err, &r) || !strings.Contains(r.What, "no longer reaches where the interrupted push") || !strings.Contains(r.Try, "emu land --abort") {
 		t.Errorf("err = %v; want a refusal naming --abort", err)
 	}
 	if _, err := os.Lstat(journal); err != nil || len(p.pushes(t)) != 0 {

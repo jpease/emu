@@ -437,7 +437,7 @@ func printCuts(out io.Writer, now Manifest) {
 		}
 		if root, ok := strings.CutPrefix(key, truncKey); ok {
 			n, _ := strconv.Atoi(strings.TrimPrefix(now[key], "t "))
-			sys.Say(out, sys.NoteLine, "HOME: manifest truncated at %d entries under ~/%s; %d more watched paths there not checked", MaxEntries, root, n-MaxEntries)
+			sys.Say(out, sys.NoteLine, "HOME: ~/%s: %d watched paths not checked (over %d entries)", root, n-MaxEntries, MaxEntries)
 		}
 	}
 }
@@ -456,7 +456,7 @@ func printChanges(out io.Writer, prev, now Manifest, seeded []string) {
 		changed = append(changed, p)
 	}
 	for _, root := range slices.Sorted(maps.Keys(uncompared)) {
-		sys.Say(out, sys.NoteLine, "HOME: %d watched path(s) more than %d levels below ~/%s are checked from this start on; emu cannot tell whether they changed before it", uncompared[root], oldDepth, root)
+		sys.Say(out, sys.NoteLine, "HOME: ~/%s: cannot tell if %d deeper path(s) changed before this start", root, uncompared[root])
 	}
 	for _, p := range changed {
 		sys.Say(out, sys.NoteLine, "HOME: ~/%s changed since the last session start; this session loads it", strings.Trim(strconv.Quote(p), `"`))

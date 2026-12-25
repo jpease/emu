@@ -100,7 +100,7 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 // removed again on failure; a pre-existing one is left for the next attempt.
 func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, create bool) (err error) {
 	if repopkg.HasUncommitted(ctx, repo) {
-		sys.Note("%s has uncommitted changes; only commits are cloned", repo)
+		sys.Note("uncommitted changes are not cloned: %s", repo)
 	}
 	src, err := repopkg.ResolveSeedSource(ctx, repo, branch)
 	if err != nil {

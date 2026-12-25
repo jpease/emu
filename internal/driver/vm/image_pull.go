@@ -41,7 +41,7 @@ func pullPublished(ctx context.Context, st registry.Store, p dockerdriver.Publis
 		return im, err
 	}
 	if have := im.Labels[dockerdriver.LabelAssets]; have != p.Assets {
-		return im, sys.Errorf("published image %s was built from other assets than this emu binary's (image %q, binary %q): refused", p.Ref(), have, p.Assets)
+		return im, sys.Errorf("refused %s: it does not match this emu\n  assets: image %q, binary %q", p.Ref(), have, p.Assets)
 	}
 	return im, nil
 }

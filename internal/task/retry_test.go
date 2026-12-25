@@ -115,7 +115,7 @@ func TestATaskWhoseSessionNeverStartedStartsAgainUnderItsName(t *testing.T) {
 	if again.Slug != first.Slug || !again.Status.Live() || again.Status.StartFailed {
 		t.Errorf("after the start the task is %+v (slug %s); want the same workspace %s, running", again.Status, again.Slug, first.Slug)
 	}
-	if out := f.out.String(); !strings.Contains(out, "starting it again under its name") || !strings.Contains(out, "task fix-login: running") {
+	if out := f.out.String(); !strings.Contains(out, "starting it again") || !strings.Contains(out, "task fix-login: running") {
 		t.Errorf("start again printed %q", out)
 	}
 
@@ -167,7 +167,7 @@ func TestStartAgainRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		var r sys.Refusal
-		if err := f.startAgain(t, "x", StartOptions{Base: &other}); !errors.As(err, &r) || !strings.Contains(r.What, "opened on branch main") || len(f.spawned) != 0 {
+		if err := f.startAgain(t, "x", StartOptions{Base: &other}); !errors.As(err, &r) || !strings.Contains(r.What, "starts again from branch main") || len(f.spawned) != 0 {
 			t.Errorf("start again on another base: %v, %d runners; want a refusal naming the task's base", err, len(f.spawned))
 		}
 		if !f.status(t).StartFailed {
@@ -203,7 +203,7 @@ func TestStartAgainRefusals(t *testing.T) {
 		f.h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) { return 2, "", nil }
 		_ = Runner(f.h, RunnerOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "add the table"})
 		f.out.Reset()
-		if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 0 || !strings.Contains(f.out.String(), "start a task of another name") {
+		if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 0 || !strings.Contains(f.out.String(), "use another name") {
 			t.Errorf("start of an ended task: %v, %d runners, %q; want it reported and nothing started", err, len(f.spawned), f.out.String())
 		}
 	})
@@ -261,7 +261,7 @@ func TestAResumeThatNeverStartedIsSentAgain(t *testing.T) {
 		t.Fatalf("after the resume that never started: %+v", s)
 	}
 	f.out.Reset()
-	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 2 || !strings.Contains(f.out.String(), "send it the text again") {
+	if err := f.startAgain(t, "x", StartOptions{}); err != nil || len(f.spawned) != 2 || !strings.Contains(f.out.String(), "send the text again") {
 		t.Errorf("start of a task whose resume never started: %v, %d runners, %q; want send named and nothing started", err, len(f.spawned), f.out.String())
 	}
 	f.out.Reset()

@@ -167,7 +167,7 @@ check_guest_pf() {
     [ "$(stat -f %u "$GUEST_PF_CONF")" = 0 ] && [ ! -w "$GUEST_PF_CONF" ]; then
     ok "the guest's pf filter is loaded this boot: inbound only from the host"
   else
-    no "the guest's pf filter is not loaded at this boot (no root-owned $GUEST_PF_LOADED), so another guest on the bridge may connect; the golden predates it or its daemon failed
+    no "no pf filter: another guest may connect (no root-owned $GUEST_PF_LOADED)
   try: emu vm golden provision"
   fi
 }
@@ -177,7 +177,7 @@ check_guest_pf() {
 # is guest root one local `su` away, keys-only sshd or not, so it fails. It reports through check's ok and no.
 check_admin_password() {
   if [ -f "$ADMIN_KEPT" ]; then
-    no "the golden's admin keeps the password set in Setup Assistant, which with its sudo rule makes guest root one su away; make a new base image: delete vm_dir/base.bundle first
+    no "the admin keeps its Setup Assistant password: delete vm_dir/base.bundle first
   try: emu vm golden create"
   else
     ok "the golden's admin password was replaced by one nobody keeps"
@@ -207,7 +207,7 @@ desktop() {
   uid=$(id -u)
   while ! launchctl print "gui/$uid/com.apple.testmanagerd" >/dev/null 2>&1; do
     if [ "$i" -ge "$limit" ]; then
-      echo "FAIL: no testmanagerd in the agent's desktop session (gui/$uid) after ${limit}s: a macOS-destination xcodebuild test cannot run"
+      echo "FAIL: no testmanagerd in the agent's desktop session (gui/$uid) after ${limit}s"
       return 1
     fi
     sleep 1

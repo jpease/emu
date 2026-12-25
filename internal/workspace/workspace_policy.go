@@ -163,11 +163,11 @@ func Removable(w Info, s WorkState, force bool, forceCmd string) error {
 	case force || s.Clean():
 		return nil
 	case s.Unknown != "":
-		return sys.Refuse(fmt.Sprintf("cannot tell whether %s holds work emu import has not brought back (%s); --force deletes it anyway", w, s.Unknown), forceCmd)
+		return sys.Refuse(fmt.Sprintf("cannot tell whether %s holds work emu import has not brought back (%s)\n  --force deletes it anyway", w, s.Unknown), forceCmd)
 	case !s.Importable():
-		return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); emu import cannot bring nested repositories back, and --force deletes them", w, s), forceCmd)
+		return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s)\n  emu import cannot bring nested repositories back; --force deletes them", w, s), forceCmd)
 	}
-	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s); import it first, or --force deletes it", w, s), importCmd(w))
+	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s)\n  import it first, or --force deletes it", w, s), importCmd(w))
 }
 
 // importCmd brings w's work back: the repo it was seeded from when known, and for a task workspace the task, whose
@@ -346,7 +346,7 @@ func OtherStorageText(volumes, dirs []string) string {
 		}
 	}
 	list("other emu volumes (no repo's workspace; remove with docker volume rm):", volumes)
-	list("other macOS VM entries (stray session clones, scratch bundles or files in vm_dir or the workspace store; no repo's workspace; delete the directory once no emu VM is running):", dirs)
+	list("other macOS VM entries (no repo's workspace; delete once no emu VM is running):", dirs)
 	return b.String()
 }
 

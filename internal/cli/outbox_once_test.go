@@ -184,7 +184,7 @@ func TestOutboxFileHoldsAnInterruptedDraftWithoutATerminal(t *testing.T) {
 	ob := interruptedOutbox(t, d)
 	ob.gh = gh
 	err := ob.file(true, reviewedSet{sums: map[string]string{d.File: d.Sum}}, quietConsole())
-	if err == nil || !strings.Contains(err.Error(), "earlier send was interrupted") || len(gh.created) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "earlier send may have reached GitHub") || len(gh.created) != 0 {
 		t.Errorf("err %v, %d created; want a refusal naming the interrupted send and nothing created", err, len(gh.created))
 	}
 }

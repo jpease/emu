@@ -400,7 +400,7 @@ func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
 	h.Spawn = func(sys.Detached) (int, error) { spawned = true; return 0, errors.New("unexpected") }
 	err := Start(h, StartOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "fix the login"})
 	var r sys.Refusal
-	if !errors.As(err, &r) || r.Try != "emu rm "+parent.String() || !strings.Contains(r.What, "blocks every task of the repo") ||
+	if !errors.As(err, &r) || r.Try != "emu rm "+parent.String() || !strings.Contains(r.What, "emu rm deletes it and the repo's tasks") ||
 		strings.Contains(r.What, "--fresh") {
 		t.Fatalf("start after a rewrite: %v; want a refusal whose try is emu rm %s", err, parent)
 	}
@@ -520,7 +520,7 @@ func TestStartReportsUncommittedChanges(t *testing.T) {
 func TestStartOfAnExistingNameSaysNoSessionStarted(t *testing.T) {
 	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	for _, tc := range []struct{ state, want string }{
-		{workspace.TaskEnded, "task fix-login already exists (ended): no new session was started and the prompt was not used; to try again, start a task of another name"},
+		{workspace.TaskEnded, "task fix-login already exists (ended): no new session was started\n  the prompt was not used; to try again, use another name"},
 		{workspace.TaskRefused, "(refused): no new session was started"},
 		{workspace.TaskImported, "(imported): no new session was started"},
 		{workspace.TaskWaiting, "(waiting): no new session was started"},

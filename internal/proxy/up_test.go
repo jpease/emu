@@ -95,7 +95,7 @@ func TestPlanUp(t *testing.T) {
 		{"older, no sessions", true, "d1", "d2", 0, upRecreate, ""},
 		{"started before the label existed", true, "", "d2", 0, upRecreate, ""},
 		{"older, sessions live", true, "d1", "d2", 2, upKeep,
-			"the proxy is running an older allowlist; emu reload restarts it (live sessions: 2)"},
+			"the proxy has an older allowlist, so no session can start (live sessions: 2)\n  restarting it cuts the open connections of running sessions"},
 	} {
 		plan, err := planUp(tc.running, tc.have, tc.want, tc.live)
 		if plan != tc.plan || (tc.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.err)) {

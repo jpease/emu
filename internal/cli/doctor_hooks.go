@@ -80,7 +80,6 @@ func hookCheck(hooks []hostHook, readErr error, hp hookPolicy, root, table strin
 	}
 	include := slices.Clone(hp.include)
 	var found, keys, lines []string
-	msg, pre := false, false
 	for _, s := range sessionHooks {
 		i := slices.IndexFunc(hooks, func(h hostHook) bool { return h.name == s.hook })
 		if i < 0 || hp.command(s.key) != "" {
@@ -92,7 +91,6 @@ func hookCheck(hooks []hostHook, readErr error, hp hookPolicy, root, table strin
 		if h.untracked != "" && !slices.ContainsFunc(include, func(p string) bool { return within(h.script, p) }) {
 			include = append(include, h.untracked)
 		}
-		msg, pre = msg || s.hook == "commit-msg", pre || s.hook == "pre-commit"
 	}
 	if len(found) == 0 {
 		return nil
@@ -106,15 +104,7 @@ func hookCheck(hooks []hostHook, readErr error, hp hookPolicy, root, table strin
 	}
 	c.State = checkMissing
 	c.Brief = "commit hooks: skipped in tasks"
-	c.Detail = fmt.Sprintf("the host runs %s at commit; a session's clone has no hooks and the policy sets no %s, so a worker's commits skip them. "+
-		"A hook runs in the session image, with that image's tools: one that calls a tool the image lacks refuses every commit the worker makes",
-		strings.Join(found, " and "), strings.Join(keys, " or "))
-	if msg {
-		c.Detail += ". Add commit_msg_hook first: a commit-msg hook that only rewrites the message is the safe first step"
-	}
-	if pre {
-		c.Detail += fmt.Sprintf(". Once commit_hook is set, emu doctor --task %s --hooks tries it in a session", root)
-	}
+	c.Detail = fmt.Sprintf("tasks skip %s: no %s in the policy", strings.Join(found, " and "), strings.Join(keys, " or "))
 	c.Fix = strings.Join(lines, "; ") + " in " + table
 	return []doctorCheck{c}
 }
@@ -128,7 +118,7 @@ func describeHook(h hostHook, root string) string {
 	}
 	switch {
 	case h.script == "":
-		return where + " (it runs no file of the repo, so copy its script into the repo for the key to run)"
+		return where + " (runs no repo file; copy its script into the repo)"
 	case h.untracked != "" && h.script != where:
 		return fmt.Sprintf("%s (it runs %s, which git does not track: %s)", where, h.script, h.untracked)
 	case h.untracked != "":
@@ -293,7 +283,7 @@ func hookTrialArgs(root string, hp hookPolicy) ([]string, error) {
 		want = append(want, "commit-msg")
 	}
 	if len(want) == 0 {
-		return nil, sys.Refuse("the policy of "+root+" sets neither commit_hook nor commit_msg_hook, so a session runs no commit hook to try; emu doctor --task names the lines to set",
+		return nil, sys.Refuse("no hook to try: the policy of "+root+" sets no commit_hook or commit_msg_hook",
 			"emu doctor --task "+sys.ShellQuote(root))
 	}
 	args := []string{"--timeout", "10m", string(tool.ToolShell), root, "--", "bash", "-c", wsscript.HookTrialScript,
@@ -468,9 +458,9 @@ func writeHookTrial(w io.Writer, hp hookPolicy, t hookTrial) {
 		_, _ = fmt.Fprintf(w, "    | %s\n", l)
 	}
 	if t.changed {
-		_, _ = fmt.Fprintln(w, "  the workspace's refs or files changed while the trial ran: a hook wrote outside its scratch clone")
+		_, _ = fmt.Fprintln(w, "  the workspace changed: a hook wrote outside the trial's scratch clone")
 	} else {
-		_, _ = fmt.Fprintln(w, "  the workspace is as it was: the trial ran in a scratch clone, now deleted, and nothing was imported")
+		_, _ = fmt.Fprintln(w, "  the workspace is unchanged and nothing was imported")
 	}
 }
 
@@ -483,12 +473,12 @@ func trialError(root string, t hookTrial) error {
 		case r.missing:
 			return sys.Errorf("the session has no %s hook although the policy sets %s", r.hook, key)
 		case r.timedOut:
-			return sys.Refuse(fmt.Sprintf("the repo's %s did not finish within %ss in the session and was stopped, so a commit a worker makes there would hang (its output so far is above); "+
-				"fix the command and try again", key, r.limit),
+			return sys.Refuse(fmt.Sprintf("the repo's %s was stopped after %ss: a worker's commit would hang\n"+
+				"  fix the command; its output is above", key, r.limit),
 				"emu doctor --task "+sys.ShellQuote(root)+" --hooks")
 		case r.exit != 0:
-			return sys.Refuse(fmt.Sprintf("the repo's %s exited %d in the session, so git refuses every commit a worker makes there (its output is above); "+
-				"fix the command, installing first any tool it needs that the session image lacks, and try again", key, r.exit),
+			return sys.Refuse(fmt.Sprintf("the repo's %s exited %d: every commit a worker makes will be refused\n"+
+				"  fix the command or add the tool it needs to the image; output is above", key, r.exit),
 				"emu doctor --task "+sys.ShellQuote(root)+" --hooks")
 		}
 	}

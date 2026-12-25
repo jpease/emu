@@ -60,7 +60,7 @@ func Send(h Host, o SendOptions) error {
 	// the resumed session ends, whether that session wrote one: nothing is written into HOME, on either route.
 	raw, err := h.Handoff(t)
 	if err != nil {
-		return sys.RefuseNoTry("cannot read the task's handoff note to version it before the resume (" + sys.SanitizeLine(err.Error()) + "); nothing sent")
+		return sys.RefuseNoTry("cannot read the task's handoff note (" + sys.SanitizeLine(err.Error()) + "); nothing sent")
 	}
 	t, prev, err := beginResume(h, t, root, ghctx.NoteDigest(raw), o.Surface)
 	if err != nil {
@@ -70,7 +70,7 @@ func Send(h Host, o SendOptions) error {
 		return err
 	}
 	if prev.Status.Resumable() && prev.Status.RetryAt.After(time.Now()) {
-		sys.Say(h.Out, sys.NoteLine, "the provider's limit the last session ended on lasts until %s; a session sent earlier may be refused again",
+		sys.Say(h.Out, sys.NoteLine, "the provider's limit lasts until %s; this session may be refused again",
 			prev.Status.RetryAt.UTC().Format(time.RFC3339))
 	}
 	return nil
@@ -176,39 +176,39 @@ func checkSendable(t workspace.Task, root repo.Path, surface workspace.Surface, 
 	switch state.State {
 	case workspace.TaskWaiting, workspace.TaskImported:
 	case workspace.TaskRunning:
-		return sys.Refuse(fmt.Sprintf("task %s is running: its session has not ended, so there is nothing to resume yet", t.Name), status)
+		return sys.Refuse(fmt.Sprintf("task %s is running; nothing to resume yet", t.Name), status)
 	case workspace.TaskQueued:
-		return sys.Refuse(fmt.Sprintf("task %s is queued for a slot of the machine cap: its session has not started, so there is nothing to resume yet", t.Name), status)
+		return sys.Refuse(fmt.Sprintf("task %s is queued and has not started; nothing to resume yet", t.Name), status)
 	case workspace.TaskRefused:
-		return sys.Refuse(fmt.Sprintf("task %s is paused on a refused import: only the owner's import ends the pause, not a send", t.Name),
+		return sys.Refuse(fmt.Sprintf("task %s is paused on a refused import; only the owner's import ends the pause", t.Name),
 			"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	default:
 		switch retryOf(t, now) {
 		case retrySend, retryResume:
 		case retryStart:
-			return sys.Refuse(fmt.Sprintf("task %s's session never started (%s), so it has no conversation to resume: start it again under its name",
+			return sys.Refuse(fmt.Sprintf("task %s never started; start it again under its name\n  %s",
 				t.Name, sys.SanitizeLine(state.Detail)), strings.Join(slices.Concat([]string{"emu task start", t.Name.String()}, issueArgs(t.Issues),
 				[]string{"--prompt '<prompt>'", sys.ShellQuote(root.String())}), " "))
 		default:
 			if !state.Resumable() {
-				return sys.Refuse(fmt.Sprintf("task %s is %s (%s): a send resumes a waiting task, follows up an imported one or continues one that was cancelled or whose session exited non-zero",
+				return sys.Refuse(fmt.Sprintf("task %s cannot take a send: it is %s (%s)",
 					t.Name, stateWord(state), sys.SanitizeLine(state.Detail)), "emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 			}
 		}
 	}
 	switch tl := tool.Tool(t.Tool); {
 	case t.Tool == "":
-		return sys.Refuse(fmt.Sprintf("task %s never ran a session, so it has no conversation to resume", t.Name), status)
+		return sys.Refuse(fmt.Sprintf("task %s never ran a session; no conversation to resume", t.Name), status)
 	case !tool.CanResume(tl):
 		return sys.Refuse(tool.NoResume(tl).Error(), "emu task result "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	case t.Session == "":
-		return sys.Refuse(fmt.Sprintf("task %s's %s session printed no conversation id, so there is no conversation to resume (it ended before it printed one)", t.Name, tl), status)
+		return sys.Refuse(fmt.Sprintf("task %s has nothing to resume: its %s session printed no conversation id", t.Name, tl), status)
 	}
 	if _, err := tool.ParseSessionID(t.Session); err != nil {
 		return sys.Refuse(fmt.Sprintf("task %s's recorded conversation id is not one: %v", t.Name, err), status)
 	}
 	if surface == workspace.SurfaceControl && t.OwnerCancelled() {
-		return sys.RefuseNoTry(fmt.Sprintf("the owner cancelled task %s at a terminal, so only the owner continues it, with emu task send there; nothing sent", t.Name))
+		return sys.RefuseNoTry(fmt.Sprintf("nothing sent: the owner cancelled task %s at a terminal\n  only the owner continues it, with emu task send there", t.Name))
 	}
 	return nil
 }
@@ -236,7 +236,7 @@ func checkBase(t workspace.Task, root repo.Path, base *repo.BranchName, now time
 	case retryOf(t, now) == retryResume:
 		why = fmt.Sprintf("task %s's session exited %d, so nothing of it was imported", t.Name, *state.Exit)
 	}
-	return sys.Refuse(why+": --base resets its workspace's branch, which would leave behind work that was not imported; "+
-		"send without --base, or have the owner import the task first; nothing sent",
+	return sys.Refuse(why+"; nothing sent\n  --base would leave behind work that was not imported\n"+
+		"  send without --base, or have the owner import the task first",
 		"emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 }

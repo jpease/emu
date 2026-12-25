@@ -58,7 +58,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 		return "", nil, err
 	}
 	if wide := ghctx.WideScopes(ctx, gh); len(wide) > 0 {
-		sys.Warn("the host's gh token carries the %s scope, wider than staging and filing issues need; use a fine-grained token limited to Issues (docs/reference/github-outbox.md)", strings.Join(wide, " and "))
+		sys.Warn("the host's gh token has the %s scope, more than issues need\n  use a fine-grained token limited to Issues (docs/reference/github-outbox.md)", strings.Join(wide, " and "))
 	}
 	sys.Info("fetching GitHub context from %s with the host's gh", o.IssuesRepo)
 	files, strangers, err := ghctx.Fetch(ctx, gh, o.IssuesRepo, q,
@@ -70,7 +70,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 		if len(strangers) > 0 {
 			return "", nil, refuseStrangers(o, verify, strangers)
 		}
-		sys.Note("every issue and comment staged is by an owner, member or collaborator of the public issues_repo %s, so allow_public_tracker is not needed", o.IssuesRepo)
+		sys.Note("every staged issue and comment of %s is by an owner, member or collaborator", o.IssuesRepo)
 	}
 	dir, err := c.MkTemp(config.TempGhctx, 0o755)
 	if err != nil {
@@ -85,14 +85,14 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 	for i, f := range files {
 		names[i] = f.Name
 	}
-	sys.Info("staged read-only in the session at $EMU_CONTEXT, outside the workspace and HOME (untrusted input): %s", strings.Join(names, " "))
+	sys.Info("staged at $EMU_CONTEXT, read-only (untrusted input): %s", strings.Join(names, " "))
 	return dir, cleanup, nil
 }
 
 // refuseNoTracker is the refusal of what (the flags or arguments that name issues) for a repo with no issues_repo.
 func refuseNoTracker(c *config.Config, root, what string) error {
 	path := filepath.Join(c.ConfigDir, policy.PolicyFile)
-	return sys.Refuse(what+" need the repo's tracker: "+policy.IssuesRepoFix(path, root)+" (emu never derives it from the repo)", policy.EditPolicyTry(path))
+	return sys.Refuse(what+" need the repo's tracker: "+policy.IssuesRepoFix(path, root), policy.EditPolicyTry(path))
 }
 
 // CheckTaskIssues is a task start's (or send's) early look at the issues the task names, before any runner exists
@@ -183,13 +183,13 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 			return line, nil
 		}
 		if o.Task {
-			return "", refuseTracker(o, line+"; refused: a task has no terminal to ask")
+			return "", refuseTracker(o, line+"\n  refused: a task cannot be asked")
 		}
 		why := "--yolo"
 		if !o.Yolo {
 			why = "no terminal to ask (a schedule or --no-input)"
 		}
-		return "", refuseTracker(o, line+"; refused with "+why)
+		return "", refuseTracker(o, line+"\n  refused with "+why)
 	}
 	return "", nil
 }
@@ -197,8 +197,8 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 // refuseTracker is a public-tracker refusal with the owner's way out: a policy line for a task, a command for a session.
 func refuseTracker(o *driver.RunOptions, what string) error {
 	if o.Task {
-		return sys.RefuseNoTry(what + fmt.Sprintf("\n  fix: task_net = \"llm\" in [repo.%q] of policy.toml (a task's network is that key, not --net)"+
-			"\n  allow_public_tracker = true there instead lets anyone's issue text reach a worker on dev", o.RepoArg))
+		return sys.RefuseNoTry(what + fmt.Sprintf("\n  fix: task_net = \"llm\" in [repo.%q] of policy.toml"+
+			"\n  or: allow_public_tracker = true there, which lets anyone's issue text reach a dev worker", o.RepoArg))
 	}
 	return sys.Refuse(what, "emu run --net llm ... (the same arguments, on the llm profile)")
 }
@@ -214,6 +214,6 @@ func refuseStrangers(o *driver.RunOptions, line string, strangers []string) erro
 	if len(shown) > maxStrangersShown {
 		shown, more = shown[:maxStrangersShown], fmt.Sprintf(" and %d more", len(strangers)-maxStrangersShown)
 	}
-	return refuseTracker(o, line+"; refused: without allow_public_tracker only issues whose every part is by an owner, member or collaborator "+
-		"reach a session that cannot ask ("+strings.Join(shown, "; ")+more+")")
+	return refuseTracker(o, line+"\n  refused without allow_public_tracker: some issue text is not by an owner, member or collaborator"+
+		"\n  "+strings.Join(shown, "; ")+more)
 }

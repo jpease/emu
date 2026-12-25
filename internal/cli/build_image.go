@@ -66,7 +66,7 @@ func parseBuildCommand(args []string) (Command, error) {
 // check refuses targets that do not combine: all or refresh beside another target, and --local without the base.
 func (o buildCommand) check() error {
 	if (o.all || o.refresh) && (o.base || len(o.names) > 0 || o.all && o.refresh) {
-		return sys.UsageError{Msg: "all and refresh each choose everything they build: name one alone"}
+		return sys.UsageError{Msg: "name all or refresh alone"}
 	}
 	if o.local && !o.all && !o.refresh && !o.base {
 		return sys.UsageError{Msg: "--local applies to the base image: name refresh, all or base with it"}

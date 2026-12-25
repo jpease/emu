@@ -39,19 +39,19 @@ func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 // its ENV sets none of the variables emu owns.
 func verifyStaged(e Extension, base, built *imageInfo) error {
 	if s := judge(e.Name, e.Def, base, built); s != Current {
-		return sys.Errorf("%s was built but is %s: it does not sit on the local base image, which the build must take (Docker's default builder sees it); %s is unchanged",
-			e.Name.StagingTag(), s.Reason(), e.Name.Tag())
+		return sys.Errorf("%[3]s is unchanged: %[1]s is not built on the local base image (%[2]s)\n"+
+			"  build with Docker's default builder", e.Name.StagingTag(), s.Reason(), e.Name.Tag())
 	}
 	if !slices.Equal(built.Config.Entrypoint, base.Config.Entrypoint) {
-		return sys.Errorf("%s was built with ENTRYPOINT %q, not the base image's %q: sessions run through the base's emu-entrypoint; %s is unchanged",
+		return sys.Errorf("%[4]s is unchanged: %[1]s changes ENTRYPOINT\n  built %[2]q, the base has %[3]q",
 			e.Name.StagingTag(), built.Config.Entrypoint, base.Config.Entrypoint, e.Name.Tag())
 	}
 	if built.Config.User != base.Config.User {
-		return sys.Errorf("%s runs as user %q, not the base image's %q: sessions run as the agent user, so end the Dockerfile with USER %s; %s is unchanged",
+		return sys.Errorf("%[5]s is unchanged: %[1]s runs as user %[2]q, not %[3]q\n  end the Dockerfile with USER %[4]s",
 			e.Name.StagingTag(), built.Config.User, base.Config.User, base.Config.User, e.Name.Tag())
 	}
 	if names := ownedEnvChanged(base.Config.Env, built.Config.Env); len(names) > 0 {
-		return sys.Errorf("%s sets %s, which emu sets itself in every session (proxy, forwarder and identity variables and HOME): remove the ENV; %s is unchanged",
+		return sys.Errorf("%[3]s is unchanged: %[1]s sets %[2]s, which emu sets itself\n  remove the ENV",
 			e.Name.StagingTag(), strings.Join(names, ", "), e.Name.Tag())
 	}
 	return nil

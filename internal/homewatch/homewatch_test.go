@@ -291,7 +291,7 @@ func TestFloodedRootDoesNotHideLaterRoots(t *testing.T) {
 			if err := Report(&out, file, "c", after, nil); err != nil {
 				t.Fatal(err)
 			}
-			want := "note: HOME: manifest truncated at 500 entries under ~/.claude/skills; 2000 more watched paths there not checked\n"
+			want := "note: HOME: ~/.claude/skills: 2000 watched paths not checked (over 500 entries)\n"
 			if strings.Count(out.String(), want) != 2 || !strings.Contains(out.String(), "~/.gemini/settings.json changed") {
 				t.Errorf("report:\n%s", out.String())
 			}
@@ -372,8 +372,8 @@ func TestReportAfterDepthUpgrade(t *testing.T) {
 	if err := Report(&out, file, "c", now("f a 1"), nil); err != nil {
 		t.Fatal(err)
 	}
-	want := "note: HOME: 2 watched path(s) more than 3 levels below ~/.agents are checked from this start on; emu cannot tell whether they changed before it\n" +
-		"note: HOME: 1 watched path(s) more than 3 levels below ~/.claude/hooks are checked from this start on; emu cannot tell whether they changed before it\n" +
+	want := "note: HOME: ~/.agents: cannot tell if 2 deeper path(s) changed before this start\n" +
+		"note: HOME: ~/.claude/hooks: cannot tell if 1 deeper path(s) changed before this start\n" +
 		"note: HOME: ~/.bashrc changed since the last session start; this session loads it\n"
 	if out.String() != want {
 		t.Errorf("first start after the upgrade:\n%s", out.String())

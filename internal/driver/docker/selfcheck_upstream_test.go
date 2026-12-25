@@ -133,8 +133,8 @@ func TestConfinementVerdictUpstream(t *testing.T) {
 		up   = "self-check UPSTREAM: the proxy could not reach api.anthropic.com (CONNECT got 503): the host's network or that site is down\n"
 		fail = "self-check FAIL: the other profile's listener http://emu-proxy:3129 served the session\n"
 	)
-	upstreamErr := "the host's network or that site is down; check the host's network connection and start the session again"
-	confinedErr := "its network is not confined as the llm profile requires for claude sessions"
+	upstreamErr := "check the host's network, then start again"
+	confinedErr := "the network is not confined as llm requires for claude sessions"
 	for _, tc := range []struct {
 		name         string
 		out          string
@@ -142,19 +142,19 @@ func TestConfinementVerdictUpstream(t *testing.T) {
 		want, absent []string
 	}{
 		{"upstream only", okLines(8) + up, selfCheckUpstreamExit,
-			[]string{upstreamErr, "api.anthropic.com", "nothing ran"}, []string{"not confined", "emu doctor", "Docker update"}},
+			[]string{upstreamErr, "api.anthropic.com", "nothing ran"}, []string{"not confined", "emu doctor"}},
 		{"upstream first", up + okLines(8), selfCheckUpstreamExit,
 			[]string{upstreamErr}, []string{"not confined"}},
 		{"confinement only", okLines(8) + fail, 1,
-			[]string{confinedErr, "emu doctor", "served the session"}, []string{"check the host's network connection"}},
+			[]string{confinedErr, "emu doctor", "served the session"}, []string{"check the host's network"}},
 		{"both", okLines(7) + up + fail, 1,
-			[]string{confinedErr, "emu doctor", "served the session"}, []string{"check the host's network connection"}},
+			[]string{confinedErr, "emu doctor", "served the session"}, []string{"check the host's network"}},
 		{"both, whatever the exit status", okLines(7) + up + fail, selfCheckUpstreamExit,
-			[]string{confinedErr}, []string{"check the host's network connection"}},
+			[]string{confinedErr}, []string{"check the host's network"}},
 		{"upstream with a confinement exit status", okLines(8) + up, 1,
-			[]string{"did not complete", confinedErr}, []string{"check the host's network connection"}},
+			[]string{"did not complete", confinedErr}, []string{"check the host's network"}},
 		{"upstream with too few other checks", okLines(3) + up, selfCheckUpstreamExit,
-			[]string{"did not complete", "3 of 9", confinedErr}, []string{"check the host's network connection"}},
+			[]string{"did not complete", "3 of 9", confinedErr}, []string{"check the host's network"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := confinementVerdict(tc.out, exitStatus(t, tc.exit), proxy.NetLLM, claude, 9)

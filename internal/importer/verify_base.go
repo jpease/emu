@@ -101,7 +101,7 @@ func (v Verification) baseOf(ctx context.Context, job VerifyJob, b baseRef) *Ver
 	r := v.run(ctx, job)
 	if r.reusable() {
 		if err := cacheResult(v.BaseStore, cache, r, func(e VerifyResult) bool { return isBase(e, job, base) }); err != nil {
-			sys.Warn("the base verify result was not saved, so the next run runs it again: %v", err)
+			sys.Warn("cannot save the base verify result: %v", err)
 		}
 	}
 	return &r

@@ -153,16 +153,16 @@ func confinementVerdict(out string, runErr error, p proxy.NetProfile, c proxy.Cl
 		}
 	}
 	upOnly := len(ups) > 0 && sys.StatusOf(runErr) == selfCheckUpstreamExit
-	const hint = "its network is not confined as the %s profile requires for %s sessions; nothing ran. Check whether a Docker update changed --internal or DNS behaviour (just integration)\n%s"
+	const hint = "the network is not confined as %s requires for %s sessions\n%s"
 	try := sys.TryLine("emu doctor")
 	switch {
 	case len(fails) > 0:
-		return sys.Errorf("the session's self-check failed: %s; "+hint, strings.Join(fails, "; "), p, c, try)
+		return sys.Errorf("self-check failed, nothing ran: %s\n  "+hint, strings.Join(fails, "; "), p, c, try)
 	case oks+len(ups) < want || (runErr != nil && !upOnly):
-		return sys.Errorf("the session's self-check did not complete (%d of %d checks passed, %v); "+hint, oks, want, runErr, p, c, try)
+		return sys.Errorf("self-check did not complete, nothing ran (%d of %d passed, %v)\n  "+hint, oks, want, runErr, p, c, try)
 	case len(ups) > 0:
-		return sys.Errorf("the session's self-check failed (%s): the proxy could not reach a site the %s profile allows for %s sessions, so the host's network or that site is down; check the host's network connection and start the session again; nothing ran",
-			strings.Join(ups, "; "), p, c)
+		return sys.Errorf("self-check failed, nothing ran: the proxy could not reach a site %s allows\n"+
+			"  %s\n  check the host's network, then start again (%s sessions)", p, strings.Join(ups, "; "), c)
 	}
 	return nil
 }

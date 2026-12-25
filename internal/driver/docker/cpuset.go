@@ -89,7 +89,7 @@ func cpusetFor(ctx context.Context, cpus string) (string, error) {
 	}
 	set := pickCPUSet(n, engineCPUList(cores, os.ReadFile), live)
 	if set == "" {
-		sys.Note("cpus %s needs all %d of the Docker VM's CPUs: no CPU set, so nproc reports %d", cpus, cores, cores)
+		sys.Note("cpus %s takes all %d CPUs of the Docker VM: nproc reports %d", cpus, cores, cores)
 	}
 	return set, nil
 }

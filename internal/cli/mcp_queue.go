@@ -354,8 +354,8 @@ func dropQueued(r mcpRepo, id string, con sys.Console, lock func(string) (func()
 		return err
 	}
 	if !qc.Sent.IsZero() {
-		_, _ = fmt.Fprintf(con.Out, "%s was sent %s and no outcome was recorded: the server may have acted on it, and dropping it "+
-			"forgets that\n", id, qc.Sent.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(con.Out, "%s was sent %s with no outcome: the server may have acted on it\n"+
+			"  dropping it forgets that\n", id, qc.Sent.Format(time.RFC3339))
 		ok, err := con.Confirm(false, fmt.Sprintf("Drop %s anyway?", id), "dropping a call that was sent",
 			sys.Rerun())
 		if err != nil {
@@ -561,7 +561,7 @@ func (f *mcpFiler) fileOne(qc mcpstate.QueuedCall, yes bool, filed []mcpstate.Fi
 	}
 	changed := hash != qc.DefHash
 	if yes && changed {
-		return f.skip(qc, "the tool's definition changed since the call was queued; file it at a terminal without --yes")
+		return f.skip(qc, "tool definition changed since queued; file it at a terminal without --yes")
 	}
 	w := f.con.Out
 	_, _ = fmt.Fprintf(w, "\n%s: %s on %s (%s), policy class %s\n", qc.ID, sys.SanitizeLine(qc.Tool), qc.Server, s.Gateway.URL, class)
@@ -574,8 +574,7 @@ func (f *mcpFiler) fileOne(qc mcpstate.QueuedCall, yes bool, filed []mcpstate.Fi
 		sys.Say(w, sys.NoteLine, "an identical call was already filed %s", filed[prior].Time.Format(time.RFC3339))
 	}
 	if !qc.Sent.IsZero() {
-		sys.Say(w, sys.NoteLine, "this call may already have run: a request for it was sent %s and no outcome was recorded "+
-			"(that emu mcp file was killed, or is still running)", qc.Sent.Format(time.RFC3339))
+		sys.Say(w, sys.NoteLine, "this call may already have run: sent %s, no outcome recorded", qc.Sent.Format(time.RFC3339))
 	}
 	if qc.Error != "" {
 		sys.Say(w, sys.NoteLine, "the last attempt failed: %s", sys.Sanitize(qc.Error))
@@ -607,8 +606,8 @@ func refusal(qc mcpstate.QueuedCall, class mcpgw.Class, yes, filedBefore bool) s
 	case yes && filedBefore:
 		return "an identical call was already filed; file it again at a terminal without --yes"
 	case yes && !qc.Sent.IsZero():
-		return "a request for this call was sent " + qc.Sent.Format(time.RFC3339) +
-			" and no outcome was recorded, so it may have run; file it again at a terminal without --yes"
+		return "sent " + qc.Sent.Format(time.RFC3339) +
+			" with no outcome, so it may have run; file it at a terminal without --yes"
 	}
 	return ""
 }
@@ -640,7 +639,7 @@ func (f *mcpFiler) definition(s policy.MCPServer, tool string) (string, string, 
 }
 
 // leftTheQueue is why a call the owner answered about is no longer there to run or decline.
-const leftTheQueue = "it left the queue while you were asked: another emu mcp file filed it, or emu mcp drop removed it"
+const leftTheQueue = "it left the queue while you were asked (filed or dropped elsewhere)"
 
 // decline records the owner's no under the run lock, so it cannot overwrite what a run of the same call writes.
 func (f *mcpFiler) decline(qc mcpstate.QueuedCall, class mcpgw.Class) (bool, error) {
@@ -678,7 +677,7 @@ func (f *mcpFiler) run(s policy.MCPServer, qc mcpstate.QueuedCall, class mcpgw.C
 	case err != nil:
 		return false, err
 	case cur.Status != qc.Status || !cur.Sent.Equal(qc.Sent):
-		filed, err := f.skip(qc, "it changed while you were asked (another emu mcp file declined or sent it); look at it, then file it again")
+		filed, err := f.skip(qc, "it was declined or sent while you were asked; check it before filing again")
 		_, _ = fmt.Fprintln(f.out, sys.TryLine(f.repo.command("show", qc.ID)))
 		return filed, err
 	}
@@ -745,7 +744,7 @@ func (f *mcpFiler) keep(qc, cur mcpstate.QueuedCall, class mcpgw.Class, cause er
 	text := clip(cause.Error())
 	mark, what := cur.Sent, "its request never went out"
 	if sent {
-		mark, what = sentAt, "its request went out and got no answer, so it may have run; it stays marked sent"
+		mark, what = sentAt, "no answer, so it may have run; it stays marked sent"
 	}
 	_, _ = fmt.Fprintf(f.out, "%-9s %s  %s; it stays queued\n%s\n", "failed", qc.ID, what, text)
 	if err := mcpstate.RecordFailure(f.repo.queue, qc.ID, text, mark); err != nil && !errors.Is(err, fs.ErrNotExist) {

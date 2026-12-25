@@ -261,7 +261,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 		return nil
 	}
 	if o.Base != nil && o.Base.String() != t.Base {
-		return sys.RefuseNoTry(fmt.Sprintf("task %s was opened on branch %s and starts again from it; nothing started (another base takes a task of another name)", t.Name, t.Base))
+		return sys.RefuseNoTry(fmt.Sprintf("task %s starts again from branch %s; nothing started\n  for another base, use another task name", t.Name, t.Base))
 	}
 	slot, full, err := h.startSlot(o, r.here, r.policy)
 	if err != nil {
@@ -287,7 +287,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 		h.reportExisting(t, o.Surface)
 		return nil
 	}
-	_, _ = fmt.Fprintf(h.Out, "task %s: its last start's session never started; starting it again under its name\n", t.Name)
+	_, _ = fmt.Fprintf(h.Out, "task %s: its last session never started; starting it again\n", t.Name)
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
 	return h.launch(t, r.here, r.root, o, slot, full)
 }
@@ -381,7 +381,7 @@ func (h Host) startSlot(o StartOptions, here repo.Path, p *policy.Policy) (machi
 	case errors.As(err, &full) && o.Wait:
 		return machinecap.Slot{}, &full, nil
 	case errors.As(err, &full):
-		return machinecap.Slot{}, nil, sys.Refuse(full.Error()+"; the start is refused (emu task start --wait queues it instead)", startTry(o, here))
+		return machinecap.Slot{}, nil, sys.Refuse(full.Error()+"; not started\n  emu task start --wait queues it", startTry(o, here))
 	}
 	return slot, nil, err
 }
@@ -391,7 +391,7 @@ func (h Host) startSlot(o StartOptions, here repo.Path, p *policy.Policy) (machi
 func (h Host) takeSlot(holder string, p *policy.Policy, try string) (machinecap.Slot, error) {
 	slot, err := h.take(holder, p)
 	if full := (machinecap.Full{}); errors.As(err, &full) {
-		return machinecap.Slot{}, sys.Refuse(full.Error()+"; a send is refused, never queued", try)
+		return machinecap.Slot{}, sys.Refuse(full.Error()+"; nothing sent", try)
 	}
 	return slot, err
 }
@@ -438,7 +438,7 @@ func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slo
 	}
 	h.report(t)
 	if full != nil && t.Status.State == workspace.TaskQueued {
-		_, _ = fmt.Fprintf(h.Out, "%s; task %s is queued and starts when a slot frees; to take it off the queue:\n%s\n",
+		_, _ = fmt.Fprintf(h.Out, "%s; task %s is queued\n  to take it off the queue:\n%s\n",
 			full.Error(), t.Name, sys.TryLine("emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String())))
 	}
 	return nil
@@ -461,12 +461,12 @@ func recordRunner(s *workspace.TaskStatus, pid int) {
 // (D-240), and that here has changes the session will not see.
 func (h Host) noteStart(t workspace.Task, here, root repo.Path) {
 	if here != root {
-		sys.Say(h.Out, sys.NoteLine, "%s is a linked worktree; task %s is recorded under its main checkout %s and starts from branch %s",
-			here, t.Name, root, t.Base)
+		sys.Say(h.Out, sys.NoteLine, "task %s is recorded under %s, the main checkout of %s\n  it starts from branch %s",
+			t.Name, root, here, t.Base)
 	}
 	if h.Dirty(here.String()) {
-		sys.Say(h.Out, sys.NoteLine, "%s has uncommitted changes; task %s starts from branch %s as committed and does not see them",
-			here, t.Name, t.Base)
+		sys.Say(h.Out, sys.NoteLine, "task %s does not see the uncommitted changes in %s\n  it starts from branch %s",
+			t.Name, here, t.Base)
 	}
 }
 
@@ -512,7 +512,7 @@ func (h Host) scanText(what, nothing, text string) error {
 	res := h.Scan(text)
 	switch {
 	case res.Skipped:
-		sys.Say(h.Out, sys.NoteLine, "the %s's secret scan was skipped: gitleaks is not installed", what)
+		sys.Say(h.Out, sys.NoteLine, "the %s was not scanned for secrets: gitleaks is not installed", what)
 		return nil
 	case res.Failure != "":
 		return sys.RefuseNoTry("cannot scan the " + what + " for secrets (" + sys.SanitizeLine(res.Failure) + "); nothing " + nothing)
@@ -521,8 +521,8 @@ func (h Host) scanText(what, nothing, text string) error {
 		for i, f := range res.Findings {
 			where[i] = fmt.Sprintf("%s at line %d", sys.SanitizeLine(f.Rule), f.Line)
 		}
-		return sys.RefuseNoTry("gitleaks found a secret in the " + what + " (" + strings.Join(where, ", ") +
-			"), which the task's untrusted session would read; nothing " + nothing)
+		return sys.RefuseNoTry("gitleaks found a secret in the " + what + "; nothing " + nothing +
+			"\n  " + strings.Join(where, ", ") + "\n  the task's untrusted session would read it")
 	}
 	return nil
 }
@@ -544,25 +544,25 @@ func (h Host) reportExisting(t workspace.Task, surface workspace.Surface) {
 	var next string
 	switch {
 	case cur.State == workspace.TaskRunning || cur.State == "":
-		next = "it is still running; wait for it instead"
+		next = "it is still running; wait for it"
 	case cur.State == workspace.TaskQueued:
-		next = "it is queued for a slot of the machine cap; wait for it instead"
+		next = "it is queued for a slot; wait for it"
 	case surface == workspace.SurfaceControl && t.OwnerCancelled():
-		next = "the owner cancelled it at a terminal, so only the owner continues it; ask before you start a task of another name for its work"
+		next = "the owner cancelled it at a terminal, so only the owner continues it\n  ask before you start another task for its work"
 	case cur.State == workspace.TaskWaiting:
-		next = "it waits for an answer: send it text instead"
+		next = "it waits for an answer: send it text"
 	case cur.State == workspace.TaskImported:
-		next = "its work is imported; send it a follow-up, or start a task of another name for new work"
+		next = "its work is imported: send a follow-up, or use another name for new work"
 	case again == retrySend:
-		next = "its last resumed session never started: send it the text again instead"
+		next = "its last resumed session never started: send the text again"
 	case again == retryResume && cur.Cancel:
-		next = "it was cancelled: send it text to continue its conversation on the same workspace, or start a task of another name"
+		next = "it was cancelled: send it text to continue, or use another name"
 	case again == retryResume:
-		next = fmt.Sprintf("its session exited %d: send it text to continue its conversation on the same workspace, or start a task of another name", *cur.Exit)
+		next = fmt.Sprintf("its session exited %d: send it text to continue, or use another name", *cur.Exit)
 	default:
-		next = "to try again, start a task of another name"
+		next = "to try again, use another name"
 	}
-	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started and the prompt was not used; %s\n", t.Name, stateWord(cur), next)
+	_, _ = fmt.Fprintf(h.Out, "task %s already exists (%s): no new session was started\n  the prompt was not used; %s\n", t.Name, stateWord(cur), next)
 }
 
 func stateWord(s workspace.TaskStatus) string {
@@ -1399,7 +1399,7 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 				"emu task status "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 		}
 	}
-	_, _ = fmt.Fprintf(h.Out, "task %s: ended; taken off the queue before its session started: nothing ran and no machine slot was held\n", t.Name)
+	_, _ = fmt.Fprintf(h.Out, "task %s: ended; taken off the queue, so nothing ran\n", t.Name)
 	return nil
 }
 

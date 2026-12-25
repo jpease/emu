@@ -320,7 +320,7 @@ func TestDeniedAllowEditsPolicy(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("policy = %q, want %q", b, want)
 	}
-	if !strings.Contains(out.String(), "emu reload") || !strings.Contains(out.String(), "sessions already running once the restart is done") {
+	if !strings.Contains(out.String(), "emu reload") || !strings.Contains(out.String(), "resets running sessions' open connections") {
 		t.Errorf("output lacks the reload note: %q", out.String())
 	}
 	// now allowed: a second add is refused and changes nothing

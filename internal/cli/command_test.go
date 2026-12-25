@@ -395,7 +395,7 @@ func TestParseCommandUnknownOptionPointsAtHelp(t *testing.T) {
 }
 
 func TestRefuseRootBeforeConfig(t *testing.T) {
-	if err := refuseRoot(vm.InstallCommand{}, 0); err == nil || !strings.Contains(err.Error(), "from your own account") {
+	if err := refuseRoot(vm.InstallCommand{}, 0); err == nil || !strings.Contains(err.Error(), "as yourself") {
 		t.Errorf("root run of vm install: %v", err)
 	}
 	if err := refuseRoot(vm.InstallCommand{}, 501); err != nil {

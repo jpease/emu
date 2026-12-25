@@ -99,10 +99,10 @@ func TestDockerRefusal(t *testing.T) {
 		kind      workspace.Kind
 		want      []string
 	}{
-		{"Linux host", "docker", workspace.KindContainer, []string{"isolated engine emu does not have on a Linux host", "host's own kernel", "no reaper"}},
-		{"Linux host, verify run", "verify_docker", workspace.KindContainer, []string{"on a Linux host", "host's own kernel"}},
-		{"macOS VM route", "docker", workspace.KindMacOS, []string{"macOS VM route has no engine", `route = "container"`, "Linux VMs start their own"}},
-		{"macOS VM route, verify run", "verify_docker", workspace.KindMacOS, []string{"macOS VM route has no engine"}},
+		{"Linux host", "docker", workspace.KindContainer, []string{"no isolated Docker engine on a Linux host"}},
+		{"Linux host, verify run", "verify_docker", workspace.KindContainer, []string{"no isolated Docker engine on a Linux host"}},
+		{"macOS VM route", "docker", workspace.KindMacOS, []string{"macOS VM route has no Docker engine", `route = "container"`}},
+		{"macOS VM route, verify run", "verify_docker", workspace.KindMacOS, []string{"macOS VM route has no Docker engine"}},
 	} {
 		err := DockerRefusal(tc.key, tc.kind)
 		var r sys.Refusal
@@ -110,7 +110,7 @@ func TestDockerRefusal(t *testing.T) {
 			t.Errorf("%s: %#v is not a refusal without a try line", tc.name, err)
 			continue
 		}
-		for _, w := range append(tc.want, "policy key "+tc.key+" (repo-only)", "remove "+tc.key+" from the repo's table") {
+		for _, w := range append(tc.want, "policy key "+tc.key+":", "remove "+tc.key+" from the repo's table") {
 			if !strings.Contains(err.Error(), w) {
 				t.Errorf("%s: %q lacks %q", tc.name, err, w)
 			}

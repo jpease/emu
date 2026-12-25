@@ -45,7 +45,7 @@ uninstall() {
   local rc=0
   if [ -x "$HELPER" ]; then
     "$HELPER" check >/dev/null 2>&1 || rc=$?
-    [ "$rc" = 3 ] || fail "vm-pf's pf rules are loaded or partly removed (vm-pf check exit $rc); stop every emu VM first"$'\n'"  try: sudo $HELPER down"
+    [ "$rc" = 3 ] || fail "nothing removed: stop every emu VM first; vm-pf rules are loaded (exit $rc)"$'\n'"  try: sudo $HELPER down"
   fi
   rm -f "$SUDOERS" "$SUDOERS.new"
   rm -f "$HELPER" "$HELPER.new"

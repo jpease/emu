@@ -127,7 +127,7 @@ func resolveTaskTools(v any, check func(key string, err error)) map[string][]str
 	}
 	table, ok := v.(map[string]any)
 	if !ok || len(table) == 0 {
-		check("task_tools", errors.New("must be a table of tool = [models], such as claude = [\"opus\"]; leave the key out to allow no choice"))
+		check("task_tools", errors.New("must be a table of tool = [models], such as claude = [\"opus\"]"))
 		return nil
 	}
 	out := make(map[string][]string, len(table))

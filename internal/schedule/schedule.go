@@ -56,8 +56,7 @@ func ParseEvery(s string) (When, error) {
 		return When{}, err
 	}
 	if t.Duration() < MinEvery {
-		return When{}, sys.Errorf("%s is under the %s minimum: unattended runs must not load a shared or busy machine "+
-			"more often", s, sys.Timeout(MinEvery))
+		return When{}, sys.Errorf("%s is under the %s minimum for a schedule", s, sys.Timeout(MinEvery))
 	}
 	return When{Every: t}, nil
 }
@@ -216,7 +215,7 @@ func checkRunArgs(run []string) ([]string, *driver.RunOptions, error) {
 	case len(pos) > 1, len(pos) == 1 && !ro.Given["tool"]:
 		return nil, ro, errors.New("name the repo with --repo, not among emu run's arguments")
 	case ro.Fresh:
-		return nil, ro, errors.New("--fresh is refused: unattended it needs --force, which discards unimported work")
+		return nil, ro, errors.New("--fresh is refused: unattended, it would discard unimported work")
 	}
 	for _, a := range run {
 		if !xmlSafe(a) {

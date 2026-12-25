@@ -70,7 +70,7 @@ func refuseUnscannable(branch string, large []largeFile) error {
 		}
 		fmt.Fprintf(&b, "\n  %s  (%d bytes, %s)", sys.SanitizeLine(f.path), f.size, sys.Size(f.size).Short())
 	}
-	b.WriteString("\nDelete the file in the task's workspace (a core dump or build artifact usually), or add it to .gitignore, and run the task again.")
+	b.WriteString("\n  fix: delete it in the task's workspace or add it to .gitignore, then run the task again")
 	return sys.RefuseNoTry(b.String())
 }
 

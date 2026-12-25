@@ -52,7 +52,7 @@ func parsePool(s string) (Pool, error) {
 	case !p.Addr().IsPrivate():
 		return Pool{}, sys.Errorf("%s is not in a private range (10/8, 172.16/12, 192.168/16)", s)
 	case p.Bits() > maxPoolBits:
-		return Pool{}, sys.Errorf("%s is too small to split into the %d slices emu serves separately (one per tool and key state, one for the key forwarders); use a /%d or larger",
+		return Pool{}, sys.Errorf("%s is too small to split into the %d slices emu needs\n  fix: use a /%d or larger",
 			s, poolSlices, maxPoolBits)
 	case p.Bits() < minPoolBits:
 		return Pool{}, sys.Errorf("%s: prefix length must be between /%d and /%d", s, minPoolBits, maxPoolBits)

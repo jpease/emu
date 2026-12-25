@@ -33,7 +33,7 @@ func IdleBanner(limit sys.Timeout, tty bool) string {
 	if limit == 0 || tty {
 		return ""
 	}
-	return "; ends after " + limit.String() + " without output (--idle-timeout)"
+	return "\n  ends after " + limit.String() + " without output (--idle-timeout)"
 }
 
 // ParseIdleTimeout parses --idle-timeout and the policy's idle_timeout: "off" (0), or what --timeout takes. Its error

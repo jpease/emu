@@ -338,9 +338,10 @@ admin_lock() {
   case "$status" in
     *"is ENABLED"*)
       if [ "$(cat "$ADMIN_REPLACED" 2>/dev/null)" = "$1" ]; then
-        echo "admin-lock: $1 holds the SecureToken; admin-setup.sh replaced its Setup Assistant password with one nobody keeps"
+        echo "admin-lock: admin-setup.sh already replaced $1's password"
       else
-        echo "admin-lock: warning: $1 holds the SecureToken, so its password cannot be reset without the old one, and admin-setup.sh did not replace it: it keeps the password set in Setup Assistant, and the golden checks fail. Make a new base image: delete vm_dir/base.bundle first
+        echo "admin-lock: warning: $1 keeps the password set in Setup Assistant
+  the golden checks fail; delete vm_dir/base.bundle, then make a new base image
   try: emu vm golden create"
         printf '%s\n' "$1" | write "$ADMIN_KEPT" 644
       fi

@@ -213,7 +213,7 @@ func newReapHost(image, stateDir string) reapHost {
 	return reapHost{
 		limit: reapLimit,
 		abort: func() {
-			fmt.Fprintf(os.Stderr, "emu reap: error: still running after %s; exiting so that emu sessions can start\n", reapLimit)
+			fmt.Fprintf(os.Stderr, "emu reap: error: stopped after %s so that emu sessions can start\n", reapLimit)
 			os.Exit(1)
 		},
 		ready: func() (bool, error) {
@@ -403,7 +403,7 @@ func (g *floorGuard) tick() {
 func unreachableNote(getenv func(string) string, err error) string {
 	for _, k := range []string{"DOCKER_HOST", "DOCKER_CONTEXT"} {
 		if v := getenv(k); v != "" {
-			return fmt.Sprintf("emu reap: warning: the Docker daemon (%s=%s) is not reachable: %v; no session is being checked", k, v, err)
+			return fmt.Sprintf("emu reap: warning: no session is checked: Docker (%s=%s) is not reachable: %v", k, v, err)
 		}
 	}
 	return ""

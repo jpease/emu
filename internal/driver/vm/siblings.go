@@ -31,7 +31,7 @@ var guestHomeReserved = []string{"Library", "Desktop", "Documents", "Downloads",
 func (l layout) siblingRefusal(p string) string {
 	rest, ok := strings.CutPrefix(p, l.users+"/")
 	if !ok || rest == "" {
-		return "a guest sibling lands below " + l.users + " (the repo's root sits at " + l.repo + ", so ../../NAME is " + l.home + "/NAME and ../../../NAME is " + l.users + "/NAME)"
+		return "a guest sibling must be below " + l.users + " (the repo is at " + l.repo + ")\n  ../../NAME is " + l.home + "/NAME; ../../../NAME is " + l.users + "/NAME"
 	}
 	user, inside, _ := strings.Cut(rest, "/")
 	if user == "Shared" && !l.linux {

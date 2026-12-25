@@ -49,7 +49,7 @@ func GoProxyCheck(p NetProfile, base string) string {
 // lives with the other helper images in internal/driver/docker, sets GoProxyImageEnv); the cache directory is made.
 func setGoProxyEnv(c *config.Config) error {
 	if os.Getenv(GoProxyImageEnv) == "" {
-		return sys.Errorf("internal: %s is not set; the Go module proxy's image must be built before the proxy starts", GoProxyImageEnv)
+		return sys.Errorf("internal: %s is not set (the Go module proxy's image was not built)", GoProxyImageEnv)
 	}
 	pools, err := PoolsFromEnv()
 	if err != nil {

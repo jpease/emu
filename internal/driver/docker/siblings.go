@@ -42,7 +42,7 @@ func containerRefusal(p string) string {
 	top, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	for _, r := range reservedTops {
 		if top == r {
-			return "/" + r + " is the container's own (a container sibling lands in a new top-level directory; the repo's root sits two levels below /, so use ../../NAME)"
+			return "/" + r + " is the container's own; use ../../NAME"
 		}
 	}
 	return ""

@@ -157,6 +157,6 @@ func recordManual(store string, r VerifyResult) {
 	}
 	slices.SortFunc(rs, func(a, b VerifyResult) int { return strings.Compare(a.Commit, b.Commit) })
 	if err := saveVerifyResults(store, rs); err != nil {
-		sys.Warn("the verify result was not saved, so emu review will not show it: %v", err)
+		sys.Warn("verify result not saved; emu review will not show it: %v", err)
 	}
 }

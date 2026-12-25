@@ -350,9 +350,9 @@ func (b *BuildVM) save(ctx context.Context, tag string) (registry.Image, error) 
 func (b *BuildVM) lost(err error) error {
 	switch {
 	case b.s.egressLost.Load():
-		return sys.Errorf("the build VM lost its egress confinement (see above), so emu stopped it")
+		return sys.Errorf("stopped the build VM: it lost its egress confinement (see above)")
 	case b.s.breached.Load():
-		return sys.Errorf("vm_dir's volume went below its free-space floor during the build, so emu stopped the build VM")
+		return sys.Errorf("stopped the build VM: vm_dir's volume went below its free-space floor")
 	}
 	return err
 }

@@ -31,7 +31,9 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `missing`. No line appears for other builds, a binary without a VCS revision, or a checkout that is gone, lacks the
   revision or is at it.
 - On Linux emu installs no scheduler. doctor looks for a crontab entry or systemd user timer that runs `emu reap`. If
-  none exists, it gives a systemd user timer (`OnUnitActiveSec=10s`) and a crontab line to set up.
+  none exists, it gives a crontab line. A systemd user timer works too: `OnBootSec=10s`, `OnUnitActiveSec=10s`, service
+  `ExecStart=%h/.local/bin/emu reap`, enabled with `systemctl --user enable --now emu-reap.timer`. Give the job your
+  shell's `DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` environment.
 - The reaper checks never change the exit status. It is non-zero only when a container route check fails, or with
   `--task` the `task start` check.
 - A `credentials` line reports whether the env file (`$EMU_CONFIG/env`) exists, and its fix names what to put in it. It
@@ -51,7 +53,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   | `issues_repo` | The repo's value. Missing (not required) when unset: `task_start` with `issues` is refused and `emu outbox --file` cannot file drafts. Fix: `issues_repo = "OWNER/NAME"` in the repo's table. |
   | `memory` | Appears when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds `linux_vm_mem` (else half the host's memory), so the extra sessions queue. The product is summed in bytes and rounded up to whole GiB. Missing (not required); lower `mem` or `machine_cap` or raise `linux_vm_mem`. |
   | `worker network` | `task_net`, its source and what it reaches (`llm`: the model API only; `dev`: GitHub and emu's registry proxy too). |
-  | one per language (`go modules`, `npm packages`, `python packages`, `rust crates`, `hex packages`, `swift packages`) | Shown for languages in tracked files. Ok on `dev`, saying how the worker reaches the registry; missing on `llm`, fix `task_net = "dev"`. |
+  | one per language (`go modules`, `npm packages`, `python packages`, `rust crates`, `hex packages`, `swift packages`) | Shown for languages in tracked files. Ok on `dev`, saying how the worker reaches the registry; missing on `llm` (only vendored dependencies work), fix `task_net = "dev"`. |
   | `caps` | `mem`, `cpus`, `timeout`, `min_free` and `machine_cap` with their sources. |
   | `verify` | `verify` and `verify_timeout`; missing when the repo sets no `verify`. |
   | `commit hooks` | Only when the host repo has a hook a session won't run (below). |

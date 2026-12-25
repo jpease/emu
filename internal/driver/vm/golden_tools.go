@@ -118,7 +118,7 @@ func selectRuntimes(have []runtimeImage, want []string) ([]runtimeImage, error) 
 	}
 	ios := byPlatform("iOS")
 	if len(ios) == 0 {
-		return nil, sys.Errorf("the host has no ready iOS simulator runtime to copy into the golden (Xcode > Settings > Components)")
+		return nil, sys.Errorf("no ready iOS simulator runtime on the host (Xcode > Settings > Components)")
 	}
 	entries := slices.Clone(want)
 	if !slices.ContainsFunc(entries, func(e string) bool { p, _ := policy.SplitVMRuntime(e); return p == "iOS" }) {
@@ -218,7 +218,7 @@ func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	if hasNPM {
 		return append(out, agentCLIs...), nil
 	}
-	sys.Note("vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
+	sys.Note("the golden gets no agent CLIs: vm_tools has no npm\n  its sessions can run only the shell tool")
 	return out, nil
 }
 
@@ -261,7 +261,7 @@ func builtinTools(tools []policy.VMTool) []policy.VMTool {
 	if ownBash == "" {
 		out = append(out, bashTool())
 	} else {
-		sys.Note("vm_tools %s provides bash, so the golden does not build GNU bash %s", ownBash, bashTool().Version)
+		sys.Note("using bash from vm_tools %s; GNU bash %s is not built", ownBash, bashTool().Version)
 	}
 	if !ownLFS {
 		out = append(out, gitLFS)
@@ -508,7 +508,7 @@ func fetchFile(ctx context.Context, r runner, dir, what string, p pin) (string, 
 	}
 	if err := checkDigest(tmp, p.sha256); err != nil {
 		_ = os.Remove(tmp)
-		return "", sys.Errorf("%s: %v; the pin is wrong or the release changed", what, err)
+		return "", sys.Errorf("%s: %v\n  the pin is wrong or the release changed", what, err)
 	}
 	return file, os.Rename(tmp, file)
 }
@@ -559,7 +559,7 @@ func provisionTunnel(ctx context.Context, fx effects, g guest, l login, fw provi
 	var last string
 	for i := 0; i < tunnelProbeTries; i++ {
 		if exited(t) {
-			return nil, fmt.Errorf("ssh tunnel: the tunnel's ssh exited (status %d) before its forwards came up", t.status())
+			return nil, fmt.Errorf("ssh tunnel: ssh exited (status %d) before its forwards came up", t.status())
 		}
 		stderr := &sys.CapBuffer{Left: sshProbeStderrLimit}
 		if err := g.ssh(ctx, l, probe, cmdIO{stdout: io.Discard, stderr: stderr}); err == nil {

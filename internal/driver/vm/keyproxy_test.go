@@ -311,8 +311,8 @@ func TestPublishRefusesTunnelPorts(t *testing.T) {
 			}
 			pub := driver.Published{Addr: "127.0.0.2", Ports: o.PublishPorts()}
 			_, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Publish: pub})
-			if err == nil || !strings.Contains(err.Error(), "tunnel port") || !strings.Contains(err.Error(), strconv.Itoa(port)) {
-				t.Errorf("publish %d from the %s: err %v, want a refusal naming the tunnel port", port, src, err)
+			if err == nil || !strings.Contains(err.Error(), "cannot publish port") || !strings.Contains(err.Error(), strconv.Itoa(port)) {
+				t.Errorf("publish %d from the %s: err %v, want the port refused", port, src, err)
 			}
 		}
 	}

@@ -121,7 +121,7 @@ func (o LandOptions) check() error {
 	case o.Push:
 		return o.checkPush()
 	case o.Apply && len(o.Branches) != 1:
-		return sys.UsageError{Msg: "--apply takes a single --branch: what it stages is yours to commit before the next landing"}
+		return sys.UsageError{Msg: "--apply takes a single --branch"}
 	}
 	return o.checkRepeats()
 }
@@ -145,7 +145,7 @@ func (b LandBranch) same(c LandBranch) bool {
 func (o LandOptions) checkPush() error {
 	switch {
 	case o.Apply || o.NewBranch:
-		return sys.UsageError{Msg: "--push takes no --apply or --new-branch: it pushes the commit itself and changes nothing in the host tree"}
+		return sys.UsageError{Msg: "--push takes no --apply or --new-branch"}
 	case len(o.Branches) != 1:
 		return sys.UsageError{Msg: "--push takes a single --branch: a series lands locally"}
 	}
@@ -650,7 +650,7 @@ func checkAddedFree(repo string, added, removed []string) error {
 			return err
 		}
 		if !free {
-			return sys.Refuse(fmt.Sprintf("the work tree of %s already holds %s, which the landing adds; move it away first", repo, sys.SanitizeLine(p)),
+			return sys.Refuse(fmt.Sprintf("the work tree of %s already holds %s, which the landing adds\n  move it away first", repo, sys.SanitizeLine(p)),
 				"git -C "+sys.ShellQuote(repo)+" status --ignored")
 		}
 	}

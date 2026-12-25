@@ -83,7 +83,7 @@ func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
 	if err != nil {
 		return err
 	}
-	sys.Info("setting up the base image: macOS makes the account %s on its first boot; no window opens", setupAdmin)
+	sys.Info("setting up the base image (account %s); no window opens", setupAdmin)
 	p, err := startVMInput(ctx, e.fx, e.exe, setup, e.size, s, strings.NewReader(password+"\n"), append(floorArgs(), "--provision", setupAdmin)...)
 	if err != nil {
 		return err
@@ -101,7 +101,7 @@ func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
 	if err := os.WriteFile(known, []byte(pin), 0o600); err != nil {
 		return err
 	}
-	sys.Info("read the guest's host key from its disk; running admin-setup.sh in the guest")
+	sys.Info("running admin-setup.sh in the guest")
 	g := guest{r: e.fx.r, host: ip, known: known}
 	l := login{user: setupAdmin, key: e.keys.admin()}
 	if err := e.runAdminSetup(ctx, g, l, work, password); err != nil {
@@ -237,9 +237,9 @@ func (e *env) waitHostKey(ctx context.Context, p *vmProc, setup, mac, work strin
 		}
 		if ctx.Err() == nil && e.fx.clk.now().After(deadline) {
 			if answered {
-				return "", "", fmt.Errorf("the guest answers ssh, but its host key was not read from its disk within %s: %s", hostKeyTimeout, last)
+				return "", "", fmt.Errorf("the guest's host key was not read from its disk within %s: %s", hostKeyTimeout, last)
 			}
-			return "", "", fmt.Errorf("the guest did not answer ssh within %s, so macOS may not have made the account: %s", setupSSHTimeout, last)
+			return "", "", fmt.Errorf("the guest did not answer ssh within %s (account not made?): %s", setupSSHTimeout, last)
 		}
 		select {
 		case <-ctx.Done():

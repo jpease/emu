@@ -92,7 +92,7 @@ func (p proxyVM) noGolden(vmDir string) error {
 			}
 			why = noVsockWhy(g)
 		}
-		return sys.Refuse("the proxy VM, which both VM routes' sessions leave through, is a clone of the Linux golden, and there is none it can use: "+why, p.d.plat.setUp)
+		return sys.Refuse("the proxy VM needs a usable Linux golden: "+why, p.d.plat.setUp)
 	}
 	return nil
 }
@@ -201,7 +201,7 @@ func (b *proxyBoot) identify(ctx context.Context, pb preparedBundle) (err error)
 	if err != nil {
 		if !pb.fresh && strings.Contains(err.Error(), "Host key verification failed") {
 			_ = os.Remove(proxyRecordPath(b.bundle))
-			return fmt.Errorf("%w (the proxy VM's host key no longer matches its pin; the next boot makes it again)", err)
+			return fmt.Errorf("%w\n  the proxy VM's host key changed; the next boot makes it again", err)
 		}
 		return err
 	}
@@ -450,7 +450,7 @@ func (p proxyVM) sendSessions(ctx context.Context, g guest, admin login, files m
 	}
 	var out strings.Builder
 	if err := g.ssh(ctx, admin, proxyReconfigureCommand(), cmdIO{stdin: tarball, stdout: &out, stderr: &out}); err != nil {
-		return sys.Errorf("the proxy VM's Squid did not take the per-session hosts (squid -k reconfigure): %v: %s", err, tailLines(sys.Sanitize(out.String()), 5))
+		return sys.Errorf("the proxy VM did not take the session's hosts: %v: %s", err, tailLines(sys.Sanitize(out.String()), 5))
 	}
 	return nil
 }

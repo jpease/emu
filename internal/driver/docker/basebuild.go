@@ -59,13 +59,13 @@ func MakeBase(ctx context.Context, c *config.Config, local bool) error {
 	switch {
 	case local:
 	case a.Overridden():
-		sys.Say(os.Stdout, sys.StepLine, "your agent CLI override (%s) is active and no published image carries it; building %s here", a.Summary(), c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "building %s here: no published image has your agent CLI override (%s)", c.Image, a.Summary())
 	default:
 		pulled, err := PullPublished(ctx, c.Image, "", assets, os.Getenv(RegistryEnv))
 		if pulled || err != nil {
 			return err
 		}
-		sys.Say(os.Stdout, sys.StepLine, "no published image for this binary's image/ assets (%s); building %s here", assets, c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "building %s here: no published image for assets %s", c.Image, assets)
 	}
 	return BuildBase(c, c.Image, a, assets)
 }

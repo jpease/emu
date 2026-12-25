@@ -99,7 +99,7 @@ func TestPushRangeOnlyTheSessionsCommits(t *testing.T) {
 			tip := f.commit(t, "b.txt")
 			_, err := pushRange(pushTarget(f), "origin", tip, track)
 			var r sys.Refusal
-			if !errors.As(err, &r) || !strings.Contains(r.What, "lacks: commit "+short12(owner)+";") || !strings.Contains(r.Try, "emu land --branch feat") {
+			if !errors.As(err, &r) || !strings.Contains(r.What, "lacks commit "+short12(owner)+"\n") || !strings.Contains(r.Try, "emu land --branch feat") {
 				t.Errorf("err = %v; want a refusal naming %s alone and the local landing", err, short12(owner))
 			}
 		})

@@ -104,8 +104,10 @@ func TestStartInALinkedWorktreeRecordsTheTaskUnderTheMainCheckout(t *testing.T) 
 	if tk.Repo != f.root || tk.Base != "fix" {
 		t.Errorf("task = %+v; want it recorded under %s, based on fix", tk, f.root)
 	}
-	if want := "is a linked worktree; task fix-login is recorded under its main checkout " + f.root + " and starts from branch fix"; !strings.Contains(out.String(), want) {
-		t.Errorf("start printed %q; want %q", out.String(), want)
+	for _, want := range []string{"task fix-login is recorded under " + f.root + ", the main checkout of ", "it starts from branch fix"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("start printed %q; want %q", out.String(), want)
+		}
 	}
 	if len(spawned) != 1 || spawned[0].Args[len(spawned[0].Args)-2] != f.root {
 		t.Errorf("runner args %+v; want the main checkout as its repo", spawned)
@@ -233,8 +235,9 @@ func TestStartAgainFromALinkedWorktree(t *testing.T) {
 	}
 	out := f.out.String()
 	for _, want := range []string{
-		"starting it again under its name",
-		"is a linked worktree; task fix-login is recorded under its main checkout " + f.root + " and starts from branch main",
+		"starting it again",
+		"task fix-login is recorded under " + f.root + ", the main checkout of ",
+		"it starts from branch main",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("start again from the worktree printed %q; want %q", out, want)

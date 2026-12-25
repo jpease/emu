@@ -367,7 +367,7 @@ func (r VerifyResult) baselineText() string {
 	default:
 		head = fmt.Sprintf("   baseline: no new failures: %d fixed, %d unchanged, none disappeared", len(c.Fixed), len(c.Unchanged))
 		if r.Exit != 0 {
-			head += "; the failing exit status is the base's own failures, so the branch is not flagged"
+			head += "; not flagged: the base fails the same way"
 		}
 	}
 	head += fmt.Sprintf(" (%s report, branch %d tests, base %d; the test names are the session's text, untrusted)\n", sys.SanitizeLine(r.Report.Format), c.BranchTests, c.BaseTests)

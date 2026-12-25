@@ -148,9 +148,9 @@ func TestStageGitHubContextWarnsOrRefusesOnPublicTracker(t *testing.T) {
 			} else if err != nil || !gh.fetched() {
 				t.Errorf("want the context staged: err %v fetched %v", err, gh.fetched())
 			}
-			line := "issues_repo acme/tracker is public: its text can be written by anyone; this session is on --net dev (use --net llm)"
+			line := "issues_repo acme/tracker is public: anyone can write its text (--net dev; use --net llm)"
 			if tc.vis != "PUBLIC" {
-				line = "issues_repo acme/tracker has an unreadable visibility, treated as public: its text can be written by anyone; this session is on --net dev (use --net llm)"
+				line = "issues_repo acme/tracker has an unreadable visibility, treated as public: anyone can write its text (--net dev; use --net llm)"
 			}
 			if has := strings.Contains(got, line); has != tc.warn {
 				t.Errorf("warning present %v, want %v; stderr %q", has, tc.warn, got)
@@ -225,7 +225,7 @@ func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
 	}
 	err := refuseStrangers(o, "LINE", parts)
 	rf := sys.RefusalOf(err.Error())
-	if !strings.HasPrefix(rf.What, "LINE; refused") || !strings.Contains(rf.What, "comment 5 of issue #1") || strings.Contains(rf.What, "comment 6 of issue #1") ||
+	if !strings.HasPrefix(rf.What, "LINE\n  refused") || !strings.Contains(rf.What, "comment 5 of issue #1") || strings.Contains(rf.What, "comment 6 of issue #1") ||
 		!strings.Contains(rf.What, " and 3 more") || !strings.Contains(rf.What, "\n  fix: task_net = \"llm\" in [repo.\"/r/app\"]") || rf.Try != "" {
 		t.Errorf("refusal %q, try %q", rf.What, rf.Try)
 	}
@@ -275,7 +275,7 @@ func TestStageGitHubContextWarnsOnWideTokenScopes(t *testing.T) {
 			t.Fatal(err)
 		}
 		cleanup()
-		if has := strings.Contains(string(buf[:n]), "token carries the repo and workflow scope"); has != warn {
+		if has := strings.Contains(string(buf[:n]), "token has the repo and workflow scope"); has != warn {
 			t.Errorf("scopes %q: warned %v, want %v; %q", scopes, has, warn, buf[:n])
 		}
 	}

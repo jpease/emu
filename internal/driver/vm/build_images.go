@@ -189,7 +189,7 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 	switch {
 	case local:
 	case a.Overridden():
-		sys.Say(os.Stdout, sys.StepLine, "your agent CLI override (%s) is active and no published image carries it; building %s in a build VM", a.Summary(), c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "building %s in a build VM: no published image has your agent CLI override (%s)", c.Image, a.Summary())
 	default:
 		p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
 		if err != nil {
@@ -203,7 +203,7 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 			}
 			return true, ib.tag(c.Image, im)
 		}
-		sys.Say(os.Stdout, sys.StepLine, "no published image for this binary's image/ assets (%s); building %s in a build VM", assets, c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "building %s in a build VM: no published image for assets %s", c.Image, assets)
 	}
 	j, err := ib.baseJob(a, assets, func(im registry.Image) error { return ib.tag(c.Image, im) })
 	if err != nil {
@@ -235,7 +235,7 @@ func (ib *imageBuilds) baseJob(a clipin.Active, assets string, commit func(regis
 		froms: froms,
 		done: func(im registry.Image) error {
 			if have := im.Labels[dockerdriver.LabelAssets]; have != assets {
-				return sys.Errorf("the build VM's %s carries emu.assets %q, not this binary's %q: not tagged", c.Image, have, assets)
+				return sys.Errorf("not tagged: the build VM's %s has emu.assets %q, emu has %q", c.Image, have, assets)
 			}
 			return commit(im)
 		},
@@ -285,7 +285,7 @@ func (ib *imageBuilds) planHelper(ctx context.Context, h *dockerdriver.HelperIma
 			}
 			return ib.tag(ref, im)
 		}
-		sys.Say(os.Stdout, sys.StepLine, "no published %s image for this binary's sources; building %s in a build VM", h.What(), ref)
+		sys.Say(os.Stdout, sys.StepLine, "building %[2]s in a build VM: no published %[1]s image", h.What(), ref)
 	}
 	dockerfile, src, err := h.Source(shipped.Assets)
 	if err != nil {
@@ -335,8 +335,8 @@ func (ib *imageBuilds) takeFroms(ctx context.Context, spec *BuildSpec, froms []i
 	for _, f := range froms {
 		ref, err := registry.ParseRef(f.Ref)
 		if err != nil {
-			return sys.Errorf("the build of %s takes the image %s, which is not pinned by digest: emu pulls every image by"+
-				" its digest, so write it as IMAGE@sha256:<digest> (in the FROM or --from, an ARG default or a pin)", spec.Tag, f.Ref)
+			return sys.Errorf("cannot build %s: image %s is not pinned by digest\n"+
+				"  write IMAGE@sha256:<digest> in FROM, --from, an ARG default or a pin", spec.Tag, f.Ref)
 		}
 		im, err := ib.pull(ctx, ref)
 		if err != nil {

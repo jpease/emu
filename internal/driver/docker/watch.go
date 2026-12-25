@@ -179,8 +179,8 @@ func watch(o WatchOptions, p procHost, h watchHost) error {
 		gone <- nil
 		exited = gone
 	case start != o.PIDStart:
-		return sys.Errorf("pid %d is not the emu run that started %s (it started at %d, emu run at %d); not watching it",
-			o.PID, o.Session, start, o.PIDStart)
+		return sys.Errorf("not watching %[2]s: pid %[1]d is not the emu run that started it",
+			o.PID, o.Session)
 	default:
 		if exited, err = p.notifyExit(o.PID, done); err != nil {
 			return err

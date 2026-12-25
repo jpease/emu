@@ -78,7 +78,7 @@ func linuxGoldenProblems(g, want, wantImage string) []string {
 	b, err := os.ReadFile(linuxGoldenAssets(g))
 	switch {
 	case os.IsNotExist(err):
-		problems = append(problems, filepath.Base(g)+" records no image sources (made from an archive without its assets file, or before emu recorded them) "+fix)
+		problems = append(problems, filepath.Base(g)+" records no image sources "+fix)
 	case err != nil:
 		problems = append(problems, err.Error())
 	case strings.TrimSpace(string(b)) != want:

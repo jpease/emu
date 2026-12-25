@@ -136,7 +136,7 @@ func runProbe(ctx context.Context, image string, job ProbeJob) workspace.ProbeRu
 		sys.Warn("%v", h.Fail("status probe"))
 	}
 	if errors.Is(err, errOutputCap) {
-		sys.Warn("status probe output is over %s; its workspace is reported as unknown", probeOutputLimit)
+		sys.Warn("workspace reported as unknown: the status probe's output is over %s", probeOutputLimit)
 	}
 	return ParseProbes(string(out), 1, sys.StatusOf(err))[0]
 }

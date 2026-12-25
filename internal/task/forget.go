@@ -105,10 +105,10 @@ func (h Host) removeChecked(plan *workspace.TaskRemoval, checks map[repo.TaskNam
 		t, c := res.Task, checks[res.Task.Name]
 		switch {
 		case res.Err != nil && dropped[t.Name]:
-			failed = errors.Join(failed, sys.Errorf("cannot remove task %s (workspace %s): %v; its imported refs were deleted, as its work is landed, "+
-				"and its workspace and record stay\n%s", t.Name, t.Slug, res.Err, sys.TryLine("emu task forget "+t.Name.String()+" "+sys.ShellQuote(root.String()))))
+			failed = errors.Join(failed, sys.Errorf("cannot remove task %s (workspace %s): %v\n  deleted: its imported refs (the work is landed)\n"+
+				"  kept: its workspace and record\n%s", t.Name, t.Slug, res.Err, sys.TryLine("emu task forget "+t.Name.String()+" "+sys.ShellQuote(root.String()))))
 		case res.Err != nil:
-			failed = errors.Join(failed, sys.Errorf("cannot forget task %s (workspace %s): %v; nothing of it was removed", t.Name, t.Slug, res.Err))
+			failed = errors.Join(failed, sys.Errorf("cannot forget task %s (workspace %s): %v\n  nothing of it was removed", t.Name, t.Slug, res.Err))
 		default:
 			workspace.NoteTaskForget(h.C, workspace.TaskAction{Root: root, Task: t, Surface: surface}, dropped[t.Name])
 			removeFiles(h.logPath(t), h.logPath(t)+".1")
@@ -217,15 +217,8 @@ func forgotLine(t workspace.Task, c forgetCheck, dropped bool) string {
 	case dropped:
 		return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record\n", t.Name, t.Slug)
 	}
-	return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record; its imported refs under %s stay, as %s of its work %s not landed\n",
-		t.Name, t.Slug, t.RefPrefix(), branchCount(c.unlanded), isAre(c.unlanded))
-}
-
-func isAre(n int) string {
-	if n == 1 {
-		return "is"
-	}
-	return "are"
+	return fmt.Sprintf("forgot task %s (workspace %s): its workspace and record\n  kept: its imported refs under %s (%s not landed)\n",
+		t.Name, t.Slug, t.RefPrefix(), branchCount(c.unlanded))
 }
 
 // dropRefRecords deletes what the host keeps about task t's imported refs once they are gone: the reviewed and

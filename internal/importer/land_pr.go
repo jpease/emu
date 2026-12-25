@@ -582,8 +582,8 @@ func prBumps(bs []BumpDoc) string {
 // prDraftText is what emu land prints about the draft d: where it is, that the sessions wrote part of it, and the
 // commands that push the branch and open the pull request, which are the owner's to run.
 func prDraftText(d PRDraftDoc) string {
-	s := "Pull request body drafted in " + d.Path + ". Read it first: its commit subjects, paths and changeset lines are the sessions' text.\n" +
-		"To push the branch (your pre-push hooks run) and open the pull request:\n  " + d.Push.Command + "\n"
+	s := "Pull request body drafted in " + d.Path + "\n  read it first: parts of it are the sessions' text\n" +
+		"Push the branch (your pre-push hooks run) and open the pull request:\n  " + d.Push.Command + "\n"
 	if d.PRCreate != nil {
 		s += "  " + d.PRCreate.Command + "\n"
 		if d.Note != "" {
@@ -593,5 +593,5 @@ func prDraftText(d PRDraftDoc) string {
 		}
 		return s
 	}
-	return s + "No pull request: " + d.Head + " pushes to its own upstream branch. emu land --new-branch lands a series into a branch of its own.\n"
+	return s + "No pull request: " + d.Head + " pushes to its own upstream branch.\n  emu land --new-branch lands a series into a branch of its own\n"
 }

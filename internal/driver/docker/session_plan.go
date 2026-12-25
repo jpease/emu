@@ -96,13 +96,13 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 		banner += " image=" + image
 	}
 	if len(held) > 0 {
-		banner += "; " + held.Names() + " held by " + keys.name + ", " + keyproxy.DescribeProviderTools(o.ProviderTools)
+		banner += "\n  " + held.Names() + " held by " + keys.name + ", " + keyproxy.DescribeProviderTools(o.ProviderTools)
 	}
 	if len(h.creds) > 0 {
-		banner += "; credentials " + driver.CredentialNames(h.creds) + " held by " + keys.name + ", read-only"
+		banner += "\n  credentials " + driver.CredentialNames(h.creds) + " held by " + keys.name + ", read-only"
 	}
 	if mcp != nil {
-		banner += "; MCP servers " + strings.Join(mcp.plan.Names(), ", ") + " through " + mcp.name
+		banner += "\n  MCP servers " + strings.Join(mcp.plan.Names(), ", ") + " through " + mcp.name
 	}
 	banner += driver.IdleBanner(o.IdleTimeout, h.tty)
 	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: a, env: env,

@@ -54,7 +54,7 @@ func TestReapStaleWarning(t *testing.T) {
 	cur.Endpoint = endpoint("unix:///b.sock")
 	cur.Environ = []string{"EMU_STATE=/s"}
 	got := reapWarning(fakeAgents{loaded: true, env: captured}, cur)
-	if !strings.Contains(got, "com.emu.reap's DOCKER_HOST, EMU_STATE no longer match what emu uses now") || !strings.Contains(got, "just install") {
+	if !strings.Contains(got, "com.emu.reap has an old DOCKER_HOST, EMU_STATE") || !strings.Contains(got, "just install") {
 		t.Errorf("stale environment: %q", got)
 	}
 	if got := reapWarning(fakeAgents{loaded: true, envErr: fs.ErrNotExist}, cur); got != "" {

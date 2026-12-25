@@ -67,10 +67,9 @@ func ResumeArgs(t Tool, id, text, model string) ([]string, error) {
 // NoResume is the refusal for a tool whose conversation emu does not resume.
 func NoResume(t Tool) error {
 	if t == ToolGemini {
-		return sys.Errorf("emu does not resume a gemini conversation: its resume flags are known from its help only and "+
-			"were never run (docs/design/host-tasks.md section 13.3); the %s tool takes no follow-up", t)
+		return sys.Errorf("emu does not resume a gemini conversation, so no follow-up\n  its resume flags were never run")
 	}
-	return sys.Errorf("the %s tool has no conversation to resume; a task runs claude, codex or omp for follow-ups", t)
+	return sys.Errorf("the %s tool has no conversation to resume\n  follow-ups run on claude, codex or omp", t)
 }
 
 // maxCaptureLine caps one line of the tool's output the capture keeps to parse: a claude result is one JSON line

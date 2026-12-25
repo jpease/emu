@@ -134,7 +134,7 @@ func Load(configDir string, n Name, templates string) (Extension, error) {
 	}
 	text, err := os.ReadFile(pinsPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Extension{}, sys.Errorf("%s not found: an extension records its pins there (comment lines only when it has none)", pinsPath)
+		return Extension{}, sys.Errorf("%s not found; with no pins, give it comment lines only", pinsPath)
 	}
 	if err != nil {
 		return Extension{}, err

@@ -446,7 +446,7 @@ func TestVMDirProblems(t *testing.T) {
 		{"statfs fails", dir, func(string) (fsInfo, error) { return fsInfo{}, errors.New("boom") }, "boom"},
 		{"other owner", "/", apfs, "not you"},
 		{"group-readable", open, apfs, "chmod 700"},
-		{"ignores ownership", dir, func(string) (fsInfo, error) { return fsInfo{typ: "apfs", ignoresOwnership: true}, nil }, "ignoring ownership"},
+		{"ignores ownership", dir, func(string) (fsInfo, error) { return fsInfo{typ: "apfs", ignoresOwnership: true}, nil }, "ignores ownership"},
 		{"ok", dir, apfs, ""},
 	} {
 		if tc.name == "other owner" && os.Getuid() == 0 {
@@ -869,7 +869,7 @@ func TestProvisionTunnelMustComeUp(t *testing.T) {
 		set  func(*rig)
 		want string
 	}{
-		"ssh exits":     {func(r *rig) { r.tunnelDies = true }, "the tunnel's ssh exited (status 255)"},
+		"ssh exits":     {func(r *rig) { r.tunnelDies = true }, "ssh exited (status 255)"},
 		"port not open": {func(r *rig) { r.tunnelPortsDown = true }, "forwards did not come up in 10 tries: the guest's 127.0.0.1:3131 accepts no connection"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -77,7 +77,7 @@ func TestLandRerunRecordsALandingTheOwnerBuiltOn(t *testing.T) {
 			if err != nil || !done || exists(f.journal) {
 				t.Fatalf("rerun: done %v, err %v, journal kept %v", done, err, exists(f.journal))
 			}
-			if want := "had completed, and main has moved on to " + short12(after) + " since; it is now recorded"; !strings.Contains(out, want) {
+			if want := "had completed; it is now recorded.\n  main has moved on to " + short12(after) + " since"; !strings.Contains(out, want) {
 				t.Errorf("output = %q, want it to say %q", out, want)
 			}
 			if h := gitT(t, f.host, "rev-parse", "HEAD"); h != after {

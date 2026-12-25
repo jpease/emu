@@ -63,7 +63,7 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 			return err
 		}
 		if why != nil {
-			sys.Say(os.Stdout, sys.StepLine, "removed %s, which emu could not read (%v): every override and stop-asking answer in it is gone", store.Path(), why)
+			sys.Say(os.Stdout, sys.StepLine, "removed %s, which emu could not read (%v)\n  every override and stop-asking answer in it is gone", store.Path(), why)
 			printRebuild()
 			return nil
 		}

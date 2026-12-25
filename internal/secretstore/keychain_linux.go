@@ -5,7 +5,7 @@ import "errors"
 // defaultKeychain is a key store that refuses: there is none for emu on Linux.
 func defaultKeychain() Keychain { return noKeychain{} }
 
-var errNoKeychain = errors.New("no key store for emu on linux: keep the env file in plaintext or use NAME!=COMMAND lines")
+var errNoKeychain = errors.New("no key store on linux: keep the env file in plaintext or use NAME!=COMMAND")
 
 type noKeychain struct{}
 

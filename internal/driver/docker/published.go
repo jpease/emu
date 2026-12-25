@@ -182,7 +182,7 @@ var runDocker = func(ctx context.Context, w io.Writer, args ...string) error {
 func pullBase(ctx context.Context, image string, p Published, want string) error {
 	ref := p.Ref()
 	if err := runDocker(ctx, os.Stdout, "pull", ref); err != nil {
-		return sys.Refuse(fmt.Sprintf("pulling %s failed: %v (a private package needs a login first)\n%s", ref, err, sys.TryLine("docker login "+registryHost(p.Repo))), "emu build base --local")
+		return sys.Refuse(fmt.Sprintf("pulling %s failed: %v\n  a private package needs a login first\n%s", ref, err, sys.TryLine("docker login "+registryHost(p.Repo))), "emu build base --local")
 	}
 	var out bytes.Buffer
 	if err := runDocker(ctx, &out, "image", "inspect", "--format", "{{json .Config.Labels}}", ref); err != nil {
@@ -193,7 +193,7 @@ func pullBase(ctx context.Context, image string, p Published, want string) error
 		return fmt.Errorf("reading the labels of %s: %w", ref, err)
 	}
 	if have := labels[LabelAssets]; have != want {
-		return sys.Refuse(fmt.Sprintf("published image %s was built from other assets than this emu binary's (image %q, binary %q); %s was left as it was", ref, have, want, image), "emu build base --local")
+		return sys.Refuse(fmt.Sprintf("published image %s does not match this emu; %s is unchanged\n  assets: image %q, binary %q", ref, image, have, want), "emu build base --local")
 	}
 	return runDocker(ctx, os.Stdout, "tag", ref, image)
 }

@@ -9,7 +9,7 @@ miss() { printf 'preflight: error: %s: %s\n  get it: %s\n' "$1" "$2" "$3" >&2; f
 warn() { printf 'preflight: warning: %s: %s\n  %s\n' "$1" "$2" "$3" >&2; }
 
 if [ "$(uname -s)" != Darwin ]; then
-  echo "preflight: error: just install is macOS-only (it loads a LaunchAgent and builds the Swift tools)." >&2
+  echo "preflight: error: just install is macOS-only." >&2
   exit 1
 fi
 

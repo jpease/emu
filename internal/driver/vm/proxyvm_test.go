@@ -706,11 +706,11 @@ func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
 	t.Cleanup(func() { spawnProxyVM = old })
 	spawnProxyVM = func(proxyVM) error { return nil }
 	_, err := p.ensure(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "never started: it wrote no state to "+p.stateFile()+" and no log to "+p.logFile()) {
+	if err == nil || !strings.Contains(err.Error(), "never started: no "+p.stateFile()+" and no log "+p.logFile()) {
 		t.Errorf("no supervisor, no log: %v", err)
 	}
 	writeFile(t, p.logFile(), "emu: cannot open the policy\n")
-	if _, err := p.ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "never wrote its state") ||
+	if _, err := p.ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "never wrote "+p.stateFile()) ||
 		!strings.Contains(err.Error(), "its log: "+p.logFile()) {
 		t.Errorf("no supervisor state, a log: %v", err)
 	}

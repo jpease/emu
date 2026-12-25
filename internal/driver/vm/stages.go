@@ -27,7 +27,7 @@ func emuVMStale(path string) string {
 		return fmt.Sprintf("emu-vm beside emu: %v", err)
 	}
 	if !bytes.Contains(b, []byte(startLineProtocol)) {
-		return path + ": built for another emu (its start line is not " + startLineProtocol + "; rebuild it with: just install)"
+		return path + ": built for another emu (rebuild it with: just install)"
 	}
 	return ""
 }

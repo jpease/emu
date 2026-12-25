@@ -104,7 +104,7 @@ func golden(vmDir, trial string) (string, error) {
 	}
 	g := newest(gs)
 	if g == "" {
-		return "", sys.Refuse(fmt.Sprintf("no golden image in %s (emu vm golden provision publishes one after emu vm golden create)", vmDir), "emu vm golden create")
+		return "", sys.Refuse(fmt.Sprintf("no golden image in %s\n  make one: emu vm golden create, then provision", vmDir), "emu vm golden create")
 	}
 	return images{dir: vmDir}.golden(g), nil
 }
@@ -592,10 +592,10 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		return err
 	}
 	if reset != "" {
-		sys.Info("queued %s for the next session of %s: it is fetched into %s and the checked-out branch is reset to %s before the tool starts",
+		sys.Info("queued %s for the next session of %s\n  it resets the checked-out branch: fetched into %s, reset to %s",
 			src.BundleRef(), idle.Slug, src.HostRef(), reset)
 	} else {
-		sys.Info("queued %s for the next session of %s: it is fetched into %s before the tool starts; the agent merges it with: git merge %s",
+		sys.Info("queued %s for the next session of %s, fetched into %s\n  the agent merges it with: git merge %s",
 			src.BundleRef(), idle.Slug, src.HostRef(), src.HostRef())
 	}
 	if src.Base() != "" {
@@ -790,7 +790,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 	// Only a started, never exported clone held work the store lacks; its name, which carries the pid of the session
 	// that made it, is all the record keeps of that session.
 	for _, c := range sc.leftover {
-		sys.Info("discarded %s: the clone of an earlier session that was never exported; the work it held is gone", c)
+		sys.Info("discarded %s: a clone never exported; its work is gone", c)
 	}
 	w := d.ws(idle.Slug)
 	switch scope {

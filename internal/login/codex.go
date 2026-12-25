@@ -205,7 +205,7 @@ func (p codex) Login(ctx context.Context, c Doer, _ string, w io.Writer, now tim
 	if err := p.post(ctx, c, "/api/accounts/deviceauth/usercode", "application/json", body, &uc); err != nil {
 		var st statusError
 		if errors.As(err, &st) && st.status == http.StatusNotFound {
-			return nil, errors.New("device code sign-in is not enabled: turn on \"device code sign-in for Codex\" in ChatGPT Settings > Security")
+			return nil, errors.New("device code sign-in is not enabled\n  fix: turn on \"device code sign-in for Codex\" in ChatGPT Settings > Security")
 		}
 		return nil, err
 	}

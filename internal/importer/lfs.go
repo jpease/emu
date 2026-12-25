@@ -119,7 +119,7 @@ func receiveLFS(ctx context.Context, src LFSSource, oids []string, store string,
 }
 
 // lfsImportAgain is the next step the report gives for objects that were not copied.
-var lfsImportAgain = "Copy them before you land the branch or remove the workspace.\n" + sys.TryLine("emu import")
+var lfsImportAgain = "  copy them before you land the branch or remove the workspace\n" + sys.TryLine("emu import")
 
 // text is the report's Git LFS lines; "" when the imported commits name no new LFS object and nothing failed.
 func (r lfsImport) text() string {
@@ -129,17 +129,22 @@ func (r lfsImport) text() string {
 	var b strings.Builder
 	switch {
 	case r.over > 0:
-		fmt.Fprintf(&b, "Git LFS: the imported commits name %d new objects, %d of them not on the host, %s in all: over the %s the free disk space allows, so none was copied and those files are pointers without content here. %s\n",
-			r.pointers, r.asked, r.over.Short(), r.limit, lfsImportAgain)
+		fmt.Fprintf(&b, "Git LFS: no object was copied: %s is over the %s the free disk space allows\n"+
+			"  %d of %d new objects are missing; their files are pointers without content here\n%s\n",
+			r.over.Short(), r.limit, r.asked, r.pointers, lfsImportAgain)
 	case r.pointers > 0:
-		fmt.Fprintf(&b, "Git LFS: the imported commits name %d new objects: %d copied into .git/lfs/objects (%s), %d already there, %d not copied (those files are pointers without content here).\n",
+		fmt.Fprintf(&b, "Git LFS: %d new objects: %d copied into .git/lfs/objects (%s), %d already there, %d not copied\n",
 			r.pointers, r.got.Copied, sys.Size(r.got.Bytes).Short(), r.present, r.asked-r.got.Copied)
+		if r.asked > r.got.Copied {
+			b.WriteString("  files not copied are pointers without content here\n")
+		}
 	}
 	if r.got.Refused > 0 {
-		fmt.Fprintf(&b, "WARNING: the workspace sent %d Git LFS entries that are not the objects their pointers name; they were refused and nothing of them was written.\n", r.got.Refused)
+		fmt.Fprintf(&b, "WARNING: refused %d Git LFS entries that do not match their pointers\n  nothing of them was written\n", r.got.Refused)
 	}
 	if r.err != nil {
-		fmt.Fprintf(&b, "WARNING: copying the Git LFS objects from the workspace failed: %s; the files whose objects were not copied are pointers without content here. %s\n",
+		fmt.Fprintf(&b, "WARNING: copying Git LFS objects from the workspace failed: %s\n"+
+			"  files not copied are pointers without content here\n%s\n",
 			sys.SanitizeLine(r.err.Error()), lfsImportAgain)
 	}
 	return b.String()

@@ -399,7 +399,8 @@ func TestReportSanitizes(t *testing.T) {
 	s := save(t, c, limits, "s1", 0, entry{name: ".codex/sessions/\x1b[2J\nerror: x", link: "/etc/passwd", typ: tar.TypeSymlink})
 	var b strings.Builder
 	Report(&b, s, nil)
-	if got := b.String(); strings.ContainsRune(got, '\x1b') || strings.Count(got, "\n") != 1 || !strings.Contains(got, "a symbolic link") {
+	// Two lines, both emu's: the path adds none.
+	if got := b.String(); strings.ContainsRune(got, '\x1b') || strings.Count(got, "\n") != 2 || !strings.Contains(got, "a symbolic link") {
 		t.Errorf("report %q", got)
 	}
 }

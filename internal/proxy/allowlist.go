@@ -157,7 +157,7 @@ func RegistryHost(h Host) bool {
 // RegistryHostError is why a repo table may not list registry host h, in words (D-117, D-182, D-430).
 func RegistryHostError(h Host) error {
 	if slices.Contains(imageHosts, h) {
-		return fmt.Errorf("%s is an image registry host that emu's read-only image route serves; a session that reached it directly could also push images there, so a repo table may not list it (a repo's Docker engine, the docker key, is to pull images through that route instead)", h)
+		return fmt.Errorf("%s is an image registry host; a repo table may not list it\n  pull through emu's read-only image route, with the docker key", h)
 	}
-	return fmt.Errorf("%s is a registry host that emu's read-only registry proxy serves; a session that reached it directly could also publish there, so a repo table may not list it", h)
+	return fmt.Errorf("%s is a registry host; a repo table may not list it\n  sessions reach it through emu's read-only registry proxy", h)
 }

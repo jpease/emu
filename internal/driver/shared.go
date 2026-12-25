@@ -81,12 +81,12 @@ func ParseKiB(out string) (sys.Size, error) {
 // SyncedMessage tells the owner where the host's commits landed: nothing in the workspace moves, unless the sync reset
 // the checked-out branch to commit reset ("" for none).
 func SyncedMessage(src repo.SeedSource, reset string) string {
-	m := "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace; the agent merges it with: git merge " + src.HostRef()
+	m := "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace\n  the agent merges it with: git merge " + src.HostRef()
 	if reset != "" {
-		m = "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace and reset its checked-out branch to " + reset
+		m = "synced " + src.BundleRef() + " to " + src.HostRef() + " in the workspace\n  its checked-out branch is reset to " + reset
 	}
 	if src.Base() != "" {
-		m += "; base refs/heads/" + src.Base() + " refreshed as " + src.BaseRef()
+		m += "\n  base refs/heads/" + src.Base() + " refreshed as " + src.BaseRef()
 	}
 	return m
 }
@@ -105,5 +105,5 @@ func RetryUntil(done <-chan struct{}, every time.Duration, f func() error) {
 // MemKilledMessage is what emu run prints, on every container backend, when the session was killed for exceeding
 // its memory cap mem; raise says how to give the next session more.
 func MemKilledMessage(mem sys.Mem, raise string) string {
-	return fmt.Sprintf("the session was killed for exceeding its memory cap (--mem %s, which includes swap); raise it with %s", mem, raise)
+	return fmt.Sprintf("session killed: over its memory cap (--mem %s, swap included)\n  raise it with %s", mem, raise)
 }

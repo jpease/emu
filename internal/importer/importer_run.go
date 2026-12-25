@@ -190,16 +190,16 @@ func importedRefs(repo, ns string) string {
 func fetchBundle(repo, bundle, retry string) ([]head, error) {
 	if _, err := repopkg.GitCapped(context.Background(), repo, maxVerifyLen, "the bundle's verification report", "bundle", "verify", bundle); err != nil {
 		if errors.Is(err, repopkg.ErrOutputCap) {
-			return nil, sys.Errorf("bundle has too many branches or prerequisites to verify; emu import refuses so large a header")
+			return nil, sys.Errorf("bundle has too many branches or prerequisites for emu import")
 		}
-		return nil, sys.Errorf("bundle failed verification: it is incomplete or corrupt, or the repo lacks commits it builds on; %s", retry)
+		return nil, sys.Errorf("bundle failed verification\n  it is damaged, or the repo lacks commits it builds on\n  %s", retry)
 	}
 	list, err := repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the bundle's branch list", "bundle", "list-heads", bundle)
 	if errors.Is(err, repopkg.ErrOutputCap) {
-		return nil, sys.Errorf("bundle has more than %d branches; emu import refuses so many (prune the branches in the session)", maxHeads)
+		return nil, sys.Errorf("bundle has more than %d branches\n  fix: prune the branches in the session", maxHeads)
 	}
 	if err != nil {
-		return nil, sys.Errorf("cannot list the bundle's branches; %s", retry)
+		return nil, sys.Errorf("cannot list the bundle's branches\n  %s", retry)
 	}
 	heads, err := parseHeads(list)
 	if err != nil {
@@ -219,7 +219,7 @@ func fetchBundle(repo, bundle, retry string) ([]head, error) {
 		if err = repopkg.Bounded(ctx, err, "git fetch"); ctx.Err() != nil {
 			return nil, err
 		}
-		return nil, sys.Errorf("fetch from bundle failed; git's message is above (a failed fsck means the bundle holds a damaged object): %s", retry)
+		return nil, sys.Errorf("fetch from bundle failed; git's message is above\n  %s", retry)
 	}
 	return heads, nil
 }
@@ -230,7 +230,7 @@ func fetchBundle(repo, bundle, retry string) ([]head, error) {
 // emu's export makes a pack that is not thin, so this refuses only a bundle that something else made or altered. The
 // pack is indexed alone in an empty repository next to the bundle, where nothing is there to complete it.
 func refuseThinPack(repo, bundle, retry string) error {
-	refusal := sys.Errorf("bundle's pack is not self-contained (it is thin or damaged), which emu import does not accept; %s", retry)
+	refusal := sys.Errorf("bundle's pack is not self-contained (thin or damaged); not imported\n  %s", retry)
 	f, err := os.Open(bundle)
 	if err != nil {
 		return err
@@ -510,8 +510,8 @@ func caseCollision(heads []head) error {
 }
 
 func collisionError(a, b string) error {
-	return sys.Errorf("bundle branches %q and %q differ only by case, and this volume is case-insensitive, so git cannot store both refs; "+
-		"rename one in the session. Nothing was imported or removed", sys.SanitizeLine(a), sys.SanitizeLine(b))
+	return sys.Errorf("bundle branches %q and %q differ only by case; nothing was imported or removed\n"+
+		"  this volume cannot store both\n  fix: rename one in the session", sys.SanitizeLine(a), sys.SanitizeLine(b))
 }
 
 // DropImported deletes the refs under refs/agent/<slug>/ of bs, each only while it still names the commit bs read

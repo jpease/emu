@@ -59,7 +59,7 @@ func loadEnv(c *config.Config) (*env, error) {
 	}
 	k := keys{dir: filepath.Join(c.ConfigDir, "vm")}
 	if strings.ContainsAny(k.dir, "\"\\\n") {
-		return nil, sys.Errorf("%s: a quote, backslash or newline in the path would break ssh's options", k.dir)
+		return nil, sys.Errorf("%s: ssh cannot take a path with a quote, backslash or newline", k.dir)
 	}
 	if err := os.MkdirAll(k.dir, 0o700); err != nil {
 		return nil, err
@@ -146,7 +146,7 @@ func (e *env) install(ctx context.Context, ipsw string) error {
 		return sys.Errorf("%s is left from an install that did not finish; delete it and run again", e.img.partial())
 	}
 	if ipsw == "" {
-		return sys.Errorf("emu vm golden create needs IPSW: a restore image file, or an https URL (emu-vm ipsw-url prints the newest)")
+		return sys.Errorf("emu vm golden create needs IPSW, a file or https URL (newest: emu-vm ipsw-url)")
 	}
 	if err := e.needFree(goldenEstimate, "the base image"); err != nil {
 		return err
@@ -211,14 +211,13 @@ func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 }
 
 var setupSteps = `
-The base image is booting in a window. The one manual step (design 4.2, stage 1):
+The base image is booting in a window. One manual step:
   1. Finish Setup Assistant: create the admin account; do not sign in with an Apple Account.
   2. System Settings > General > Sharing: turn on Remote Login.
   3. In Terminal, as the admin:
        sudo mkdir -p /private/tmp/emu && sudo mount_virtiofs emu /private/tmp/emu && sudo /bin/bash /private/tmp/emu/admin-setup.sh
-     It asks for the admin's password once more and replaces it with one nobody keeps; emu logs in by key from then on.
-emu waits for admin-setup.sh, pins the host key it reports, then shuts the VM down over ssh. If the VM stops first,
-start again: the installed image is reused.
+     It asks for the admin's password again, then replaces it with one nobody keeps.
+emu then shuts the VM down. If the VM stops first, start again (the installed image is reused):
 ` + sys.TryLine("emu vm golden create") + `
 
 `
@@ -472,7 +471,7 @@ func (e *env) storeGolden(clone, trial string, in inputs, trees map[string]strin
 		return err
 	}
 	if trial != "" {
-		sys.Info("built the trial golden %s; sessions still clone the newest golden, and one with --golden %s clones this", e.img.golden(name), trial)
+		sys.Info("built the trial golden %s\n  only sessions with --golden %s clone it", e.img.golden(name), trial)
 		return nil
 	}
 	sys.Info("published %s", e.img.golden(name))
@@ -525,7 +524,7 @@ func (e *env) needFree(estimate sys.Size, what string) error {
 		return sys.Errorf("cannot measure free space on vm_dir's volume (%s): %v", e.img.dir, err)
 	}
 	if need := estimate + sys.DefaultMinFree; free < need {
-		return sys.Errorf("vm_dir's volume (%s) has %s free; %s needs about %s plus %s kept free (%s); free some space first",
+		return sys.Errorf("not enough space on vm_dir's volume (%s): %s free; free some space\n  %s needs about %s plus %s kept free, %s in all",
 			e.img.dir, free, what, estimate, sys.DefaultMinFree, need)
 	}
 	return nil
@@ -537,13 +536,13 @@ func (e *env) provisionPreflight(ctx context.Context) (string, error) {
 		return "", sys.Refuse("no base image at "+e.img.base(), "emu vm golden create IPSW")
 	}
 	if held, err := lockHeld(e.img.base()); err != nil || held {
-		return "", sys.Errorf("%s is running or unreadable (%v); provisioning clones a stopped base", e.img.base(), err)
+		return "", sys.Errorf("cannot provision: %s is running or unreadable (%v)", e.img.base(), err)
 	}
 	if !exists(e.keys.known()) || !exists(e.keys.admin()) {
 		return "", sys.Refuse(fmt.Sprintf("%s or %s is missing", e.keys.known(), e.keys.admin()), "emu vm golden create")
 	}
 	if !exists(e.pfHelper) {
-		return "", sys.Refuse(e.pfHelper+" is missing; the provisioning guest runs under the vm-pf rules", "emu vm install")
+		return "", sys.Refuse(e.pfHelper+" is missing; provisioning needs the vm-pf rules", "emu vm install")
 	}
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return "", err
@@ -694,7 +693,7 @@ func goldenChecks(ctx context.Context, c *config.Config) []string {
 	var problems []string
 	for _, b := range []string{e.img.base(), e.img.golden(g)} {
 		if held, err := lockHeld(b); err != nil || held {
-			problems = append(problems, fmt.Sprintf("%s is running or its lock is unreadable (%v); goldens are never booted", b, err))
+			problems = append(problems, fmt.Sprintf("%s is running or its lock is unreadable (%v); stop it", b, err))
 		}
 	}
 	admin, err := e.keys.readAdminUser()

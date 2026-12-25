@@ -117,7 +117,7 @@ func tickConfig(c *config.Config, root repopkg.Path) *config.Config {
 func idleDefault(o *driver.RunOptions, tl tool.Tool, tick, tty bool) {
 	switch {
 	case o.Given["--idle-timeout"] && tty && o.IdleTimeout > 0:
-		sys.Note("--idle-timeout does not apply to a session at a terminal; ignored")
+		sys.Note("--idle-timeout ignored: this session is at a terminal")
 	case tick && !o.Given["--idle-timeout"] && !tool.BuffersOutput(tl, o.Extra):
 		o.IdleTimeout = ScheduleIdleTimeout
 	}
@@ -682,7 +682,7 @@ func refuseShellFlags(o *driver.RunOptions) error {
 	if o.Tool != tool.ToolShell || len(o.Extra) == 0 || !strings.HasPrefix(o.Extra[0], "-") {
 		return nil
 	}
-	return sys.Refuse("for the shell tool what follows -- is the command to run, so "+o.Extra[0]+" is not a program",
+	return sys.Refuse("for shell, what follows -- is the command to run, and "+o.Extra[0]+" is not one",
 		"emu run shell -- bash "+o.Extra[0]+" '<command>'")
 }
 
@@ -726,7 +726,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	for _, cp := range r.context {
 		for _, ip := range r.include {
 			if cp.Overlaps(ip) {
-				return resolvedRun{}, sys.Errorf("%s %s overlaps include path %s; a path is either context (one-way, never exported) or included work, not both", repopkg.ContextLabel, cp, ip)
+				return resolvedRun{}, sys.Errorf("%s %s overlaps include path %s\n  fix: keep the path in only one of the two", repopkg.ContextLabel, cp, ip)
 			}
 		}
 	}
@@ -832,7 +832,7 @@ func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other s
 	if other == "" || force || !s.Importable() {
 		return workspace.Removable(w, s, force, sys.Rerun("--force"))
 	}
-	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the other repository it was seeded from at %s, which emu import cannot bring into this one; --force deletes it", w, s, other), sys.Rerun("--force"))
+	return sys.Refuse(fmt.Sprintf("%s holds work (%s) from another repository\n  seeded from %s; emu import cannot bring it into this one\n  --force deletes it", w, s, other), sys.Rerun("--force"))
 }
 
 // freshAsk is --fresh's question and its refusal's subject. other is the repository the workspace's record names
@@ -842,7 +842,7 @@ func freshAsk(w workspace.Info, other string) (question, what string) {
 		return "--fresh discards the " + w.String() + " (if there is one) and re-clones the repo. Continue?",
 			"emu run --fresh discards the repo's workspace"
 	}
-	return "--fresh discards the " + w.String() + " and its HOME (logins, tool settings, caches): both were made for another repository, " + other + ". It then re-clones this one. Continue?",
+	return "--fresh discards the " + w.String() + " and its HOME (logins, tool settings, caches), both made for another repository, " + other + ", then re-clones this one. Continue?",
 		"emu run --fresh discards the workspace and HOME made for another repository (" + other + ")"
 }
 
@@ -930,7 +930,7 @@ func unimportedNote(w workspace.Info, s workspace.WorkState) string {
 	case s.Unknown != "":
 		return "cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
 	case !s.Importable():
-		return w.String() + " holds " + s.String() + ", which emu import cannot bring back; --fresh and emu rm refuse it without --force"
+		return w.String() + " holds " + s.String() + ", which emu import cannot bring back\n  --fresh and emu rm refuse it without --force"
 	}
-	return w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
+	return w.String() + " holds work emu import has not brought back (" + s.String() + ")\n  --fresh and emu rm refuse it until imported or --force"
 }

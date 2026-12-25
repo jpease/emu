@@ -423,7 +423,7 @@ func TestTickRunsAndImports(t *testing.T) {
 		wantNote string
 	}{
 		{"ok", 0, 2, "emu import exited 0", "imported 1: refs/agent/x/main"},
-		{"busy", 1, 1, "emu run exited 1 (a busy repo is skipped, never queued); nothing imported", "failed: emu run exited 1"},
+		{"busy", 1, 1, "emu run exited 1; nothing imported", "failed: emu run exited 1"},
 	} {
 		h, _, out := testHost(t)
 		stored := withRepo([]string{"--net", "llm", "claude", "--", "-p", prompt}, testRepo)

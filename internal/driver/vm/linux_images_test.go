@@ -48,7 +48,7 @@ func TestCheckGoldenImages(t *testing.T) {
 	}
 	stale := goldenWithImages(t, goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: "fedcba9876543210"}})
 	err = checkGoldenImagesFor(stale, want)
-	if err == nil || !strings.Contains(err.Error(), "built from image sources fedcba9876543210, this emu's are "+want) ||
+	if err == nil || !strings.Contains(err.Error(), "assets: image fedcba9876543210, this emu "+want) ||
 		sys.RefusalOf(err.Error()).Try != "emu build refresh && emu vm golden linux" {
 		t.Errorf("a golden with a stale session image: %v", err)
 	}
@@ -80,11 +80,11 @@ func TestSessionImageExtension(t *testing.T) {
 		t.Errorf("extension: %q %q %v", id, note, err)
 	}
 	_, _, err := sessionImage(gi, "web-test", "", "", "sha256:def")
-	if err == nil || !strings.Contains(err.Error(), "image cache holds no emu-web-test:latest") ||
+	if err == nil || !strings.Contains(err.Error(), "cannot check the golden's emu-web-test:latest") ||
 		sys.RefusalOf(err.Error()).Try != "emu build web-test && emu vm golden linux" {
 		t.Errorf("extension the host cannot report: %v", err)
 	}
-	if _, note, err := sessionImage(gi, "web-test", testImageID("3"), assets, "sha256:edited"); err != nil || !strings.Contains(note, "earlier definition") {
+	if _, note, err := sessionImage(gi, "web-test", testImageID("3"), assets, "sha256:edited"); err != nil || !strings.Contains(note, "without your edits") {
 		t.Errorf("edited extension: %q %v", note, err)
 	}
 	_, _, err = sessionImage(gi, "web-test", testImageID("5"), assets, "sha256:def")
@@ -142,7 +142,7 @@ func TestRecordGuestIDs(t *testing.T) {
 	}
 	gi = record()
 	err := recordGuestIDs(context.Background(), guest{r: printRunner(base + strings.Replace(ext, "sha256:def", "sha256:other", 1))}, login{}, &gi)
-	if err == nil || !strings.Contains(err.Error(), `emu-web-test:latest with emu.def="sha256:other", not the "sha256:def" its record names`) {
+	if err == nil || !strings.Contains(err.Error(), `emu-web-test:latest has emu.def="sha256:other", want "sha256:def"`) {
 		t.Errorf("a loaded extension of another definition: %v", err)
 	}
 }

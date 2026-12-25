@@ -130,7 +130,7 @@ func DeniedName(p string) string {
 		lc := strings.ToLower(c)
 		for _, pat := range deniedNames {
 			if ok, _ := path.Match(pat, lc); ok {
-				return fmt.Sprintf("%q matches %q on the deny list (credentials, tokens, keys and session stores are never seeded)", c, pat)
+				return fmt.Sprintf("%q matches %q on the deny list", c, pat)
 			}
 		}
 	}

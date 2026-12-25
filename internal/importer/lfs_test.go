@@ -189,7 +189,7 @@ func TestImportCopiesOnlyReferencedLFSObjects(t *testing.T) {
 	if got := storedObjects(t, store); !slices.Equal(got, wantStored) {
 		t.Errorf("host store holds %q, want %q", got, wantStored)
 	}
-	for _, want := range []string{"3 new objects: 1 copied", "1 already there, 1 not copied", "sent 2 Git LFS entries that are not the objects"} {
+	for _, want := range []string{"3 new objects: 1 copied", "1 already there, 1 not copied", "refused 2 Git LFS entries that do not match their pointers"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}

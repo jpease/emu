@@ -76,13 +76,13 @@ func TestSelfContainedAddsTheCommitsTheBundleBuildsOn(t *testing.T) {
 
 	unrelated := commitRepo(t, "x.go").String()
 	for h, why := range map[string]string{"": "no repo is recorded", unrelated: unrelated + " lacks", filepath.Join(t.TempDir(), "gone"): "is no repo"} {
-		if out, thin, err := selfContained(ctx, bundle, h, roomy); err != nil || out != bundle || !strings.Contains(thin, "builds on 1 commits") || !strings.Contains(thin, why) {
+		if out, thin, err := selfContained(ctx, bundle, h, roomy); err != nil || out != bundle || !strings.Contains(thin, "missing 1 commits") || !strings.Contains(thin, why) {
 			t.Errorf("host %q: selfContained = %q, %q, %v; want the bundle as it is, saying %q", h, out, thin, err, why)
 		}
 	}
 
 	small := sys.Size(200)
-	if out, thin, err := selfContained(ctx, bundle, host, small); err != nil || out != bundle || !strings.Contains(thin, "would be over "+small.String()) {
+	if out, thin, err := selfContained(ctx, bundle, host, small); err != nil || out != bundle || !strings.Contains(thin, "would pass the free space limit of "+small.String()) {
 		t.Errorf("a completion over the limit: selfContained = %q, %q, %v; want the bundle as it is", out, thin, err)
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(bundle)); len(entries) != 1 {
@@ -227,7 +227,7 @@ func TestRmRemovableSendsAnotherRepoWorkToArchive(t *testing.T) {
 	}
 	gitT(t, root.String(), "commit", "-q", "--amend", "--allow-empty", "-m", "one, rewritten")
 	err := rmRemovable(c, w, work, nil)
-	if !errors.As(err, &r) || !strings.Contains(r.Try, "--archive '<dir>'") || !strings.Contains(r.What, "seeded from at "+root.String()) {
+	if !errors.As(err, &r) || !strings.Contains(r.Try, "--archive '<dir>'") || !strings.Contains(r.What, "the one now at "+root.String()) {
 		t.Errorf("rewritten history: %v; want a refusal naming --archive and the recorded repository", err)
 	}
 	if err := rmRemovable(c, w, workspace.WorkState{Unknown: "x"}, nil); !errors.As(err, &r) || !strings.Contains(r.Try, "--force") {

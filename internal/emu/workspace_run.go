@@ -274,8 +274,8 @@ func refuseAmbiguousDir(arg string, root repopkg.Path, inv workspace.Inventory) 
 	if len(other) == 0 {
 		return nil
 	}
-	msg := fmt.Sprintf("%s is a directory inside %s and also names something else; it could mean either:\n  the directory's repo %s:\n%s\n%s\nnothing deleted",
-		arg, root.Root, root.Root, sys.TryLine("emu rm ./"+arg), strings.Join(other, "\n"))
+	msg := fmt.Sprintf("nothing deleted: %s is a directory and also names something else\n  the repo of that directory, %s:\n%s\n%s",
+		arg, root.Root, sys.TryLine("emu rm ./"+arg), strings.Join(other, "\n"))
 	return sys.Refuse(msg, "emu ls")
 }
 
@@ -440,8 +440,8 @@ func rmRemovable(c *config.Config, w workspace.Info, s workspace.WorkState, give
 // otherRepoRefusal is rm's refusal of w, which holds work s of the repository at other that emu import cannot bring
 // into the one there now.
 func otherRepoRefusal(w workspace.Info, s workspace.WorkState, other string) error {
-	return sys.Refuse(fmt.Sprintf("%s holds work (%s) of the repository it was seeded from at %s, which emu import cannot bring into "+
-		"the different repository there now; --archive DIR saves it as a bundle in DIR before deleting it, --force deletes it", w, s, other),
+	return sys.Refuse(fmt.Sprintf("%s holds work (%s) from a different repository than the one now at %s\n"+
+		"  emu import cannot bring it back\n  --archive DIR saves it as a bundle first; --force deletes it", w, s, other),
 		sys.Rerun("--archive", "<dir>"))
 }
 

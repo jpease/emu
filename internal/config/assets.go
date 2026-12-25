@@ -155,7 +155,7 @@ func permissionHint(err error, lock, base string, owner func(string) string, uid
 	if u, uerr := user.LookupId(me); uerr == nil {
 		me = u.Username
 	}
-	return fmt.Errorf("%w\n%s is owned by %s, not by you (%s); an earlier run of emu as that user left it.\n%s",
+	return fmt.Errorf("%w\n%s is owned by %s, not by you (%s)\n%s",
 		err, at, who, me, sys.TryLine("sudo chown -R "+me+" "+base))
 }
 

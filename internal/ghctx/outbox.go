@@ -71,7 +71,7 @@ func (f Filed) Save(path string) error {
 }
 
 // ErrNoConfirmation refuses filing without a way to confirm each draft.
-var ErrNoConfirmation = errors.New("emu outbox --file confirms every draft: run it in a terminal, or pass --yes after reading the drafts\n" +
+var ErrNoConfirmation = errors.New("nothing filed: every draft needs your confirmation\n  run it in a terminal, or pass --yes after reading the drafts\n" +
 	sys.TryLine("emu outbox --show"))
 
 // Filer carries out drafts in Repo with the host's gh.
@@ -219,7 +219,7 @@ func (f Filer) labels(ctx context.Context) map[string]bool {
 		err = json.Unmarshal(raw, &ls)
 	}
 	if err != nil {
-		sys.Say(f.Log, sys.WarnLine, "cannot list the labels of %s (%v); gh refuses an unknown label when filing", f.Repo, err)
+		sys.Say(f.Log, sys.WarnLine, "cannot list the labels of %s: %v", f.Repo, err)
 		return nil
 	}
 	known := make(map[string]bool, len(ls))
@@ -265,7 +265,7 @@ func (f Filer) issue(ctx context.Context, n int) (*Issue, error) {
 	case prefix + "issues/" + num:
 		return &it, nil
 	case prefix + "pull/" + num:
-		return nil, fmt.Errorf("#%d in %s is a pull request; the outbox acts on issues only (pull requests stay host-only)", n, f.Repo)
+		return nil, fmt.Errorf("#%d in %s is a pull request; the outbox acts on issues only", n, f.Repo)
 	}
 	return nil, fmt.Errorf("gh reports #%d at %q, not as an issue of %s", n, line(it.URL), f.Repo)
 }
@@ -316,7 +316,7 @@ func (f Filer) fileOne(ctx context.Context, d Draft, known map[string]bool, file
 }
 
 func closedOutcome(d Draft) Outcome {
-	return Outcome{d.File, "refused", fmt.Sprintf("#%d is already closed, and gh would drop the comment; send it with op: comment", d.Issue)}
+	return Outcome{d.File, "refused", fmt.Sprintf("#%d is already closed; use op: comment to send the comment", d.Issue)}
 }
 
 // send runs gh for d, marking the send in the record first and replacing the mark with the filed entry after.
@@ -383,8 +383,8 @@ func (f Filer) resolveInterrupted(d Draft, filed Filed) (o Outcome, err error, s
 		return Outcome{d.File, "skipped", "an earlier send was interrupted; not sent again"}, nil, true
 	}
 	did, look := d.MayHaveDone(f.Repo)
-	return Outcome{d.File, "held", fmt.Sprintf("an earlier send was interrupted (%s) and may have %s: "+
-		"check %s, then answer at a terminal\n%s", since, did, look, sys.TryLine("emu outbox --file"))}, nil, true
+	return Outcome{d.File, "held", fmt.Sprintf("an earlier send was interrupted (%s) and may have %s\n"+
+		"  check %s, then answer at a terminal\n%s", since, did, look, sys.TryLine("emu outbox --file"))}, nil, true
 }
 
 // Scan states of AssessScan.

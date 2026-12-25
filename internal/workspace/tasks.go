@@ -529,10 +529,9 @@ func (r wsRecord) refuseOtherRepo(parent repo.Slug, name repo.TaskName, roots st
 	if _, err := repo.CheckIdentity(parent, r.Repo, r.Roots, roots); err == nil {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("task %s was not started: the repo's own workspace %s was seeded from %s, a different repository "+
-		"(a new clone at the path, or history rewritten since), and its record blocks every task of the repo; emu rm %s deletes "+
-		"that workspace and its tasks (emu rm --archive DIR %s saves their commits as bundles in DIR first), then start the task again",
-		name, parent, r.Repo, parent, parent), "emu rm "+parent.String())
+	return sys.Refuse(fmt.Sprintf("task %s was not started: the repo's workspace %s is for a different repository\n"+
+		"  seeded from %s; emu rm deletes it and the repo's tasks\n  emu rm --archive DIR %s saves their commits first",
+		name, parent, r.Repo, parent), "emu rm "+parent.String())
 }
 
 // newTaskSlug draws a task workspace slug that nothing on the host has used: no record, no outbox, reviewed or HOME
@@ -809,11 +808,11 @@ func unimportedTask(c *config.Config, t Task, st WorkState) (why, try string) {
 	case st.Unknown != "":
 		why = "holds work that cannot be measured: " + st.Unknown
 	case !st.Importable():
-		return why + "; emu import cannot bring nested repositories back, and --force deletes them", "emu rm --force " + t.Slug.String()
+		return why + "\n  emu import cannot bring nested repositories back; --force deletes them", "emu rm --force " + t.Slug.String()
 	}
 	if other, err := OtherRepo(c, t.Slug, repo.Path{Root: t.Repo}); err == nil && other != "" {
-		return why + "; it was seeded from " + other + ", a different repository than the one there now, so emu import --task " +
-				"cannot bring it back, and emu rm --archive DIR saves it as a bundle in DIR before removing it",
+		return why + "\n  seeded from " + other + ", a different repository than the one there now\n" +
+				"  emu import --task cannot bring it back; emu rm --archive DIR saves it first",
 			"emu rm --archive '<dir>' " + t.Parent.String()
 	}
 	return why, "emu import --task " + t.Name.String() + " " + sys.ShellQuote(t.Repo)

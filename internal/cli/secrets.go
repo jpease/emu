@@ -72,7 +72,7 @@ func parseSecretsSet(args []string) (Command, error) {
 
 func (o secretsSetCommand) Exec(c *config.Config) error {
 	if st, err := os.Stdin.Stat(); err != nil || st.Mode()&os.ModeCharDevice != 0 {
-		return sys.Errorf("emu secrets set reads the value from standard input; pipe it in, e.g. pbpaste | emu secrets set %s", o.name)
+		return sys.Errorf("emu secrets set reads the value from standard input\n  from the macOS clipboard: pbpaste | emu secrets set %s", o.name)
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && line == "" {

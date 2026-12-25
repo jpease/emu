@@ -31,7 +31,7 @@ replace_password() {
   new=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   [ ${#new} -eq 32 ] || fail "no random password from /dev/urandom"
   for ((i = 1; i <= $2; i++)); do
-    [ ! -t 0 ] || printf "admin-setup: %s's password, as set in Setup Assistant (replaced now by one nobody keeps): " "$1" >&2
+    [ ! -t 0 ] || printf "admin-setup: %s's Setup Assistant password (replaced by one nobody keeps): " "$1" >&2
     IFS= read -r -s old || fail "no password read"
     [ ! -t 0 ] || echo >&2
     if dscl . -passwd "/Users/$1" "$old" "$new"; then

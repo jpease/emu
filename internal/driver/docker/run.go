@@ -138,7 +138,7 @@ func removeSessionContainer(ctx context.Context, id SessionID) (gone bool) {
 
 // leftBehind is emu run's line for a session container it could not remove.
 func leftBehind(id SessionID) string {
-	return fmt.Sprintf("cannot remove the session container %s; emu watch keeps its --timeout and --min-free, and removes it once Docker answers", id)
+	return fmt.Sprintf("cannot remove the session container %s\n  emu watch keeps its limits and removes it once Docker answers", id)
 }
 
 // idleStop ends a container session whose tool wrote nothing for --idle-timeout the way the deadline does: stop,
@@ -205,7 +205,7 @@ func floorStatus(rc int, breached bool, w io.Writer) int {
 	if !breached || rc != 0 {
 		return rc
 	}
-	sys.Say(w, sys.ErrorLine, "the session finished before the kill landed, after Docker's disk went below --min-free; exiting %d", exitDiskFloor)
+	sys.Say(w, sys.ErrorLine, "Docker's disk went below --min-free as the session ended; exiting %d", exitDiskFloor)
 	return exitDiskFloor
 }
 

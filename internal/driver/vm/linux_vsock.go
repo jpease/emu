@@ -74,7 +74,7 @@ func markSSHOverVsock(bundle string) error {
 
 // noVsockWhy says why no VM boots from a golden or build bundle made before Linux VMs lost their network device.
 func noVsockWhy(bundle string) string {
-	return filepath.Base(bundle) + " was made from a Linux image that answers ssh only over a network device, which emu's Linux VMs no longer have"
+	return filepath.Base(bundle) + " was made from a Linux image too old for this emu"
 }
 
 // checkVsock refuses such a bundle, naming the command that makes a new one.
@@ -91,7 +91,7 @@ func checkVsockClone(clone string) error {
 	if sshOverVsock(clone) {
 		return nil
 	}
-	return sys.Errorf("%s; its work is still in it: export it with the emu that made it, 0.5.0 or a later build from before this change, by running that emu's emu import on the repo",
+	return sys.Errorf("%s\n  its work is still in it: run emu import with the emu that made it (0.5.0, not this one)",
 		noVsockWhy(clone))
 }
 

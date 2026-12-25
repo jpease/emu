@@ -79,7 +79,7 @@ func (p pfCtl) up(ctx context.Context) (err error) {
 	}
 	defer release()
 	if err := markPF(p.c.HostStateDir); err != nil {
-		return sys.Errorf("cannot record that the vm-pf rules may be loaded, so emu reap would not unload them: %v", err)
+		return sys.Errorf("cannot record the vm-pf rules for emu reap to unload: %v", err)
 	}
 	if rc, out := p.run(ctx, "up"); rc != 0 {
 		return sys.Errorf("sudo -n %s up exited %d: %s", p.helper, rc, strings.TrimSpace(out))

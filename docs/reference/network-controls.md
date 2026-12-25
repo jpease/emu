@@ -60,7 +60,7 @@ it uses the listener: each of the two VM slots has its own set of published port
 #### Self-check
 
 Before the tool starts, `emu run` checks all this from a short helper container on the session's network (same image and
-hardening, no volumes). A failure refuses the session; `self-check FAIL:` lines say which check failed.
+hardening, no volumes). A failure refuses the session; `self-check FAIL:` lines say which check failed. If it starts failing after a Docker update, the update may have changed `--internal` or DNS behaviour.
 
 These must fail or refuse:
 

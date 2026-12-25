@@ -79,7 +79,7 @@ func ReconnectProxy(ctx context.Context) error {
 		}
 	}
 	if len(plan) > 0 {
-		sys.Info("rejoined the proxy containers to live session networks (%d joins)", len(plan))
+		sys.Info("rejoined the proxy to live session networks (%d joins)", len(plan))
 	}
 	return errors.Join(errs...)
 }

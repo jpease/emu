@@ -80,7 +80,7 @@ func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Ser
 		return nil, nil
 	}
 	if dev && !devAllowed {
-		note("MCP servers are not started for a --net dev session: the repo's policy does not set mcp_dev = true")
+		note("MCP servers are not started: --net dev needs mcp_dev = true in the policy")
 		return nil, nil
 	}
 	plan := &Plan{stateDir: stateDir, slug: slug, auth: map[string]mcpauth.Server{}, records: map[string]mcpauth.Record{},

@@ -49,7 +49,7 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl, lead tool.Tool, mode
 			tl = lead
 		}
 		if tl == "" {
-			return nil, sys.Refuse("policy.toml sets no tool for "+root+"; a task runs the tool the repo's policy names",
+			return nil, sys.Refuse("policy.toml sets no tool for "+root+", so the task has none to run",
 				"emu policy show "+sys.ShellQuote(root))
 		}
 	} else if _, err := tool.ParseTool(string(tl)); err != nil {

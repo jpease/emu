@@ -39,7 +39,7 @@ func instructions(text string) ([]instruction, error) {
 		}
 		if strings.HasPrefix(t, "#") {
 			if m := directive.FindStringSubmatch(t); m != nil && len(out) == 0 {
-				errs = append(errs, fmt.Errorf("line %d: the %s parser directive is not supported (it would change how the rest of the file is read or built)", i+1, strings.ToLower(m[1])))
+				errs = append(errs, fmt.Errorf("line %d: the %s parser directive is not supported", i+1, strings.ToLower(m[1])))
 			}
 			continue
 		}
@@ -73,7 +73,7 @@ func skipHeredocs(lines []string, i int, args string) (int, error) {
 			closed = strings.TrimSpace(lines[i]) == m[1]
 		}
 		if !closed {
-			return i, fmt.Errorf("heredoc <<%s has no terminator line %s before the end of the file; emu cannot tell which instructions follow it", m[1], m[1])
+			return i, fmt.Errorf("heredoc <<%s has no terminator line %s before the end of the file", m[1], m[1])
 		}
 	}
 	return i, nil
@@ -104,7 +104,7 @@ func CheckDockerfile(name, text string, pins []Pin) error {
 	}
 	vals := checkPreamble(ins[:first], bad)
 	if !slices.ContainsFunc(ins[:first], func(in instruction) bool { return in.cmd == "ARG" && argNamed(in.args, BaseArg) }) {
-		bad(instruction{}, "declare ARG %s (without a default) before the first FROM; emu build passes the base image", BaseArg)
+		bad(instruction{}, "declare ARG %s (without a default) before the first FROM", BaseArg)
 	}
 	for _, p := range pins {
 		vals[p.Name] = p.Value
@@ -139,7 +139,7 @@ func checkPreamble(pre []instruction, bad func(instruction, string, ...any)) map
 		for _, f := range strings.Fields(in.args) {
 			k, v, hasDefault := strings.Cut(f, "=")
 			if k == BaseArg && hasDefault {
-				bad(in, "ARG %s takes no default: emu build always passes the base image", BaseArg)
+				bad(in, "ARG %s takes no default", BaseArg)
 			}
 			if hasDefault {
 				vals[k] = strings.Trim(v, `"'`)
@@ -161,7 +161,7 @@ func checkStages(stages []instruction, vals map[string]string, bad func(instruct
 	count := 0 // stages started so far, for numeric --from=N
 	for i, in := range stages {
 		if in.cmd == "ENTRYPOINT" && i > last {
-			bad(in, "ENTRYPOINT in the final stage: sessions run through the base image's emu-entrypoint")
+			bad(in, "no ENTRYPOINT in the final stage; the base image's is kept")
 		}
 		if in.cmd != "FROM" {
 			checkFromRefs(in, names, count, vals, bad)
@@ -265,7 +265,7 @@ func checkArgs(ins []instruction, pins []Pin, vals map[string]string, bad func(i
 	}
 	for _, p := range pins {
 		if !declared[p.Name] {
-			bad(instruction{}, "pin %s is not declared by any ARG, so it would be recorded on the image without being used", p.Name)
+			bad(instruction{}, "pin %s is not declared by any ARG", p.Name)
 		}
 	}
 }

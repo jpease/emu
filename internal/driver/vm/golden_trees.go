@@ -97,14 +97,14 @@ func treeDiff(prev map[string][]string, cur map[string]string) []string {
 func (e *env) showTrees(prev string, trees map[string]string) {
 	if prev == "" {
 		if len(trees) > 0 {
-			sys.Note("provision: no earlier golden to compare the resolved dependency trees with")
+			sys.Note("provision: dependency trees not compared: no earlier golden")
 		}
 		return
 	}
 	b, err := os.ReadFile(e.img.treesFile(prev))
 	if err != nil {
 		if len(trees) > 0 {
-			sys.Note("provision: %s recorded no resolved dependency trees (%v); nothing to compare with", prev, err)
+			sys.Note("provision: dependency trees not compared: %s recorded none (%v)", prev, err)
 		}
 		return
 	}

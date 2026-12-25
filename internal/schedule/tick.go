@@ -157,7 +157,7 @@ func (h Host) failedRun(rec Record, prev Outcome, rc int, why string) (Result, s
 		return Result{Kind: Failed, Detail: detail},
 			fmt.Sprintf("%s (session ended: %s; abnormal ending %d of %d before a pause); nothing imported", detail, o.Reason, o.Abnormal, MaxAbnormal)
 	}
-	return Result{Kind: Failed, Detail: detail}, detail + " (a busy repo is skipped, never queued); nothing imported"
+	return Result{Kind: Failed, Detail: detail}, detail + "; nothing imported"
 }
 
 // abnormalEnd is how the session this tick started ended when the session record calls that abnormal, "" otherwise.

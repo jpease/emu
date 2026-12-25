@@ -65,7 +65,7 @@ func combinedResult(p LandPlan, slug repopkg.Slug, v Verification) VerifyResult 
 	r := v.runCombined(p, slug, kept)
 	if kept == nil && r.reusable() {
 		if err := cacheResult(v.Combined, cache, r, same); err != nil {
-			sys.Warn("the combined verify result was not saved, so the next emu land runs it again: %v", err)
+			sys.Warn("cannot save the combined verify result: %v", err)
 		}
 	}
 	return r

@@ -471,13 +471,13 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 			return err
 		}
 		sys.Say(w, sys.StepLine, "added %s to %s of [repo.%q] in %s", o.host, key, table, path)
-		sys.Say(w, sys.NoteLine, "no reload needed: each session of the repo gets it when it starts, and sessions already running keep the hosts they started with")
+		sys.Say(w, sys.NoteLine, "no reload needed: new sessions of the repo get it; running ones do not")
 		return nil
 	}
 	if err := policy.AddAllowHost(c, key, o.host); err != nil {
 		return err
 	}
 	sys.Say(w, sys.StepLine, "added %s to %s in %s", o.host, key, path)
-	sys.Say(w, sys.NoteLine, "reload the proxy so it serves it: new sessions get it at once, and sessions already running once the restart is done (their open connections are reset and the proxy is unreachable meanwhile)\n%s", sys.TryLine("emu reload"))
+	sys.Say(w, sys.NoteLine, "reload the proxy to serve it\n  the restart resets running sessions' open connections\n%s", sys.TryLine("emu reload"))
 	return nil
 }

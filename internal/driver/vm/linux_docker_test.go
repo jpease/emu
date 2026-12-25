@@ -222,7 +222,7 @@ func TestDockerClientScript(t *testing.T) {
 		t.Errorf("config.json: %s", b)
 	}
 	writeFile(t, cfg, `[1]`)
-	if out := run(); !strings.Contains(out, "could not set the docker CLI's proxies") || !strings.HasSuffix(out, "ran\n") {
+	if out := run(); !strings.Contains(out, "nested containers get no proxy") || !strings.HasSuffix(out, "ran\n") {
 		t.Errorf("a config.json that is not an object: %q", out)
 	}
 	if b, _ := os.ReadFile(cfg); string(b) != `[1]` {

@@ -111,7 +111,7 @@ func (s *session) refreshHomeSeed(ctx context.Context) error {
 		return sys.Errorf("home_seed: could not place ~/%s in the guest's HOME; remove it there or from home_seed", strings.Join(miss, ", ~/"))
 	}
 	if len(files) > 0 {
-		sys.Info("seeded HOME from home_seed at the session's start: %d path(s)", len(files))
+		sys.Info("queued %d home_seed path(s) for the session's HOME", len(files))
 	}
 	return nil
 }

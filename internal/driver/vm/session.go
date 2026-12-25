@@ -273,15 +273,15 @@ func checkTunnelPorts(ports []int) error {
 	for _, p := range ports {
 		switch p {
 		case guestProxyPort:
-			return sys.Errorf("port %d is emu's proxy tunnel port on the VM route (the guest's %s); publishing it would expose the proxy to the host's loopback, so it is refused; publish another port", p, guestPort)
+			return sys.Errorf("cannot publish port %d: it would expose emu's proxy (%s) to the host\n  publish another port", p, guestPort)
 		case guestKeysPort:
-			return sys.Errorf("port %d is emu's key forwarder tunnel port on the VM route (the guest's 127.0.0.1:%d); publishing it would let host processes spend the held key, so it is refused; publish another port", p, guestKeysPort)
+			return sys.Errorf("cannot publish port %d: host processes could spend the held key\n  127.0.0.1:%d is emu's key forwarder; publish another port", p, guestKeysPort)
 		case guestMCPPort:
-			return sys.Errorf("port %d is emu's MCP gateway tunnel port on the VM route (the guest's %s); publishing it would let host processes use the MCP tokens, so it is refused; publish another port", p, guestMCP)
+			return sys.Errorf("cannot publish port %d: host processes could use the MCP tokens\n  %s is emu's MCP gateway; publish another port", p, guestMCP)
 		case guestGoProxyPort:
-			return sys.Errorf("port %d is emu's Go module proxy tunnel port on the VM route (the guest's %s), so it is refused; publish another port", p, guestGoProxy)
+			return sys.Errorf("cannot publish port %d: emu's Go module proxy uses it (%s)\n  publish another port", p, guestGoProxy)
 		case guestImageMirrorPort:
-			return sys.Errorf("port %d is emu's image route tunnel port on the VM route (the guest's %s, a Docker engine's registry mirror), so it is refused; publish another port", p, guestImageMirror)
+			return sys.Errorf("cannot publish port %d: emu's image route uses it (%s)\n  publish another port", p, guestImageMirror)
 		}
 	}
 	return nil
@@ -312,19 +312,19 @@ func (p sessionPlan) banner() string {
 	b := fmt.Sprintf("%s in a %s VM for %s (net=%s mem=%dG cpus=%d timeout=%s min-free=%s)",
 		p.tool, p.vmName, p.slug, p.net, p.size.memGB, p.size.cpus, p.timeout, p.floor)
 	if len(p.keys) > 0 {
-		b += "; " + p.keys.Names() + " held by the host's key forwarder, " + keyproxy.DescribeProviderTools(p.keys[0].Tools)
+		b += "\n  " + p.keys.Names() + " held by the host's key forwarder, " + keyproxy.DescribeProviderTools(p.keys[0].Tools)
 	}
 	if len(p.creds) > 0 {
-		b += "; credentials " + driver.CredentialNames(p.creds) + " held by the host's key forwarder, read-only"
+		b += "\n  credentials " + driver.CredentialNames(p.creds) + " held by the host's key forwarder, read-only"
 	}
 	if p.mcp != nil {
-		b += "; MCP servers " + strings.Join(p.mcp.Names(), ", ") + " through the host's MCP gateway"
+		b += "\n  MCP servers " + strings.Join(p.mcp.Names(), ", ") + " through the host's MCP gateway"
 	}
 	if p.imageName != "" {
 		b += "; image=" + p.imageName.Tag()
 	}
 	if p.docker {
-		b += fmt.Sprintf("; the VM's own Docker engine (%dG of the VM's memory)", p.dockerGB)
+		b += fmt.Sprintf("\n  the VM's own Docker engine (%dG of the VM's memory)", p.dockerGB)
 		if !p.mirror {
 			b += ", no image source but what the proxy's lists allow"
 		}
@@ -472,7 +472,7 @@ func (s *session) handleSignals() {
 			}
 		case sig == syscall.SIGINT && interrupts == 0:
 			interrupts++
-			sys.Info("exporting the workspace; press ^C again to stop now and keep the clone for recovery")
+			sys.Info("exporting the workspace; ^C again stops now and keeps the clone")
 		default:
 			s.cancel()
 		}
@@ -544,7 +544,7 @@ func (s *session) abandon(err error) (int, error) {
 	case s.egressLost.Load():
 		return exitEgressLost, nil
 	case s.belowFloor():
-		return 0, sys.Errorf("vm_dir's volume went below --min-free %s before the tool started (see above); nothing ran; free some space or lower --min-free", s.p.floor)
+		return 0, sys.Errorf("nothing ran: vm_dir's volume went below --min-free %s\n  free space or lower --min-free", s.p.floor)
 	}
 	return 0, sys.InterruptOr(s.ctx, err)
 }
@@ -686,7 +686,7 @@ func (s *session) startDeadline() {
 	}
 	s.p.deadline = s.d.fx.clk.now().Add(s.p.timeout.Duration())
 	if e := s.p.loginExpires; !e.IsZero() && e.Before(s.p.deadline) {
-		sys.Warn("the shared login ends at %s, before the session's deadline (--timeout %s)",
+		sys.Warn("the shared login ends at %s, before --timeout %s is up",
 			e.Local().Format("2006-01-02 15:04 MST"), s.p.timeout)
 	}
 }
@@ -918,7 +918,7 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, slotHostsEndWait)
 	defer cancel()
 	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.proxySlot(), s.d.reconfigure); err != nil {
-		sys.Warn("the repo's hosts could not be dropped from VM slot %d (%v); the slot's next session or emu reap drops them",
+		sys.Warn("the repo's hosts are still allowed on VM slot %d\n  emu reap or the slot's next session drops them: %v",
 			s.slot.proxySlot(), err)
 	}
 }
@@ -1015,9 +1015,9 @@ func (s *session) selfCheck(ctx context.Context) error {
 			return s.ctx.Err()
 		}
 		if statusOf(err) == selfCheckUpstreamExit {
-			return sys.Errorf("the guest's self-check failed (see above): the proxy could not reach a site the %s profile allows for %s sessions, so the host's network or that site is down; check the host's network connection and start the session again; nothing ran", s.p.net, s.p.class)
+			return sys.Errorf("self-check failed, nothing ran: the proxy could not reach an allowed site\n  see above (%s profile, %s sessions); check the host's network, then start again", s.p.net, s.p.class)
 		}
-		return sys.Errorf("the guest's self-check failed (see above): its network is not confined as the %s profile requires for %s sessions; nothing ran", s.p.net, s.p.class)
+		return sys.Errorf("self-check failed, nothing ran: the guest is not confined (see above)\n  as the %s profile requires for %s sessions", s.p.net, s.p.class)
 	}
 	return nil
 }
@@ -1082,7 +1082,7 @@ func (s *session) dockerIn(ctx context.Context) error {
 	if s.p.docker {
 		reach := !s.p.registryOnly || len(s.p.hosts) > 0
 		if err := s.push.ssh(ctx, s.p.admin, dockerEngineCommand(s.p.image, s.p.mirror, reach), cmdIO{}); err != nil {
-			return sys.Errorf("the guest's Docker engine for the repo's docker key did not start, lacks the session image %s, or its nested containers are not confined to the session's proxy (see above): %v", s.p.image, err)
+			return sys.Errorf("the guest's Docker engine failed its checks (see above): %[2]v\n  not started, image %[1]s missing, or containers not confined to the proxy", s.p.image, err)
 		}
 		return nil
 	}
@@ -1459,7 +1459,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	switch {
 	case s.clone == "":
 	case keep:
-		sys.Info("kept %s: emu import or the next emu run on this repo boots it and exports its workspace", s.clone)
+		sys.Info("kept %s: emu import or the next emu run exports its workspace", s.clone)
 	default:
 		if err := s.d.fx.removeAll(s.clone); err != nil {
 			sys.Warn("cannot delete %s: %v", s.clone, err)
@@ -1494,7 +1494,7 @@ func floorStatus(rc int, breached bool, w io.Writer) int {
 	if !breached || rc != 0 {
 		return rc
 	}
-	sys.Say(w, sys.WarnLine, "the session finished after vm_dir's volume went below --min-free; exiting %d", exitDiskFloor)
+	sys.Say(w, sys.WarnLine, "vm_dir's volume went below --min-free as the session ended; exiting %d", exitDiskFloor)
 	return exitDiskFloor
 }
 
@@ -1517,7 +1517,7 @@ func (s *session) export(ctx context.Context) error {
 	}
 	limit := sys.ImportBudget(free, free, sys.DefaultMinFree)
 	if limit <= 0 {
-		return sys.Errorf("%s has %s free; the export needs room above the %s it must keep free", d.c.StateDir, free, sys.DefaultMinFree)
+		return sys.Errorf("no room to export: %s has %s free and must keep %s", d.c.StateDir, free, sys.DefaultMinFree)
 	}
 	mux, err := newSSHMux(d.c)
 	if err != nil {
@@ -1608,7 +1608,7 @@ type exporter struct {
 }
 
 func (e *exporter) over() error {
-	return sys.Errorf("the export exceeds %s, half the state volume's free space above %s; free space, then recover the clone\n"+sys.TryLine("emu import"),
+	return sys.Errorf("the export exceeds %s; free space, then recover the clone\n  limit: half the state volume's free space above %s\n"+sys.TryLine("emu import"),
 		e.limit, sys.DefaultMinFree)
 }
 
@@ -1617,7 +1617,7 @@ func (e *exporter) status(ctx context.Context, haves string) error {
 	s := e.s
 	out, err := e.g.capture(ctx, s.d.agent(), s.lay().statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
 	if errors.Is(err, errGuestOutputCap) {
-		return sys.Errorf("status probe: its output is over %s; the guest's shell printed more than the probe's report; the clone can be recovered\n"+sys.TryLine("emu import"),
+		return sys.Errorf("status probe: the guest printed over %s; the clone can be recovered\n"+sys.TryLine("emu import"),
 			sys.Size(statusOutputLimit))
 	}
 	if sys.Size(len(out)) > e.left {

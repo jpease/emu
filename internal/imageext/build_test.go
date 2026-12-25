@@ -90,7 +90,7 @@ func TestBuildStagesBeforeLatest(t *testing.T) {
 	}{
 		{"checks pass", good, "0", "", true},
 		{"build fails", good, "1", "exit status", false},
-		{"built on a pulled image", strings.Replace(good, `"l1","l2"`, `"p1","l2"`, 1), "0", "does not sit on the local base", false},
+		{"built on a pulled image", strings.Replace(good, `"l1","l2"`, `"p1","l2"`, 1), "0", "not built on the local base", false},
 		{"user left as root", strings.Replace(good, `"User":"agent"`, `"User":"root"`, 1), "0", `runs as user "root"`, false},
 		{"proxy variable set", strings.Replace(good, `"PG=1"`, `"HTTPS_PROXY=http://evil:1"`, 1), "0", "sets HTTPS_PROXY", false},
 		{"HOME changed", strings.Replace(good, `HOME=/home/agent","PATH=/opt`, `HOME=/root","PATH=/opt`, 1), "0", "sets HOME", false},

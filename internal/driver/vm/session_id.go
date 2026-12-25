@@ -97,7 +97,7 @@ func checkSessionIDGolden(golden string) error {
 	if hasSessionID(golden) {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("%s predates the per-session identity and host key: its guest cannot prove which VM answers, so no session starts in it; provision a new golden", filepath.Base(golden)),
+	return sys.Refuse(fmt.Sprintf("%s is too old: its guest cannot prove which VM answers; no session starts", filepath.Base(golden)),
 		"emu vm golden provision")
 }
 
@@ -125,7 +125,7 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 		case match:
 			return pinSessionKey(g, key, known)
 		case err == nil && got != "":
-			return guest{}, sys.Errorf("the guest at %s holds another session identity than the one emu gave this VM: another VM answers for this slot's address; nothing was sent to it and the session is refused", g.host)
+			return guest{}, sys.Errorf("session refused, nothing sent: another VM answers at %s", g.host)
 		case ctx.Err() != nil:
 			return guest{}, ctx.Err()
 		case err != nil:
@@ -134,7 +134,7 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 			last = "it printed nothing"
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused\n  if this persists, emu vm golden provision makes a new golden\n%s",
+			return guest{}, sys.Errorf("session refused, nothing sent: %s reported no session identity\n  %s share, waited %s (%s)\n  if it persists: emu vm golden provision\n%s",
 				g.host, sessionIDTag, limit, last, sys.TryLine("emu vm doctor"))
 		}
 		select {
@@ -175,19 +175,19 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 		poll.Probed(err == nil)
 		switch rc := statusOf(err); {
 		case out.Over || stderr.Over:
-			return guest{}, sys.Errorf("the guest at %s answered the session identity with more output than a host key: nothing was sent to it and the session is refused", g.host)
+			return guest{}, sys.Errorf("session refused, nothing sent: %s answered with more than a host key", g.host)
 		case err == nil:
 			return pinSessionKey(g, strings.TrimSpace(string(out.Bytes())), known)
 		case ctx.Err() != nil:
 			return guest{}, ctx.Err()
 		case rc != 255:
-			return guest{}, sys.Errorf("the guest at %s refused this boot's session identity (exit status %d: %s): nothing was sent to it and the session is refused",
+			return guest{}, sys.Errorf("session refused, nothing sent: %s rejected the session identity\n  exit status %d: %s",
 				g.host, rc, why)
 		default:
 			last = why
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused\n  if this persists, make a new golden:\n%s",
+			return guest{}, sys.Errorf("session refused, nothing sent: %s took no session identity\n  waited %s (%s)\n  if it persists, make a new golden:\n%s",
 				g.host, limit, last, sys.TryLine("emu vm golden linux"))
 		}
 		select {
@@ -203,7 +203,7 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 func pinSessionKey(g guest, pub, known string) (guest, error) {
 	line, err := hostKeyLine(pub)
 	if err != nil {
-		return guest{}, sys.Errorf("the guest at %s reported this boot's session identity but not its new host key (%v): nothing was sent to it and the session is refused\n%s", g.host, err, sys.TryLine("emu vm golden provision"))
+		return guest{}, sys.Errorf("session refused, nothing sent: %s reported no new host key (%v)\n%s", g.host, err, sys.TryLine("emu vm golden provision"))
 	}
 	if err := config.WriteAtomic(known, []byte(line), 0o600); err != nil {
 		return guest{}, err

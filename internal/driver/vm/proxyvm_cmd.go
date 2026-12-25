@@ -51,7 +51,7 @@ func (p proxyVM) statusLines() []string {
 		out = append(out, "  its last boot ended: "+st.Ended)
 	}
 	if !up && p.isDown() {
-		out = append(out, "  emu down stopped it: running sessions have no proxy until the next emu run starts it")
+		out = append(out, "  stopped by emu down: running sessions have no proxy until the next emu run")
 	}
 	if vmDir, err := p.d.vmDir(); err == nil && vmDir != "" {
 		b := p.bundle(vmDir)
@@ -125,7 +125,7 @@ func (d *Driver) reapProxyVM() error {
 	if !st.Ready {
 		return nil
 	}
-	sys.Warn("the proxy VM's supervisor (pid %d) ended without stopping cleanly; clearing what it left", st.PID)
+	sys.Warn("clearing up after the proxy VM's supervisor (pid %d), which did not stop cleanly", st.PID)
 	p.clearRun()
 	return nil
 }

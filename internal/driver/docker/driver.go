@@ -234,7 +234,7 @@ func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, s
 func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (int, error) {
 	o := s.Opts
 	if o.Golden != "" {
-		return 0, sys.RefuseNoTry("--golden picks a macOS VM golden image and this session runs in a container; drop --golden")
+		return 0, sys.RefuseNoTry("--golden is for macOS VM sessions and this one runs in a container; drop it")
 	}
 	sctx, span := sys.StartSpan(ctx, spanPlan)
 	p, h, release, err := d.planRun(sctx, s)
@@ -342,8 +342,8 @@ func (d Driver) startSessionHosts(ctx context.Context, network string, subnet ne
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(driver.ToolExited(ctx)), sessionHostsEndWait)
 		defer cancel()
 		if err := proxy.EndSessionHosts(ctx, d.Config, network); err != nil {
-			sys.Warn("the repo's hosts could not be dropped from the session's subnet (%v); "+
-				"their rule stays until a session takes that subnet again", err)
+			sys.Warn("the repo's hosts are still allowed on the session's subnet\n"+
+				"  they stay until a session takes that subnet again: %v", err)
 		}
 	}, nil
 }

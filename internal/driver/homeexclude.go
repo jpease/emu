@@ -68,7 +68,7 @@ func ParseHomeExclude(raw string) (string, error) {
 	case strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~"):
 		return bad("must be relative to the session's HOME (no leading / or ~)")
 	case strings.ContainsAny(raw, `*?[]\^$`):
-		return bad(`glob characters (* ? [ ] \ ^ $) are not supported; name the directory literally`)
+		return bad(`no glob characters (* ? [ ] \ ^ $); name the directory literally`)
 	}
 	if slices.Contains(strings.Split(raw, "/"), "..") {
 		return bad("must stay below the session's HOME (no ..)")
@@ -79,7 +79,7 @@ func ParseHomeExclude(raw string) (string, error) {
 	lower := strings.ToLower(raw)
 	for _, p := range homeProtected() {
 		if lower == p || strings.HasPrefix(lower, p+"/") || strings.HasPrefix(p, lower+"/") {
-			return bad(fmt.Sprintf("~/%s is read or placed by emu itself (the outbox, the handoff note, a tool's settings or login, the workspace); it cannot be left out of the stored HOME", p))
+			return bad(fmt.Sprintf("~/%s is used by emu itself and cannot be left out of the stored HOME", p))
 		}
 	}
 	return raw, nil

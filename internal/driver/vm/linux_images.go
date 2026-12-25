@@ -111,11 +111,11 @@ func goldenImagesProblem(golden, want string) string {
 	gi, err := readGoldenImages(golden)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return filepath.Base(golden) + " holds no session image (made before emu loaded one into the Linux golden)"
+		return filepath.Base(golden) + " holds no session image"
 	case err != nil:
 		return err.Error()
 	case gi.Base.Assets != want:
-		return fmt.Sprintf("%s holds the session image %s built from image sources %s, this emu's are %s (image.pin)",
+		return fmt.Sprintf("%s holds an older session image, %s\n  assets: image %s, this emu %s (image.pin)",
 			filepath.Base(golden), gi.Base.Ref, gi.Base.Assets, want)
 	}
 	return ""
@@ -155,10 +155,10 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow
 		}
 		switch {
 		case hostID == "":
-			return "", "", sys.Refuse(fmt.Sprintf("this host's image cache holds no %s (not built here), so the Linux golden's copy of it cannot be checked", ext.Tag()),
+			return "", "", sys.Refuse(fmt.Sprintf("cannot check the golden's %s: it is not built on this host", ext.Tag()),
 				"emu build "+string(ext)+" && emu vm golden linux")
 		case hostID != im.Host:
-			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s is not the image this host holds now (rebuilt since the golden was made)", ext.Tag()),
+			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's %s is older than this host's build", ext.Tag()),
 				"emu vm golden linux")
 		case hostAssets != gi.Base.Assets:
 			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s was built on an earlier base than the golden's own", ext.Tag()),
@@ -169,7 +169,7 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow
 		}
 		return im.Guest, note, nil
 	}
-	return "", "", sys.Refuse(fmt.Sprintf("the Linux golden holds no image for the extension %s that this repo's policy names (image = %q)", ext, string(ext)),
+	return "", "", sys.Refuse(fmt.Sprintf("the Linux golden has no image for extension %s (policy image = %q)", ext, string(ext)),
 		"emu build refresh && emu build "+string(ext)+" && emu vm golden linux")
 }
 
@@ -377,7 +377,7 @@ func loadInto(ctx context.Context, gu guest, l login, ims []*goldenImage, st reg
 			}
 		}
 		if got.ID() != im.Host {
-			return sys.Errorf("the image cache's %s is %s now, not the %s this load was planned with (rebuilt meanwhile); run it again",
+			return sys.Errorf("%s was rebuilt during the load (now %s, was %s); run it again",
 				cmp.Or(im.Local, im.Pulled), got.ID(), im.Host)
 		}
 		tagged = append(tagged, registry.Tagged{Image: got, Tag: im.Ref})
@@ -425,7 +425,7 @@ func (im *goldenImage) matches(labels map[string]string) error {
 	}
 	for _, k := range slices.Sorted(maps.Keys(want)) {
 		if labels[k] != want[k] {
-			return sys.Errorf("the golden's Docker holds %s with %s=%q, not the %q its record names; nothing was published\n"+sys.TryLine("emu vm golden linux"),
+			return sys.Errorf("nothing was published: the golden's %s has %s=%q, want %q\n"+sys.TryLine("emu vm golden linux"),
 				im.Ref, k, labels[k], want[k])
 		}
 	}

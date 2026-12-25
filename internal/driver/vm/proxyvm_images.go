@@ -142,7 +142,7 @@ var proxyHelpers = []struct {
 // helperMissing says why the proxy VM cannot load the helper image of role: image.pin pins none for this emu's sources
 // and the host's image cache holds no ref, its local build.
 func helperMissing(role, ref string) string {
-	return fmt.Sprintf("image.pin pins no %s image for this emu's sources, and emu build has made none from them (%s)", role, ref)
+	return fmt.Sprintf("no %s image for this emu, published or built (%s)", role, ref)
 }
 
 // missingProxyHelpers makes wantProxyImages' choice for each helper without pulling or loading anything: a helper is
@@ -293,7 +293,7 @@ func (p proxyVM) loadServices(ctx context.Context, b *proxyBoot, rec proxyRecord
 	loaded := slices.Clone(want)
 	for i := range loaded {
 		if layers[i] != want[i].Layers {
-			return sys.Errorf("the proxy VM's copy of %s has other layers (%s) than the host's image %s (%s); nothing was started",
+			return sys.Errorf("nothing was started: the proxy VM's copy of %s differs from the host's\n  layers %s; host %s (%s)",
 				want[i].Ref, layers[i], want[i].Host, want[i].Layers)
 		}
 		loaded[i].Guest = ids[i]

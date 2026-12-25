@@ -321,8 +321,8 @@ func (d ListDoc) text() string {
 		if n == 1 {
 			what = "1 task"
 		}
-		fmt.Fprintf(&out, "hidden: %s (%s) finished over %d days ago with work the conflict check cannot place on the checked-out branch; "+
-			"emu task ls --all lists them, emu task forget retires them\n", what, strings.Join(d.Hidden, ", "), int(HideAfter/(24*time.Hour)))
+		fmt.Fprintf(&out, "hidden: %s (%s), over %d days old with work that conflicts or could not be checked\n"+
+			"  emu task ls --all lists them; emu task forget retires them\n", what, strings.Join(d.Hidden, ", "), int(HideAfter/(24*time.Hour)))
 	}
 	out.WriteString(notesText(d.Notes))
 	return out.String()
