@@ -61,7 +61,7 @@ func (o hostServeCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	ln, err := taskctl.Listen(c, srv.Slug())
+	ln, err := taskctl.Listen(c, srv.Slug(), "")
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (o hostServeCommand) Exec(c *config.Config) error {
 		<-stop
 		_ = ln.Close()
 	}()
-	sock := taskctl.SocketPath(c, srv.Slug())
+	sock := taskctl.SocketPath(c, srv.Slug(), "")
 	sys.Say(os.Stdout, sys.StepLine, "the task control surface of %s, on %s\n  MCP front for the lead tool: emu-taskctl %s",
 		srv.Root(), sock, sock)
 	return srv.Serve(ln)

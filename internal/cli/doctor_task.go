@@ -27,6 +27,8 @@ const doctorTasks = "tasks"
 // the host policy, the settings emu run would apply to it (policy.Apply with the route's defaults), the languages its
 // tracked files show (repo.DetectLangs), the host's commit hooks and the shared proxy's state.
 type taskDoctor struct {
+	// leadTool is the tool of the emu lead that asks ("" for emu doctor --task).
+	leadTool tool.Tool
 	root     string
 	policy   *policy.Policy
 	settings []policy.Effective
@@ -197,8 +199,8 @@ func keyChecks(t taskDoctor) []doctorCheck {
 }
 
 // loginChecks reports each task_tools tool that has no shared login, with the command that adds one. The repo's own
-// default tool is left out: a session of it can log in at the tool's prompt or use the env file, and a tool without a
-// login provider cannot hold one.
+// default tool is left out, since taskStartCheck checks its credential, and so is a tool without a login provider,
+// which cannot hold one.
 func loginChecks(t taskDoctor) []doctorCheck {
 	def, _ := effectiveOf(t.settings, "tool")
 	var out []doctorCheck
@@ -213,17 +215,28 @@ func loginChecks(t taskDoctor) []doctorCheck {
 	return out
 }
 
-// taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) without starting anything. A repo
-// whose policy tool cannot run a task can still start one that names a tool from its task_tools, so that case passes
-// with a detail saying so.
+// taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) without starting anything, and
+// whether the session could authenticate: a task's HOME is empty, so it cannot log in at a prompt. The tool a start
+// without --tool runs (the policy's, else the lead's) is checked first; where it cannot start, a task_tools tool that
+// can passes the check.
 func taskStartCheck(t taskDoctor, table string) doctorCheck {
 	c := doctorCheck{Route: doctorTasks, Name: "task start", Required: true}
 	listed, hasList := effectiveOf(t.policy.TaskSettings(t.root), "task_tools")
 	const probe = "emu doctor --task"
-	_, err := emu.TaskOptions(t.policy, t.root, probe, "", "", nil)
-	if err == nil {
-		e, _ := effectiveOf(t.settings, "tool")
-		c.Detail = fmt.Sprintf("runs %s (%s) on its default model; ", e.Value, e.Source)
+	opts, err := emu.TaskOptions(t.policy, t.root, probe, "", t.leadTool, "", nil)
+	var why, fix string
+	switch {
+	case err != nil:
+		why = sys.RefusalOf(err.Error()).What
+		fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `; task_tools = { claude = [] } there lets a start pick the tool`
+	case !canAuthenticate(t, opts.Tool):
+		why, fix = noCredential(opts.Tool)
+	default:
+		src := "the lead's tool"
+		if e, ok := effectiveOf(t.settings, "tool"); ok {
+			src = string(e.Source)
+		}
+		c.Detail = fmt.Sprintf("runs %s (%s) on its default model; ", opts.Tool, src)
 		if hasList {
 			c.Detail += "--tool and --model may pick from task_tools (" + listed.Value + ")"
 		} else {
@@ -232,15 +245,40 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 		return c
 	}
 	for _, name := range t.policy.TaskToolNames(t.root) {
-		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tool.Tool(name), "", nil); perr == nil {
-			c.Detail = sys.RefusalOf(err.Error()).What + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
-			return c
+		tl := tool.Tool(name)
+		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tl, "", "", nil); perr != nil || !canAuthenticate(t, tl) {
+			continue
 		}
+		c.Detail = why + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
+		if err == nil { // the default tool lacks only a credential: a note, not a refusal
+			c.State, c.Required, c.Fix = checkMissing, false, fix
+		}
+		return c
 	}
-	c.State = checkMissing
-	c.Detail = sys.RefusalOf(err.Error()).What
-	c.Fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `; task_tools = { claude = [] } there lets a start pick the tool`
+	c.State, c.Detail, c.Fix = checkMissing, why, fix
 	return c
+}
+
+// canAuthenticate reports whether a task of tl has a credential: a shared login or a key in the env file. An env file
+// that cannot be read counts as holding one (keyChecks reports it).
+func canAuthenticate(t taskDoctor, tl tool.Tool) bool {
+	if slices.Contains(t.logins, string(tl)) || t.holdsKey == nil {
+		return true
+	}
+	held, err := t.holdsKey(string(tl))
+	return held || err != nil
+}
+
+// noCredential says that a task of tl could not authenticate, and how the owner gives it a credential.
+func noCredential(tl tool.Tool) (why, fix string) {
+	why = fmt.Sprintf("a %s task cannot authenticate: there is no shared login or env file key for it, and its empty HOME holds no login", tl)
+	if _, ok := login.For(string(tl)); ok {
+		return why, "emu login add " + string(tl)
+	}
+	if tl == tool.ToolClaude {
+		return why, "add CLAUDE_CODE_OAUTH_TOKEN=... (from `claude setup-token`) or ANTHROPIC_API_KEY=... to the env file (docs/guides/credentials.md)"
+	}
+	return why, "add its API key to the env file (docs/guides/credentials.md)"
 }
 
 // proxyCheck reports the shared proxy: a proxy that serves an older allowlist than the policy renders (after an emu

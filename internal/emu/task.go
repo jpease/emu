@@ -30,7 +30,7 @@ const MaxPromptBytes = 64 << 10
 // of the repo's issues_repo the session stages as --issue does (D-522); they are the only GitHub context a task asks
 // for. Nothing else a caller passes reaches any other option: no --pr, --issues, --include, --publish, --fresh or
 // --force-linux.
-func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model string, issues []int) (*driver.RunOptions, error) {
+func TaskOptions(p *policy.Policy, root, prompt string, tl, lead tool.Tool, model string, issues []int) (*driver.RunOptions, error) {
 	if err := checkText("prompt", prompt); err != nil {
 		return nil, err
 	}
@@ -46,6 +46,9 @@ func TaskOptions(p *policy.Policy, root, prompt string, tl tool.Tool, model stri
 	}
 	if tl == "" {
 		if tl = toolOf(p, root); tl == "" {
+			tl = lead
+		}
+		if tl == "" {
 			return nil, sys.Refuse("policy.toml sets no tool for "+root+"; a task runs the tool the repo's policy names",
 				"emu policy show "+sys.ShellQuote(root))
 		}

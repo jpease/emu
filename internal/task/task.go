@@ -154,15 +154,16 @@ func StdHost(c *config.Config) (Host, error) {
 // machine cap queues the start (Wait, D-192), and optionally numbers of the policy's issues_repo issues its sessions
 // stage as $EMU_CONTEXT/issue-N.md (D-522). It has no other field, so nothing else can be asked for.
 type StartOptions struct {
-	Name    repo.TaskName
-	RepoArg string
-	Base    *repo.BranchName
-	Prompt  string
-	Tool    tool.Tool         // "": the repo's policy tool
-	Model   string            // "": the tool's default model
-	Issues  []int             // issues_repo issue numbers every session of the task stages; at most ghctx.MaxTaskIssues, each once
-	Wait    bool              // a full machine cap queues the task instead of refusing the start
-	Surface workspace.Surface // what called, for the session record; the zero value is the terminal
+	Name     repo.TaskName
+	RepoArg  string
+	Base     *repo.BranchName
+	Prompt   string
+	Tool     tool.Tool         // "": the repo's policy tool
+	LeadTool tool.Tool         // the lead's tool, run when neither Tool nor the policy names one; "" outside emu lead
+	Model    string            // "": the tool's default model
+	Issues   []int             // issues_repo issue numbers every session of the task stages; at most ghctx.MaxTaskIssues, each once
+	Wait     bool              // a full machine cap queues the task instead of refusing the start
+	Surface  workspace.Surface // what called, for the session record; the zero value is the terminal
 }
 
 // Start starts task o.Name of the repo and returns once its runner is started, printing the task's name and state.
@@ -337,7 +338,7 @@ func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) 
 	if err := ghctx.CheckTaskIssues(o.Issues); err != nil {
 		return nil, err
 	}
-	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.Model, o.Issues)
+	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.LeadTool, o.Model, o.Issues)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +409,7 @@ func (h Host) take(holder string, p *policy.Policy) (machinecap.Slot, error) {
 // task. With full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued
 // first (a restart has already) and starts a runner that waits for a slot (D-192).
 func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slot machinecap.Slot, full *machinecap.Full) error {
-	ro := RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, Model: o.Model}
+	ro := RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, LeadTool: o.LeadTool, Model: o.Model}
 	var extra []*os.File
 	if full == nil {
 		if err := slot.Label(t.Slug.String() + " task " + t.Name.String()); err != nil {
@@ -608,15 +609,18 @@ func (h Host) rotateLog(t workspace.Task) {
 // slotFD is the descriptor the runner finds its machine slot on: the first of exec.Cmd.ExtraFiles.
 const slotFD = 3
 
-// RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--tool T] [--model M] NAME REPO
-// PROMPT`, with o.Wait (a start queued at a full machine cap, D-192) `--wait` in place of `--slot-fd 3`, or with
+// RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--lead-tool T] [--tool T] [--model M]
+// NAME REPO PROMPT`, with o.Wait (a start queued at a full machine cap, D-192) `--wait` in place of `--slot-fd 3`, or with
 // o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 --resume [--base BRANCH] NAME REPO
-// TEXT`. Only o.Prompt (the start prompt or the text), o.Wait, o.Resume, o.Base, o.Tool and o.Model are read; a
+// TEXT`. Only o.Prompt (the start prompt or the text), o.Wait, o.Resume, o.Base, o.LeadTool, o.Tool and o.Model are read; a
 // resumed session takes its tool and model from the task's record.
 func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 	a := []string{"--no-input", "task", "runner", "--slot-fd", strconv.Itoa(slotFD)}
 	if o.Wait {
 		a = []string{"--no-input", "task", "runner", "--wait"}
+	}
+	if o.LeadTool != "" {
+		a = append(a, "--lead-tool", string(o.LeadTool))
 	}
 	if o.Tool != "" {
 		a = append(a, "--tool", string(o.Tool))
@@ -635,19 +639,20 @@ func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 
 // RunnerOptions is a parsed emu task runner.
 type RunnerOptions struct {
-	SlotFD  int  // 0: take a slot
-	Wait    bool // the task is queued: wait for a slot of the machine cap instead of refusing a full one (D-192)
-	Resume  bool
-	Base    *repo.BranchName // with Resume: the host branch the workspace is reset to first (emu task send --base, D-300)
-	Name    repo.TaskName
-	RepoArg string
-	Prompt  string    // the start prompt, or with Resume the text sent
-	Tool    tool.Tool // a start's choice from the owner's task_tools ("": the policy tool); never with Resume
-	Model   string    // likewise ("": the tool's default model)
+	SlotFD   int  // 0: take a slot
+	Wait     bool // the task is queued: wait for a slot of the machine cap instead of refusing a full one (D-192)
+	Resume   bool
+	Base     *repo.BranchName // with Resume: the host branch the workspace is reset to first (emu task send --base, D-300)
+	Name     repo.TaskName
+	RepoArg  string
+	Prompt   string    // the start prompt, or with Resume the text sent
+	Tool     tool.Tool // a start's choice from the owner's task_tools ("": the policy tool); never with Resume
+	Model    string    // likewise ("": the tool's default model)
+	LeadTool tool.Tool // StartOptions.LeadTool; never with Resume
 }
 
-// ParseRunner parses `emu task runner [--slot-fd N | --wait] [--tool T] [--model M] [--resume [--base BRANCH]] NAME
-// REPO PROMPT`.
+// ParseRunner parses `emu task runner [--slot-fd N | --wait] [--lead-tool T] [--tool T] [--model M] [--resume
+// [--base BRANCH]] NAME REPO PROMPT`.
 func ParseRunner(args []string) (RunnerOptions, error) {
 	o, args, err := parseRunnerOptions(args)
 	if err != nil {
@@ -669,11 +674,11 @@ func parseRunnerOptions(args []string) (o RunnerOptions, rest []string, err erro
 	if o, args, err = parseRunnerSlot(args); err != nil {
 		return o, nil, err
 	}
-	if len(args) >= 2 && args[0] == "--tool" {
-		if o.Tool, err = tool.ParseTool(args[1]); err != nil {
-			return o, nil, err
-		}
-		args = args[2:]
+	if o.LeadTool, args, err = parseRunnerTool("--lead-tool", args); err != nil {
+		return o, nil, err
+	}
+	if o.Tool, args, err = parseRunnerTool("--tool", args); err != nil {
+		return o, nil, err
 	}
 	if len(args) >= 2 && args[0] == "--model" {
 		if o.Model, err = tool.ParseModel(args[1]); err != nil {
@@ -682,13 +687,22 @@ func parseRunnerOptions(args []string) (o RunnerOptions, rest []string, err erro
 		args = args[2:]
 	}
 	if len(args) > 0 && args[0] == "--resume" {
-		if o.Tool != "" || o.Model != "" || o.Wait {
+		if o.LeadTool != "" || o.Tool != "" || o.Model != "" || o.Wait {
 			return o, nil, sys.UsageError{Msg: "--resume takes its tool and model from the task's record and a slot from the send"}
 		}
 		o.Resume = true
 		return parseRunnerBase(o, args[1:])
 	}
 	return o, args, nil
+}
+
+// parseRunnerTool reads a leading `flag T` and returns the rest; "" when args does not start with flag.
+func parseRunnerTool(flag string, args []string) (tool.Tool, []string, error) {
+	if len(args) < 2 || args[0] != flag {
+		return "", args, nil
+	}
+	t, err := tool.ParseTool(args[1])
+	return t, args[2:], err
 }
 
 // parseRunnerBase reads a resuming runner's optional `--base BRANCH` into o and returns the rest.
@@ -866,7 +880,7 @@ func (h Host) sessionOptions(ctx context.Context, p *policy.Policy, root repo.Pa
 	if o.Resume {
 		return emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Prompt, t.Issues)
 	}
-	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.Model, t.Issues)
+	opts, err := emu.TaskOptions(p, root.String(), o.Prompt, o.Tool, o.LeadTool, o.Model, t.Issues)
 	if err != nil {
 		return nil, err
 	}

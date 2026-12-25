@@ -125,7 +125,7 @@ func TestInfoOfReportsOnlyItsCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := infoOf(p, "/r/app", driver.Defaults{Mem: sys.Mem(2 * sys.GiB)}, nil)
+	d := infoOf(p, "/r/app", driver.Defaults{Mem: sys.Mem(2 * sys.GiB)}, "", nil)
 	if d.Tool != nil || d.SlotsInUse != nil || d.TaskTools != nil {
 		t.Errorf("infoOf = %+v; want no tool, no count, no task_tools", d)
 	}

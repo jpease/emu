@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/tool"
 )
 
 // proxyCurrent is a running proxy that serves the current allowlist.
@@ -270,6 +272,10 @@ func TestHostTaskDoctorReadsTheRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &config.Config{ConfigDir: t.TempDir(), TmpDir: t.TempDir(), StateDir: t.TempDir()}
+	// The policy tool needs a credential a task can use, here a key in the env file.
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, "env"), []byte("ANTHROPIC_API_KEY=k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	text := fmt.Sprintf("[repo.%q]\ntool = \"claude\"\ntask_net = \"dev\"\n", root)
 	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
@@ -329,5 +335,33 @@ func TestDoctorTaskToolsNeedKeys(t *testing.T) {
 	}
 	if c, ok := with("[repo.%[1]q]\ntool = \"codex\"\ntask_tools = { codex = [] }\n", false, nil)["key claude"]; ok {
 		t.Errorf("no claude in task_tools: %+v", c)
+	}
+}
+
+// emu lead TOOL gives tasks TOOL when the policy names none, so the launch passes where that tool can authenticate a
+// task and is refused, naming how to fix it, where no start could authenticate. A policy tool still wins.
+func TestLeadPreflightTaskToolAndLogin(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	const claude = "[repo.%[1]q]\ntool = \"claude\"\n"
+	for _, tc := range []struct {
+		name, text string
+		logins     []string
+		refusal    string
+	}{
+		{"the lead's tool", "", []string{"omp"}, ""},
+		{"the lead's tool with no login", "", nil, "emu login add omp"},
+		{"a policy tool wins over the lead's", claude, []string{"omp"}, "CLAUDE_CODE_OAUTH_TOKEN"},
+		{"a listed tool can authenticate", claude + "task_tools = { omp = [] }\n", []string{"omp"}, ""},
+	} {
+		td := taskDoctorFor(t, root, tc.text)
+		td.leadTool, td.logins = tool.ToolOmp, tc.logins
+		td.holdsKey = func(string) (bool, error) { return false, nil }
+		err := leadPreflight(io.Discard, taskChecks(td))
+		switch {
+		case tc.refusal == "" && err != nil:
+			t.Errorf("%s: refused: %v", tc.name, err)
+		case tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal)):
+			t.Errorf("%s: err %v; want a refusal naming %q", tc.name, err, tc.refusal)
+		}
 	}
 }

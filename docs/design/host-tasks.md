@@ -422,7 +422,7 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
 - `emu task start NAME` takes a prompt and a base ref. It returns at once, within two seconds, with the task's name
   and state, and the run goes on without the caller. It reuses the runner of `emu schedule` and `emu watch`: a runner
   started detached, as the watcher is, runs the session and then the import, as a tick does (D-137).
-- A caller cannot widen the defaults: `--net llm`, the repo's policy tool and the repo's policy caps. A task takes no
+- A caller cannot widen the defaults: `--net llm`, the repo's policy tool (else the lead's own, D-574) and the repo's policy caps. A task takes no
   flags except `--prompt`, `--base`, `--tool`, `--model` and `--wait`, which only queues a start on a full machine
   (section 4.7) and changes nothing about the session.
 - The repo policy key `task_net` lets the owner give that repo's tasks the `dev` profile (owner, #264). A caller can
@@ -628,7 +628,8 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - It binds to the repo when it starts.
 - It serves the tools `task_start`, `task_status`, `task_result`, `task_list`, `task_send`, `task_cancel`,
   `task_review`, `task_land_request`, `task_info`, `issue_read` and `outbox_draft` as MCP over newline-delimited JSON-RPC. The socket is the owner-only
-  `$EMU_STATE/host/<repo slug>.sock`. There is one server per repo, held by a lock beside the socket.
+  `$EMU_STATE/host/<repo slug>.sock` (`<repo slug>.<tool>.sock` under `emu lead`, D-574). There is one server per socket,
+  held by a lock beside it.
 - The lead's tool starts the front, `emu-taskctl SOCKET`. It is a separate binary built from the standard library alone.
   It copies bytes between its stdio and the socket and decides nothing.
 - Every argument is a string the tool names. Anything else refuses the call before it does anything.
@@ -743,7 +744,7 @@ The rest of the profile:
 
   `emu host check` fails on a copy that differs.
 - `emu lead TOOL [repo] [-- ARGS]` is the launcher. It writes the profile again, so the untracked list is current.
-  It serves the control surface in its own process, outside the sandbox, unless one already serves the repo. Then it
+  It serves the control surface in its own process, outside the sandbox, unless a lead of the same tool already does. Then it
   starts the tool under srt in the repo, with only the environment the profile names. The tool's secrets in the
   parent's environment do not reach it.
 - emu never edits the tool's own configuration (`~/.claude`, `~/.codex`, `~/.omp`, the repo's `.mcp.json`). claude

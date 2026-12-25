@@ -123,8 +123,9 @@ directory whose `.git` file names a repo that does not list it keeps its own tas
 
 The repo-only policy key `task_tools` lists the tools a task may run and each one's allowed models. Only the owner
 writes it. `--tool` and `--model` (the control surface's `tool` and `model`) must name a listed tool and a model listed
-for it. Either may be given alone: the tool defaults to the policy tool, the model to the tool's own default. Without
-both, the task runs the policy tool on its default model, with or without a list.
+for it. Either may be given alone: the tool defaults to the default tool, the model to the tool's own default. Without
+both, the task runs the default tool on its default model, with or without a list. The default tool is the policy `tool`,
+else, for a start through `emu lead TOOL`, that `TOOL`.
 
 Write it as `[repo."/abs/path".task_tools]` with `claude = ["opus", "sonnet"]` and `codex = ["gpt-5.2"]`; `omp = []`
 means the default model only. It can also go inline among the repo's keys (`task_tools = { claude = ["opus"] }`), with

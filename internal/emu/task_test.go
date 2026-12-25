@@ -32,7 +32,7 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "app")
 	p := taskPolicy(t, root, `net = "dev"`, "net = \"dev\"\ntool = \"claude\"\nissues_repo = \"acme/app\"\n")
-	o, err := TaskOptions(p, root, "fix the login", "", "", nil)
+	o, err := TaskOptions(p, root, "fix the login", "", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 		t.Errorf("default task_yolo: tool args %q lack claude's no-prompt flag", args)
 	}
 	p = taskPolicy(t, root, "", "tool = \"codex\"\ntask_net = \"dev\"\ntask_yolo = false\n")
-	if o, err = TaskOptions(p, root, "fix it", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "--", "fix it"}) {
+	if o, err = TaskOptions(p, root, "fix it", "", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "--", "fix it"}) {
 		t.Fatalf("task_net = dev, task_yolo = false: %+v, %v", o, err)
 	}
 	if args := driver.ToolArgs(o); slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
@@ -60,7 +60,7 @@ func TestTaskOptionsCarryOnlyIssueNumbers(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	p := taskPolicy(t, root, "", "tool = \"claude\"\nissues_repo = \"acme/app\"\n")
 	issues := []int{187, 197}
-	o, err := TaskOptions(p, root, "fix the login", "", "", issues)
+	o, err := TaskOptions(p, root, "fix the login", "", "", "", issues)
 	if err != nil || !slices.Equal(o.Issues, issues) || len(o.PRs) != 0 || o.IssueList {
 		t.Fatalf("TaskOptions = %+v, %v; want issues 187 and 197 only", o, err)
 	}
@@ -140,7 +140,7 @@ func TestTaskOptionsRefusals(t *testing.T) {
 		{"no policy tool", taskPolicy(t, root, "", "net = \"llm\"\n"), "fix it", "no tool"},
 		{"the shell tool", taskPolicy(t, root, "", "tool = \"shell\"\n"), "fix it", "takes no prompt"},
 	} {
-		if _, err := TaskOptions(tc.p, root, tc.prompt, "", "", nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := TaskOptions(tc.p, root, tc.prompt, "", "", "", nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
 	}
@@ -199,7 +199,7 @@ func TestTaskOptionsPick(t *testing.T) {
 		{tool.ToolOmp, "", []string{"-p", "--mode", "json", "--", "p"}},
 		{tool.ToolClaude, "", []string{"-p", "p", "--output-format", "stream-json", "--verbose"}},
 	} {
-		o, err := TaskOptions(list, root, "p", tc.tool, tc.model, nil)
+		o, err := TaskOptions(list, root, "p", tc.tool, "", tc.model, nil)
 		want := tc.tool
 		if want == "" {
 			want = tool.ToolClaude
@@ -223,7 +223,7 @@ func TestTaskOptionsPick(t *testing.T) {
 		{"no list", taskPolicy(t, root, "", "tool = \"claude\"\n"), "", "opus", "no task_tools"},
 		{"no list, a tool", taskPolicy(t, root, "", "tool = \"claude\"\n"), tool.ToolCodex, "", "no task_tools"},
 	} {
-		if _, err := TaskOptions(tc.p, root, "p", tc.tool, tc.model, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := TaskOptions(tc.p, root, "p", tc.tool, "", tc.model, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
 	}

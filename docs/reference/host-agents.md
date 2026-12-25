@@ -16,8 +16,9 @@ A task starts only when the owner's policy names the tool it runs, and its worke
 1. **Host.** `emu doctor` passes for the repo's route. On the container route, run `emu build refresh` after installing
    or upgrading emu. A repo whose `image` names an extension also needs `emu build NAME`; a macOS VM repo needs
    `emu vm doctor` and a golden.
-2. **Tool.** Set `tool` in the repo's table or at the top of the file. `shell` runs no task. To let a caller pick a tool
-   or model, list them in [`task_tools`](delegated-tasks.md#tool-and-model). The lead agent cannot read the policy file,
+2. **Tool.** Under `emu lead TOOL` a task runs `TOOL`; set `tool` in the repo's table or at the top of the file to run
+   another, and for `emu task start` from your own shell, which has no lead. `shell` runs no task. The task needs a
+   credential of its own: `emu login add TOOL`, or a key in the env file. To let a caller pick a tool or model, list them in [`task_tools`](delegated-tasks.md#tool-and-model). The lead agent cannot read the policy file,
    so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools, and `task_info`
    returns it with the rest of this checklist's settings.
 3. **Network.** Set `task_net = "dev"` when the worker must fetch dependencies or reach GitHub (see the table below).
@@ -59,7 +60,7 @@ A Go repo's policy, with `/abs/path/to/app` the repo's path:
 machine_cap = 3                    # global: tasks, ticks and macOS VMs at once
 
 [repo."/abs/path/to/app"]
-tool = "claude"                    # what every task runs
+tool = "claude"                    # what every task runs, whichever tool leads
 task_net = "dev"                   # go gets GOPROXY: go test can fetch modules
 verify = "go test ./..."           # the import runs it on each task branch
 # task_tools = { claude = ["opus", "sonnet"] }   # only to let a start pick the tool or model
@@ -86,12 +87,14 @@ emu host serve ~/src/app
   "args": ["/Users/me/.local/state/emu/host/app-1a2b3c.sock"]}}}
 ```
 
-- **Socket:** `$EMU_STATE/host/<repo slug>.sock`, mode 600 in a mode 700 directory, so only the owner's processes can
+- **Socket:** `$EMU_STATE/host/<repo slug>.sock` for `emu host serve`, `<repo slug>.<tool>.sock` for `emu lead`, mode 600 in a mode 700 directory, so only the owner's processes can
   connect.
   - Under srt the profile allows connecting to this one socket path and reading the front's binary, never writing under
     `$EMU_STATE`, so a confined agent cannot replace the socket.
-  - The server holds `<repo slug>.lock` beside it: a second server for the repo is refused, and a dead server's socket is
-    replaced.
+  - The server holds the matching `.lock` beside it: a second server on the same socket is refused, and a dead server's
+    socket is replaced.
+  - Each lead tool has its own socket and may connect to no other, so a confined agent cannot choose the tool its tasks
+    default to.
   - A path over 103 bytes (macOS's limit) is refused; set a shorter `EMU_STATE`.
   - It runs until Ctrl-C, SIGTERM or SIGHUP, then removes the socket.
 - **Bound to one repo:** fixed when the server starts.
@@ -122,7 +125,7 @@ What the tools return:
 - `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "task_net", "task_yolo", "caps",
   "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call (the list in
   `task_start`'s description only at `tools/list`).
-  - `tool` is the policy tool or null. `task_tools` is each tool with its models, or null.
+  - `tool` is the policy tool, else the lead's own; null under `emu host serve` with no policy tool. `task_tools` is each tool with its models, or null.
   - `slots_in_use` counts cap units held by any repo's tasks, ticks and VMs (null when uncountable); counting probes each
     slot with a lock it drops at once.
   - `caps` holds `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free` as `{"value", "source"}` (`repo`, `global` or
@@ -306,9 +309,9 @@ What srt allows, for every tool:
 edits do not last.
 
 `emu lead TOOL [repo] [-- ARG ...]` first runs the `emu doctor --task` checks: a repo whose tasks cannot start is
-refused, naming the fixing policy line, and a missing advisory check (no `verify`, no registry for a language, a stale
+refused, naming the fixing policy line or command, and a missing advisory check (no `verify`, no registry for a language, a stale
 proxy) is a note. It writes the profile, serves the control surface outside the sandbox (log
-`$EMU_STATE/host/<repo slug>.log`) unless one already serves the repo, runs the tool under srt in the repo, stops the
+`$EMU_STATE/host/<repo slug>.log`) unless another lead of the same tool already serves the repo, runs the tool under srt in the repo, stops the
 surface when the tool ends and exits with its status.
 
 `emu host check [repo]` exits non-zero on:

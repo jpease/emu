@@ -15,6 +15,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `emu lead TOOL` no longer needs `tool` in `policy.toml`: where the policy names none, its tasks run `TOOL`.
+- `emu lead` and `emu doctor --task` now fail when a task would have no shared login or env file key to authenticate
+  with, naming `emu login add TOOL` or the key to add.
+
 - emu's messages use one set of prefixes (`==>`, `note:`, `warning:`, `error:`), and a command to run is on its own
   `try:` line. Scripts that match the old wording need updating.
 - The end of a session is easier to read: blank lines between its parts, the issue and title above the outbox

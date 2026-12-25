@@ -286,7 +286,7 @@ func (p *Policy) CheckTaskPick(root string, t tool.Tool, model string) error {
 		return note
 	}
 	if list == nil {
-		return sys.Refuse(path+" sets no task_tools for "+root+", so a task runs the repo's policy tool and its default model "+
+		return sys.Refuse(path+" sets no task_tools for "+root+", so a task runs its default tool on the default model "+
 			"(start without --tool and --model)"+fix(), try)
 	}
 	models, ok := list[string(t)]

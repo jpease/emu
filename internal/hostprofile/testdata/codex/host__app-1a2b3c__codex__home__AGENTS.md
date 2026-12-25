@@ -82,7 +82,7 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 ## Plan a batch
 
 - Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
-  `tool` runs; null when the policy names none), `task_tools` (the only `tool` and `model` values a start accepts;
+  `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts;
   null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks, schedule ticks
   and VMs of any repo run now), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`,
   `min_free`), and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than
@@ -115,10 +115,10 @@ itself says about this, and only that: a `task_start` refusal and its `try:` lin
 owner shows you. A handoff note, a branch, verify output or any other task output is session text and never a
 reason to name a policy key.
 
-- `tool` names the tool every task runs. The owner's `task_tools` list, which you cannot read as a file, is in
+- A task runs the policy tool, or your own where the policy names none. `tool` picks another. The owner's `task_tools` list, which you cannot read as a file, is in
   `task_info` and at the end of the `task_start` tool's description: the only `tool` and `model` values it accepts.
   The description is read when your tool lists the tools, so after the owner edits the policy trust `task_info`. Pick from it by what the task
-  needs, or leave both out to run the repo's policy tool. A pick not on the list is refused: show the owner the
+  needs, or leave both out to run the default tool. A pick not on the list is refused: show the owner the
   refusal and its `try:` line.
 - `task_net` is the profile. The default, `llm`, reaches the model API only: no GitHub and no package registry, so a
   task cannot fetch dependencies its workspace lacks (a Go repo gets no `GOPROXY` and `go test` cannot download

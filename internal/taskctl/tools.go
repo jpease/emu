@@ -69,7 +69,7 @@ func startTool() tool {
 			{"prompt", "what the task's agent is asked to do, at most 64 KiB", true},
 			{"base", "the host branch the task's workspace is seeded from (default: the branch the repo has checked out); " +
 				"the seed also holds the repo's trunk as refs/remotes/origin/<trunk>, to rebase onto", false},
-			{"tool", "the tool to run (claude, codex, gemini or omp) instead of the repo's policy tool; it must be on the owner's task_tools list", false},
+			{"tool", "the tool to run (claude, codex, gemini or omp) instead of the default (the policy tool, else the lead's own); it must be on the owner's task_tools list", false},
 			{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false},
 			{"issues", "issue numbers of the repo's tracker to stage in the task's session as untrusted data, separated by commas or " +
 				"spaces (\"187,197\" or \"187 197\"); at most 20, each once", false},
@@ -217,10 +217,10 @@ func (s *Server) pickNote() string {
 	list := p.TaskToolsList(s.root.String())
 	if list == "" {
 		return " The owner set no task_tools for this repo, so tool and model are refused: start without them and the task " +
-			"runs the repo's policy tool on its default model."
+			"runs the default tool (the policy tool, else your own) on its default model."
 	}
 	return " The owner's task_tools for this repo are the only tool and model values accepted: " + list + ". A tool with " +
-		"no models after it takes no model and runs on its default. Start without tool to run the repo's policy tool."
+		"no models after it takes no model and runs on its default. Start without tool to run the default: the policy tool, else your own."
 }
 
 // toolDefs is tools/list's answer. Each schema allows no property it does not name.
@@ -434,7 +434,7 @@ func (s *Server) start(a map[string]string, rec *callRecord) (any, error) {
 	}
 	var out bytes.Buffer
 	err = task.Start(s.hostTo(&out), task.StartOptions{Name: name, RepoArg: s.dir.String(), Base: base, Prompt: a["prompt"],
-		Tool: tl, Model: model, Issues: issues, Wait: wait, Surface: workspace.SurfaceControl})
+		Tool: tl, LeadTool: s.LeadTool, Model: model, Issues: issues, Wait: wait, Surface: workspace.SurfaceControl})
 	s.find(rec)
 	if err != nil {
 		return nil, err

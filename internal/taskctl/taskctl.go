@@ -28,6 +28,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
+	toolpkg "github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -55,6 +56,9 @@ type Server struct {
 	parent repo.Slug // root's slug
 	log    io.Writer // one line per call, for the owner who started the server
 	logMu  sync.Mutex
+	// LeadTool is the tool of the emu lead that serves this surface, which a task runs when neither the call nor the
+	// policy names one; "" for emu host serve. Set it before Serve.
+	LeadTool toolpkg.Tool
 }
 
 // New binds a server to the repo repoArg names; nothing a caller sends changes the binding.

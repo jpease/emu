@@ -45,8 +45,8 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 
   | Line | Meaning |
   |---|---|
-  | `task start` | The policy checks of `emu task start`. Required. Ok when a start would run the policy `tool`, or, with no usable `tool`, when a start naming a `task_tools` tool would. Otherwise missing, with the refusal and the `tool` line to add. |
-  | `login TOOL` | Missing for each `task_tools` tool with no shared login (`emu login ls`); fix `emu login add TOOL`. No line for the default `tool` or a tool with no shared login to add. |
+  | `task start` | The policy checks of `emu task start`, and a credential for the task (a shared login or an env file key). Required. Ok when a start would run the default tool (the policy `tool`, else `emu lead`'s own), or, with no default, when a start naming a `task_tools` tool would. A default tool with no credential is missing but not required while a `task_tools` tool can start. Otherwise missing, with the refusal and the line or command that fixes it. |
+  | `login TOOL` | Missing for each `task_tools` tool with no shared login (`emu login ls`); fix `emu login add TOOL`. No line for the policy `tool`, which `task start` checks, or a tool with no shared login to add. |
   | `key claude` | Missing (not required) when `task_tools` lists `claude` and the env file holds no `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: claude has no shared login, and a task cannot log in at a prompt. A `NAME!=COMMAND` line counts and is never run. Skipped when the file cannot be read. |
   | `issues_repo` | The repo's value. Missing (not required) when unset: `task_start` with `issues` is refused and `emu outbox --file` cannot file drafts. Fix: `issues_repo = "OWNER/NAME"` in the repo's table. |
   | `memory` | Appears when `mem` x `machine_cap` plus the 2 GiB proxy VM exceeds `linux_vm_mem` (else half the host's memory), so the extra sessions queue. The product is summed in bytes and rounded up to whole GiB. Missing (not required); lower `mem` or `machine_cap` or raise `linux_vm_mem`. |

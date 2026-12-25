@@ -27,6 +27,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
 	"github.com/jpease/emu/internal/taskctl"
+	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -275,7 +276,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		StateDir: resolved(c.StateDir), TmpDir: resolved(c.TmpDir), OwnerTmp: resolved(os.TempDir()),
 		Front: findFront(c, home),
 	}
-	e.Socket = filepath.Join(e.StateDir, "host", e.Slug+".sock")
+	e.Socket = filepath.Join(e.StateDir, "host", taskctl.Endpoint(slug, tool.Tool(t))+".sock")
 	if p, err := exec.LookPath("srt"); err == nil {
 		e.SRT = resolvedAbs(p)
 		e.SRTProblem = hostprofile.CheckSRT(context.Background(), e.SRT)
@@ -526,9 +527,9 @@ func (s *surface) stop() {
 	}
 }
 
-// serveInBackground starts the repo's control surface in this process, logging to logPath and not to the terminal
-// the tool owns. It returns an empty surface when another process already serves the repo.
-func serveInBackground(c *config.Config, repoArg string, logPath string) (*surface, string, error) {
+// serveInBackground starts the control surface of the repo for the lead tool in this process, logging to logPath and not to the terminal
+// the tool owns. It returns an empty surface when another lead of the same tool already serves it.
+func serveInBackground(c *config.Config, repoArg string, lead tool.Tool, logPath string) (*surface, string, error) {
 	h, err := task.StdHost(c)
 	if err != nil {
 		return nil, "", err
@@ -546,13 +547,14 @@ func serveInBackground(c *config.Config, repoArg string, logPath string) (*surfa
 		_ = logf.Close()
 		return nil, "", err
 	}
-	sock := taskctl.SocketPath(c, srv.Slug())
+	srv.LeadTool = lead
+	sock := taskctl.SocketPath(c, srv.Slug(), lead)
 	if conn, err := net.DialTimeout("unix", sock, time.Second); err == nil {
 		_ = conn.Close()
 		_ = logf.Close()
 		return &surface{}, sock, nil
 	}
-	ln, err := taskctl.Listen(c, srv.Slug())
+	ln, err := taskctl.Listen(c, srv.Slug(), lead)
 	if err != nil {
 		_ = logf.Close()
 		return nil, "", err
@@ -581,6 +583,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
+	td.leadTool = tool.Tool(o.Tool)
 	if err := leadPreflight(os.Stderr, taskChecks(td)); err != nil {
 		return err
 	}
@@ -599,7 +602,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	logPath := filepath.Join(e.StateDir, "host", e.Slug+".log")
-	s, sock, err := serveInBackground(c, o.RepoArg, logPath)
+	s, sock, err := serveInBackground(c, o.RepoArg, tool.Tool(o.Tool), logPath)
 	if err != nil {
 		return err
 	}

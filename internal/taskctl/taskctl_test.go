@@ -31,6 +31,7 @@ import (
 	"github.com/jpease/emu/internal/taskctl/front"
 	"github.com/jpease/emu/internal/testgit"
 	"github.com/jpease/emu/internal/testinstance"
+	toolpkg "github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -181,13 +182,13 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 	if f.srv, err = New(f.c, f.h, review, f.root, &f.log); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := Listen(f.c, f.srv.Slug())
+	ln, err := Listen(f.c, f.srv.Slug(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() { _ = f.srv.Serve(ln) }()
-	f.sock = SocketPath(f.c, f.srv.Slug())
+	f.sock = SocketPath(f.c, f.srv.Slug(), "")
 	return f
 }
 
@@ -881,14 +882,14 @@ func TestListenIsOwnerOnlyAndOnePerRepo(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	c := &config.Config{StateDir: tmp}
 	slug := repo.Slug{S: "app-0a1b2c"}
-	path := SocketPath(c, slug)
+	path := SocketPath(c, slug, "")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, nil, 0o644); err != nil { // left behind
 		t.Fatal(err)
 	}
-	ln, err := Listen(c, slug)
+	ln, err := Listen(c, slug, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -900,13 +901,13 @@ func TestListenIsOwnerOnlyAndOnePerRepo(t *testing.T) {
 		t.Errorf("socket directory %v, %v; want mode 700", di, err)
 	}
 	var r sys.Refusal
-	if _, err := Listen(c, slug); !errors.As(err, &r) {
+	if _, err := Listen(c, slug, ""); !errors.As(err, &r) {
 		t.Errorf("a second server: %v; want a refusal", err)
 	}
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ln, err = Listen(c, slug)
+	ln, err = Listen(c, slug, "")
 	if err != nil {
 		t.Fatalf("after the first server closed: %v", err)
 	}
@@ -1512,13 +1513,13 @@ func TestASurfaceInALinkedWorktreeReachesTheMainCheckoutsTasks(t *testing.T) {
 	if srv.Root().String() != wt || srv.Slug() != wtSlug {
 		t.Fatalf("surface bound to %s (%s); want the worktree %s (%s)", srv.Root(), srv.Slug(), wt, wtSlug)
 	}
-	ln, err := Listen(f.c, srv.Slug())
+	ln, err := Listen(f.c, srv.Slug(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() { _ = srv.Serve(ln) }()
-	f.sock = SocketPath(f.c, srv.Slug())
+	f.sock = SocketPath(f.c, srv.Slug(), "")
 	cl := f.dial(t)
 	cl.initialize()
 	if names, _, _ := listed(cl.ok("task_list", `{}`)); !slices.Equal(names, []string{"a-run"}) {
@@ -1547,13 +1548,13 @@ func TestASurfaceInAQuarantinedWorktreeStartsAndSendsNothing(t *testing.T) {
 	if _, err := workspace.SetQuarantine(f.c, srv.Slug(), srv.Root()); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := Listen(f.c, srv.Slug())
+	ln, err := Listen(f.c, srv.Slug(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() { _ = srv.Serve(ln) }()
-	f.sock = SocketPath(f.c, srv.Slug())
+	f.sock = SocketPath(f.c, srv.Slug(), "")
 	cl := f.dial(t)
 	cl.initialize()
 	for tool, args := range map[string]string{
@@ -1566,5 +1567,37 @@ func TestASurfaceInAQuarantinedWorktreeStartsAndSendsNothing(t *testing.T) {
 	}
 	if _, ok := workspace.FindTask(f.c, f.parent, mustName(t, "from-wt")); ok || len(f.runners()) != 0 {
 		t.Errorf("a quarantined worktree's surface started a task or a runner: %v", f.runners())
+	}
+}
+
+// A lead's surface starts tasks on the lead's own tool where the policy names none, and task_info says so; a tool the
+// owner then writes in the policy wins.
+func TestStartRunsTheLeadsToolWhenThePolicyNamesNone(t *testing.T) {
+	f := newFixture(t, false)
+	f.srv.LeadTool = toolpkg.ToolOmp
+	write := func(table string) {
+		t.Helper()
+		pol := fmt.Sprintf("machine_cap = 4\n[repo.%q]\n%s", f.root, table)
+		if err := os.WriteFile(filepath.Join(f.c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("")
+	cl := f.dial(t)
+	cl.initialize()
+	if got := cl.ok("task_info", `{}`)["tool"]; got != "omp" {
+		t.Errorf("task_info tool = %v; want the lead's omp", got)
+	}
+	cl.ok("task_start", `{"name":"by-lead","prompt":"fix it"}`)
+	f.runRunner(t, f.runners()[0])
+	write("tool = \"codex\"\n")
+	cl.ok("task_start", `{"name":"by-policy","prompt":"fix it"}`)
+	f.runRunner(t, f.runners()[1])
+	var ran []toolpkg.Tool
+	for _, o := range f.ranSessions() {
+		ran = append(ran, o.Tool)
+	}
+	if want := []toolpkg.Tool{toolpkg.ToolOmp, toolpkg.ToolCodex}; !slices.Equal(ran, want) {
+		t.Errorf("sessions ran %v; want %v", ran, want)
 	}
 }
