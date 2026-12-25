@@ -132,11 +132,12 @@ What the tools return:
     the route's `default`).
   - The `_set` fields are booleans; tracker, verify command and hooks are not named.
 - `issue_read` returns `{"issue", "text", "untrusted": true}`, `text` being the `issue-N.md` a session would stage
-  (untrusted-input header, then title, labels, author, body and comments between nonce-marked lines), fetched with the
-  host's `gh`.
+  (untrusted-input header, then title, labels, author, blockers, sub-issues, body and comments between nonce-marked
+  lines), fetched with the host's `gh`.
   - It checks every part's author association on every call, whatever tracker visibility, `task_net` or
-    `allow_public_tracker` say. An issue, comment or sub-issue list by anyone but an owner, member or collaborator, or of
-    unknown association, refuses the call, naming at most five parts by number and association, never a login or text.
+    `allow_public_tracker` say. An issue, comment or sub-issue by anyone but an owner, member or collaborator, or of
+    unknown association, or a sub-issue in another repository, refuses the call, naming at most five parts by number and
+    association, never a login or text.
   - It also refuses with no `issues_repo`, a number `gh` cannot fetch as an issue (a pull request included) or anything
     but one positive number. The record line `call issue_read` names the number, never text.
 - `outbox_draft` returns `{"written": true, "filed": false, "draft", "sha256", "owner_step", "note", "untrusted": true}`,

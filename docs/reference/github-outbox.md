@@ -45,7 +45,7 @@ emu outbox --lead                 # list the drafts the repo's lead agent wrote 
 - Anyone can write a public tracker's text, so emu checks before staging it outside `--net llm` (`llm` is never checked).
   - `emu run` asks gh once (`gh repo view <issues_repo> --json visibility`). When the tracker is public, or gh can't say (which counts as public), it prints `issues_repo <r> is public: its text can be written by anyone; this session is on --net dev (use --net llm)`.
   - It then **refuses** if the run is `--yolo` or has no terminal to ask (a schedule's `--no-input`), unless the repo's policy has `allow_public_tracker = true`. An attended run without `--yolo` only warns.
-  - A run that names issues with `--issue N` alone (and a task's `issues`) is let through with no key when every part of the text is by an owner, member or collaborator. emu reads each issue's and comment's author association in the same fetch it stages from, and refuses with `comment 2 of issue #12 is by an author associated as NONE` for the first few parts that are not. An issue with sub-issues is refused, since their titles are other issues' text. `--pr` and `--issues` are never let through this way: a pull request adds branch names, and the open-issue list carries no association.
+  - A run that names issues with `--issue N` alone (and a task's `issues`) is let through with no key when every part of the text is by an owner, member or collaborator. emu reads each issue's and comment's author association in the same fetch it stages from, and refuses with `comment 2 of issue #12 is by an author associated as NONE` for the first few parts that are not. Each sub-issue counts too, since its title is in the text: one by anyone else, in another repository, or that GitHub does not attribute refuses the issue. `--pr` and `--issues` are never let through this way: a pull request adds branch names, and the open-issue list carries no association.
   - `emu schedule add` prints the same line before its confirmation when the stored arguments stage GitHub context on `dev`, and refuses without the key.
 - The host's gh runs with `GH_REPO`, `GH_FORCE_TTY`, `GH_DEBUG`, `GH_BROWSER`, `BROWSER` and `GH_EDITOR` removed from the environment, and `GH_HOST` set to the policy's global `gh_host` (default `github.com`). The outbox accepts an issue only when gh reports its URL under that host.
 - Once per `emu run` that stages context, emu reads the token's scopes (`gh api -i /`, `X-OAuth-Scopes`). It warns when a classic token carries `repo` or `workflow`. Fine-grained tokens send no scopes header, so emu doesn't warn about them.
@@ -55,6 +55,7 @@ emu outbox --lead                 # list the drafts the repo's lead agent wrote 
 ## Issues in the session
 
 - `--issue N` (repeatable) runs `gh issue view N -R <issues_repo>`. It renders the title, state, labels, type, milestone, parent, sub-issues, body and comments.
+  - A second call (`gh api graphql`) reads who wrote each sub-issue and what blocks the issue. `blocked by:` lists the blockers by number and state, and each open sub-issue lists its open ones. Titles of blockers are never shown. When the call fails, the blockers read `unknown` and the run goes on.
 - `--pr N` runs `gh pr view` against the same repository and adds the branches and review texts.
 - Both refuse an item gh reports at another repository than `issues_repo` (a transferred issue), or of the other kind.
 - `--issues` runs `gh issue list --state open --limit 1000`. It renders an index of every issue returned (number, title, labels, type, milestone, parent), then the bodies, newest first, until the file reaches 2 MiB. The top of the file states a truncation, and a list cut at gh's limit.
@@ -92,9 +93,9 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
   "notes": ["TRUNCATED: the bodies of 1 of 2 issues (#3 and older) are left out, ..."],
   "issues": [
     {"number": 4, "title": "Task: add the check", "state": "OPEN", "labels": ["type:task"], "milestone": "M1",
-     "parent": 3, "sub_issues": [], "sub_issues_total": 0, "author": "alice", "author_association": "OWNER", "body": "## Description ..."},
+     "parent": 3, "sub_issues": [], "sub_issues_total": 0, "blocked_by": null, "blocked_by_total": 0, "author": "alice", "author_association": "OWNER", "body": "## Description ..."},
     {"number": 3, "title": "Epic: export", "state": "OPEN", "labels": [], "milestone": null,
-     "parent": null, "sub_issues": [4, 5], "sub_issues_total": 2, "author": "bob", "author_association": "NONE", "body": null, "body_omitted": true}
+     "parent": null, "sub_issues": [4, 5], "sub_issues_total": 2, "blocked_by": null, "blocked_by_total": 0, "author": "bob", "author_association": "NONE", "body": null, "body_omitted": true}
   ]
 }
 ```
@@ -103,6 +104,7 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 - The file has the Markdown's 2 MiB cap. Bodies are kept newest first while they fit. Every later issue has `"body": null` and `"body_omitted": true`, `truncated` and `bodies_omitted` say so, and `notes` repeats the Markdown header's notes.
 - `limit_reached` is true when gh returned its limit of 1000 issues.
 - `milestone` and `parent` are `null` when unset. `sub_issues` lists the numbers gh returned (`null` when gh reported no sub-issue field), and `sub_issues_total` counts all of them.
+- `blocked_by` lists the issue's blockers as `{"number", "state"}`, with `"other_repo": true` for one in another repository. It is `null` when unknown, which it always is in `issues.json`. `blocked_by_total` counts all of them.
 - `schema` changes when the shape changes in a way that breaks a reader.
 
 ## Writing drafts

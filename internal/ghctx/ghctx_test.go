@@ -87,7 +87,7 @@ func TestFetchIssueIsDelimitedUntrustedInput(t *testing.T) {
 		t.Errorf("content not between the marked lines (begin %d title %d comment %d end %d):\n%s", begin, title, comment, end, text)
 	}
 	for _, want := range []string{"labels: type:bug, priority:P1", "type: Bug", "milestone: M1", "parent: #3",
-		"- #13 (OPEN) child", "and 1 more", "<U+202E>", "<U+200B>", "<U+E0041>", "<U+FEFF>", "### Comment 1 by @bob"} {
+		"- #13 (OPEN; blocked by: unknown) child", "and 1 more", "<U+202E>", "<U+200B>", "<U+E0041>", "<U+FEFF>", "### Comment 1 by @bob"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q:\n%s", want, text)
 		}
@@ -736,7 +736,7 @@ func TestFetchStagesJSONForScripts(t *testing.T) {
 	if err := json.Unmarshal(top["issues"], &issues); err != nil || len(issues) != 2 {
 		t.Fatalf("issues %v %v", issues, err)
 	}
-	if keys := slices.Sorted(maps.Keys(issues[0])); !slices.Equal(keys, []string{"author", "author_association", "body", "labels",
+	if keys := slices.Sorted(maps.Keys(issues[0])); !slices.Equal(keys, []string{"author", "author_association", "blocked_by", "blocked_by_total", "body", "labels",
 		"milestone", "number", "parent", "state", "sub_issues", "sub_issues_total", "title"}) {
 		t.Errorf("issue keys %q", keys)
 	}

@@ -63,10 +63,7 @@ const (
 
 type ghUser struct{ Login string }
 
-type ghRef struct {
-	Number       int
-	Title, State string
-}
+type ghRef struct{ Number int }
 
 type ghNote struct {
 	Author                 ghUser
@@ -76,7 +73,7 @@ type ghNote struct {
 }
 
 type ghSubIssues struct {
-	Nodes      []ghRef
+	Nodes      []ghSubIssue
 	TotalCount int
 }
 
@@ -91,6 +88,8 @@ type ghItem struct {
 	IssueType                *struct{ Name string }
 	Parent                   *ghRef
 	SubIssues                *ghSubIssues
+	BlockedBy                *ghBlockers // nil: unknown
+	Linked                   bool        `json:"-"` // viewIssue read who wrote each sub-issue, and the blockers
 	Comments, Reviews        []ghNote
 	IsDraft                  bool
 	BaseRefName, HeadRefName string
@@ -105,11 +104,11 @@ func Fetch(ctx context.Context, gh Runner, r Repo, q Request, h Header) ([]File,
 	var files []File
 	var strangers []string
 	for _, n := range q.Issues {
-		it, err := view(ctx, gh, "issue", r, n, issueFields)
+		it, err := viewIssue(ctx, gh, r, n)
 		if err != nil {
 			return nil, nil, err
 		}
-		strangers = append(strangers, strangersOf(it)...)
+		strangers = append(strangers, strangersOf(r, it)...)
 		name := "issue-" + strconv.Itoa(n)
 		files = append(files, File{name + ".md", renderItem("issue", r, it, ItemCap, h)},
 			File{name + ".json", renderJSON(r, []ghItem{it}, 0, ListCap, h)})
@@ -319,7 +318,10 @@ func renderItem(kind string, r Repo, it ghItem, capBytes int, h Header) string {
 	if it.URL != "" {
 		fmt.Fprintf(&head, "url: %s\n", line(it.URL))
 	}
-	writeSubIssues(&head, it)
+	if kind == "issue" {
+		fmt.Fprintf(&head, "blocked by: %s\n", blockersText(it.BlockedBy, r, false))
+	}
+	writeSubIssues(&head, r, it)
 	head.WriteString("\n### Body\n\n")
 
 	var notes []string
@@ -354,13 +356,18 @@ func renderItem(kind string, r Repo, it ghItem, capBytes int, h Header) string {
 	return b.String()
 }
 
-func writeSubIssues(b *strings.Builder, it ghItem) {
+// writeSubIssues lists it's sub-issues, each open one with its open blockers.
+func writeSubIssues(b *strings.Builder, r Repo, it ghItem) {
 	if it.SubIssues == nil || it.SubIssues.TotalCount == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n### Sub-issues (%d)\n\n", it.SubIssues.TotalCount)
 	for _, s := range it.SubIssues.Nodes {
-		fmt.Fprintf(b, "- #%d (%s) %s\n", s.Number, line(s.State), line(s.Title))
+		state := line(s.State)
+		if s.State != "CLOSED" {
+			state += "; blocked by: " + blockersText(s.BlockedBy, r, true)
+		}
+		fmt.Fprintf(b, "- #%d (%s) %s\n", s.Number, state, line(s.Title))
 	}
 	if n := it.SubIssues.TotalCount - len(it.SubIssues.Nodes); n > 0 {
 		fmt.Fprintf(b, "- ... and %d more not returned by gh\n", n)
@@ -435,24 +442,34 @@ type jsonSnapshot struct {
 }
 
 // jsonIssue is one issue. Body is null, and BodyOmitted true, when the cap left the body out. SubIssues is null
-// when gh did not report sub-issues; SubIssuesTotal counts them all when gh returned only the first.
+// when gh did not report sub-issues; SubIssuesTotal counts them all when gh returned only the first. BlockedBy is null
+// when the blockers are unknown, as in the --issues list, and BlockedByTotal counts them all.
 type jsonIssue struct {
-	Number         int      `json:"number"`
-	Title          string   `json:"title"`
-	State          string   `json:"state"`
-	Labels         []string `json:"labels"`
-	Milestone      *string  `json:"milestone"`
-	Parent         *int     `json:"parent"`
-	SubIssues      []int    `json:"sub_issues"`
-	SubIssuesTotal int      `json:"sub_issues_total"`
-	Author         string   `json:"author"`
+	Number         int           `json:"number"`
+	Title          string        `json:"title"`
+	State          string        `json:"state"`
+	Labels         []string      `json:"labels"`
+	Milestone      *string       `json:"milestone"`
+	Parent         *int          `json:"parent"`
+	SubIssues      []int         `json:"sub_issues"`
+	SubIssuesTotal int           `json:"sub_issues_total"`
+	BlockedBy      []jsonBlocker `json:"blocked_by"`
+	BlockedByTotal int           `json:"blocked_by_total"`
+	Author         string        `json:"author"`
 	// AuthorAssociation is GitHub's OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR or NONE; empty when gh gave none.
 	AuthorAssociation string  `json:"author_association"`
 	Body              *string `json:"body"`
 	BodyOmitted       bool    `json:"body_omitted,omitempty"`
 }
 
-func toJSONIssue(it ghItem) jsonIssue {
+// jsonBlocker is an issue that blocks another. OtherRepo marks one whose number belongs to another repository.
+type jsonBlocker struct {
+	Number    int    `json:"number"`
+	State     string `json:"state"`
+	OtherRepo bool   `json:"other_repo,omitempty"`
+}
+
+func toJSONIssue(r Repo, it ghItem) jsonIssue {
 	j := jsonIssue{Number: it.Number, Title: line(it.Title), State: line(it.State), Labels: []string{}, BodyOmitted: true,
 		Author: line(it.Author.Login), AuthorAssociation: line(it.AuthorAssociation)}
 	for _, l := range it.Labels {
@@ -472,6 +489,12 @@ func toJSONIssue(it ghItem) jsonIssue {
 			j.SubIssues = append(j.SubIssues, s.Number)
 		}
 		j.SubIssuesTotal = max(it.SubIssues.TotalCount, len(j.SubIssues))
+	}
+	if it.BlockedBy != nil {
+		j.BlockedBy, j.BlockedByTotal = []jsonBlocker{}, it.BlockedBy.TotalCount
+		for _, b := range it.BlockedBy.Nodes {
+			j.BlockedBy = append(j.BlockedBy, jsonBlocker{b.Number, line(b.State), !inRepo(b.Repository.NameWithOwner, r)})
+		}
 	}
 	return j
 }
@@ -494,7 +517,7 @@ func renderJSON(r Repo, items []ghItem, limit, capBytes int, h Header) string {
 		Fetched: h.Fetched.UTC().Format(time.RFC3339), LimitReached: limit > 0 && len(items) >= limit,
 		Notes: []string{}, Issues: make([]jsonIssue, len(items))}
 	for i, it := range items {
-		doc.Issues[i] = toJSONIssue(it)
+		doc.Issues[i] = toJSONIssue(r, it)
 	}
 	// Keeping a body adds at most its encoded length; 1024 bytes stay for the notes.
 	budget, used, kept := capBytes-len(encodeJSON(doc))-1024, 0, 0

@@ -10,6 +10,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu lead codex` and `emu lead omp` offer to log in when the profile has no login, instead of printing a command that
   the tool's screen then hides.
+- `emu lead` offers to set a missing `issues_repo` from a GitHub `origin`, so the lead and its tasks can read issues. A
+  no is remembered (#388).
+- A staged issue, and a lead's `issue_read`, show what blocks the issue and which open sub-issues of an epic are
+  blocked. `issue-N.json` has `blocked_by` and `blocked_by_total` (#386).
 - An image extension can list hosts its build alone may reach, in a `build-hosts` file. Copy the `web-test`
   template's to `~/.config/emu/images/web-test/`, and add `ARG npm_config_registry` to a Dockerfile copied before this.
 - `vm_tools` takes `kind = "go"`, a Go command built from source during provisioning.
@@ -43,6 +47,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A lead can read an epic: an issue with sub-issues was always refused, and now is only when someone other than an
+  owner, member or collaborator wrote one of them, or one is in another repository. The same holds for a task's issues
+  on a public tracker (#385).
+- The lead's guide says to report work as blocked when it cannot read the tracker instead of guessing issue state, what
+  to do when the owner is away, and how to search around denied directories (#387, #389).
 - The `web-test` template builds on macOS again. Builds moved into a VM in 0.5.0 and its downloads were refused.
 - `emu lead` starts a tool installed behind more than one symlink, such as omp from Tern; the sandbox refused to run
   it with `Operation not permitted`.

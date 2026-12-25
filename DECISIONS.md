@@ -10023,3 +10023,30 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Checking outside the sandbox: a session could plant what the unconfined tool then reads or runs.
   - Copying the owner's login into the profile: the sandboxed tool would hold it (D-025).
+
+### An epic is read when a trusted author wrote each sub-issue, and blockers are shown by number (amends D-524, D-558) {#D-577}
+
+- **Decision (owner, in #385 and #386; implementer on the repository check):** an issue with sub-issues is no longer
+  refused outright. Each sub-issue must be by an `OWNER`, `MEMBER` or `COLLABORATOR` and in the tracker itself. This
+  holds for `issue_read` and for a task's issues on a public tracker.
+  - One `gh api graphql` call per issue reads the sub-issues with their authors, and the blockers. The titles rendered
+    are the ones that answer attributed.
+  - A failed call, or fewer sub-issues than GitHub counts, refuses where the author rule applies. Elsewhere the issue is
+    staged with its blockers `unknown`.
+  - A blocker is a number and a state, never a title, so it needs no author.
+- **Reason:** a lead asked to work through an epic could not read it, although members wrote all of it.
+- **Rejected:**
+  - Trusting the association alone: GitHub states it for the repository that holds the sub-issue, so an outsider is the
+    owner of one in a repository of their own.
+  - Hiding only the untrusted titles: the lead would plan from an epic with holes in it.
+  - Dropping the titles of all sub-issues: the lead then needs one call per sub-issue to plan.
+
+### emu lead offers the repo's origin as its tracker, once (amends D-522) {#D-578}
+
+- **Decision (owner, in #388; implementer on asking once):** when the policy names no `issues_repo` and `origin` is on
+  `gh_host`, `emu lead` shows the line and the file and asks to add it. A no is recorded in `$EMU_STATE/host` and not
+  asked again. Without a terminal nothing is asked.
+- **Reason:** an owner who hands over issue numbers and leaves finds out afterwards that the lead could not read them.
+- **Rejected:**
+  - Using `origin` unasked: the repo would choose the tracker, which only the policy file does.
+  - Asking at each launch: some repos keep their issues elsewhere.

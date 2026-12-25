@@ -25,11 +25,12 @@ func association(a string) string {
 	return "unknown"
 }
 
-// strangersOf names each part of issue it that someone other than an owner, member or collaborator wrote, or that
-// emu cannot attribute: the issue, each comment, and the titles of its sub-issues, which belong to other issues. The
-// words are emu's own, with numbers and a value from GitHub's list of associations, so they are safe to show a host
-// agent. Empty when every part is by a trusted author.
-func strangersOf(it ghItem) []string {
+// strangersOf names each part of issue it of r that someone other than an owner, member or collaborator of r wrote, or
+// that emu cannot attribute: the issue, each comment, and each sub-issue, whose title the text holds. A sub-issue in
+// another repository counts as a stranger's, since its author's association is with that repository. The words are
+// emu's own, with numbers and a value from GitHub's list of associations, so they are safe to show a host agent. Empty
+// when every part is by a trusted author.
+func strangersOf(r Repo, it ghItem) []string {
 	var out []string
 	if !slices.Contains(trustedAssociations, it.AuthorAssociation) {
 		out = append(out, fmt.Sprintf("issue #%d is by an author associated as %s", it.Number, association(it.AuthorAssociation)))
@@ -39,8 +40,33 @@ func strangersOf(it ghItem) []string {
 			out = append(out, fmt.Sprintf("comment %d of issue #%d is by an author associated as %s", i+1, it.Number, association(c.AuthorAssociation)))
 		}
 	}
-	if it.SubIssues != nil && it.SubIssues.TotalCount > 0 {
-		out = append(out, fmt.Sprintf("issue #%d lists sub-issues, whose titles emu cannot attribute", it.Number))
+	return append(out, strangeSubIssues(r, it)...)
+}
+
+func strangeSubIssues(r Repo, it ghItem) []string {
+	if it.SubIssues == nil {
+		return nil
+	}
+	if !it.Linked {
+		if it.SubIssues.TotalCount == 0 && len(it.SubIssues.Nodes) == 0 {
+			return nil
+		}
+		return []string{fmt.Sprintf("GitHub did not say who wrote the sub-issues of issue #%d", it.Number)}
+	}
+	var out []string
+	missing := it.SubIssues.TotalCount - len(it.SubIssues.Nodes)
+	for _, s := range it.SubIssues.Nodes {
+		switch {
+		case s.Number == 0: // null: one the host's gh login may not read
+			missing++
+		case !inRepo(s.Repository.NameWithOwner, r):
+			out = append(out, fmt.Sprintf("sub-issue #%d of issue #%d is in another repository", s.Number, it.Number))
+		case !slices.Contains(trustedAssociations, s.AuthorAssociation):
+			out = append(out, fmt.Sprintf("sub-issue #%d of issue #%d is by an author associated as %s", s.Number, it.Number, association(s.AuthorAssociation)))
+		}
+	}
+	if missing > 0 {
+		out = append(out, fmt.Sprintf("GitHub did not return %d of the sub-issues of issue #%d", missing, it.Number))
 	}
 	return out
 }
@@ -50,11 +76,11 @@ func strangersOf(it ghItem) []string {
 func Strangers(ctx context.Context, gh Runner, r Repo, nums []int) ([]string, error) {
 	var out []string
 	for _, n := range nums {
-		it, err := view(ctx, gh, "issue", r, n, issueFields)
+		it, err := viewIssue(ctx, gh, r, n)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, strangersOf(it)...)
+		out = append(out, strangersOf(r, it)...)
 	}
 	return out, nil
 }

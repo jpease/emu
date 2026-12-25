@@ -32,13 +32,23 @@ var trackerIssues = map[string]string{
 	// A contributor's issue.
 	"9": `{"number":9,"title":"STRANGER-TEXT","url":"https://github.com/acme/tracker/issues/9","authorAssociation":"CONTRIBUTOR",` +
 		`"author":{"login":"stranger-login"},"body":"STRANGER-TEXT"}`,
-	// The owner's issue with sub-issues, whose titles are other issues' text.
+	// The owner's issue with a stranger's sub-issue, and one whose sub-issue is a member's (trackerLinks).
 	"10": `{"number":10,"title":"t","url":"https://github.com/acme/tracker/issues/10","authorAssociation":"OWNER","body":"b",` +
 		`"subIssues":{"nodes":[{"number":11,"title":"STRANGER-TEXT","state":"OPEN"}],"totalCount":1}}`,
+	"14": `{"number":14,"title":"t","url":"https://github.com/acme/tracker/issues/14","authorAssociation":"OWNER","body":"b",` +
+		`"subIssues":{"nodes":[{"number":15,"title":"CHILD-15","state":"OPEN"}],"totalCount":1}}`,
 	// A pull request, which gh issue view also answers.
 	"12": `{"number":12,"title":"t","url":"https://github.com/acme/tracker/pull/12","authorAssociation":"OWNER","body":"b"}`,
 	// No association in gh's JSON, and none from the API either.
 	"13": `{"number":13,"title":"t","url":"https://github.com/acme/tracker/issues/13","body":"STRANGER-TEXT"}`,
+}
+
+// trackerLinks is the links query's answer for the issues that have sub-issues.
+var trackerLinks = map[string]string{
+	"number=10": `{"data":{"repository":{"issue":{"blockedBy":{"totalCount":0,"nodes":[]},"subIssues":{"totalCount":1,"nodes":[` +
+		`{"number":11,"title":"STRANGER-TEXT","state":"OPEN","authorAssociation":"NONE","repository":{"nameWithOwner":"acme/tracker"}}]}}}}}`,
+	"number=14": `{"data":{"repository":{"issue":{"blockedBy":{"totalCount":0,"nodes":[]},"subIssues":{"totalCount":1,"nodes":[` +
+		`{"number":15,"title":"CHILD-15","state":"OPEN","authorAssociation":"MEMBER","repository":{"nameWithOwner":"acme/tracker"}}]}}}}}`,
 }
 
 func (g trackerGH) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
@@ -52,6 +62,8 @@ func (g trackerGH) Run(_ context.Context, _ []byte, args ...string) ([]byte, err
 			return []byte(doc), nil
 		}
 		return nil, errors.New("GraphQL: Could not resolve to an issue or pull request with the number of " + args[2])
+	case len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && trackerLinks[args[len(args)-1]] != "":
+		return []byte(trackerLinks[args[len(args)-1]]), nil
 	case len(args) >= 2 && args[0] == "api":
 		return nil, errors.New("HTTP 404")
 	}
@@ -91,6 +103,9 @@ func TestIssueReadReturnsAnIssueOfTrustedAuthors(t *testing.T) {
 			}
 		}
 	}
+	if text := fmt.Sprint(cl.ok("issue_read", `{"number":"14"}`)["text"]); !strings.Contains(text, "#15 (OPEN; blocked by: unknown) CHILD-15") {
+		t.Errorf("an epic of trusted authors lacks its sub-issue:\n%s", text)
+	}
 	raw, err := os.ReadFile(workspace.SessionsPath(f.c))
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +119,7 @@ func TestIssueReadReturnsAnIssueOfTrustedAuthors(t *testing.T) {
 	}
 	n := 0
 	for _, e := range evs {
-		if e.Call == "issue_read" {
+		if e.Call == "issue_read" && !slices.Equal(e.Issues, []int{14}) {
 			n++
 			if !slices.Equal(e.Issues, []int{7}) || e.Error != "" {
 				t.Errorf("issue_read call line %+v; want issue 7, no error", e)
@@ -154,7 +169,7 @@ func TestIssueReadRefusesStrangersAndWhatIsNotOneIssue(t *testing.T) {
 		f.mu.Unlock()
 		refused(`{"number":"8"}`, "comment 2 of issue #8 is by an author associated as NONE")
 		refused(`{"number":"9"}`, "issue #9 is by an author associated as CONTRIBUTOR")
-		refused(`{"number":"10"}`, "issue #10 lists sub-issues")
+		refused(`{"number":"10"}`, "sub-issue #11 of issue #10 is by an author associated as NONE")
 		refused(`{"number":"13"}`, "issue #13 is by an author associated as unknown")
 	}
 	refused(`{"number":"12"}`, "not as issues/12")
