@@ -217,13 +217,73 @@ func TestHostEnvRefusesOldSRT(t *testing.T) {
 	}
 }
 
+// ctrlCWait bounds each wait of the Ctrl-C tests. A press waits for `ps`, which takes many seconds on a loaded host.
+// Their tools sleep longer than this, so that none ends by itself inside a wait.
+const ctrlCWait = 2 * time.Minute
+
+// eventually polls ok until it holds or ctrlCWait has passed.
+func eventually(ok func() bool) bool {
+	for end := time.Now().Add(ctrlCWait); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// waitPID returns the pid a test's script writes to file.
+func waitPID(t *testing.T, file string) (pid int) {
+	t.Helper()
+	if !eventually(func() bool {
+		b, err := os.ReadFile(file)
+		if err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		return pid != 0
+	}) {
+		t.Fatalf("the tool never wrote %s", filepath.Base(file))
+	}
+	return pid
+}
+
+// startUnderSRT runs script under runUnderSRT, as a tool that ignores the signals in ignore, and returns once the tool
+// has started: runUnderSRT listens for signals by then, so a press cannot end the test binary. done gets the run's
+// result. However the test ends, the tool is killed and the run is over before the next test starts: one left behind
+// would act on that test's presses.
+func startUnderSRT(t *testing.T, ignore, script string) (done <-chan error) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "tool.pid")
+	p := hostprofile.Profile{Argv: []string{"sh", "-c", "trap '' " + ignore + "; echo $$ > " + pidFile + "; " + script}}
+	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "tool.log")
+	res, over := make(chan error, 1), make(chan struct{})
+	go func() {
+		res <- runUnderSRT(p, dir, nil, log)
+		close(over)
+	}()
+	var tool int
+	t.Cleanup(func() {
+		select {
+		case <-over:
+			return
+		default:
+		}
+		if tool != 0 {
+			_ = syscall.Kill(tool, syscall.SIGKILL)
+		}
+		select {
+		case <-over:
+		case <-time.After(ctrlCWait):
+			t.Error("the run did not end with its tool killed")
+		}
+	})
+	tool = waitPID(t, pidFile)
+	return res
+}
+
 // A tool that does not act on the terminal's Ctrl-C must not trap the owner: the first press is left to the tool, a
 // second within three seconds ends it.
 func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
-	p := hostprofile.Profile{Argv: []string{"sh", "-c", "trap '' INT; sleep 60"}}
-	done := make(chan error, 1)
-	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
-	time.Sleep(500 * time.Millisecond)
+	done := startUnderSRT(t, "INT", "exec sleep 600")
 	self := syscall.Getpid()
 	_ = syscall.Kill(self, syscall.SIGINT)
 	select {
@@ -237,7 +297,7 @@ func TestRunUnderSRTEndsAToolOnASecondCtrlC(t *testing.T) {
 		if err == nil {
 			t.Error("the tool was ended by a signal; want a non-zero exit")
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(ctrlCWait):
 		t.Fatal("a second Ctrl-C did not end the tool")
 	}
 }
@@ -260,30 +320,15 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 			}
 			fakePS(t, ps+` "$@" && : > `+listed+"\n")
 			// The bounded loop and sleeps limit what a failed run leaves behind.
-			script := "trap '' INT TERM; sh -c 'sleep 60 & echo $! > " + grandFile + "; wait' & echo $! > " + childFile + "; wait; sleep 60"
-			p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
-			done := make(chan error, 1)
-			go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
+			done := startUnderSRT(t, "INT TERM",
+				"sh -c 'sleep 600 & echo $! > "+grandFile+"; wait' & echo $! > "+childFile+"; wait; sleep 600")
 			var pids [2]int
 			for i, f := range []string{childFile, grandFile} {
-				for n := 0; n < 100 && pids[i] == 0; n++ {
-					time.Sleep(50 * time.Millisecond)
-					if b, err := os.ReadFile(f); err == nil {
-						pids[i], _ = strconv.Atoi(strings.TrimSpace(string(b)))
-					}
-				}
-				if pids[i] == 0 {
-					t.Fatalf("the tool never wrote %s", filepath.Base(f))
-				}
-				pid := pids[i]
+				pid := waitPID(t, f)
+				pids[i] = pid
 				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 			}
-			gone := func(pid int) bool {
-				for n := 0; n < 50 && pidAlive(pid); n++ {
-					time.Sleep(100 * time.Millisecond)
-				}
-				return !pidAlive(pid)
-			}
+			gone := func(pid int) bool { return eventually(func() bool { return !pidAlive(pid) }) }
 			self := syscall.Getpid()
 			press := func() {
 				_ = syscall.Kill(self, syscall.SIGINT)
@@ -291,14 +336,8 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 			}
 			press()
 			if tc.parentExits {
-				for n := 0; ; n++ {
-					if _, err := os.Stat(listed); err == nil {
-						break
-					}
-					if n == 500 {
-						t.Fatal("the first press never listed the tool's processes")
-					}
-					time.Sleep(10 * time.Millisecond)
+				if !eventually(func() bool { _, err := os.Stat(listed); return err == nil }) {
+					t.Fatal("the first press never listed the tool's processes")
 				}
 				_ = syscall.Kill(pids[0], syscall.SIGKILL)
 				if !gone(pids[0]) {
@@ -310,7 +349,7 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 			select {
 			case err := <-done:
 				_ = err // the killed tool's exit status
-			case <-time.After(10 * time.Second):
+			case <-time.After(ctrlCWait):
 				t.Fatal("three Ctrl-Cs did not end the tool")
 			}
 			for _, pid := range pids {
@@ -380,20 +419,8 @@ func TestTreeBelow(t *testing.T) {
 // exits must kill that child.
 func TestRunUnderSRTSecondCtrlCSweepsTheChildThatOutlivesTheTool(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	script := "(trap '' INT TERM; exec sleep 60) & echo $! > " + pidFile + "; trap 'exit 0' TERM; trap '' INT; while :; do sleep 0.1; done"
-	p := hostprofile.Profile{Argv: []string{"sh", "-c", script}}
-	done := make(chan error, 1)
-	go func() { done <- runUnderSRT(p, t.TempDir(), nil, filepath.Join(t.TempDir(), "tool.log")) }()
-	var child int
-	for i := 0; i < 100 && child == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		if b, err := os.ReadFile(pidFile); err == nil {
-			child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		}
-	}
-	if child == 0 {
-		t.Fatal("the tool never started its child")
-	}
+	done := startUnderSRT(t, "INT", "(trap '' INT TERM; exec sleep 600) & echo $! > "+pidFile+"; trap 'exit 0' TERM; while :; do sleep 0.1; done")
+	child := waitPID(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 	self := syscall.Getpid()
 	for i := 0; i < 2; i++ {
@@ -403,16 +430,12 @@ func TestRunUnderSRTSecondCtrlCSweepsTheChildThatOutlivesTheTool(t *testing.T) {
 	select {
 	case err := <-done:
 		_ = err // the tool's own exit status
-	case <-time.After(10 * time.Second):
+	case <-time.After(ctrlCWait):
 		t.Fatal("two Ctrl-Cs did not end the tool")
 	}
-	for i := 0; i < 50; i++ {
-		if !pidAlive(child) {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	if !eventually(func() bool { return !pidAlive(child) }) {
+		t.Errorf("the tool's child %d survived the tool", child)
 	}
-	t.Errorf("the tool's child %d survived the tool", child)
 }
 
 // The sweep leaves alone a pid that now belongs to a process that started at another time.
