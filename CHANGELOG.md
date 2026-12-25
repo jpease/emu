@@ -8,6 +8,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- An image extension can list hosts its build alone may reach, in a `build-hosts` file. Copy the `web-test`
+  template's to `~/.config/emu/images/web-test/`, and add `ARG npm_config_registry` to a Dockerfile copied before this.
 - `vm_tools` takes `kind = "go"`, a Go command built from source during provisioning.
 - `emu policy init` shows how to allow semgrep.dev for a repo that runs `semgrep mcp`.
 - A [style guide for emu's output](docs/reference/output-style.md). On a terminal the line prefixes are coloured;
@@ -35,6 +37,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- The `web-test` template builds on macOS again. Builds moved into a VM in 0.5.0 and its downloads were refused.
 - `emu lead` starts a tool installed behind more than one symlink, such as omp from Tern; the sandbox refused to run
   it with `Operation not permitted`.
 - The notice about a newer omp no longer suggests running the `emu lead` command you just ran.

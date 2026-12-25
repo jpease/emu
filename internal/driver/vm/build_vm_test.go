@@ -30,7 +30,7 @@ import (
 // The Debian archive is a build VM's alone (D-512): every build slot has it, and no shipped list a session's slot or
 // listener takes names it.
 func TestDebianArchiveIsBuildOnly(t *testing.T) {
-	got, err := buildHosts()
+	got, err := buildHosts(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,12 @@ func (f fakeBuilder) Run(_ context.Context, spec RunSpec) error {
 }
 
 func (f fakeBuilder) Online(_ context.Context, hosts []proxy.Host) error {
-	*f.events = append(*f.events, "online")
+	*f.events = append(*f.events, fmt.Sprintf("online %v", hosts))
+	return nil
+}
+
+func (f fakeBuilder) Allow(_ context.Context, hosts []proxy.Host) error {
+	*f.events = append(*f.events, fmt.Sprintf("allow %v", hosts))
 	return nil
 }
 
@@ -175,7 +180,7 @@ func TestBuildImagesBuildsHelpersOfflineFirst(t *testing.T) {
 		}
 		helpers = append(helpers, "build "+ref+" offline=true")
 	}
-	want := slices.Concat([]string{"start"}, helpers, []string{"stop proxy", "online", "build emu:latest offline=false", "close"})
+	want := slices.Concat([]string{"start"}, helpers, []string{"stop proxy", "online [" + strings.Join(debianArchive, " ") + "]", "build emu:latest offline=false", "close"})
 	var pulls, rest []string
 	for _, e := range events {
 		if p, ok := strings.CutPrefix(e, "pull "); ok {
@@ -370,5 +375,51 @@ func TestBuildCommand(t *testing.T) {
 		if !strings.Contains(strings.ReplaceAll(cmd, "'", ""), want) {
 			t.Errorf("%s lacks %q", cmd, want)
 		}
+	}
+}
+
+// An extension's build-hosts file is what its build may reach besides the dev lists: a registry host there is refused,
+// as in a repo table (a build script could publish to it).
+func TestExtensionBuildHosts(t *testing.T) {
+	c := &config.Config{ConfigDir: t.TempDir(), HostStateDir: t.TempDir(), TmpDir: t.TempDir(), Image: "emu:latest"}
+	define := func(name, hosts string) {
+		t.Helper()
+		dir := imageext.Dir(c.ConfigDir, imageext.Name(name))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for file, text := range map[string]string{"Dockerfile": "ARG BASE\nFROM ${BASE}\n", "pins": "", "build-hosts": hosts} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	define("web", "# apt\nwww.postgresql.org\n")
+	define("npm", "registry.npmjs.org\n")
+	ib := newImageBuilds(c)
+	ib.planExtension("web")
+	ib.planExtension("npm")
+	if got := ib.exts["web"].hosts; !slices.Equal(got, []proxy.Host{"www.postgresql.org"}) {
+		t.Errorf("web's build hosts = %v (%v)", got, ib.plans["web"])
+	}
+	if err := ib.plans["npm"]; err == nil || !strings.Contains(err.Error(), "registry.npmjs.org") {
+		t.Errorf("a registry host in build-hosts: %v", err)
+	}
+}
+
+// Each build reaches its own hosts and no earlier extension's: the slot's list is replaced when it changes.
+func TestBuildHostsDoNotOutliveTheirBuild(t *testing.T) {
+	var events []string
+	ib := &imageBuilds{}
+	ib.start = func(context.Context) (imageBuilder, error) { return fakeBuilder{events: &events}, nil }
+	for _, extra := range [][]proxy.Host{nil, {"www.postgresql.org"}, {"www.postgresql.org"}, nil} {
+		if err := ib.ready(context.Background(), true, extra); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := strings.Join(debianArchive, " ")
+	want := []string{"online [" + base + "]", "allow [" + base + " www.postgresql.org]", "allow [" + base + "]"}
+	if !slices.Equal(events, want) {
+		t.Errorf("events %q; want %q", events, want)
 	}
 }

@@ -48,7 +48,9 @@ On a Linux host `emu build` pulls and builds in the host's Docker. On macOS it n
 - It builds any other image (`--local`, changed sources, an extension) in a throwaway build VM cloned from the build
   bundle `emu vm golden linux` keeps, one per `emu build`.
 - The build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the Debian archive
-  (`deb.debian.org`, `security.debian.org`). Sessions never get the Debian archive from emu.
+  (`deb.debian.org`, `security.debian.org`). An extension adds the hosts its own build needs in a `build-hosts` file
+  beside its Dockerfile, one exact hostname per line, `#` for comments; a registry host is refused. `emu build` names
+  them. Sessions never get the Debian archive or a build host from emu.
 - Every image a `FROM` or `--from` names is pulled on the host by digest and loaded into the build VM, which pulls none.
   One with no digest is refused.
 - The helper images build first with no network at all, because the proxy VM runs them. So any `emu build` first makes
@@ -137,7 +139,7 @@ A missing pin, file or match is skipped. Fix by editing `~/.config/emu/images/NA
 Install everything at build time, pinned by version and sha256: sessions reach only the allowlist, and
 `api.github.com` is denied. On a Linux host build-time downloads use the host's network. On macOS they go through the
 proxy VM's allowlists ([Building images](#building-images-emu-build)), so a Dockerfile that uses npm declares
-`ARG npm_config_registry`.
+`ARG npm_config_registry`, and any other host it downloads from goes in `build-hosts`.
 
 **Templates.** None is enabled by default. `image/extensions/` among emu's assets has (`emu build NAME` names its path
 when no extension NAME is defined):

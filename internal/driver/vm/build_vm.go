@@ -171,9 +171,8 @@ func (b *BuildVM) Online(ctx context.Context, hosts []proxy.Host) error {
 	if err := s.d.ensureProxy(ctx, s.d.c); err != nil {
 		return err
 	}
-	s.p.hosts = hosts
-	if err := sys.InSpan(ctx, "proxy.slot-hosts", s.slotHosts); err != nil {
-		return sys.Errorf("the proxy VM did not take the build's hosts: %v", err)
+	if err := b.Allow(ctx, hosts); err != nil {
+		return err
 	}
 	if err := s.openTunnel(ctx); err != nil {
 		return err
@@ -183,6 +182,15 @@ func (b *BuildVM) Online(ctx context.Context, hosts []proxy.Host) error {
 		return err
 	}
 	b.online = true
+	return nil
+}
+
+// Allow replaces the hosts the build VM's slot reaches besides the dev profile's lists.
+func (b *BuildVM) Allow(ctx context.Context, hosts []proxy.Host) error {
+	b.s.p.hosts = hosts
+	if err := sys.InSpan(ctx, "proxy.slot-hosts", b.s.slotHosts); err != nil {
+		return sys.Errorf("the proxy VM did not take the build's hosts: %v", err)
+	}
 	return nil
 }
 

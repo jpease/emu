@@ -1,0 +1,6 @@
+# Hosts this extension's build reaches besides emu's dev allowlist, on macOS, where the build goes through the proxy VM.
+# No session reaches them.
+www.postgresql.org
+apt.postgresql.org
+# cdn.playwright.dev redirects some browser downloads here.
+storage.googleapis.com

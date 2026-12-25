@@ -71,14 +71,15 @@ func (n Name) Tag() string { return repoPrefix() + string(n) + ":latest" }
 
 // The extension's files and the labels emu build sets on its image.
 const (
-	DirName        = "images"     // <config dir>/images/<name>/ holds one extension each
-	DockerfileName = "Dockerfile" // starts with ARG BASE; its final stage is FROM ${BASE}
-	PinsName       = "pins"       // NAME=VALUE lines: build arguments, also recorded as labels
-	BaseArg        = "BASE"       // the build argument naming the base image
-	LabelImage     = "emu.image"  // the extension's name
-	LabelBase      = "emu.base"   // the base image's ID when it was built
-	LabelDef       = "emu.def"    // DefDigest of the extension's directory when it was built
-	LabelPin       = "emu.pin."   // followed by the pin's NAME; its VALUE
+	DirName        = "images"      // <config dir>/images/<name>/ holds one extension each
+	DockerfileName = "Dockerfile"  // starts with ARG BASE; its final stage is FROM ${BASE}
+	PinsName       = "pins"        // NAME=VALUE lines: build arguments, also recorded as labels
+	BuildHostsName = "build-hosts" // optional: hosts its build may reach on macOS, one per line; no session does
+	BaseArg        = "BASE"        // the build argument naming the base image
+	LabelImage     = "emu.image"   // the extension's name
+	LabelBase      = "emu.base"    // the base image's ID when it was built
+	LabelDef       = "emu.def"     // DefDigest of the extension's directory when it was built
+	LabelPin       = "emu.pin."    // followed by the pin's NAME; its VALUE
 )
 
 // Dir is where the extension n is defined: <configDir>/images/<n>.

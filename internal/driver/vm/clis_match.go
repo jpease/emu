@@ -32,7 +32,7 @@ func (g buildVMNode) Node(ctx context.Context, script string, stdin []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
-	if err := g.ib.ready(ctx, true); err != nil {
+	if err := g.ib.ready(ctx, true, nil); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer

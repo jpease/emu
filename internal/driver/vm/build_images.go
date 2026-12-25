@@ -45,6 +45,7 @@ type ImageBuild struct {
 
 // buildJob is one image the build VM builds, and what follows: check and tag it.
 type buildJob struct {
+	hosts []proxy.Host // an extension's build-only hosts
 	spec  BuildSpec
 	ext   *imageext.Extension  // an extension's job takes the base its labels and build arguments name in run
 	froms []imageext.FromImage // the images its Dockerfile pulls, which run pulls on the host and loads
@@ -56,6 +57,7 @@ type imageBuilder interface {
 	Build(ctx context.Context, spec BuildSpec) (registry.Image, error)
 	Run(ctx context.Context, spec RunSpec) error
 	Online(ctx context.Context, hosts []proxy.Host) error
+	Allow(ctx context.Context, hosts []proxy.Host) error
 	Close()
 }
 
@@ -70,6 +72,7 @@ type imageBuilds struct {
 	plans   map[imageext.Name]error // an extension's planning failure, reported as its build's
 	vm      imageBuilder
 	online  bool
+	hosts   []proxy.Host // the online build VM's slot hosts
 	// start boots a build VM with no network, pull pulls an image into st, stopProxy stops the instance's proxy VM
 	// (reporting whether it ran); tests replace them.
 	start     func(ctx context.Context) (imageBuilder, error)
@@ -372,7 +375,13 @@ func (ib *imageBuilds) planExtension(n imageext.Name) {
 		ib.plans[n] = fmt.Errorf("%s: %w", imageext.DockerfileName, err)
 		return
 	}
+	hosts, err := extensionHosts(e.Dir)
+	if err != nil {
+		ib.plans[n] = err
+		return
+	}
 	ib.exts[n] = buildJob{
+		hosts: hosts,
 		spec:  BuildSpec{Tag: n.Tag(), Context: func(w io.Writer) error { return tarFS(w, os.DirFS(e.Dir)) }},
 		ext:   &e,
 		froms: froms,
@@ -408,11 +417,14 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 		}
 		j.spec.Args = e.LabelArgs(ib.c.Image, base.ID())
 		j.spec.Loads = []registry.Tagged{{Image: base, Tag: ib.c.Image}}
+		if len(j.hosts) > 0 {
+			sys.Say(os.Stdout, sys.StepLine, "the build of %s may also reach: %s", e.Name, joinHosts(j.hosts))
+		}
 	}
 	if err := ib.takeFroms(ctx, &j.spec, j.froms); err != nil {
 		return err
 	}
-	if err := ib.ready(ctx, !j.spec.Offline); err != nil {
+	if err := ib.ready(ctx, !j.spec.Offline, j.hosts); err != nil {
 		return err
 	}
 	im, err := ib.vm.Build(ctx, j.spec)
@@ -422,8 +434,9 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 	return j.done(im)
 }
 
-// ready starts the build VM unless it runs, and gives it its network when online.
-func (ib *imageBuilds) ready(ctx context.Context, online bool) error {
+// ready starts the build VM unless it runs, and when online gives it its network with the Debian archive and extra,
+// the hosts of the build about to run: an earlier build's are dropped.
+func (ib *imageBuilds) ready(ctx context.Context, online bool, extra []proxy.Host) error {
 	if ib.vm == nil {
 		vm, err := ib.start(ctx)
 		if err != nil {
@@ -431,25 +444,64 @@ func (ib *imageBuilds) ready(ctx context.Context, online bool) error {
 		}
 		ib.vm = vm
 	}
-	if online && !ib.online {
-		hosts, err := buildHosts()
-		if err != nil {
-			return err
-		}
-		if err := ib.vm.Online(ctx, hosts); err != nil {
-			return err
-		}
-		ib.online = true
+	if !online {
+		return nil
 	}
+	hosts, err := buildHosts(extra)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !ib.online:
+		err = ib.vm.Online(ctx, hosts)
+	case !slices.Equal(hosts, ib.hosts):
+		err = ib.vm.Allow(ctx, hosts)
+	}
+	if err != nil {
+		return err
+	}
+	ib.online, ib.hosts = true, hosts
 	return nil
+}
+
+// extensionHosts reads the build-only hosts of the extension defined in dir (imageext.BuildHostsName), none when it
+// has no such file. A registry host is refused: emu's registry proxy serves it read-only (D-117).
+func extensionHosts(dir string) ([]proxy.Host, error) {
+	path := filepath.Join(dir, imageext.BuildHostsName)
+	text, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := proxy.ParseHosts(path, string(text))
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range hosts {
+		if proxy.RegistryHost(h) {
+			return nil, fmt.Errorf("%s: %w", path, proxy.RegistryHostError(h))
+		}
+	}
+	return hosts, nil
+}
+
+// joinHosts is hosts as one comma-separated list.
+func joinHosts(hosts []proxy.Host) string {
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = string(h)
+	}
+	return strings.Join(names, ", ")
 }
 
 // debianArchive are the Debian archive's hosts, which every build VM gets for apt-get (D-512) and no session does.
 var debianArchive = []string{"deb.debian.org", "security.debian.org"}
 
-// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's. A build pulls no
-// image in the guest (takeFroms), so it needs no registry's.
-func buildHosts() ([]proxy.Host, error) {
+// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's and extra, the
+// running build's own. A build pulls no image in the guest (takeFroms), so it needs no registry's.
+func buildHosts(extra []proxy.Host) ([]proxy.Host, error) {
 	var hosts []proxy.Host
 	for _, n := range debianArchive {
 		h, err := proxy.ParseHost(n)
@@ -458,7 +510,7 @@ func buildHosts() ([]proxy.Host, error) {
 		}
 		hosts = append(hosts, h)
 	}
-	return hosts, nil
+	return append(hosts, extra...), nil
 }
 
 // tag tags im ref in the cache.
