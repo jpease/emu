@@ -1,0 +1,32 @@
+# The fixture of the UI automation proof (#390): one window with a button and a label. run.sh generates the project.
+name: UIProof
+options:
+  bundleIdPrefix: dev.emu.uiproof
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  UIProof:
+    type: application
+    platform: macOS
+    sources: [App]
+  UIProofTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [UnitTests]
+    dependencies: [{target: UIProof}]
+  UIProofUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests]
+    dependencies: [{target: UIProof}]
+schemes:
+  UIProof:
+    build:
+      targets:
+        UIProof: all
+    test:
+      targets: [UIProofTests, UIProofUITests]
