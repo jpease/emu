@@ -33,6 +33,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu lead` starts a tool installed behind more than one symlink, such as omp from Tern; the sandbox refused to run
+  it with `Operation not permitted`.
+- The notice about a newer omp no longer suggests running the `emu lead` command you just ran.
 - The key forwarder accepts the `tool-provenance-2026-10-26` beta, so omp 19.8.10 no longer gets a 403 on every turn.
 - Matching the host's agent CLI version no longer fails with npm's "double-loading config" error: the lock generator
   gives npm separate user and global config files.

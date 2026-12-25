@@ -582,3 +582,29 @@ func TestProcessListFailureIsSaid(t *testing.T) {
 		})
 	}
 }
+
+// A tool found through a chain of links, as Tern installs omp (bin/omp -> app/bin/omp -> ../versions/1), needs every
+// link readable, or the sandbox refuses to run it.
+func TestToolRootsHoldTheLinksBetweenTheToolAndItsBinary(t *testing.T) {
+	home := resolved(t.TempDir())
+	version := filepath.Join(home, "app", "versions", "1")
+	middle := filepath.Join(home, "app", "bin", "omp")
+	entry := filepath.Join(home, "bin", "omp")
+	for _, d := range []string{filepath.Dir(version), filepath.Dir(middle), filepath.Dir(entry)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(version, []byte("\x00bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../versions/1", middle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(middle, entry); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolRoots(entry, home); !slices.Contains(got, middle) {
+		t.Errorf("toolRoots = %v; want the middle link %s", got, middle)
+	}
+}

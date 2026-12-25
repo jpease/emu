@@ -121,7 +121,7 @@ type Env struct {
 	ToolBin                          string // the tool's binary as found on PATH
 	// ToolReal is ToolBin with symlinks resolved.
 	ToolReal string
-	// ToolRoots are the tool's package directory and shebang interpreter when they sit under Home, which the profile
+	// ToolRoots are the links between ToolBin and ToolReal, the tool's package directory and shebang interpreter when they sit under Home, which the profile
 	// denies; each is made readable again, and only those.
 	ToolRoots []string
 	// Untracked are the repo's untracked and ignored paths, relative to the repo; a directory that holds nothing

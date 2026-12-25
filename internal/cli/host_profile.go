@@ -283,7 +283,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 	}
 	if p, err := exec.LookPath(t.String()); err == nil {
 		e.ToolBin, e.ToolReal = resolvedAbs(p), resolved(p)
-		e.ToolRoots = toolRoots(e.ToolReal, home)
+		e.ToolRoots = toolRoots(e.ToolBin, home)
 		e.ToolVersion = hostprofile.ToolVersionOutput(context.Background(), t, e.ToolBin)
 	}
 	if e.Untracked, err = hostprofile.Untracked(e.Repo); err != nil {
@@ -317,11 +317,25 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 // toolRoots is what a tool installed under home (npm under nvm, fnm or volta, bun's ~/.bun) needs besides its entry
 // file: the nearest package directory above real (one holding package.json, never home itself) and the interpreter
 // named by its shebang. Anything outside home is already readable, so it is left out.
-func toolRoots(real, home string) []string {
+func toolRoots(bin, home string) []string {
+	real := resolved(bin)
 	var roots []string
 	add := func(p string) {
 		if rel, err := filepath.Rel(home, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 			roots = append(roots, p)
+		}
+	}
+	// Running bin reads each link on the way to the binary, not only its two ends (at most 40, as the kernel follows).
+	for p, i := bin, 0; i < 40; i++ {
+		next, err := os.Readlink(p)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(next) {
+			next = filepath.Join(resolved(filepath.Dir(p)), next)
+		}
+		if p = next; p != real {
+			add(p)
 		}
 	}
 	for d := filepath.Dir(real); d != home && d != filepath.Dir(d); d = filepath.Dir(d) {
