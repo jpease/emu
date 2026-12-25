@@ -256,7 +256,7 @@ func landedNote(names []string, root repo.Path) string {
 		what = "1 task is"
 	}
 	return fmt.Sprintf("%s fully landed (every branch of its work is in the checked-out branch or its upstream): finished history, nothing pending; "+
-		"the owner retires them with emu task forget --landed %s", what, sys.ShellQuote(root.String()))
+		"retiring them is the owner's step%semu task forget --landed %s", what, sys.RunJoint, sys.ShellQuote(root.String()))
 }
 
 // unplaced reports whether task t, in state st at now with conflicts cs (scanConflicts' of; nil when not known), is

@@ -308,7 +308,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		case e.ToolBin == "":
 			return e, root, sys.Errorf("%s is not on PATH", t)
 		case e.Front == "":
-			return e, root, sys.RefuseNoTry("emu-taskctl, the MCP front of the control surface, is not beside emu or in ~/.local/bin\n" + sys.TryLine("just install") + "   (in emu's checkout; builds and installs it)")
+			return e, root, sys.RefuseNoTry("emu-taskctl, the MCP front of the control surface, is not beside emu or in ~/.local/bin\n  build and install it from emu's checkout\n" + sys.TryLine("just install"))
 		}
 	}
 	return e, root, nil
@@ -429,8 +429,9 @@ func (o hostSetupCommand) Exec(c *config.Config) error {
 	}
 	_, _ = fmt.Fprintf(w, "\nemu changed no configuration of %s outside its own directories (~/.claude, ~/.codex, ~/.omp and the repo are as they were).\n", o.Tool)
 	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n%s\n", sys.TryLine(fmt.Sprintf("emu lead %s %s", o.Tool, sys.ShellQuote(e.Repo))))
-	for _, n := range p.Notes {
-		_, _ = fmt.Fprintf(w, "\n  %s\n", n)
+	for _, n := range append(append([]string{}, p.Notes...), p.Limits...) {
+		_, _ = fmt.Fprintln(w)
+		sys.Say(w, sys.NoteLine, "%s", n)
 	}
 	_, _ = fmt.Fprintf(w, "\nWhat the profile cannot restrict:\n%s\n", sys.TryLine("emu host check "+sys.ShellQuote(e.Repo)))
 	return nil
@@ -611,7 +612,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 	if _, err := hostprofile.Write(p); err != nil {
 		return err
 	}
-	printLeadNotes(os.Stderr, first, string(o.Tool), e.Repo, p.Notes)
+	printLeadNotes(os.Stderr, first, string(o.Tool), e.Repo, p.Notes, p.Limits)
 	if err := prepareLeadTool(p, e.ToolBin); err != nil {
 		return err
 	}
@@ -629,34 +630,51 @@ func (o leadCommand) Exec(c *config.Config) error {
 	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
 }
 
-// printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line comes once; the
-// profile's notes (the login command, the one domain it reaches) come at every launch, because a profile that has no
-// login yet needs them each time it starts without one.
-func printLeadNotes(w io.Writer, first bool, tool, repo string, notes []string) {
+// printLeadNotes is what emu lead says about the profile before the tool starts. The first-use line and the profile's
+// limits come once; its notes (the login command) come at every launch, because a profile that has no login yet needs
+// them each time it starts without one.
+func printLeadNotes(w io.Writer, first bool, tool, repo string, notes, limits []string) {
 	if first {
 		sys.Say(w, sys.NoteLine, "first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's), which you can change\n%s", tool, repo, sys.TryLine("emu host setup "+tool))
+		notes = append(append([]string{}, notes...), limits...)
 	}
 	for _, n := range notes {
-		_, _ = fmt.Fprintf(w, "  %s\n", n)
+		sys.Say(w, sys.NoteLine, "%s", n)
 	}
 }
 
 // leadPreflight reads the checks of `emu doctor --task` before the tool starts, so a repo whose tasks cannot start
-// is refused here, with the policy line that fixes it, and not by the agent's first task_start. A missing required
-// check refuses the launch; a missing advisory one (no verify command, no registry for a language the repo uses, a
-// stale proxy) is printed as a note and the tool starts.
+// is refused here, with what fixes it, and not by the agent's first task_start. A missing required check refuses the
+// launch; a missing advisory one (no verify command, no registry for a language the repo uses, a stale proxy) is
+// printed as a note and the tool starts.
 func leadPreflight(w io.Writer, checks []doctorCheck) error {
 	for _, c := range checks {
-		if c.State == checkMissing && c.Required {
-			return sys.Refuse("tasks cannot start in this repo: "+c.Detail, c.Fix)
+		if c.State != checkMissing || !c.Required {
+			continue
 		}
+		what := "tasks cannot start in this repo: " + c.Detail
+		if isCommand(c.Fix) {
+			return sys.Refuse(what, c.Fix)
+		}
+		return sys.RefuseNoTry(what + "\n  fix: " + c.Fix)
 	}
 	for _, c := range checks {
-		if c.State == checkMissing {
-			sys.Say(w, sys.NoteLine, "%s: %s\n  fix: %s", c.Name, c.Detail, c.Fix)
+		if c.State != checkMissing {
+			continue
 		}
+		fix := "  fix: " + c.Fix
+		if isCommand(c.Fix) {
+			fix = sys.TryLine(c.Fix)
+		}
+		// Each further sentence of a long check is a fact of its own, on its own line.
+		sys.Say(w, sys.NoteLine, "%s: %s\n%s", c.Name, strings.ReplaceAll(c.Detail, ". ", "\n  "), fix)
 	}
 	return nil
+}
+
+// isCommand reports whether a check's fix is a command to run as typed, not a policy line or a sentence.
+func isCommand(fix string) bool {
+	return strings.HasPrefix(fix, "emu ") && !strings.ContainsAny(fix, ",(")
 }
 
 // ownerOMPSettings reads the owner's omp config.yml (under PI_CODING_AGENT_DIR, else ~/.omp/agent) for the two scalars

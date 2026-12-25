@@ -241,7 +241,7 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(clone, "its export failed", err, "nothing ran", "emu import, then run again")
+			return leftoverFailure(clone, "its export failed", err, "nothing ran; bring its work back, then run again", "emu import")
 		}
 	}
 	return nil

@@ -388,7 +388,12 @@ func nextLines(acts []sys.Action) string {
 func notesText(notes []string) string {
 	var b strings.Builder
 	for _, n := range notes {
-		sys.Say(&b, sys.NoteLine, "%s", n)
+		// A note is also --json's, one line; here its command gets a try line.
+		what, command, found := strings.Cut(n, sys.RunJoint)
+		if found {
+			what += "\n" + sys.TryLine(command)
+		}
+		sys.Say(&b, sys.NoteLine, "%s", what)
 	}
 	return b.String()
 }

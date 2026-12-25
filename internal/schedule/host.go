@@ -429,7 +429,12 @@ func lsDetails(l Listed) []string {
 			strings.Join(l.StaleEnv, ", ")), sys.TryLine("emu schedule rm "+l.Name))
 	}
 	if l.Paused {
-		d = append(d, "paused: "+l.PausedReason)
+		// The reason is also --json's and the log's, one line; here each command gets its try line.
+		why := strings.Split(l.PausedReason, sys.RunJoint)
+		d = append(d, "paused: "+why[0])
+		for _, command := range why[1:] {
+			d = append(d, sys.TryLine(command))
+		}
 	}
 	if l.MaxLoad > 0 {
 		d = append(d, "max load: "+strconv.FormatFloat(l.MaxLoad, 'g', -1, 64))

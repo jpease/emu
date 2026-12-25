@@ -137,7 +137,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 			}
 			fmt.Print(r.String() + rec.movedNotice(h.branch, h.sha))
 		}
-		fmt.Printf("\nShow one:\n%s\n", sys.TryLine("emu review"+taskFlag(o.Task)+" --branch NAME"+repoSuffix(o.RepoArg)))
+		fmt.Printf("\nShow one:\n%s\n", sys.TryLine("emu review"+taskFlag(o.Task)+" --branch "+sys.ShellQuote(heads[0].branch)+repoSuffix(o.RepoArg)))
 		return nil
 	}
 	want := o.Branch.String()

@@ -177,7 +177,7 @@ func listLogins(w io.Writer, sts []login.Status, asJSON bool) error {
 			j := loginJSON{Tool: st.Tool, Account: st.Cred.Account, Email: st.Cred.Email,
 				Expires: rfc3339(st.Cred.Expires), Refreshed: rfc3339(st.Cred.Refreshed)}
 			if st.Err != nil {
-				j.Error = st.Err.Error()
+				j.Error = strings.ReplaceAll(st.Err.Error(), "\n"+sys.TryLine(""), sys.RunJoint)
 			}
 			out = append(out, j)
 		}

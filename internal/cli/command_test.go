@@ -121,7 +121,7 @@ func TestParseCommandRejectsUnknownOption(t *testing.T) {
 			continue
 		}
 		if strings.HasPrefix(ue.Msg, "unknown option") {
-			if want := "\nsee emu " + strings.Join(l.args, " ") + " --help"; ue.Usage != "" || !strings.HasSuffix(ue.Msg, want) {
+			if want := "\n  try: emu " + strings.Join(l.args, " ") + " --help"; ue.Usage != "" || !strings.HasSuffix(ue.Msg, want) {
 				t.Errorf("%q: error %q, usage %q; want the error and a pointer to %q with no usage", args, ue.Msg, ue.Usage, want)
 			}
 		} else if !strings.HasPrefix(ue.Usage, l.usage) {
@@ -176,12 +176,12 @@ func TestUsageErrorIsBrief(t *testing.T) {
 	want := "usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]\n" +
 		"       emu land [--json] --push [--task NAME] --branch NAME [repo]\n" +
 		"       emu land --abort [repo]\n" +
-		"see emu land --help\n"
+		"  try: emu land --help\n"
 	if !ok || ue.Help || ue.Msg != "--push takes a single --branch: a series lands locally" || ue.Usage != want {
 		t.Errorf("emu land --push: %#v; want the missing --branch, the synopsis and the pointer", err)
 	}
 	_, err = ParseCommand([]string{"land", "--help"})
-	if ue, ok := err.(sys.UsageError); !ok || !ue.Help || !strings.HasPrefix(ue.Usage, strings.TrimSuffix(want, "see emu land --help\n")+"\n") {
+	if ue, ok := err.(sys.UsageError); !ok || !ue.Help || !strings.HasPrefix(ue.Usage, strings.TrimSuffix(want, "  try: emu land --help\n")+"\n") {
 		t.Errorf("emu land --help: %#v; want the whole usage", err)
 	}
 }
@@ -387,7 +387,7 @@ func TestParseCommandUnknownOptionPointsAtHelp(t *testing.T) {
 	for _, args := range [][]string{{"run", "--bogus"}, {"ls", "--bogus"}, {"vm", "doctor", "--bogus"}} {
 		cmd, err := ParseCommand(args)
 		ue, ok := err.(sys.UsageError)
-		want := "unknown option: --bogus\nsee emu " + strings.Join(args[:len(args)-1], " ") + " --help"
+		want := "unknown option: --bogus\n  try: emu " + strings.Join(args[:len(args)-1], " ") + " --help"
 		if !ok || cmd != nil || ue.Msg != want || ue.Usage != "" {
 			t.Errorf("%q: %v, %#v; want error %q with no usage", args, cmd, err, want)
 		}

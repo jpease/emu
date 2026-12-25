@@ -11,9 +11,10 @@ import (
 func hostSupport(linux bool) error {
 	if linux {
 		return sys.Refuse("Linux VMs need a macOS host, and this host runs linux, whose Linux route runs in containers",
-			"emu run (the container route)")
+			"emu run")
 	}
-	return sys.Refuse("the macOS VM route needs a macOS host, and this host runs linux", "emu run --force-linux (or route = \"container\" in the repo's policy)")
+	return sys.Refuse("the macOS VM route needs a macOS host, and this host runs linux\n  fix: route = \"container\" in the repo's [repo] table of policy.toml",
+		"emu run --force-linux")
 }
 
 // hostMemory has no answer here: no VM route runs on a Linux host.

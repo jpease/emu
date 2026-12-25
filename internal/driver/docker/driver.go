@@ -234,7 +234,7 @@ func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, s
 func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (int, error) {
 	o := s.Opts
 	if o.Golden != "" {
-		return 0, sys.Refuse("--golden picks a macOS VM golden image and this session runs in a container", "emu run --force-linux is the container route; drop --golden")
+		return 0, sys.RefuseNoTry("--golden picks a macOS VM golden image and this session runs in a container; drop --golden")
 	}
 	sctx, span := sys.StartSpan(ctx, spanPlan)
 	p, h, release, err := d.planRun(sctx, s)

@@ -267,7 +267,7 @@ func (p codex) pollDevice(ctx context.Context, c Doer, id, userCode string, ever
 			return deviceCode{}, err
 		}
 		if err := p.sleep(ctx, every); err != nil {
-			return deviceCode{}, sys.Refuse("the device code expired before it was entered", "emu login add codex")
+			return deviceCode{}, sys.RefuseNoTry("the device code expired before it was entered; log in again for a new one")
 		}
 	}
 }

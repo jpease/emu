@@ -93,7 +93,7 @@ func (s Seed) WriteTar(w io.Writer) error {
 
 // drift is the error for a path that changed between Check and the copy.
 func drift(it item) error {
-	return sys.Refuse(fmt.Sprintf("%s: %s changed after it was checked", it.label, it.src), "emu run")
+	return sys.RefuseNoTry(fmt.Sprintf("%s: %s changed after it was checked; start the session again", it.label, it.src))
 }
 
 func writeLink(tw *tar.Writer, it item) error {

@@ -261,7 +261,7 @@ func TestLinuxVMExtensionImage(t *testing.T) {
 	x.mustRun(root, o)
 	o = shell(proxy.NetLLM, "true")
 	o.Image = "not-in-the-golden"
-	if _, err := x.run(root, o); err == nil || !strings.Contains(err.Error(), "emu build not-in-the-golden, then emu vm golden linux") {
+	if _, err := x.run(root, o); err == nil || !strings.Contains(err.Error(), "emu build not-in-the-golden && emu vm golden linux") {
 		t.Errorf("an extension the golden lacks: %v", err)
 	}
 }

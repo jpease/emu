@@ -226,14 +226,14 @@ func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
 	err := refuseStrangers(o, "LINE", parts)
 	rf := sys.RefusalOf(err.Error())
 	if !strings.HasPrefix(rf.What, "LINE; refused") || !strings.Contains(rf.What, "comment 5 of issue #1") || strings.Contains(rf.What, "comment 6 of issue #1") ||
-		!strings.Contains(rf.What, " and 3 more") || !strings.Contains(rf.Try, `task_net = "llm" in [repo."/r/app"]`) {
+		!strings.Contains(rf.What, " and 3 more") || !strings.Contains(rf.What, "\n  fix: task_net = \"llm\" in [repo.\"/r/app\"]") || rf.Try != "" {
 		t.Errorf("refusal %q, try %q", rf.What, rf.Try)
 	}
 }
 
-// A task's refusal names the policy key that sets its network, since --net is not an option of a task; a session's still
-// names --net llm.
-func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
+// A task's refusal names the policy key that sets its network on a fix line, being an edit and not a command, since
+// --net is not an option of a task; a session's try line still names --net llm.
+func TestTrackerRefusalNamesTaskNetForATask(t *testing.T) {
 	t.Parallel()
 	repo, _ := ghctx.ParseRepo("acme/tracker")
 	for _, tc := range []struct {
@@ -247,11 +247,13 @@ func TestTrackerRefusalTryLineNamesTaskNetForATask(t *testing.T) {
 	} {
 		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Yolo: true, RepoArg: "/r/app", Task: tc.task}
 		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true, false)
-		if err == nil || !strings.Contains(sys.RefusalOf(err.Error()).Try, tc.want) || strings.Contains(sys.RefusalOf(err.Error()).Try, tc.not) {
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
 			t.Errorf("%s: err %v", tc.name, err)
+			continue
 		}
-		if err != nil && strings.Contains(sys.RefusalOf(err.Error()).What, "--net") == tc.task {
-			t.Errorf("%s: the warning in the refusal names --net for a task, or omits it for a session: %v", tc.name, err)
+		rf := sys.RefusalOf(err.Error())
+		if warning, _, _ := strings.Cut(rf.What, "\n"); strings.Contains(warning, "--net") == tc.task || (rf.Try == "") != tc.task {
+			t.Errorf("%s: the warning names --net for a task or omits it for a session, or the try line is wrong: %v", tc.name, err)
 		}
 	}
 }

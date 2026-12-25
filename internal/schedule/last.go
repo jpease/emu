@@ -73,7 +73,7 @@ func (o Outcome) lsReason(name string) string {
 
 // abnormalMessage is what an abnormal-pause's ticks log and ls shows.
 func abnormalMessage(name string, o Outcome) string {
-	return fmt.Sprintf("%d consecutive sessions ended abnormally (last: %s); run emu schedule resume %s", o.Abnormal, o.Reason, name)
+	return fmt.Sprintf("%d consecutive sessions ended abnormally (last: %s)%semu schedule resume %s", o.Abnormal, o.Reason, sys.RunJoint, name)
 }
 
 func (h Host) outcomePath(name string) string { return filepath.Join(h.recordDir(), name+".last.json") }
@@ -136,7 +136,8 @@ func (h Host) clearOutcome(name string) error {
 
 // pausedMessage is what a paused schedule's ticks log and ls shows.
 func pausedMessage(name, repo string) string {
-	return "the last import was refused; run emu import " + sys.ShellQuote(repo) + " or emu schedule resume " + name
+	return "the last import was refused; import by hand or resume the schedule" +
+		sys.RunJoint + "emu import " + sys.ShellQuote(repo) + sys.RunJoint + "emu schedule resume " + name
 }
 
 // Resume clears a schedule's pause, an unreadable outcome included, so its next tick runs again.

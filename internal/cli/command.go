@@ -171,7 +171,7 @@ func briefUsage(words []string, usage string) string {
 
 // helpPointer is the line that names the command's --help.
 func helpPointer(words []string) string {
-	return "see emu " + strings.Join(words, " ") + " --help"
+	return sys.TryLine("emu " + strings.Join(words, " ") + " --help")
 }
 
 // operands returns args when they are at most limit operands. Help and options (none of these commands has any)

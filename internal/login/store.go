@@ -74,7 +74,7 @@ func (s Store) checkOwned(path string, fi fs.FileInfo, want fs.FileMode) error {
 	}
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return sys.Errorf("%s is a symbolic link; the login store refuses it (remove it and run emu login add again)", path)
+		return s.symlinkError(path)
 	case fi.Mode().Type() != want:
 		return sys.Errorf("%s is not a %s; the login store refuses it", path, kind)
 	case fi.Mode().Perm()&0o077 != 0:
@@ -91,6 +91,12 @@ func (s Store) checkOwned(path string, fi fs.FileInfo, want fs.FileMode) error {
 		return sys.Errorf("%s has %d links; the login store refuses a hard-linked file", path, st.Nlink)
 	}
 	return nil
+}
+
+// symlinkError refuses the symbolic link at path and names what replaces it.
+func (s Store) symlinkError(path string) error {
+	return sys.Errorf("%s is a symbolic link; the login store refuses it. Remove the link, then log in again\n%s",
+		path, sys.TryLine("rm "+sys.ShellQuote(path)+" && emu login add "+filepath.Base(s.dir)))
 }
 
 // Exists reports whether the store holds a login. A symlink or other refused entry is an error, not an absence.
@@ -143,7 +149,7 @@ func (s Store) readFile(name string) ([]byte, error) {
 	p := filepath.Join(s.dir, name)
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, sys.Errorf("%s is a symbolic link; the login store refuses it (remove it and run emu login add again)", p)
+		return nil, s.symlinkError(p)
 	}
 	if err != nil {
 		return nil, err

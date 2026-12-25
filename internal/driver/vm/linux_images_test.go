@@ -49,7 +49,7 @@ func TestCheckGoldenImages(t *testing.T) {
 	stale := goldenWithImages(t, goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: "fedcba9876543210"}})
 	err = checkGoldenImagesFor(stale, want)
 	if err == nil || !strings.Contains(err.Error(), "built from image sources fedcba9876543210, this emu's are "+want) ||
-		sys.RefusalOf(err.Error()).Try != "emu vm golden linux (after emu build refresh when the host's image is out of date too)" {
+		sys.RefusalOf(err.Error()).Try != "emu build refresh && emu vm golden linux" {
 		t.Errorf("a golden with a stale session image: %v", err)
 	}
 	good := goldenWithImages(t, goldenImages{Base: goldenImage{Ref: "emu:latest", Host: testImageID("1"), Guest: testImageID("2"), Assets: want}})
@@ -81,7 +81,7 @@ func TestSessionImageExtension(t *testing.T) {
 	}
 	_, _, err := sessionImage(gi, "web-test", "", "", "sha256:def")
 	if err == nil || !strings.Contains(err.Error(), "image cache holds no emu-web-test:latest") ||
-		sys.RefusalOf(err.Error()).Try != "emu build web-test, then emu vm golden linux" {
+		sys.RefusalOf(err.Error()).Try != "emu build web-test && emu vm golden linux" {
 		t.Errorf("extension the host cannot report: %v", err)
 	}
 	if _, note, err := sessionImage(gi, "web-test", testImageID("3"), assets, "sha256:edited"); err != nil || !strings.Contains(note, "earlier definition") {
@@ -92,11 +92,11 @@ func TestSessionImageExtension(t *testing.T) {
 		t.Errorf("extension rebuilt on the host since: %v", err)
 	}
 	_, _, err = sessionImage(gi, "web-test", testImageID("3"), "fedcba9876543210", "sha256:def")
-	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh, then emu vm golden linux" {
+	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh && emu vm golden linux" {
 		t.Errorf("extension built on other image sources: %v", err)
 	}
 	_, _, err = sessionImage(gi, imageext.Name("audio-rust"), "", "", "")
-	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh, then emu build audio-rust, then emu vm golden linux" {
+	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh && emu build audio-rust && emu vm golden linux" {
 		t.Errorf("extension not in the golden: %v", err)
 	}
 }

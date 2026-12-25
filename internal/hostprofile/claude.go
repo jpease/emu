@@ -199,8 +199,8 @@ func claudeProfile(e Env, o Options) (Profile, error) {
 			"GIT_TERMINAL_PROMPT":                      "0",
 		},
 		Pass: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
-		Notes: []string{
-			"claude keeps the owner's login: it reads it from the login keychain, which the profile leaves readable (see `emu host check`).",
+		Limits: []string{
+			"claude keeps the owner's login: it reads it from the login keychain, which the profile leaves readable",
 		},
 	}, nil
 }

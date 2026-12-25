@@ -134,8 +134,8 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 			last = "it printed nothing"
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused\n%s",
-				g.host, sessionIDTag, limit, last, sys.TryLine("emu vm doctor, then emu vm golden provision, if this persists"))
+			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused\n  if this persists, emu vm golden provision makes a new golden\n%s",
+				g.host, sessionIDTag, limit, last, sys.TryLine("emu vm doctor"))
 		}
 		select {
 		case <-ctx.Done():
@@ -187,8 +187,8 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 			last = why
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused\n%s",
-				g.host, limit, last, sys.TryLine("emu vm golden linux (a new golden, if this persists)"))
+			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused\n  if this persists, make a new golden:\n%s",
+				g.host, limit, last, sys.TryLine("emu vm golden linux"))
 		}
 		select {
 		case <-ctx.Done():

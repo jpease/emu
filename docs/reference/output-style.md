@@ -37,6 +37,9 @@ note: this session has no import pre-check (emu-precheck): not installed
 Build it with `sys.TryLine`; a refusal (`sys.Refuse`) does this itself. A command named as a fact ("emu rm refuses it
 without --force") stays in the sentence.
 
+A `try:` line holds a command that runs as typed, apart from a `<placeholder>` only the reader can fill, and one that
+takes the reader further: never the command they just ran. A fix that is an edit, such as a line for `policy.toml`, is not a command; it goes on a `fix:` line.
+
 Text that a program also reads (`--json`, a stored record) keeps the command in the one line (`sys.RunJoint`); where a
 person reads the same text as a message, the printer moves the command to a `try:` line. A cell of a table or a line of
 a report keeps the report's own shape, such as the `fix:` lines of `emu doctor`.
@@ -44,9 +47,34 @@ a report keeps the report's own shape, such as the `fix:` lines of `emu doctor`.
 ## Layout
 
 - A blank line comes between phases (`sys.Section`), none within one.
-- A question ends `[y/N]` and defaults to no. What it is about is directly above it.
-- A second fact goes on its own line, indented two spaces.
-- A normal run prints nothing that is expected and needs no action.
+- A second fact goes on its own line, indented two spaces. A long message is a short first line with one fact per line
+  below it.
+- A normal run prints nothing that is expected and needs no action. A fact about a default (what a profile limits) is
+  said the first time and by the command that sets it up, and later starts leave it out.
+
+## Questions
+
+- A yes/no question ends `[y/N]` and defaults to no. What it is about is directly above it.
+- When a step that was asked for fails and there is a fallback, say why, then ask before going on with the fallback.
+  Never continue silently.
+- A choice between options shows what differs first, one fact per line with the values aligned, then numbered options:
+
+```text
+omp version mismatch
+
+  This host:     19.8.10  (/Users/me/.local/bin/omp)
+  This session:  19.4.1   (pinned and tested by emu)
+
+  1) Use 19.4.1 (default)
+  2) Use 19.4.1 and don't ask again about 19.8.10
+  3) Use 19.8.10 (not tested by emu). First rebuilds
+     the macOS image that all macOS VM sessions on this host use: an hour or more.
+
+Choose [1/2/3]:
+```
+
+  Each option reads as its outcome, the default is marked, the slow or costly one comes last with its cost, and anything
+  emu has not tested says so.
 
 ## Colour
 

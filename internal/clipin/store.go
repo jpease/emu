@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -90,7 +91,7 @@ type badStore struct {
 }
 
 func (e badStore) Error() string {
-	return fmt.Sprintf("%s: %v (remove the overrides with: %s)", e.path, e.why, ResetCommand)
+	return fmt.Sprintf("%s: %v\n  this removes the overrides:\n%s", e.path, e.why, sys.TryLine(ResetCommand))
 }
 
 // DiscardUnreadable removes the store's file, under its lock, when it does not parse or fails check, and returns why
@@ -301,7 +302,7 @@ func droppedNote(t tool.Tool, pin, matched string) string {
 
 func suspendedNote(versions map[tool.Tool]string) string {
 	return "the CLI override (" + summary(versions) + ") is suspended: emu's pins changed since it was matched; " +
-		"the next emu run of the tool offers the match again, or remove it with: " + ResetCommand
+		"the next emu run of the tool offers the match again, and " + ResetCommand + " removes it"
 }
 
 // droppable are st's overrides emu's own pins (pins) have caught up with: pinned at a version other than the override

@@ -134,7 +134,7 @@ func checkGoldenImages(c *config.Config, golden string) error {
 // checkGoldenImagesFor is checkGoldenImages against the asset digest want.
 func checkGoldenImagesFor(golden, want string) error {
 	if why := goldenImagesProblem(golden, want); why != "" {
-		return sys.Refuse(why, "emu vm golden linux (after emu build refresh when the host's image is out of date too)")
+		return sys.Refuse(why, "emu build refresh && emu vm golden linux")
 	}
 	return nil
 }
@@ -156,13 +156,13 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow
 		switch {
 		case hostID == "":
 			return "", "", sys.Refuse(fmt.Sprintf("this host's image cache holds no %s (not built here), so the Linux golden's copy of it cannot be checked", ext.Tag()),
-				"emu build "+string(ext)+", then emu vm golden linux")
+				"emu build "+string(ext)+" && emu vm golden linux")
 		case hostID != im.Host:
 			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s is not the image this host holds now (rebuilt since the golden was made)", ext.Tag()),
 				"emu vm golden linux")
 		case hostAssets != gi.Base.Assets:
 			return "", "", sys.Refuse(fmt.Sprintf("the Linux golden's copy of %s was built on an earlier base than the golden's own", ext.Tag()),
-				"emu build refresh, then emu vm golden linux")
+				"emu build refresh && emu vm golden linux")
 		}
 		if defNow != "" && im.Def != defNow {
 			note = imageext.Edited.Warning(ext, "")
@@ -170,7 +170,7 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow
 		return im.Guest, note, nil
 	}
 	return "", "", sys.Refuse(fmt.Sprintf("the Linux golden holds no image for the extension %s that this repo's policy names (image = %q)", ext, string(ext)),
-		"emu build refresh, then emu build "+string(ext)+", then emu vm golden linux")
+		"emu build refresh && emu build "+string(ext)+" && emu vm golden linux")
 }
 
 // resolveSessionImage is sessionImage for golden and ext with what the host says now: the ID and emu.assets of its

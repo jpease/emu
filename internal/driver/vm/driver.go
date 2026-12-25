@@ -181,7 +181,8 @@ func (d *Driver) beforeProxy(ctx context.Context, vmDir string) error {
 		if d.plat.linux {
 			return sys.Refuse("the Linux route, which runs each session in a Linux VM, is not set up: "+why, d.plat.setUp)
 		}
-		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  or run it in a Linux container: emu run --force-linux ...", "emu vm doctor")
+		return sys.Refuse("the macOS VM route is not set up: "+why+"\n  to run it in a Linux container instead:\n"+
+			sys.TryLine("emu run --force-linux")+"\n  or check the VM setup:", "emu vm doctor")
 	}
 	return d.proxyVMSetUp(ctx, vmDir)
 }

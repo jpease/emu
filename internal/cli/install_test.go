@@ -167,7 +167,7 @@ func TestInstallServesTheDefaultInstanceOnly(t *testing.T) {
 		t.Errorf("default instance: %v", err)
 	}
 	var r sys.Refusal
-	if err := defaultInstanceOnly("it"); !errors.As(err, &r) || !strings.Contains(r.What, "EMU_INSTANCE=it") || r.Try != "emu install" {
+	if err := defaultInstanceOnly("it"); !errors.As(err, &r) || !strings.Contains(r.What, "EMU_INSTANCE=it") || r.Try != "EMU_INSTANCE= emu install" {
 		t.Errorf("named instance: %v, want a refusal naming EMU_INSTANCE and emu install", err)
 	}
 }

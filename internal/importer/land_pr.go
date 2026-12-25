@@ -293,7 +293,7 @@ func (t prTarget) withFork(url func(remote string, push bool) string) prTarget {
 	switch {
 	case perr != nil || berr != nil || pushHost != baseHost:
 		t.note = fmt.Sprintf("emu cannot tell whether remote %s is a fork of the repository of remote %s: its URLs do not both name one GitHub host "+
-			"(https://HOST/OWNER/NAME, ssh://git@HOST/OWNER/NAME or git@HOST:OWNER/NAME). If it is a fork, run gh pr create with --repo OWNER/NAME and --head OWNER:BRANCH.",
+			"(https://HOST/OWNER/NAME, ssh://git@HOST/OWNER/NAME or git@HOST:OWNER/NAME). If it is a fork, gh pr create needs --repo OWNER/NAME and --head OWNER:BRANCH.",
 			sys.SanitizeLine(t.remote), sys.SanitizeLine(t.baseRemote))
 	case !pushRepo.Same(baseRepo):
 		t.fork = pushRepo

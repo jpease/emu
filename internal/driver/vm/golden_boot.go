@@ -424,8 +424,8 @@ func (l *layout) filterLateWhy() (string, string) {
 		return fmt.Sprintf("the guest's nftables filter did not load within %s of its ssh first answering: its unit %s, which loads it at every boot, is not active; no session starts without it", pfLoadTimeout, linuxFilterUnit),
 			"emu vm golden linux"
 	}
-	return fmt.Sprintf("the guest's pf filter did not load within %s of its ssh first answering: its LaunchDaemon dev.emu.guest-pf, which loads it at every boot, has not recorded it; no session starts without it", pfLoadTimeout),
-		"emu vm doctor, and if it persists emu vm golden provision"
+	return fmt.Sprintf("the guest's pf filter did not load within %s of its ssh first answering: its LaunchDaemon dev.emu.guest-pf, which loads it at every boot, has not recorded it; no session starts without it\n  if this persists, emu vm golden provision makes a new golden", pfLoadTimeout),
+		"emu vm doctor"
 }
 
 // waitFilter is waitBooted's wait, from state, what the first probe printed.

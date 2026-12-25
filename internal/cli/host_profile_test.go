@@ -501,17 +501,18 @@ func TestEnterRawSaysWhenItFails(t *testing.T) {
 	}
 }
 
-// The profile's notes (the login command) are printed at every launch; the first-use line only the first.
+// The profile's notes (the login command) are printed at every launch, since a profile without a login needs them;
+// its limits need no action and are said at the first launch only.
 func TestPrintLeadNotesEveryLaunch(t *testing.T) {
-	notes := []string{"give it a login with omp login"}
+	notes, limits := []string{"log in with omp login"}, []string{"omp reaches only the provider"}
 	for _, first := range []bool{true, false} {
 		var w bytes.Buffer
-		printLeadNotes(&w, first, "omp", "/r", notes)
-		if !strings.Contains(w.String(), notes[0]) {
-			t.Errorf("first=%v: notes missing: %q", first, w.String())
+		printLeadNotes(&w, first, "omp", "/r", notes, limits)
+		if !strings.Contains(w.String(), "note: "+notes[0]) || strings.Contains(w.String(), limits[0]) != first {
+			t.Errorf("first=%v: %q", first, w.String())
 		}
-		if got := strings.Contains(w.String(), "first use"); got != first {
-			t.Errorf("first=%v: first-use line present = %v", first, got)
+		if strings.Contains(w.String(), "first use") != first {
+			t.Errorf("first=%v: first-use line wrong: %q", first, w.String())
 		}
 	}
 }

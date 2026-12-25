@@ -104,10 +104,12 @@ func ompProfile(e Env, o Options) (Profile, error) {
 		},
 		Pass: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
 		Notes: append([]string{
-			"omp under the profile has an agent directory of its own, " + agent + ": give it a login once, outside the sandbox, with\n    OMP_AUTH_ENCRYPT=off PI_CODING_AGENT_DIR=" +
-				sys.ShellQuote(agent) + " " + sys.ShellQuote(e.ToolBin) + " login\n  (omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach; OMP_AUTH_ENCRYPT=off keeps this directory's login readable inside it, and only there)",
-			"omp reaches only " + ompProvider + " unless --domain names the host of the provider of another model.",
+			"omp under the profile keeps a login of its own: log in once, outside the sandbox\n" +
+				"  omp 19.8 encrypts stored logins with a key in the macOS keychain, which the sandbox cannot reach\n" +
+				"  OMP_AUTH_ENCRYPT=off keeps this directory's login readable inside it, and only there\n" +
+				sys.TryLine("OMP_AUTH_ENCRYPT=off PI_CODING_AGENT_DIR="+sys.ShellQuote(agent)+" "+sys.ShellQuote(e.ToolBin)+" login"),
 		}, providerNote(e)...),
+		Limits: []string{"omp reaches only " + ompProvider + " unless --domain names the host of another model's provider"},
 	}, nil
 }
 
@@ -148,6 +150,7 @@ func providerNote(e Env) []string {
 	if e.OMPDefaultModel == "" || strings.HasPrefix(e.OMPDefaultModel, "anthropic/") || !strings.Contains(e.OMPDefaultModel, "/") {
 		return nil
 	}
-	return []string{"your omp default model is " + e.OMPDefaultModel + ", not an Anthropic model: omp under the profile reaches only " + ompProvider +
-		" until `emu host setup omp --domain HOST` names its provider's host"}
+	return []string{"your omp default model is " + e.OMPDefaultModel + ", not an Anthropic model\n" +
+		"  omp under the profile reaches only " + ompProvider + " until --domain names its provider's host\n" +
+		sys.TryLine("emu host setup omp --domain HOST")}
 }

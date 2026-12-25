@@ -166,8 +166,11 @@ type Profile struct {
 	Env map[string]string
 	// Pass are the names of the parent's variables the tool keeps.
 	Pass []string
-	// Notes are what the owner does next, printed by setup.
+	// Notes are what the owner has to do, printed by setup and at every launch.
 	Notes []string
+	// Limits are what the profile takes away or leaves open and need no action, printed by setup and at the first
+	// launch only (docs/reference/output-style.md).
+	Limits []string
 }
 
 // SRTPath is the profile's srt settings file.

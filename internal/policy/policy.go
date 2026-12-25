@@ -346,8 +346,8 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 		for i, k := range extra {
 			keys[i] = k.String()
 		}
-		return nil, fmt.Errorf("%s: unknown key(s) %s%s; see emu policy show --help",
-			name, strings.Join(keys, ", "), didYouMean(extra))
+		return nil, fmt.Errorf("%s: unknown key(s) %s%s\n%s",
+			name, strings.Join(keys, ", "), didYouMean(extra), sys.TryLine("emu policy show --help"))
 	}
 	p := &Policy{repos: map[string]settings{}, file: name}
 	var errs []error

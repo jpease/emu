@@ -80,8 +80,8 @@ func defaultInstanceOnly(name string) error {
 	if name == "" {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("emu install sets up the reaper of the default emu instance, and %s=%s names another; "+
-		"run it from a shell without %s", instance.Env, name, instance.Env), "emu install")
+	return sys.Refuse(fmt.Sprintf("emu install sets up the reaper of the default emu instance, and %s=%s names another",
+		instance.Env, name), instance.Env+"= emu install")
 }
 
 // runInstall copies the binaries of srcDir into dstDir and loads the reaper's LaunchAgent in a, which runs
@@ -90,7 +90,7 @@ func defaultInstanceOnly(name string) error {
 func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path string, environ []string, dry bool) error {
 	if missing := missingInstallFiles(srcDir); len(missing) > 0 {
 		return sys.Errorf("%s is missing beside emu in %s: emu install runs from an unpacked release or from bin/ in a "+
-			"build\n%s   (builds, then installs)", strings.Join(missing, ", "), srcDir, sys.TryLine("just install"))
+			"build\n  in the emu checkout, this builds, then installs:\n%s", strings.Join(missing, ", "), srcDir, sys.TryLine("just install"))
 	}
 	job := schedule.ReapJob(filepath.Join(dstDir, "emu"), path, environ, filepath.Join(logDir, "emu-reap.log"))
 	if s := job.Checked(); s != "" {

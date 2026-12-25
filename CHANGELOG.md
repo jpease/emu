@@ -15,6 +15,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- Messages follow the output style more closely: commands move to their own `try:` line, long notes are one fact per
+  line, and `emu lead` says what a profile limits at the first launch only.
 - `emu lead TOOL` no longer needs `tool` in `policy.toml`: where the policy names none, its tasks run `TOOL`.
 - `emu lead` and `emu doctor --task` now fail when a task would have no shared login or env file key to authenticate
   with, naming `emu login add TOOL` or the key to add.

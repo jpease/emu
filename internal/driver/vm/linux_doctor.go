@@ -48,7 +48,7 @@ func linuxRouteProblems(k linuxKeys, vmDir string, want, wantImage string) []str
 	var problems []string
 	switch {
 	case vmDir == "":
-		problems = append(problems, "vm_dir is unset in policy.toml; set it, then run: emu vm golden linux")
+		problems = append(problems, "vm_dir is unset in policy.toml; set it, then make the golden "+fix)
 	case g == "":
 		problems = append(problems, "vm_dir holds no Linux golden "+fix)
 	default:

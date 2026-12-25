@@ -528,7 +528,8 @@ func TestTickSkipsAfterRefusedImport(t *testing.T) {
 	if len(*calls) != 2 {
 		t.Errorf("a paused schedule ran %d more commands", len(*calls)-2)
 	}
-	if want := "skipped: the last import was refused; run emu import '/r/a b' or emu schedule resume nightly; nothing run"; !strings.Contains(out.String(), want) {
+	if want := "skipped: the last import was refused; import by hand or resume the schedule" + sys.RunJoint + "emu import '/r/a b'" +
+		sys.RunJoint + "emu schedule resume nightly; nothing run"; !strings.Contains(out.String(), want) {
 		t.Errorf("log %q lacks %q", out, want)
 	}
 	// A manual import that succeeds clears the pause.

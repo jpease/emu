@@ -211,9 +211,9 @@ Discard it: emu rm --force %s
 	if len(tasks) == 0 {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "\nIts task workspaces are quarantined with it, and no new task starts. Inspect one with the commands above for its\nworkspace name in place of %s; discard one with emu rm --force WORKSPACE. emu rm --force %s discards them all with the repo,\nmarks included, unless one runs or holds work emu import has not brought back:\n", slug, r)
+	_, _ = fmt.Fprintf(w, "\nIts task workspaces are quarantined with it, and no new task starts. Inspect one with the commands above, its\nworkspace name in place of %s. Discarding the repo (above) discards them all with it, marks included, unless one runs\nor holds work emu import has not brought back:\n", slug)
 	for _, t := range tasks {
-		_, _ = fmt.Fprintf(w, "  %s  %s\n", t.Name, t.Slug)
+		_, _ = fmt.Fprintf(w, "  %s  %s\n    Discard it: emu rm --force %s\n", t.Name, t.Slug, t.Slug)
 	}
 }
 

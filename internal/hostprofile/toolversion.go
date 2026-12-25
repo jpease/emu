@@ -80,7 +80,9 @@ func ToolVersionWarning(t Tool, out string) string {
 		if got[i] < want[i] {
 			return ""
 		}
-		return fmt.Sprintf("%s %d.%d.%d is newer than %s, the newest emu's docs record testing the profile with: a newer %s can add a tool, a setting or a file the profile does not cover, so check which tools a short session lists (docs/reference/host-agents.md)",
+		return fmt.Sprintf("%s %d.%d.%d is newer than %s, the newest emu's docs record testing the profile with\n"+
+			"  a newer %s can add a tool, a setting or a file the profile does not cover\n"+
+			"  check which tools a short session lists (docs/reference/host-agents.md)",
 			t, got[0], got[1], got[2], tested, t)
 	}
 	return ""

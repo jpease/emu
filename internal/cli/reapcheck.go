@@ -37,7 +37,7 @@ func reapStaleWarning(captured map[string]string, cur schedule.Effective) string
 
 // reapInstallTry is the two ways to load the reap agent again, under a warning about it.
 func reapInstallTry() string {
-	return sys.TryLine("emu install") + "    (from the release or build you want)\n" + sys.TryLine("just install") + "   (in the emu checkout)"
+	return "  from the release or build you want:\n" + sys.TryLine("emu install") + "\n  or, in the emu checkout:\n" + sys.TryLine("just install")
 }
 
 // reapWarnStamp is the file in the state directory that remembers the warning an unattended run last printed.

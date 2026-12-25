@@ -91,7 +91,7 @@ func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline tim
 func checkPinned(s Store, p Provider, b []byte) (string, Credential, error) {
 	pin, err := s.Pin()
 	if err != nil {
-		return "", Credential{}, sys.Errorf("the %s login store has no readable account record (%v)", p.Tool(), err)
+		return "", Credential{}, sys.Errorf("the %s login store has no readable account record: %v", p.Tool(), err)
 	}
 	cred, err := p.Parse(b)
 	if err != nil {
@@ -230,8 +230,7 @@ func status(s Store, tool string) (st Status, ok bool) {
 		var b []byte
 		if b, err = s.Read(); err == nil {
 			if _, st.Cred, err = checkPinned(s, p, b); err != nil {
-				// The status is also emu login status --json's, so the command stays in the one line.
-				err = fmt.Errorf("%w; run emu login add %s", err, tool)
+				err = fmt.Errorf("%w\n%s", err, sys.TryLine("emu login add "+tool))
 			}
 		}
 		st.Err = err
@@ -241,7 +240,8 @@ func status(s Store, tool string) (st Status, ok bool) {
 		case err != nil:
 			st.Err = err
 		case unfinished:
-			st.Err = fmt.Errorf("%w; run emu login add %s or emu login rm %s", ErrUnfinished, tool, tool)
+			st.Err = fmt.Errorf("%w; log in again, or remove it\n%s\n%s", ErrUnfinished,
+				sys.TryLine("emu login add "+tool), sys.TryLine("emu login rm "+tool))
 		default:
 			return Status{}, false
 		}

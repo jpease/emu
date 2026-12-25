@@ -62,7 +62,7 @@ func parseDoctor(args []string) (Command, error) {
 		return nil, sys.Refuse("--legacy prints its own report and takes no --json, --task or --hooks", "emu doctor --legacy")
 	}
 	if hooks && (asJSON || o.taskRepo == "") {
-		return nil, sys.Refuse("--hooks tries the commit hooks of the repo --task names, and prints its report as text only", "emu doctor --task REPO --hooks")
+		return nil, sys.Refuse("--hooks tries the commit hooks of the repo --task names, and prints its report as text only", "emu doctor --task . --hooks")
 	}
 	return o, nil
 }

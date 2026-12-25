@@ -18,7 +18,8 @@ import (
 func Relay(in io.Reader, out io.Writer, socket string) error {
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
-		return fmt.Errorf("cannot reach emu's task control surface at %s; the owner starts it with `emu host serve REPO`: %w", socket, err)
+		// The starting of it is the owner's step, so the command is a fact here; this package cannot build a try line.
+		return fmt.Errorf("cannot reach emu's task control surface at %s (the owner's emu host serve, run in the repo, provides it): %w", socket, err)
 	}
 	defer func() { _ = conn.Close() }()
 	uc, ok := conn.(*net.UnixConn)

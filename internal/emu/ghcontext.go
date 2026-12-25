@@ -183,24 +183,24 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 			return line, nil
 		}
 		if o.Task {
-			return "", sys.Refuse(line+"; refused: a task has no terminal to ask", trackerTry(o))
+			return "", refuseTracker(o, line+"; refused: a task has no terminal to ask")
 		}
 		why := "--yolo"
 		if !o.Yolo {
 			why = "no terminal to ask (a schedule or --no-input)"
 		}
-		return "", sys.Refuse(line+"; refused with "+why, trackerTry(o))
+		return "", refuseTracker(o, line+"; refused with "+why)
 	}
 	return "", nil
 }
 
-// trackerTry is the try: line of a public-tracker refusal: the owner's way out, in the policy for a task and a flag for
-// a session.
-func trackerTry(o *driver.RunOptions) string {
+// refuseTracker is a public-tracker refusal with the owner's way out: a policy line for a task, a command for a session.
+func refuseTracker(o *driver.RunOptions, what string) error {
 	if o.Task {
-		return fmt.Sprintf("task_net = \"llm\" in [repo.%q] of policy.toml (a task's network is that key, not --net); allow_public_tracker = true there instead lets anyone's issue text reach a worker on dev", o.RepoArg)
+		return sys.RefuseNoTry(what + fmt.Sprintf("\n  fix: task_net = \"llm\" in [repo.%q] of policy.toml (a task's network is that key, not --net)"+
+			"\n  allow_public_tracker = true there instead lets anyone's issue text reach a worker on dev", o.RepoArg))
 	}
-	return "emu run --net llm ... (the same arguments, on the llm profile)"
+	return sys.Refuse(what, "emu run --net llm ... (the same arguments, on the llm profile)")
 }
 
 // maxStrangersShown bounds how many parts refuseStrangers lists.
@@ -214,6 +214,6 @@ func refuseStrangers(o *driver.RunOptions, line string, strangers []string) erro
 	if len(shown) > maxStrangersShown {
 		shown, more = shown[:maxStrangersShown], fmt.Sprintf(" and %d more", len(strangers)-maxStrangersShown)
 	}
-	return sys.Refuse(line+"; refused: without allow_public_tracker only issues whose every part is by an owner, member or collaborator "+
-		"reach a session that cannot ask ("+strings.Join(shown, "; ")+more+")", trackerTry(o))
+	return refuseTracker(o, line+"; refused: without allow_public_tracker only issues whose every part is by an owner, member or collaborator "+
+		"reach a session that cannot ask ("+strings.Join(shown, "; ")+more+")")
 }

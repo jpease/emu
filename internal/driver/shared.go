@@ -46,8 +46,8 @@ func BuildSizeWarning(slug repo.Slug, size, limit sys.Size) string {
 	if size <= limit {
 		return ""
 	}
-	return fmt.Sprintf("build output and caches of %s take %s, above --max-build %s; free them with `emu clean [--caches]`",
-		slug, size, limit)
+	return fmt.Sprintf("build output and caches of %s take %s, above --max-build %s\n  adding --caches also deletes its HOME dependency caches\n%s",
+		slug, size, limit, sys.TryLine("emu clean "+slug.String()))
 }
 
 // What 1 GiB of stored HOME adds to a macOS VM session, as measured in docs/measurements/session-start-baseline.md: about 7 s
@@ -64,8 +64,8 @@ func HomeSizeWarning(slug repo.Slug, size, limit sys.Size) string {
 		return ""
 	}
 	secs := func(perGiB int64) int64 { return (int64(size)*perGiB + int64(sys.GiB)/2) / int64(sys.GiB) }
-	return fmt.Sprintf("the stored HOME (home.tar) of %s is %s, above --max-home %s; it adds about %d to %d s to every session (%d to %d s per GiB, by file size); `emu clean --caches` or policy home_exclude removes dependency caches from it",
-		slug, size, limit, secs(homeSecondsPerGiBLarge), secs(homeSecondsPerGiBSmall), homeSecondsPerGiBLarge, homeSecondsPerGiBSmall)
+	return fmt.Sprintf("the stored HOME (home.tar) of %s is %s, above --max-home %s\n  it adds about %d to %d s to every session (%d to %d s per GiB, by file size)\n  policy home_exclude leaves dependency caches out of it, and this removes them:\n%s",
+		slug, size, limit, secs(homeSecondsPerGiBLarge), secs(homeSecondsPerGiBSmall), homeSecondsPerGiBLarge, homeSecondsPerGiBSmall, sys.TryLine("emu clean --caches "+slug.String()))
 }
 
 // ParseKiB reads the one line of KiB a size script prints.

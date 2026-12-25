@@ -35,6 +35,8 @@ import (
 // deletes the seed (D-384). The host key is made here, so it is pinned before the guest first runs. A second boot
 // loads the session images into the guest's Docker (loadImages, D-410, D-510).
 const (
+	// buildImageTry, run in the emu checkout, makes the golden from a Linux image built there.
+	buildImageTry     = "just linux-image out && emu vm golden linux --file out/disk.tar.xz"
 	linuxGoldenPrefix = "linux-golden-"
 	linuxDefaultDisk  = 32 // GB: the golden's disk, sparse; every clone has the same size
 	linuxFirstBoot    = 10 * time.Minute
@@ -140,8 +142,8 @@ func (g linuxGolden) fromLinuxPin(ctx context.Context, want string) error {
 		return err
 	}
 	if !ok {
-		return sys.Refuse(fmt.Sprintf("linux-image.pin names no published Linux image for this emu's image sources (asset digest %s)", want),
-			"emu vm golden linux --file OUT/disk.tar.xz, with OUT from just linux-image OUT")
+		return sys.Refuse(fmt.Sprintf("linux-image.pin names no published Linux image for this emu's image sources (asset digest %s)\n  in the emu checkout, build the image and make the golden from it:", want),
+			buildImageTry)
 	}
 	return g.fromPin(ctx, pin, linuximage.Client{HTTP: &http.Client{Timeout: 30 * time.Minute}})
 }
@@ -187,7 +189,7 @@ func (g linuxGolden) fromPin(ctx context.Context, p linuximage.Pin, c linuximage
 	sys.Info("pulling %s (the Linux image for assets %s)", p.Ref(), g.assets)
 	l, err := c.Fetch(ctx, p, g.assets, archive)
 	if err != nil {
-		return sys.Refuse(fmt.Sprintf("the Linux image %s: %v", p.Ref(), err), "emu vm golden linux --file OUT/disk.tar.xz, with OUT from just linux-image OUT")
+		return sys.Refuse(fmt.Sprintf("the Linux image %s: %v\n  in the emu checkout, build the image and make the golden from it:", p.Ref(), err), buildImageTry)
 	}
 	return g.create(ctx, work, archive, l.Digest, g.assets)
 }
@@ -515,8 +517,8 @@ func (g linuxGolden) firstBoot(ctx context.Context, bundle, console string) erro
 	if err == nil && !exists(filepath.Join(bundle, "Seed.iso")) {
 		b, err := os.ReadFile(console)
 		if err == nil && bytes.Contains(b, []byte(linuxNoVsockNote)) {
-			return sys.Refuse("this Linux image answers ssh only over a network device, which emu's Linux VMs no longer have: it was built from older image sources than this emu's",
-				"emu vm golden linux --file OUT/disk.tar.xz, with OUT from just linux-image OUT")
+			return sys.Refuse("this Linux image answers ssh only over a network device, which emu's Linux VMs no longer have: it was built from older image sources than this emu's\n  in the emu checkout, build the image and make the golden from it:",
+				buildImageTry)
 		}
 		return err
 	}

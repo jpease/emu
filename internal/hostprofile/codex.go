@@ -126,9 +126,10 @@ func codexProfile(e Env, o Options) (Profile, error) {
 		},
 		Pass: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 		Notes: []string{
-			"codex under the profile has a login of its own in " + home + ": log in once, outside the sandbox, with\n    CODEX_HOME=" +
-				sys.ShellQuote(home) + " " + sys.ShellQuote(e.ToolBin) + " login\n  (emu does not copy the owner's ~/.codex/auth.json: two copies of a rotating login can sign each other out).",
-			"codex has no file tool without its shell tool, so under the profile it reads no files; its only tools are emu's.",
+			"codex under the profile keeps a login of its own: log in once, outside the sandbox\n" +
+				"  emu does not copy your ~/.codex/auth.json: two copies of a rotating login can sign each other out\n" +
+				sys.TryLine("CODEX_HOME="+sys.ShellQuote(home)+" "+sys.ShellQuote(e.ToolBin)+" login"),
 		},
+		Limits: []string{"codex has no file tool without its shell tool, so under the profile it reads no files; its only tools are emu's"},
 	}, nil
 }
